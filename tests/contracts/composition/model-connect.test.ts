@@ -1,14 +1,17 @@
+import * as witnessAdapters from '#adapters/index.js';
+import { personMarkersUnset } from '../support/person-env.js';
 import { DatabaseSync } from 'node:sqlite';
 import { terminalApproval } from '../support/terminal-runtime-client.js';
-import { describe, expect, it } from 'vitest';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { PROVIDER_CONNECT_REGISTRY, lookupOpenAiCompatibleTariff, parseProviderConnectRegistry } from '#adapters/index.js';
-import { inspectConfiguredModelCatalog, inspectConfiguredModelActivation, admitConfiguredModelActivation } from '#composition/core/model-activation/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { PROVIDER_CONNECT_REGISTRY, lookupOpenAiCompatibleTariff, readProviderConnectSeed, parseProviderConnectRegistry } from '#adapters/index.js';
+import { inspectConfiguredModelCatalog, inspectConfiguredModelActivation, admitConfiguredModelActivation as admit, applyConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
+import * as activationOwners from '#composition/core/model-activation/index.js';
 import { inspectModelBinding } from '#composition/core/provider-catalog/index.js';
-import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
-import { clearConfigCache } from '#platform/index.js';
-import { modelActivationTargetId } from '#engine/index.js';
+import { connectConfiguredModel as connect } from '#composition/core/model-connect/index.js';
+import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
+import { modelActivationTargetId, modelCatalogTargetId } from '#engine/index.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
 
 // T4-B models.connect (owner 2026-10-08 D2) through the real configured paths: the governed config writer (policy, approval, audit), the ledger
@@ -81,9 +84,91 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
     expect(await f.client().chatTurn(ask('turn-configured'), () => undefined)).toMatchObject({ finish: 'stop', answer: 'Still local.' });
     expect((f.state.requests as { model: string }[]).map(request => request.model)).toEqual(['gpt-6-luna', 'native-chat']);
     // The same command again: everything is in place, nothing is written.
-    const again = await connectConfiguredModel(f.project, command, f.options, { registry: localRegistry });
+    const beforeReplay = f.rows("SELECT * FROM audit_events");
+    const again = await connect(f.project, command, f.options, { registry: localRegistry });
     expect(again.steps).toEqual({ catalog: 'present', declaration: 'present', profile: 'present', activation: 'present', carried: 0 });
-    // Canary: no result, configuration file, ledger row or model request carries the key.
+    expect(f.rows("SELECT * FROM audit_events")).toEqual(beforeReplay);
+    // A reconnect that switches nothing on does not ask for the permission to switch the chat model on.
+    const policyPath = join(f.data, 'policy.json'), policy = await readFile(policyPath, 'utf8');
+    await f.writePolicy([...f.grants, { id: 'deny-current-chat', effect: 'deny', actions: ['activate'], scopes: 'all', principals: me,
+      resource: { kind: 'model-activation', ids: [modelActivationTargetId(reference)] } }]);
+    await expect.soft(connect(f.project, { ...command, commandId: 'connect-current' }, f.options, { registry: localRegistry }))
+      .resolves.toMatchObject({ status: 'connected', steps: { profile: 'present', activation: 'present' } });
+    await writeFile(policyPath, policy); clearConfigCache();
+    expect(f.rows("SELECT * FROM audit_events")).toEqual(beforeReplay);
+    // R6, as at the base: an ordinary kind's activation read keeps the model-use check of the existing profile, so a leased (v3) profile in an
+    // installation without that attachment stops before any write instead of being rewritten.
+    const configText = await readFile(f.path, 'utf8'), leased = JSON.parse(configText) as Config;
+    leased.provider_invocation_profiles.profiles = leased.provider_invocation_profiles.profiles.map(row => JSON.stringify(row.reference) === JSON.stringify(reference)
+      ? { ...row, schemaVersion: 3, useLeaseId: 'r6-lease' } : row);
+    await writeFile(f.path, JSON.stringify(leased), { mode: 0o600 }); clearConfigCache();
+    const leasedText = await readFile(f.path, 'utf8');
+    await expect.soft(connectConfiguredModel(f.project, { ...command, commandId: 'connect-leased' }, f.options, { registry: localRegistry }))
+      .rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    expect.soft(await readFile(f.path, 'utf8')).toBe(leasedText);
+    await writeFile(f.path, configText, { mode: 0o600 }); clearConfigCache();
+    expect(f.rows("SELECT * FROM audit_events")).toEqual(beforeReplay);
+    // R6, the listing too: the catalog listing behind the connect's catalog lookups reads each declared catalog model's chat state with its
+    // model-use check, as at the base, so a leased profile of ANOTHER model of the channel stops the connect before any write.
+    const sibling = (await readProviderConnectSeed('openai-api')).providers[0]!.models.find(row => row.nativeId === 'gpt-6.1-sol')!;
+    const siblingRef = { providerId: 'openai-api', providerVersion: 1, modelId: sibling.id, modelVersion: sibling.version };
+    const declared = JSON.parse(configText) as Config, siblingId = 'vendor-one.openai-api.sibling.1';
+    (declared.provider_catalog.providers.find(row => row.id === 'openai-api') as unknown as { models: unknown[] }).models
+      .push({ id: sibling.id, version: sibling.version, nativeId: sibling.nativeId, protocols: sibling.protocols });
+    await writeFile(f.path, JSON.stringify(declared), { mode: 0o600 }); clearConfigCache();
+    const siblingBinding = await inspectModelBinding(f.project, siblingRef, f.options);
+    if (siblingBinding.status !== 'declared') throw new Error('fixture sibling binding absent');
+    const own = declared.provider_invocation_profiles.profiles.find(row => JSON.stringify(row.reference) === JSON.stringify(reference))!;
+    declared.provider_invocation_profiles.profiles.push({ ...own, id: siblingId, allocation: { ...(own['allocation'] as object), id: siblingId }, reference: siblingRef,
+      bindingDigest: siblingBinding.binding.digest, schemaVersion: 3, useLeaseId: 'r6-sibling' });
+    await writeFile(f.path, JSON.stringify(declared), { mode: 0o600 }); clearConfigCache();
+    const siblingText = await readFile(f.path, 'utf8');
+    await expect.soft(connectConfiguredModel(f.project, { ...command, commandId: 'connect-sibling-leased' }, f.options, { registry: localRegistry }))
+      .rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    expect.soft(await readFile(f.path, 'utf8')).toBe(siblingText);
+    // Each logical read is fresh, as at the base: the sibling's attachment broken between `registered` and `catalogHas` is seen by the second.
+    const plain = JSON.parse(siblingText) as Config, leasedSibling = plain.provider_invocation_profiles.profiles.find(row => row['id'] === siblingId)!;
+    Object.assign(leasedSibling, { schemaVersion: own['schemaVersion'] }); delete leasedSibling['useLeaseId'];
+    await writeFile(f.path, JSON.stringify(plain), { mode: 0o600 }); clearConfigCache();
+    const listing = activationOwners.inspectConfiguredModelCatalog;
+    let lists = 0;
+    const between = vi.spyOn(activationOwners, 'inspectConfiguredModelCatalog').mockImplementation(async (...args) => {
+      const result = await listing(...args);
+      if (++lists === 1) { await writeFile(f.path, siblingText, { mode: 0o600 }); clearConfigCache(); }
+      return result;
+    });
+    try {
+      await expect.soft(connectConfiguredModel(f.project, { ...command, commandId: 'connect-sibling-between' }, f.options, { registry: localRegistry }))
+        .rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    } finally { between.mockRestore(); }
+    await writeFile(f.path, configText, { mode: 0o600 }); clearConfigCache();
+    expect(f.rows("SELECT * FROM audit_events")).toEqual(beforeReplay);
+      const db = new DatabaseSync(f.ledger);
+    try { db.prepare('DELETE FROM model_catalog_activations WHERE channel_id=? AND model_id=?').run('openai-api', 'gpt-6-luna'); }
+    finally { db.close(); }
+    const missing = f.rows('SELECT * FROM model_catalog_activations');
+    await expect(connect(f.project, command, f.options, { registry: localRegistry })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect(f.rows('SELECT * FROM model_catalog_activations')).toEqual(missing);
+    expect(f.rows('SELECT * FROM audit_events')).toEqual(beforeReplay);
+    // The wide check runs before each worker write: a settings change after the channel write stops the model write.
+    const unset = new DatabaseSync(f.ledger);
+    try { unset.prepare("DELETE FROM model_catalog_activations WHERE channel_id='openai-api'").run(); } finally { unset.close(); }
+    const openCatalog = witnessAdapters.openSqliteModelCatalogStore;
+    const drifted = vi.spyOn(witnessAdapters, 'openSqliteModelCatalogStore').mockImplementation(async (...args) => {
+      const store = await openCatalog(...args), write = store.apply.bind(store);
+      store.apply = async admission => {
+        const written = await write(admission);
+        if (admission.command.commandId.endsWith('.worker.0.0')) await writeFile(f.path, JSON.stringify({ ...await f.config(), language: 'tr' }), { mode: 0o600 });
+        return written;
+      };
+      return store;
+    });
+    try {
+      await expect.soft(connectConfiguredModel(f.project, { ...command, commandId: 'connect-worker-drift' }, f.options, { registry: localRegistry }))
+        .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    } finally { drifted.mockRestore(); }
+    expect.soft(f.rows("SELECT model_id FROM model_catalog_activations WHERE channel_id='openai-api'").map(row => row['model_id'])).not.toContain('gpt-6-luna');
+  // Canary: no result, configuration file, ledger row or model request carries the key.
     expect(JSON.stringify([result, again])).not.toContain(CANARY);
     expect(await allText(f.project)).not.toContain(CANARY);
     expect(await allText(f.data)).not.toContain(CANARY);
@@ -198,6 +283,39 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
       tariff: { kind: 'openrouter-endpoint', currency: 'USD' } } });
   }, 60_000);
 
+  it('connects without write access to an untouched global layer', async () => {
+    const f = await harness([], true), nativeId = 'local-untouched-global', requests: string[] = [];
+    const host = { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+      requests.push(String(init.method));
+      return Response.json(init.method === 'GET' ? { data: [{ id: nativeId }] } : { choices: [] });
+    } } };
+    const command = { schemaVersion: 1, commandId: 'connect-global-layer', scopeId: 'scope',
+      connection: 'local-openai', endpoint: f.base, model: { nativeId } };
+    const initial = await connectConfiguredModel(f.project, command, f.options, host);
+    const global = resolveGlobalConfigPaths(f.env).platformPath;
+    const config = await f.config(), contents = JSON.stringify({ provider_invocation_profiles: config.provider_invocation_profiles });
+    await mkdir(dirname(global), { recursive: true, mode: 0o700 });
+    await writeFile(global, contents, { mode: 0o600 });
+    await f.writePolicy([...f.grants, { id: 'deny-global-profile', effect: 'deny', actions: ['write'], scopes: 'all', principals: me,
+      resource: { kind: 'config', ids: ['global:provider_invocation_profiles'] } }]);
+    clearConfigCache();
+    const before = await readFile(f.ledger);
+    expect(await connectConfiguredModel(f.project, { ...command, commandId: 'connect-global-repeat' }, f.options, host))
+      .toMatchObject({ status: 'connected', steps: { profile: 'present', activation: 'present' } });
+    expect(requests).toEqual(['GET', 'POST', 'GET', 'POST']);
+    expect(await readFile(global, 'utf8')).toBe(contents);
+    expect(await readFile(f.ledger)).toEqual(before);
+    config.provider_invocation_profiles.profiles = config.provider_invocation_profiles.profiles
+      .filter(profile => JSON.stringify(profile.reference) !== JSON.stringify(initial.reference));
+    await writeFile(f.path, JSON.stringify(config)); clearConfigCache();
+    const activation = f.rows('SELECT * FROM model_activation_receipts');
+    expect(await connectConfiguredModel(f.project, { ...command, commandId: 'connect-project-profile' }, f.options, host))
+      .toMatchObject({ status: 'connected', steps: { profile: 'written', activation: 'present' } });
+    expect(requests).toEqual(['GET', 'POST', 'GET', 'POST', 'GET', 'POST']);
+    expect(await readFile(global, 'utf8')).toBe(contents);
+    expect(f.rows('SELECT * FROM model_activation_receipts')).toEqual(activation);
+  });
+
   it('a require-approval config rule stops explicit and pulled connections; after allow the same command finishes', async () => {
     for (const model of [{ nativeId: 'gpt-6.1-sol' }, { pull: 'available' }]) {
       const f = await harness([{ id: 'ask-profiles', effect: 'require-approval', actions: ['write'], scopes: 'all', principals: me,
@@ -236,6 +354,90 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: managed privat
   // The v1 frame may resize after converting this synthetic v2 fixture; the next exact reconnect is stable.
   await connectConfiguredModel(f.project, { ...command, commandId: 'billing-stable' }, f.options, { registry: localRegistry });
   expect((await f.config()).provider_invocation_profiles.profiles.find(row => row['id'] === current['id'])).toEqual(kept);
+  // Two worker targets of one channel in one pull, the channel closed at the start. (a) The first target opens it itself: the connect goes on.
+  const closeChannel = () => { const db = new DatabaseSync(f.ledger); try { db.prepare("DELETE FROM model_catalog_activations WHERE channel_id='openai-api'").run(); } finally { db.close(); } };
+  const pull = { ...command, model: { pull: 'available' } }, activeRows = () => f.rows("SELECT model_id FROM model_catalog_activations WHERE channel_id='openai-api' AND state='active' ORDER BY model_id");
+  closeChannel();
+  const opened = await connectConfiguredModel(f.project, { ...pull, commandId: 'pull-opens' }, f.options, { registry: localRegistry });
+  expect.soft(opened.models?.filter(row => row.state === 'connected').length).toBeGreaterThan(1);
+  expect.soft(activeRows().length).toBe(opened.models!.filter(row => row.state === 'connected').length + 1);
+  // (b) Another command opens only the channel after the first target's start check (as when the later targets' chat is not on yet; a
+  // channel open cascades to chat-on models): this delivery writes only the model, and the second target's wide check does not take the
+  // outside revision as this connect's own: it stops; the first model's write stays. The channel row (a) wrote stands in for that command.
+  const [opening] = f.rows("SELECT * FROM model_catalog_activations WHERE channel_id='openai-api' AND model_id=''");
+  const worker = activationOwners.activateConfiguredWorkerModel;
+  const outside = async (commandId: string) => {
+    const firsts: string[] = [];
+    const opens = vi.spyOn(activationOwners, 'activateConfiguredWorkerModel').mockImplementation(async (...args) => {
+      if (!firsts.length) {
+        const db = new DatabaseSync(f.ledger);
+        try { db.prepare('INSERT INTO model_catalog_activations(scope_id,channel_id,model_id,revision,state,record) VALUES(?,?,?,?,?,?)')
+          .run(...(['scope_id', 'channel_id', 'model_id', 'revision', 'state', 'record'] as const).map(column => opening![column] as string | number)); } finally { db.close(); }
+      }
+      firsts.push(args[2].modelId);
+      return worker(...args);
+    });
+    try {
+      await expect.soft(connectConfiguredModel(f.project, { ...pull, commandId }, f.options, { registry: localRegistry }))
+        .rejects.toMatchObject({ code: 'MODEL_CATALOG_REVISION_CONFLICT' });
+    } finally { opens.mockRestore(); }
+    expect.soft(firsts).toHaveLength(1);
+    expect.soft(activeRows()).toEqual([{ model_id: '' }, { model_id: expect.any(String) }]);
+  };
+  closeChannel();
+  await outside('pull-outside');
+  // (c) Another delivery of the SAME worker command completes the first target's children right before this one writes (T25): this
+  // delivery writes nothing, hands on the channel revision from its channel child's verified receipt, and the next targets go on.
+  closeChannel();
+  const openStore = witnessAdapters.openSqliteModelCatalogStore;
+  let winner: (() => Promise<unknown>) | null = null, raced = 0;
+  const race = vi.spyOn(witnessAdapters, 'openSqliteModelCatalogStore').mockImplementation(async (...args) => {
+    const run = winner; winner = null;
+    if (run) { raced++; await run(); }
+    return openStore(...args);
+  });
+  const same = vi.spyOn(activationOwners, 'activateConfiguredWorkerModel').mockImplementation(async (...args) => {
+    if (!raced && !winner) winner = () => worker(...args);
+    return worker(...args);
+  });
+  try {
+    await expect.soft(connectConfiguredModel(f.project, { ...pull, commandId: 'pull-same' }, f.options, { registry: localRegistry }))
+      .resolves.toMatchObject({ status: 'connected' });
+  } finally { same.mockRestore(); race.mockRestore(); }
+  expect.soft(raced).toBe(1);
+  expect.soft(activeRows().length).toBe(opened.models!.filter(row => row.state === 'connected').length + 1);
+  // (d) The same race one step earlier: the other delivery of the SAME worker command completes the first target's children after its
+  // wide check and before this delivery's own catalog listing (the worker's entry is that seam). This delivery skips both children, is not
+  // written again, hands on its channel child's verified receipt revision (its child id, the planned revision) and the next targets go on.
+  // (b) above is the same early window for an outside command: no receipt of this command, nothing handed on, refused as before.
+  const early = async (commandId: string) => {
+    const results: unknown[] = [];
+    const spy = vi.spyOn(activationOwners, 'activateConfiguredWorkerModel').mockImplementation(async (...args) => {
+      if (!results.length) { await worker(...args); results.push(await worker(...args)); return results[0] as Awaited<ReturnType<typeof worker>>; }
+      return worker(...args);
+    });
+    try { return { outcome: await connectConfiguredModel(f.project, { ...pull, commandId }, f.options, { registry: localRegistry }).catch((error: unknown) => error), results }; }
+    finally { spy.mockRestore(); }
+  };
+  const revisions = () => f.rows("SELECT revision FROM model_catalog_activations WHERE channel_id='openai-api' AND state='active'").map(row => row['revision']);
+  closeChannel();
+  const before = await early('pull-early');
+  expect.soft(before.outcome).toMatchObject({ status: 'connected' });
+  expect.soft(before.results).toEqual([{ written: false, channel: 1 }]);
+  expect.soft(revisions()).toEqual(Array(opened.models!.filter(row => row.state === 'connected').length + 1).fill(1));
+  // (e) The same early race when THIS connect registers the missing catalog (no channel in its plan): the first target's wide check
+  // accepted an empty activation, so this command's channel child is expected at revision 0 and its verified receipt is handed on.
+  const unregister = () => { const db = new DatabaseSync(f.ledger); try { for (const table of ['model_catalog_activations', 'model_catalog_models', 'model_catalog_channels'])
+    db.prepare(`DELETE FROM ${table} WHERE channel_id='openai-api'`).run(); } finally { db.close(); } };
+  unregister();
+  const registers = await early('pull-early-registers');
+  expect.soft(registers.outcome).toMatchObject({ status: 'connected', steps: { catalog: 'written' } });
+  expect.soft(registers.results).toEqual([{ written: false, channel: 1 }]);
+  expect.soft(revisions()).toEqual(Array(opened.models!.filter(row => row.state === 'connected').length + 1).fill(1));
+  // (f) The outside opening of (b) on that registering path: no receipt of this command's channel child at the expected revision 0, so
+  // nothing is handed on and the next worker target stops before its write; the first model's write stays.
+  unregister();
+  await outside('pull-outside-registers');
 });
 
 it.skipIf(process.platform !== 'linux')('explicit model state writes both owners; conflicting legacy rows remain byte-identical through read-only inspection', async () => {
@@ -267,4 +469,162 @@ it.skipIf(process.platform !== 'linux')('explicit model state writes both owners
   try { unset.prepare("DELETE FROM model_catalog_activations WHERE model_id='gpt-6-luna'").run(); } finally { unset.close(); }
   const missing = await inspectConfiguredModelCatalog(f.project, { schemaVersion: 1, scopeId: 'scope', channelId: connected.reference.providerId }, f.options);
   expect(missing.channels[0]).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ modelId: 'gpt-6-luna', chatState: 'active', activation: null, activationConflict: false })]) });
+
+  const sibling = 'gpt-6.1-sol', channelId = connected.reference.providerId;
+  await connectConfiguredModel(f.project, { ...command, commandId: 'sibling-on', model: { nativeId: sibling } }, f.options, { registry: localRegistry });
+  const seed = await readProviderConnectSeed(channelId), authored = structuredClone(seed);
+  const retired = authored.providers[0]!.models.find(row => row.nativeId === sibling)!;
+  Object.assign(retired.lifecycle, { state: 'retired', retiredOn: '2026-01-01', retireNotBefore: '2026-01-01' });
+  await applyConfiguredModelCatalog(f.project, { schemaVersion: 1, commandId: 'retire-sibling', scopeId: 'scope', action: 'register', catalog: authored }, f.options);
+  await applyConfiguredModelCatalog(f.project, { schemaVersion: 1, commandId: 'close-channel', scopeId: 'scope', action: 'deactivate',
+    channelId, modelId: null, expectedRevision: 1 }, f.options);
+  // K5: with one seed model missing from the ledger, a connect registers its whole seed (engine connect.ts:336-338), which would turn the
+  // retired sibling current while its model row is on. Without the person at that step the connect stops there, nothing written.
+  const spare = seed.providers[0]!.models.find(row => row.nativeId !== sibling && row.nativeId !== 'gpt-6-luna')!.nativeId, ledger = new DatabaseSync(f.ledger);
+  const spareRow = ledger.prepare('SELECT * FROM model_catalog_models WHERE channel_id=? AND model_id=?').get(channelId, spare)!;
+  try { ledger.prepare('DELETE FROM model_catalog_models WHERE channel_id=? AND model_id=?').run(channelId, spare); } finally { ledger.close(); }
+  const registerSeed = activationOwners.applyConfiguredModelCatalog, catalogRows = () => ['channels', 'models', 'activations'].map(table => f.rows(`SELECT * FROM model_catalog_${table}`));
+  const beforeRevive = catalogRows(), leaves = vi.spyOn(activationOwners, 'applyConfiguredModelCatalog').mockImplementation(async (...args) => {
+    vi.mocked(witnessAdapters.attestLocalInteractiveTerminal).mockResolvedValue(false); return registerSeed(...args); });
+  try {
+    await expect.soft(connectConfiguredModel(f.project, { ...command, commandId: 'seed-unwitnessed' }, f.options, { registry: localRegistry }))
+      .rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  } finally { leaves.mockRestore(); }
+  expect.soft(catalogRows()).toEqual(beforeRevive);
+  const restore = new DatabaseSync(f.ledger);
+  try { restore.prepare('INSERT INTO model_catalog_models(channel_id,model_id,revision,lifecycle,record) VALUES(?,?,?,?,?)')
+    .run(spareRow['channel_id']!, spareRow['model_id']!, spareRow['revision']!, spareRow['lifecycle']!, spareRow['record']!); } finally { restore.close(); }
+  const policyPath = join(f.data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
+  await writeFile(policyPath, JSON.stringify({ ...policy, revision: 'retired-sibling-denied', grants: [...policy.grants,
+    { id: 'deny-retired-sibling', effect: 'deny', scopes: ['scope'], principals: me, actions: ['activate'],
+      resource: { kind: 'model-activation', ids: [modelCatalogTargetId({ channelId, modelId: sibling })] } }] }));
+  await expect(connectConfiguredModel(f.project, { ...command, commandId: 'reopen-channel' }, f.options, { registry: localRegistry }))
+    .resolves.toMatchObject({ status: 'connected' });
 }, 40_000);
+
+it.skipIf(process.platform !== 'linux')('refuses unwitnessed seedless connect before the capability POST or any durable change', async () => {
+  const f = await harness([], true);
+  const methodLog: string[] = [];
+  const nativeId = 'witness-loopback-fixture';
+  const snapshot = async () => ({ config: await f.config(), ledger: await readFile(f.ledger),
+    dataFiles: (await readdir(f.data)).filter(file => file !== 'policy.json').sort(), channels: f.rows('SELECT * FROM model_catalog_channels'),
+    catalog: f.rows('SELECT * FROM model_catalog_activations'), chat: f.rows('SELECT * FROM model_activations'),
+    audit: f.rows('SELECT * FROM audit_events'), receipts: f.rows('SELECT * FROM model_activation_receipts') });
+  const before = await snapshot();
+  const command = { schemaVersion: 1, commandId: 'witness-loopback', scopeId: 'scope',
+    connection: 'local-openai', endpoint: f.base, model: { nativeId } };
+  const host = { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+    methodLog.push(String(init.method));
+    return Response.json(init.method === 'GET' ? { data: [{ id: nativeId }] } : { choices: [] });
+  } } };
+  const raw = () => connect(f.project, command, f.options, host);
+  const result = await raw().then(value => value.status, (error: { code?: string }) => error.code);
+  const after = await snapshot();
+  expect({ result, posts: methodLog.filter(method => method === 'POST').length,
+    configUnchanged: JSON.stringify(after.config) === JSON.stringify(before.config),
+    catalogUnchanged: JSON.stringify([after.channels, after.catalog]) === JSON.stringify([before.channels, before.catalog]),
+    chatUnchanged: JSON.stringify(after.chat) === JSON.stringify(before.chat),
+    auditUnchanged: JSON.stringify(after.audit) === JSON.stringify(before.audit) })
+    .toEqual({ result: 'AUTHORITY_WITNESS_REQUIRED', posts: 0, configUnchanged: true, catalogUnchanged: true, chatUnchanged: true, auditUnchanged: true });
+  await expect(asPerson(async () => {
+    process.env['CI'] = 'true';
+    try { return await raw(); } finally { delete process.env['CI']; }
+  })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  expect(after).toEqual(before);
+  expect(methodLog).toEqual([]);
+
+  const policyPath = join(f.data, 'policy.json'), policy = await readFile(policyPath, 'utf8');
+  const denied = JSON.parse(policy);
+  denied.grants = denied.grants.filter((rule: { id: string }) => rule.id !== 'config');
+  await writeFile(policyPath, JSON.stringify({ ...denied, revision: 'connect-known-deny' }));
+  await expect(asPerson(raw)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  expect(methodLog).toEqual([]);
+  expect(await snapshot()).toEqual(before);
+  await writeFile(policyPath, policy);
+
+  const drift = () => connect(f.project, command, f.options, { discoveryOptions: { async fetch(url, init) {
+    const response = await host.discoveryOptions.fetch(String(url), init);
+    if (init.method === 'POST') await writeFile(policyPath, JSON.stringify({ ...JSON.parse(policy), revision: 'connect-drift' }));
+    return response;
+  } } });
+  await expect(asPerson(drift)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(methodLog).toEqual(['GET', 'POST']);
+  expect(await snapshot()).toEqual(before);
+  await writeFile(policyPath, policy);
+
+  const losesTerminal = () => connect(f.project, command, f.options, { discoveryOptions: { async fetch(url, init) {
+    const response = await host.discoveryOptions.fetch(String(url), init);
+    if (init.method === 'POST') vi.mocked(witnessAdapters.attestLocalInteractiveTerminal).mockResolvedValue(false);
+    return response;
+  } } });
+  await expect(asPerson(losesTerminal)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  expect(methodLog).toEqual(['GET', 'POST', 'GET', 'POST']);
+  expect(await snapshot()).toEqual(before);
+
+  expect(await asPerson(raw)).toMatchObject({ status: 'connected', steps: { catalog: 'written', declaration: 'written', profile: 'written', activation: 'written' } });
+  expect(methodLog).toEqual(['GET', 'POST', 'GET', 'POST', 'GET', 'POST']);
+
+  // A profile another writer adds after this connect's declaration write is never overwritten: the connect stops instead.
+  const secondId = 'witness-loopback-second', foreign = structuredClone((await f.config()).provider_invocation_profiles.profiles[0]!);
+  Object.assign(foreign, { id: 'concurrent-writer', scopeId: 'scope-concurrent' });
+  const documents = witnessAdapters.createConfigFileDocuments;
+  const concurrent = vi.spyOn(witnessAdapters, 'createConfigFileDocuments').mockImplementation((...args) => {
+    const port = documents(...args);
+    return { ...port, async publish(input, planner) {
+      const written = await port.publish(input, planner);
+      if (input.keyPath === 'provider_catalog') {
+        const config = await f.config(); config.provider_invocation_profiles.profiles.push(foreign);
+        await writeFile(f.path, JSON.stringify(config), { mode: 0o600 });
+      }
+      return written;
+    } };
+  });
+  try {
+    await expect.soft(asPerson(() => connect(f.project, { ...command, commandId: 'witness-concurrent', model: { nativeId: secondId } }, f.options,
+      { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+        return Response.json(init.method === 'GET' ? { data: [{ id: secondId }] } : { choices: [] });
+      } } }))).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  } finally { concurrent.mockRestore(); }
+  expect.soft((await f.config()).provider_invocation_profiles.profiles).toContainEqual(foreign);
+  // One file serving as both the project and the installation settings: the connect's own write is not taken for a foreign one.
+  const sharedId = 'witness-loopback-shared', shared = { env: { ...f.options.env, DECKENT_GLOBAL_HOME: join(f.project, '.deckent') } };
+  await expect.soft(asPerson(() => connect(f.project, { ...command, commandId: 'witness-shared', model: { nativeId: sharedId } }, shared,
+    { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+      return Response.json(init.method === 'GET' ? { data: [{ id: sharedId }] } : { choices: [] });
+    } } }))).resolves.toMatchObject({ status: 'connected', steps: { declaration: 'written', profile: 'written' } });
+  // The same file read only as the installation layer (`globalOnly`): the published global write is checked against its own read.
+  const globalId = 'witness-loopback-global-only';
+  await expect.soft(asPerson(() => connect(f.project, { ...command, commandId: 'witness-global-only', model: { nativeId: globalId } }, { ...shared, globalOnly: true },
+    { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+      return Response.json(init.method === 'GET' ? { data: [{ id: globalId }] } : { choices: [] });
+    } } }))).resolves.toMatchObject({ status: 'connected', steps: { declaration: 'written', profile: 'written' } });
+  // `globalOnly` with its own installation file, no profile section and no project file yet: the first profile is written to the project
+  // file, and the connect checks that write against the file it published.
+  const ownHome = join(f.data, 'own-global'), installation: Record<string, unknown> = { ...await f.config() };
+  delete installation['provider_invocation_profiles'];
+  await mkdir(ownHome, { recursive: true, mode: 0o700 });
+  await writeFile(join(ownHome, 'config.json'), JSON.stringify(installation), { mode: 0o600 });
+  await rm(f.path); clearConfigCache();
+  const projectId = 'witness-loopback-project-profile';
+  await expect.soft(asPerson(() => connect(f.project, { ...command, commandId: 'witness-project-profile', model: { nativeId: projectId } },
+    { env: { ...f.options.env, DECKENT_GLOBAL_HOME: ownHome }, globalOnly: true }, { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+      return Response.json(init.method === 'GET' ? { data: [{ id: projectId }] } : { choices: [] });
+    } } }))).resolves.toMatchObject({ status: 'connected', steps: { declaration: 'written', profile: 'written' } });
+
+});
+
+const admitConfiguredModelActivation: typeof admit = (...args) => asPerson(() => admit(...args));
+
+const connectConfiguredModel: typeof connect = (...args) => asPerson(() => connect(...args));
+
+async function asPerson<T>(operation: () => Promise<T>): Promise<T> {
+  const witness = vi.spyOn(witnessAdapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  const markers = Object.keys(personMarkersUnset()).filter(key => process.env[key] !== undefined);
+  const values = markers.map(key => process.env[key]!);
+  for (const key of markers) delete process.env[key];
+  try { return await operation(); }
+  finally {
+    witness.mockRestore();
+    for (const [index, key] of markers.entries()) process.env[key] = values[index]!;
+  }
+}
