@@ -49,10 +49,13 @@ function configChangeSummary(subject: ConfigChangeSubject, locale: Locale, entry
     layer: subject.layer === 'global' ? t('config.surface.source.global', {}, locale) : t('config.surface.source.project', {}, locale) };
   // K3: removing an index of the marker list takes that entry out of the layer's own list (no lower layer's value comes back there). Whether the
   // layer's own array has that element is the engine's read of the raw layer (an existing JSON `null` is an element, though it shows as `null`
-  // like an absent one); only a positive "not in the layer" says nothing changes. A list the plan leaves empty names what stops applying.
+  // like an absent one); only a positive "not in the layer" says nothing changes. A list the plan leaves empty names what stops applying: for
+  // certain with one file (the approval binds its digest), else only as of this request (the other layer's file may change before the write).
+  const dropped = entry?.dropped;
   return subject.action === 'set' ? t('config.approval.summary.set', values, locale) : !isAgentEnvironmentIndex(subject.keyPath) ? t('config.approval.summary.unset', values, locale)
-    : entry?.inLayer === false ? t('config.approval.summary.unsetEntryAbsent', values, locale)
-    : entry?.dropped.length ? t('config.approval.summary.unsetEntryEmptied', { ...values, dropped: entry.dropped.join(', ') }, locale) : t('config.approval.summary.unsetEntry', values, locale);
+    : entry?.inLayer === false ? t('config.approval.summary.unsetEntryAbsent', values, locale) : !dropped ? t('config.approval.summary.unsetEntry', values, locale)
+    : entry.oneFile && dropped.length ? t('config.approval.summary.unsetEntryEmptied', { ...values, dropped: dropped.join(', ') }, locale)
+    : t('config.approval.summary.unsetEntryEmptiedOther', { ...values, dropped: dropped.length ? dropped.join(', ') : t('cli.value.none', {}, locale) }, locale);
 }
 /**
  * T3 L2 CONFIG-APPROVAL: the approval port of the configured write path — the principal's current policy decides (`evaluateConfigWrite`), the

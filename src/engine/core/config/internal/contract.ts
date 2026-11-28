@@ -51,7 +51,7 @@ export type ConfigPermissionDecision = Readonly<{ decision: 'allow' | 'require-a
 /** One key on one layer as the `/config` panel shows it: what policy says now, or `refused` (a section no write reaches, e.g. `secrets`). */
 export type ConfigWritePermission = Readonly<{ keyPath: string; layer: ConfigLayer; decision: ConfigPermissionDecision['decision'] | 'refused'; ruleId: string | null }>;
 export type ConfigChangeSubject = Extract<ApprovalSubject, { kind: 'config-change' }>;
-export interface ConfigEntryDisplay { readonly inLayer: boolean; readonly dropped: readonly string[] }
+export interface ConfigEntryDisplay { readonly inLayer: boolean; readonly dropped: readonly string[] | null; readonly oneFile: boolean }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ConfigApprovalAdmission =
   | { readonly pending: { readonly approvalId: string; readonly revision: number; readonly expiresAt: number; readonly summary: string } }
   | { readonly approved: { readonly approvalId: string; readonly actionDigest: string } };
@@ -63,8 +63,9 @@ export interface ConfigApprovalPort {
   evaluate(input: ConfigWriteInput): Promise<ConfigAuthorization>;
   /** T3 L4: the same decision for many writes of one scope under one policy read (display only: `deny` is returned, not thrown). */
   evaluateMany?(inputs: readonly ConfigWriteInput[]): Promise<readonly ConfigPermissionDecision[]>;
-  /** `entry` (display only, never stored or bound; absent: not known): whether the written layer itself holds a value at the key path, and the
-   * marker names that leave the effective `cli.agentEnvironment` when the planned document leaves that layer's own list empty (else none). */
+  /** `entry` (display only, never stored or bound; absent: not known): whether the written layer itself holds a value at the key path; when the
+   * planned document leaves that layer's own list empty (else null), the marker names that then leave the effective `cli.agentEnvironment` with the
+   * other layer as read now; and whether both layers are one file (then the approval's digest binds that other layer too). */
   admit(input: ConfigWriteInput, subject: ConfigChangeSubject, authorization: ConfigAuthorization, personDecision?: boolean, entry?: ConfigEntryDisplay): Promise<ConfigApprovalAdmission>;
 }
 /** What `submit` did: applied (with the approval it consumed, if one was needed) or nothing written and an approval pending. */

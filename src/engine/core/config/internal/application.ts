@@ -203,15 +203,16 @@ function assertSubscriptionProfilesByPerson(input: ConfigWriteInput, before: unk
   if (isAiPrincipal(input.principal) && held(before) !== held(after)) throw ErrorRegistry.createError('HEADLESS_PERSON_REQUIRED');
 }
 /** K3, the card's words only: whether the written layer's own document holds a value at `keyPath` (an existing JSON `null` list element counts)
- * and, when the planned `document` leaves that layer's marker list empty, the names the one floor rule then no longer applies (masked like `before`). */
+ * and, when the planned `document` leaves that layer's marker list empty (else null), the names the one floor rule then no longer applies with the
+ * other layer as read now (masked like `before`); `oneFile`: no separate other layer can change before the write. */
 function writtenEntry(snapshot: ConfigSnapshot, keyPath: string, document: Record<string, unknown>): ConfigEntryDisplay {
   const list = isAgentEnvironmentIndex(keyPath) ? atConfigPath(document, configPath(AGENT_ENVIRONMENT_KEY)) : undefined;
   // One file for both layers: the loader reads it once, as the installation layer, so the other copy adds nothing.
   const floor = (layer: unknown) => snapshot.oneFile ? agentEnvironmentFloor(layer, {})
     : snapshot.layer === 'global' ? agentEnvironmentFloor(layer, snapshot.project) : agentEnvironmentFloor(snapshot.global, layer);
   const kept = Array.isArray(list) && !list.length ? new Set(floor(document)) : null, dropped = kept ? floor(snapshot.document).filter(name => !kept.has(name)) : [];
-  return { inLayer: atConfigPath(snapshot.document, configPath(keyPath)) !== undefined,
-    dropped: JSON.parse(configDisplayText(snapshot, AGENT_ENVIRONMENT_KEY, dropped, Number.MAX_SAFE_INTEGER)) as string[] };
+  return { inLayer: atConfigPath(snapshot.document, configPath(keyPath)) !== undefined, oneFile: snapshot.oneFile === true,
+    dropped: kept ? JSON.parse(configDisplayText(snapshot, AGENT_ENVIRONMENT_KEY, dropped, Number.MAX_SAFE_INTEGER)) as string[] : null };
 }
 /** The approval subject of one previewed change: display copies are redacted and bounded; the exact value is bound by its digest only. */
 function configChangeSubject(snapshot: ConfigSnapshot, input: ConfigWriteInput, unset: boolean, ruleId: string): ConfigChangeSubject {

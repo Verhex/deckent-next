@@ -145,13 +145,13 @@ describe('config-change approval: request, decision, apply', () => {
     if (absent.status !== 'approval-pending') throw new Error('expected pending');
     expect(absent.approval.summary).toBe('No list entry to remove: cli.agentEnvironment.0 is not in this layer (project); the setting stays unchanged');
     // K3: an existing JSON `null` element is a real entry of the layer's array (the planner removes it, and the default markers then drop out of an
-    // installation list that becomes a valid []): the card says it is removed and names the markers that stop applying with the list left empty.
+    // installation list that becomes a valid []): the card says it is removed and names the markers that stop applying with the list left empty, as of this request.
     await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: [null] } }));
     await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: [] } })); clearConfigCache();
     await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['global:cli.agentEnvironment.0'] } }]);
     const nullEntry = await f.app.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-null', keyPath: 'cli.agentEnvironment.0' });
     if (nullEntry.status !== 'approval-pending') throw new Error('expected pending');
-    expect(nullEntry.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 null (global); the list in this layer is then empty, so these AI agent markers stop applying: CLAUDECODE, AI_AGENT, CODEX_SANDBOX, CODEX_THREAD_ID, CURSOR_AGENT, GEMINI_CLI');
+    expect(nullEntry.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 null (global); the list in this layer is then empty. Which AI agent markers still apply depends on the other layer\'s list when the change is applied; with that list as it was when this request was made, these stop applying: CLAUDECODE, AI_AGENT, CODEX_SANDBOX, CODEX_THREAD_ID, CURSOR_AGENT, GEMINI_CLI');
     // K3: the terminal write's notice after an allowed index unset in a project without the list (a hand-written file) removes nothing, and says so.
     await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT'] } }));
     await writeFile(f.path, JSON.stringify({ ...withoutList, terminal: { scopeId: 'installation' } })); clearConfigCache();
@@ -161,13 +161,22 @@ describe('config-change approval: request, decision, apply', () => {
     await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['AKIAABCDEFGHIJKLMNOP'] } })); clearConfigCache();
     await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0'] } }]);
     const masked = await f.app.submit('unset', { ...f.command, commandId: 'cmd-entry-masked', keyPath: 'cli.agentEnvironment.0' });
-    expect(masked.status === 'approval-pending' && masked.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 [REDACTED] (project); the list in this layer is then empty, so these AI agent markers stop applying: [REDACTED]');
+    expect(masked.status === 'approval-pending' && masked.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 [REDACTED] (project); the list in this layer is then empty. Which AI agent markers still apply depends on the other layer\'s list when the change is applied; with that list as it was when this request was made, these stop applying: [REDACTED]');
     // K3: one file for both layers is read once, as the installation layer: removing its last entry names the markers that drop out.
     const oneFile = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: dirname(f.path) } }, undefined, { attest: async () => true });
     await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();
     await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['global:cli.agentEnvironment.0'] } }]);
     const shared = await oneFile.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-shared', keyPath: 'cli.agentEnvironment.0' });
     expect(shared.status === 'approval-pending' && shared.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (global); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
+    // K3: with two files the approval binds only the written one, so emptying its list promises no effect: the other layer may change before the write.
+    await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['X_AGENT'] } }));
+    await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();
+    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0'] } }]);
+    const both = await f.app.submit('unset', { ...f.command, commandId: 'cmd-entry-both', keyPath: 'cli.agentEnvironment.0' });
+    expect(both.status === 'approval-pending' && both.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (project); the list in this layer is then empty. Which AI agent markers still apply depends on the other layer\'s list when the change is applied; with that list as it was when this request was made, these stop applying: none');
+    await writeFile(f.path, JSON.stringify({ ...withoutList, language: 'tr', cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();
+    const bothTr = await f.app.submit('unset', { ...f.command, commandId: 'cmd-entry-both-tr', keyPath: 'cli.agentEnvironment.0' });
+    expect(bothTr.status === 'approval-pending' && bothTr.approval.summary).toBe('liste öğesi kaldırılacak: cli.agentEnvironment.0 X_AGENT (proje); bu katmandaki liste boşalır. Hangi AI ajan işaretlerinin uygulanacağı, değişiklik uygulandığında diğer katmandaki listeye bağlıdır; bu istek oluşturulduğundaki haliyle o listeye göre uygulanmayacak işaretler: yok');
   });
 });
 
