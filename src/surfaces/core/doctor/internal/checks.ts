@@ -6,7 +6,7 @@ import { shortImageId, filesystemIdentityText } from './report.js';
 import registry from './doctor.json' with { type: 'json' };
 export const DOCTOR_NATIVE_PLUGIN_SCAN = Object.freeze(registry.nativePluginScan);
 import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages, firstJobSteps, firstJobTitle, onboardingNext } from './first-job.js';
-import type { RecoveryModeState, ProviderSpendAccountInspection } from '#engine/index.js';
+import { imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
 import { countMismatchedAttachments } from '#domain/index.js';
 import { runProgressionLines, readRunProgressionDiagnostic, recoveryRolloutSummary, recoveryStateLines } from '#surfaces/core/recovery-text/index.js';
@@ -67,6 +67,8 @@ export interface DoctorCheckFacts {
   /** `connection` (R8b): execution is configured without Docker, so work runs on a connected subscription. */
   readonly firstJob?: Readonly<{ execution: boolean; registry: boolean; connection?: boolean }> | null;
   readonly toolchainUpdateEnabled: boolean;
+  /** Owner 114: the toolchain pins whose kind runs its image (the refresh's own view); absent or null when not read. */
+  readonly toolchainImagePins?: readonly Readonly<{ provider: string; cliVersion: string }>[] | null;
   /** PRE-34: the configured worker image (evidence when the refresh marker names no version); null when no execution section sets one. */
   readonly imageId?: string | null;
   /** BR1 1c: whether the daemon has the configured image (read-only `image inspect`); null when not checked (no image, Docker not ready). */
@@ -187,14 +189,16 @@ function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): D
 }
 
 function workerKindCheck(kind: import('#engine/index.js').WorkerKindAvailability, l: Locale): DoctorCheck {
+  // Owner 114: the true reason wins over the image; a prepared profile has no rebind and its removal is not decided, so no step is invented.
+  if (kind.notRunnable) return row('work', 'work.kind', 'warning', t('worker.kind.docker-login-closed', { kind: kind.kind }, l), kind.rebind ? t('worker.kind.rebind', { kind: kind.kind }, l) : undefined);
   return row('work', 'work.kind', 'warning', kind.reason === 'image-missing'
     ? t('worker.kind.image-missing', { kind: kind.kind }, l) : t('worker.kind.image-unverified', { kind: kind.kind }, l),
   kind.rebind ? t('worker.kind.rebind', { kind: kind.kind }, l) : t('worker.kind.restore', { kind: kind.kind }, l));
 }
 
 function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
-  const rows: DoctorCheck[] = [], fix = registry.fixes.find(entry => entry.checks.includes('work.image'))?.id;
-  for (const kind of f.workerKinds ?? []) if (kind.reason) rows.push(workerKindCheck(kind, l));
+  const rows: DoctorCheck[] = [];
+  for (const kind of f.workerKinds ?? []) if (kind.reason || kind.notRunnable) rows.push(workerKindCheck(kind, l));
   if (f.budgetPeriodText) rows.push(row('work', 'work.budgetPeriod', f.providerSpending?.checkpoint ? 'ok' : 'warning', f.budgetPeriodText, f.providerSpending?.checkpoint ? undefined : scoped('deckent models create-budget --usd <amount>', f)));
   const first = firstJobSteps(firstJobStages({ execution: f.firstJob?.execution ?? true, registry: f.firstJob?.registry ?? f.poolStatus !== 'unconfigured', pool: false }, f.scopeId))[0];
   rows.push(f.poolStatus === 'unconfigured' && f.codingRepository && f.codingRepository.state !== 'done' ? row('work', 'work.pool', f.codingRepository.state === 'skipped' ? 'ok' : 'untested', messageText(f.codingRepository.reason.code, l, f.codingRepository.reason.params) ?? f.codingRepository.reason.code)
@@ -220,8 +224,9 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       lines.join(' ')));
   }
   const image = r.imageRefresh;
+  // Owner 114: a failed refresh names its code, offers no step (`toolchains update` re-pins nothing, a restart is not known to rerun it) and is not "ready".
   if (image && image.status !== 'unknown') rows.push(image.status === 'failed'
-    ? row('work', 'work.image', 'warning', t('doctor.check.image.failed', {}, l), 'deckent toolchains update', f.toolchainUpdateEnabled ? fix : undefined)
+    ? { ...row('work', 'work.image', 'warning', t('doctor.check.image.failed', { reason: terminalSafeText(image.reason ?? '-') }, l)), needsAttention: true }
     : row('work', 'work.image', 'ok', image.status === 'updating' ? t('doctor.check.image.updating', {}, l)
       : image.imageVersion || shortImageId(f.imageId) ? t('doctor.check.image.current', { version: image.imageVersion ?? shortImageId(f.imageId)! }, l) : t('doctor.check.image.currentUnnamed', {}, l)));
   rows.push(executionRow(f, l));
@@ -323,12 +328,16 @@ function executionRow(f: DoctorCheckFacts, l: Locale): DoctorCheck {
 
 function toolChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
   if (!f.toolchainsRequested || !r.toolchains) return [row('tools', 'tools.toolchains', 'untested', t('doctor.check.toolchains.notRequested', {}, l), 'deckent doctor --toolchains')];
-  const fix = f.toolchainUpdateEnabled ? registry.fixes.find(entry => entry.checks.includes('tools.toolchains'))?.id : undefined;
+  const fix = registry.fixes.find(entry => entry.checks.includes('tools.toolchains'))?.id;
+  // Owner 114: the image update (step and card) is offered only with the update policy on and an image pin of the provider behind (what the refresh
+  // builds); update.mode=off returns `disabled`, a connected or login-closed pin alone is never rebuilt, and pins not read offer nothing.
+  const behind = f.toolchainUpdateEnabled && f.toolchainImagePins ? imageProvidersBehind(f.toolchainImagePins, r.toolchains) : [];
   return r.toolchains.providers.map(entry => {
-    const params = { provider: entry.provider, latest: entry.latest?.version ?? '-', reason: entry.reason ?? entry.status };
+    const params = { provider: entry.provider, latest: entry.latest?.version ?? '-', reason: entry.reason ?? entry.status }, image = behind.includes(entry.provider);
     if (entry.status === 'fresh' || entry.status === 'ahead') return row('tools', 'tools.toolchains', 'ok', t('doctor.check.toolchains.fresh', params, l));
-    if (entry.status === 'stale') return row('tools', 'tools.toolchains', 'warning', t('doctor.check.toolchains.stale', params, l), 'deckent toolchains update', fix);
-    if (entry.status === 'unparsed' || entry.status === 'unsupported') return row('tools', 'tools.toolchains', 'warning', t('doctor.check.toolchains.unreadable', params, l), 'deckent doctor --toolchains --verbose');
+    if (entry.status === 'stale') return row('tools', 'tools.toolchains', 'warning', t('doctor.check.toolchains.stale', params, l), image ? 'deckent toolchains update' : undefined, image ? fix : undefined);
+    if (entry.status === 'unparsed' || entry.status === 'unsupported') return row('tools', 'tools.toolchains', 'warning', t('doctor.check.toolchains.unreadable', params, l),
+      image ? 'deckent toolchains update' : 'deckent doctor --toolchains --verbose', image ? fix : undefined);
     if (entry.status === 'not-admitted') return row('tools', 'tools.toolchains', 'untested', t('doctor.check.toolchains.notAdmitted', params, l));
     if (entry.status === 'disabled') return row('tools', 'tools.toolchains', 'untested', t('doctor.check.toolchains.disabled', params, l));
     return row('tools', 'tools.toolchains', 'untested', t('doctor.check.toolchains.unknown', params, l));
@@ -370,7 +379,7 @@ const groupWord = (group: DoctorGroup, l: Locale) => group === 'setup' ? t('doct
 export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly DoctorCheck[], locale: Locale): readonly DoctorCheck[] {
   const pool = checks.find(check => check.id === 'work.pool');
   const worker = f.workerReadiness, kind = f.workerKinds?.find(value => value.kind === firstJobKind);
-  const kindCheck = kind?.reason ? workerKindCheck(kind, locale) : undefined;
+  const kindCheck = kind?.reason || kind?.notRunnable ? workerKindCheck(kind, locale) : undefined;
   const startupBlock = checks.find(check => check.id === 'setup.startability' && check.state === 'error');
   const docker = f.firstWorkerImage ? checks.find(check => check.id === 'work.docker') : undefined;
   const image = f.firstWorkerImage === 'configured' ? checks.find(check => check.id === 'work.workerImage') : undefined;
@@ -388,7 +397,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
-    : kind?.reason === 'image-missing' && kindCheck ? blocked(kindCheck.text, kindCheck.next)
+    : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)
     : docker && (docker.state === 'error' || docker.state === 'warning') ? blocked(docker.text, docker.next)
     : startupBlock ? blocked(startupBlock.text, startupBlock.next)
     : workerRow ? workerRow
