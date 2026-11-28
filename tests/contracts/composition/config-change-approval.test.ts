@@ -1,5 +1,5 @@
 import { terminalApproval } from '../support/terminal-runtime-client.js';
-import { configPanelPort } from '#surfaces/core/config/index.js';
+import { configPanelPort, terminalConfigWrite } from '#surfaces/core/config/index.js';
 import { cachePanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { planConfiguredProfileCache } from '#composition/core/model-connect/index.js';
 import { anthropicPublishedTariff } from '#adapters/core/provider-anthropic-messages/index.js';
@@ -128,6 +128,46 @@ describe('config-change approval: request, decision, apply', () => {
     await f.decide(pending.approval.approvalId, 'allow', 'decide-unset');
     expect(await f.app.submit('unset', { ...f.command, commandId: 'cmd-unset', keyPath: 'max_workers', expect: pending.expect })).toMatchObject({ status: 'applied' });
     expect(JSON.parse((await bytesOf(f.path))!).max_workers).toBeUndefined();
+    // K3: an index of the floored marker list: the card's before is the written layer's own element, and an index unset says what really goes.
+    const installed = resolveGlobalConfigPaths(f.options.env).platformPath; await mkdir(dirname(installed), { recursive: true });
+    await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT'] } }));
+    await writeFile(f.path, JSON.stringify({ ...JSON.parse((await bytesOf(f.path))!), cli: { agentEnvironment: ['MY_AGENT', 'B_AGENT'] } })); clearConfigCache();
+    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: ['installation'], principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0'] } }]);
+    const entry = await f.app.submit('set', { ...f.command, commandId: 'cmd-entry', keyPath: 'cli.agentEnvironment.0', value: 'NEW_AGENT' });
+    const removal = await f.app.submit('unset', { ...f.command, commandId: 'cmd-entry-unset', keyPath: 'cli.agentEnvironment.0' });
+    if (entry.status !== 'approval-pending' || removal.status !== 'approval-pending') throw new Error('expected pending');
+    expect(entry.approval.summary).toBe('Setting will change: cli.agentEnvironment.0 MY_AGENT → NEW_AGENT (project)');
+    expect(removal.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 MY_AGENT (project); the entries after it move up one place');
+    // K3: a layer that never wrote the list: the planner changes nothing, so the card says there is no such entry instead of promising a removal.
+    const withoutList = JSON.parse((await bytesOf(f.path))!) as Record<string, unknown>; delete withoutList['cli'];
+    await writeFile(f.path, JSON.stringify(withoutList)); clearConfigCache();
+    const absent = await f.app.submit('unset', { ...f.command, commandId: 'cmd-entry-absent', keyPath: 'cli.agentEnvironment.0' });
+    if (absent.status !== 'approval-pending') throw new Error('expected pending');
+    expect(absent.approval.summary).toBe('No list entry to remove: cli.agentEnvironment.0 is not in this layer (project); the setting stays unchanged');
+    // K3: an existing JSON `null` element is a real entry of the layer's array (the planner removes it, and the default markers then drop out of an
+    // installation list that becomes a valid []): the card says it is removed and names the markers that stop applying with the list left empty.
+    await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: [null] } }));
+    await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: [] } })); clearConfigCache();
+    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['global:cli.agentEnvironment.0'] } }]);
+    const nullEntry = await f.app.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-null', keyPath: 'cli.agentEnvironment.0' });
+    if (nullEntry.status !== 'approval-pending') throw new Error('expected pending');
+    expect(nullEntry.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 null (global); the list in this layer is then empty, so these AI agent markers stop applying: CLAUDECODE, AI_AGENT, CODEX_SANDBOX, CODEX_THREAD_ID, CURSOR_AGENT, GEMINI_CLI');
+    // K3: the terminal write's notice after an allowed index unset in a project without the list (a hand-written file) removes nothing, and says so.
+    await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT'] } }));
+    await writeFile(f.path, JSON.stringify({ ...withoutList, terminal: { scopeId: 'installation' } })); clearConfigCache();
+    const terminal = { root: f.root, env: f.options.env, stdin: { isTTY: true }, stdout: { isTTY: true, write: () => true }, configApplication: () => f.app, resolveConfigPrincipal: async () => f.command.principal };
+    expect((await terminalConfigWrite(f.root, { action: 'unset', keyPath: 'cli.agentEnvironment.0' }, terminal, f.options, 'en')).lines[0]).toMatch(/^No list entry removed: cli\.agentEnvironment\.0 was not in project;/u);
+    // K3: the names that stop applying are masked like the card's before (a marker name can look like a credential).
+    await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['AKIAABCDEFGHIJKLMNOP'] } })); clearConfigCache();
+    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0'] } }]);
+    const masked = await f.app.submit('unset', { ...f.command, commandId: 'cmd-entry-masked', keyPath: 'cli.agentEnvironment.0' });
+    expect(masked.status === 'approval-pending' && masked.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 [REDACTED] (project); the list in this layer is then empty, so these AI agent markers stop applying: [REDACTED]');
+    // K3: one file for both layers is read once, as the installation layer: removing its last entry names the markers that drop out.
+    const oneFile = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: dirname(f.path) } }, undefined, { attest: async () => true });
+    await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();
+    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['global:cli.agentEnvironment.0'] } }]);
+    const shared = await oneFile.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-shared', keyPath: 'cli.agentEnvironment.0' });
+    expect(shared.status === 'approval-pending' && shared.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (global); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
   });
 });
 

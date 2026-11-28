@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
-import { configDisplayView, getConfigValue, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
@@ -68,6 +68,11 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     // so the dispatcher's non-healing language/identity probe cannot preempt recovery or inspect project for --global.
     await context.loadInstallationIdentity?.(root, { env, heal: false, globalOnly: parsed.global });
     const display = configDisplayView(config);
+    // K3: an index of the floored marker list is the written layer's own element (the one `set`/`unset` edit), from the same field view as `explain`.
+    if (keyPath !== undefined && isAgentEnvironmentIndex(keyPath) && context.configApplication) {
+      const [field] = (await context.configApplication(root, { ...options, globalOnly: parsed.global }).inspect({ keyPath, layer: parsed.global ? 'global' : 'project' })).fields;
+      emit(field?.value ?? null, { ...sinks, mode: config.output_mode, render: data => data === null ? t('config.surface.notDefined', {}, locale) : formatValue(data) }); return;
+    }
     let value: unknown;
     try { value = keyPath === undefined ? display : getConfigValue(display, keyPath); }
     catch (error) {
@@ -118,15 +123,15 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   if (!context.resolveConfigPrincipal) throw ErrorRegistry.createError('CLI_USAGE');
   const principal = await context.resolveConfigPrincipal(root, scopeId, options), input = { keyPath, layer, principal, scopeId,
     commandId: parsed.commandId ?? randomUUID(), ...(parsed.expect === undefined ? {} : { expect: parsed.expect === 'absent' ? null : parsed.expect }) };
-  const field = await app.explain({ keyPath });
+  const field = await app.explain({ keyPath }), held = action === 'unset' ? await heldElement(app, keyPath, layer) : undefined;
   // T3 L2: a policy `require-approval` opens a config-change approval and writes nothing; the same command (`--command-id`, `--expect`) applies it once allowed.
   const outcome = await app.submit(action, action === 'set' ? { ...input, value } : input);
   if (outcome.status === 'approval-pending') { emit(outcome, { ...sinks, render: () => renderConfigPending(outcome, locale, 'cli').join('\n') }); return; }
   const { result } = outcome;
-  const remaining = action === 'unset' ? await app.explain({ keyPath }) : undefined;
+  const remaining = action !== 'unset' ? undefined : isAgentEnvironmentIndex(keyPath) ? await layerElement(app, keyPath, layer) : await app.explain({ keyPath });
   // A restart-apply change is compared with the running service's own fingerprint, so "restart" is a measured state, not a standing hint.
   const service = field.apply === 'restart' ? await configServiceState(root, options, context.describeRuntimeService) : null;
-  emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}) }, { ...sinks, render: () => renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining).join('\n') });
+  emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}) }, { ...sinks, render: () => renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)).join('\n') });
   if (!parsed.json && registersOperations(keyPath) && person()) await offerOperationsBaseline(context, root, options, locale, sinks);
 }
 /** BeUser ZEY-02: after registering operations the person who lacks their cells gets the founder-baseline card at once (the installer's own plan). */
@@ -136,7 +141,7 @@ async function offerOperationsBaseline(context: ConfigCommandContext, root: stri
   if (!offer) return;
   const ttlMs = (await loadConfig(root, options)).approvals.sessionTtlMs;
   const answer = await askCliCard({ title: offer.title, body: [...offer.lines], options: [{ id: 'apply', label: t('cli.init.policyModes.cardApply', {}, locale), role: 'yes' },
-    { id: 'no', label: t('cli.init.policyModes.cardNo', {}, locale), role: 'no' }] }, { locale, env: context.env ?? process.env, signal: AbortSignal.timeout(ttlMs) });
+    { id: 'no', label: t('cli.init.policyModes.cardNo', {}, locale), role: 'no' }] }, { locale, env: context.env ?? process.env, agentEnvironment: context.agentEnvironment, signal: AbortSignal.timeout(ttlMs) });
   const lines = answer === 'apply' ? await applyOperationsBaseline(root, context.openOwnerBaselineInstallation!, offer, locale) : [offer.later];
   emit(lines.join('\n'), { ...sinks, json: false });
 }
@@ -187,12 +192,27 @@ async function openPanel(context: ConfigCommandContext, root: string, options: C
   const lines = written.length ? written : pushed;
   if (lines.length) emit(lines.join('\n'), { ...sinks, json: false });
 }
+/** K3: the written layer read right before an index unset of the marker list (its digest binds it to the bytes the write replaced). */
+const heldElement = (app: ConfigApplication, keyPath: string, layer: 'project' | 'global') => isAgentEnvironmentIndex(keyPath) ? app.inspect({ keyPath, layer }) : undefined;
+/** K3: what an index unset did, on positive evidence only: the read must be of exactly the replaced bytes (its digest) and have the index's row;
+ * nothing when that row has no value, removed when it has one (a JSON `null` too); otherwise (no row, or the layer changed after the read) unknown. */
+function entryOutcome(held: Awaited<ReturnType<typeof heldElement>>, keyPath: string, result: { readonly beforeDigest: string | null }) {
+  if (!held) return undefined;
+  const row = held.digest === result.beforeDigest ? held.fields.find(item => item.key === keyPath) : undefined;
+  return !row ? 'unknown' as const : row.value === undefined ? 'nothing' as const : 'removed' as const;
+}
+/** K3: what an index unset of the marker list leaves in the written layer (null when the reader returns no row for that index). */
+const layerElement = async (app: ConfigApplication, keyPath: string, layer: 'project' | 'global') => (await app.inspect({ keyPath, layer })).fields.find(item => item.key === keyPath) ?? null;
+/** `remaining`: undefined after a `set`; after an `unset` the view of what is left (null: an index whose row was not returned, shown as "-");
+ * `entry`: what an index unset of the marker list did (`entryOutcome`). */
 function renderConfigChanged(keyPath: string, layer: 'project' | 'global', apply: 'live' | 'restart', result: { readonly backupPath: string | null; readonly overridden: boolean },
-  service: Awaited<ReturnType<typeof configServiceState>>, locale: Locale, remaining?: ConfigFieldView): string[] {
+  service: Awaited<ReturnType<typeof configServiceState>>, locale: Locale, remaining?: ConfigFieldView | null, entry?: ReturnType<typeof entryOutcome>): string[] {
   const values = { key: keyPath, layer: sourceWord(layer, locale), apply: applyWord(apply, locale, keyPath), backup: result.backupPath ?? '-' };
-  return [remaining ? t('config.surface.removed', { ...values, value: remaining.value === undefined ? t('config.surface.notDefined', {}, locale)
-    : terminalSafeText(configValueWord(remaining.value, remaining.redacted, locale)), source: sourceWord(remaining.source, locale) }, locale)
-    : t('config.surface.changed', values, locale),
+  const shown = (view: ConfigFieldView) => view.value === undefined ? t('config.surface.notDefined', {}, locale) : terminalSafeText(configValueWord(view.value, view.redacted, locale));
+  return [remaining === undefined ? t('config.surface.changed', values, locale) : entry === 'nothing' ? t('config.surface.removedNothing', values, locale)
+    : entry === 'unknown' ? t('config.surface.removedUnknown', { ...values, value: remaining ? shown(remaining) : '-' }, locale)
+    : remaining === null || isAgentEnvironmentIndex(keyPath) ? t('config.surface.removedEntry', { ...values, value: remaining ? shown(remaining) : '-' }, locale)
+    : t('config.surface.removed', { ...values, value: shown(remaining), source: sourceWord(remaining.source, locale) }, locale),
     ...applyGuidance(apply, locale, keyPath),
     ...(result.overridden ? [t('config.surface.overridden', {}, locale)] : []),
     ...(service ? [{ current: t('config.surface.service.current', {}, locale), stale: t('config.surface.service.stale', {}, locale),
@@ -232,6 +252,7 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const layer = request.layer ?? 'project';
   const key = JSON.stringify([root, scopeId, request.action, layer, request.keyPath, request.value ?? null]), pending = pendingWrites.get(key);
+  const held = request.action === 'unset' && context.configApplication ? await heldElement(context.configApplication(root, options), request.keyPath, layer) : undefined;
   let outcome: ConfigChangeOutcome;
   try { outcome = await configWrite(root, { ...request, layer, scopeId, ...(pending ? { commandId: pending.commandId, expect: pending.expect } : {}) }, context, options); }
   catch (error) { pendingWrites.delete(key); throw error; }
@@ -248,8 +269,9 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
     return { status: outcome.status, lines, approvalId: outcome.approval.approvalId };
   }
   pendingWrites.delete(key);
-  const field = await context.configApplication!(root, options).explain({ keyPath: request.keyPath });
-  return { status: outcome.status, lines: renderConfigChanged(request.keyPath, layer, field.apply, outcome.result, null, locale, request.action === 'unset' ? field : undefined), approvalId: outcome.approvalId };
+  const app = context.configApplication!(root, options), field = await app.explain({ keyPath: request.keyPath });
+  const remaining = request.action !== 'unset' ? undefined : isAgentEnvironmentIndex(request.keyPath) ? await layerElement(app, request.keyPath, layer) : field;
+  return { status: outcome.status, lines: renderConfigChanged(request.keyPath, layer, field.apply, outcome.result, null, locale, remaining, entryOutcome(held, request.keyPath, outcome.result)), approvalId: outcome.approvalId };
 }
 
 /** `/config key=value` (T3 L4 shortcut): the key's schema reads the text (the text itself, else its JSON); the project layer is written. */
