@@ -284,7 +284,7 @@ describe('doctor subscription rows (pure)', () => {
       .toContain('; ağ: sağlayıcı izin listesi dışında 1 bağlantı reddedildi (adresler: -)');
     expect(doctorChecks(report, facts({ headlessLogins: [{ ...login, egress: null }] }), 'en').find(row => row.id === 'work.brainLogin')?.text).not.toContain('network');
   });
-  it('tool rows: the update fix only with an image pin behind, not-admitted and offline are "not tested" in words (no raw status code)', () => {
+  it('tool rows: the update step and fix only with the policy on and an image pin behind, not-admitted and offline are "not tested" in words (no raw status code)', () => {
     const toolchains = { mode: 'report', registryEndpoint: 'https://registry.npmjs.org', providers: [
       { provider: 'claude', status: 'stale', admitted: [], latest: { version: '2.9.0' } }, { provider: 'codex', status: 'not-admitted', admitted: [], latest: null },
       { provider: 'cursor', status: 'unknown-offline', reason: 'CURRENCY_UNKNOWN_OFFLINE', admitted: [], latest: null }] };
@@ -292,15 +292,20 @@ describe('doctor subscription rows (pure)', () => {
     expect(rows.map(row => [row.state, row.fix ?? null])).toEqual([['warning', 'toolchain-update'], ['untested', null], ['untested', null]]);
     expect(rows[1]!.text).toBe('codex: bu kurulumda kabul edilmiş sürüm yok, karşılaştırılacak bir şey yok');
     expect(rows.map(row => row.text).join('\n')).not.toContain('not-admitted');
-    expect(doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainUpdateEnabled: false, toolchainImagePins: [{ provider: 'claude', cliVersion: '2.8.0' }] }), 'en').find(row => row.id === 'tools.toolchains')?.fix).toBeUndefined();
+    // Astra 3841 P2: with update.mode=off the same stale row and the same image pin behind offer no step either (the update would return `disabled`).
+    expect(doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainUpdateEnabled: false, toolchainImagePins: [{ provider: 'claude', cliVersion: '2.8.0' }] }), 'en')
+      .find(row => row.id === 'tools.toolchains')).toEqual({ group: 'tools', id: 'tools.toolchains', state: 'warning', text: 'claude: a newer version exists (2.9.0)' });
     // Owner 114 (Astra 3835 P2; this declaration pinned the offer on every stale row): with no image pin behind (none, an image pin already current while
     // a connected pin is stale, or pins not read) the row keeps informing but offers no image update; an unreadable row with one behind offers it.
     for (const pins of [[], [{ provider: 'claude', cliVersion: '2.9.0' }], undefined]) expect(doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainImagePins: pins }), 'en')
       .find(row => row.id === 'tools.toolchains')).toEqual({ group: 'tools', id: 'tools.toolchains', state: 'warning', text: 'claude: a newer version exists (2.9.0)' });
     const unparsed = { ...toolchains, providers: [{ provider: 'codex', status: 'unparsed', admitted: [], latest: { version: '0.156.0' } }] };
-    expect([[{ provider: 'codex', cliVersion: 'codex-cli 0.155.1' }], []].map(pins => doctorChecks({ ...report, toolchains: unparsed } as never, facts({ toolchainsRequested: true, toolchainImagePins: pins }), 'en')
-      .find(row => row.id === 'tools.toolchains')).map(row => [row?.state, row?.next, row?.fix ?? null])).toEqual([['warning', 'deckent toolchains update', 'toolchain-update'],
-      ['warning', 'deckent doctor --toolchains --verbose', null]]);
+    // The same unreadable row and the same codex image pin behind: the update with the policy on, the verbose diagnosis with update.mode=off.
+    const codexPin = [{ provider: 'codex', cliVersion: 'codex-cli 0.155.1' }];
+    expect(([[codexPin, true], [codexPin, false], [[], true]] as const).map(([pins, on]) => doctorChecks({ ...report, toolchains: unparsed } as never,
+      facts({ toolchainsRequested: true, toolchainUpdateEnabled: on, toolchainImagePins: pins }), 'en').find(row => row.id === 'tools.toolchains'))
+      .map(row => [row?.state, row?.next, row?.fix ?? null])).toEqual([['warning', 'deckent toolchains update', 'toolchain-update'],
+      ['warning', 'deckent doctor --toolchains --verbose', null], ['warning', 'deckent doctor --toolchains --verbose', null]]);
   });
   it('fixes come from the registry: the hard-floor item is listed and never offered, chmod waits for its policy action', async () => {
     expect(DOCTOR_FIXES.find(fix => fix.id === 'audit-rebaseline')?.hardFloor).toBe(true);

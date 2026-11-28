@@ -328,10 +328,10 @@ function executionRow(f: DoctorCheckFacts, l: Locale): DoctorCheck {
 
 function toolChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
   if (!f.toolchainsRequested || !r.toolchains) return [row('tools', 'tools.toolchains', 'untested', t('doctor.check.toolchains.notRequested', {}, l), 'deckent doctor --toolchains')];
-  const fix = f.toolchainUpdateEnabled ? registry.fixes.find(entry => entry.checks.includes('tools.toolchains'))?.id : undefined;
-  // Owner 114: the image update is offered only for a provider with an image pin behind (what the refresh builds); a connected or login-closed pin
-  // alone is never rebuilt, and pins not read offer nothing.
-  const behind = f.toolchainImagePins ? imageProvidersBehind(f.toolchainImagePins, r.toolchains) : [];
+  const fix = registry.fixes.find(entry => entry.checks.includes('tools.toolchains'))?.id;
+  // Owner 114: the image update (step and card) is offered only with the update policy on and an image pin of the provider behind (what the refresh
+  // builds); update.mode=off returns `disabled`, a connected or login-closed pin alone is never rebuilt, and pins not read offer nothing.
+  const behind = f.toolchainUpdateEnabled && f.toolchainImagePins ? imageProvidersBehind(f.toolchainImagePins, r.toolchains) : [];
   return r.toolchains.providers.map(entry => {
     const params = { provider: entry.provider, latest: entry.latest?.version ?? '-', reason: entry.reason ?? entry.status }, image = behind.includes(entry.provider);
     if (entry.status === 'fresh' || entry.status === 'ahead') return row('tools', 'tools.toolchains', 'ok', t('doctor.check.toolchains.fresh', params, l));
