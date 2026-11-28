@@ -3,7 +3,7 @@ import { ModelCatalogError, identitySchema, parseModelCatalogActivationRecord, p
   parseModelCatalogReceipt, planModelCatalogRegistration, transitionModelCatalogActivation, exactModelIdSchema,
   type ModelCatalogActivationRecord, type ModelCatalogChannelRecord, type ModelCatalogChange, type ModelCatalogModelRecord,
   type ModelCatalogReceipt } from '#domain/index.js';
-import { refuseRetiredModelActivation, sameModelCatalogRequest, type ModelCatalogAdmission, type ModelCatalogReader, type ModelCatalogResult,
+import { catalogModelKey, isRetiredCatalogModel, refuseRetiredModelActivation, sameModelCatalogRequest, type ModelCatalogAdmission, type ModelCatalogReader, type ModelCatalogResult,
   type ModelCatalogStore } from '#engine/index.js';
 import { ledgerTransaction, sqliteFailure } from '#adapters/core/sqlite-ledger/index.js';
 
@@ -49,6 +49,14 @@ class CatalogRows {
     return decode(row, parseModelCatalogActivationRecord, value => value.scopeId === scopeId && value.channelId === channelId
       && value.modelId === modelId && value.revision === row!['revision'] && value.state === row!['state']);
   }
+  /** Any scope's active row of this model. The only index is the primary key (scope, channel, model), so the scopes holding rows are walked
+   * over it and each is probed by key: about 2 index seeks per such scope, whatever the number of rows each scope holds. */
+  activeInAnyScope(channelId: string, modelId: string): boolean {
+    return this.db.prepare(`WITH RECURSIVE scope(id) AS (SELECT MIN(scope_id) FROM model_catalog_activations UNION ALL
+      SELECT (SELECT MIN(scope_id) FROM model_catalog_activations WHERE scope_id>scope.id) FROM scope WHERE scope.id IS NOT NULL)
+      SELECT 1 FROM scope JOIN model_catalog_activations a ON a.scope_id=scope.id AND a.channel_id=? AND a.model_id=? WHERE a.state='active' LIMIT 1`)
+      .get(channelId, modelId) !== undefined;
+  }
 }
 
 export class SqliteModelCatalogReader extends CatalogRows implements ModelCatalogReader {
@@ -62,6 +70,9 @@ export class SqliteModelCatalogReader extends CatalogRows implements ModelCatalo
   async models(channelId: string) { try { return Object.freeze(this.modelRows(id(channelId))); } catch (error) { return failure(error); } }
   async activation(scopeId: string, channelId: string, modelId: string | null) {
     try { return this.activationRow(id(scopeId), id(channelId), modelId === null ? null : modelKey(modelId)); } catch (error) { return failure(error); }
+  }
+  async activeAnywhere(channelId: string, modelId: string) {
+    try { return this.activeInAnyScope(id(channelId), modelKey(modelId)); } catch (error) { return failure(error); }
   }
   close(): void { this.db.close(); }
 }
@@ -85,7 +96,18 @@ export class SqliteModelCatalogStore extends CatalogRows implements ModelCatalog
         const changes: ModelCatalogChange[] = [];
         if (command.action === 'register') {
           // Planned (and its merged channel invariants checked) inside this IMMEDIATE transaction, against the rows it will replace.
-          const plan = planModelCatalogRegistration(command, { channel: channelId => this.channelRow(channelId), models: channelId => this.modelRows(channelId) });
+          const stored = new Map<string, ReadonlyMap<string, ModelCatalogModelRecord>>();
+          const plan = planModelCatalogRegistration(command, { channel: channelId => this.channelRow(channelId), models: channelId => {
+            const rows = this.modelRows(channelId); stored.set(channelId, new Map(rows.map(row => [row.modelId, row]))); return rows; } });
+          // An un-retire with an active row that the engine did not admit under the witness means the state changed since its read. The
+          // lifecycle day is read once, here under the lock: the UTC day may have turned since admission.
+          const nowMs = admission.now?.() ?? admission.admittedAtMs;
+          for (const record of plan.models) {
+            const prior = stored.get(record.channelId)?.get(record.modelId);
+            if (prior && isRetiredCatalogModel(prior, nowMs) && !isRetiredCatalogModel(record, nowMs)
+              && this.activeInAnyScope(record.channelId, record.modelId) && !admission.unretired?.includes(catalogModelKey(record.channelId, record.modelId)))
+              throw new ModelCatalogError('MODEL_CATALOG_REVISION_CONFLICT');
+          }
           for (const record of plan.channels) {
             const written = this.db.prepare(`INSERT INTO model_catalog_channels(channel_id,revision,record) VALUES(?,?,?)
               ON CONFLICT(channel_id) DO UPDATE SET revision=excluded.revision,record=excluded.record WHERE revision=excluded.revision-1`)

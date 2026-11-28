@@ -16,6 +16,8 @@ import { main } from '../../../src/surfaces/index.js';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
 import { modelActivationTargetId, modelCatalogTargetId } from '#engine/index.js';
 import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
+import { mcpApplications } from '#composition/core/mcp/index.js';
+import { mcpPrincipalRef } from '#domain/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 
 /** WORKER-CURRENCY-2: the ledger model catalog through CLI `models catalog`, MCP and SDK — one application contract, one authority. */
@@ -153,13 +155,29 @@ describe.skipIf(process.platform === 'win32')('model catalog operator surface (W
     expect(refusedEn.code).toBe(1); expect(refusedEn.stderr).toContain('Model claude-haiku-4-5-20251001 was retired on 2026-10-15; it cannot be activated');
     expect(refusedTr.stderr).toContain('claude-haiku-4-5-20251001 modeli 2026-10-15 tarihinde emekliye ayrıldı');
     // A model turned on before its retirement is still turned off: activate it while current, record its retirement, then deactivate.
-    const register = async (commandId: string, retiredOn: string | null) => { const catalog = await seedCatalog(); catalog.revision = commandId;
+    const register = async (commandId: string, retiredOn: string | null, state = retiredOn ? 'retired' : 'active') => { const catalog = await seedCatalog(); catalog.revision = commandId;
       Object.assign(catalog.providers[0].models.find((model: { nativeId: string }) => model.nativeId === 'claude-haiku-4-5-20251001').lifecycle,
-        retiredOn ? { state: 'retired', retiredOn, retireNotBefore: retiredOn } : { state: 'active', retiredOn: null, retireNotBefore: '2099-01-01' });
+        retiredOn ? { state, retiredOn, retireNotBefore: retiredOn } : { state, retiredOn: null, retireNotBefore: '2099-01-01' });
       await applyModelCatalog(admin.project, { schemaVersion: 1, commandId, scopeId: 's', action: 'register', catalog }, admin.options); };
     await register('current', null);
     expect((await admin.cli('activate', '--scope', 's', '--channel', SEED_CHANNEL, '--model', 'claude-haiku-4-5-20251001', '--command-id', 'r2', '--expected-revision', '0')).code).toBe(0);
     await register('retired', '2026-10-15');
+    // K5: a register that turns this retired model current again while its activation row is on needs the person; without, nothing is written.
+    const revived = admin.tables();
+    await expect.soft(register('revive-unwitnessed', null)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect.soft(admin.tables()).toEqual(revived);
+    await expect(asPerson(() => register('revive-witnessed', null))).resolves.toBeUndefined();
+    await register('retired-again', '2026-10-15');
+    // A re-delivery of the completed un-retire replays without the witness (its receipt is read first); nothing is written.
+    const replayed = admin.tables();
+    await expect.soft(register('revive-witnessed', null)).resolves.toBeUndefined();
+    expect.soft(admin.tables()).toEqual(replayed);
+    // The writer's own floor: when the read before it misses the active row, the writer still refuses an un-retire it was not given.
+    const openReader = witnessAdapters.openSqliteModelCatalogReader;
+    const blind = vi.spyOn(witnessAdapters, 'openSqliteModelCatalogReader').mockImplementation(async (...args) =>
+      Object.assign(await openReader(...args), { activeAnywhere: async () => false }));
+    try { await expect.soft(register('revive-blind', null)).rejects.toMatchObject({ code: 'MODEL_CATALOG_REVISION_CONFLICT' }); } finally { blind.mockRestore(); }
+    expect.soft(admin.tables()).toEqual(replayed);
     expect((await admin.cli('deactivate', '--scope', 's', '--channel', SEED_CHANNEL, '--model', 'claude-haiku-4-5-20251001', '--command-id', 'r3', '--expected-revision', '1')).code).toBe(0);
     // Reopening a channel would also make its already-active worker reachable again.
     const channelArgs = ['--scope', 's', '--channel', SEED_CHANNEL];
@@ -177,6 +195,32 @@ describe.skipIf(process.platform === 'win32')('model catalog operator surface (W
     // Usage errors never reach the application.
     for (const argv of [['activate', '--scope', 's', '--channel', SEED_CHANNEL, '--command-id', 'x'], ['register', '--scope', 's', '--command-id', 'x'],
       ['register', '--scope', 's', '--command-id', 'x', '--seed', 'a', '--file', 'b'], ['list']]) expect((await admin.cli(...argv)).code).toBe(2);
+    // K5 across scopes: an active row held only by another scope, sorting before ('a') or after ('z') every other scope, still needs the person.
+    const row = (sql: string, ...values: string[]) => { const db = new DatabaseSync(admin.path); try { db.prepare(sql).run(...values); } finally { db.close(); } };
+    for (const scopeId of ['a', 'z']) {
+      row(`INSERT INTO model_catalog_activations VALUES(?,?,?,1,'active',?)`, scopeId, SEED_CHANNEL, 'claude-haiku-4-5-20251001',
+        JSON.stringify({ schemaVersion: 1, scopeId, channelId: SEED_CHANNEL, modelId: 'claude-haiku-4-5-20251001', revision: 1, state: 'active' }));
+      const held = admin.tables();
+      await expect.soft(register(`revive-${scopeId}`, null)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+      expect.soft(admin.tables()).toEqual(held);
+      if (scopeId === 'a') row('DELETE FROM model_catalog_activations WHERE scope_id=?', 'a');
+    }
+    // The UTC day turns between the permission decision and the write lock: the writer reads the lifecycle day after the lock, so dropping a
+    // retirement that has arrived by then is an un-retire nobody witnessed.
+    // Both days come from one controlled clock: the first is pinned before the dated register, the second only at the write lock.
+    const first = Date.now(), late = first + 86_400_000, clock = vi.spyOn(Date, 'now').mockReturnValue(first), openStore = witnessAdapters.openSqliteModelCatalogStore;
+    let dated: unknown;
+    try {
+      await asPerson(() => register('dated', new Date(late).toISOString().slice(0, 10), 'active'));
+      dated = admin.tables();
+      const lock = vi.spyOn(witnessAdapters, 'openSqliteModelCatalogStore').mockImplementation((...args) => { clock.mockReturnValue(late); return openStore(...args); });
+      try { await expect.soft(register('undated', null)).rejects.toMatchObject({ code: 'MODEL_CATALOG_REVISION_CONFLICT' }); } finally { lock.mockRestore(); }
+    } finally { clock.mockRestore(); }
+    expect.soft(admin.tables()).toEqual(dated);
+    // With no active row anywhere, an un-retire stays allowed without the person.
+    row('DELETE FROM model_catalog_activations WHERE scope_id=?', 'z');
+    await register('retired-last', '2026-10-15');
+    await expect(register('revive-nowhere', null)).resolves.toBeUndefined();
   });
   it('deactivates without an audit seal and preserves the parent-first partial result', async () => {
     const f = await declaredFixture();
@@ -573,6 +617,25 @@ describe.skipIf(process.platform === 'win32')('model catalog operator surface (W
       expect(retired.isError).toBe(true); expect(JSON.stringify(retired.content)).toContain('MODEL_CATALOG_MODEL_RETIRED');
       expect(JSON.stringify(retired.content)).toContain('The current model of its family is claude-haiku-5-5.');
     } finally { await session.close(); }
+    // The production MCP actor (mcpApplications): authorization comes before the receipt, so without a grant of its own even a completed
+    // command is POLICY_DENIED; granted, the person's completed 'mcp-seed' is another actor's command, and its own command replays.
+    const policyPath = join(admin.project, 'd', 'policy.json'), personOnly = await readFile(policyPath, 'utf8'), catalog = await seedCatalog();
+    const actor = await mcp(mcpApplications({ applyModelCatalog: command => applyModelCatalog(admin.project, command, admin.options) as never }));
+    const call = (commandId: string) => actor.client.callTool({ name: 'apply_model_catalog', arguments: { schemaVersion: 1, commandId, scopeId: 's', action: 'register', catalog } });
+    try {
+      expect(JSON.stringify(await call('mcp-seed'))).toContain('POLICY_DENIED');
+      const mcpRef = mcpPrincipalRef({ issuer: hostname(), subject: String(userInfo().uid) });
+      // A scope member without the installation-level catalog grant is refused by the engine's check before the receipt; with it, the receipt decides.
+      for (const count of [1, 2]) { const granted = JSON.parse(personOnly);
+        for (const grant of granted.grants.slice(0, count)) grant.principals = [...grant.principals, mcpRef];
+        await writeFile(policyPath, JSON.stringify({ ...granted, revision: `mcp-granted-${count}` }), { mode: 0o600 });
+        expect(JSON.stringify(await call('mcp-seed'))).toContain(count === 1 ? 'POLICY_DENIED' : 'MODEL_CATALOG_COMMAND_CONFLICT'); }
+      const own = await call('mcp-own');
+      expect(own.isError).not.toBe(true);
+      expect(await call('mcp-own')).toMatchObject({ structuredContent: { ...(own.structuredContent as object), replayed: true } });
+      await writeFile(policyPath, personOnly, { mode: 0o600 });
+      expect(JSON.stringify(await call('mcp-own'))).toContain('POLICY_DENIED');
+    } finally { await actor.close(); }
   });
 });
 

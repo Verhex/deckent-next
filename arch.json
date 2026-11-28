@@ -5491,6 +5491,7 @@
       "dependencies": [
         "src/engine/core/project-attachment",
         "src/engine/core/model-use",
+        "src/engine/core/model-activation",
         "src/adapters/core/project-attachment",
         "src/adapters/core/sqlite-model-activation",
         "src/platform/core/config",
