@@ -178,7 +178,7 @@ async function changeDependencies(root: string, config: DeckentConfig, values: M
     throw ErrorRegistry.createError('CLI_USAGE');
   const env = context.env ?? process.env, io = { locale, env,
     ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
-    ...(context.agentEnvironment ? { agentEnvironment: context.agentEnvironment } : {}), ...(context.signal ? { signal: context.signal } : {}) };
+    agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
   const commandId = values.get('--command-id'), sinks = sinksOf(context);
   const result = await context.changeCodingAllowance(root, { scopeId, kind, action: operation, locale, ...(commandId ? { commandId } : {}) }, { env, heal: false }, async ({ title, lines }) => {
     if (operation === 'grant') emit(lines.join('\n'), sinks);
@@ -217,7 +217,7 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   if (values.has('--scope') || values.has('--run') || values.has('--npm-cache') || values.has('--command-id')) throw ErrorRegistry.createError('CLI_USAGE');
   const providers = [...new Set(pins.map(pin => pin.provider))];
   const io = { locale, env, ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
-    ...(context.agentEnvironment ? { agentEnvironment: context.agentEnvironment } : {}), ...(context.signal ? { signal: context.signal } : {}) };
+    agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
   const person = cliMode(context, flags.has('--json')).mode === 'interactive';
   const ask = async (title: string, options: readonly CliCardOption[]) => options.length === 1 ? options[0]!.id : await askCliCard({ title, options }, io) ?? undefined;
   const sinks = { json: flags.has('--json'), ...sinksOf(context) };

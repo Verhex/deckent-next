@@ -3,8 +3,8 @@ import { capabilityProfileChange, assertCatalogProfileBindings } from './model-p
 import { clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID } from 'node:crypto';
 import { AUDIT_EVENT_SCHEMA_VERSION, CONFIG_CHANGE_DISPLAY_MAX, encodeCommandProjection, identitySchema, isAiPrincipal, protectedConfigKey, verifiedPrincipalSchema, type AuditEvent } from '#domain/index.js';
-import { isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry } from '#platform/index.js';
-import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort,
+import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, isAgentEnvironmentIndex, isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry } from '#platform/index.js';
+import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
   type ConfigSnapshot, type ConfigWriteInput, type ConfigWritePermission } from './contract.js';
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
 import { planConfigChange, validateConfigLayers } from './planner.js';
@@ -114,7 +114,7 @@ export class ConfigApplication {
       const authorization = await approvals.evaluate(item);
       if (!proposal && authorization.decision === 'allow') { subjects.push(null); continue; }
       const subject = configChangeSubject(preview, item, unset, authorization.ruleId ?? 'policy');
-      const admission = await approvals.admit(item, subject, authorization, proposal);
+      const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document));
       if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
       subjects.push(subject); approvalId = admission.approved.approvalId;
     }
@@ -161,7 +161,7 @@ export class ConfigApplication {
           const current = await approvals.evaluate(input);
           if (proposal || current.decision === 'require-approval') {
             if (!approved) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
-            const admission = await approvals.admit(input, approved, current, proposal);
+            const admission = await approvals.admit(input, approved, current, proposal, writtenEntry(snapshot, input.keyPath, document));
             if (!('approved' in admission)) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
             approvalId = admission.approved.approvalId;
           }
@@ -202,11 +202,25 @@ function assertSubscriptionProfilesByPerson(input: ConfigWriteInput, before: unk
     .filter(profile => (profile as { billingAxis?: unknown } | null)?.billingAxis === 'subscription'));
   if (isAiPrincipal(input.principal) && held(before) !== held(after)) throw ErrorRegistry.createError('HEADLESS_PERSON_REQUIRED');
 }
+/** K3, the card's words only: whether the written layer's own document holds a value at `keyPath` (an existing JSON `null` list element counts)
+ * and, when the planned `document` leaves that layer's marker list empty (else null), the names the one floor rule then no longer applies with the
+ * other layer as read now (masked like `before`); `oneFile`: no separate other layer can change before the write. */
+function writtenEntry(snapshot: ConfigSnapshot, keyPath: string, document: Record<string, unknown>): ConfigEntryDisplay {
+  const list = isAgentEnvironmentIndex(keyPath) ? atConfigPath(document, configPath(AGENT_ENVIRONMENT_KEY)) : undefined;
+  // One file for both layers: the loader reads it once, as the installation layer, so the other copy adds nothing.
+  const floor = (layer: unknown) => snapshot.oneFile ? agentEnvironmentFloor(layer, {})
+    : snapshot.layer === 'global' ? agentEnvironmentFloor(layer, snapshot.project) : agentEnvironmentFloor(snapshot.global, layer);
+  const kept = Array.isArray(list) && !list.length ? new Set(floor(document)) : null, dropped = kept ? floor(snapshot.document).filter(name => !kept.has(name)) : [];
+  return { inLayer: atConfigPath(snapshot.document, configPath(keyPath)) !== undefined, oneFile: snapshot.oneFile === true,
+    dropped: kept ? JSON.parse(configDisplayText(snapshot, AGENT_ENVIRONMENT_KEY, dropped, Number.MAX_SAFE_INTEGER)) as string[] : null };
+}
 /** The approval subject of one previewed change: display copies are redacted and bounded; the exact value is bound by its digest only. */
 function configChangeSubject(snapshot: ConfigSnapshot, input: ConfigWriteInput, unset: boolean, ruleId: string): ConfigChangeSubject {
   const path = configPath(input.keyPath);
   return Object.freeze({ kind: 'config-change' as const, commandId: input.commandId, action: unset ? 'unset' as const : 'set' as const, layer: snapshot.layer,
-    keyPath: input.keyPath, before: configDisplayText(snapshot, input.keyPath, atConfigPath(snapshot.effective, path), CONFIG_CHANGE_DISPLAY_MAX),
+    // K3: the marker list's index is the written layer's own element, so its before comes from the one field view (as `get`/`explain` show it).
+    keyPath: input.keyPath, before: configDisplayText(snapshot, input.keyPath, isAgentEnvironmentIndex(input.keyPath) ? configFieldView(snapshot, input.keyPath).value
+      : atConfigPath(snapshot.effective, path), CONFIG_CHANGE_DISPLAY_MAX),
     after: unset ? null : configDisplayText(snapshot, input.keyPath, input.value, CONFIG_CHANGE_DISPLAY_MAX), expectDigest: snapshot.digest,
     valueDigest: unset ? null : sha256(encodeCommandProjection('config-change-value:1', { value: input.value ?? null })), ruleId });
 }

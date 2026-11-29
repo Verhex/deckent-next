@@ -35,7 +35,7 @@ export async function ownerBaselineCommand(context: InstallationCommandContext, 
   const ttlMs = (await loadConfig(input.root, { env: context.env ?? process.env, heal: false })).approvals.sessionTtlMs;
   const answer = await askCliCard({ title: t('cli.init.ownerBaseline.title', {}, input.locale), body: lines(preview),
     options: [{ id: 'apply', label: t('cli.init.policyModes.cardApply', {}, input.locale), role: 'yes' }, { id: 'no', label: t('cli.init.policyModes.cardNo', {}, input.locale), role: 'no' }] },
-  { locale: input.locale, env: context.env ?? process.env, signal: AbortSignal.timeout(ttlMs) });
+  { locale: input.locale, env: context.env ?? process.env, agentEnvironment: context.agentEnvironment, signal: AbortSignal.timeout(ttlMs) });
   if (answer !== 'apply') { show(preview); return 1; }
   const result = await handler(input.root, input.scopeId, { ...call, apply: true, expect: preview.expect! });
   show(result);
