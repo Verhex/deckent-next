@@ -7,7 +7,7 @@ import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, isAgentEnvironmentIndex, 
 import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
   type ConfigSnapshot, type ConfigWriteInput, type ConfigWritePermission } from './contract.js';
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
-import { configLayersOf, planConfigChange, projectAddressedDocument, validateConfigLayers } from './planner.js';
+import { configLayersOf, planConfigChange, validateConfigLayers } from './planner.js';
 /** One configuration application contract shared by every surface; no filesystem or policy document ownership here. */
 export class ConfigApplication {
   constructor(private readonly documents: ConfigDocumentPort, private readonly authority: ConfigAuthorityPort) {}
@@ -37,12 +37,12 @@ export class ConfigApplication {
     return { digest: snapshot.digest, value: structuredClone(value), effective: structuredClone(effective) };
   }
   /** Read-only governed preview. Uses the same planner, layer validation and policy as submit; grants no write authority. */
-  async preview(action: 'set' | 'unset', input: ConfigWriteInput) {
-    this.admitInput(input);
+  async preview(action: 'set' | 'unset', asked: ConfigWriteInput) {
+    this.admitInput(asked); const input = await this.addressed(asked);
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
     const snapshot = await this.documents.snapshot(input.layer ?? 'project');
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-    const document = projectAddressedDocument(snapshot, planConfigChange(snapshot.document, input.keyPath, input.value, action === 'unset'));
+    const document = planConfigChange(snapshot.document, input.keyPath, input.value, action === 'unset');
     await this.check(input, snapshot, document);
     return { digest: snapshot.digest, before: configDisplayText(snapshot, input.keyPath, atConfigPath(snapshot.document, configPath(input.keyPath)), Number.MAX_SAFE_INTEGER),
       after: configDisplayText(snapshot, input.keyPath, atConfigPath(document, configPath(input.keyPath)), Number.MAX_SAFE_INTEGER) };
@@ -59,7 +59,8 @@ export class ConfigApplication {
     if (!approvals) return null;
     const pairs = input.keys.flatMap(keyPath => input.layers.map(layer => ({ keyPath, layer })));
     const asked = pairs.filter(pair => configPath(pair.keyPath)[0] !== 'secrets' && !isDerivedConfigPath(pair.keyPath));
-    const writes = asked.map(pair => ({ keyPath: pair.keyPath, layer: pair.layer, principal: input.principal, scopeId: input.scopeId, commandId: randomUUID() }));
+    const project = await this.documents.writeLayer?.('project') ?? 'project'; // one shared file: a project write is decided as an installation write
+    const writes = asked.map(pair => ({ keyPath: pair.keyPath, layer: pair.layer === 'project' ? project : pair.layer, principal: input.principal, scopeId: input.scopeId, commandId: randomUUID() }));
     const decided = approvals.evaluateMany ? await approvals.evaluateMany(writes) : await Promise.all(writes.map(write => approvals.evaluate(write)
       .then(value => ({ decision: value.decision, ruleId: value.ruleId }), (error: unknown) => {
         if (isCodedError(error, 'POLICY_DENIED')) return { decision: 'deny' as const, ruleId: null };
@@ -87,17 +88,17 @@ export class ConfigApplication {
   /** A proposal always needs the person's exact config-change decision, even under an existing allow (owner S5/S6). */
   async propose(input: ConfigWriteInput): Promise<ConfigChangeOutcome> { return this.submitChanges('set', [input], true); }
   /** Trusted connect composition only: a capability-only declaration and its exact scoped profile share one governed publish. */
-  async submitCatalogCapabilities(input: ConfigWriteInput, target: Parameters<typeof capabilityProfileChange>[2]): Promise<ConfigChangeOutcome> {
-    this.admitInput(input);
+  async submitCatalogCapabilities(asked: ConfigWriteInput, target: Parameters<typeof capabilityProfileChange>[2]): Promise<ConfigChangeOutcome> {
+    this.admitInput(asked); const input = await this.addressed(asked);
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
     const snapshot = await this.documents.snapshot(input.layer ?? 'project');
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
     return this.submitChanges('set', [{ ...input, expect: snapshot.digest }, ...capabilityProfileChange(snapshot, input, target)]);
   }
-  private async submitChanges(action: 'set' | 'unset', inputs: readonly ConfigWriteInput[], proposal = false): Promise<ConfigChangeOutcome> {
-    const input = inputs[0]!;
+  private async submitChanges(action: 'set' | 'unset', asked: readonly ConfigWriteInput[], proposal = false): Promise<ConfigChangeOutcome> {
     const unset = action === 'unset', approvals = this.authority.approvals;
-    for (const item of inputs) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
+    for (const item of asked) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
+    const inputs = await Promise.all(asked.map(item => this.addressed(item))), input = inputs[0]!;
     if (!approvals) {
       if (proposal) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
       for (const item of inputs) await this.authority.authorize(item);
@@ -107,7 +108,7 @@ export class ConfigApplication {
     if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, []), approvalId: null };
     const preview = await this.documents.snapshot(input.layer ?? 'project');
     for (const item of inputs) if (item.expect !== undefined && item.expect !== preview.digest) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
-    const document = projectAddressedDocument(preview, inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document));
+    const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document);
     for (const item of inputs) await this.check(item, preview, document);
     const subjects: (ConfigChangeSubject | null)[] = []; let approvalId: string | null = null;
     for (const item of inputs) {
@@ -127,6 +128,11 @@ export class ConfigApplication {
     await assertWorkerConsentChange(input, snapshot.effective, checked.config, this.authority.witness);
     await this.authority.precondition?.(input, snapshot.effective, checked.config);
   }
+  /** Owner decision 2026-11-29: with one file for both layers (or not proven two), a project-addressed write is an installation write: decided on
+   * the installation resource, validated, approved and audited as `global` (the layer it really writes), never by project-layer rules. */
+  private async addressed(input: ConfigWriteInput): Promise<ConfigWriteInput> {
+    return (input.layer ?? 'project') === 'project' && await this.documents.writeLayer?.('project') === 'global' ? { ...input, layer: 'global' } : input;
+  }
   private admitInput(input: ConfigWriteInput) {
     clientCommandIdSchema.parse(input.commandId); identitySchema.parse(input.scopeId); verifiedPrincipalSchema.parse(input.principal);
     if (input.layer !== undefined && input.layer !== 'project' && input.layer !== 'global') throw new ConfigApplicationError('CONFIG_LAYER_INVALID');
@@ -135,8 +141,8 @@ export class ConfigApplication {
     if (configPath(input.keyPath)[0] === 'secrets') throw new ConfigApplicationError('CONFIG_SECRET_SECTION_REFUSED');
     definitionFor(input.keyPath);
   }
-  private async change(input: ConfigWriteInput, unset: boolean) {
-    this.admitInput(input);
+  private async change(asked: ConfigWriteInput, unset: boolean) {
+    this.admitInput(asked); const input = await this.addressed(asked);
     await this.authority.authorize(input);
     return this.write([input], unset, null, []);
   }
@@ -150,7 +156,7 @@ export class ConfigApplication {
     return this.documents.publish(input, async snapshot => {
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-      const document = projectAddressedDocument(snapshot, inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document));
+      const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document);
       for (const item of inputs) await this.check(item, snapshot, document);
       const events: AuditEvent[] = [];
       for (const [index, input] of inputs.entries()) {

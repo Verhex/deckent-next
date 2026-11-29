@@ -175,9 +175,18 @@ describe('config-change approval: request, decision, apply', () => {
     const aliased = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }, undefined, { attest: async () => true });
     const linked = await aliased.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-linked', keyPath: 'cli.agentEnvironment.0' });
     expect(linked.status === 'approval-pending' && linked.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (global); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
-    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0'] } }]);
+    // SF (owner decision 2026-11-29): the project address of one shared file is decided, approved and carded as the installation write it is.
     const linkedProject = await aliased.submit('unset', { ...f.command, commandId: 'cmd-entry-linked-project', keyPath: 'cli.agentEnvironment.0' });
-    expect(linkedProject.status === 'approval-pending' && linkedProject.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (project); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
+    expect(linkedProject.status === 'approval-pending' && linkedProject.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (global); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
+    // SF: a principal whose config grants name only the project layer is refused there with the existing code: removing the installation's last
+    // AI marker, writing a `$DECK:` reference or the person's default model.
+    const policyFile = productResourcePath(resolveProductLayout({ projectRoot: f.root }), 'policy'), policyBytes = await readFile(policyFile, 'utf8');
+    const current = JSON.parse(policyBytes) as { grants: { resource?: { kind?: string } }[] }, principals = [{ issuer: f.command.principal.issuer, subject: f.command.principal.subject }];
+    await writeFile(policyFile, JSON.stringify({ ...current, grants: [...current.grants.filter(grant => grant.resource?.kind !== 'config'), { id: 'company-project-only', effect: 'allow',
+      actions: ['write'], scopes: ['installation'], principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0', 'project:projectName', 'project:terminal.defaultModel'] } }] }), { mode: 0o600 }); clearConfigCache();
+    for (const [action, keyPath, value] of [['unset', 'cli.agentEnvironment.0'], ['set', 'projectName', '$DECK:PROJECT_NAME'], ['set', 'terminal.defaultModel', defaultModel]] as const)
+      await expect(aliased.submit(action, { ...f.command, commandId: `cmd-project-only-${keyPath}`, keyPath, value })).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await writeFile(policyFile, policyBytes, { mode: 0o600 }); clearConfigCache();
     // K3: with two files the approval binds only the written one, so emptying its list promises no effect: the other layer may change before the write.
     await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['X_AGENT'] } }));
     await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();

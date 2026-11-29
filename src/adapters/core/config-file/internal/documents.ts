@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, configLayersOf, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
 import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
-  readJsonFile, sameConfigFile, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+  readJsonFile, sameConfigFile, configFileIdentity, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, assertConfigPreimage, backupConfig, pruneConfigBackups, ErrorRegistry } from '#platform/index.js';
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -11,7 +11,9 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
   const globalPath = resolveGlobalConfigPaths(env, platform).platformPath;
   const pathFor = (layer: ConfigLayer) => layer === 'global' ? globalPath : projectPath;
   const snapshot = (layer: ConfigLayer) => readConfigFileSnapshot(projectRoot, options, layer);
-  return { snapshot, async publish(input, planner) {
+  // A project-addressed write of one shared file (or of two files not proven different) writes the installation layer.
+  const writeLayer = async (layer: ConfigLayer) => layer === 'project' && await configFileIdentity(projectPath, globalPath) !== 'different' ? 'global' as const : layer;
+  return { snapshot, writeLayer, async publish(input, planner) {
     const layer = input.layer ?? 'project', path = pathFor(layer);
     const waitingPolicy = (await snapshot(layer)).effective.configFile;
     return withConfigWriteLock(path, async () => {

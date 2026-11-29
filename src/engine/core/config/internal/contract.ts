@@ -29,6 +29,9 @@ export interface ConfigWriteResult {
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ConfigPlan { readonly document: Record<string, unknown>; readonly event: AuditEvent }
 export interface ConfigDocumentPort {
   snapshot(layer: ConfigLayer): Promise<ConfigSnapshot>;
+  /** The layer a write addressed to `layer` really writes: `global` for the project address when both layers are one file or not proven two
+   * (absent: as addressed). */
+  writeLayer?(layer: ConfigLayer): Promise<ConfigLayer>;
   publish(input: ConfigWriteInput, plan: (snapshot: ConfigSnapshot) => Promise<ConfigPlan>): Promise<ConfigWriteResult>;
 }
 export interface ConfigAuthorityPort {

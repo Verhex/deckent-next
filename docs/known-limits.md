@@ -247,11 +247,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
-  now written once to that file (before, it was named as shared and not written). A write addressed to the project layer is checked as
-  a project value for the values it sets and for those it removes or replaces: setting, removing or replacing `terminal.defaultModel` or
-  a `$DECK:` reference is refused, and so is removing an installation policy section that has no default (for example `decision`), each
-  with the code setting it would give; it leaves `installation.sealedPackageStoreMaxBytes` as it was (a project value of it is ignored,
-  as with two files); values already in the file no longer refuse an unrelated write. A backup (v2 set) of such a folder archives the file
+  now written once to that file (before, it was named as shared and not written). In such a home-folder install a write addressed to the
+  project layer is an installation write (also when deckent cannot prove the two paths are different files): it needs installation (global)
+  write authority in every scope, is validated, approved and audited as a `global` write, and its card says "(global)". A person or an AI
+  whose config grants name only the project layer is refused there (`POLICY_DENIED`), and so is an AI proposal. A pending approval made
+  for the project address before this change is not applied: the same command opens a new approval for the installation address. A backup (v2 set) of such a folder archives the file
   once, as the installation layer; an attached project's set (v3) keeps it as its project config, as before. A restore into such a
   folder keeps the file's keys, adds the set's missing ones (also inside a section) and sets the restored layout, scheduler and key name,
   and writes the file once whenever that result differs from it, a difference inside a section included. A v2 set taken from such a

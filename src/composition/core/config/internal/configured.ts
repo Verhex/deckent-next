@@ -31,7 +31,7 @@ export function createConfiguredConfigApplication(projectRoot: string, options: 
   witness?: AuthorityWitness) {
   composeCore();
   const documents = createConfigFileDocuments(projectRoot, options);
-  const guarded: ConfigDocumentPort = guard ? { snapshot: layer => documents.snapshot(layer), publish: (input, planner) => documents.publish(input, async snapshot => { guard(snapshot); return planner(snapshot); }) } : documents;
+  const guarded: ConfigDocumentPort = guard ? { snapshot: layer => documents.snapshot(layer), ...(documents.writeLayer ? { writeLayer: documents.writeLayer } : {}), publish: (input, planner) => documents.publish(input, async snapshot => { guard(snapshot); return planner(snapshot); }) } : documents;
   const load = (scopeId: string) => loadConfiguredScopeContext(projectRoot, scopeId, { ...options, force: true, heal: false }, 'write');
   // S4B-7: the protected memory live switches are written only when their measured rollout criteria hold (every write path builds this app).
   return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, options),

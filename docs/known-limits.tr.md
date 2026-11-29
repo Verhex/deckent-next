@@ -245,11 +245,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kurulum katmanı olarak gösterir (ortam değişkeni geçersiz kılması yine ortam olarak görünür; `cli.agentEnvironment` indeksi komutun
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
-  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma, koyduğu değerler ve
-  kaldırdığı ya da değiştirdiği değerler için proje değeri olarak denetlenir: `terminal.defaultModel` ya da bir `$DECK:` referansını
-  koymak, kaldırmak ya da değiştirmek reddedilir; varsayılanı olmayan bir kurulum politika bölümünü (örneğin `decision`) kaldırmak da
-  reddedilir, her biri koymanın vereceği kodla; `installation.sealedPackageStoreMaxBytes` değerini olduğu gibi bırakır (iki dosyada
-  olduğu gibi projenin değeri yok sayılır); dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez. Böyle bir klasörün yedeği
+  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Böyle bir ev klasörü kurulumunda proje katmanına yönelik bir
+  yazma bir kurulum yazmasıdır (deckent iki yolun farklı dosyalar olduğunu kanıtlayamadığında da): her kapsamda kurulum (global) yazma
+  yetkisi ister, `global` yazma olarak doğrulanır, onaylanır ve denetim kaydına geçer; kartı "(genel)" der. Ayar izinleri yalnız proje
+  katmanını adlandıran bir kişi ya da AI orada reddedilir (`POLICY_DENIED`); bir AI önerisi de reddedilir. Bu değişiklikten önce proje
+  adresi için açılmış bekleyen bir onay uygulanmaz: aynı komut kurulum adresi için yeni bir onay açar. Böyle bir klasörün yedeği
   (v2) dosyayı bir kez, kurulum katmanı olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı olarak tutar. Böyle
   bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de) ekler, geri yüklenen
   layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün içinde olsa da, dosyayı bir kez yazar.
