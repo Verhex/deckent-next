@@ -247,14 +247,16 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
-  now written once to that file (before, it was named as shared and not written). A write addressed to the project layer is still
-  checked as a project value for what it sets or removes, so it cannot set or remove `terminal.defaultModel` or a `$DECK:` reference, and
-  it leaves `installation.sealedPackageStoreMaxBytes` as it was (a project value of it is ignored, as with two files); values already in
-  the file no longer refuse an unrelated write. A backup (v2 set) of such a folder archives the file once, as the installation layer; an
-  attached project's set (v3) keeps it as its project config, as before. A restore into such a folder writes the file once: it keeps the
-  file's keys, adds the set's missing ones (also inside a section) and sets the restored layout, scheduler and key name. Restored into a
-  folder with two config files, a new set fills only the installation file's missing sections; a set taken before this change fills the
-  project file too. A backup or restore whose config folder is reached through a linked parent folder is refused, as before.
+  now written once to that file (before, it was named as shared and not written). A write addressed to the project layer is checked as
+  a project value for the values it sets and for those it removes or replaces: setting, removing or replacing `terminal.defaultModel` or
+  a `$DECK:` reference is refused, and so is removing an installation policy section that has no default (for example `decision`), each
+  with the code setting it would give; it leaves `installation.sealedPackageStoreMaxBytes` as it was (a project value of it is ignored,
+  as with two files); values already in the file no longer refuse an unrelated write. A backup (v2 set) of such a folder archives the file
+  once, as the installation layer; an attached project's set (v3) keeps it as its project config, as before. A restore into such a
+  folder keeps the file's keys, adds the set's missing ones (also inside a section) and sets the restored layout, scheduler and key name,
+  and writes the file once whenever that result differs from it, a difference inside a section included. A v2 set taken from such a
+  folder, restored into a folder with two config files, fills only the installation file's missing sections; a set taken before this
+  change also fills the project file. Taking a backup refuses a config path reached through a linked parent folder, as before.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*

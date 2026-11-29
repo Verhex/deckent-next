@@ -1,5 +1,5 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, productResourcePath, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, sameConfigFile, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
+import { automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, productResourcePath, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, configFileIdentity, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
 import { lstat } from 'node:fs/promises';
 import { defaultSecretStore } from './secret-default.js';
 import { randomUUID } from 'node:crypto';
@@ -64,7 +64,8 @@ async function assertSuppliedAuthority(projectRoot: string, prepared: PreparedIn
   if (suppliedPolicyWithinTemplate(prepared.preview)) return null;
   const pending = bootstrapPublishesConfig(observed ?? await observeBootstrapState(projectRoot), projectRoot);
   // A global root can point at the pending project bootstrap directory too.
-  const globalIsTarget = pending && await sameConfigFile(await resolveGlobalConfigReadPath(), prepared.material.layout.bootstrapConfigPath);
+  // Fail closed: unless the two are proven different, the pending file is taken as the target and never becomes the markers' source.
+  const globalIsTarget = pending && await configFileIdentity(await resolveGlobalConfigReadPath(), prepared.material.layout.bootstrapConfigPath) !== 'different';
   const markers = globalIsTarget ? getConfigFieldDefault('cli').agentEnvironment
     : (await loadComposedConfig(projectRoot, {
       // Both authority checks need the current trusted marker basis.

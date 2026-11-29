@@ -127,9 +127,9 @@ export function withConfigLayersLocked<T>(projectRoot: string, options: { readon
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const project = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
   const global = resolveGlobalConfigPaths(env, platform).platformPath;
-  // One file for both layers has one lock (a second lock of the same file would wait on the first until CONFIG_WRITE_LOCKED); decided under the
-  // first lock, once its directory exists.
-  return withConfigWriteLock(project, async () => await sameConfigFile(project, global) ? fn() : withConfigWriteLock(global, fn));
+  // One lock entry for both layers is taken once (a second lock of the same entry would wait on the first until CONFIG_WRITE_LOCKED); decided on
+  // the lock entries themselves, under the first lock, once that entry exists.
+  return withConfigWriteLock(project, async () => await sameConfigFile(`${project}.write-lock`, `${global}.write-lock`) ? fn() : withConfigWriteLock(global, fn));
 }
 export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>, timeoutMs = getConfigFieldDefault('configFile').writeLockTimeoutMs, options: ConfigLockOptions = {}): Promise<T> {
   options.signal?.throwIfAborted();

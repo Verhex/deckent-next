@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -8,6 +8,11 @@ import { getConfigFieldDefault, resolveGlobalConfigPaths } from '#platform/index
 import { applyInstallation, inspectInstallation, resumeInstallation } from '../../../src/index.js';
 import { lastJson, runInTerminal } from '../support/terminal-cli.js';
 import { fixture, rehash, unsupported } from './installation-apply-process.fixture.js';
+
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, stat: vi.fn(actual.stat) };
+});
 
 
 it.skipIf(unsupported || userInfo().uid === 0)('resumes a real pending publication without the external profile after fixing owned directory permissions', async () => {
@@ -132,6 +137,12 @@ esac
     expect(terminal).toHaveBeenCalledTimes(2);
     expect(await footprint()).toEqual(before);
   } finally { terminal.mockRestore(); vi.unstubAllEnvs(); }
+  // SF: an undecided global/pending-target identity assumes the target (fail closed): registry markers only, so the witness is asked (refuses here).
+  for (const name of [...getConfigFieldDefault('cli').agentEnvironment, 'CI']) vi.stubEnv(name, undefined); vi.stubEnv('DECKENT_GLOBAL_HOME', dirname(globalConfig)); vi.stubEnv(customMarker, '1');
+  const actualFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises'), asked = vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(false);
+  vi.mocked(stat).mockImplementation(((path: string, options?: never) => path === dirname(globalConfig) ? Promise.reject(Object.assign(new Error('fixture'), { code: 'EIO' })) : actualFs.stat(path, options)) as never);
+  try { await expect(resumeInstallation(f.project, { allowShutdown: false, dockerExecutable, proposalDigest, acceptCustom: true })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect(asked).toHaveBeenCalledTimes(1); expect(await footprint()).toEqual(before); } finally { asked.mockRestore(); vi.mocked(stat).mockImplementation(actualFs.stat); vi.unstubAllEnvs(); }
 
   // Model an interruption after the approved policy bytes reached disk but before journal progress.
   const policyPath = join(f.data, 'policy.json');

@@ -254,6 +254,10 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const { gunzipSync } = await import('node:zlib'), archived=JSON.parse(gunzipSync(await readFile(join(sharedSet,'state.archive.json.gz'))).toString());
   const entry=archived.entries.find((item: { resource: string; path: string }) => item.resource==='config'&&item.path==='');
   expect([JSON.parse(Buffer.from(entry.content,'base64').toString()),JSON.parse(Buffer.from(archived.globalConfig,'base64').toString()).secrets]).toEqual([{},{store:SELECTED_STORE}]);
+  // SF: a restore whose only difference is a key missing inside a section the file already has is written too.
+  const inSection=JSON.parse(await readFile(configPath,'utf8'));delete inSection.backup.retention;await writeFile(configPath,JSON.stringify(inSection),{mode:0o600});clearConfigCache();
+  await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:f.root,confirmTarget:f.root},phrase,{env:shared});
+  expect(JSON.parse(await readFile(configPath,'utf8')).backup.retention).toBe(30);
 });
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] whole machine lost: the empty global home receives the archived global layer, the project config stays project-only (S1 D1)',async()=>{
   const f=await fixture();await selectStore(f);await call(f,'create');

@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
@@ -231,11 +232,12 @@ async function planGlobalLayer(path: string, archived: Record<string, unknown>, 
   // `settle` (one shared file only): the archived document fills missing keys inside the file's sections too, then the restore's own fields are set.
   const added = Object.keys(archived).filter(name => !Object.hasOwn(present, name)).sort();
   const merged = settle ? deepMerge(archived, present) : { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) };
-  const effective = settle ? settle(merged) : merged, settled = JSON.stringify(effective) !== JSON.stringify(merged);
+  // One shared file is written whenever the result differs from it anywhere, also only inside a section; the global step on new sections only.
+  const effective = settle ? settle(merged) : merged, differs = settle ? !isDeepStrictEqual(effective, present) : added.length > 0;
   const kept = Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])).sort();
   return { path, effective, apply: async (token: string, preserved: string[], effect: () => void): Promise<BackupResult['globalConfig']> => {
     if (!Object.keys(archived).length) return null;
     if (current.kind !== 'absent' && !ready) { const saved = `${path}.damaged-${token}`; effect(); await rename(path, saved); preserved.push(saved); }
-    if (added.length || settled) { effect(); await writeConfig(path, effective, ready ? ready.digest : null); }
+    if (differs) { effect(); await writeConfig(path, effective, ready ? ready.digest : null); }
     return { path, added, kept }; } };
 }

@@ -61,6 +61,10 @@ describe('configured config through real policy, ledger audit and atomic writer'
     await expect(shared.set({ ...f.command, commandId: 'sec3-shared', keyPath: 'projectName', value: '$DECK:PROJECT_SECRET' }))
       .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'projectName', reason: 'SECRET_REFERENCE_PROJECT_LAYER' }] });
     expect(await readFile(f.path, 'utf8')).toBe(bytes);
+    // SF: replacing the installation's existing reference with a plain value through the project address is refused like setting one.
+    await shared.set({ ...f.command, commandId: 'sec3-installation', keyPath: 'projectName', value: '$DECK:PROJECT_SECRET', layer: 'global' });
+    await expect(shared.set({ ...f.command, commandId: 'sec3-replace', keyPath: 'projectName', value: 'plain-name' }))
+      .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'projectName', reason: 'SECRET_REFERENCE_PROJECT_LAYER' }] });
   });
   it('identifies env overrides and leaves project value explicitly overridden', async () => {
     const f = await setup(); const app = createConfiguredConfigApplication(f.root, { env: { ...f.options.env, DECKENT_LANGUAGE: 'tr' } });
@@ -84,6 +88,11 @@ describe('configured config through real policy, ledger audit and atomic writer'
     // project address (the merge ignores a project value of it).
     await expect(shared.unset({ ...f.command, commandId: 'sf-default-unset', keyPath: 'terminal.defaultModel' }))
       .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'terminal.defaultModel', reason: 'TERMINAL_DEFAULT_MODEL_PROJECT_LAYER' }] });
+    // SF: removing an installation policy bound that has no default through the project address is refused with that section's code.
+    const decision = { schemaVersion: 1, limits: { maxCaseBytes: 4096, maxEvidence: 4, maxOptions: 4, maxChecks: 4, maxTextBytes: 1024 }, thresholds: { choice: 0.9, sufficiency: 0.8 } };
+    await shared.set({ ...f.command, commandId: 'sf-decision', keyPath: 'decision', value: decision, layer: 'global' });
+    await expect(shared.unset({ ...f.command, commandId: 'sf-decision-unset', keyPath: 'decision' }))
+      .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'decision', reason: 'DECISION_POLICY_INVALID' }] });
     await shared.set({ ...f.command, commandId: 'sf-store-global', keyPath: 'installation.sealedPackageStoreMaxBytes', value: 1073741824, layer: 'global' });
     await shared.set({ ...f.command, commandId: 'sf-store-project', keyPath: 'installation.sealedPackageStoreMaxBytes', value: 5368709120 });
     expect(JSON.parse(await readFile(f.path, 'utf8')).installation.sealedPackageStoreMaxBytes).toBe(1073741824);

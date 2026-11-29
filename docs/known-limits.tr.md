@@ -245,15 +245,17 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kurulum katmanı olarak gösterir (ortam değişkeni geçersiz kılması yine ortam olarak görünür; `cli.agentEnvironment` indeksi komutun
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
-  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma, koyduğu ya da kaldırdığı
-  değerler için yine proje değeri olarak denetlenir; bu yüzden `terminal.defaultModel` ya da bir `$DECK:` referansı koyamaz ya da
-  kaldıramaz ve `installation.sealedPackageStoreMaxBytes` değerini olduğu gibi bırakır (iki dosyada olduğu gibi projenin değeri yok
-  sayılır); dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez. Böyle bir klasörün yedeği (v2) dosyayı bir kez, kurulum
-  katmanı olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı olarak tutar. Böyle bir klasöre geri yükleme
-  dosyayı bir kez yazar: dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de) ekler ve geri yüklenen
-  layout, zamanlayıcı ve anahtar adını yazar. İki ayar dosyalı bir klasöre yeni bir yedek yalnız kurulum dosyasının eksik bölümlerini
-  doldurur; bu değişiklikten önce alınmış bir yedek proje dosyasını da doldurur. Ayar klasörüne bağlantılı bir üst klasör üzerinden
-  ulaşılan yedekleme ya da geri yükleme önceki gibi reddedilir.
+  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma, koyduğu değerler ve
+  kaldırdığı ya da değiştirdiği değerler için proje değeri olarak denetlenir: `terminal.defaultModel` ya da bir `$DECK:` referansını
+  koymak, kaldırmak ya da değiştirmek reddedilir; varsayılanı olmayan bir kurulum politika bölümünü (örneğin `decision`) kaldırmak da
+  reddedilir, her biri koymanın vereceği kodla; `installation.sealedPackageStoreMaxBytes` değerini olduğu gibi bırakır (iki dosyada
+  olduğu gibi projenin değeri yok sayılır); dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez. Böyle bir klasörün yedeği
+  (v2) dosyayı bir kez, kurulum katmanı olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı olarak tutar. Böyle
+  bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de) ekler, geri yüklenen
+  layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün içinde olsa da, dosyayı bir kez yazar.
+  Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince yalnız kurulum dosyasının eksik bölümlerini
+  doldurur; bu değişiklikten önce alınmış bir yedek proje dosyasını da doldurur. Yedek alma, bağlantılı bir üst klasör üzerinden ulaşılan
+  ayar yolunu önceki gibi reddeder.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.
