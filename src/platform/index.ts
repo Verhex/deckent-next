@@ -50,7 +50,7 @@ export { optionalField, deepMerge, jsonRecordDirectory, readJsonFile, sameConfig
 export { formatDuration, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ estimateRemaining, errorCodeOf, isAbsent } from '#platform/core/utils/index.js';
 export { CORE_SCHEMA, TERMINAL_SCOPE_ID_SCHEMA, registerConfigSection } from '#platform/core/config/index.js';
 export type { DeckentConfig, CoreConfig, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ConfigSectionOptions, ConfigSectionSchema } from '#platform/core/config/index.js';
-export { createDefaultConfig, mergeConfigLayers } from '#platform/core/config/index.js';
+export { createDefaultConfig, mergeConfigLayers, foldConfigLayers, PROJECT_IGNORED_INSTALLATION_PATH } from '#platform/core/config/index.js';
 export { ConfigValidationError, configIssue } from '#platform/core/config/index.js';
 export type { ConfigWarning } from '#platform/core/config/index.js';
 export { validateConfig, versionedConfig } from '#platform/core/config/index.js';

@@ -242,14 +242,19 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   loading until it is changed. *Workaround:* move the reference into the installation config, or write the plain value.
 - **One file for both config layers (on main, unreleased).** When the project runs in the home folder, or `DECKENT_GLOBAL_HOME`
   names the project's `.deckent` folder (directly or through a linked parent folder), the installation and project config are one
-  file. deckent reads it once, as the installation layer, and every config reader and writer now does the same. *Impact:* `config get`
-  and `explain` show the installation layer as the source of its keys; the terminal's model follows the installation order (your
+  file. The config loader reads it once, as the installation layer; config writes, their checks and approval cards follow it (the
+  presentation readers of the language, the agent markers and the terminal launch still read both paths, with the same result). *Impact:* `config get` and `explain` show
+  the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
+  `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
   now written once to that file (before, it was named as shared and not written). A write addressed to the project layer is still
-  checked as a project value for the keys it changes, so it cannot set `terminal.defaultModel` or a `$DECK:` reference; values already
-  in the file no longer refuse an unrelated write. A backup of such a folder archives the file once, as the installation layer, and a
-  restore anywhere brings its settings back as the installation layer (sections the target's installation file already has stay); a restore into such a folder writes the file once. A set taken
-  before this change holds the file as both layers: restored into a folder with two config files it still fills the project file too.
+  checked as a project value for what it sets or removes, so it cannot set or remove `terminal.defaultModel` or a `$DECK:` reference, and
+  it leaves `installation.sealedPackageStoreMaxBytes` as it was (a project value of it is ignored, as with two files); values already in
+  the file no longer refuse an unrelated write. A backup (v2 set) of such a folder archives the file once, as the installation layer; an
+  attached project's set (v3) keeps it as its project config, as before. A restore into such a folder writes the file once: it keeps the
+  file's keys, adds the set's missing ones (also inside a section) and sets the restored layout, scheduler and key name. Restored into a
+  folder with two config files, a new set fills only the installation file's missing sections; a set taken before this change fills the
+  project file too. A backup or restore whose config folder is reached through a linked parent folder is refused, as before.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*

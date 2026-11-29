@@ -57,15 +57,20 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   await writeTextAtomic(path, serializeJsonDocument(value));
 }
 /** Whether two paths name one directory entry, the one `writeTextAtomic` replaces (the reader refuses a final symlink, so only a directory can be
- * reached two ways): equal paths, or the same name in one directory (same device and inode, so a symlinked or bind-mounted parent counts). Two hard
- * links are two entries: the first atomic write splits them. A missing or unreadable directory leaves only the path comparison. */
+ * reached two ways): equal paths, or the same name in one directory (same device and inode, so a symlinked or bind-mounted parent counts) whose
+ * entries, when both exist, are the same file. Two hard links are two entries: the first atomic write splits them. Anything unproven (a stat
+ * error, a file id of 0, only one of the two entries present) leaves the path comparison. */
 export async function sameConfigFile(a: string, b: string): Promise<boolean> {
   if (a === b) return true;
   if (basename(a) !== basename(b)) return false;
-  const directory = (path: string) => stat(dirname(path), { bigint: true }).catch(() => null);
-  const [left, right] = await Promise.all([directory(a), directory(b)]);
-  // A file system that reports no file id (0) proves nothing: the path comparison stands.
-  return left !== null && right !== null && left.ino !== 0n && left.dev === right.dev && left.ino === right.ino;
+  const identity = (path: string, read: typeof stat) => read(path, { bigint: true }).then(found => found.ino === 0n ? 'unknown' as const : found,
+    (error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? 'absent' as const : 'unknown' as const);
+  const [left, right] = await Promise.all([identity(dirname(a), stat), identity(dirname(b), stat)]);
+  if (typeof left === 'string' || typeof right === 'string' || left.dev !== right.dev || left.ino !== right.ino) return false;
+  // One directory seen twice: a file mounted over one of its views is a different entry.
+  const [first, second] = await Promise.all([identity(a, lstat), identity(b, lstat)]);
+  if (first === 'absent' && second === 'absent') return true;
+  return typeof first !== 'string' && typeof second !== 'string' && first.dev === second.dev && first.ino === second.ino;
 }
 /** Atomic replace: a 0600 temporary file in the same directory, fsync, rename, directory fsync; the temporary file never survives. */
 export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: () => Promise<void>): Promise<void> {

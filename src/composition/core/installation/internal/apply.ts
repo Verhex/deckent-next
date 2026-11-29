@@ -1,9 +1,9 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, productResourcePath, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
-import { lstat, realpath } from 'node:fs/promises';
+import { automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, productResourcePath, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, sameConfigFile, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
+import { lstat } from 'node:fs/promises';
 import { defaultSecretStore } from './secret-default.js';
 import { randomUUID } from 'node:crypto';
-import { dirname, isAbsolute } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { attestLocalInteractiveTerminal, ensureLocalPrefixCacheSaltKey, FileInstallationIdentityStore, FileProjectIdentityStore, localPrincipalChannel, withInstallationJournal } from '#adapters/index.js';
 import { counterSchema, immutableJsonObjectSchema } from '#domain/index.js';
@@ -64,8 +64,7 @@ async function assertSuppliedAuthority(projectRoot: string, prepared: PreparedIn
   if (suppliedPolicyWithinTemplate(prepared.preview)) return null;
   const pending = bootstrapPublishesConfig(observed ?? await observeBootstrapState(projectRoot), projectRoot);
   // A global root can point at the pending project bootstrap directory too.
-  const globalIsTarget = pending && await realpath(dirname(await resolveGlobalConfigReadPath())).catch(() => undefined)
-    === await realpath(dirname(prepared.material.layout.bootstrapConfigPath));
+  const globalIsTarget = pending && await sameConfigFile(await resolveGlobalConfigReadPath(), prepared.material.layout.bootstrapConfigPath);
   const markers = globalIsTarget ? getConfigFieldDefault('cli').agentEnvironment
     : (await loadComposedConfig(projectRoot, {
       // Both authority checks need the current trusted marker basis.

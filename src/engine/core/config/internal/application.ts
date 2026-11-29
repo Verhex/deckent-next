@@ -7,7 +7,7 @@ import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, isAgentEnvironmentIndex, 
 import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
   type ConfigSnapshot, type ConfigWriteInput, type ConfigWritePermission } from './contract.js';
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
-import { configLayersOf, planConfigChange, validateConfigLayers } from './planner.js';
+import { configLayersOf, planConfigChange, projectAddressedDocument, validateConfigLayers } from './planner.js';
 /** One configuration application contract shared by every surface; no filesystem or policy document ownership here. */
 export class ConfigApplication {
   constructor(private readonly documents: ConfigDocumentPort, private readonly authority: ConfigAuthorityPort) {}
@@ -42,7 +42,7 @@ export class ConfigApplication {
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
     const snapshot = await this.documents.snapshot(input.layer ?? 'project');
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-    const document = planConfigChange(snapshot.document, input.keyPath, input.value, action === 'unset');
+    const document = projectAddressedDocument(snapshot, planConfigChange(snapshot.document, input.keyPath, input.value, action === 'unset'));
     await this.check(input, snapshot, document);
     return { digest: snapshot.digest, before: configDisplayText(snapshot, input.keyPath, atConfigPath(snapshot.document, configPath(input.keyPath)), Number.MAX_SAFE_INTEGER),
       after: configDisplayText(snapshot, input.keyPath, atConfigPath(document, configPath(input.keyPath)), Number.MAX_SAFE_INTEGER) };
@@ -107,7 +107,7 @@ export class ConfigApplication {
     if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, []), approvalId: null };
     const preview = await this.documents.snapshot(input.layer ?? 'project');
     for (const item of inputs) if (item.expect !== undefined && item.expect !== preview.digest) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
-    const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document);
+    const document = projectAddressedDocument(preview, inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document));
     for (const item of inputs) await this.check(item, preview, document);
     const subjects: (ConfigChangeSubject | null)[] = []; let approvalId: string | null = null;
     for (const item of inputs) {
@@ -150,7 +150,7 @@ export class ConfigApplication {
     return this.documents.publish(input, async snapshot => {
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-      const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document);
+      const document = projectAddressedDocument(snapshot, inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document));
       for (const item of inputs) await this.check(item, snapshot, document);
       const events: AuditEvent[] = [];
       for (const [index, input] of inputs.entries()) {

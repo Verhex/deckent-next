@@ -239,16 +239,21 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (`SECRET_REFERENCE_LEAVES_HOST`). *Etki:* alpha.48'den önce `$DECK:` kullanan bir proje dosyası değiştirilene kadar yüklenmez.
   *Yol:* referansı kurulum ayarına taşıyın ya da düz değeri yazın.
 - **İki ayar katmanı için tek dosya (main'de, yayımlanmadı).** Proje ev klasöründe çalışıyorsa ya da `DECKENT_GLOBAL_HOME` projenin
-  `.deckent` klasörünü (doğrudan ya da bağlantılı bir üst klasör üzerinden) gösteriyorsa kurulum ve proje ayarı tek dosyadır. deckent onu
-  bir kez, kurulum katmanı olarak okur; artık her ayar okuyucusu ve yazıcısı da öyle yapar. *Etki:* `config get` ve `explain` dosyanın
-  anahtarlarının kaynağını kurulum katmanı olarak gösterir; terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference`
-  önce değil, sizin `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı
-  güncellemesi artık o dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma,
-  değiştirdiği anahtarlar için yine proje değeri olarak denetlenir; bu yüzden `terminal.defaultModel` ya da bir `$DECK:` referansı
-  koyamaz; dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez. Böyle bir klasörün yedeği dosyayı bir kez, kurulum katmanı
-  olarak arşivler; nereye geri yüklenirse yüklensin ayarları kurulum katmanı olarak döner (hedefin kurulum dosyasında zaten olan bölümler kalır); böyle bir klasöre geri yükleme dosyayı bir kez
-  yazar. Bu değişiklikten önce alınmış bir yedek dosyayı iki katman olarak tutar: iki ayar dosyalı bir klasöre geri yüklenince proje
-  dosyasını da doldurmayı sürdürür.
+  `.deckent` klasörünü (doğrudan ya da bağlantılı bir üst klasör üzerinden) gösteriyorsa kurulum ve proje ayarı tek dosyadır. Ayar
+  yükleyicisi onu bir kez, kurulum katmanı olarak okur; ayar yazmaları, denetimleri ve onay kartları da buna uyar (dil, ajan işaretleri ve
+  terminal başlatma sunum okuyucuları iki yolu da okumayı sürdürür, sonuç aynıdır). *Etki:* `config get` ve `explain` dosyanın anahtarlarının kaynağını
+  kurulum katmanı olarak gösterir (ortam değişkeni geçersiz kılması yine ortam olarak görünür; `cli.agentEnvironment` indeksi komutun
+  yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
+  `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
+  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma, koyduğu ya da kaldırdığı
+  değerler için yine proje değeri olarak denetlenir; bu yüzden `terminal.defaultModel` ya da bir `$DECK:` referansı koyamaz ya da
+  kaldıramaz ve `installation.sealedPackageStoreMaxBytes` değerini olduğu gibi bırakır (iki dosyada olduğu gibi projenin değeri yok
+  sayılır); dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez. Böyle bir klasörün yedeği (v2) dosyayı bir kez, kurulum
+  katmanı olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı olarak tutar. Böyle bir klasöre geri yükleme
+  dosyayı bir kez yazar: dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de) ekler ve geri yüklenen
+  layout, zamanlayıcı ve anahtar adını yazar. İki ayar dosyalı bir klasöre yeni bir yedek yalnız kurulum dosyasının eksik bölümlerini
+  doldurur; bu değişiklikten önce alınmış bir yedek proje dosyasını da doldurur. Ayar klasörüne bağlantılı bir üst klasör üzerinden
+  ulaşılan yedekleme ya da geri yükleme önceki gibi reddedilir.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.

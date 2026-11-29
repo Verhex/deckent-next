@@ -127,6 +127,9 @@ describe('config public contract', () => {
     const alias = join(f.root, 'alias'); await symlink(join(f.project, '.deckent'), alias);
     seen.length = 0; await loadConfig(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias }, force: true });
     expect(seen).toEqual([[{ enabled: false }, undefined]]);
+    // SF: the absent project layer stays absent: no default schema_version covers the shared file's own (a v6 file naming a shared registration).
+    await writeFile(f.projectPath, JSON.stringify({ schema_version: 6, installation: { sharedRegistrationId: '7f1d3c2e-4b5a-4c6d-8e9f-0a1b2c3d4e5f' } }));
+    expect((await loadConfig(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias }, force: true })).schema_version).toBe(6);
     expect(getConfigMetadata().find(row => row.key === 'contract_package')?.owner).toBe('contract_package');
   });
   it('interpolates only exact $DECK references after layering and leaves missing references visible', async () => {

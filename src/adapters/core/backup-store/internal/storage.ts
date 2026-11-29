@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
-import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, sameConfigFile, writeConfig, type ProductLayout } from '#platform/index.js';
+import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, sameConfigFile, foldConfigLayers, writeConfig, type ProductLayout } from '#platform/index.js';
 import type { BackupCommand, BackupResult, BackupStoragePort } from '#engine/index.js';
 import { ledgerFingerprint, openSetLedger } from './fingerprint.js';
 import { createBackupSet, locateBackupSet, verifyBackupSet, type VerifiedBackup } from './set.js';
@@ -134,18 +134,20 @@ export class FileBackupStorage implements BackupStoragePort {
           config['backup'] = { ...(config['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule };
           // Astra 2475 R1: before any write, check the TARGET's effective config (its loaded global layer under this project layer, normalized like loading); bind the published key to the name it opens (project layer; the global stays).
           const conflict = (section: string) => refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: globalPlan?.path ?? '', section });
-          const loaded = (global: Record<string, unknown>, project: Record<string, unknown>) => { try { return validateConfig(deepMerge(versionedConfig(global), versionedConfig(project))).config; }
+          // One shared file has no project layer: nothing versioned stands in for it (a `{}` would carry the default schema_version over the file's).
+          const loaded = (global: Record<string, unknown>, project?: Record<string, unknown>) => { try { return validateConfig(project ? deepMerge(versionedConfig(global), versionedConfig(project)) : versionedConfig(global)).config; }
             catch (error) { return conflict(error instanceof ConfigValidationError ? String(error.issues[0]?.path ?? '').split('.')[0] || 'config' : 'config'); } };
           // SF (lead 2026-11-29): one file for the target's project and installation config is the installation layer: the archived layers are
           // written there once, with this restore's own layout, scheduler and key name, and no project config is published over it.
           oneFile = this.source.globalConfigPath !== undefined && await sameConfigFile(productResourcePath(layout, 'config'), this.source.globalConfigPath);
           if (oneFile) {
-            globalPlan = await planGlobalLayer(this.source.globalConfigPath!, { ...layers.global, ...config }, merged => {
+            // The archived layers fold by the merge's layer rules, key by key; the file then keeps every key it has and gains the missing ones.
+            globalPlan = await planGlobalLayer(this.source.globalConfigPath!, foldConfigLayers(layers.global, config), merged => {
               const document: Record<string, unknown> = { ...merged, layout: { ...(merged['layout'] as Record<string, unknown> | undefined), ...(config['layout'] as Record<string, unknown>) }, backup: { ...(merged['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule } };
-              if (loaded(document, {}).approvals.keyFile === state.keyFile) return document;
+              if (loaded(document).approvals.keyFile === state.keyFile) return document;
               changed.add('/approvals/keyFile'); return { ...document, approvals: { ...(document['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile } };
             });
-            restoredConfig = loaded(globalPlan.effective, {});
+            restoredConfig = loaded(globalPlan.effective);
           } else {
             globalPlan = this.source.globalConfigPath ? await planGlobalLayer(this.source.globalConfigPath, layers.global) : null;
             const targetGlobal = globalPlan?.effective ?? {};
@@ -226,8 +228,9 @@ export class FileBackupStorage implements BackupStoragePort {
 async function planGlobalLayer(path: string, archived: Record<string, unknown>, settle?: (merged: Record<string, unknown>) => Record<string, unknown>) {
   const current = await readJsonFile(path); if (current.kind === 'io') throw current.error;
   const ready = current.kind === 'ready' && isRecord(current.value) ? current : null, present = ready ? ready.value as Record<string, unknown> : {};
-  const added = Object.keys(archived).filter(name => !Object.hasOwn(present, name)).sort(), merged = { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) };
-  // `settle` (one shared file only) sets the restore's own fields in the one document it writes.
+  // `settle` (one shared file only): the archived document fills missing keys inside the file's sections too, then the restore's own fields are set.
+  const added = Object.keys(archived).filter(name => !Object.hasOwn(present, name)).sort();
+  const merged = settle ? deepMerge(archived, present) : { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) };
   const effective = settle ? settle(merged) : merged, settled = JSON.stringify(effective) !== JSON.stringify(merged);
   const kept = Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])).sort();
   return { path, effective, apply: async (token: string, preserved: string[], effect: () => void): Promise<BackupResult['globalConfig']> => {

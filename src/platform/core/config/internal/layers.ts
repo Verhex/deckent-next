@@ -150,7 +150,8 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   const warnings: ConfigWarning[] = [];
   const global = await readGlobalConfig(globalPath, { env, platform, onWarning: w => warnings.push(w) }) ?? {};
   // One file for both layers (also through a linked parent directory) is read once, as the installation layer.
-  const project: unknown = options.globalOnly || await sameConfigFile(projectPath, globalPath) ? {} : await readProjectConfig(projectPath, {
+  const absent = options.globalOnly || await sameConfigFile(projectPath, globalPath);
+  const project: unknown = absent ? {} : await readProjectConfig(projectPath, {
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     ...(bootstrap ? { beforeHeal: () => assertInstallationBootstrap(root, bootstrap, admission, hold) } : {}),
     locale: resolveLocale(undefined, env),
@@ -158,7 +159,8 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
     onHeal: path => warnings.push({ code: 'CONFIG_HEALED', path, message: t('config.corrupt', { path }, resolveLocale(undefined, env)) }),
   });
   if (!isRecord(project)) throw new ConfigValidationError([{ path: projectPath, reason: 'OBJECT_REQUIRED' }]);
-  const normalizedProject = versionedConfig(project, warning => warnings.push(warning), resolveLocale(undefined, env));
+  // An absent project layer stays empty: a versioned `{}` would carry the default schema_version over the installation file's.
+  const normalizedProject: JsonRecord = absent ? {} : versionedConfig(project, warning => warnings.push(warning), resolveLocale(undefined, env));
   // Check each authored layer even if a clean later layer would hide its forbidden reference.
   assertConfigSecretPolicies(global, resolveLocale(undefined, env));
   assertConfigSecretPolicies(normalizedProject, resolveLocale(undefined, env));

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,7 +9,7 @@ import { withConfigWriteLock, writeConfig } from '#platform/index.js';
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, unlink: vi.fn(actual.unlink) };
+  return { ...actual, unlink: vi.fn(actual.unlink), lstat: vi.fn(actual.lstat) };
 });
 const roots: string[] = [];
 const principal = { id: 'test', issuer: 'local-os', subject: 'test', assurance: 'os-user', scopeIds: ['test'] } as const;
@@ -17,7 +17,7 @@ const command = { keyPath: 'max_workers', principal, scopeId: 'test', commandId:
 afterEach(async () => {
   vi.mocked(unlink).mockReset();
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  vi.mocked(unlink).mockImplementation(actual.unlink);
+  vi.mocked(unlink).mockImplementation(actual.unlink); vi.mocked(lstat).mockImplementation(actual.lstat);
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 async function fixture(settings?: { backupKeep?: number; writeLockTimeoutMs?: number }) {
@@ -79,4 +79,12 @@ it('uses configured lock waiting for governed publication and compatibility writ
     }
   } finally { release(); await held; await Promise.allSettled(pending); }
   await expect(readFile(f.path)).rejects.toMatchObject({ code: 'ENOENT' });
+  // SF: one directory seen through a linked parent is one file only while its entries are one file too: a file mounted over one view
+  // (simulated: that entry reports another inode) leaves two layers.
+  await writeFile(f.path, '{}'); const alias = join(f.root, 'alias'); await symlink(dirname(f.path), alias);
+  const aliased = createConfigFileDocuments(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }), actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  expect((await aliased.snapshot('global')).oneFile).toBe(true);
+  vi.mocked(lstat).mockImplementation((async (path: string, options?: { bigint?: boolean }) => { const found = await actual.lstat(path, options as never);
+    return options?.bigint && path === join(alias, 'config.json') ? { ...found, ino: (found.ino as unknown as bigint) + 1n } : found; }) as never);
+  expect((await aliased.snapshot('global')).oneFile).toBeUndefined();
 });

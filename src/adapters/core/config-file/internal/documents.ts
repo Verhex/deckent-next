@@ -47,8 +47,9 @@ export async function readConfigFileSnapshot(projectRoot: string, options: Confi
   for (const read of [globalRead, projectRead]) if (read.kind === 'io' || read.kind === 'corrupt' || read.kind === 'ready' && !isRecord(read.value)) throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
   const global = globalRead.kind === 'ready' && isRecord(globalRead.value) ? versionedConfig(globalRead.value) : {};
   const project = projectRead.kind === 'ready' && isRecord(projectRead.value) ? versionedConfig(projectRead.value) : {};
-  const targetRead = layer === 'global' ? globalRead : projectRead;
-  // One file for both layers: the loader's view (installation layer only); the written path's own read stays the document and its digest.
-  return { document: layer === 'global' ? global : project, global, project: oneFile ? {} : project, effective: resolved,
+  // One file for both layers: the loader's view (installation layer only); both addresses take the document and its digest from that one read
+  // (also under `globalOnly`, which skips the project path's read).
+  const targetRead = layer === 'global' || oneFile ? globalRead : projectRead;
+  return { document: layer === 'global' || oneFile ? global : project, global, project: oneFile ? {} : project, effective: resolved,
     digest: targetRead.kind === 'ready' ? targetRead.digest : null, layer, env, ...(oneFile ? { oneFile: true as const } : {}) };
 }

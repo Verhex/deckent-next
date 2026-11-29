@@ -1,4 +1,4 @@
-import { mergeConfigLayers, validateConfig, applyConfigEnvironment, configSections, assertProjectLayerSecretReferences } from '#platform/index.js';
+import { mergeConfigLayers, validateConfig, applyConfigEnvironment, configSections, assertProjectLayerSecretReferences, createDefaultConfig, PROJECT_IGNORED_INSTALLATION_PATH } from '#platform/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord, assertSafeKeys } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigSnapshot } from './contract.js';
@@ -33,29 +33,48 @@ export function planConfigChange(document: Record<string, unknown>, keyPath: str
 export function configLayersOf(snapshot: ConfigSnapshot, document = snapshot.document): { global: Record<string, unknown>; project: Record<string, unknown> } {
   return snapshot.oneFile ? { global: document, project: {} } : snapshot.layer === 'global' ? { global: document, project: snapshot.project } : { global: snapshot.global, project: document };
 }
-/** What `after` sets that `before` does not hold (records compared key by key, any other changed value whole); a removal sets nothing. */
-function changedOverlay(before: unknown, after: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(after).flatMap(([key, value]) => {
-    const old = isRecord(before) ? before[key] : undefined;
-    return isDeepStrictEqual(old, value) ? [] : [[key, isRecord(old) && isRecord(value) ? changedOverlay(old, value) : value]];
-  }));
+/** What a write changes, leaf by leaf over the keys of either side (arrays element by element, so an unchanged element is not a change); a
+ * removed leaf carries the value it had, so removing a value is checked like setting it. Undefined: nothing changed. */
+function changedLeaves(before: unknown, after: unknown): unknown {
+  if (isDeepStrictEqual(before, after)) return undefined;
+  if (isRecord(before) && isRecord(after)) return Object.fromEntries([...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .flatMap(key => { const leaf = changedLeaves(before[key], after[key]); return leaf === undefined ? [] : [[key, leaf]]; }));
+  if (Array.isArray(before) && Array.isArray(after)) return Array.from({ length: Math.max(before.length, after.length) }, (_, index) => changedLeaves(before[index], after[index]))
+    .filter(leaf => leaf !== undefined);
+  return after === undefined ? before : after;
+}
+/** One shared file written through its project address keeps the installation's own package-store limit: the merge ignores a project value of
+ * it (mergeConfigLayers), so the planned file keeps the value it had. Any other write is returned as planned. */
+export function projectAddressedDocument(snapshot: ConfigSnapshot, document: Record<string, unknown>): Record<string, unknown> {
+  if (!snapshot.oneFile || snapshot.layer !== 'project') return document;
+  const [name, key] = PROJECT_IGNORED_INSTALLATION_PATH, before = snapshot.document[name], after = document[name];
+  const had = isRecord(before) && Object.hasOwn(before, key);
+  if (isDeepStrictEqual(had ? before[key] : undefined, isRecord(after) ? after[key] : undefined)) return document;
+  const kept: Record<string, unknown> = isRecord(after) ? { ...after } : {};
+  if (had) kept[key] = before[key]; else delete kept[key];
+  return { ...document, [name]: kept };
 }
 export function validateConfigLayers(snapshot: ConfigSnapshot, document = snapshot.document) {
   const { global, project } = configLayersOf(snapshot, document);
   // SF (lead 2026-11-29): a write addressed to the project layer of one shared file keeps the project-layer checks on what it changes, against the
-  // file as it was, so it never sets or widens an installation value; values already in the file are the installation layer's, as the loader reads them.
-  const asked = snapshot.oneFile && snapshot.layer === 'project' ? changedOverlay(snapshot.document, document) : null;
-  for (const [key, section] of configSections()) {
-    const check = section.options.validateLayers;
-    if (!check) continue;
-    if (!asked) { check(global[key], project[key]); continue; }
-    if (!Object.hasOwn(asked, key)) continue;
-    // A changed part that is not a whole section value by itself is checked as the whole planned section.
-    try { check(snapshot.document[key], asked[key]); } catch { check(snapshot.document[key], document[key]); }
+  // file as it was, so it never sets, removes or widens an installation value; values already in the file are the installation layer's.
+  const asked = snapshot.oneFile && snapshot.layer === 'project';
+  if (!asked) for (const [key, section] of configSections()) section.options.validateLayers?.(global[key], project[key]);
+  else {
+    let defaults: Record<string, unknown> | undefined;
+    for (const [key, section] of configSections()) {
+      const before = snapshot.document[key], after = document[key], leaves = changedLeaves(before, after);
+      if (!section.options.validateLayers || leaves === undefined) continue;
+      // A section the project layer could hold as it stood is judged whole: every changed leaf is in it, and a removed section by the default
+      // that then applies. A section already holding installation-only values is judged by the leaves this write changes in it.
+      let whole = true;
+      try { section.options.validateLayers(before, before); } catch { whole = false; }
+      section.options.validateLayers(before, !whole ? leaves : after !== undefined ? after : (defaults ??= createDefaultConfig())[key]);
+    }
   }
   validateAuthoredConfigOverlay(global); validateAuthoredConfigOverlay(project);
   // SEC-3 (F33): a project-layer `$DECK:` reference is refused at write time, before the file is written (load refuses it too).
-  assertProjectLayerSecretReferences(asked ?? project);
+  assertProjectLayerSecretReferences(asked ? changedLeaves(snapshot.document, document) as Record<string, unknown> | undefined ?? {} : project);
   const checked = validateConfig(applyConfigEnvironment(mergeConfigLayers(global, project), snapshot.env));
   for (const section of configSections().values()) section.options.validateEffective?.(checked.config, snapshot.env);
   return checked;

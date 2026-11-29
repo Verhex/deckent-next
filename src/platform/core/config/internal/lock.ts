@@ -123,12 +123,13 @@ async function reclaim(lock: string, observed: NonNullable<Awaited<ReturnType<ty
  * Without a caller timeout the wait is the registered `configFile.writeLockTimeoutMs` default (single source). */
 /** Holds the write lock of both configuration layers (project, then global: one fixed order) for `fn`, the same lock every configuration write takes:
  * nothing changes either layer until `fn` settles (POLICY-V12, Astra 2598: the installer names the service identity it read and publishes inside). */
-export async function withConfigLayersLocked<T>(projectRoot: string, options: { readonly env?: Environment; readonly platform?: string }, fn: () => Promise<T>): Promise<T> {
+export function withConfigLayersLocked<T>(projectRoot: string, options: { readonly env?: Environment; readonly platform?: string }, fn: () => Promise<T>): Promise<T> {
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const project = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
   const global = resolveGlobalConfigPaths(env, platform).platformPath;
-  // One file for both layers has one lock: a second lock of the same file would wait on the first until CONFIG_WRITE_LOCKED.
-  return withConfigWriteLock(project, await sameConfigFile(project, global) ? fn : () => withConfigWriteLock(global, fn));
+  // One file for both layers has one lock (a second lock of the same file would wait on the first until CONFIG_WRITE_LOCKED); decided under the
+  // first lock, once its directory exists.
+  return withConfigWriteLock(project, async () => await sameConfigFile(project, global) ? fn() : withConfigWriteLock(global, fn));
 }
 export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>, timeoutMs = getConfigFieldDefault('configFile').writeLockTimeoutMs, options: ConfigLockOptions = {}): Promise<T> {
   options.signal?.throwIfAborted();

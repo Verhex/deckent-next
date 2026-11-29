@@ -80,6 +80,13 @@ describe('configured config through real policy, ledger audit and atomic writer'
     expect(JSON.parse(await readFile(f.path, 'utf8'))).toMatchObject({ language: 'en', projectName: 'second', max_workers: 2, terminal: { defaultModel: model('mine'), theme: 'dark' } });
     await expect(shared.set({ ...f.command, commandId: 'sf-default-project', keyPath: 'terminal.defaultModel', value: model('team') }))
       .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'terminal.defaultModel', reason: 'TERMINAL_DEFAULT_MODEL_PROJECT_LAYER' }] });
+    // SF: removing it through the project address is refused like setting it; the installation's package-store limit is not changed through the
+    // project address (the merge ignores a project value of it).
+    await expect(shared.unset({ ...f.command, commandId: 'sf-default-unset', keyPath: 'terminal.defaultModel' }))
+      .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'terminal.defaultModel', reason: 'TERMINAL_DEFAULT_MODEL_PROJECT_LAYER' }] });
+    await shared.set({ ...f.command, commandId: 'sf-store-global', keyPath: 'installation.sealedPackageStoreMaxBytes', value: 1073741824, layer: 'global' });
+    await shared.set({ ...f.command, commandId: 'sf-store-project', keyPath: 'installation.sealedPackageStoreMaxBytes', value: 5368709120 });
+    expect(JSON.parse(await readFile(f.path, 'utf8')).installation.sealedPackageStoreMaxBytes).toBe(1073741824);
   });
 });
 

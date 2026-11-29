@@ -243,13 +243,14 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   // SF: one file for both layers (the global home is the project's .deckent) is the installation layer: the backup archives it once, as the
   // global layer, and an in-place restore writes it once, keeping its installation-only sections and never setting it aside as damaged.
   const shared={...f.env,DECKENT_GLOBAL_HOME:join(f.root,'.deckent')},sharedSet=join(f.base,'set-shared'),configPath=join(f.root,'.deckent/config.json');
-  const own=JSON.parse(await readFile(configPath,'utf8'));await writeFile(configPath,JSON.stringify({...own,language:'tr',secrets:{store:SELECTED_STORE}}),{mode:0o600});clearConfigCache();
+  const own=JSON.parse(await readFile(configPath,'utf8'));await writeFile(configPath,JSON.stringify({...own,language:'tr',secrets:{store:SELECTED_STORE},backup:{...own.backup,retention:30}}),{mode:0o600});clearConfigCache();
   await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'create',set:sharedSet},phrase,{env:shared});
   await writeFile(configPath,JSON.stringify(own),{mode:0o600});clearConfigCache();
   const setAside=async()=>(await readdir(join(f.root,'.deckent'))).filter(name=>name.startsWith('config.json.damaged-')),before=await setAside();
   const restored=await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:f.root,confirmTarget:f.root},phrase,{env:shared});
   expect(restored.globalConfig).toMatchObject({path:configPath,added:['language','secrets']});expect(await setAside()).toEqual(before);
   clearConfigCache();expect(((await loadConfig(f.root,{env:shared})) as unknown as Record<string, unknown>).secrets).toEqual({store:SELECTED_STORE});
+  expect((await loadConfig(f.root,{env:shared})).backup).toMatchObject({retention:30,schedule:'off'});
   const { gunzipSync } = await import('node:zlib'), archived=JSON.parse(gunzipSync(await readFile(join(sharedSet,'state.archive.json.gz'))).toString());
   const entry=archived.entries.find((item: { resource: string; path: string }) => item.resource==='config'&&item.path==='');
   expect([JSON.parse(Buffer.from(entry.content,'base64').toString()),JSON.parse(Buffer.from(archived.globalConfig,'base64').toString()).secrets]).toEqual([{},{store:SELECTED_STORE}]);
