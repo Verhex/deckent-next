@@ -247,21 +247,39 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
-  now written once to that file (before, it was named as shared and not written). In such a home-folder install (also when deckent cannot
-  prove the two paths are different files, which it then treats the same way for loading, checks and writes) a write addressed to the
-  project layer, including a worker package allowance, is an installation write: it needs installation (global) write authority in every
-  scope and is validated and audited as a `global` write; an approval card opens only when the installation rule asks for approval, and then
-  says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`); an AI actor's write or
-  proposal addressed to the project layer is refused before any card (`POLICY_DENIED`). A write whose address changes between its check and
-  its write is refused (`CONFIG_CONCURRENT_REVISION_HOLD`). A pending approval made for the project address before this change is not
-  applied; when the installation rule asks for approval, the same command opens a new one. A backup (v2 set) of such a folder archives the file
-  once, as the installation layer; an attached project's set (v3) keeps it as its project config, as before. A restore into such a
-  folder keeps the file's keys, adds the set's missing ones (also inside a section) and sets the restored layout, scheduler and key name,
-  and writes the file once whenever that result differs from it, a difference inside a section included. A v2 set taken from such a
-  folder, restored into a folder with two config files, fills only the installation file's missing sections; a set taken before this
-  change also fills the project file. An attached project's (v3) set holds the file as its project config: restored into such a folder,
-  an `installation.sealedPackageStoreMaxBytes` it holds does not come back (a project value of it is ignored); the target file keeps its
-  own value, if it has one. Taking a backup refuses a config path reached through a linked parent folder, as before.
+  now written once to that file (before, it was named as shared and not written). When deckent cannot prove the two paths are different
+  files (for example a passing file-system error), it treats them the same way for that one read and keeps no copy of it. In such a
+  home-folder install a config write addressed to the project layer is an installation write: it needs installation (global) write
+  authority in every scope and is validated and audited as a `global` write; an approval card opens only when the installation rule asks
+  for approval, and then says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`); an
+  AI actor's write or proposal addressed to the project layer is refused before any card (`POLICY_DENIED`). A write or proposal addressed
+  to the installation (`global`) layer follows the installation rule exactly as with two files (an AI proposal still needs the person's
+  approval on a "(global)" card). One atomic write decides its layer once for all of its fields. A write whose layer changes between its
+  check and its write is refused (`CONFIG_CONCURRENT_REVISION_HOLD`). A pending approval made for the project address before this change is
+  not applied; when the installation rule asks for approval, the same command opens a new one. A worker package allowance stays the
+  project's own consent: its row, its sealed decision and its audit record name the project layer as before, and a new Run uses it. Granting
+  or withdrawing it there needs installation write authority for `toolchains.packageAllowances` in every scope, also for a scope administrator's
+  withdrawal (else `POLICY_DENIED`; a withdrawal whose rule asks for approval: `POLICY_APPROVAL_UNSUPPORTED`, as before); only a person at the
+  terminal can do it, never an AI actor. Its own
+  card, the person's witnessed consent, always opens and says it is written to the installation (global) configuration. If the file's layout changes
+  between that check and the write, or a general config write tries to change the stored allowances, the change is refused
+  (`NATIVE_WORKER_DEPENDENCIES_REFUSED`). A corrupt project file is replaced by defaults only when, under its write lock, it is still proven
+  to be a file of its own; otherwise loading stops (`CONFIG_FILE_INVALID`) and the file is kept. Re-checking a finished first installation
+  follows only this project's own audited config writes: if another scope or installation wrote the shared file in the meantime, it stops
+  with `INSTALLATION_PUBLICATION_CHANGED` (a refusal on the safe side, never a write). The check
+  under the lock and the final atomic replace name the file by its path: a process that renames the project's `.deckent` folder or a parent
+  folder in between could redirect that write. Sandboxed AI tools, AI shells and workers cannot rename, replace or link those folders; only a
+  process with direct file-system write there can, such as a shell command on the host realm (no sandbox: chosen by the owner, or the visible
+  fallback when no sandbox is usable) or the person's own tools, and such a process runs with the user's own file access and can already
+  write the file itself. A backup (v2 set) of such a folder archives the file once, as the installation
+  layer, with its package allowances as the project's rows; an attached project's set (v3) keeps it as its project config, as before. A
+  restore into such a folder keeps the file's keys, adds the set's missing ones (also inside a section, package allowances included) and sets
+  the restored layout, scheduler and key name, and writes the file once whenever that result differs from it, a difference inside a section
+  included. A v2 set taken from such a folder, restored into a folder with two config files, fills only the installation file's missing
+  sections, and the project file receives the set's package allowances; a set taken before this change also fills the project file. An
+  attached project's (v3) set holds the file as its project config: restored into such a folder, an `installation.sealedPackageStoreMaxBytes`
+  it holds does not come back (a project value of it is ignored); the target file keeps its own value, if it has one. Taking a backup refuses
+  a config path reached through a linked parent folder, as before.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*

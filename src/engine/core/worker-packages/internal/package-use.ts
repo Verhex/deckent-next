@@ -28,7 +28,8 @@ async function checkCurrentVersion<C extends PackageContext>(ports: WorkerPackag
 }
 
 export async function pinPackageAllowance<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, binding: PackageBinding): Promise<NativeNodeDependencyReference> {
-  if (!context.config.toolchains.packageAllowances) return binding.reference;
+  // One shared file is loaded as the installation layer, whose merge leaves package rows out: there the stored rows decide.
+  if (!context.config.toolchains.packageAllowances && await ports.configDocuments().writeLayer?.('project') !== 'global') return binding.reference;
   const rows = await readManagedPackageRows(ports, context);
   if (!rows.length) return binding.reference;
   const { reference, profile } = binding, scope = reference.approval.scopeId;

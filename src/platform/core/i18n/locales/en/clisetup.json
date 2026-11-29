@@ -116,6 +116,7 @@
   "coding.dependencies.allowance.withdrawEffect": "Withdraw decision {decisionId}, version {version}. New Runs and package openings that rely on it will be refused. Running processes and historical evidence are kept.",
   "coding.dependencies.allowance.reuse": "Later authorised Runs and Attempts can use this exact list in the same installation, company, scope, project, Git target and profile. Current policy still applies, including any required Run approval. Reuse continues until withdrawal or until deckent records a verified version change.",
   "coding.dependencies.allowance.profile": "Scope {scope} · profile {id} version {version}",
+  "coding.dependencies.allowance.installation": "Written to the installation (global) configuration: here it is the same file as the project configuration.",
   "coding.dependencies.allowance.runCard": "The package list already has a versioned allowance. This card asks for approval of this Run.",
   "coding.dependencies.allowance.status": "Package decision {decisionId} · version {version} · approved by {person} at {decidedAt}",
   "coding.dependencies.allowance.retired": "Package allowance ended at {at} because the verified version changed.",

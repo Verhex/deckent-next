@@ -4,7 +4,7 @@ import { clientCommandIdSchema, executionRegistrySchema, NATIVE_CODING_TEMPLATE_
 import { ConfigChangeApprovalBroker } from '#engine/core/approval/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
 import { evaluateConfigWrite, isConfigConsentPerson, isPackageScopeAdministrator, planConfigChange, samePackagePerson, validateConfigLayers,
-  type ConfigChangeSubject, type ConfigDocumentPort, type ConfigLayer, type ConfigWriteInput } from '#engine/core/config/index.js';
+  type ConfigChangeSubject, type ConfigDocumentPort, type ConfigWriteInput } from '#engine/core/config/index.js';
 import { authorizeWorkTargetUse } from '#engine/core/policy/index.js';
 import { digestText, ErrorRegistry, redactForRecord, serializeJsonDocument, SystemTrustedClock, t, terminalSafeText, type Locale, WORKER_PACKAGE_ALLOWANCE_KEY as keyPath, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/index.js';
 import { managedPackageRows, packageActivity, packageActivitySubject, packageBasis, packageIntentId, packagePartition, packagePublication, packageRefused,
@@ -26,13 +26,13 @@ async function person<C extends PackageContext>(ports: WorkerPackagePorts<C>, co
   await ports.witness(WORKER_PACKAGE_CONSENT);
 }
 
-function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInput & { layer: ConfigLayer },
+function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInput & { layer: 'project' }, shared: boolean,
   current: PackageContext, audit: AuditApplication, partition: string, expectedDigest: string | null,
   rows: readonly WorkerPackageAllowance[], approvalId?: string) {
   const { scopeId, commandId, layer } = input, unset = rows.length === 0;
   return documents.publish(input, async previous => {
-    // The address decided before the lock must hold on the locked read (one shared file: the installation layer; two files: the project layer).
-    if (previous.digest !== expectedDigest || (layer === 'global') !== (previous.oneFile === true)) throw packageRefused();
+    // The layout decided before the lock (one shared file or two) must hold on the locked read: the authority was decided for it.
+    if (previous.digest !== expectedDigest || shared !== (previous.oneFile === true)) throw packageRefused();
     const document = planConfigChange(previous.document, keyPath, rows, unset);
     validateConfigLayers(previous, document);
     const eventId = packageIntentId(partition, commandId);
@@ -48,16 +48,19 @@ function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInp
 
 export async function changePackageAllowance<C extends PackageContext>(ports: WorkerPackagePorts<C>, request: PackageConsentRequest,
   confirm: (card: PackageConsentCard) => Promise<boolean>) {
-  const { scopeId, action, locale } = request, commandId = clientCommandIdSchema.parse(request.commandId ?? randomUUID());
+  const { scopeId, action, locale } = request, commandId = clientCommandIdSchema.parse(request.commandId ?? randomUUID()), layer = 'project' as const;
   if (!workerPackageAllowancesSchema.element.shape.generation.safeParse(commandId).success) throw ErrorRegistry.createError('CLI_USAGE');
   // The same witness gates image consent before input discovery.
   await ports.witness(WORKER_PACKAGE_CONSENT);
   const context = await ports.loadScope(scopeId, 'write');
   await person(ports, context);
-  // Owner decision 2026-11-29: with one shared file (or not proven two) the rows are an installation write: global authority, approval and audit.
-  const layer = await ports.configDocuments().writeLayer?.('project') ?? 'project';
+  // Owner decision 2026-11-29: with one shared file (or not proven two) granting or withdrawing needs the installation (global) write in every
+  // scope; the rows stay the project's own consent (address, approval subject, seal and audit as with two files). A person only (`person`).
   const input = { keyPath, layer, scopeId, commandId, principal: context.principal };
+  const shared = await ports.configDocuments().writeLayer?.('project') === 'global', authority = shared ? { ...input, layer: 'global' as const } : input;
   const profile = profileFor(context, request.kind);
+  // With one shared file the card also says the rows land in the installation configuration (two files: the card as before).
+  const where = shared ? [t('coding.dependencies.allowance.installation', {}, locale)] : [];
   const keyFor = async (current: C) => {
     if (!current.config.execution) throw packageRefused();
     const { project, workTarget } = await ports.resolveTarget(current, true);
@@ -100,7 +103,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     return current;
   }
   const authorizeGrant = async (current: C) => {
-    const policy = evaluateConfigWrite(current.document, current.principal, input);
+    const policy = evaluateConfigWrite(current.document, current.principal, authority);
     await authorizeWorkTargetUse(ports.policySource(current), ports.selectedTarget(current), scopeId, current.principal);
     return policy;
   };
@@ -109,8 +112,8 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     if (!existing) return { status: 'absent' as const };
     const decideWithdraw = async (current: C) => {
       if (isPackageScopeAdministrator(current.document, scopeId, current.principal)) {
-        // A scope administrator withdraws project rows; the installation's rows (one shared file) need the installation write as well.
-        if (layer === 'global' && evaluateConfigWrite(current.document, current.principal, input).decision !== 'allow') throw ErrorRegistry.createError('POLICY_APPROVAL_UNSUPPORTED');
+        // A scope administrator withdraws project rows; in one shared file the installation write is needed as well.
+        if (shared && evaluateConfigWrite(current.document, current.principal, authority).decision !== 'allow') throw ErrorRegistry.createError('POLICY_APPROVAL_UNSUPPORTED');
         return;
       }
       const evidence = await verifyPackagePerson(ports, current, scopeId, existing);
@@ -119,7 +122,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     };
     await decideWithdraw(context);
     const title = t('coding.dependencies.allowance.withdrawTitle', {}, locale);
-    if (!await confirm({ title, lines: [t('coding.dependencies.allowance.withdrawEffect', existing, locale)], action })) return { status: 'declined' as const };
+    if (!await confirm({ title, lines: [t('coding.dependencies.allowance.withdrawEffect', existing, locale), ...where], action })) return { status: 'declined' as const };
     return withPackagePartition(ports, context, partition, async audit => {
       const current = await checkActor();
       await decideWithdraw(current);
@@ -128,7 +131,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
       const needsWithdrawal = activity.subject?.action === 'set' || activity.subject?.action === 'retire';
       if (!isDeepStrictEqual(existing, own.find(row => row.partition === partition)) || (needsWithdrawal && activity.subject?.digest !== packageRowDigest(existing))) throw packageRefused();
       if (needsWithdrawal) recordPackagePublication(audit, current, scopeId, partition, commandId, existing, 'withdraw');
-      await publishPackageRows(documents, input, current, audit, partition, fresh.digest, own.filter(row => row.partition !== partition));
+      await publishPackageRows(documents, input, shared, current, audit, partition, fresh.digest, own.filter(row => row.partition !== partition));
       return { status: 'withdrawn' as const, decisionId: existing.decisionId, version: existing.version };
     });
   }
@@ -146,7 +149,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     listDigest: binding.listDigest, lockfileDigest: binding.lockfileDigest } as const;
   const basis = packageBasis(proposed);
   const summary = t('coding.dependencies.allowance.reuse', {}, locale);
-  const lines = [summary, t('coding.dependencies.allowance.profile', { id: profile.id, version: profile.version, scope: scopeId }, locale),
+  const lines = [summary, t('coding.dependencies.allowance.profile', { id: profile.id, version: profile.version, scope: scopeId }, locale), ...where,
     ...t('coding.dependencies.reference', { ...binding, target: binding.workTarget, lockfile: layout.lockfile, mount: layout.mount }, locale).split('\n'),
     t('coding.dependencies.patternRisk', {}, locale),
     ...reviewed.manifest.entries.flatMap(({ path, kind, size, mode, digest, rules, ...entry }) => [
@@ -204,7 +207,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     return now.withCurrentSecrets(async () => {
       if (!recovered) {
         if (evidence.expectDigest !== fresh.digest) throw packageRefused();
-        await publishPackageRows(documents, input, current, audit, partition, fresh.digest, [...own.filter(record => record.partition !== partition), row], decisionId);
+        await publishPackageRows(documents, input, shared, current, audit, partition, fresh.digest, [...own.filter(record => record.partition !== partition), row], decisionId);
       }
       recordPackagePublication(audit, current, scopeId, partition, commandId, row, 'grant');
       return { status: 'active' as const, decisionId, version };

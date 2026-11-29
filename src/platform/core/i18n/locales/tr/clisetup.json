@@ -116,6 +116,7 @@
   "coding.dependencies.allowance.withdrawEffect": "{decisionId} kararının {version}. sürümünü geri çek. Bu izne dayanan yeni işler ve paket açılışları reddedilecek. Çalışan süreçler ve geçmiş kanıt korunacak.",
   "coding.dependencies.allowance.reuse": "Sonraki yetkili işler ve denemeler aynı kurulum, şirket, kapsam, proje, Git hedefi ve profil içinde bu listenin aynısını kullanabilir. Güncel politika ve varsa iş onayı geçerlidir. İzin geri çekildiğinde veya deckent doğrulanmış bir sürüm değişikliğini kaydettiğinde yeniden kullanım sona erer.",
   "coding.dependencies.allowance.profile": "Kapsam {scope} · profil {id} · sürüm {version}",
+  "coding.dependencies.allowance.installation": "Kurulum (genel) yapılandırmasına yazılır: burada proje yapılandırmasıyla aynı dosyadır.",
   "coding.dependencies.allowance.runCard": "Paket listesi için sürüme bağlı izin var. Bu kart işin onayını ister.",
   "coding.dependencies.allowance.status": "Paket kararı {decisionId} · sürüm {version} · onaylayan {person} · zaman {decidedAt}",
   "coding.dependencies.allowance.retired": "Doğrulanan sürüm değiştiği için paket izni {at} tarihinde sona erdi.",

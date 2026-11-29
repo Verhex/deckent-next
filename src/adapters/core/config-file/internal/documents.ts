@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, configLayersOf, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
 import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
-  readJsonFile, configLayersShared, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+  readJsonFile, configFileIdentity, configLayersShared, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, assertConfigPreimage, backupConfig, pruneConfigBackups, ErrorRegistry } from '#platform/index.js';
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -42,9 +42,10 @@ export async function readConfigFileSnapshot(projectRoot: string, options: Confi
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const projectPath = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
   const globalPath = resolveGlobalConfigPaths(env, platform).platformPath;
-  const [globalRead, projectRead, resolved, oneFile] = await Promise.all([
-    readJsonFile(globalPath), options.globalOnly ? Promise.resolve({ kind: 'absent' as const }) : readJsonFile(projectPath), effective ?? loadConfig(projectRoot, { ...options, force: true, heal: false }),
-    configLayersShared(projectPath, globalPath),
+  // One identity observation serves this read's load and its layers (an unproven one counts as one file).
+  const configIdentity = await configFileIdentity(projectPath, globalPath), oneFile = configIdentity !== 'different';
+  const [globalRead, projectRead, resolved] = await Promise.all([
+    readJsonFile(globalPath), options.globalOnly ? Promise.resolve({ kind: 'absent' as const }) : readJsonFile(projectPath), effective ?? loadConfig(projectRoot, { ...options, force: true, heal: false, configIdentity }),
   ]);
   for (const read of [globalRead, projectRead]) if (read.kind === 'io' || read.kind === 'corrupt' || read.kind === 'ready' && !isRecord(read.value)) throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
   const global = globalRead.kind === 'ready' && isRecord(globalRead.value) ? versionedConfig(globalRead.value) : {};

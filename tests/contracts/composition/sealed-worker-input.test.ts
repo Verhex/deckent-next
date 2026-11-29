@@ -165,13 +165,13 @@ const graph = { schemaVersion: 2 as const, revision: 1, tasks: [{ id: 't', kind,
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept successful fixture.', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] };
 const command = (runId: string) => ({ schemaVersion: 1 as const, scopeId, commandId: runId, runId, graph });
 
-async function fixture(mode?: 'writers' | 'current-source', useFileStore = mode === 'writers', chatLocale?: Locale) {
+async function fixture(mode?: 'writers' | 'current-source', useFileStore = mode === 'writers', chatLocale?: Locale, oneFile = false) {
   composeCore();
   const root = await mkdtemp(join(tmpdir(), 'package-allowance-')), configDir = join(root, '.deckent'), source = join(root, 'package-source'), checkout = join(root, 'checkout');
   roots.push(root);
   for (const folder of [configDir, source, checkout]) await mkdir(folder, { mode: 0o700 });
   const configPath = join(configDir, 'config.json'), policyPath = join(configDir, 'policy.json');
-  const options = { env: { HOME: join(root, 'home'), DECKENT_GLOBAL_HOME: join(root, 'home') }, heal: false };
+  const options = { env: { HOME: join(root, 'home'), DECKENT_GLOBAL_HOME: oneFile ? configDir : join(root, 'home') }, heal: false };
   const { platformPath: globalPath } = resolveGlobalConfigPaths(options.env, process.platform);
   if (useFileStore) {
     await mkdir(dirname(globalPath), { recursive: true, mode: 0o700 });
@@ -213,7 +213,8 @@ async function fixture(mode?: 'writers' | 'current-source', useFileStore = mode 
       rule('admin', 'operation', ['execute'], [proxyAdmin], ['policy.administer']),
       ...(chatLocale ? [rule('ai-scope', 'scope', ['inspect'], [mcpPrincipalRef(local)], [scopeId]),
         rule('ai-create', 'run', ['create'], [mcpPrincipalRef(local)])] : []),
-      ...(configWrite ? [rule('config', 'config', ['write'], [local], [`project:${WORKER_PACKAGE_ALLOWANCE_KEY}`], configWrite === 'require-approval' ? configWrite : 'allow')] : []),
+      ...(configWrite ? [{ ...rule('config', 'config', ['write'], [local], [`${oneFile ? 'global' : 'project'}:${WORKER_PACKAGE_ALLOWANCE_KEY}`], configWrite === 'require-approval' ? configWrite : 'allow'),
+        ...(oneFile ? { scopes: 'all' } : {}) }] : []),
     ] }), { mode: 0o600 });
   }
   await policy();
@@ -458,6 +459,16 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
       expect(await other.store.loadRunReceipt(scopeId, 'global-only')).toBeNull();
       console.log('authority: project copy and global-only rows leave the person card in place');
     } finally { other.store.close(); }
+    // SF (owner decision 2026-11-29): with one shared file the installing person's grant needs the installation (global) write in every scope;
+    // the row stays the project's own consent, so the person answers their own card and a new Run uses it.
+    const shared = await fixture(undefined, false, undefined, true);
+    try {
+      await expect(shared.run('shared-before-grant')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
+      expect(await shared.change('grant')).toMatchObject({ status: 'active', version: 1 });
+      expect(shared.text.join('\n')).toContain('Written to the installation (global) configuration');
+      await shared.run('shared-reused');
+      expect((await shared.read('shared-reused')).reference.allowance).toMatchObject({ version: 1 });
+    } finally { shared.store.close(); }
   } finally { first.store.close(); }
 });
 

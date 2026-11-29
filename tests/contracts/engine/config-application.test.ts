@@ -279,6 +279,14 @@ it('a masked global catalog write cannot stale another scope profile; identical 
   expect(applied).toBe(1); expect(records).toMatchObject([{ subject: { keyPath: 'provider_catalog', approvalId: 'provider_catalog' } },
     { subject: { keyPath: 'provider_invocation_profiles', approvalId: 'provider_invocation_profiles' } }]);
   expect(document.provider_invocation_profiles.profiles).toEqual([mine]);
+  // SF: one atomic write decides its physical layer once; both fields' policy uses that decision even when a later observation would differ.
+  const answers: ('global' | 'project')[] = ['global', 'global', 'project'], decided: string[] = [];
+  const one: ConfigSnapshot = { ...own, layer: 'global', global: document, project: {}, oneFile: true };
+  await new ConfigApplication({ writeLayer: async () => answers.shift() ?? 'project', snapshot: async () => one, publish: async (input, plan) => { await plan(one);
+    return { keyPath: input.keyPath, layer: 'global', beforeDigest: null, afterDigest: 'x', backupPath: null, overridden: false }; } }, { authorize: async () => 'policy',
+    approvals: { ...approvals, async evaluate(input) { decided.push(`${input.layer}:${input.keyPath}`); return { decision: 'allow', revision: 'policy', ruleId: null }; } }, audit: async () => {} })
+    .submitCatalogCapabilities(request, target);
+  expect(new Set(decided)).toEqual(new Set(['global:provider_catalog', 'global:provider_invocation_profiles']));
   const refuse = async (value = next, selected = target) => {
     await expect(atomic.submitCatalogCapabilities({ ...request, value }, selected)).rejects.toMatchObject({ code: 'CONFIG_MODEL_PROFILE_REBIND_REQUIRED' });
     expect(applied).toBe(1); expect(records).toHaveLength(2);

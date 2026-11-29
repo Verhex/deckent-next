@@ -39,7 +39,7 @@ export class ConfigApplication {
   }
   /** Read-only governed preview. Uses the same planner, layer validation and policy as submit; grants no write authority. */
   async preview(action: 'set' | 'unset', asked: ConfigWriteInput) {
-    this.admitInput(asked); const input = await this.addressed(asked);
+    this.admitInput(asked); const input = (await this.addressed([asked])).inputs[0]!;
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
     const snapshot = await this.documents.snapshot(input.layer ?? 'project');
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
@@ -90,18 +90,17 @@ export class ConfigApplication {
   async propose(input: ConfigWriteInput): Promise<ConfigChangeOutcome> { return this.submitChanges('set', [input], true); }
   /** Trusted connect composition only: a capability-only declaration and its exact scoped profile share one governed publish. */
   async submitCatalogCapabilities(asked: ConfigWriteInput, target: Parameters<typeof capabilityProfileChange>[2]): Promise<ConfigChangeOutcome> {
-    this.admitInput(asked); const input = await this.addressed(asked);
+    this.admitInput(asked); const decided = await this.addressed([asked]), input = decided.inputs[0]!;
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
     const snapshot = await this.documents.snapshot(input.layer ?? 'project');
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-    // The asked address goes on, so the write decides it again (and under its lock) like any other write.
-    const asAsked = (item: ConfigWriteInput): ConfigWriteInput => ({ ...item, layer: asked.layer ?? 'project' });
-    return this.submitChanges('set', [asAsked({ ...input, expect: snapshot.digest }), ...capabilityProfileChange(snapshot, input, target).map(asAsked)]);
+    // Both fields carry this one layer decision into the write (checked again under its lock), never a second observation.
+    return this.submitChanges('set', [{ ...input, expect: snapshot.digest }, ...capabilityProfileChange(snapshot, input, target)], false, decided.shared);
   }
-  private async submitChanges(action: 'set' | 'unset', asked: readonly ConfigWriteInput[], proposal = false): Promise<ConfigChangeOutcome> {
+  private async submitChanges(action: 'set' | 'unset', asked: readonly ConfigWriteInput[], proposal = false, decidedShared?: boolean): Promise<ConfigChangeOutcome> {
     const unset = action === 'unset', approvals = this.authority.approvals;
     for (const item of asked) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
-    const inputs = await Promise.all(asked.map(item => this.addressed(item))), input = inputs[0]!, shared = readdressed(asked, inputs);
+    const { inputs, shared } = decidedShared === undefined ? await this.addressed(asked) : { inputs: asked, shared: decidedShared }, input = inputs[0]!;
     // Owner decision 2026-11-29: an AI actor's or a proposal's project-addressed write of one shared file is refused, before any card.
     if (shared && (proposal || isAiPrincipal(input.principal))) throw new ConfigApplicationError('POLICY_DENIED');
     if (!approvals) {
@@ -136,9 +135,12 @@ export class ConfigApplication {
     await this.authority.precondition?.(input, snapshot.effective, checked.config);
   }
   /** Owner decision 2026-11-29: with one file for both layers (or not proven two), a project-addressed write is an installation write: decided on
-   * the installation resource, validated, approved and audited as `global` (the layer it really writes), never by project-layer rules. */
-  private async addressed(input: ConfigWriteInput): Promise<ConfigWriteInput> {
-    return (input.layer ?? 'project') === 'project' && await this.documents.writeLayer?.('project') === 'global' ? { ...input, layer: 'global' } : input;
+   * the installation resource, validated, approved and audited as `global` (the layer it really writes), never by project-layer rules. One
+   * observation decides every field of one atomic write; `shared`: some field was re-addressed. */
+  private async addressed(asked: readonly ConfigWriteInput[]): Promise<{ inputs: readonly ConfigWriteInput[]; shared: boolean }> {
+    const project = (item: ConfigWriteInput) => (item.layer ?? 'project') === 'project';
+    const shared = asked.some(project) && await this.documents.writeLayer?.('project') === 'global';
+    return { inputs: shared ? asked.map(item => project(item) ? { ...item, layer: 'global' as const } : item) : asked, shared };
   }
   private admitInput(input: ConfigWriteInput) {
     clientCommandIdSchema.parse(input.commandId); identitySchema.parse(input.scopeId); verifiedPrincipalSchema.parse(input.principal);
@@ -149,7 +151,7 @@ export class ConfigApplication {
     definitionFor(input.keyPath);
   }
   private async change(asked: ConfigWriteInput, unset: boolean) {
-    this.admitInput(asked); const input = await this.addressed(asked), shared = readdressed([asked], [input]);
+    this.admitInput(asked); const { inputs, shared } = await this.addressed([asked]), input = inputs[0]!;
     if (shared && isAiPrincipal(input.principal)) throw new ConfigApplicationError('POLICY_DENIED');
     await this.authority.authorize(input);
     return this.write([input], unset, null, [], false, shared);
@@ -196,9 +198,6 @@ export class ConfigApplication {
     });
   }
 }
-/** Whether the address of this write was re-decided from the project to the installation layer (one shared file or not proven two). */
-const readdressed = (asked: readonly ConfigWriteInput[], inputs: readonly ConfigWriteInput[]) =>
-  inputs.some((item, index) => item.layer === 'global' && (asked[index]!.layer ?? 'project') === 'project');
 const packageRows = (document: Record<string, unknown>) => (document['toolchains'] as { packageAllowances?: unknown } | undefined)?.packageAllowances;
 /** alpha.55.1: whether a write of `keyPath` changes a protected root (the AI floor's config roots, ancestors included) — a person's act at a terminal. */
 export const isProtectedConfigWrite = (keyPath: string): boolean => protectedConfigKey(keyPath);

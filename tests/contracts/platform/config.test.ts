@@ -1,4 +1,12 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, symlink } from 'node:fs/promises';
+// SF: a one-shot directory `stat` failure (a transient unproven config file identity) reaches the platform's identity observation.
+const statFault = vi.hoisted(() => ({ fail: undefined as ((path: string) => boolean) | undefined }));
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, stat: (async (path: string, ...rest: unknown[]) => { if (statFault.fail?.(String(path))) throw Object.assign(new Error('fault'), { code: 'EIO' });
+    return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest); }) as unknown as typeof actual.stat };
+});
+const failStatOnce = (target: string, skip = 0) => { let seen = 0; statFault.fail = path => path === target && seen++ === skip; };
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,7 +19,7 @@ import {
   getConfigValue, resolveGlobalConfigPaths, productResourcePath, t, ENVIRONMENT_KEYS, resolveLocale,
 } from '../../../src/platform/index.js';
 
-import { registerProviderConfig } from '../../../src/adapters/index.js';
+import { readConfigFileSnapshot, registerProviderConfig } from '../../../src/adapters/index.js';
 registerProviderConfig();
 
 const roots: string[] = [];
@@ -24,7 +32,7 @@ async function fixture() {
   await mkdir(dirname(globalPath), { recursive: true });
   return { root, home, project, env, globalPath, projectPath };
 }
-afterEach(async () => { vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { statFault.fail = undefined; vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 describe('config public contract', () => {
   it('returns independent defaults and merges arrays/false/undefined without mutating either input', () => {
@@ -122,6 +130,10 @@ describe('config public contract', () => {
     const config = await loadConfig(f.project, { env: f.env });
     expect(config['contract_package']).toEqual({ enabled: false });
     expect(seen).toEqual([[{ enabled: true }, { enabled: false }]]);
+    // SF: an unproven identity is one observation for a read's load and snapshot, never cached (the next load sees both files again).
+    failStatOnce(dirname(f.globalPath)); const unproven = await readConfigFileSnapshot(f.project, { env: f.env }, 'project');
+    expect([unproven.oneFile, (unproven.effective as unknown as Record<string, unknown>)['contract_package']]).toEqual([true, { enabled: true }]);
+    failStatOnce(dirname(f.globalPath)); const once = await loadConfig(f.project, { env: f.env, force: true }), next = await loadConfig(f.project, { env: f.env }); expect([once['contract_package'], next['contract_package']]).toEqual([{ enabled: true }, { enabled: false }]);
     // SF: a global home that reaches the project's .deckent through a parent-directory symlink names the same file: it is read once, as the
     // installation layer, and the project layer is empty.
     const alias = join(f.root, 'alias'); await symlink(join(f.project, '.deckent'), alias);
@@ -146,6 +158,9 @@ describe('config public contract', () => {
   });
   it('uses defaults for corrupt global data without modifying it and heals persistent project parse failure', async () => {
     const f = await fixture(); await writeFile(f.globalPath, '{bad'); await writeFile(f.projectPath, '{broken');
+    // SF: under the heal lock the project file is healed only while it is still proven a file of its own; unproven there, nothing is written.
+    failStatOnce(dirname(f.globalPath), 1); await expect(loadConfig(f.project, { env: f.env })).rejects.toMatchObject({ code: 'CONFIG_FILE_INVALID' });
+    expect([await readFile(f.projectPath, 'utf8'), await readdir(join(f.project, '.deckent'))]).toEqual(['{broken', ['config.json']]);
     const codes: string[] = [];
     const config = await loadConfig(f.project, { env: f.env, onWarning: w => codes.push(w.code) });
     expect(config.schema_version).toBe(4); expect(codes).toContain('CONFIG_GLOBAL_CORRUPT'); expect(codes).toContain('CONFIG_HEALED');

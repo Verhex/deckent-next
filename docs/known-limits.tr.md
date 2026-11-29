@@ -245,21 +245,38 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kurulum katmanı olarak gösterir (ortam değişkeni geçersiz kılması yine ortam olarak görünür; `cli.agentEnvironment` indeksi komutun
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
-  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Böyle bir ev klasörü kurulumunda (deckent iki yolun farklı
-  dosyalar olduğunu kanıtlayamadığında da; o zaman yükleme, denetimler ve yazmalar için aynı biçimde davranır) proje katmanına yönelik bir
-  yazma, çalışan paket izni dahil, bir kurulum yazmasıdır: her kapsamda kurulum (global) yazma yetkisi ister, `global` yazma olarak
-  doğrulanır ve denetim kaydına geçer; onay kartı yalnız kurulum kuralı onay istediğinde açılır ve "(genel)" der. Ayar izinleri yalnız proje
-  katmanını adlandıran bir kişi orada reddedilir (`POLICY_DENIED`); bir AI aktörünün proje katmanına yönelik yazması ya da önerisi kart
-  açılmadan reddedilir (`POLICY_DENIED`). Adresi denetim ile yazma arasında değişen bir yazma reddedilir
-  (`CONFIG_CONCURRENT_REVISION_HOLD`). Bu değişiklikten önce proje adresi için açılmış bekleyen bir onay uygulanmaz; kurulum kuralı onay
-  istediğinde aynı komut yeni bir onay açar. Böyle bir klasörün yedeği
-  (v2) dosyayı bir kez, kurulum katmanı olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı olarak tutar. Böyle
-  bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de) ekler, geri yüklenen
-  layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün içinde olsa da, dosyayı bir kez yazar.
-  Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince yalnız kurulum dosyasının eksik bölümlerini
-  doldurur; bu değişiklikten önce alınmış bir yedek proje dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak
-  tutar: böyle bir klasöre geri yüklendiğinde içindeki `installation.sealedPackageStoreMaxBytes` geri gelmez (projenin bu değeri yok
-  sayılır); hedef dosya varsa kendi değerini korur. Yedek alma, bağlantılı bir üst klasör üzerinden ulaşılan ayar yolunu önceki gibi reddeder.
+  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). deckent iki yolun farklı dosyalar olduğunu kanıtlayamadığında
+  (örneğin geçici bir dosya sistemi hatasında) o tek okuma için aynı biçimde davranır ve bu okumanın kopyasını saklamaz. Böyle bir ev
+  klasörü kurulumunda proje katmanına yönelik bir ayar yazması bir kurulum yazmasıdır: her kapsamda kurulum (global) yazma yetkisi ister,
+  `global` yazma olarak doğrulanır ve denetim kaydına geçer; onay kartı yalnız kurulum kuralı onay istediğinde açılır ve "(genel)" der.
+  Ayar izinleri yalnız proje katmanını adlandıran bir kişi orada reddedilir (`POLICY_DENIED`); bir AI aktörünün proje katmanına yönelik
+  yazması ya da önerisi kart açılmadan reddedilir (`POLICY_DENIED`). Kurulum (`global`) katmanına yönelik bir yazma ya da öneri iki dosyalı
+  kurulumdaki gibi kurulum kuralını izler (AI önerisi yine kişinin "(genel)" karttaki onayını ister). Tek bir atomik yazma katmanına tüm
+  alanları için bir kez karar verir. Katmanı denetim ile yazma arasında değişen bir yazma reddedilir (`CONFIG_CONCURRENT_REVISION_HOLD`).
+  Bu değişiklikten önce proje adresi için açılmış bekleyen bir onay uygulanmaz; kurulum kuralı onay istediğinde aynı komut yeni bir onay
+  açar. Çalışan paket izni projenin kendi onayı olarak kalır: satırı, mühürlü kararı ve denetim kaydı önceki gibi proje katmanını adlandırır
+  ve yeni bir çalışma onu kullanır. Orada izni vermek ya da geri çekmek her kapsamda `toolchains.packageAllowances` için kurulum yazma
+  yetkisi ister, bir kapsam yöneticisinin geri çekmesi için de (yoksa `POLICY_DENIED`; kuralı onay isteyen bir geri çekme önceki gibi
+  `POLICY_APPROVAL_UNSUPPORTED`); bunu yalnız terminaldeki bir kişi yapabilir, hiçbir zaman bir AI aktörü yapamaz. Kendi kartı, kişinin tanıklı onayı, her zaman açılır ve kurulum
+  (genel) yapılandırmasına yazıldığını söyler. Dosyanın düzeni o denetim ile yazma arasında değişirse ya da genel bir ayar yazması saklanan izinleri
+  değiştirmeye çalışırsa değişiklik reddedilir (`NATIVE_WORKER_DEPENDENCIES_REFUSED`). Bozuk bir proje dosyası yalnız, yazma kilidi altında
+  hâlâ kendine ait bir dosya olduğu kanıtlanırsa varsayılanlarla değiştirilir; aksi halde yükleme durur (`CONFIG_FILE_INVALID`) ve dosya
+  korunur. Tamamlanmış bir ilk kurulumun yeniden denetimi yalnız bu projenin kendi denetimli ayar yazmalarını izler: bu arada başka bir
+  kapsam ya da kurulum ortak dosyaya yazdıysa `INSTALLATION_PUBLICATION_CHANGED` ile durur (güvenli taraftaki bir ret, hiçbir zaman bir yazma
+  değil). Kilit altındaki denetim ve son atomik değiştirme dosyayı yoluyla adlandırır:
+  arada projenin `.deckent` klasörünü ya da bir üst klasörü yeniden adlandıran bir süreç bu yazmayı başka yere yöneltebilir. Korumalı
+  alandaki AI araçları, AI kabuk komutları ve çalışanlar bu klasörleri yeniden adlandıramaz, değiştiremez ya da bağlayamaz; bunu yalnız
+  orada doğrudan dosya sistemi yazma yetkisi olan bir süreç yapabilir (örneğin host ortamında, korumalı alan olmadan çalışan bir kabuk
+  komutu: sahibin seçimi ya da hiçbir korumalı alan kullanılamadığında görünür geri dönüş; veya kişinin kendi araçları) ve böyle bir süreç
+  kullanıcının kendi dosya erişimiyle çalışır, dosyayı zaten kendisi yazabilir. Böyle bir klasörün yedeği (v2) dosyayı bir kez,
+  kurulum katmanı olarak, paket izinlerini projenin satırları olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı
+  olarak tutar. Böyle bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
+  izinleri dahil) ekler, geri yüklenen layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün
+  içinde olsa da, dosyayı bir kez yazar. Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince yalnız kurulum
+  dosyasının eksik bölümlerini doldurur ve proje dosyası yedeğin paket izinlerini alır; bu değişiklikten önce alınmış bir yedek proje
+  dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak tutar: böyle bir klasöre geri yüklendiğinde içindeki
+  `installation.sealedPackageStoreMaxBytes` geri gelmez (projenin bu değeri yok sayılır); hedef dosya varsa kendi değerini korur. Yedek
+  alma, bağlantılı bir üst klasör üzerinden ulaşılan ayar yolunu önceki gibi reddeder.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.
