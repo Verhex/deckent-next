@@ -284,6 +284,10 @@ it.skipIf(process.platform !== 'linux')('chain: full witnessed list, two Runs, i
     await f.policy(true, true);
     await expect(f.run('baseline-two')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
     await f.policy(true);
+    // SF (owner decision 2026-11-29): with one shared file the rows are an installation write, and this person's config grant names only the
+    // project layer: refused before any card, nothing written.
+    await expect(changeConfiguredPackageAllowance(f.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' },
+      { ...f.options, env: { ...f.options.env, DECKENT_GLOBAL_HOME: join(f.root, '.deckent') } }, async () => true)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     const grant = await f.change('grant');
     const authored = JSON.parse(await readFile(f.configPath, 'utf8'));
     const ctx = await f.context();

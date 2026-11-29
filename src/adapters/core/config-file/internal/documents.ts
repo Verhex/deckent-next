@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, configLayersOf, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
 import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
-  readJsonFile, sameConfigFile, configFileIdentity, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+  readJsonFile, configLayersShared, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, assertConfigPreimage, backupConfig, pruneConfigBackups, ErrorRegistry } from '#platform/index.js';
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -12,7 +12,7 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
   const pathFor = (layer: ConfigLayer) => layer === 'global' ? globalPath : projectPath;
   const snapshot = (layer: ConfigLayer) => readConfigFileSnapshot(projectRoot, options, layer);
   // A project-addressed write of one shared file (or of two files not proven different) writes the installation layer.
-  const writeLayer = async (layer: ConfigLayer) => layer === 'project' && await configFileIdentity(projectPath, globalPath) !== 'different' ? 'global' as const : layer;
+  const writeLayer = async (layer: ConfigLayer) => layer === 'project' && await configLayersShared(projectPath, globalPath) ? 'global' as const : layer;
   return { snapshot, writeLayer, async publish(input, planner) {
     const layer = input.layer ?? 'project', path = pathFor(layer);
     const waitingPolicy = (await snapshot(layer)).effective.configFile;
@@ -44,7 +44,7 @@ export async function readConfigFileSnapshot(projectRoot: string, options: Confi
   const globalPath = resolveGlobalConfigPaths(env, platform).platformPath;
   const [globalRead, projectRead, resolved, oneFile] = await Promise.all([
     readJsonFile(globalPath), options.globalOnly ? Promise.resolve({ kind: 'absent' as const }) : readJsonFile(projectPath), effective ?? loadConfig(projectRoot, { ...options, force: true, heal: false }),
-    sameConfigFile(projectPath, globalPath),
+    configLayersShared(projectPath, globalPath),
   ]);
   for (const read of [globalRead, projectRead]) if (read.kind === 'io' || read.kind === 'corrupt' || read.kind === 'ready' && !isRecord(read.value)) throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
   const global = globalRead.kind === 'ready' && isRecord(globalRead.value) ? versionedConfig(globalRead.value) : {};

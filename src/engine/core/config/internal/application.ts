@@ -2,6 +2,7 @@ import { assertWorkerConsentChange } from './worker-consent.js';
 import { capabilityProfileChange, assertCatalogProfileBindings } from './model-profiles.js';
 import { clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { AUDIT_EVENT_SCHEMA_VERSION, CONFIG_CHANGE_DISPLAY_MAX, encodeCommandProjection, identitySchema, isAiPrincipal, protectedConfigKey, verifiedPrincipalSchema, type AuditEvent } from '#domain/index.js';
 import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, isAgentEnvironmentIndex, isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
@@ -93,19 +94,23 @@ export class ConfigApplication {
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
     const snapshot = await this.documents.snapshot(input.layer ?? 'project');
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-    return this.submitChanges('set', [{ ...input, expect: snapshot.digest }, ...capabilityProfileChange(snapshot, input, target)]);
+    // The asked address goes on, so the write decides it again (and under its lock) like any other write.
+    const asAsked = (item: ConfigWriteInput): ConfigWriteInput => ({ ...item, layer: asked.layer ?? 'project' });
+    return this.submitChanges('set', [asAsked({ ...input, expect: snapshot.digest }), ...capabilityProfileChange(snapshot, input, target).map(asAsked)]);
   }
   private async submitChanges(action: 'set' | 'unset', asked: readonly ConfigWriteInput[], proposal = false): Promise<ConfigChangeOutcome> {
     const unset = action === 'unset', approvals = this.authority.approvals;
     for (const item of asked) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
-    const inputs = await Promise.all(asked.map(item => this.addressed(item))), input = inputs[0]!;
+    const inputs = await Promise.all(asked.map(item => this.addressed(item))), input = inputs[0]!, shared = readdressed(asked, inputs);
+    // Owner decision 2026-11-29: an AI actor's or a proposal's project-addressed write of one shared file is refused, before any card.
+    if (shared && (proposal || isAiPrincipal(input.principal))) throw new ConfigApplicationError('POLICY_DENIED');
     if (!approvals) {
       if (proposal) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
       for (const item of inputs) await this.authority.authorize(item);
-      return { status: 'applied', result: await this.write(inputs, unset, null, []), approvalId: null };
+      return { status: 'applied', result: await this.write(inputs, unset, null, [], false, shared), approvalId: null };
     }
     const decisions = await Promise.all(inputs.map(item => approvals.evaluate(item)));
-    if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, []), approvalId: null };
+    if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, [], false, shared), approvalId: null };
     const preview = await this.documents.snapshot(input.layer ?? 'project');
     for (const item of inputs) if (item.expect !== undefined && item.expect !== preview.digest) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
     const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document);
@@ -119,11 +124,13 @@ export class ConfigApplication {
       if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
       subjects.push(subject); approvalId = admission.approved.approvalId;
     }
-    return { status: 'applied', result: await this.write(inputs, unset, approvals, subjects, proposal), approvalId };
+    return { status: 'applied', result: await this.write(inputs, unset, approvals, subjects, proposal, shared), approvalId };
   }
   /** Layer validation, the person-only subscription profiles and the precondition port, in that order, over one planned document. */
   private async check(input: ConfigWriteInput, snapshot: ConfigSnapshot, document: Record<string, unknown>) {
     const checked = validateConfigLayers(snapshot, document); assertSubscriptionProfilesByPerson(input, snapshot.document, document);
+    // One shared file holds the managed package rows as stored: only the package consent writer changes them (the merged view drops them).
+    if (snapshot.oneFile && !isDeepStrictEqual(packageRows(snapshot.document), packageRows(document))) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED');
     if (configPath(input.keyPath)[0] === 'provider_catalog') assertCatalogProfileBindings(snapshot, document, checked.config);
     await assertWorkerConsentChange(input, snapshot.effective, checked.config, this.authority.witness);
     await this.authority.precondition?.(input, snapshot.effective, checked.config);
@@ -142,18 +149,22 @@ export class ConfigApplication {
     definitionFor(input.keyPath);
   }
   private async change(asked: ConfigWriteInput, unset: boolean) {
-    this.admitInput(asked); const input = await this.addressed(asked);
+    this.admitInput(asked); const input = await this.addressed(asked), shared = readdressed([asked], [input]);
+    if (shared && isAiPrincipal(input.principal)) throw new ConfigApplicationError('POLICY_DENIED');
     await this.authority.authorize(input);
-    return this.write([input], unset, null, []);
+    return this.write([input], unset, null, [], false, shared);
   }
   /**
    * The one write under the layer lock. `approved` (a config-change subject whose approval was found allowed): the layer must still be at its
    * previewed digest, and the current policy must still permit the write — an `allow`, or a `require-approval` whose stored allow of this exact
    * change is still within its admission window. Without an approval port the allow-only authorization decides, as before.
    */
-  private write(inputs: readonly ConfigWriteInput[], unset: boolean, approvals: ConfigApprovalPort | null, subjects: readonly (ConfigChangeSubject | null)[], proposal = false) {
+  private write(inputs: readonly ConfigWriteInput[], unset: boolean, approvals: ConfigApprovalPort | null, subjects: readonly (ConfigChangeSubject | null)[], proposal = false, shared = false) {
     const input = inputs[0]!;
     return this.documents.publish(input, async snapshot => {
+      // The address decided before the lock must still hold on the locked read: a project write may not meet one shared file, nor a re-addressed
+      // write two files (the authority was decided for the other layer).
+      if (shared ? !snapshot.oneFile : (input.layer ?? 'project') === 'project' && snapshot.oneFile) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document);
@@ -185,6 +196,10 @@ export class ConfigApplication {
     });
   }
 }
+/** Whether the address of this write was re-decided from the project to the installation layer (one shared file or not proven two). */
+const readdressed = (asked: readonly ConfigWriteInput[], inputs: readonly ConfigWriteInput[]) =>
+  inputs.some((item, index) => item.layer === 'global' && (asked[index]!.layer ?? 'project') === 'project');
+const packageRows = (document: Record<string, unknown>) => (document['toolchains'] as { packageAllowances?: unknown } | undefined)?.packageAllowances;
 /** alpha.55.1: whether a write of `keyPath` changes a protected root (the AI floor's config roots, ancestors included) — a person's act at a terminal. */
 export const isProtectedConfigWrite = (keyPath: string): boolean => protectedConfigKey(keyPath);
 /** The witness's name for one config write (`config set <key>`), shared by the surfaces' refusal and the engine's. */

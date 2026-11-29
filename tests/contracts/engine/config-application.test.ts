@@ -33,6 +33,14 @@ describe('registry config application', () => {
   it('set produces one validated document and one value-free audit event', async () => {
     const f = fixture(); await f.app.set(command); expect(f.published()).toMatchObject({ max_workers: 2 }); expect(f.events).toHaveLength(1);
     expect(JSON.stringify(f.events)).not.toContain('"value"'); validateConfig({ ...createDefaultConfig(), ...f.published() as object });
+    // SF: the address decided before the lock must hold on the locked read: a write re-addressed to the installation layer may not meet two files
+    // there, nor a project write one shared file (owner decision 2026-11-29); the existing revision hold refuses it.
+    for (const [decided, oneFile] of [['global', false], ['project', true]] as const) {
+      const locked = { document: {}, global: {}, project: {}, effective: createDefaultConfig(), digest: null, layer: decided, env: {}, ...(oneFile ? { oneFile: true as const } : {}) };
+      const drift = new ConfigApplication({ writeLayer: async () => decided, async snapshot() { return locked; }, async publish(input, planner) { await planner(locked);
+        return { keyPath: input.keyPath, layer: decided, beforeDigest: null, afterDigest: 'x', backupPath: null, overridden: false }; } }, { async authorize() { return 'test-policy'; }, async audit() {} });
+      await expect(drift.set(command)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    }
   });
   it('PROPFIX: a proposal needs an exact approval under allow, again under the write lock; ordinary writes keep allow', async () => {
     let allow = false, deny = false, withdraw = false, admissions = 0;

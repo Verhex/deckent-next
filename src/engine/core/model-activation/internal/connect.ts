@@ -68,7 +68,7 @@ export interface ModelConnectPorts {
   /** The two authored layer documents and the merged configuration, read fresh. */
   layers(): Promise<Readonly<{ global: Record<string, unknown>; project: Record<string, unknown>; effective: Record<string, unknown> }>>;
   /** The governed config writer (policy, approval, audit): applied, or the pending approval that stopped it. */
-  write(input: Readonly<{ keyPath: string; value: unknown; layer: ModelConnectLayer; commandId: string; capabilityProfile?: ReturnType<typeof configuredInvocationProfiles>[number] }>): Promise<null | Readonly<{ approvalId: string; keyPath?: string } | { reboundProfile: ModelReference }>>;
+  write(input: Readonly<{ keyPath: string; value: unknown; layer: ModelConnectLayer; commandId: string; capabilityProfile?: ReturnType<typeof configuredInvocationProfiles>[number] }>): Promise<null | Readonly<{ approvalId: string; keyPath?: string; layer?: ModelConnectLayer } | { reboundProfile: ModelReference }>>;
   catalogHas(channelId: string, nativeId: string): Promise<boolean>;
   register(catalog: ProviderCatalogDocument, commandId: string): Promise<void>;
   binding(reference: ModelReference): Promise<ModelConnectBinding>;
@@ -322,7 +322,7 @@ export class ModelConnectApplication {
       const pending = await ports.write({ keyPath, value, layer, commandId: id, ...(capabilityProfile ? { capabilityProfile } : {}) });
       layers = await ports.layers();
       if (pending && 'reboundProfile' in pending) { reboundProfile = pending.reboundProfile; steps.profile = 'written'; return null; }
-      return pending ? result('approval-pending', { approvalId: pending.approvalId, keyPath: pending.keyPath ?? keyPath, layer }) : null;
+      return pending ? result('approval-pending', { approvalId: pending.approvalId, keyPath: pending.keyPath ?? keyPath, layer: pending.layer ?? layer }) : null;
     };
     const { profileLayers, profileId, mine } = await this.delegationLayers(command, targets, layers, profiled, principal);
     const seeds = [...new Map(targets.filter(target => target.seed !== null).map(target => [target.seed!.revision, target.seed!])).values()];

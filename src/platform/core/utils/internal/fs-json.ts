@@ -77,6 +77,9 @@ export async function configFileIdentity(a: string, b: string): Promise<'same' |
 }
 /** One file only when proven (`configFileIdentity` is `same`); anything unproven keeps two files, as the path comparison would. */
 export async function sameConfigFile(a: string, b: string): Promise<boolean> { return await configFileIdentity(a, b) === 'same'; }
+/** The config layers' one decision (owner 2026-11-29): one shared file unless proven different, the same answer for loading, validation,
+ * healing and the write address, so no operation takes the two-file path on an unproven identity. */
+export async function configLayersShared(a: string, b: string): Promise<boolean> { return await configFileIdentity(a, b) !== 'different'; }
 /** Atomic replace: a 0600 temporary file in the same directory, fsync, rename, directory fsync; the temporary file never survives. */
 export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: () => Promise<void>): Promise<void> {
   const directory = dirname(path);

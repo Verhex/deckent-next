@@ -143,9 +143,9 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
         if (change.keyPath === 'provider_invocation_profiles') connectPhase = 'profile-write-started';
         const outcome = target && profile ? await config.submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
           : await config.submit('set', input);
-        if (outcome.status === 'applied') own = { layer: change.layer, digest: outcome.result.afterDigest };
+        if (outcome.status === 'applied') own = { layer: outcome.result.layer, digest: outcome.result.afterDigest };
         if (change.keyPath === 'provider_invocation_profiles' && outcome.status === 'applied') connectPhase = 'profile-written';
-        if (outcome.status === 'approval-pending') return { approvalId: outcome.approval.approvalId, keyPath: outcome.keyPath };
+        if (outcome.status === 'approval-pending') return { approvalId: outcome.approval.approvalId, keyPath: outcome.keyPath, layer: outcome.layer };
         const rebound = target && profile ? await inspectModelBinding(projectRoot, profile.reference, options) : null;
         return rebound?.status === 'declared' && profile && rebound.binding.digest !== profile.bindingDigest ? { reboundProfile: profile.reference } : null;
       },

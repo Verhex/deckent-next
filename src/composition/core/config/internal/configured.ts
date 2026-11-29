@@ -14,6 +14,9 @@ export async function resolveConfiguredConfigPrincipal(projectRoot: string, scop
 export function snapshotConfiguredConfig(projectRoot: string, options: ConfigLoadOptions = {}, layer: 'project' | 'global' = 'project') {
   composeCore(); return createConfigFileDocuments(projectRoot, options).snapshot(layer);
 }
+/** The layer a config write addressed to `layer` really writes (one shared file or not proven two: `global` for the project address). */
+export const configuredWriteLayer = async (projectRoot: string, options: ConfigLoadOptions, layer: 'project' | 'global') =>
+  await createConfigFileDocuments(projectRoot, options).writeLayer?.(layer) ?? layer;
 /**
  * alpha.55.1: the person's terminal witness of a protected config write — the same as every person-only command (`memory`, `agents`, `models
  * roles set`): the MCP actor (or a runtime peer) is refused, any other caller needs `witness` (Core: this process's controlling terminal).

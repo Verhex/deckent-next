@@ -247,16 +247,21 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
-  now written once to that file (before, it was named as shared and not written). In such a home-folder install a write addressed to the
-  project layer is an installation write (also when deckent cannot prove the two paths are different files): it needs installation (global)
-  write authority in every scope, is validated, approved and audited as a `global` write, and its card says "(global)". A person or an AI
-  whose config grants name only the project layer is refused there (`POLICY_DENIED`), and so is an AI proposal. A pending approval made
-  for the project address before this change is not applied: the same command opens a new approval for the installation address. A backup (v2 set) of such a folder archives the file
+  now written once to that file (before, it was named as shared and not written). In such a home-folder install (also when deckent cannot
+  prove the two paths are different files, which it then treats the same way for loading, checks and writes) a write addressed to the
+  project layer, including a worker package allowance, is an installation write: it needs installation (global) write authority in every
+  scope and is validated and audited as a `global` write; an approval card opens only when the installation rule asks for approval, and then
+  says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`); an AI actor's write or
+  proposal addressed to the project layer is refused before any card (`POLICY_DENIED`). A write whose address changes between its check and
+  its write is refused (`CONFIG_CONCURRENT_REVISION_HOLD`). A pending approval made for the project address before this change is not
+  applied; when the installation rule asks for approval, the same command opens a new one. A backup (v2 set) of such a folder archives the file
   once, as the installation layer; an attached project's set (v3) keeps it as its project config, as before. A restore into such a
   folder keeps the file's keys, adds the set's missing ones (also inside a section) and sets the restored layout, scheduler and key name,
   and writes the file once whenever that result differs from it, a difference inside a section included. A v2 set taken from such a
   folder, restored into a folder with two config files, fills only the installation file's missing sections; a set taken before this
-  change also fills the project file. Taking a backup refuses a config path reached through a linked parent folder, as before.
+  change also fills the project file. An attached project's (v3) set holds the file as its project config: restored into such a folder,
+  an `installation.sealedPackageStoreMaxBytes` it holds does not come back (a project value of it is ignored); the target file keeps its
+  own value, if it has one. Taking a backup refuses a config path reached through a linked parent folder, as before.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*

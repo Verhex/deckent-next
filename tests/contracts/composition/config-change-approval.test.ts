@@ -187,6 +187,11 @@ describe('config-change approval: request, decision, apply', () => {
     for (const [action, keyPath, value] of [['unset', 'cli.agentEnvironment.0'], ['set', 'projectName', '$DECK:PROJECT_NAME'], ['set', 'terminal.defaultModel', defaultModel]] as const)
       await expect(aliased.submit(action, { ...f.command, commandId: `cmd-project-only-${keyPath}`, keyPath, value })).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     await writeFile(policyFile, policyBytes, { mode: 0o600 }); clearConfigCache();
+    // SF: an AI proposal of a project-addressed setting there is refused before any card (owner decision 2026-11-29); the person's write is not.
+    const viaAlias = { env: { DECKENT_GLOBAL_HOME: alias } }, cards = async () => (await configuredApproval(f.root, 'list', { schemaVersion: 1, scopeId: 'installation', afterId: null, limit: 50 }, viaAlias) as ApprovalRecord[]).length;
+    const ai = await withMcpPrincipal(() => resolveConfiguredConfigPrincipal(f.root, 'installation', viaAlias)), before = await cards();
+    await expect(withMcpPrincipal(() => aliased.propose({ principal: ai, scopeId: 'installation', commandId: 'cmd-ai-proposal', keyPath: 'language', value: 'tr' }))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await cards()).toBe(before);
     // K3: with two files the approval binds only the written one, so emptying its list promises no effect: the other layer may change before the write.
     await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['X_AGENT'] } }));
     await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();

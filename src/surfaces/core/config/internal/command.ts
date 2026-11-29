@@ -128,10 +128,10 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   const outcome = await app.submit(action, action === 'set' ? { ...input, value } : input);
   if (outcome.status === 'approval-pending') { emit(outcome, { ...sinks, render: () => renderConfigPending(outcome, locale, 'cli').join('\n') }); return; }
   const { result } = outcome;
-  const remaining = action !== 'unset' ? undefined : isAgentEnvironmentIndex(keyPath) ? await layerElement(app, keyPath, layer) : await app.explain({ keyPath });
+  const remaining = action !== 'unset' ? undefined : isAgentEnvironmentIndex(keyPath) ? await layerElement(app, keyPath, result.layer) : await app.explain({ keyPath });
   // A restart-apply change is compared with the running service's own fingerprint, so "restart" is a measured state, not a standing hint.
   const service = field.apply === 'restart' ? await configServiceState(root, options, context.describeRuntimeService) : null;
-  emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}) }, { ...sinks, render: () => renderConfigChanged(keyPath, layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)).join('\n') });
+  emit({ ...result, ...(outcome.approvalId ? { approvalId: outcome.approvalId } : {}), ...(service ? { service } : {}) }, { ...sinks, render: () => renderConfigChanged(keyPath, result.layer, field.apply, result, service, locale, remaining, entryOutcome(held, keyPath, result)).join('\n') });
   if (!parsed.json && registersOperations(keyPath) && person()) await offerOperationsBaseline(context, root, options, locale, sinks);
 }
 /** BeUser ZEY-02: after registering operations the person who lacks their cells gets the founder-baseline card at once (the installer's own plan). */
@@ -270,8 +270,8 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
   }
   pendingWrites.delete(key);
   const app = context.configApplication!(root, options), field = await app.explain({ keyPath: request.keyPath });
-  const remaining = request.action !== 'unset' ? undefined : isAgentEnvironmentIndex(request.keyPath) ? await layerElement(app, request.keyPath, layer) : field;
-  return { status: outcome.status, lines: renderConfigChanged(request.keyPath, layer, field.apply, outcome.result, null, locale, remaining, entryOutcome(held, request.keyPath, outcome.result)), approvalId: outcome.approvalId };
+  const remaining = request.action !== 'unset' ? undefined : isAgentEnvironmentIndex(request.keyPath) ? await layerElement(app, request.keyPath, outcome.result.layer) : field;
+  return { status: outcome.status, lines: renderConfigChanged(request.keyPath, outcome.result.layer, field.apply, outcome.result, null, locale, remaining, entryOutcome(held, request.keyPath, outcome.result)), approvalId: outcome.approvalId };
 }
 
 /** `/config key=value` (T3 L4 shortcut): the key's schema reads the text (the text itself, else its JSON); the project layer is written. */

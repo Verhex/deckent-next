@@ -245,17 +245,21 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kurulum katmanı olarak gösterir (ortam değişkeni geçersiz kılması yine ortam olarak görünür; `cli.agentEnvironment` indeksi komutun
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
-  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Böyle bir ev klasörü kurulumunda proje katmanına yönelik bir
-  yazma bir kurulum yazmasıdır (deckent iki yolun farklı dosyalar olduğunu kanıtlayamadığında da): her kapsamda kurulum (global) yazma
-  yetkisi ister, `global` yazma olarak doğrulanır, onaylanır ve denetim kaydına geçer; kartı "(genel)" der. Ayar izinleri yalnız proje
-  katmanını adlandıran bir kişi ya da AI orada reddedilir (`POLICY_DENIED`); bir AI önerisi de reddedilir. Bu değişiklikten önce proje
-  adresi için açılmış bekleyen bir onay uygulanmaz: aynı komut kurulum adresi için yeni bir onay açar. Böyle bir klasörün yedeği
+  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Böyle bir ev klasörü kurulumunda (deckent iki yolun farklı
+  dosyalar olduğunu kanıtlayamadığında da; o zaman yükleme, denetimler ve yazmalar için aynı biçimde davranır) proje katmanına yönelik bir
+  yazma, çalışan paket izni dahil, bir kurulum yazmasıdır: her kapsamda kurulum (global) yazma yetkisi ister, `global` yazma olarak
+  doğrulanır ve denetim kaydına geçer; onay kartı yalnız kurulum kuralı onay istediğinde açılır ve "(genel)" der. Ayar izinleri yalnız proje
+  katmanını adlandıran bir kişi orada reddedilir (`POLICY_DENIED`); bir AI aktörünün proje katmanına yönelik yazması ya da önerisi kart
+  açılmadan reddedilir (`POLICY_DENIED`). Adresi denetim ile yazma arasında değişen bir yazma reddedilir
+  (`CONFIG_CONCURRENT_REVISION_HOLD`). Bu değişiklikten önce proje adresi için açılmış bekleyen bir onay uygulanmaz; kurulum kuralı onay
+  istediğinde aynı komut yeni bir onay açar. Böyle bir klasörün yedeği
   (v2) dosyayı bir kez, kurulum katmanı olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı olarak tutar. Böyle
   bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de) ekler, geri yüklenen
   layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün içinde olsa da, dosyayı bir kez yazar.
   Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince yalnız kurulum dosyasının eksik bölümlerini
-  doldurur; bu değişiklikten önce alınmış bir yedek proje dosyasını da doldurur. Yedek alma, bağlantılı bir üst klasör üzerinden ulaşılan
-  ayar yolunu önceki gibi reddeder.
+  doldurur; bu değişiklikten önce alınmış bir yedek proje dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak
+  tutar: böyle bir klasöre geri yüklendiğinde içindeki `installation.sealedPackageStoreMaxBytes` geri gelmez (projenin bu değeri yok
+  sayılır); hedef dosya varsa kendi değerini korur. Yedek alma, bağlantılı bir üst klasör üzerinden ulaşılan ayar yolunu önceki gibi reddeder.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.

@@ -116,7 +116,8 @@ export function verifyPackagePerson<C extends PackageContext>(ports: WorkerPacka
     const refusal = (verification: string) => ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED', { params: { verification } });
     if (request.scopeId !== scopeId || request.approvalId !== row.decisionId || request.schemaVersion !== 3
       || request.facts.risk?.source !== 'effect-class' || !request.facts.risk.authority) throw refusal('sealed-person-request');
-    if (subject?.kind !== 'config-change' || subject.keyPath !== WORKER_PACKAGE_ALLOWANCE_KEY || subject.layer !== 'project'
+    // A row's sealed consent names the project layer, or the installation layer when the rows live in one shared file (owner 2026-11-29).
+    if (subject?.kind !== 'config-change' || subject.keyPath !== WORKER_PACKAGE_ALLOWANCE_KEY || subject.layer !== 'project' && subject.layer !== 'global'
       || subject.action !== 'set' || subject.commandId !== row.generation) throw refusal('allowance-subject');
     if (subject.valueDigest !== packageBasis(row)) throw refusal('package-basis');
     if (request.actionDigest !== configChangeApprovalActionDigest(scopeId, subject, request.requester)) throw refusal('configuration-action');

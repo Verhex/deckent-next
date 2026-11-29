@@ -6,6 +6,7 @@ import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import { assertConfiguredActivationWitness, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { configuredWriteLayer } from '#composition/core/config/index.js';
 import { authorizeSiwcConnect } from './siwc.js';
 import { listConfiguredConnectionWorkspaces, type ModelDiscoveryHost } from './discovery.js';
 
@@ -20,7 +21,10 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
     if (result) return result;
     const pending = readCatalog(channelId); catalogs.set(channelId, pending); return pending;
   };
-  const read = () => loadConfiguredScopeContext(root, scopeId, options, 'read');
+  // The config pre-check decides the layer the final writer will (one shared file or not proven two: the installation layer).
+  let projectWrites: 'global' | 'project' = 'project';
+  const read = async () => { const [context, layer] = await Promise.all([loadConfiguredScopeContext(root, scopeId, options, 'read'), configuredWriteLayer(root, options, 'project')]);
+    projectWrites = layer; return context; };
   let initial: Context | undefined;
   const channel = localPrincipalChannel(), peer = localPrincipalPeer();
   let witnessed = false;
@@ -46,7 +50,8 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
   const chat = (context: Context, reference: ModelReference) =>
     new ModelActivationPolicyAuthorization(contextPolicySource(context, context.document)).authorize('activate', { scopeId, reference }, context.principal);
   const config = (context: Context, writes: readonly { layer: 'global' | 'project'; keyPath: string }[]) => {
-    for (const item of writes) evaluateConfigWrite(context.document, context.principal, { ...item, commandId: command.commandId, scopeId, principal: context.principal });
+    for (const item of writes) evaluateConfigWrite(context.document, context.principal, { ...item, layer: item.layer === 'project' ? projectWrites : item.layer,
+      commandId: command.commandId, scopeId, principal: context.principal });
   };
   const workerFacts = async (reference: ModelReference, registration: ProviderCatalogDocument | null, reading = inspect) =>
     ModelConnectApplication.workerFacts(await reading(reference.providerId), reference, registration, Date.now());

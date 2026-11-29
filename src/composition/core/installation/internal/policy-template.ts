@@ -153,7 +153,7 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     },
     async verify(target) {
       if (target.resource === 'config' || target.resource === 'ledger') await firstSession.verify((await journal.observe()).record?.phase === 'committed'
-        ? await committedConfigTarget(target, scopeId, layout, config, maxBytes) : target);
+        ? await committedConfigTarget(target, scopeId, layout, config, maxBytes, options) : target);
       else {
         const digest = (await inspectInstallationFile(file(target))).digest;
         if (digest === target.digest) return;
