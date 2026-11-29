@@ -245,7 +245,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   önce değil, sizin `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı
   güncellemesi artık o dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma,
   değiştirdiği anahtarlar için yine proje değeri olarak denetlenir; bu yüzden `terminal.defaultModel` ya da bir `$DECK:` referansı
-  koyamaz; dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez.
+  koyamaz; dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez. Böyle bir klasörün yedeği dosyayı bir kez, kurulum katmanı
+  olarak arşivler; nereye geri yüklenirse yüklensin ayarları kurulum katmanı olarak döner (hedefin kurulum dosyasında zaten olan bölümler kalır); böyle bir klasöre geri yükleme dosyayı bir kez
+  yazar. Bu değişiklikten önce alınmış bir yedek dosyayı iki katman olarak tutar: iki ayar dosyalı bir klasöre geri yüklenince proje
+  dosyasını da doldurmayı sürdürür.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.

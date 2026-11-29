@@ -1,7 +1,7 @@
 import { BACKUP_RESOURCES, packBackupState, type BackupState, type BackupLimits } from '#engine/index.js';
 export { splitArchivedConfig, archivedConfigDocument, BACKUP_RESOURCES, packBackupState, unpackBackupState as unpackState } from '#engine/index.js';
 export type { BackupState, BackupLimits } from '#engine/index.js';
-import { productResourcePath, type ProductLayout, type ProductResource } from '#platform/index.js';
+import { isRecord, productResourcePath, sameConfigFile, type ProductLayout, type ProductResource } from '#platform/index.js';
 import { lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPrivate, refuse } from './files.js';
@@ -39,5 +39,9 @@ export async function readBackupConfig(projectPath: string, globalPath: string, 
   };
   const [project, global] = [await read(projectPath), await read(globalPath)];
   const bytes = (value: unknown) => { const out = Buffer.from(JSON.stringify(value)); return out.length > limits.maxFileBytes ? refuse('BACKUP_LIMIT') : out; };
+  // SF (lead 2026-11-29): one file for both layers is the installation layer, archived once as the global layer (the project layer stays {}).
+  // An attached project's file names its shared registration in the project document, the only config a v3 set carries: kept there.
+  const shared = isRecord(project) && isRecord(project['installation']) && project['installation']['sharedRegistrationId'] !== undefined;
+  if (!shared && await sameConfigFile(projectPath, globalPath)) return { project: bytes({}), global: global === null ? null : bytes(global) };
   return { project: bytes(project ?? {}), global: global === null ? null : bytes(global) };
 }

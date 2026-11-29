@@ -247,7 +247,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
   now written once to that file (before, it was named as shared and not written). A write addressed to the project layer is still
   checked as a project value for the keys it changes, so it cannot set `terminal.defaultModel` or a `$DECK:` reference; values already
-  in the file no longer refuse an unrelated write.
+  in the file no longer refuse an unrelated write. A backup of such a folder archives the file once, as the installation layer, and a
+  restore anywhere brings its settings back as the installation layer (sections the target's installation file already has stay); a restore into such a folder writes the file once. A set taken
+  before this change holds the file as both layers: restored into a folder with two config files it still fills the project file too.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
