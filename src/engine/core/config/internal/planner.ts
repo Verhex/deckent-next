@@ -1,4 +1,5 @@
 import { mergeConfigLayers, validateConfig, applyConfigEnvironment, configSections, assertProjectLayerSecretReferences } from '#platform/index.js';
+import { isDeepStrictEqual } from 'node:util';
 import { isRecord, assertSafeKeys } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigSnapshot } from './contract.js';
 import { definitionFor, configPath } from './registry.js';
@@ -27,12 +28,34 @@ export function planConfigChange(document: Record<string, unknown>, keyPath: str
   else if (unset) delete target[last]; else target[last] = structuredClone(value);
   validateAuthoredConfigOverlay(next); return next;
 }
+/** The two layers the config loader composes once `document` replaces the written one. One file for both layers is read once, as the
+ * installation layer, so its project layer is empty whichever layer the write names. */
+export function configLayersOf(snapshot: ConfigSnapshot, document = snapshot.document): { global: Record<string, unknown>; project: Record<string, unknown> } {
+  return snapshot.oneFile ? { global: document, project: {} } : snapshot.layer === 'global' ? { global: document, project: snapshot.project } : { global: snapshot.global, project: document };
+}
+/** What `after` sets that `before` does not hold (records compared key by key, any other changed value whole); a removal sets nothing. */
+function changedOverlay(before: unknown, after: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(after).flatMap(([key, value]) => {
+    const old = isRecord(before) ? before[key] : undefined;
+    return isDeepStrictEqual(old, value) ? [] : [[key, isRecord(old) && isRecord(value) ? changedOverlay(old, value) : value]];
+  }));
+}
 export function validateConfigLayers(snapshot: ConfigSnapshot, document = snapshot.document) {
-  const global = snapshot.layer === 'global' ? document : snapshot.global, project = snapshot.layer === 'project' ? document : snapshot.project;
-  for (const [key, section] of configSections()) section.options.validateLayers?.(global[key], project[key]);
+  const { global, project } = configLayersOf(snapshot, document);
+  // SF (lead 2026-11-29): a write addressed to the project layer of one shared file keeps the project-layer checks on what it changes, against the
+  // file as it was, so it never sets or widens an installation value; values already in the file are the installation layer's, as the loader reads them.
+  const asked = snapshot.oneFile && snapshot.layer === 'project' ? changedOverlay(snapshot.document, document) : null;
+  for (const [key, section] of configSections()) {
+    const check = section.options.validateLayers;
+    if (!check) continue;
+    if (!asked) { check(global[key], project[key]); continue; }
+    if (!Object.hasOwn(asked, key)) continue;
+    // A changed part that is not a whole section value by itself is checked as the whole planned section.
+    try { check(snapshot.document[key], asked[key]); } catch { check(snapshot.document[key], document[key]); }
+  }
   validateAuthoredConfigOverlay(global); validateAuthoredConfigOverlay(project);
   // SEC-3 (F33): a project-layer `$DECK:` reference is refused at write time, before the file is written (load refuses it too).
-  assertProjectLayerSecretReferences(project);
+  assertProjectLayerSecretReferences(asked ?? project);
   const checked = validateConfig(applyConfigEnvironment(mergeConfigLayers(global, project), snapshot.env));
   for (const section of configSections().values()) section.options.validateEffective?.(checked.config, snapshot.env);
   return checked;

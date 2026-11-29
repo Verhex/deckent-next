@@ -133,6 +133,9 @@ describe('monitor memo (MON-CPU-FIX)', () => {
     await f.inspect(memo);
     await writeFile(f.configPath, JSON.stringify({ ...f.config, language: 'tr' }));
     expect(project(await f.inspect(memo))).toContain('language');
+    // SF: one file for both layers (the global home is the project's .deckent) is shown once, as the installation layer, as the loader reads it.
+    const shared = (await inspectMonitor(f.dir, { env: { ...f.options.env, DECKENT_GLOBAL_HOME: join(f.dir, '.deckent') } }, { schemaVersion: 1 })).installs[0]!.map?.config;
+    expect(shared?.filter(layer => layer.layer === 'global' || layer.layer === 'project').map(layer => [layer.layer, layer.sections.includes('language')])).toEqual([['global', true], ['project', false]]);
     // The installation layer (where tier/role rows live) is part of the generation too: a settled write recomputes the role read.
     await settle(); await f.inspect(memo); memo.computed = []; await f.inspect(memo); expect(memo.computed).toEqual([]);
     const global = await resolveGlobalConfigReadPath(f.options.env); await mkdir(dirname(global), { recursive: true, mode: 0o700 }); await writeFile(global, '{}', { mode: 0o600 });

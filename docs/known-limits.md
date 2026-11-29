@@ -240,6 +240,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   refuses the whole config load with `SECRET_REFERENCE_PROJECT_LAYER`, and the delivery commit author may not be a reference
   in any config (`SECRET_REFERENCE_LEAVES_HOST`). *Impact:* a project file written before alpha.48 that used `$DECK:` stops
   loading until it is changed. *Workaround:* move the reference into the installation config, or write the plain value.
+- **One file for both config layers (on main, unreleased).** When the project runs in the home folder, or `DECKENT_GLOBAL_HOME`
+  names the project's `.deckent` folder (directly or through a linked parent folder), the installation and project config are one
+  file. deckent reads it once, as the installation layer, and every config reader and writer now does the same. *Impact:* `config get`
+  and `explain` show the installation layer as the source of its keys; the terminal's model follows the installation order (your
+  `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
+  now written once to that file (before, it was named as shared and not written). A write addressed to the project layer is still
+  checked as a project value for the keys it changes, so it cannot set `terminal.defaultModel` or a `$DECK:` reference; values already
+  in the file no longer refuse an unrelated write.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*

@@ -122,6 +122,11 @@ describe('config public contract', () => {
     const config = await loadConfig(f.project, { env: f.env });
     expect(config['contract_package']).toEqual({ enabled: false });
     expect(seen).toEqual([[{ enabled: true }, { enabled: false }]]);
+    // SF: a global home that reaches the project's .deckent through a parent-directory symlink names the same file: it is read once, as the
+    // installation layer, and the project layer is empty.
+    const alias = join(f.root, 'alias'); await symlink(join(f.project, '.deckent'), alias);
+    seen.length = 0; await loadConfig(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias }, force: true });
+    expect(seen).toEqual([[{ enabled: false }, undefined]]);
     expect(getConfigMetadata().find(row => row.key === 'contract_package')?.owner).toBe('contract_package');
   });
   it('interpolates only exact $DECK references after layering and leaves missing references visible', async () => {

@@ -4,7 +4,7 @@ import { cachePanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { planConfiguredProfileCache } from '#composition/core/model-connect/index.js';
 import { anthropicPublishedTariff } from '#adapters/core/provider-anthropic-messages/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -164,10 +164,20 @@ describe('config-change approval: request, decision, apply', () => {
     expect(masked.status === 'approval-pending' && masked.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 [REDACTED] (project); the list in this layer is then empty. Which AI agent markers still apply depends on the other layer\'s list when the change is applied; with that list as it was when this request was made, these stop applying: [REDACTED]');
     // K3: one file for both layers is read once, as the installation layer: removing its last entry names the markers that drop out.
     const oneFile = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: dirname(f.path) } }, undefined, { attest: async () => true });
-    await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();
+    // SF: a valid installation-only setting in the shared file (the person's default model) is not checked as a project layer.
+    const defaultModel = { providerId: 'p', providerVersion: 1, modelId: 'mine', modelVersion: 1 };
+    await writeFile(f.path, JSON.stringify({ ...withoutList, terminal: { defaultModel }, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();
     await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['global:cli.agentEnvironment.0'] } }]);
     const shared = await oneFile.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-shared', keyPath: 'cli.agentEnvironment.0' });
     expect(shared.status === 'approval-pending' && shared.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (global); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
+    // SF: the same file reached through a parent-directory symlink (two path strings, one file) is one file too, in both write directions.
+    const alias = join(f.root, 'alias'); await symlink(dirname(f.path), alias);
+    const aliased = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }, undefined, { attest: async () => true });
+    const linked = await aliased.submit('unset', { ...f.command, layer: 'global', commandId: 'cmd-entry-linked', keyPath: 'cli.agentEnvironment.0' });
+    expect(linked.status === 'approval-pending' && linked.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (global); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
+    await f.writePolicy(principals => [{ id: 'company-config-approval', effect: 'require-approval', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['project:cli.agentEnvironment.0'] } }]);
+    const linkedProject = await aliased.submit('unset', { ...f.command, commandId: 'cmd-entry-linked-project', keyPath: 'cli.agentEnvironment.0' });
+    expect(linkedProject.status === 'approval-pending' && linkedProject.approval.summary).toBe('List entry will be removed: cli.agentEnvironment.0 X_AGENT (project); the list in this layer is then empty, so these AI agent markers stop applying: X_AGENT');
     // K3: with two files the approval binds only the written one, so emptying its list promises no effect: the other layer may change before the write.
     await writeFile(installed, JSON.stringify({ cli: { agentEnvironment: ['X_AGENT'] } }));
     await writeFile(f.path, JSON.stringify({ ...withoutList, cli: { agentEnvironment: ['X_AGENT'] } })); clearConfigCache();

@@ -50,6 +50,7 @@ async function seeded(context: readonly { id: string; version: number; text: str
     { id: 'catalog', effect: 'allow', actions: ['activate', 'deactivate'], scopes: 'all', principals, resource: { kind: 'model-activation', ids: 'all' } },
     { id: 'memory', effect: 'allow', actions: ['inspect', 'propose', 'verify'], scopes: ['s'], principals, resource: { kind: 'memory', ids: 'all' } },
     { id: 'config', effect: 'allow', actions: ['write'], scopes: ['s'], principals, resource: { kind: 'config', ids: 'all' } },
+    { id: 'config-global', effect: 'allow', actions: ['write'], scopes: 'all', principals, resource: { kind: 'config', ids: ['global:memoryAutomation.context.mode'] } },
   ] }), { mode: 0o600 });
   let sequence = 0;
   const command = (fields: Record<string, unknown>) => ({ schemaVersion: 1, commandId: `catalog-${++sequence}`, scopeId: 's', ...fields });
@@ -86,6 +87,11 @@ describe.skipIf(process.platform === 'win32')('S4B-7 memory rollout: measured st
       params: { phase: 3, scope: 's', criteria: 'context-admissions' } });
     await expect(f.write('memoryAutomation', { extraction: { mode: 'on' }, verification: { mode: 'shadow' }, context: { mode: 'on' } }, 'c-on-2'))
       .rejects.toMatchObject({ code: 'MEMORY_ROLLOUT_CRITERIA_UNMET' });
+    expect(await readFile(f.path, 'utf8')).toBe(before);
+    // SF: one file for both layers (the global home is the project's .deckent): a global write of the switch the file already holds is measured too.
+    const shared = { env: { ...f.options.env, DECKENT_GLOBAL_HOME: join(f.project, '.deckent') } };
+    await expect(createConfiguredConfigApplication(f.project, shared).set({ keyPath: 'memoryAutomation.context.mode', value: 'on', layer: 'global',
+      principal: await resolveConfiguredConfigPrincipal(f.project, 's', f.options), scopeId: 's', commandId: 'c-on-shared' })).rejects.toMatchObject({ code: 'MEMORY_ROLLOUT_CRITERIA_UNMET' });
     expect(await readFile(f.path, 'utf8')).toBe(before);
     // A step back and a write of another key are never measured.
     await f.write('memoryAutomation.context.mode', 'off', 'c-off');

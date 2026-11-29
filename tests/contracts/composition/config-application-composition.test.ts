@@ -56,12 +56,30 @@ describe('configured config through real policy, ledger audit and atomic writer'
     expect(refusal).toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'projectName', reason: 'SECRET_REFERENCE_PROJECT_LAYER' }] });
     expect(JSON.stringify(refusal) + String((refusal as Error).message)).not.toContain('PROJECT_SECRET');
     expect(await readFile(f.path, 'utf8')).toBe(bytes); expect(await backups()).toEqual(before);
+    // SF: with one file for both layers a project-addressed write is still refused there (the value it sets is checked as a project value).
+    const shared = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: join(f.root, '.deckent') } });
+    await expect(shared.set({ ...f.command, commandId: 'sec3-shared', keyPath: 'projectName', value: '$DECK:PROJECT_SECRET' }))
+      .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'projectName', reason: 'SECRET_REFERENCE_PROJECT_LAYER' }] });
+    expect(await readFile(f.path, 'utf8')).toBe(bytes);
   });
   it('identifies env overrides and leaves project value explicitly overridden', async () => {
     const f = await setup(); const app = createConfiguredConfigApplication(f.root, { env: { ...f.options.env, DECKENT_LANGUAGE: 'tr' } });
     expect(await app.explain({ keyPath: 'language' })).toMatchObject({ source: 'env', value: 'tr' });
     const result = await app.set({ ...f.command, keyPath: 'language', value: 'en' }); expect(result.overridden).toBe(true);
     expect(JSON.parse(await readFile(f.path, 'utf8')).language).toBe('en');
+    // SF: one file for both layers (the global home is the project's .deckent) is read once, as the installation layer: a global write of a key
+    // the file already holds is not overridden by its own copy, an installation-only value in it does not refuse an unrelated project write, and
+    // a project-addressed write of that installation-only key is still refused.
+    const shared = createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: join(f.root, '.deckent') } });
+    const model = (modelId: string) => ({ providerId: 'p', providerVersion: 1, modelId, modelVersion: 1 });
+    await shared.set({ ...f.command, commandId: 'sf-name', keyPath: 'projectName', value: 'first' });
+    expect((await shared.set({ ...f.command, commandId: 'sf-name-global', keyPath: 'projectName', value: 'second', layer: 'global' })).overridden).toBe(false);
+    await shared.set({ ...f.command, commandId: 'sf-default', keyPath: 'terminal.defaultModel', value: model('mine'), layer: 'global' });
+    await shared.set({ ...f.command, commandId: 'sf-unrelated', keyPath: 'max_workers', value: 2 });
+    await shared.set({ ...f.command, commandId: 'sf-same-section', keyPath: 'terminal.theme', value: 'dark' });
+    expect(JSON.parse(await readFile(f.path, 'utf8'))).toMatchObject({ language: 'en', projectName: 'second', max_workers: 2, terminal: { defaultModel: model('mine'), theme: 'dark' } });
+    await expect(shared.set({ ...f.command, commandId: 'sf-default-project', keyPath: 'terminal.defaultModel', value: model('team') }))
+      .rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'terminal.defaultModel', reason: 'TERMINAL_DEFAULT_MODEL_PROJECT_LAYER' }] });
   });
 });
 

@@ -11,7 +11,7 @@ function ports(options: ConfigLoadOptions): ModelUseWritePorts {
   return { ...modelUseReadPorts(options),
     authorize: async config => { const local = localProjectAttachmentPorts(config, options, configuredAttachmentStore(config, options)); await local.authorize(); return local.actor; },
     async write(context, keyPath, value, commandId) { const root = context.config.projectRoot, snapshot = await snapshotConfiguredConfig(root, options);
-      if (isDeepStrictEqual(snapshot.project[keyPath], value)) return;
+      if (isDeepStrictEqual(snapshot.document[keyPath], value)) return;
       const result = await createConfiguredConfigApplication(root, options).submit('set', { keyPath, value, commandId, layer: 'project',
         scopeId: context.principal.scopeIds[0]!, principal: context.principal, expect: snapshot.digest });
       if (result.status !== 'applied') return attachmentFailure('PROJECT_ATTACHMENT_INCOMPLETE'); },

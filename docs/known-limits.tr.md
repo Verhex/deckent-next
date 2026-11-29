@@ -238,6 +238,14 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yüklenmesini `SECRET_REFERENCE_PROJECT_LAYER` ile durdurur; teslim commit'inin yazarı hiçbir ayarda referans olamaz
   (`SECRET_REFERENCE_LEAVES_HOST`). *Etki:* alpha.48'den önce `$DECK:` kullanan bir proje dosyası değiştirilene kadar yüklenmez.
   *Yol:* referansı kurulum ayarına taşıyın ya da düz değeri yazın.
+- **İki ayar katmanı için tek dosya (main'de, yayımlanmadı).** Proje ev klasöründe çalışıyorsa ya da `DECKENT_GLOBAL_HOME` projenin
+  `.deckent` klasörünü (doğrudan ya da bağlantılı bir üst klasör üzerinden) gösteriyorsa kurulum ve proje ayarı tek dosyadır. deckent onu
+  bir kez, kurulum katmanı olarak okur; artık her ayar okuyucusu ve yazıcısı da öyle yapar. *Etki:* `config get` ve `explain` dosyanın
+  anahtarlarının kaynağını kurulum katmanı olarak gösterir; terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference`
+  önce değil, sizin `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı
+  güncellemesi artık o dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). Proje katmanına yönelik bir yazma,
+  değiştirdiği anahtarlar için yine proje değeri olarak denetlenir; bu yüzden `terminal.defaultModel` ya da bir `$DECK:` referansı
+  koyamaz; dosyada zaten olan değerler ilgisiz bir yazmayı artık reddetmez.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.

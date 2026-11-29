@@ -9,7 +9,7 @@ import { ENVIRONMENT_KEYS, envValue, type Environment } from '#platform/core/hos
 import { resolveGlobalConfigReadPath } from '#platform/core/host/index.js';
 import { resolveProductLayout, productResourcePath, type ProductLayout, LayoutError } from '#platform/core/host/index.js';
 import { getSystemProfile } from '#platform/core/host/index.js';
-import { digestText, isRecord, readJsonFile, type JsonRecord } from '#platform/core/utils/index.js';
+import { digestText, isRecord, readJsonFile, sameConfigFile, type JsonRecord } from '#platform/core/utils/index.js';
 import { mergeConfigLayers } from './defaults.js';
 import { CONFIG_ENVIRONMENT_KEYS } from '#platform/core/config-fields/index.js';
 import { CORE_SCHEMA, configSections, configRegistryGeneration, type DeckentConfig } from './schema.js';
@@ -149,7 +149,8 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
     return cached.value; }
   const warnings: ConfigWarning[] = [];
   const global = await readGlobalConfig(globalPath, { env, platform, onWarning: w => warnings.push(w) }) ?? {};
-  const project: unknown = options.globalOnly || projectPath === globalPath ? {} : await readProjectConfig(projectPath, {
+  // One file for both layers (also through a linked parent directory) is read once, as the installation layer.
+  const project: unknown = options.globalOnly || await sameConfigFile(projectPath, globalPath) ? {} : await readProjectConfig(projectPath, {
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     ...(bootstrap ? { beforeHeal: () => assertInstallationBootstrap(root, bootstrap, admission, hold) } : {}),
     locale: resolveLocale(undefined, env),

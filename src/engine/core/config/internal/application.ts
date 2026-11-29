@@ -7,7 +7,7 @@ import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, isAgentEnvironmentIndex, 
 import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
   type ConfigSnapshot, type ConfigWriteInput, type ConfigWritePermission } from './contract.js';
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
-import { planConfigChange, validateConfigLayers } from './planner.js';
+import { configLayersOf, planConfigChange, validateConfigLayers } from './planner.js';
 /** One configuration application contract shared by every surface; no filesystem or policy document ownership here. */
 export class ConfigApplication {
   constructor(private readonly documents: ConfigDocumentPort, private readonly authority: ConfigAuthorityPort) {}
@@ -207,9 +207,7 @@ function assertSubscriptionProfilesByPerson(input: ConfigWriteInput, before: unk
  * other layer as read now (masked like `before`); `oneFile`: no separate other layer can change before the write. */
 function writtenEntry(snapshot: ConfigSnapshot, keyPath: string, document: Record<string, unknown>): ConfigEntryDisplay {
   const list = isAgentEnvironmentIndex(keyPath) ? atConfigPath(document, configPath(AGENT_ENVIRONMENT_KEY)) : undefined;
-  // One file for both layers: the loader reads it once, as the installation layer, so the other copy adds nothing.
-  const floor = (layer: unknown) => snapshot.oneFile ? agentEnvironmentFloor(layer, {})
-    : snapshot.layer === 'global' ? agentEnvironmentFloor(layer, snapshot.project) : agentEnvironmentFloor(snapshot.global, layer);
+  const floor = (layer: Record<string, unknown>) => { const layers = configLayersOf(snapshot, layer); return agentEnvironmentFloor(layers.global, layers.project); };
   const kept = Array.isArray(list) && !list.length ? new Set(floor(document)) : null, dropped = kept ? floor(snapshot.document).filter(name => !kept.has(name)) : [];
   return { inLayer: atConfigPath(snapshot.document, configPath(keyPath)) !== undefined, oneFile: snapshot.oneFile === true,
     dropped: kept ? JSON.parse(configDisplayText(snapshot, AGENT_ENVIRONMENT_KEY, dropped, Number.MAX_SAFE_INTEGER)) as string[] : null };

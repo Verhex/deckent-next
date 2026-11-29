@@ -1,7 +1,7 @@
 import { userInfo } from 'node:os';
 import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { CONFIG_FIELDS, resolveLocale, createDefaultConfig, envValue, inspectProductDirectory, inspectProductFile, loadGlobalConfig, productResourcePath, readJsonFile, resolveGlobalConfigReadPath,
+import { CONFIG_FIELDS, resolveLocale, createDefaultConfig, envValue, inspectProductDirectory, inspectProductFile, loadGlobalConfig, productResourcePath, readJsonFile, sameConfigFile, resolveGlobalConfigReadPath,
   resolveProductLayout, type Environment, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { fullAutoGrant, isAiPrincipal, sameAttemptIdentity, executionRegistrySchema, workerEventSchema, type AttemptIdentity, type WorkerEvent, type RunSnapshot } from '#domain/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
@@ -177,7 +177,8 @@ async function installMap(config: ResolvedConfig, env: Environment, ledger: Moni
   return Object.freeze({ models: ledger?.models ?? [], memory: { available: false }, recovery, ...(rollout ? { recoveryRollout: rollout } : {}),
     config: Object.freeze([{ layer: 'default' as const, path: null, sections: keys(createDefaultConfig()) },
       { layer: 'global' as const, path: globalPath, sections: keys(global) },
-      { layer: 'project' as const, path: projectPath, sections: project.kind === 'ready' ? keys(project.value) : [] },
+      // One file for both layers is the installation layer only, as the config loader reads it.
+      { layer: 'project' as const, path: projectPath, sections: project.kind === 'ready' && !await sameConfigFile(projectPath, globalPath) ? keys(project.value) : [] },
       { layer: 'environment' as const, path: null, sections: environment }]),
     registry: registry.success ? Object.freeze({ profiles: registry.data.profiles.map(value => ({ id: value.id, version: value.version, adapter: `${value.adapter.id}@${value.adapter.version}` })),
       kinds: registry.data.kinds.map(value => ({ kind: value.kind, profile: `${value.profile.id}@${value.profile.version}` })) }) : { profiles: [], kinds: [] },

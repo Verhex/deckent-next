@@ -1,4 +1,4 @@
-import { lstat, open, mkdir, rename, unlink } from 'node:fs/promises';
+import { lstat, open, mkdir, rename, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +55,17 @@ export function serializeJsonDocument(value: unknown): string {
 }
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   await writeTextAtomic(path, serializeJsonDocument(value));
+}
+/** Whether two paths name one directory entry, the one `writeTextAtomic` replaces (the reader refuses a final symlink, so only a directory can be
+ * reached two ways): equal paths, or the same name in one directory (same device and inode, so a symlinked or bind-mounted parent counts). Two hard
+ * links are two entries: the first atomic write splits them. A missing or unreadable directory leaves only the path comparison. */
+export async function sameConfigFile(a: string, b: string): Promise<boolean> {
+  if (a === b) return true;
+  if (basename(a) !== basename(b)) return false;
+  const directory = (path: string) => stat(dirname(path), { bigint: true }).catch(() => null);
+  const [left, right] = await Promise.all([directory(a), directory(b)]);
+  // A file system that reports no file id (0) proves nothing: the path comparison stands.
+  return left !== null && right !== null && left.ino !== 0n && left.dev === right.dev && left.ino === right.ino;
 }
 /** Atomic replace: a 0600 temporary file in the same directory, fsync, rename, directory fsync; the temporary file never survives. */
 export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: () => Promise<void>): Promise<void> {

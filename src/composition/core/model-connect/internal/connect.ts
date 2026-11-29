@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { configuredInvocationProfiles, OAuthConnectionError, ModelConnectApplication, ModelConnectError, workerConnectionModelIds, assessModelInvocationProfileDeliveries, configServiceState, planProfileCache, type DescribeService, type ProfileCachePlan, planProfileChanges, type ProfileChangePlan, ModelActivationStoreError, refuseRetiredModelActivation } from '#engine/index.js';
 import { SIWC_INFERENCE, providerSpendingConfiguredBudget, PROVIDER_CONNECT_REGISTRY, ProviderConnectError, connectionAdapter, providerConnectSecretName, providerConnectModelPriced, discoveredProviderCatalog, probeLocalToolCalls, providerEndpoint, providerProfileCacheOffer, readProviderConnectSeed, type ProviderConnectRegistry, providerProfileProtocolOffer, type ProviderProfileProtocolDetail } from '#adapters/index.js';
 import { DeckentError, ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { configuredLayersShareFile, createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
+import { createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { inspectModelBinding } from '#composition/core/provider-catalog/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -27,7 +27,6 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
     const kind = registry.kinds.find(row => row.id === command?.connection), scopeId = command?.scopeId ?? '';
     let observed: Awaited<ReturnType<typeof snapshotConfiguredConfig>> | null = null, globalDigest: string | null = null;
     let own: { layer: 'global' | 'project'; digest: string } | null = null;
-    const oneFile = configuredLayersShareFile(projectRoot, options);
     const sameLayers = (snapshot: NonNullable<typeof observed>) => {
       if (observed && (!isDeepStrictEqual(observed.global, snapshot.global) || !isDeepStrictEqual(observed.project, snapshot.project)))
         throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
@@ -122,7 +121,7 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
         // A re-read advances the expected state only by this connect's own verified write: the published layer's own read has its digest (the
         // global one below), and any other change stops it. When both read layers are one file, the other view is that same written file.
         // Under `globalOnly` the project layer is not read, so a project write is checked against the published file's own digest.
-        const shared = written !== null && oneFile, published = written?.layer === 'project' && options.globalOnly
+        const shared = written !== null && snapshot.oneFile === true, published = written?.layer === 'project' && options.globalOnly
           ? (await snapshotConfiguredConfig(projectRoot, { ...options, globalOnly: false })).digest : snapshot.digest;
         if (observed && ((['global', 'project'] as const).some(layer => layer !== written?.layer && !shared && !isDeepStrictEqual(observed![layer], snapshot[layer]))
           || written?.layer === 'project' && published !== written.digest)) throw hold();

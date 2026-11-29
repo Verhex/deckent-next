@@ -14,7 +14,8 @@ export interface ConfigFieldView {
 export interface ConfigSnapshot {
   readonly document: Record<string, unknown>; readonly global: Record<string, unknown>; readonly project: Record<string, unknown>;
   readonly effective: DeckentConfig; readonly digest: string | null; readonly layer: ConfigLayer; readonly env: Environment;
-  /** The project and installation layers are one file, which the config loader reads once, as the installation layer (absent: two files). */
+  /** The project and installation layers are one file (one directory entry), which the config loader reads once, as the installation layer: then
+   * `project` is {} and `global` is that file (absent: two files). `document` is still the written path's whole file. */
   readonly oneFile?: true;
 }
 export interface ConfigWriteInput {

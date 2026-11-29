@@ -28,4 +28,6 @@ it.skipIf(process.platform === 'win32').each(['project', 'global'] as const)('a 
   expect(order).toEqual(['locked-work-done', 'config-write']);
   const path = layer === 'project' ? join(project, '.deckent', 'config.json') : resolveGlobalConfigPaths(env).platformPath;
   expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ language: 'tr' });
+  // SF: when both layers are one file (the global home is the project's .deckent) its lock is taken once, not twice in a row on the same file.
+  await expect(withConfigLayersLocked(project, { env: { ...env, DECKENT_GLOBAL_HOME: join(project, '.deckent') } }, async () => layer)).resolves.toBe(layer);
 });
