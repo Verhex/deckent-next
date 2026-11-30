@@ -2,7 +2,14 @@ import { REBIND_CLASS } from '#domain/index.js';
 import { PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { Worker } from 'node:worker_threads';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+// SF: the identity observation's directory `stat` fails while `statFault` names that directory (an unproven config file identity).
+const statFault = vi.hoisted(() => ({ path: undefined as string | undefined }));
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, stat: (async (path: string, ...rest: [{ bigint?: boolean }?]) => { if (rest[0]?.bigint && String(path) === statFault.path) throw Object.assign(new Error('fault'), { code: 'EIO' });
+    return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest); }) as unknown as typeof actual.stat };
+});
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
@@ -27,6 +34,7 @@ const filesystem = await import('#adapters/core/installation-files/internal/file
 const roots: string[] = [], workers: Worker[] = [], services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [];
 const phrase = 'CANARY-backup-operator-secret-🐦';
 afterEach(async () => {
+  statFault.path = undefined;
   for (const worker of workers.splice(0)) await worker.terminate();
   for (const service of services.splice(0)) { await service.stop(); await service.done; }
   clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -222,6 +230,10 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   expect(JSON.parse(await readFile(join(f.target,'.deckent/config.json'),'utf8')).language).toBeUndefined();
   expect(result.globalConfig).toEqual({path:join(f.env.DECKENT_GLOBAL_HOME,'config.json'),added:[],kept:[]});
   expect((await loadConfig(f.target,{env:f.env})).language).toBe('tr');
+  // SF: a target whose config file identity stays unproven stops before its first publication: the target config is not written.
+  const targetConfig=join(f.target,'.deckent/config.json'),kept=await readFile(targetConfig,'utf8');statFault.path=dirname(targetConfig);
+  await expect(call(f,'restore',phrase,{confirmTarget:f.target})).rejects.toMatchObject({code:'BACKUP_TARGET_CONFIG_CONFLICT'});
+  statFault.path=undefined;expect(await readFile(targetConfig,'utf8')).toBe(kept);
 });
 const SELECTED_STORE='core.secret-store.encrypted-file@1';
 const SET_FILES=['MANIFEST.sha256','authority.key.enc','ledger.db','ledger.fingerprint.json','state.archive.json.gz'];

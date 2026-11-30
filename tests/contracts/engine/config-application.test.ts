@@ -36,7 +36,7 @@ describe('registry config application', () => {
     // SF: the address decided before the lock must hold on the locked read: a write re-addressed to the installation layer may not meet two files
     // there, nor a project write one shared file (owner decision 2026-11-29); the existing revision hold refuses it.
     for (const [decided, oneFile] of [['global', false], ['project', true]] as const) {
-      const locked = { document: {}, global: {}, project: {}, effective: createDefaultConfig(), digest: null, layer: decided, env: {}, ...(oneFile ? { oneFile: true as const } : {}) };
+      const locked = { document: {}, global: {}, project: {}, effective: createDefaultConfig(), digest: null, layer: decided, env: {}, ...(oneFile ? { oneFile: 'same' as const } : {}) };
       const drift = new ConfigApplication({ writeLayer: async () => decided, async snapshot() { return locked; }, async publish(input, planner) { await planner(locked);
         return { keyPath: input.keyPath, layer: decided, beforeDigest: null, afterDigest: 'x', backupPath: null, overridden: false }; } }, { async authorize() { return 'test-policy'; }, async audit() {} });
       await expect(drift.set(command)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
@@ -281,7 +281,7 @@ it('a masked global catalog write cannot stale another scope profile; identical 
   expect(document.provider_invocation_profiles.profiles).toEqual([mine]);
   // SF: one atomic write decides its physical layer once; both fields' policy uses that decision even when a later observation would differ.
   const answers: ('global' | 'project')[] = ['global', 'global', 'project'], decided: string[] = [];
-  const one: ConfigSnapshot = { ...own, layer: 'global', global: document, project: {}, oneFile: true };
+  const one: ConfigSnapshot = { ...own, layer: 'global', global: document, project: {}, oneFile: 'same' };
   await new ConfigApplication({ writeLayer: async () => answers.shift() ?? 'project', snapshot: async () => one, publish: async (input, plan) => { await plan(one);
     return { keyPath: input.keyPath, layer: 'global', beforeDigest: null, afterDigest: 'x', backupPath: null, overridden: false }; } }, { authorize: async () => 'policy',
     approvals: { ...approvals, async evaluate(input) { decided.push(`${input.layer}:${input.keyPath}`); return { decision: 'allow', revision: 'policy', ruleId: null }; } }, audit: async () => {} })

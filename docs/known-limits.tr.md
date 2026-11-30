@@ -246,10 +246,14 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
   dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). deckent iki yolun farklı dosyalar olduğunu kanıtlayamadığında
-  (örneğin geçici bir dosya sistemi hatasında) o tek okuma için aynı biçimde davranır ve bu okumanın kopyasını saklamaz. Böyle bir ev
+  (örneğin geçici bir dosya sistemi hatasında) bir okuma ve genel bir ayar yazması onları aynı biçimde ele alır (okuma kendi kopyasını
+  saklamaz); çalışan paket izni verme ya da geri çekme ise kartından önce durur (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), bir çalışma böyle bir
+  okumadan saklanan bir paket iznini almaz (izin yokmuş gibi onay ister ya da `NATIVE_WORKER_DEPENDENCIES_REFUSED` ile durur) ve geri
+  yükleme, geri yükleme bekletmesini koymadan ve ilk yayımından önce durur (`BACKUP_TARGET_CONFIG_CONFLICT`). Böyle bir ev
   klasörü kurulumunda proje katmanına yönelik bir ayar yazması bir kurulum yazmasıdır: her kapsamda kurulum (global) yazma yetkisi ister,
   `global` yazma olarak doğrulanır ve denetim kaydına geçer; onay kartı yalnız kurulum kuralı onay istediğinde açılır ve "(genel)" der.
-  Ayar izinleri yalnız proje katmanını adlandıran bir kişi orada reddedilir (`POLICY_DENIED`); bir AI aktörünün proje katmanına yönelik
+  Ayar izinleri yalnız proje katmanını adlandıran bir kişi orada reddedilir (`POLICY_DENIED`; korumalı bir anahtarda terminal tanığı önce
+  reddedebilir, `AUTHORITY_WITNESS_REQUIRED`); bir AI aktörünün proje katmanına yönelik
   yazması ya da önerisi kart açılmadan reddedilir (`POLICY_DENIED`). Kurulum (`global`) katmanına yönelik bir yazma ya da öneri iki dosyalı
   kurulumdaki gibi kurulum kuralını izler (AI önerisi yine kişinin "(genel)" karttaki onayını ister). Tek bir atomik yazma katmanına tüm
   alanları için bir kez karar verir. Katmanı denetim ile yazma arasında değişen bir yazma reddedilir (`CONFIG_CONCURRENT_REVISION_HOLD`).
@@ -257,18 +261,28 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   açar. Çalışan paket izni projenin kendi onayı olarak kalır: satırı, mühürlü kararı ve denetim kaydı önceki gibi proje katmanını adlandırır
   ve yeni bir çalışma onu kullanır. Orada izni vermek ya da geri çekmek her kapsamda `toolchains.packageAllowances` için kurulum yazma
   yetkisi ister, bir kapsam yöneticisinin geri çekmesi için de (yoksa `POLICY_DENIED`; kuralı onay isteyen bir geri çekme önceki gibi
-  `POLICY_APPROVAL_UNSUPPORTED`); bunu yalnız terminaldeki bir kişi yapabilir, hiçbir zaman bir AI aktörü yapamaz. Kendi kartı, kişinin tanıklı onayı, her zaman açılır ve kurulum
-  (genel) yapılandırmasına yazıldığını söyler. Dosyanın düzeni o denetim ile yazma arasında değişirse ya da genel bir ayar yazması saklanan izinleri
-  değiştirmeye çalışırsa değişiklik reddedilir (`NATIVE_WORKER_DEPENDENCIES_REFUSED`). Bozuk bir proje dosyası yalnız, yazma kilidi altında
-  hâlâ kendine ait bir dosya olduğu kanıtlanırsa varsayılanlarla değiştirilir; aksi halde yükleme durur (`CONFIG_FILE_INVALID`) ve dosya
-  korunur. Tamamlanmış bir ilk kurulumun yeniden denetimi yalnız bu projenin kendi denetimli ayar yazmalarını izler: bu arada başka bir
+  `POLICY_APPROVAL_UNSUPPORTED`); bunu yalnız terminaldeki bir kişi yapabilir, hiçbir zaman bir AI aktörü yapamaz (terminal tanığı yoksa önce
+  gelen `AUTHORITY_WITNESS_REQUIRED`). Kendi kartı, kişinin tanıklı onayı, bu denetimleri geçen yeni bir değişiklikte açılır ve kurulum (genel)
+  yapılandırmasına yazıldığını söyler; tamamlanmış bir komutun tekrarı ve bulunmayan bir iznin geri çekilmesi kart açmadan döner. Dosyanın
+  düzeni o denetim ile yazma arasında değişirse ya da genel bir ayar yazması saklanan izinleri değiştirmeye çalışırsa değişiklik reddedilir
+  (`NATIVE_WORKER_DEPENDENCIES_REFUSED`); bu denetimlerde reddedilen bir geri çekme hiçbir şey kaydetmez, izin kullanılmaya devam eder
+  (daha sonra, dosyası yazılırken başarısız olan bir geri çekme, kesintiye uğrayan bir geri çekme gibi geri çekilmiş olarak biter). Yüklemenin kendine ait
+  bir dosya olarak okuduğu bozuk bir proje dosyası yalnız, yazma kilidi altında hâlâ öyle olduğu kanıtlanırsa varsayılanlarla değiştirilir;
+  aksi halde yükleme durur (`CONFIG_FILE_INVALID`) ve dosya korunur. Yükleme dosyayı zaten ortak dosya olarak okuyorsa bozuk dosya kurulum
+  dosyasıdır: yükleme uyarır (`CONFIG_GLOBAL_CORRUPT`) ve her bozuk kurulum dosyasında olduğu gibi onun yerine varsayılanları kullanır.
+  Tamamlanmış bir ilk kurulumun yeniden denetimi yalnız bu projenin kendi denetimli ayar yazmalarını izler: bu arada başka bir
   kapsam ya da kurulum ortak dosyaya yazdıysa `INSTALLATION_PUBLICATION_CHANGED` ile durur (güvenli taraftaki bir ret, hiçbir zaman bir yazma
   değil). Kilit altındaki denetim ve son atomik değiştirme dosyayı yoluyla adlandırır:
   arada projenin `.deckent` klasörünü ya da bir üst klasörü yeniden adlandıran bir süreç bu yazmayı başka yere yöneltebilir. Korumalı
-  alandaki AI araçları, AI kabuk komutları ve çalışanlar bu klasörleri yeniden adlandıramaz, değiştiremez ya da bağlayamaz; bunu yalnız
-  orada doğrudan dosya sistemi yazma yetkisi olan bir süreç yapabilir (örneğin host ortamında, korumalı alan olmadan çalışan bir kabuk
-  komutu: sahibin seçimi ya da hiçbir korumalı alan kullanılamadığında görünür geri dönüş; veya kişinin kendi araçları) ve böyle bir süreç
-  kullanıcının kendi dosya erişimiyle çalışır, dosyayı zaten kendisi yazabilir. Böyle bir klasörün yedeği (v2) dosyayı bir kez,
+  alandaki AI araçları, AI kabuk komutları ve çalışanlar bu klasörleri deckent'in onlar için kullandığı adlarla yeniden adlandıramaz,
+  değiştiremez ya da bağlayamaz; orada doğrudan dosya sistemi yazma yetkisi olan bir süreç bunu yapabilir (örneğin host ortamında, korumalı
+  alan olmadan çalışan bir kabuk komutu: sahibin seçimi ya da hiçbir korumalı alan kullanılamadığında görünür geri dönüş; veya kişinin kendi
+  araçları) ve böyle bir süreç kullanıcının kendi dosya erişimiyle çalışır, dosyayı zaten kendisi yazabilir. İki durum, yazılabilir bir
+  görünümün içinde kurulum köküne ya da projenin ayar klasörüne giden ikinci bir yol adı (bir bağlantı) gerektirir ve bu değişiklikten
+  önceki gibi davranır: AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ortak ayar dosyasını böyle bir ad üzerinden,
+  saklanan paket izinleri dahil, yeniden yazabilir; açık (tam erişimli) Bubblewrap görünümü de koruyucu bağlamalarının arkasındaki gerçek
+  klasörleri sabitler ama böyle bir bağlantının kendi adını sabitlemez, oradaki bir komut onu değiştirebilir ve sonraki bir ayar yazması
+  adıyla onu izleyebilir. Böyle bir klasörün yedeği (v2) dosyayı bir kez,
   kurulum katmanı olarak, paket izinlerini projenin satırları olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı
   olarak tutar. Böyle bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
   izinleri dahil) ekler, geri yüklenen layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün

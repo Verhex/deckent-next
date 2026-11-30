@@ -248,10 +248,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
   now written once to that file (before, it was named as shared and not written). When deckent cannot prove the two paths are different
-  files (for example a passing file-system error), it treats them the same way for that one read and keeps no copy of it. In such a
+  files (for example a passing file-system error), a read and a general config write treat them the same way (the read keeps no copy of
+  itself), while a worker package grant or withdrawal stops before its card (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), a Run takes no stored
+  package allowance from such a read (it asks for approval as without one, or stops with `NATIVE_WORKER_DEPENDENCIES_REFUSED`), and a
+  restore stops before its restore hold and its first publication (`BACKUP_TARGET_CONFIG_CONFLICT`). In such a
   home-folder install a config write addressed to the project layer is an installation write: it needs installation (global) write
   authority in every scope and is validated and audited as a `global` write; an approval card opens only when the installation rule asks
-  for approval, and then says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`); an
+  for approval, and then says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`; for
+  a protected key the terminal witness can refuse first, `AUTHORITY_WITNESS_REQUIRED`); an
   AI actor's write or proposal addressed to the project layer is refused before any card (`POLICY_DENIED`). A write or proposal addressed
   to the installation (`global`) layer follows the installation rule exactly as with two files (an AI proposal still needs the person's
   approval on a "(global)" card). One atomic write decides its layer once for all of its fields. A write whose layer changes between its
@@ -260,18 +264,26 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   project's own consent: its row, its sealed decision and its audit record name the project layer as before, and a new Run uses it. Granting
   or withdrawing it there needs installation write authority for `toolchains.packageAllowances` in every scope, also for a scope administrator's
   withdrawal (else `POLICY_DENIED`; a withdrawal whose rule asks for approval: `POLICY_APPROVAL_UNSUPPORTED`, as before); only a person at the
-  terminal can do it, never an AI actor. Its own
-  card, the person's witnessed consent, always opens and says it is written to the installation (global) configuration. If the file's layout changes
-  between that check and the write, or a general config write tries to change the stored allowances, the change is refused
-  (`NATIVE_WORKER_DEPENDENCIES_REFUSED`). A corrupt project file is replaced by defaults only when, under its write lock, it is still proven
-  to be a file of its own; otherwise loading stops (`CONFIG_FILE_INVALID`) and the file is kept. Re-checking a finished first installation
+  terminal can do it, never an AI actor (without the terminal witness `AUTHORITY_WITNESS_REQUIRED`, which comes first). Its own card, the
+  person's witnessed consent, opens for a new change that passed these checks and says it is written to the installation (global)
+  configuration; a repeat of a finished command and a withdrawal of an allowance that is not there return without a card. If the file's
+  layout changes between that check and the write, or a general config write tries to change the stored allowances, the change is refused
+  (`NATIVE_WORKER_DEPENDENCIES_REFUSED`); a withdrawal refused by these checks records nothing, so the allowance stays in use (one that fails
+  later, while its file is written, ends as withdrawn, as an interrupted withdrawal does). A corrupt project file that
+  loading reads as a file of its own is replaced by defaults only when, under its write lock, it is still proven to be one; otherwise loading
+  stops (`CONFIG_FILE_INVALID`) and the file is kept. When loading already reads the file as the shared one, a corrupt file is the
+  installation file: loading warns (`CONFIG_GLOBAL_CORRUPT`) and uses the defaults for it, as for any corrupt installation file. Re-checking a finished first installation
   follows only this project's own audited config writes: if another scope or installation wrote the shared file in the meantime, it stops
   with `INSTALLATION_PUBLICATION_CHANGED` (a refusal on the safe side, never a write). The check
   under the lock and the final atomic replace name the file by its path: a process that renames the project's `.deckent` folder or a parent
-  folder in between could redirect that write. Sandboxed AI tools, AI shells and workers cannot rename, replace or link those folders; only a
-  process with direct file-system write there can, such as a shell command on the host realm (no sandbox: chosen by the owner, or the visible
-  fallback when no sandbox is usable) or the person's own tools, and such a process runs with the user's own file access and can already
-  write the file itself. A backup (v2 set) of such a folder archives the file once, as the installation
+  folder in between could redirect that write. Sandboxed AI tools, AI shells and workers cannot rename, replace or link those folders by the
+  names deckent uses for them; a process with direct file-system write there can, such as a shell command on the host realm (no sandbox:
+  chosen by the owner, or the visible fallback when no sandbox is usable) or the person's own tools, and such a process runs with the user's
+  own file access and can already write the file itself. Two cases need a second path name (a link) to the installation root or to the
+  project's config folder inside a writable view, and behave as before this change: the AI file editor can, once the person approves that
+  edit's card, rewrite the shared config file through such a name, its stored package allowances included; and the open (full-access)
+  Bubblewrap view pins the real folders behind its protective mounts but not such a link's own name, which a command there can then change,
+  so a later config write by name may follow it. A backup (v2 set) of such a folder archives the file once, as the installation
   layer, with its package allowances as the project's rows; an attached project's set (v3) keeps it as its project config, as before. A
   restore into such a folder keeps the file's keys, adds the set's missing ones (also inside a section, package allowances included) and sets
   the restored layout, scheduler and key name, and writes the file once whenever that result differs from it, a difference inside a section

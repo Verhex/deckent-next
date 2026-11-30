@@ -47,7 +47,7 @@ export interface PreparedPackageInput {
 export interface WorkerPackagePorts<C extends PackageContext> {
   loadScope(scopeId: string, access: ScopeAccess): Promise<C>;
   policySource(context: C, pinned?: C['document']): PolicySource;
-  snapshotConfig(): Promise<Pick<ConfigSnapshot, 'document' | 'digest'>>;
+  snapshotConfig(): Promise<Pick<ConfigSnapshot, 'document' | 'digest' | 'oneFile'>>;
   rowsArePrivate(context: C): Promise<boolean>;
   configDocuments(): ConfigDocumentPort;
   selectedTarget(context: C): string | null;

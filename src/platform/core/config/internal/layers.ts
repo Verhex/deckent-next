@@ -46,8 +46,6 @@ export interface ConfigLoadOptions {
   readonly restoreHold?: RestoreHoldAdmission;
   /** Trusted uninstall recovery only, with healing disabled. Every other configured admission honors the durable fence. */
   readonly uninstallHold?: 'admit';
-  /** The caller's one observation of the two config paths (`configFileIdentity`) for this read, so its load and its checks agree. */
-  readonly configIdentity?: Awaited<ReturnType<typeof configFileIdentity>>;
 }
 /** Resolved configs and effective validators are read-only; freeze once, including children of already-frozen layout objects. */
 function freezeResolved(value: unknown, seen = new WeakSet<object>()): void {
@@ -57,6 +55,10 @@ function freezeResolved(value: unknown, seen = new WeakSet<object>()): void {
   Object.freeze(value);
 }
 interface Cached { value: ResolvedConfig; warnings: ConfigWarning[] }
+const observedIdentity = new WeakMap<object, Awaited<ReturnType<typeof configFileIdentity>>>();
+/** Product-internal, never in the SDK: the config file identity the loader itself observed when it produced `config` (undefined: not the loader's
+ * value). A reader derives its layers from this one observation; no caller supplies one. */
+export const configIdentityOf = (config: object) => observedIdentity.get(config);
 const cache = new Map<string, Cached>();
 export function clearConfigCache(): void { cache.clear(); }
 async function stamp(path: string): Promise<string> {
@@ -152,8 +154,8 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   const warnings: ConfigWarning[] = [];
   const global = await readGlobalConfig(globalPath, { env, platform, onWarning: w => warnings.push(w) }) ?? {};
   // One file for both layers (also through a linked parent directory, or not proven two) is read once, as the installation layer: no project
-  // read, so no project healing either. An unproven identity decides this read only (never cached below).
-  const identity = options.globalOnly ? null : options.configIdentity ?? await configFileIdentity(projectPath, globalPath), absent = identity !== 'different';
+  // read, so no project healing either. An unproven identity decides this read only (never cached below). Only this measure decides it.
+  const identity = await configFileIdentity(projectPath, globalPath), absent = options.globalOnly || identity !== 'different';
   const project: unknown = absent ? {} : await readProjectConfig(projectPath, {
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     // Under the heal lock the project file is replaced only while it is still proven a file of its own.
@@ -202,7 +204,7 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   const cli = { ...secrets.config.cli, agentEnvironment: agentEnvironmentFloor(global, normalizedProject) };
   const value: ResolvedConfig = { ...secrets.config, cli, projectRoot: root, productLayout, secretPaths: secrets.secretPaths };
   bindConfigKnownSecrets(value, secrets.knownSecrets);
-  freezeResolved(value);
+  freezeResolved(value); observedIdentity.set(value, identity);
   for (const section of configSections().values()) section.options.validateEffective?.(value, env);
   warnings.forEach(w => options.onWarning?.(w));
   const cacheable = secrets.references.length === 0 && identity !== 'unknown' && (await Promise.all(paths.map(stamp))).every((s, i) => s === stamps[i]);

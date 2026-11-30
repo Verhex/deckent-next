@@ -51,7 +51,15 @@ const hooks = vi.hoisted(() => ({
   prepared: undefined as unknown, extraKnown: undefined as unknown,
   afterScopeLoad: undefined as undefined | (() => Promise<void>),
   lock: undefined as undefined | ((path: string, phase: 'request' | 'held') => void | Promise<void>),
+  statFault: undefined as string | undefined,
 }));
+// SF: a one-shot failure of the identity observation's `stat` of one directory (a transient unproven config file identity).
+vi.mock('node:fs/promises', async load => {
+  const actual = await load<typeof import('node:fs/promises')>();
+  return { ...actual, stat: (async (path: string, ...rest: [{ bigint?: boolean }?]) => {
+    if (rest[0]?.bigint && String(path) === hooks.statFault) { hooks.statFault = undefined; throw Object.assign(new Error('fixture stat fault'), { code: 'EIO' }); }
+    return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest); }) as unknown as typeof actual.stat };
+});
 vi.mock('#platform/index.js', async load => {
   const actual = await load<typeof import('#platform/index.js')>();
   return { ...actual, getConfigKnownSecrets: (config: object) => hooks.extraKnown ?? actual.getConfigKnownSecrets(config),
@@ -95,7 +103,7 @@ vi.mock('../../../src/adapters/core/config-file/internal/documents.js', async lo
   } };
 });
 afterEach(async () => {
-  hooks.person = undefined; hooks.failPublication = false; hooks.extraKnown = undefined; hooks.lock = undefined;
+  hooks.person = undefined; hooks.failPublication = false; hooks.extraKnown = undefined; hooks.lock = undefined; hooks.statFault = undefined;
   hooks.prepared = undefined;
   hooks.afterScopeLoad = undefined;
   for (const root of roots.splice(0)) await removeFixture(root);
@@ -378,6 +386,10 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     await expect(f.use('winner', 'open', async () => {})).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
     expect(await f.change('grant')).toMatchObject({ status: 'active', version: 2 });
     await expect(f.use('winner', 'open', async () => {})).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+    // SF: a withdrawal refused under the config lock (the file changed after its check) records nothing: the allowance stays usable.
+    hooks.lock = async (path, phase) => { if (phase === 'held' && path === f.configPath) { hooks.lock = undefined; await writeFile(f.configPath, `${await readFile(f.configPath, 'utf8')}\n`); } };
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+    await f.run('after-refused-withdraw');
     const activity = await withScopeAudit(await f.context(), audit => packageActivity(audit, scopeId, key), false, 'read');
     expect(activity.version).toBe(2);
     const secondWithdrawalId = randomUUID();
@@ -464,10 +476,24 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
     const shared = await fixture(undefined, false, undefined, true);
     try {
       await expect(shared.run('shared-before-grant')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
+      // SF: the same file through a linked folder, its identity unproven once the scope is loaded: refused before the card, lock or publish.
+      const alias = join(shared.root, 'alias'), authored = await readFile(shared.configPath, 'utf8'), cards = vi.fn(async () => true);
+      await symlink(join(shared.root, '.deckent'), alias);
+      hooks.afterScopeLoad = async () => { hooks.statFault = alias; };
+      await expect(changeConfiguredPackageAllowance(shared.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' },
+        { ...shared.options, env: { ...shared.options.env, DECKENT_GLOBAL_HOME: alias } }, cards)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      expect([cards.mock.calls.length, await readFile(shared.configPath, 'utf8')]).toEqual([0, authored]);
       expect(await shared.change('grant')).toMatchObject({ status: 'active', version: 1 });
       expect(shared.text.join('\n')).toContain('Written to the installation (global) configuration');
       await shared.run('shared-reused');
       expect((await shared.read('shared-reused')).reference.allowance).toMatchObject({ version: 1 });
+      // SF: through the linked folder, a Run whose scope config was read on an unproven identity does not take the stored rows (it asks, as
+      // before the grant); one whose stored-row read is unproven is refused. Neither is admitted.
+      shared.options.env.DECKENT_GLOBAL_HOME = alias; hooks.statFault = alias;
+      await expect(shared.run('shared-unproven-config')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
+      hooks.afterScopeLoad = async () => { hooks.statFault = alias; };
+      await expect(shared.run('shared-unproven-rows')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      expect([await shared.store.loadRunReceipt(scopeId, 'shared-unproven-config'), await shared.store.loadRunReceipt(scopeId, 'shared-unproven-rows')]).toEqual([null, null]);
     } finally { shared.store.close(); }
   } finally { first.store.close(); }
 });

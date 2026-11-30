@@ -83,7 +83,7 @@ it('uses configured lock waiting for governed publication and compatibility writ
   // (simulated: that entry reports another inode) leaves two layers.
   await writeFile(f.path, '{}'); const alias = join(f.root, 'alias'); await symlink(dirname(f.path), alias);
   const aliased = createConfigFileDocuments(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }), actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  expect((await aliased.snapshot('global')).oneFile).toBe(true);
+  expect((await aliased.snapshot('global')).oneFile).toBe('same');
   vi.mocked(lstat).mockImplementation((async (path: string, options?: { bigint?: boolean }) => { const found = await actual.lstat(path, options as never);
     return options?.bigint && path === join(alias, 'config.json') ? { ...found, ino: (found.ino as unknown as bigint) + 1n } : found; }) as never);
   expect((await aliased.snapshot('global')).oneFile).toBeUndefined();

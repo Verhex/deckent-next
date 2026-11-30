@@ -121,7 +121,7 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
         // A re-read advances the expected state only by this connect's own verified write: the published layer's own read has its digest (the
         // global one below), and any other change stops it. When both read layers are one file, the other view is that same written file.
         // Under `globalOnly` the project layer is not read, so a project write is checked against the published file's own digest.
-        const shared = written !== null && snapshot.oneFile === true, published = written?.layer === 'project' && options.globalOnly
+        const shared = written !== null && snapshot.oneFile === 'same', published = written?.layer === 'project' && options.globalOnly
           ? (await snapshotConfiguredConfig(projectRoot, { ...options, globalOnly: false })).digest : snapshot.digest;
         if (observed && ((['global', 'project'] as const).some(layer => layer !== written?.layer && !shared && !isDeepStrictEqual(observed![layer], snapshot[layer]))
           || written?.layer === 'project' && published !== written.digest)) throw hold();

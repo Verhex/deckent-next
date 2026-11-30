@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
-import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, sameConfigFile, foldConfigLayers, writeConfig, type ProductLayout } from '#platform/index.js';
+import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, configFileIdentity, foldConfigLayers, writeConfig, type ProductLayout } from '#platform/index.js';
 import type { BackupCommand, BackupResult, BackupStoragePort } from '#engine/index.js';
 import { ledgerFingerprint, openSetLedger } from './fingerprint.js';
 import { createBackupSet, locateBackupSet, verifyBackupSet, type VerifiedBackup } from './set.js';
@@ -140,7 +140,10 @@ export class FileBackupStorage implements BackupStoragePort {
             catch (error) { return conflict(error instanceof ConfigValidationError ? String(error.issues[0]?.path ?? '').split('.')[0] || 'config' : 'config'); } };
           // SF (lead 2026-11-29): one file for the target's project and installation config is the installation layer: the archived layers are
           // written there once, with this restore's own layout, scheduler and key name, and no project config is published over it.
-          oneFile = this.source.globalConfigPath !== undefined && await sameConfigFile(productResourcePath(layout, 'config'), this.source.globalConfigPath);
+          // An unproven layout stops before the first publication: neither one write nor two is known to be right.
+          const identity = this.source.globalConfigPath === undefined ? 'different' : await configFileIdentity(productResourcePath(layout, 'config'), this.source.globalConfigPath);
+          if (identity === 'unknown') return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath!, section: 'config' });
+          oneFile = identity === 'same';
           if (oneFile) {
             // The archived layers fold by the merge's layer rules, key by key; the file then keeps every key it has and gains the missing ones.
             globalPlan = await planGlobalLayer(this.source.globalConfigPath!, foldConfigLayers(layers.global, config), merged => {

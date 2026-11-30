@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, configLayersOf, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
 import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
-  readJsonFile, configFileIdentity, configLayersShared, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+  readJsonFile, configIdentityOf, configLayersShared, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, assertConfigPreimage, backupConfig, pruneConfigBackups, ErrorRegistry } from '#platform/index.js';
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -42,11 +42,12 @@ export async function readConfigFileSnapshot(projectRoot: string, options: Confi
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const projectPath = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
   const globalPath = resolveGlobalConfigPaths(env, platform).platformPath;
-  // One identity observation serves this read's load and its layers (an unproven one counts as one file).
-  const configIdentity = await configFileIdentity(projectPath, globalPath), oneFile = configIdentity !== 'different';
   const [globalRead, projectRead, resolved] = await Promise.all([
-    readJsonFile(globalPath), options.globalOnly ? Promise.resolve({ kind: 'absent' as const }) : readJsonFile(projectPath), effective ?? loadConfig(projectRoot, { ...options, force: true, heal: false, configIdentity }),
+    readJsonFile(globalPath), options.globalOnly ? Promise.resolve({ kind: 'absent' as const }) : readJsonFile(projectPath), effective ?? loadConfig(projectRoot, { ...options, force: true, heal: false }),
   ]);
+  // The identity the loader observed for this effective config decides the layers too: one observation. Unproven (or not the loader's value)
+  // counts as one file and says so (`unknown`).
+  const identity = configIdentityOf(resolved) ?? 'unknown', oneFile = identity === 'different' ? undefined : identity;
   for (const read of [globalRead, projectRead]) if (read.kind === 'io' || read.kind === 'corrupt' || read.kind === 'ready' && !isRecord(read.value)) throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
   const global = globalRead.kind === 'ready' && isRecord(globalRead.value) ? versionedConfig(globalRead.value) : {};
   const project = projectRead.kind === 'ready' && isRecord(projectRead.value) ? versionedConfig(projectRead.value) : {};
@@ -54,5 +55,5 @@ export async function readConfigFileSnapshot(projectRoot: string, options: Confi
   // (also under `globalOnly`, which skips the project path's read).
   const targetRead = layer === 'global' || oneFile ? globalRead : projectRead;
   return { document: layer === 'global' || oneFile ? global : project, global, project: oneFile ? {} : project, effective: resolved,
-    digest: targetRead.kind === 'ready' ? targetRead.digest : null, layer, env, ...(oneFile ? { oneFile: true as const } : {}) };
+    digest: targetRead.kind === 'ready' ? targetRead.digest : null, layer, env, ...(oneFile ? { oneFile } : {}) };
 }

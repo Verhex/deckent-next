@@ -20,6 +20,7 @@ import {
 } from '../../../src/platform/index.js';
 
 import { readConfigFileSnapshot, registerProviderConfig } from '../../../src/adapters/index.js';
+import { openModelInspection } from '#composition/core/model-inspection/index.js';
 registerProviderConfig();
 
 const roots: string[] = [];
@@ -132,8 +133,19 @@ describe('config public contract', () => {
     expect(seen).toEqual([[{ enabled: true }, { enabled: false }]]);
     // SF: an unproven identity is one observation for a read's load and snapshot, never cached (the next load sees both files again).
     failStatOnce(dirname(f.globalPath)); const unproven = await readConfigFileSnapshot(f.project, { env: f.env }, 'project');
-    expect([unproven.oneFile, (unproven.effective as unknown as Record<string, unknown>)['contract_package']]).toEqual([true, { enabled: true }]);
+    expect([unproven.oneFile, (unproven.effective as unknown as Record<string, unknown>)['contract_package']]).toEqual(['unknown', { enabled: true }]);
     failStatOnce(dirname(f.globalPath)); const once = await loadConfig(f.project, { env: f.env, force: true }), next = await loadConfig(f.project, { env: f.env }); expect([once['contract_package'], next['contract_package']]).toEqual([{ enabled: true }, { enabled: false }]);
+    // SF: no caller names the identity: an SDK option claiming one file neither drops the project layer nor reaches the process cache.
+    const claimed = await loadConfig(f.project, { env: f.env, force: true, configIdentity: 'same' } as Parameters<typeof loadConfig>[1]), cachedAfter = await loadConfig(f.project, { env: f.env });
+    expect([claimed['contract_package'], cachedAfter['contract_package']]).toEqual([{ enabled: false }, { enabled: false }]);
+    // SF: an inspection window's effective view and its layers follow one observation; an unproven config or view is read again, never kept.
+    let faults = 3; statFault.fail = path => path === dirname(f.globalPath) && faults-- > 0;
+    const opening = await openModelInspection(f.project, 'scope', { env: f.env }), effective = (view: { effective: object }) => (view.effective as Record<string, unknown>)['contract_package'];
+    try {
+      const shown = await opening.documents(), again = await opening.documents(), later = await opening.configFor(f.project);
+      expect([opening.config['contract_package'], shown.oneFile, effective(shown), again.oneFile, effective(again), later['contract_package'], later === again.effective])
+        .toEqual([{ enabled: true }, 'unknown', { enabled: true }, undefined, { enabled: false }, { enabled: false }, true]);
+    } finally { opening.dispose(); }
     // SF: a global home that reaches the project's .deckent through a parent-directory symlink names the same file: it is read once, as the
     // installation layer, and the project layer is empty.
     const alias = join(f.root, 'alias'); await symlink(join(f.project, '.deckent'), alias);

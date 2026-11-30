@@ -36,6 +36,8 @@ export function managedPackageRows(document: Record<string, unknown>) {
 
 export async function readManagedPackageRows<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C) {
   const snapshot = await ports.snapshotConfig();
+  // Rows that gate a Run's use are read only from a file whose layout is proven (`unknown` could name the other file).
+  if (snapshot.oneFile === 'unknown') throw packageRefused();
   const rows = managedPackageRows(snapshot.document);
   if (rows.length && !await ports.rowsArePrivate(context)) throw packageRefused();
   return rows;

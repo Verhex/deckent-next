@@ -15,8 +15,9 @@ export interface ConfigSnapshot {
   readonly document: Record<string, unknown>; readonly global: Record<string, unknown>; readonly project: Record<string, unknown>;
   readonly effective: DeckentConfig; readonly digest: string | null; readonly layer: ConfigLayer; readonly env: Environment;
   /** The project and installation layers are one file (one directory entry), which the config loader reads once, as the installation layer: then
-   * `project` is {} and `global` is that file (absent: two files). `document` is still the written path's whole file. */
-  readonly oneFile?: true;
+   * `project` is {} and `global` is that file (absent: proven two files). `document` is still the written path's whole file. `same`: proven one
+   * file; `unknown`: not proven two, read as one (a writer that needs a proven layout refuses it). */
+  readonly oneFile?: 'same' | 'unknown';
 }
 export interface ConfigWriteInput {
   readonly keyPath: string; readonly value?: unknown; readonly layer?: ConfigLayer; readonly expect?: string | null;

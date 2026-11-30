@@ -229,7 +229,7 @@ function writtenEntry(snapshot: ConfigSnapshot, keyPath: string, document: Recor
   const list = isAgentEnvironmentIndex(keyPath) ? atConfigPath(document, configPath(AGENT_ENVIRONMENT_KEY)) : undefined;
   const floor = (layer: Record<string, unknown>) => { const layers = configLayersOf(snapshot, layer); return agentEnvironmentFloor(layers.global, layers.project); };
   const kept = Array.isArray(list) && !list.length ? new Set(floor(document)) : null, dropped = kept ? floor(snapshot.document).filter(name => !kept.has(name)) : [];
-  return { inLayer: atConfigPath(snapshot.document, configPath(keyPath)) !== undefined, oneFile: snapshot.oneFile === true,
+  return { inLayer: atConfigPath(snapshot.document, configPath(keyPath)) !== undefined, oneFile: snapshot.oneFile === 'same',
     dropped: kept ? JSON.parse(configDisplayText(snapshot, AGENT_ENVIRONMENT_KEY, dropped, Number.MAX_SAFE_INTEGER)) as string[] : null };
 }
 /** The approval subject of one previewed change: display copies are redacted and bounded; the exact value is bound by its digest only. */
