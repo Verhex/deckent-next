@@ -14,10 +14,10 @@ export interface ConfigFieldView {
 export interface ConfigSnapshot {
   readonly document: Record<string, unknown>; readonly global: Record<string, unknown>; readonly project: Record<string, unknown>;
   readonly effective: DeckentConfig; readonly digest: string | null; readonly layer: ConfigLayer; readonly env: Environment;
-  /** The project and installation layers are one file (one directory entry), which the config loader reads once, as the installation layer: then
-   * `project` is {} and `global` is that file (absent: proven two files). `document` is still the written path's whole file. `same`: proven one
-   * file; `unknown`: not proven two, read as one (a writer that needs a proven layout refuses it). */
-  readonly oneFile?: 'same' | 'unknown';
+  /** The project and installation layers are proven one file (one directory entry), which the config loader reads once, as the installation
+   * layer: then `project` is {} and `global` is that file (absent: proven two files; an unproven layout is a read hold, never a snapshot).
+   * `document` is still the written path's whole file. */
+  readonly oneFile?: 'same';
 }
 export interface ConfigWriteInput {
   readonly keyPath: string; readonly value?: unknown; readonly layer?: ConfigLayer; readonly expect?: string | null;
@@ -30,8 +30,8 @@ export interface ConfigWriteResult {
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ConfigPlan { readonly document: Record<string, unknown>; readonly event: AuditEvent }
 export interface ConfigDocumentPort {
   snapshot(layer: ConfigLayer): Promise<ConfigSnapshot>;
-  /** The layer a write addressed to `layer` really writes: `global` for the project address when both layers are one file or not proven two
-   * (absent: as addressed). */
+  /** The layer a write addressed to `layer` really writes: `global` for the project address when both layers are proven one file (absent: as
+   * addressed; an unproven layout: `CONFIG_READ_IO_HOLD`). */
   writeLayer?(layer: ConfigLayer): Promise<ConfigLayer>;
   publish(input: ConfigWriteInput, plan: (snapshot: ConfigSnapshot) => Promise<ConfigPlan>): Promise<ConfigWriteResult>;
 }

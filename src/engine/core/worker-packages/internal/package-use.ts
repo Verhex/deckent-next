@@ -4,7 +4,7 @@ import { NATIVE_NODE_DEPENDENCY_LAYOUT as layout, type NativeNodeDependencyRefer
 import { type AuditApplication } from '#engine/core/audit/index.js';
 import { packageConsentDigest, samePackagePerson } from '#engine/core/config/index.js';
 import { authorizeWorkTargetUse } from '#engine/core/policy/index.js';
-import { configIdentityOf, getConfigKnownSecrets, redactForRecord, type WorkerPackageAllowance } from '#platform/index.js';
+import { configIdentityOf, ErrorRegistry, getConfigKnownSecrets, redactForRecord, type WorkerPackageAllowance } from '#platform/index.js';
 import { activePackageRow, packageActivitySubject, packageAllowance, packagePartition, packagePublication, packageRefused, packageRetirement, packageRowDigest,
   readManagedPackageRows, recordPackageAuthority, retirePackageGeneration, verifyPackagePerson, withPackagePartition, withPackagePartitions } from './package-activity.js';
 import { recheckPackageSecrets, scanPackageSecrets } from './package-secrets.js';
@@ -28,9 +28,13 @@ async function checkCurrentVersion<C extends PackageContext>(ports: WorkerPackag
 }
 
 export async function pinPackageAllowance<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, binding: PackageBinding): Promise<NativeNodeDependencyReference> {
-  // One shared file is loaded as the installation layer, whose merge leaves package rows out: there the stored rows decide, but only when the
-  // observation that produced this config (for a copied config: a fresh snapshot) proved one file (`unknown`: as before, no stored row is used).
-  if (!context.config.toolchains.packageAllowances && (configIdentityOf(context.config) ?? (await ports.snapshotConfig()).oneFile) !== 'same') return binding.reference;
+  // One shared file is loaded as the installation layer, whose merge leaves package rows out: there the stored rows decide, when the observation
+  // that produced this config (for a copied config: a fresh snapshot) proved one file; an unproven one is a read hold, as for every reader.
+  if (!context.config.toolchains.packageAllowances) {
+    const identity = configIdentityOf(context.config) ?? (await ports.snapshotConfig()).oneFile;
+    if (identity === 'unknown') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+    if (identity !== 'same') return binding.reference;
+  }
   const rows = await readManagedPackageRows(ports, context);
   if (!rows.length) return binding.reference;
   const { reference, profile } = binding, scope = reference.approval.scopeId;

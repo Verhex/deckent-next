@@ -297,6 +297,10 @@ it.skipIf(process.platform !== 'linux')('chain: full witnessed list, two Runs, i
     // project layer: refused before any card, nothing written.
     await expect(changeConfiguredPackageAllowance(f.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' },
       { ...f.options, env: { ...f.options.env, DECKENT_GLOBAL_HOME: join(f.root, '.deckent') } }, async () => true)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    // SF: the pure profile check keeps its place before the config read: a corrupt installation file (loading warns) leaves the refusal as it was.
+    const globalPath = resolveGlobalConfigPaths(f.options.env, process.platform).platformPath; await mkdir(dirname(globalPath), { recursive: true, mode: 0o700 });
+    await writeFile(globalPath, '{bad', { mode: 0o600 }); await expect(changeConfiguredPackageAllowance(f.root, { action: 'grant', scopeId, kind: 'unsupported', commandId: randomUUID(),
+      locale: 'en' }, f.options, async () => true)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' }); await unlink(globalPath);
     const grant = await f.change('grant');
     const authored = JSON.parse(await readFile(f.configPath, 'utf8'));
     const ctx = await f.context();
@@ -476,23 +480,22 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
     const shared = await fixture(undefined, false, undefined, true);
     try {
       await expect(shared.run('shared-before-grant')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
-      // SF: the same file through a linked folder, its identity unproven once the scope is loaded: refused before the card, lock or publish.
+      // SF: the same file through a linked folder, its identity unproven once the scope is loaded: a read hold before the lock, card or publish.
       const alias = join(shared.root, 'alias'), authored = await readFile(shared.configPath, 'utf8'), cards = vi.fn(async () => true);
       await symlink(join(shared.root, '.deckent'), alias);
       hooks.afterScopeLoad = async () => { hooks.statFault = alias; };
       await expect(changeConfiguredPackageAllowance(shared.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' },
-        { ...shared.options, env: { ...shared.options.env, DECKENT_GLOBAL_HOME: alias } }, cards)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+        { ...shared.options, env: { ...shared.options.env, DECKENT_GLOBAL_HOME: alias } }, cards)).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
       expect([cards.mock.calls.length, await readFile(shared.configPath, 'utf8')]).toEqual([0, authored]);
       expect(await shared.change('grant')).toMatchObject({ status: 'active', version: 1 });
       expect(shared.text.join('\n')).toContain('Written to the installation (global) configuration');
       await shared.run('shared-reused');
       expect((await shared.read('shared-reused')).reference.allowance).toMatchObject({ version: 1 });
-      // SF: through the linked folder, a Run whose scope config was read on an unproven identity does not take the stored rows (it asks, as
-      // before the grant); one whose stored-row read is unproven is refused. Neither is admitted.
+      // SF: through the linked folder, a Run whose scope config or stored-row read is unproven stops with a read hold. Neither is admitted.
       shared.options.env.DECKENT_GLOBAL_HOME = alias; hooks.statFault = alias;
-      await expect(shared.run('shared-unproven-config')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
+      await expect(shared.run('shared-unproven-config')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
       hooks.afterScopeLoad = async () => { hooks.statFault = alias; };
-      await expect(shared.run('shared-unproven-rows')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      await expect(shared.run('shared-unproven-rows')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
       expect([await shared.store.loadRunReceipt(scopeId, 'shared-unproven-config'), await shared.store.loadRunReceipt(scopeId, 'shared-unproven-rows')]).toEqual([null, null]);
     } finally { shared.store.close(); }
   } finally { first.store.close(); }

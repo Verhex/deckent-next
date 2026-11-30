@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
-  CORE_SCHEMA, CONFIG_FIELDS, getConfigFieldDefault, createDefaultConfig, deepMerge, loadConfig, clearConfigCache, validateConfig, ConfigValidationError,
+  CORE_SCHEMA, CONFIG_FIELDS, getConfigFieldDefault, createDefaultConfig, deepMerge, loadConfig, configIdentityOf, clearConfigCache, validateConfig, ConfigValidationError,
   registerConfigSection, saveGlobalConfig, writeConfig,
   withConfigWriteLock, readJsonFile, healCorruptProjectConfig, resolveConfigSecrets, getConfigMetadata,
   getConfigValue, resolveGlobalConfigPaths, productResourcePath, t, ENVIRONMENT_KEYS, resolveLocale,
@@ -82,6 +82,10 @@ describe('config public contract', () => {
   });
   it('resolves cache against call-time env and file revisions and never returns a shared mutable object', async () => {
     const f = await fixture();
+    // SF: the file identity also hangs on parent folders the stamps do not cover: a hit is measured again, and one that changed is not reused.
+    const alias = join(f.root, 'alias'), aliased = { ...f.env, DECKENT_GLOBAL_HOME: alias }; await mkdir(join(f.root, 'apart')); await symlink(join(f.root, 'apart'), alias);
+    const apart = await loadConfig(f.project, { env: aliased }); await rm(alias); await symlink(join(f.project, '.deckent'), alias);
+    expect([configIdentityOf(apart), configIdentityOf(await loadConfig(f.project, { env: aliased }))]).toEqual(['different', 'same']);
     const one = await loadConfig(f.project, { env: f.env }); expect(() => { one.language = 'tr'; }).toThrow(TypeError);
     expect((await loadConfig(f.project, { env: f.env })).language).toBeUndefined(); // INIT-D6: no authored language stays absent so LC_*/LANG decide
     await writeFile(f.projectPath, '{"language":"tr"}');
@@ -131,20 +135,21 @@ describe('config public contract', () => {
     const config = await loadConfig(f.project, { env: f.env });
     expect(config['contract_package']).toEqual({ enabled: false });
     expect(seen).toEqual([[{ enabled: true }, { enabled: false }]]);
-    // SF: an unproven identity is one observation for a read's load and snapshot, never cached (the next load sees both files again).
-    failStatOnce(dirname(f.globalPath)); const unproven = await readConfigFileSnapshot(f.project, { env: f.env }, 'project');
-    expect([unproven.oneFile, (unproven.effective as unknown as Record<string, unknown>)['contract_package']]).toEqual(['unknown', { enabled: true }]);
+    // SF: an unproven identity is a read hold of the layer snapshot (no reader is handed an unproven layout); a load on it is never cached (the
+    // next load sees both files again).
+    failStatOnce(dirname(f.globalPath)); await expect(readConfigFileSnapshot(f.project, { env: f.env }, 'project')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
     failStatOnce(dirname(f.globalPath)); const once = await loadConfig(f.project, { env: f.env, force: true }), next = await loadConfig(f.project, { env: f.env }); expect([once['contract_package'], next['contract_package']]).toEqual([{ enabled: true }, { enabled: false }]);
     // SF: no caller names the identity: an SDK option claiming one file neither drops the project layer nor reaches the process cache.
     const claimed = await loadConfig(f.project, { env: f.env, force: true, configIdentity: 'same' } as Parameters<typeof loadConfig>[1]), cachedAfter = await loadConfig(f.project, { env: f.env });
     expect([claimed['contract_package'], cachedAfter['contract_package']]).toEqual([{ enabled: false }, { enabled: false }]);
-    // SF: an inspection window's effective view and its layers follow one observation; an unproven config or view is read again, never kept.
-    let faults = 3; statFault.fail = path => path === dirname(f.globalPath) && faults-- > 0;
-    const opening = await openModelInspection(f.project, 'scope', { env: f.env }), effective = (view: { effective: object }) => (view.effective as Record<string, unknown>)['contract_package'];
+    // SF: an inspection window never pins a config (nor its catalog and bindings) read on an unproven identity: it does not open (a read hold);
+    // opened on a proven read, its view's layers follow that one observation.
+    let faults = 2; statFault.fail = path => path === dirname(f.globalPath) && faults-- > 0;
+    await expect(openModelInspection(f.project, 'scope', { env: f.env })).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); statFault.fail = undefined;
+    const opening = await openModelInspection(f.project, 'scope', { env: f.env });
     try {
-      const shown = await opening.documents(), again = await opening.documents(), later = await opening.configFor(f.project);
-      expect([opening.config['contract_package'], shown.oneFile, effective(shown), again.oneFile, effective(again), later['contract_package'], later === again.effective])
-        .toEqual([{ enabled: true }, 'unknown', { enabled: true }, undefined, { enabled: false }, { enabled: false }, true]);
+      const shown = await opening.documents();
+      expect([opening.config['contract_package'], shown.oneFile, shown.effective === opening.config]).toEqual([{ enabled: false }, undefined, true]);
     } finally { opening.dispose(); }
     // SF: a global home that reaches the project's .deckent through a parent-directory symlink names the same file: it is read once, as the
     // installation layer, and the project layer is empty.

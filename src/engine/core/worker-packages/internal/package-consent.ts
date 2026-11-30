@@ -55,16 +55,8 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
   await ports.witness(WORKER_PACKAGE_CONSENT);
   const context = await ports.loadScope(scopeId, 'write');
   await person(ports, context);
-  // Owner decision 2026-11-29: with one shared file (or not proven two) granting or withdrawing needs the installation (global) write in every
-  // scope; the rows stay the project's own consent (address, approval subject, seal and audit as with two files). A person only (`person`).
   const input = { keyPath, layer, scopeId, commandId, principal: context.principal };
-  // One observation decides the authority and the card; an unproven layout stops here, before any card, lock or publish.
-  const observed = (await ports.snapshotConfig()).oneFile;
-  if (observed === 'unknown') throw packageRefused();
-  const shared = observed === 'same', authority = shared ? { ...input, layer: 'global' as const } : input;
   const profile = profileFor(context, request.kind);
-  // With one shared file the card also says the rows land in the installation configuration (two files: the card as before).
-  const where = shared ? [t('coding.dependencies.allowance.installation', {}, locale)] : [];
   const keyFor = async (current: C) => {
     if (!current.config.execution) throw packageRefused();
     const { project, workTarget } = await ports.resolveTarget(current, true);
@@ -73,6 +65,11 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     });
   };
   const partition = await keyFor(context);
+  // One proven observation (an unproven layout is the snapshot's read hold), before any lock, card or publish, decides the authority, the card
+  // and the expected digest. Owner decision 2026-11-29: with one shared file granting or withdrawing needs the installation (global) write in
+  // every scope; the rows stay the project's own consent (address, approval subject, seal and audit as with two files), and the card says so.
+  const snapshot = await ports.snapshotConfig(), shared = snapshot.oneFile === 'same', authority = shared ? { ...input, layer: 'global' as const } : input;
+  const where = shared ? [t('coding.dependencies.allowance.installation', {}, locale)] : [];
   async function replayDecision(current: C, audit: AuditApplication, publication: AuditRecord,
     activity: ReturnType<typeof packageActivity>, expected?: WorkerPackageAllowance) {
     const subject = packageActivitySubject(publication, partition);
@@ -97,7 +94,6 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
       replay: publication ? await replayDecision(context, audit, publication, before) : undefined };
   });
   if (replay) return replay;
-  const snapshot = await ports.snapshotConfig();
   const documents = ports.configDocuments();
 
   async function checkActor() {

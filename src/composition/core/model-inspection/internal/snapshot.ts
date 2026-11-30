@@ -3,7 +3,7 @@ import { contextPolicySource } from '#composition/core/policy/index.js';
 import { readConfigFileSnapshot, inspectInstallationSourceFiles } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { DeclaredModelsApplication, ModelBindingApplication, PolicyAuthorizationError } from '#engine/index.js';
-import { configIdentityOf, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { configIdentityOf, ErrorRegistry, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { loadConfiguredScopeContext, resolveConfiguredScopeMembership, type inspectConfiguredInstallationSource } from '#composition/core/scoped-request/index.js';
 
 /** Display only, owned by one window inspection. Never pass this to an action or keep credential values here. */
@@ -14,12 +14,14 @@ export async function openModelInspection(root: string, scopeId: string, options
   const catalogs = new Map<ResolvedConfig, Promise<{ declared: Awaited<ReturnType<DeclaredModelsApplication['inspect']>>; bindings: ModelBindingApplication }>>();
   const policies = new Map<ResolvedConfig, ReturnType<ReturnType<typeof contextPolicySource>['load']>>();
   const layers = new Map<string, ReturnType<typeof readConfigFileSnapshot>>();
-  // A value read on an unproven config identity serves the call that read it and is never kept for the window.
-  const kept = <K, V>(map: Map<K, Promise<V>>, key: K, read: Promise<V>, unproven: (value: V) => boolean) => { map.set(key, read);
-    void read.then(value => { if (unproven(value) && map.get(key) === read) map.delete(key); }, () => undefined); return read; };
+  // A config read on an unproven identity is a read hold, so the window (its opening config, catalog and bindings too) holds only proven views;
+  // a failed read is never kept: the next call reads again.
+  const kept = <K, V>(map: Map<K, Promise<V>>, key: K, read: Promise<V>) => { map.set(key, read);
+    void read.catch(() => { if (map.get(key) === read) map.delete(key); }); return read; };
   const configFor = (root: string) => {
     active.throwIfAborted();
-    return configs.get(root) ?? kept(configs, root, loadComposedConfig(root, { ...options, heal: false }), config => configIdentityOf(config) === 'unknown');
+    return configs.get(root) ?? kept(configs, root, loadComposedConfig(root, { ...options, heal: false }).then(config => {
+      if (configIdentityOf(config) === 'unknown') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD'); return config; }));
   };
   const policyFor = (config: ResolvedConfig) => {
     active.throwIfAborted(); let value = policies.get(config);
@@ -34,8 +36,7 @@ export async function openModelInspection(root: string, scopeId: string, options
     active.throwIfAborted();
     // Includes identity.installation/project for this opening's display checks; actions re-read context outside this snapshot.
     const key = JSON.stringify([root, scopeId]); let value = scopes.get(key);
-    if (!value) value = kept(scopes, key, configFor(root).then(async config => loadConfiguredScopeContext(root, scopeId, options, 'read', { config, document: await policyFor(config).catch(() => { throw new PolicyAuthorizationError('POLICY_UNAVAILABLE'); }), inspectSource })),
-      context => configIdentityOf(context.config) === 'unknown');
+    if (!value) value = kept(scopes, key, configFor(root).then(async config => loadConfiguredScopeContext(root, scopeId, options, 'read', { config, document: await policyFor(config).catch(() => { throw new PolicyAuthorizationError('POLICY_UNAVAILABLE'); }), inspectSource })));
     return value;
   };
   const catalogFor = (config: ResolvedConfig) => {
@@ -48,9 +49,8 @@ export async function openModelInspection(root: string, scopeId: string, options
   const documentsFor = (root: string) => {
     active.throwIfAborted();
     let value = layers.get(root);
-    // The view's effective config and its layers follow one identity observation (an unproven config is read again with its layers).
-    if (!value) value = kept(layers, root, configFor(root).then(config => readConfigFileSnapshot(root, options, 'project', configIdentityOf(config) === 'unknown' ? undefined : config)),
-      view => view.oneFile === 'unknown');
+    // The view's effective config and its layers follow the config's one proven identity observation.
+    if (!value) value = kept(layers, root, configFor(root).then(config => readConfigFileSnapshot(root, options, 'project', config)));
     return value;
   };
   const dispose = () => { configs.clear(); scopes.clear(); catalogs.clear(); layers.clear(); policies.clear(); active.removeEventListener('abort', dispose); lifetime.abort(); };

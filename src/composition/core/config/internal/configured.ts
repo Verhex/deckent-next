@@ -14,7 +14,7 @@ export async function resolveConfiguredConfigPrincipal(projectRoot: string, scop
 export function snapshotConfiguredConfig(projectRoot: string, options: ConfigLoadOptions = {}, layer: 'project' | 'global' = 'project') {
   composeCore(); return createConfigFileDocuments(projectRoot, options).snapshot(layer);
 }
-/** The layer a config write addressed to `layer` really writes (one shared file or not proven two: `global` for the project address). */
+/** The layer a config write addressed to `layer` really writes (one proven shared file: `global` for the project address; unproven: a read hold). */
 export const configuredWriteLayer = async (projectRoot: string, options: ConfigLoadOptions, layer: 'project' | 'global') =>
   await createConfigFileDocuments(projectRoot, options).writeLayer?.(layer) ?? layer;
 /**

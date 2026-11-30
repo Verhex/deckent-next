@@ -63,10 +63,10 @@ export async function resumeInstallation(projectRoot: string, input: Installatio
 async function assertSuppliedAuthority(projectRoot: string, prepared: PreparedInstallation, observed?: BootstrapObservation) {
   if (suppliedPolicyWithinTemplate(prepared.preview)) return null;
   const pending = bootstrapPublishesConfig(observed ?? await observeBootstrapState(projectRoot), projectRoot);
-  // A global root can point at the pending project bootstrap directory too.
-  // Fail closed: unless the two are proven different, the pending file is taken as the target and never becomes the markers' source.
-  const globalIsTarget = pending && await configFileIdentity(await resolveGlobalConfigReadPath(), prepared.material.layout.bootstrapConfigPath) !== 'different';
-  const markers = globalIsTarget ? getConfigFieldDefault('cli').agentEnvironment
+  // A global root can point at the pending project bootstrap directory too; unproven, the check stops (a read hold) before the witness is asked.
+  const identity = pending ? await configFileIdentity(await resolveGlobalConfigReadPath(), prepared.material.layout.bootstrapConfigPath) : 'different';
+  if (identity === 'unknown') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+  const markers = identity === 'same' ? getConfigFieldDefault('cli').agentEnvironment
     : (await loadComposedConfig(projectRoot, {
       // Both authority checks need the current trusted marker basis.
       force: true, globalOnly: pending, pendingBootstrap: 'config-settled', heal: false, secretResolver: async () => undefined,

@@ -245,11 +245,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kurulum katmanı olarak gösterir (ortam değişkeni geçersiz kılması yine ortam olarak görünür; `cli.agentEnvironment` indeksi komutun
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
-  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). deckent iki yolun farklı dosyalar olduğunu kanıtlayamadığında
-  (örneğin geçici bir dosya sistemi hatasında) bir okuma ve genel bir ayar yazması onları aynı biçimde ele alır (okuma kendi kopyasını
-  saklamaz); çalışan paket izni verme ya da geri çekme ise kartından önce durur (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), bir çalışma böyle bir
-  okumadan saklanan bir paket iznini almaz (izin yokmuş gibi onay ister ya da `NATIVE_WORKER_DEPENDENCIES_REFUSED` ile durur) ve geri
-  yükleme, geri yükleme bekletmesini koymadan ve ilk yayımından önce durur (`BACKUP_TARGET_CONFIG_CONFLICT`). Böyle bir ev
+  dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). deckent iki yolun tek dosya mı iki dosya mı olduğunu
+  kanıtlayamadığında (eksik bir klasör ya da dosya dışında bir dosya sistemi hatası, ya da bir ayar klasörü veya dosyası için dosya kimliğini
+  0 bildiren bir dosya sistemi) yükleme ortak dosyayı bir kez, kurulum katmanı olarak okur ve bu yüklemenin kopyasını saklamaz; katmanlarıyla
+  yapılan her ayar okuması (`config get`, `explain`, bir model penceresi), her ayar yazması, onay isteği, çalışan paket izni verme ya da geri
+  çekme, çalışan paket listesi olan her çalışma (önceden onay isteyen iki dosyalı kurulumda da) ve kurulumun özel bir politika için yetki denetimi herhangi bir kart, kilit ya da
+  yazmadan önce `CONFIG_READ_IO_HOLD` ile durur; geri yükleme de geri yükleme bekletmesini koymadan ve ilk yayımından önce durur
+  (`BACKUP_TARGET_CONFIG_CONFLICT`). Dosya sistemi yanıt verdiğinde komutu yeniden çalıştırın; dosya kimliğini 0 bildiren bir dosya
+  sisteminde bu komutlar durmayı sürdürür. Henüz var olmayan bir ayar klasörü, var olan en yakın üst klasörü ve onun altındaki adlarla
+  değerlendirilir; bu yüzden yeni bir proje ve henüz oluşturulmamış bir genel klasör önceki gibi iki dosyadır. Böyle bir ev
   klasörü kurulumunda proje katmanına yönelik bir ayar yazması bir kurulum yazmasıdır: her kapsamda kurulum (global) yazma yetkisi ister,
   `global` yazma olarak doğrulanır ve denetim kaydına geçer; onay kartı yalnız kurulum kuralı onay istediğinde açılır ve "(genel)" der.
   Ayar izinleri yalnız proje katmanını adlandıran bir kişi orada reddedilir (`POLICY_DENIED`; korumalı bir anahtarda terminal tanığı önce
@@ -287,8 +291,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   olarak tutar. Böyle bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
   izinleri dahil) ekler, geri yüklenen layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün
   içinde olsa da, dosyayı bir kez yazar. Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince yalnız kurulum
-  dosyasının eksik bölümlerini doldurur ve proje dosyası yedeğin paket izinlerini alır; bu değişiklikten önce alınmış bir yedek proje
-  dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak tutar: böyle bir klasöre geri yüklendiğinde içindeki
+  dosyasının eksik bölümlerini doldurur ve proje dosyası yedeğin paket izinlerini alır; bu değişiklikten önce alınmış bir yedek ya da
+  deckent'in klasörün iki ayar yolunun tek dosya olduğunu kanıtlayamadığı sırada alınmış bir yedek (yedeğin yol denetimlerini geçen, tek bir
+  girdiye giden iki ad, örneğin bir bind mount, ve bir dosya sistemi hatası ya da 0 dosya kimliği: o zaman dosyanın tamamı bu değişiklikten önceki gibi iki
+  katman olarak arşivlenir) proje dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak tutar: böyle bir klasöre geri yüklendiğinde içindeki
   `installation.sealedPackageStoreMaxBytes` geri gelmez (projenin bu değeri yok sayılır); hedef dosya varsa kendi değerini korur. Yedek
   alma, bağlantılı bir üst klasör üzerinden ulaşılan ayar yolunu önceki gibi reddeder.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,

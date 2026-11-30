@@ -247,11 +247,15 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
-  now written once to that file (before, it was named as shared and not written). When deckent cannot prove the two paths are different
-  files (for example a passing file-system error), a read and a general config write treat them the same way (the read keeps no copy of
-  itself), while a worker package grant or withdrawal stops before its card (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), a Run takes no stored
-  package allowance from such a read (it asks for approval as without one, or stops with `NATIVE_WORKER_DEPENDENCIES_REFUSED`), and a
-  restore stops before its restore hold and its first publication (`BACKUP_TARGET_CONFIG_CONFLICT`). In such a
+  now written once to that file (before, it was named as shared and not written). When deckent cannot prove whether the two paths are one
+  file or two (a file-system error other than a missing folder or file, or a file system that reports file id 0 for a config folder or
+  file), loading reads the shared file once, as the installation layer, and keeps no copy of that load; every config read with its layers
+  (`config get`, `explain`, a model window), every config write, approval request, worker package grant or withdrawal, every Run with a worker
+  package list (also in a two-file install, which before asked for approval) and the installation's authority check of a custom policy stops first with `CONFIG_READ_IO_HOLD`, before
+  any card, lock or write, and a restore stops before its restore hold and its first publication (`BACKUP_TARGET_CONFIG_CONFLICT`). Run the
+  command again once the file system answers; on a file system that reports file id 0 these commands keep stopping. A config folder that
+  does not exist yet counts by its nearest existing parent folder and the names below it, so a fresh project and a global home not yet
+  created are two files, as before. In such a
   home-folder install a config write addressed to the project layer is an installation write: it needs installation (global) write
   authority in every scope and is validated and audited as a `global` write; an approval card opens only when the installation rule asks
   for approval, and then says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`; for
@@ -288,7 +292,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   restore into such a folder keeps the file's keys, adds the set's missing ones (also inside a section, package allowances included) and sets
   the restored layout, scheduler and key name, and writes the file once whenever that result differs from it, a difference inside a section
   included. A v2 set taken from such a folder, restored into a folder with two config files, fills only the installation file's missing
-  sections, and the project file receives the set's package allowances; a set taken before this change also fills the project file. An
+  sections, and the project file receives the set's package allowances; a set taken before this change, or one taken while deckent could not
+  prove the folder's two config paths are one file (two names for one entry that pass the backup's path checks, such as a bind mount, and a
+  file-system error or file id 0: the whole file is then archived as both layers, as before this change), also fills the project file. An
   attached project's (v3) set holds the file as its project config: restored into such a folder, an `installation.sealedPackageStoreMaxBytes`
   it holds does not come back (a project value of it is ignored); the target file keeps its own value, if it has one. Taking a backup refuses
   a config path reached through a linked parent folder, as before.

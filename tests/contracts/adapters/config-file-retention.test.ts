@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,7 +9,7 @@ import { withConfigWriteLock, writeConfig } from '#platform/index.js';
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, unlink: vi.fn(actual.unlink), lstat: vi.fn(actual.lstat) };
+  return { ...actual, unlink: vi.fn(actual.unlink), lstat: vi.fn(actual.lstat), stat: vi.fn(actual.stat) };
 });
 const roots: string[] = [];
 const principal = { id: 'test', issuer: 'local-os', subject: 'test', assurance: 'os-user', scopeIds: ['test'] } as const;
@@ -17,7 +17,7 @@ const command = { keyPath: 'max_workers', principal, scopeId: 'test', commandId:
 afterEach(async () => {
   vi.mocked(unlink).mockReset();
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  vi.mocked(unlink).mockImplementation(actual.unlink); vi.mocked(lstat).mockImplementation(actual.lstat);
+  vi.mocked(unlink).mockImplementation(actual.unlink); vi.mocked(lstat).mockImplementation(actual.lstat); vi.mocked(stat).mockImplementation(actual.stat);
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 async function fixture(settings?: { backupKeep?: number; writeLockTimeoutMs?: number }) {
@@ -84,6 +84,20 @@ it('uses configured lock waiting for governed publication and compatibility writ
   await writeFile(f.path, '{}'); const alias = join(f.root, 'alias'); await symlink(dirname(f.path), alias);
   const aliased = createConfigFileDocuments(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }), actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   expect((await aliased.snapshot('global')).oneFile).toBe('same');
+  // SF: an unproven identity (the linked folder's `stat` fails) is a read hold where layers are produced: no snapshot and no write address.
+  vi.mocked(stat).mockImplementation((async (path: string, options?: { bigint?: boolean }) => options?.bigint && path === alias
+    ? Promise.reject(Object.assign(new Error('fault'), { code: 'EIO' })) : actual.stat(path, options as never)) as never);
+  await expect(aliased.snapshot('project')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+  await expect(aliased.writeLayer!('project')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+  vi.mocked(stat).mockImplementation(actual.stat);
+  // SF: a missing folder is named by its nearest existing folder and the names below it. A fresh project and a global home that does not exist
+  // yet are two files (a project write lands in the project file); a global home under a link to the project root is the project's one file.
+  const fresh = await mkdtemp(join(tmpdir(), 'config-fresh-')), linked = await mkdtemp(join(tmpdir(), 'config-linked-')); roots.push(fresh, linked);
+  await new ConfigApplication(createConfigFileDocuments(fresh, { env: { DECKENT_GLOBAL_HOME: join(fresh, 'missing/global') } }), { async authorize() { return 'test-policy'; },
+    async audit() {} }).set({ ...command, value: 3 });
+  expect([JSON.parse(await readFile(join(fresh, '.deckent/config.json'), 'utf8')).max_workers, await readdir(fresh)]).toEqual([3, ['.deckent']]);
+  await symlink(linked, join(fresh, 'link')); const through = createConfigFileDocuments(linked, { env: { DECKENT_GLOBAL_HOME: join(fresh, 'link/.deckent') } });
+  expect([(await through.snapshot('project')).oneFile, await through.writeLayer!('project')]).toEqual(['same', 'global']);
   vi.mocked(lstat).mockImplementation((async (path: string, options?: { bigint?: boolean }) => { const found = await actual.lstat(path, options as never);
     return options?.bigint && path === join(alias, 'config.json') ? { ...found, ino: (found.ino as unknown as bigint) + 1n } : found; }) as never);
   expect((await aliased.snapshot('global')).oneFile).toBeUndefined();

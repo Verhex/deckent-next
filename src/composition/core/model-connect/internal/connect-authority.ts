@@ -21,7 +21,7 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
     if (result) return result;
     const pending = readCatalog(channelId); catalogs.set(channelId, pending); return pending;
   };
-  // The config pre-check decides the layer the final writer will (one shared file or not proven two: the installation layer).
+  // The config pre-check decides the layer the final writer will (one proven shared file: the installation layer; unproven: a read hold).
   let projectWrites: 'global' | 'project' = 'project';
   const read = async () => { const [context, layer] = await Promise.all([loadConfiguredScopeContext(root, scopeId, options, 'read'), configuredWriteLayer(root, options, 'project')]);
     projectWrites = layer; return context; };

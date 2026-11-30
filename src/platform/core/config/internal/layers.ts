@@ -143,7 +143,9 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   const stamps = await Promise.all(paths.map(stamp));
   // Only documented noncredential inputs participate; package auth validators run on cache hits too.
   const key = digestText(JSON.stringify([root, platform, [...new Set([...ENVIRONMENT_KEYS, ...CONFIG_ENVIRONMENT_KEYS])].map(name => [name, env[name]]), stamps, bootstrap?.generation ?? null, configRegistryGeneration(), options.globalOnly ?? false, options.heal ?? true]));
-  const cached = options.force || envValue(env, 'DECKENT_CONFIG_RELOAD') === '1' ? undefined : cache.get(key);
+  let cached = options.force || envValue(env, 'DECKENT_CONFIG_RELOAD') === '1' ? undefined : cache.get(key);
+  // The file identity also hangs on parent folders the stamps do not cover: a hit is measured again, and one that changed is dropped.
+  if (cached && await configFileIdentity(projectPath, globalPath) !== observedIdentity.get(cached.value)) { cache.delete(key); cached = undefined; }
   if (cached) {
     cacheOutcome = 'hit';
     for (const section of configSections().values()) section.options.validateEffective?.(cached.value, env);

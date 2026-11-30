@@ -134,7 +134,7 @@ export class ConfigApplication {
     await assertWorkerConsentChange(input, snapshot.effective, checked.config, this.authority.witness);
     await this.authority.precondition?.(input, snapshot.effective, checked.config);
   }
-  /** Owner decision 2026-11-29: with one file for both layers (or not proven two), a project-addressed write is an installation write: decided on
+  /** Owner decision 2026-11-29: with one proven file for both layers (unproven: a read hold), a project-addressed write is an installation write: decided on
    * the installation resource, validated, approved and audited as `global` (the layer it really writes), never by project-layer rules. One
    * observation decides every field of one atomic write; `shared`: some field was re-addressed. */
   private async addressed(asked: readonly ConfigWriteInput[]): Promise<{ inputs: readonly ConfigWriteInput[]; shared: boolean }> {

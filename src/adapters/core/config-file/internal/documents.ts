@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, configLayersOf, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
 import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
-  readJsonFile, configIdentityOf, configLayersShared, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+  readJsonFile, configIdentityOf, configFileIdentity, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, assertConfigPreimage, backupConfig, pruneConfigBackups, ErrorRegistry } from '#platform/index.js';
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -11,8 +11,9 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
   const globalPath = resolveGlobalConfigPaths(env, platform).platformPath;
   const pathFor = (layer: ConfigLayer) => layer === 'global' ? globalPath : projectPath;
   const snapshot = (layer: ConfigLayer) => readConfigFileSnapshot(projectRoot, options, layer);
-  // A project-addressed write of one shared file (or of two files not proven different) writes the installation layer.
-  const writeLayer = async (layer: ConfigLayer) => layer === 'project' && await configLayersShared(projectPath, globalPath) ? 'global' as const : layer;
+  // A project-addressed write of one shared file writes the installation layer; an unproven layout decides no address (a read hold).
+  const writeLayer = async (layer: ConfigLayer) => { const identity = layer === 'project' ? await configFileIdentity(projectPath, globalPath) : 'different';
+    if (identity === 'unknown') throw new ConfigApplicationError('CONFIG_READ_IO_HOLD'); return identity === 'same' ? 'global' as const : layer; };
   return { snapshot, writeLayer, async publish(input, planner) {
     const layer = input.layer ?? 'project', path = pathFor(layer);
     const waitingPolicy = (await snapshot(layer)).effective.configFile;
@@ -45,9 +46,10 @@ export async function readConfigFileSnapshot(projectRoot: string, options: Confi
   const [globalRead, projectRead, resolved] = await Promise.all([
     readJsonFile(globalPath), options.globalOnly ? Promise.resolve({ kind: 'absent' as const }) : readJsonFile(projectPath), effective ?? loadConfig(projectRoot, { ...options, force: true, heal: false }),
   ]);
-  // The identity the loader observed for this effective config decides the layers too: one observation. Unproven (or not the loader's value)
-  // counts as one file and says so (`unknown`).
-  const identity = configIdentityOf(resolved) ?? 'unknown', oneFile = identity === 'different' ? undefined : identity;
+  // The identity the loader observed for this effective config decides the layers too: one observation. Unproven (or not the loader's value):
+  // a read hold here, so no reader, authority decision, card or writer is handed an unproven layout.
+  const identity = configIdentityOf(resolved), oneFile = identity === 'same' ? identity : undefined;
+  if (identity !== 'same' && identity !== 'different') throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
   for (const read of [globalRead, projectRead]) if (read.kind === 'io' || read.kind === 'corrupt' || read.kind === 'ready' && !isRecord(read.value)) throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
   const global = globalRead.kind === 'ready' && isRecord(globalRead.value) ? versionedConfig(globalRead.value) : {};
   const project = projectRead.kind === 'ready' && isRecord(projectRead.value) ? versionedConfig(projectRead.value) : {};

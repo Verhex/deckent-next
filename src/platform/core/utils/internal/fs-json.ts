@@ -57,29 +57,33 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   await writeTextAtomic(path, serializeJsonDocument(value));
 }
 /** Whether two paths name one directory entry, the one `writeTextAtomic` replaces (the reader refuses a final symlink, so only a directory can be
- * reached two ways): `same` for equal paths, or the same name in one directory (same device and inode, so a symlinked or bind-mounted parent
- * counts) whose entries are both absent or the same file; `different` when that is disproven (another name, another or a missing directory,
- * another file); `unknown` when nothing is proven (a stat error, a file id of 0, both directories missing, only one of the two entries present).
- * Two hard links are two entries: the first atomic write splits them. */
+ * reached two ways). Each path's folder is named by its nearest existing folder (device and inode, so a symlinked or bind-mounted ancestor
+ * counts) and the missing names below it: `same` for equal paths, or the same name in one such folder whose entries are not two files;
+ * `different` when that is disproven (another name or folder, another file); `unknown` only when nothing is proven (a stat error other than a
+ * missing entry, a file id of 0). Two hard links are two entries: the first atomic write splits them. */
 export async function configFileIdentity(a: string, b: string): Promise<'same' | 'different' | 'unknown'> {
   if (a === b) return 'same';
   if (basename(a) !== basename(b)) return 'different';
   const identity = (path: string, read: typeof stat) => read(path, { bigint: true }).then(found => found.ino === 0n ? 'unknown' as const : found,
     (error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? 'absent' as const : 'unknown' as const);
-  const [left, right] = await Promise.all([identity(dirname(a), stat), identity(dirname(b), stat)]);
-  if (left === 'unknown' || right === 'unknown' || left === 'absent' && right === 'absent') return 'unknown';
-  if (left === 'absent' || right === 'absent' || left.dev !== right.dev || left.ino !== right.ino) return 'different';
-  // One directory seen twice: a file mounted over one of its views is a different entry.
+  const anchor = async (folder: string) => {
+    for (const missing: string[] = []; ; folder = dirname(folder)) {
+      const found = await identity(folder, stat);
+      if (found !== 'absent') return found === 'unknown' ? found : { found, missing: JSON.stringify(missing) };
+      if (dirname(folder) === folder) return 'unknown' as const;
+      missing.unshift(basename(folder));
+    }
+  };
+  const [left, right] = await Promise.all([anchor(dirname(a)), anchor(dirname(b))]);
+  if (left === 'unknown' || right === 'unknown') return 'unknown';
+  if (left.found.dev !== right.found.dev || left.found.ino !== right.found.ino || left.missing !== right.missing) return 'different';
+  // One folder seen twice: a file mounted over one of its views is a different entry (a missing entry is the same name there).
   const [first, second] = await Promise.all([identity(a, lstat), identity(b, lstat)]);
-  if (first === 'absent' && second === 'absent') return 'same';
-  if (typeof first === 'string' || typeof second === 'string') return 'unknown';
-  return first.dev === second.dev && first.ino === second.ino ? 'same' : 'different';
+  if (first === 'unknown' || second === 'unknown') return 'unknown';
+  return first === 'absent' || second === 'absent' || first.dev === second.dev && first.ino === second.ino ? 'same' : 'different';
 }
 /** One file only when proven (`configFileIdentity` is `same`); anything unproven keeps two files, as the path comparison would. */
 export async function sameConfigFile(a: string, b: string): Promise<boolean> { return await configFileIdentity(a, b) === 'same'; }
-/** The config layers' one decision (owner 2026-11-29): one shared file unless proven different, the same answer for loading, validation,
- * healing and the write address, so no operation takes the two-file path on an unproven identity. */
-export async function configLayersShared(a: string, b: string): Promise<boolean> { return await configFileIdentity(a, b) !== 'different'; }
 /** Atomic replace: a 0600 temporary file in the same directory, fsync, rename, directory fsync; the temporary file never survives. */
 export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: () => Promise<void>): Promise<void> {
   const directory = dirname(path);

@@ -5846,6 +5846,7 @@
     "src/composition/core/model-inspection": {
       "dependencies": [
         "src/composition/core/scoped-request",
+        "src/platform/core/errors",
         "src/composition/core/root",
         "src/adapters/core/config-file",
         "src/engine/core/provider-catalog",

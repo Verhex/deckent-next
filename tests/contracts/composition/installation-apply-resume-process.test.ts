@@ -137,12 +137,13 @@ esac
     expect(terminal).toHaveBeenCalledTimes(2);
     expect(await footprint()).toEqual(before);
   } finally { terminal.mockRestore(); vi.unstubAllEnvs(); }
-  // SF: an undecided global/pending-target identity assumes the target (fail closed): registry markers only, so the witness is asked (refuses here).
+  // SF: an unproven global/pending-target identity (only its observation fails; the markers' own read would succeed) stops the authority check
+  // with a read hold, before the witness is asked; nothing changes.
   for (const name of [...getConfigFieldDefault('cli').agentEnvironment, 'CI']) vi.stubEnv(name, undefined); vi.stubEnv('DECKENT_GLOBAL_HOME', dirname(globalConfig)); vi.stubEnv(customMarker, '1');
   const actualFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises'), asked = vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(false);
-  vi.mocked(stat).mockImplementation(((path: string, options?: never) => path === dirname(globalConfig) ? Promise.reject(Object.assign(new Error('fixture'), { code: 'EIO' })) : actualFs.stat(path, options)) as never);
-  try { await expect(resumeInstallation(f.project, { allowShutdown: false, dockerExecutable, proposalDigest, acceptCustom: true })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-    expect(asked).toHaveBeenCalledTimes(1); expect(await footprint()).toEqual(before); } finally { asked.mockRestore(); vi.mocked(stat).mockImplementation(actualFs.stat); vi.unstubAllEnvs(); }
+  vi.mocked(stat).mockImplementation(((path: string, options?: { bigint?: boolean }) => options?.bigint && path === dirname(globalConfig) ? Promise.reject(Object.assign(new Error('fixture'), { code: 'EIO' })) : actualFs.stat(path, options as never)) as never);
+  try { await expect(resumeInstallation(f.project, { allowShutdown: false, dockerExecutable, proposalDigest, acceptCustom: true })).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+    expect(asked).not.toHaveBeenCalled(); expect(await footprint()).toEqual(before); } finally { asked.mockRestore(); vi.mocked(stat).mockImplementation(actualFs.stat); vi.unstubAllEnvs(); }
 
   // Model an interruption after the approved policy bytes reached disk but before journal progress.
   const policyPath = join(f.data, 'policy.json');
