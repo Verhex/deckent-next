@@ -40,6 +40,12 @@ describe('registry config application', () => {
       const drift = new ConfigApplication({ writeLayer: async () => decided, async snapshot() { return locked; }, async publish(input, planner) { await planner(locked);
         return { keyPath: input.keyPath, layer: decided, beforeDigest: null, afterDigest: 'x', backupPath: null, overridden: false }; } }, { async authorize() { return 'test-policy'; }, async audit() {} });
       await expect(drift.set(command)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+      // SF: the same check binds the previewed layout before a card is admitted: a changed layout opens no approval.
+      let admitted = 0;
+      const carded = new ConfigApplication({ writeLayer: async () => decided, async snapshot() { return locked; }, async publish() { throw Error('no publication'); } },
+        { async authorize() { return 'test-policy'; }, async audit() {}, approvals: { evaluate: async () => ({ decision: 'require-approval', revision: 'test-policy', ruleId: 'card' }),
+          admit: async () => { admitted++; return { pending: { approvalId: 'card', revision: 0, expiresAt: 1000, summary: 'Person decides' } }; } } });
+      await expect(carded.submit('set', command)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' }); expect(admitted).toBe(0);
     }
   });
   it('PROPFIX: a proposal needs an exact approval under allow, again under the write lock; ordinary writes keep allow', async () => {

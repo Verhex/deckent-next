@@ -101,4 +101,14 @@ it('uses configured lock waiting for governed publication and compatibility writ
   vi.mocked(lstat).mockImplementation((async (path: string, options?: { bigint?: boolean }) => { const found = await actual.lstat(path, options as never);
     return options?.bigint && path === join(alias, 'config.json') ? { ...found, ino: (found.ino as unknown as bigint) + 1n } : found; }) as never);
   expect((await aliased.snapshot('global')).oneFile).toBeUndefined();
+  // SF: one folder whose two views disagree on whether the file exists proves neither one file nor two: a read hold.
+  vi.mocked(lstat).mockImplementation((async (path: string, options?: { bigint?: boolean }) => options?.bigint && path === join(alias, 'config.json')
+    ? Promise.reject(Object.assign(new Error('fixture'), { code: 'ENOENT' })) : actual.lstat(path, options as never)) as never);
+  await expect(aliased.snapshot('global')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+  vi.mocked(lstat).mockImplementation(actual.lstat);
+  // SF: missing folder names under one existing folder that differ only by letter case, or a missing name that is a link, are not proven two
+  // files: the write address is a read hold.
+  const cased = await mkdtemp(join(tmpdir(), 'config-cased-')); roots.push(cased); await symlink(join(cased, 'nowhere'), join(cased, 'dangling'));
+  for (const home of ['.Deckent', 'dangling'])
+    await expect(createConfigFileDocuments(cased, { env: { DECKENT_GLOBAL_HOME: join(cased, home) } }).writeLayer!('project')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
 });

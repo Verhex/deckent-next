@@ -247,33 +247,40 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the installation layer as the source of the file's keys (an environment override still shows as the environment, and an index of
   `cli.agentEnvironment` names the layer the command addresses); the terminal's model follows the installation order (your
   `terminal.defaultModel` before the file's `terminal.chat.reference`); a prompt-cache, protocol or workspace update of a model profile is
-  now written once to that file (before, it was named as shared and not written). When deckent cannot prove whether the two paths are one
-  file or two (a file-system error other than a missing folder or file, or a file system that reports file id 0 for a config folder or
-  file), loading reads the shared file once, as the installation layer, and keeps no copy of that load; every config read with its layers
-  (`config get`, `explain`, a model window), every config write, approval request, worker package grant or withdrawal, every Run with a worker
-  package list (also in a two-file install, which before asked for approval) and the installation's authority check of a custom policy stops first with `CONFIG_READ_IO_HOLD`, before
-  any card, lock or write, and a restore stops before its restore hold and its first publication (`BACKUP_TARGET_CONFIG_CONFLICT`). Run the
-  command again once the file system answers; on a file system that reports file id 0 these commands keep stopping. A config folder that
-  does not exist yet counts by its nearest existing parent folder and the names below it, so a fresh project and a global home not yet
-  created are two files, as before. In such a
+  now written once to that file (before, it was named as shared and not written). When deckent cannot prove whether the two paths are one file or two (its measurement of the two config folders and files meets a
+  file-system error other than a missing folder or file, or a file system that reports file id 0), loading reads both paths, as before this
+  change, and keeps no copy of that load; when the two paths are two names for one file (a linked parent folder), that file is then also
+  checked as the project layer, as before, and an installation-only setting in it can refuse the load (`CONFIG_VALIDATION`, which then comes
+  first). The operations that decide on the
+  layout stop with `CONFIG_READ_IO_HOLD` instead: a config read with its layers (`config get`, `explain`, a model window) and a config write
+  or approval request, before its card or write; a worker package grant or withdrawal, before its lock, card or write; a Run with a worker
+  package list (also in a two-file install, which before asked for approval), before its package input is prepared; a package use (Run
+  admission or Attempt opening), before its use record; a model-use grant, before its record lock and pending lease; the installation's authority check of a custom policy while a config publication is pending, before the terminal witness. A restore stops with `BACKUP_TARGET_CONFIG_CONFLICT` before its restore
+  hold, and measures again right before its first publication. Run the command again once the file system answers; on a file system that
+  reports file id 0 these commands keep stopping. A config folder that does not exist yet counts by its nearest existing parent folder and
+  the names below it, so a fresh project and a global home not yet created under different names are two files, as before; missing names
+  that differ only in letter case, or a missing name that is a link, prove neither and stop the same way. In such a
   home-folder install a config write addressed to the project layer is an installation write: it needs installation (global) write
   authority in every scope and is validated and audited as a `global` write; an approval card opens only when the installation rule asks
   for approval, and then says "(global)". A person whose config grants name only the project layer is refused there (`POLICY_DENIED`; for
   a protected key the terminal witness can refuse first, `AUTHORITY_WITNESS_REQUIRED`); an
   AI actor's write or proposal addressed to the project layer is refused before any card (`POLICY_DENIED`). A write or proposal addressed
   to the installation (`global`) layer follows the installation rule exactly as with two files (an AI proposal still needs the person's
-  approval on a "(global)" card). One atomic write decides its layer once for all of its fields. A write whose layer changes between its
-  check and its write is refused (`CONFIG_CONCURRENT_REVISION_HOLD`). A pending approval made for the project address before this change is
+  approval on a "(global)" card). One atomic write decides its layer once for all of its fields. A write whose file layout (one file or two) changes after its check is refused when deckent reads the file again, before an approval card
+  and under the write lock (`CONFIG_CONCURRENT_REVISION_HOLD`). A pending approval made for the project address before this change is
   not applied; when the installation rule asks for approval, the same command opens a new one. A worker package allowance stays the
   project's own consent: its row, its sealed decision and its audit record name the project layer as before, and a new Run uses it. Granting
   or withdrawing it there needs installation write authority for `toolchains.packageAllowances` in every scope, also for a scope administrator's
   withdrawal (else `POLICY_DENIED`; a withdrawal whose rule asks for approval: `POLICY_APPROVAL_UNSUPPORTED`, as before); only a person at the
   terminal can do it, never an AI actor (without the terminal witness `AUTHORITY_WITNESS_REQUIRED`, which comes first). Its own card, the
   person's witnessed consent, opens for a new change that passed these checks and says it is written to the installation (global)
-  configuration; a repeat of a finished command and a withdrawal of an allowance that is not there return without a card. If the file's
-  layout changes between that check and the write, or a general config write tries to change the stored allowances, the change is refused
-  (`NATIVE_WORKER_DEPENDENCIES_REFUSED`); a withdrawal refused by these checks records nothing, so the allowance stays in use (one that fails
-  later, while its file is written, ends as withdrawn, as an interrupted withdrawal does). A corrupt project file that
+  configuration; a repeat of a finished command and a withdrawal of an allowance that is not there return without a card. The file's layout is checked again when the allowance's config is read under its package lock, before a withdrawal is recorded,
+  before a grant is published or its interrupted publication completed, and under the config write lock; a change there, or a general config
+  write that tries to change the stored allowances, is refused (`NATIVE_WORKER_DEPENDENCIES_REFUSED`). A withdrawal refused before it is
+  recorded leaves the allowance in use. Once recorded, a withdrawal is effective even when its publication is then refused or interrupted,
+  as before this change (for example the file changed meanwhile, or between that last check and the config write lock its layout changed or became
+  unproven, `CONFIG_READ_IO_HOLD`);
+  run it again to remove the row from the file. A corrupt project file that
   loading reads as a file of its own is replaced by defaults only when, under its write lock, it is still proven to be one; otherwise loading
   stops (`CONFIG_FILE_INVALID`) and the file is kept. When loading already reads the file as the shared one, a corrupt file is the
   installation file: loading warns (`CONFIG_GLOBAL_CORRUPT`) and uses the defaults for it, as for any corrupt installation file. Re-checking a finished first installation

@@ -524,6 +524,12 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await on(f.b, 'target', carried.modelId);
     const retired: typeof carried.model = { ...carried.model, lifecycle: { ...carried.model.lifecycle, state: 'retired', retiredOn: '2026-01-01', retireNotBefore: '2026-01-01' } };
     await targetCatalog('k5-retired', retired);
+    // SF: the target's first config read on an unproven file identity stops the grant with a read hold before the record lock and the pending lease.
+    const globalDir = join(f.root, 'global'), leases = (await target.store.registration())?.entries.map(entry => entry.modelLease?.state), actualFs = await vi.importActual<typeof fs>('node:fs/promises');
+    let unproven = 1; vi.mocked(fs.stat).mockImplementation(((path: string, options?: { bigint?: boolean }) => options?.bigint && path === globalDir && unproven-- > 0
+      ? Promise.reject(Object.assign(new Error('fixture'), { code: 'EIO' })) : actualFs.stat(path, options as never)) as never);
+    try { await expect.soft(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); } finally { vi.mocked(fs.stat).mockImplementation(actualFs.stat); }
+    expect.soft((await target.store.registration())?.entries.map(entry => entry.modelLease?.state)).toEqual(leases);
     await expect.soft(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     const half = JSON.parse(await readFile(join(f.b, '.deckent/config.json'), 'utf8')) as Record<string, unknown> & { provider_invocation_profiles?: { profiles: { scopeId: string }[] } };
     expect.soft((await target.store.registration())?.entries.map(entry => entry.modelLease?.state)).toContain('pending');

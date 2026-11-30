@@ -9,6 +9,7 @@ import { ModelActivationApplication } from '#engine/core/model-activation/index.
 import { ModelActivationPolicyAuthorization } from '#engine/core/policy/index.js';
 import { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
 import { modelInvocationBillingAxis } from '#engine/core/provider-spend/index.js';
+import { configIdentityOf, ErrorRegistry } from '#platform/index.js';
 import { carryModelUseCatalog } from './catalog.js';
 import { inspectModelUsePreparation } from './preparation.js';
 import type { ModelUseWritePorts } from './ports.js';
@@ -16,6 +17,8 @@ import type { ModelUseWritePorts } from './ports.js';
 /** The witnessed attach action authorizes this join; config and activation are still written only by their applications. */
 export async function grantModelUse(ports: ModelUseWritePorts, root: string, scopeId: string, expectedPreparation?: string, attachCommandId?: string) {
   const config = await ports.config(root), store = ports.store(config);
+  // The target's config is written below: an unproven file layout holds before the record lock and the pending lease.
+  if (configIdentityOf(config) === 'unknown') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
   const actor = await ports.authorize(config);
   return store.hold(async () => {
     let registry = await store.registration();

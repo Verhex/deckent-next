@@ -111,6 +111,7 @@ export class ConfigApplication {
     const decisions = await Promise.all(inputs.map(item => approvals.evaluate(item)));
     if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, [], false, shared), approvalId: null };
     const preview = await this.documents.snapshot(input.layer ?? 'project');
+    if (movedLayout(input, preview, shared)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD'); // before any card is admitted
     for (const item of inputs) if (item.expect !== undefined && item.expect !== preview.digest) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
     const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document);
     for (const item of inputs) await this.check(item, preview, document);
@@ -164,9 +165,7 @@ export class ConfigApplication {
   private write(inputs: readonly ConfigWriteInput[], unset: boolean, approvals: ConfigApprovalPort | null, subjects: readonly (ConfigChangeSubject | null)[], proposal = false, shared = false) {
     const input = inputs[0]!;
     return this.documents.publish(input, async snapshot => {
-      // The address decided before the lock must still hold on the locked read: a project write may not meet one shared file, nor a re-addressed
-      // write two files (the authority was decided for the other layer).
-      if (shared ? !snapshot.oneFile : (input.layer ?? 'project') === 'project' && snapshot.oneFile) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
+      if (movedLayout(input, snapshot, shared)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document);
@@ -198,6 +197,9 @@ export class ConfigApplication {
     });
   }
 }
+/** The address decided before the lock must still hold on a later read: a project write may not meet one shared file, nor a re-addressed write two
+ * files (the authority was decided for the other layer). */
+const movedLayout = (input: ConfigWriteInput, snapshot: ConfigSnapshot, shared: boolean) => shared ? !snapshot.oneFile : (input.layer ?? 'project') === 'project' && !!snapshot.oneFile;
 const packageRows = (document: Record<string, unknown>) => (document['toolchains'] as { packageAllowances?: unknown } | undefined)?.packageAllowances;
 /** alpha.55.1: whether a write of `keyPath` changes a protected root (the AI floor's config roots, ancestors included) — a person's act at a terminal. */
 export const isProtectedConfigWrite = (keyPath: string): boolean => protectedConfigKey(keyPath);

@@ -135,10 +135,13 @@ describe('config public contract', () => {
     const config = await loadConfig(f.project, { env: f.env });
     expect(config['contract_package']).toEqual({ enabled: false });
     expect(seen).toEqual([[{ enabled: true }, { enabled: false }]]);
-    // SF: an unproven identity is a read hold of the layer snapshot (no reader is handed an unproven layout); a load on it is never cached (the
-    // next load sees both files again).
+    // SF: an unproven identity is a read hold of the layer snapshot (no reader is handed an unproven layout). The loader reads both layers on it,
+    // as before this change (the project's values and AI markers stay for every policy, scope and witness reader), and never caches that load.
+    await writeFile(f.projectPath, '{"contract_package":{"enabled":false},"cli":{"agentEnvironment":["X_FIXTURE_AGENT"]}}');
     failStatOnce(dirname(f.globalPath)); await expect(readConfigFileSnapshot(f.project, { env: f.env }, 'project')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
-    failStatOnce(dirname(f.globalPath)); const once = await loadConfig(f.project, { env: f.env, force: true }), next = await loadConfig(f.project, { env: f.env }); expect([once['contract_package'], next['contract_package']]).toEqual([{ enabled: true }, { enabled: false }]);
+    failStatOnce(dirname(f.globalPath)); const once = await loadConfig(f.project, { env: f.env, force: true }), next = await loadConfig(f.project, { env: f.env });
+    expect([once['contract_package'], once.cli.agentEnvironment.includes('X_FIXTURE_AGENT'), configIdentityOf(once), next['contract_package'], configIdentityOf(next)])
+      .toEqual([{ enabled: false }, true, 'unknown', { enabled: false }, 'different']);
     // SF: no caller names the identity: an SDK option claiming one file neither drops the project layer nor reaches the process cache.
     const claimed = await loadConfig(f.project, { env: f.env, force: true, configIdentity: 'same' } as Parameters<typeof loadConfig>[1]), cachedAfter = await loadConfig(f.project, { env: f.env });
     expect([claimed['contract_package'], cachedAfter['contract_package']]).toEqual([{ enabled: false }, { enabled: false }]);
@@ -177,6 +180,9 @@ describe('config public contract', () => {
     const f = await fixture(); await writeFile(f.globalPath, '{bad'); await writeFile(f.projectPath, '{broken');
     // SF: under the heal lock the project file is healed only while it is still proven a file of its own; unproven there, nothing is written.
     failStatOnce(dirname(f.globalPath), 1); await expect(loadConfig(f.project, { env: f.env })).rejects.toMatchObject({ code: 'CONFIG_FILE_INVALID' });
+    // SF: an unproven first observation reads the project layer (as before this change); its heal still needs the proof under the heal lock.
+    let unproven = 2; statFault.fail = path => path === dirname(f.globalPath) && unproven-- > 0;
+    await expect(loadConfig(f.project, { env: f.env })).rejects.toMatchObject({ code: 'CONFIG_FILE_INVALID' }); statFault.fail = undefined;
     expect([await readFile(f.projectPath, 'utf8'), await readdir(join(f.project, '.deckent'))]).toEqual(['{broken', ['config.json']]);
     const codes: string[] = [];
     const config = await loadConfig(f.project, { env: f.env, onWarning: w => codes.push(w.code) });

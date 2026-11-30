@@ -5,7 +5,7 @@ import { ErrorRegistry, getConfigKnownSecrets } from '#platform/index.js';
 import { DispatchPolicyAuthorization, RunPolicyAuthorization } from '#engine/core/policy/index.js';
 import { runQuerySchema, type RunAdmissionContext } from '#engine/core/runs/index.js';
 import { packageRefused } from './package-activity.js';
-import { describePackageDecision, pinPackageAllowance, withPackageUse } from './package-use.js';
+import { describePackageDecision, pinPackageAllowance, provenConfigLayout, withPackageUse } from './package-use.js';
 import type { NativePackageProfileSelector, PackageContext, PackageRunReader, WorkerPackagePorts } from './ports.js';
 
 export function nativePackageAdmission<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, select: NativePackageProfileSelector): NonNullable<RunAdmissionContext['inputs']> {
@@ -15,6 +15,8 @@ export function nativePackageAdmission<C extends PackageContext>(ports: WorkerPa
       const profiles = execution.tasks.map(task => select(task.profile));
       if (!profiles.some(profile => profile?.dependencies)) return { execution };
       if (profiles.some(profile => profile?.dependencies?.state === 'sealed')) throw packageRefused();
+      // An unproven config layout holds before the package input is prepared (no secret-store lock on it).
+      const configLayout = await provenConfigLayout(ports, context.config);
       const source = await ports.prepare({ ...context, principal }, scopeId, workspace?.baseRevision);
       const { digest: listDigest, manifest } = await source.review();
       const packageRows = manifest.entries.flatMap(row => row.digest ? row.rules.map(rule => ({ path: row.path, rule, digest: row.digest! })) : []);
@@ -23,7 +25,7 @@ export function nativePackageAdmission<C extends PackageContext>(ports: WorkerPa
       return { packageRows, withCurrentInputs: source.withCurrentSecrets, execution: { ...execution, tasks: await Promise.all(execution.tasks.map(async (task, index) => {
         const profile = profiles[index];
         if (!profile?.dependencies) return task;
-        const bound = profile.bind(await pinPackageAllowance(ports, context, { reference, profile: task.profile }));
+        const bound = profile.bind(await pinPackageAllowance(ports, context, { reference, profile: task.profile }, configLayout));
         return { ...task, profile: { ...bound, id: task.profile.id, version: task.profile.version } };
       })) } };
     },

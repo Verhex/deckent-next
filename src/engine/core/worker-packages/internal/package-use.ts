@@ -27,14 +27,19 @@ async function checkCurrentVersion<C extends PackageContext>(ports: WorkerPackag
   return () => current.assertCurrent();
 }
 
-export async function pinPackageAllowance<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, binding: PackageBinding): Promise<NativeNodeDependencyReference> {
-  // One shared file is loaded as the installation layer, whose merge leaves package rows out: there the stored rows decide, when the observation
-  // that produced this config (for a copied config: a fresh snapshot) proved one file; an unproven one is a read hold, as for every reader.
-  if (!context.config.toolchains.packageAllowances) {
-    const identity = configIdentityOf(context.config) ?? (await ports.snapshotConfig()).oneFile;
-    if (identity === 'unknown') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
-    if (identity !== 'same') return binding.reference;
-  }
+/** The config file layout the loader observed for `config` (a copied config: a fresh snapshot's); an unproven one is a read hold, so a Run or a
+ * package use decides nothing on it. */
+export async function provenConfigLayout<C extends PackageContext>(ports: WorkerPackagePorts<C>, config: object) {
+  const identity = configIdentityOf(config) ?? (await ports.snapshotConfig()).oneFile;
+  if (identity === 'unknown') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+  return identity;
+}
+
+/** `layout`: the context config's proven layout. One shared file is loaded as the installation layer, whose merge leaves package rows out: there
+ * the stored rows decide. */
+export async function pinPackageAllowance<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, binding: PackageBinding,
+  layout: Awaited<ReturnType<typeof provenConfigLayout>>): Promise<NativeNodeDependencyReference> {
+  if (!context.config.toolchains.packageAllowances && layout !== 'same') return binding.reference;
   const rows = await readManagedPackageRows(ports, context);
   if (!rows.length) return binding.reference;
   const { reference, profile } = binding, scope = reference.approval.scopeId;
@@ -72,6 +77,7 @@ export function withPackageUse<C extends PackageContext, T>(ports: WorkerPackage
   const load = () => ports.loadScope(scopeId, 'read');
   return withPackagePartitions(ports, context, inputs.map(({ row }) => row.partition), async audit => {
     const scanned = await load(), execution = scanned.config.execution;
+    await provenConfigLayout(ports, scanned.config);
     if (!execution || !sameCustody(context, scanned)) throw packageRefused();
     const target = await ports.resolveTarget(scanned), rows = await readManagedPackageRows(ports, scanned);
     await authorizeWorkTargetUse(ports.policySource(scanned, scanned.document), target.id, scopeId, scanned.principal);
@@ -91,6 +97,7 @@ export function withPackageUse<C extends PackageContext, T>(ports: WorkerPackage
     // Custody precedes policy in the existing custody → config → policy chain, and this path never takes the config writer lock.
     return ports.secrets.exclusive(selected => ports.lockPolicy(scanned, async () => {
       const fresh = await load();
+      await provenConfigLayout(ports, fresh.config);
       if (!sameCustody(scanned, fresh) || !isDeepStrictEqual(scanned.config, fresh.config) || !isDeepStrictEqual(scanned.document, fresh.document)) throw packageRefused();
       await recheckPackageSecrets(ports.secrets, fresh.config, selected, registered);
       for (const { assertCurrent, verify } of checks) {

@@ -301,7 +301,10 @@ it.skipIf(process.platform !== 'linux')('chain: full witnessed list, two Runs, i
     const globalPath = resolveGlobalConfigPaths(f.options.env, process.platform).platformPath; await mkdir(dirname(globalPath), { recursive: true, mode: 0o700 });
     await writeFile(globalPath, '{bad', { mode: 0o600 }); await expect(changeConfiguredPackageAllowance(f.root, { action: 'grant', scopeId, kind: 'unsupported', commandId: randomUUID(),
       locale: 'en' }, f.options, async () => true)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' }); await unlink(globalPath);
-    const grant = await f.change('grant');
+    const grantId = randomUUID(), grant = await f.change('grant', grantId);
+    // SF: with two proven files the finished command's replay check keeps its place before the config read (a corrupt installation file).
+    await writeFile(globalPath, '{bad', { mode: 0o600 });
+    await expect(f.change('withdraw', grantId)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' }); await unlink(globalPath);
     const authored = JSON.parse(await readFile(f.configPath, 'utf8'));
     const ctx = await f.context();
     await expect(createConfiguredConfigApplication(f.root, f.options).unset({
@@ -390,10 +393,6 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     await expect(f.use('winner', 'open', async () => {})).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
     expect(await f.change('grant')).toMatchObject({ status: 'active', version: 2 });
     await expect(f.use('winner', 'open', async () => {})).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
-    // SF: a withdrawal refused under the config lock (the file changed after its check) records nothing: the allowance stays usable.
-    hooks.lock = async (path, phase) => { if (phase === 'held' && path === f.configPath) { hooks.lock = undefined; await writeFile(f.configPath, `${await readFile(f.configPath, 'utf8')}\n`); } };
-    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
-    await f.run('after-refused-withdraw');
     const activity = await withScopeAudit(await f.context(), audit => packageActivity(audit, scopeId, key), false, 'read');
     expect(activity.version).toBe(2);
     const secondWithdrawalId = randomUUID();
@@ -405,6 +404,16 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     expect(await f.change('withdraw', secondWithdrawalId)).toMatchObject({ status: 'withdrawn', version: 2 });
     const history = await inspectConfiguredNativeInputs(f.root, scopeId, f.options, 'winner');
     expect(history).toMatchObject({ rows: [{ decision: { version: 1, person: readLocalOsIdentity().id } }] });
+    // SF: the package document and its activity version are read under one partition lock: a grant completed while this one waits for that
+    // lock is this card's basis, so this grant is not refused afterwards against an earlier read.
+    hooks.lock = async (path, phase) => { if (phase === 'request' && path.includes('package-allowance-locks')) { hooks.lock = undefined; await f.change('grant'); } };
+    expect(await f.change('grant')).toMatchObject({ status: 'active', version: 4 });
+    await f.run('before-refused-withdraw');
+    // SF: as at HEAD, an authorized withdrawal whose locked config read finds the file changed (two proven files) is still effective: its row is
+    // recorded before that check.
+    hooks.lock = async (path, phase) => { if (phase === 'held' && path === f.configPath) { hooks.lock = undefined; await writeFile(f.configPath, `${await readFile(f.configPath, 'utf8')}\n`); } };
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+    await expect(f.run('after-refused-withdraw')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
     console.log('withdrawal: stored intent before a refused publication; repeat returned same grant; admin and approver retired versions 1 and 2');
   } finally { f.store.close(); }
 });
@@ -491,12 +500,24 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
       expect(shared.text.join('\n')).toContain('Written to the installation (global) configuration');
       await shared.run('shared-reused');
       expect((await shared.read('shared-reused')).reference.allowance).toMatchObject({ version: 1 });
-      // SF: through the linked folder, a Run whose scope config or stored-row read is unproven stops with a read hold. Neither is admitted.
+      // SF: a withdrawal whose locked config read is unproven records nothing: the allowance stays usable.
+      await expect(changeConfiguredPackageAllowance(shared.root, { action: 'withdraw', scopeId, kind, commandId: randomUUID(), locale: 'en' },
+        { ...shared.options, env: { ...shared.options.env, DECKENT_GLOBAL_HOME: alias } }, async () => { hooks.afterScopeLoad = async () => { hooks.statFault = alias; }; return true; }))
+        .rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+      await shared.run('shared-after-refused-withdraw');
+      // SF: through the linked folder, a Run whose scope config or stored-row read is unproven stops with a read hold. Neither is admitted, and
+      // the unproven scope config stops it before its package input is prepared (no secret-store lock).
+      const prepared = hooks.prepared as Record<string, unknown>;
+      hooks.prepared = new Proxy({}, { get() { throw Error('fixture: package input prepared before the read hold'); } });
       shared.options.env.DECKENT_GLOBAL_HOME = alias; hooks.statFault = alias;
-      await expect(shared.run('shared-unproven-config')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+      await expect(shared.run('shared-unproven-config')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); hooks.prepared = prepared;
       hooks.afterScopeLoad = async () => { hooks.statFault = alias; };
       await expect(shared.run('shared-unproven-rows')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
       expect([await shared.store.loadRunReceipt(scopeId, 'shared-unproven-config'), await shared.store.loadRunReceipt(scopeId, 'shared-unproven-rows')]).toEqual([null, null]);
+      // SF: the managed use's last scope read (under the secret-store and policy locks), unproven, stops with a read hold before any use row.
+      const opened = vi.fn(async () => {}); hooks.prepared = { ...prepared, assertCurrent: async () => { hooks.statFault = alias; } };
+      await expect(shared.use('shared-reused', 'open', opened)).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); hooks.prepared = prepared;
+      expect(opened).not.toHaveBeenCalled();
     } finally { shared.store.close(); }
   } finally { first.store.close(); }
 });

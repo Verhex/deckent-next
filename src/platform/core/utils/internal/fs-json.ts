@@ -58,9 +58,10 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
 }
 /** Whether two paths name one directory entry, the one `writeTextAtomic` replaces (the reader refuses a final symlink, so only a directory can be
  * reached two ways). Each path's folder is named by its nearest existing folder (device and inode, so a symlinked or bind-mounted ancestor
- * counts) and the missing names below it: `same` for equal paths, or the same name in one such folder whose entries are not two files;
- * `different` when that is disproven (another name or folder, another file); `unknown` only when nothing is proven (a stat error other than a
- * missing entry, a file id of 0). Two hard links are two entries: the first atomic write splits them. */
+ * counts) and the missing names below it: `same` for equal paths, or the same name in one such folder whose entries are both missing or one
+ * file; `different` when that is disproven (another name or folder, another file); `unknown` when nothing is proven (a stat error other than a
+ * missing entry, a file id of 0, a missing name that is a link, missing names differing only by letter case, one entry seen and the other not).
+ * Two hard links are two entries: the first atomic write splits them. */
 export async function configFileIdentity(a: string, b: string): Promise<'same' | 'different' | 'unknown'> {
   if (a === b) return 'same';
   if (basename(a) !== basename(b)) return 'different';
@@ -70,17 +71,18 @@ export async function configFileIdentity(a: string, b: string): Promise<'same' |
     for (const missing: string[] = []; ; folder = dirname(folder)) {
       const found = await identity(folder, stat);
       if (found !== 'absent') return found === 'unknown' ? found : { found, missing: JSON.stringify(missing) };
-      if (dirname(folder) === folder) return 'unknown' as const;
+      if (dirname(folder) === folder || await identity(folder, lstat) !== 'absent') return 'unknown' as const;
       missing.unshift(basename(folder));
     }
   };
   const [left, right] = await Promise.all([anchor(dirname(a)), anchor(dirname(b))]);
   if (left === 'unknown' || right === 'unknown') return 'unknown';
-  if (left.found.dev !== right.found.dev || left.found.ino !== right.found.ino || left.missing !== right.missing) return 'different';
-  // One folder seen twice: a file mounted over one of its views is a different entry (a missing entry is the same name there).
+  if (left.found.dev !== right.found.dev || left.found.ino !== right.found.ino) return 'different';
+  if (left.missing !== right.missing) return left.missing.toLowerCase() === right.missing.toLowerCase() ? 'unknown' : 'different';
+  // One folder seen twice: a file mounted over one of its views is a different entry.
   const [first, second] = await Promise.all([identity(a, lstat), identity(b, lstat)]);
-  if (first === 'unknown' || second === 'unknown') return 'unknown';
-  return first === 'absent' || second === 'absent' || first.dev === second.dev && first.ino === second.ino ? 'same' : 'different';
+  if (first === 'unknown' || second === 'unknown' || (first === 'absent') !== (second === 'absent')) return 'unknown';
+  return first === 'absent' || second !== 'absent' && first.dev === second.dev && first.ino === second.ino ? 'same' : 'different';
 }
 /** One file only when proven (`configFileIdentity` is `same`); anything unproven keeps two files, as the path comparison would. */
 export async function sameConfigFile(a: string, b: string): Promise<boolean> { return await configFileIdentity(a, b) === 'same'; }

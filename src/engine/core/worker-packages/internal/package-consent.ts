@@ -28,7 +28,7 @@ async function person<C extends PackageContext>(ports: WorkerPackagePorts<C>, co
 
 function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInput & { layer: 'project' }, shared: boolean,
   current: PackageContext, audit: AuditApplication, partition: string, expectedDigest: string | null,
-  rows: readonly WorkerPackageAllowance[], approvalId?: string, settle?: () => void) {
+  rows: readonly WorkerPackageAllowance[], approvalId?: string) {
   const { scopeId, commandId, layer } = input, unset = rows.length === 0;
   return documents.publish(input, async previous => {
     // The proven layout decided before the lock (one shared file or two) must hold on the locked read: the authority was decided for it.
@@ -40,7 +40,6 @@ function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInp
       commandId, beforeDigest: previous.digest, afterDigest: digestText(serializeJsonDocument(document)), ...(approvalId ? { approvalId } : {}) };
     const prior = audit.load(scopeId, eventId);
     if (prior && !isDeepStrictEqual(prior.event.subject, subject)) throw packageRefused();
-    settle?.(); // a record that changes the allowance only after every locked check
     const record = prior ?? audit.record({ schemaVersion: 1, eventId, scopeId, principal: { issuer: current.principal.issuer, subject: current.principal.subject },
       policyRevision: current.document.revision, atMs: Date.now(), subject });
     return { document, event: record.event };
@@ -65,11 +64,12 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     });
   };
   const partition = await keyFor(context);
-  // One proven observation (an unproven layout is the snapshot's read hold), before any lock, card or publish, decides the authority, the card
-  // and the expected digest. Owner decision 2026-11-29: with one shared file granting or withdrawing needs the installation (global) write in
-  // every scope; the rows stay the project's own consent (address, approval subject, seal and audit as with two files), and the card says so.
-  const snapshot = await ports.snapshotConfig(), shared = snapshot.oneFile === 'same', authority = shared ? { ...input, layer: 'global' as const } : input;
-  const where = shared ? [t('coding.dependencies.allowance.installation', {}, locale)] : [];
+  // Before any lock, card or publish only the layout is measured (unproven: a read hold). Owner decision 2026-11-29: with one shared file
+  // granting or withdrawing needs the installation (global) write in every scope; the rows stay the project's own consent (address, approval
+  // subject, seal and audit as with two files), and the card says so. Every later config read must show the same layout.
+  const documents = ports.configDocuments(), shared = await documents.writeLayer?.('project') === 'global';
+  const authority = shared ? { ...input, layer: 'global' as const } : input, where = shared ? [t('coding.dependencies.allowance.installation', {}, locale)] : [];
+  const sameLayout = (read: { readonly oneFile?: 'same' }) => { if (read.oneFile !== (shared ? 'same' : undefined)) throw packageRefused(); };
   async function replayDecision(current: C, audit: AuditApplication, publication: AuditRecord,
     activity: ReturnType<typeof packageActivity>, expected?: WorkerPackageAllowance) {
     const subject = packageActivitySubject(publication, partition);
@@ -88,13 +88,15 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     await verifyPackagePerson(ports, current, scopeId, row);
     return { status: 'active' as const, ...exact };
   }
-  const { before, intent, replay } = await withPackagePartition(ports, context, partition, async audit => {
+  // The package document, its digest and the activity version are read under one partition lock, after the replay check.
+  const read = await withPackagePartition(ports, context, partition, async audit => {
     const before = packageActivity(audit, scopeId, partition), publication = packagePublication(audit, scopeId, partition, commandId);
-    return { before, intent: audit.load(scopeId, packageIntentId(partition, commandId)),
-      replay: publication ? await replayDecision(context, audit, publication, before) : undefined };
+    const replay = publication ? await replayDecision(context, audit, publication, before) : undefined;
+    return replay ? { replay } : { before, intent: audit.load(scopeId, packageIntentId(partition, commandId)), snapshot: await ports.snapshotConfig() };
   });
-  if (replay) return replay;
-  const documents = ports.configDocuments();
+  if ('replay' in read) return read.replay;
+  const { before, intent, snapshot } = read;
+  sameLayout(snapshot);
 
   async function checkActor() {
     const current = await ports.loadScope(scopeId, 'write');
@@ -126,12 +128,14 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     return withPackagePartition(ports, context, partition, async audit => {
       const current = await checkActor();
       await decideWithdraw(current);
+      // The layout first (a refusal here leaves the allowance usable); then, as before, the withdrawal is effective ahead of the publication's checks.
       const fresh = await ports.snapshotConfig(), own = managedPackageRows(fresh.document);
+      sameLayout(fresh);
       const activity = packageActivity(audit, scopeId, partition);
       const needsWithdrawal = activity.subject?.action === 'set' || activity.subject?.action === 'retire';
       if (!isDeepStrictEqual(existing, own.find(row => row.partition === partition)) || (needsWithdrawal && activity.subject?.digest !== packageRowDigest(existing))) throw packageRefused();
-      await publishPackageRows(documents, input, shared, current, audit, partition, fresh.digest, own.filter(row => row.partition !== partition), undefined,
-        needsWithdrawal ? () => recordPackagePublication(audit, current, scopeId, partition, commandId, existing, 'withdraw') : undefined);
+      if (needsWithdrawal) recordPackagePublication(audit, current, scopeId, partition, commandId, existing, 'withdraw');
+      await publishPackageRows(documents, input, shared, current, audit, partition, fresh.digest, own.filter(row => row.partition !== partition));
       return { status: 'withdrawn' as const, decisionId: existing.decisionId, version: existing.version };
     });
   }
@@ -193,6 +197,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
       return replay;
     }
     const fresh = await ports.snapshotConfig();
+    sameLayout(fresh); // also before a recovered publication's activity row
     const evidence = await verifyPackagePerson(ports, current, scopeId, row, true);
     if (activity.latest?.sequence !== before.latest?.sequence || activity.version + 1 !== version) throw packageRefused();
     const now = await ports.prepare(current, scopeId);

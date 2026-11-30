@@ -155,9 +155,9 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
     return cached.value; }
   const warnings: ConfigWarning[] = [];
   const global = await readGlobalConfig(globalPath, { env, platform, onWarning: w => warnings.push(w) }) ?? {};
-  // One file for both layers (also through a linked parent directory, or not proven two) is read once, as the installation layer: no project
-  // read, so no project healing either. An unproven identity decides this read only (never cached below). Only this measure decides it.
-  const identity = await configFileIdentity(projectPath, globalPath), absent = options.globalOnly || identity !== 'different';
+  // One proven file for both layers (also through a linked parent directory) is read once, as the installation layer: no project read, so no
+  // project healing either. An unproven identity reads both paths, as before this measure existed, and is never cached below.
+  const identity = await configFileIdentity(projectPath, globalPath), absent = options.globalOnly || identity === 'same';
   const project: unknown = absent ? {} : await readProjectConfig(projectPath, {
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     // Under the heal lock the project file is replaced only while it is still proven a file of its own.

@@ -104,7 +104,8 @@ export class FileBackupStorage implements BackupStoragePort {
     const lock = await withExclusiveFileLock(productResourcePath(layout, 'ledger') + '-lock', { waitMs: 0, pollMs: 0 }).catch(() => undefined);
     if (!lock) return refuse(lock === null ? 'BACKUP_SERVICE_RUNNING' : 'BACKUP_CUSTODY_UNAVAILABLE');
     let published = false, holdCreated = false;
-    let restoredConfig: ReturnType<typeof validateConfig>['config'] | undefined, globalPlan: Awaited<ReturnType<typeof planGlobalLayer>> | null = null, globalConfig: BackupResult['globalConfig'] = null, oneFile = false;
+    let restoredConfig: ReturnType<typeof validateConfig>['config'] | undefined, globalPlan: Awaited<ReturnType<typeof planGlobalLayer>> | null = null, globalConfig: BackupResult['globalConfig'] = null;
+    let targetLayout: 'same' | 'different' | undefined;
     const token = randomUUID(), preserved: string[] = [], changed = new Set<string>();
     try {
       await FileInstallationIdentityStore.assertTransferAllowed(layout);
@@ -143,8 +144,8 @@ export class FileBackupStorage implements BackupStoragePort {
           // An unproven layout stops before the first publication: neither one write nor two is known to be right.
           const identity = this.source.globalConfigPath === undefined ? 'different' : await configFileIdentity(productResourcePath(layout, 'config'), this.source.globalConfigPath);
           if (identity === 'unknown') return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath!, section: 'config' });
-          oneFile = identity === 'same';
-          if (oneFile) {
+          targetLayout = identity;
+          if (identity === 'same') {
             // The archived layers fold by the merge's layer rules, key by key; the file then keeps every key it has and gains the missing ones.
             globalPlan = await planGlobalLayer(this.source.globalConfigPath!, foldConfigLayers(layers.global, config), merged => {
               const document: Record<string, unknown> = { ...merged, layout: { ...(merged['layout'] as Record<string, unknown> | undefined), ...(config['layout'] as Record<string, unknown>) }, backup: { ...(merged['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule } };
@@ -185,6 +186,9 @@ export class FileBackupStorage implements BackupStoragePort {
         }
         await rename(from, to); published = true; await syncDirectory(dirname(to));
       };
+      // The layout decided above still holds right before the first publication (moved or unproven: neither one write nor two is known right).
+      if (targetLayout && this.source.globalConfigPath !== undefined && await configFileIdentity(productResourcePath(layout, 'config'), this.source.globalConfigPath) !== targetLayout)
+        return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath, section: 'config' });
       if (globalPlan) globalConfig = await globalPlan.apply(token, preserved, () => { published = true; });
       // Preserve the whole old directory, including stale files absent from the recovery set. Keep ledger-lock's inode throughout.
       for (const resource of BACKUP_RESOURCES) {
@@ -195,7 +199,7 @@ export class FileBackupStorage implements BackupStoragePort {
           if (resource === 'projectIdentity' || resource === 'projectAttachment' && state.schemaVersion !== 3 || resource === 'installationIdentity' && state.schemaVersion === 3) continue;
           if (directoryResources.has(resource)) await ensurePrivateDirectory(from); else return refuse('BACKUP_SET_INVALID');
         }
-        if (resource === 'config' && oneFile) continue; // already written once, as the installation layer
+        if (resource === 'config' && targetLayout === 'same') continue; // already written once, as the installation layer
         await publish(from, productResourcePath(layout, resource));
       }
       // The authority key is decrypted only now, next to its final name in the approvals directory, and renamed into place.
