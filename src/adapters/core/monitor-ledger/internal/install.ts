@@ -177,8 +177,8 @@ async function installMap(config: ResolvedConfig, env: Environment, ledger: Moni
   return Object.freeze({ models: ledger?.models ?? [], memory: { available: false }, recovery, ...(rollout ? { recoveryRollout: rollout } : {}),
     config: Object.freeze([{ layer: 'default' as const, path: null, sections: keys(createDefaultConfig()) },
       { layer: 'global' as const, path: globalPath, sections: keys(global) },
-      // One file for both layers (or one not proven two) is the installation layer only, as the config loader reads it.
-      { layer: 'project' as const, path: projectPath, sections: project.kind === 'ready' && await configFileIdentity(projectPath, globalPath) === 'different' ? keys(project.value) : [] },
+      // One proven file for both layers is the installation layer only, as the config loader reads it; an unproven one shows both, as loading reads both.
+      { layer: 'project' as const, path: projectPath, sections: project.kind === 'ready' && await configFileIdentity(projectPath, globalPath) !== 'same' ? keys(project.value) : [] },
       { layer: 'environment' as const, path: null, sections: environment }]),
     registry: registry.success ? Object.freeze({ profiles: registry.data.profiles.map(value => ({ id: value.id, version: value.version, adapter: `${value.adapter.id}@${value.adapter.version}` })),
       kinds: registry.data.kinds.map(value => ({ kind: value.kind, profile: `${value.profile.id}@${value.profile.version}` })) }) : { profiles: [], kinds: [] },

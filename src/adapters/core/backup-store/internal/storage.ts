@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
-import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, configFileIdentity, foldConfigLayers, writeConfig, type ProductLayout } from '#platform/index.js';
+import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, configFileIdentity, foldConfigLayers, PROJECT_IGNORED_INSTALLATION_PATH, writeConfig, type ProductLayout } from '#platform/index.js';
 import type { BackupCommand, BackupResult, BackupStoragePort } from '#engine/index.js';
 import { ledgerFingerprint, openSetLedger } from './fingerprint.js';
 import { createBackupSet, locateBackupSet, verifyBackupSet, type VerifiedBackup } from './set.js';
@@ -118,11 +118,11 @@ export class FileBackupStorage implements BackupStoragePort {
         if ((!isDir && item.path !== '') || (isDir && item.path === '')) return refuse('BACKUP_SET_INVALID');
         let content = Buffer.from(item.content, 'base64');
         if (item.resource === 'config') {
-          const relocate = (value: unknown, pointer: string): unknown => {
+          const moved = new Set<string>(), relocate = (value: unknown, pointer: string): unknown => { // `moved`: rewritten pointers, reported where they land
             if (typeof value === 'string') {
               const mapping = [[state.layoutRoot, layout.root], [state.projectRoot, target]] as const;
               // A text rewrite of any config string, not a containment check: only the exact root or its literal `root/` prefix is moved.
-              for (const [before, after] of mapping) if ((value === before || value.startsWith(before + sep)) && before !== after) { changed.add(pointer); return after + value.slice(before.length); }
+              for (const [before, after] of mapping) if ((value === before || value.startsWith(before + sep)) && before !== after) { moved.add(pointer); return after + value.slice(before.length); }
               return value;
             }
             if (Array.isArray(value)) return value.map((item, i) => relocate(item, `${pointer}/${i}`));
@@ -146,11 +146,12 @@ export class FileBackupStorage implements BackupStoragePort {
           if (identity === 'unknown') return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath!, section: 'config' });
           targetLayout = identity;
           if (identity === 'same') {
-            // The archived layers fold by the merge's layer rules, key by key; the file then keeps every key it has and gains the missing ones.
-            globalPlan = await planGlobalLayer(this.source.globalConfigPath!, foldConfigLayers(layers.global, config), merged => {
-              const document: Record<string, unknown> = { ...merged, layout: { ...(merged['layout'] as Record<string, unknown> | undefined), ...(config['layout'] as Record<string, unknown>) }, backup: { ...(merged['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule } };
-              if (loaded(document).approvals.keyFile === state.keyFile) return document;
-              changed.add('/approvals/keyFile'); return { ...document, approvals: { ...(document['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile } };
+            // Both archived layers, moved to the new roots, fold key by key; the file keeps its keys, gains the missing ones; moved paths it changes are reported.
+            globalPlan = await planGlobalLayer(this.source.globalConfigPath!, foldConfigLayers(relocate(layers.global, '') as Record<string, unknown>, config), (merged, present) => {
+              const settled: Record<string, unknown> = { ...merged, layout: { ...(merged['layout'] as Record<string, unknown> | undefined), ...(config['layout'] as Record<string, unknown>) }, backup: { ...(merged['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule } };
+              const document = loaded(settled).approvals.keyFile === state.keyFile ? settled : { ...settled, approvals: { ...(settled['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile } }; if (document !== settled) changed.add('/approvals/keyFile');
+              for (const pointer of moved) if (!isDeepStrictEqual(valueAt(document, pointer), valueAt(present, pointer))) changed.add(pointer);
+              return { document, kept: unpromotedLimit(config, document) };
             });
             restoredConfig = loaded(globalPlan.effective);
           } else {
@@ -160,7 +161,7 @@ export class FileBackupStorage implements BackupStoragePort {
               try { section.options.validateLayers?.(layers.global[name], config[name]); } catch { return refuse('BACKUP_SET_INVALID'); }
               try { section.options.validateLayers?.(targetGlobal[name], config[name]); } catch { return conflict(name); }
             }
-            if (loaded(targetGlobal, config).approvals.keyFile !== state.keyFile) { config['approvals'] = { ...(config['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile }; changed.add('/approvals/keyFile'); }
+            moved.forEach(pointer => changed.add(pointer)); if (loaded(targetGlobal, config).approvals.keyFile !== state.keyFile) { config['approvals'] = { ...(config['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile }; changed.add('/approvals/keyFile'); }
             restoredConfig = loaded(targetGlobal, config);
           }
           changed.add('/backup/schedule'); content = Buffer.from(JSON.stringify(config, null, 2) + '\n');
@@ -186,9 +187,9 @@ export class FileBackupStorage implements BackupStoragePort {
         }
         await rename(from, to); published = true; await syncDirectory(dirname(to));
       };
-      // The layout decided above still holds right before the first publication (moved or unproven: neither one write nor two is known right).
-      if (targetLayout && this.source.globalConfigPath !== undefined && await configFileIdentity(productResourcePath(layout, 'config'), this.source.globalConfigPath) !== targetLayout)
-        return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath, section: 'config' });
+      // The decided layout holds before the first publication and at the second target's decision (else neither one write nor two is known right).
+      const layoutMoved = async () => targetLayout !== undefined && this.source.globalConfigPath !== undefined && await configFileIdentity(productResourcePath(layout, 'config'), this.source.globalConfigPath) !== targetLayout;
+      if (await layoutMoved()) return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath!, section: 'config' });
       if (globalPlan) globalConfig = await globalPlan.apply(token, preserved, () => { published = true; });
       // Preserve the whole old directory, including stale files absent from the recovery set. Keep ledger-lock's inode throughout.
       for (const resource of BACKUP_RESOURCES) {
@@ -199,6 +200,7 @@ export class FileBackupStorage implements BackupStoragePort {
           if (resource === 'projectIdentity' || resource === 'projectAttachment' && state.schemaVersion !== 3 || resource === 'installationIdentity' && state.schemaVersion === 3) continue;
           if (directoryResources.has(resource)) await ensurePrivateDirectory(from); else return refuse('BACKUP_SET_INVALID');
         }
+        if (resource === 'config' && await layoutMoved()) return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath!, section: 'config' });
         if (resource === 'config' && targetLayout === 'same') continue; // already written once, as the installation layer
         await publish(from, productResourcePath(layout, resource));
       }
@@ -230,18 +232,27 @@ export class FileBackupStorage implements BackupStoragePort {
   }
 }
 
+/** The value at a JSON pointer of the restored config (`/a/0/b`; absent: undefined). */
+const valueAt = (value: unknown, pointer: string) => pointer.split('/').slice(1).reduce<unknown>((at, key) => at !== null && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined, value);
+/** A project layer's installation package-store limit restored into one shared file is never promoted to it (a v3 set cannot show the file was the
+ * installation's): when the file does not end up with that value, it is named among the values the file keeps. */
+function unpromotedLimit(project: Record<string, unknown>, document: Record<string, unknown>): string[] {
+  const pointer = `/${PROJECT_IGNORED_INSTALLATION_PATH.join('/')}`, limit = valueAt(project, pointer);
+  return limit !== undefined && valueAt(document, pointer) !== limit ? [PROJECT_IGNORED_INSTALLATION_PATH.join('.')] : [];
+}
 /** S1 D1: the per-user global config is shared by this user's installations: restore adds only archived sections it lacks, never replaces a present
  * one (`kept`), keeps an unreadable file (ignored by config loading) as `.damaged-<token>` and writes with the config writer (lock, read digest
  * precondition, atomic 0600). Astra 2475 R1: read before any write; `effective` is the layer loaded after restore; no archived layer, no write. */
-async function planGlobalLayer(path: string, archived: Record<string, unknown>, settle?: (merged: Record<string, unknown>) => Record<string, unknown>) {
+async function planGlobalLayer(path: string, archived: Record<string, unknown>,
+  settle?: (merged: Record<string, unknown>, present: Record<string, unknown>) => { document: Record<string, unknown>; kept: readonly string[] }) {
   const current = await readJsonFile(path); if (current.kind === 'io') throw current.error;
   const ready = current.kind === 'ready' && isRecord(current.value) ? current : null, present = ready ? ready.value as Record<string, unknown> : {};
   // `settle` (one shared file only): the archived document fills missing keys inside the file's sections too, then the restore's own fields are set.
   const added = Object.keys(archived).filter(name => !Object.hasOwn(present, name)).sort();
-  const merged = settle ? deepMerge(archived, present) : { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) };
+  const settled = settle?.(deepMerge(archived, present), present);
   // One shared file is written whenever the result differs from it anywhere, also only inside a section; the global step on new sections only.
-  const effective = settle ? settle(merged) : merged, differs = settle ? !isDeepStrictEqual(effective, present) : added.length > 0;
-  const kept = Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])).sort();
+  const effective = settled?.document ?? { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) }, differs = settled ? !isDeepStrictEqual(effective, present) : added.length > 0;
+  const kept = [...Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])), ...settled?.kept ?? []].sort();
   return { path, effective, apply: async (token: string, preserved: string[], effect: () => void): Promise<BackupResult['globalConfig']> => {
     if (!Object.keys(archived).length) return null;
     if (current.kind !== 'absent' && !ready) { const saved = `${path}.damaged-${token}`; effect(); await rename(path, saved); preserved.push(saved); }

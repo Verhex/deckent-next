@@ -1,5 +1,5 @@
 import { composeCore } from '#composition/core/root/index.js';
-import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
+import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, assertDecidedConfigLayout, evaluateConfigWrite, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
   type ConfigDocumentPort, type ConfigSnapshot } from '#engine/index.js';
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openSqliteApprovalStore,
@@ -76,8 +76,9 @@ function configuredConfigApprovals(load: (scopeId: string) => ReturnType<typeof 
         catch (error) { if (isCodedError(error, 'POLICY_DENIED')) return { decision: 'deny' as const, ruleId: error instanceof ConfigApplicationError && typeof error.params?.['ruleId'] === 'string' ? error.params['ruleId'] : null }; throw error; }
       });
     },
-    async admit(input, subject, authorization, personDecision, entry) {
+    async admit(input, subject, authorization, personDecision, entry, decided) {
       const context = await load(input.scopeId), { config, layout, principal } = context;
+      assertDecidedConfigLayout(config, decided); // the card's layout on this very context, before the key or the store opens
       // A producer of approvals (like Run reservation and the agent turn): the integrity key is created on first use.
       const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
       const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite);

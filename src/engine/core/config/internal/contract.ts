@@ -70,8 +70,11 @@ export interface ConfigApprovalPort {
   evaluateMany?(inputs: readonly ConfigWriteInput[]): Promise<readonly ConfigPermissionDecision[]>;
   /** `entry` (display only, never stored or bound; absent: not known): whether the written layer itself holds a value at the key path; when the
    * planned document leaves that layer's own list empty (else null), the marker names that then leave the effective `cli.agentEnvironment` with the
-   * other layer as read now; and whether both layers are one file (then the approval's digest binds that other layer too). */
-  admit(input: ConfigWriteInput, subject: ConfigChangeSubject, authorization: ConfigAuthorization, personDecision?: boolean, entry?: ConfigEntryDisplay): Promise<ConfigApprovalAdmission>;
+   * other layer as read now; and whether both layers are one file (then the approval's digest binds that other layer too).
+   * `layout`: the file layout the card was decided on (one shared file or two; absent: none bound), compared with the context the card is opened
+   * with before its key or store opens (`assertDecidedConfigLayout`). */
+  admit(input: ConfigWriteInput, subject: ConfigChangeSubject, authorization: ConfigAuthorization, personDecision?: boolean, entry?: ConfigEntryDisplay,
+    layout?: 'same' | 'different'): Promise<ConfigApprovalAdmission>;
 }
 /** What `submit` did: applied (with the approval it consumed, if one was needed) or nothing written and an approval pending. */
 export type ConfigChangeOutcome =

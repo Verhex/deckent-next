@@ -4,7 +4,7 @@ import { clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { AUDIT_EVENT_SCHEMA_VERSION, CONFIG_CHANGE_DISPLAY_MAX, encodeCommandProjection, identitySchema, isAiPrincipal, protectedConfigKey, verifiedPrincipalSchema, type AuditEvent } from '#domain/index.js';
-import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, isAgentEnvironmentIndex, isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry } from '#platform/index.js';
+import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, configIdentityOf, isAgentEnvironmentIndex, isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
   type ConfigSnapshot, type ConfigWriteInput, type ConfigWritePermission } from './contract.js';
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
@@ -60,14 +60,18 @@ export class ConfigApplication {
     if (!approvals) return null;
     const pairs = input.keys.flatMap(keyPath => input.layers.map(layer => ({ keyPath, layer })));
     const asked = pairs.filter(pair => configPath(pair.keyPath)[0] !== 'secrets' && !isDerivedConfigPath(pair.keyPath));
-    const project = await this.documents.writeLayer?.('project') ?? 'project'; // one shared file: a project write is decided as an installation write
-    const writes = asked.map(pair => ({ keyPath: pair.keyPath, layer: pair.layer === 'project' ? project : pair.layer, principal: input.principal, scopeId: input.scopeId, commandId: randomUUID() }));
+    // One shared file (measured only when the project layer is asked): a project write is decided as an installation write, and an AI actor's is
+    // refused there, as `submit` refuses it.
+    const shared = input.layers.includes('project') && await this.documents.writeLayer?.('project') === 'global', denied = shared && isAiPrincipal(input.principal);
+    const evaluated = asked.filter(pair => !(denied && pair.layer === 'project'));
+    const writes = evaluated.map(pair => ({ keyPath: pair.keyPath, layer: shared && pair.layer === 'project' ? 'global' as const : pair.layer, principal: input.principal, scopeId: input.scopeId, commandId: randomUUID() }));
     const decided = approvals.evaluateMany ? await approvals.evaluateMany(writes) : await Promise.all(writes.map(write => approvals.evaluate(write)
       .then(value => ({ decision: value.decision, ruleId: value.ruleId }), (error: unknown) => {
         if (isCodedError(error, 'POLICY_DENIED')) return { decision: 'deny' as const, ruleId: null };
         throw error;
       })));
-    const byPair = new Map(asked.map((pair, index) => [`${pair.layer}:${pair.keyPath}`, decided[index]!]));
+    const byPair = new Map([...asked.map(pair => [`${pair.layer}:${pair.keyPath}`, { decision: 'deny' as const, ruleId: null }] as const),
+      ...evaluated.map((pair, index) => [`${pair.layer}:${pair.keyPath}`, decided[index]!] as const)]);
     return pairs.map(pair => {
       const found = byPair.get(`${pair.layer}:${pair.keyPath}`);
       return Object.freeze({ keyPath: pair.keyPath, layer: pair.layer, decision: found?.decision ?? 'refused', ruleId: found?.ruleId ?? null });
@@ -100,9 +104,7 @@ export class ConfigApplication {
   private async submitChanges(action: 'set' | 'unset', asked: readonly ConfigWriteInput[], proposal = false, decidedShared?: boolean): Promise<ConfigChangeOutcome> {
     const unset = action === 'unset', approvals = this.authority.approvals;
     for (const item of asked) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
-    const { inputs, shared } = decidedShared === undefined ? await this.addressed(asked) : { inputs: asked, shared: decidedShared }, input = inputs[0]!;
-    // Owner decision 2026-11-29: an AI actor's or a proposal's project-addressed write of one shared file is refused, before any card.
-    if (shared && (proposal || isAiPrincipal(input.principal))) throw new ConfigApplicationError('POLICY_DENIED');
+    const { inputs, shared } = decidedShared === undefined ? await this.addressed(asked, proposal) : { inputs: asked, shared: decidedShared }, input = inputs[0]!;
     if (!approvals) {
       if (proposal) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
       for (const item of inputs) await this.authority.authorize(item);
@@ -120,7 +122,7 @@ export class ConfigApplication {
       const authorization = await approvals.evaluate(item);
       if (!proposal && authorization.decision === 'allow') { subjects.push(null); continue; }
       const subject = configChangeSubject(preview, item, unset, authorization.ruleId ?? 'policy');
-      const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document));
+      const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document), decidedLayout(item, shared));
       if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
       subjects.push(subject); approvalId = admission.approved.approvalId;
     }
@@ -137,10 +139,12 @@ export class ConfigApplication {
   }
   /** Owner decision 2026-11-29: with one proven file for both layers (unproven: a read hold), a project-addressed write is an installation write: decided on
    * the installation resource, validated, approved and audited as `global` (the layer it really writes), never by project-layer rules. One
-   * observation decides every field of one atomic write; `shared`: some field was re-addressed. */
-  private async addressed(asked: readonly ConfigWriteInput[]): Promise<{ inputs: readonly ConfigWriteInput[]; shared: boolean }> {
+   * observation decides every field of one atomic write; `shared`: some field was re-addressed. An AI actor's or a proposal's re-addressed write
+   * is refused before any card (`POLICY_DENIED`): every caller (preview, set/unset, submit, proposal, catalog) passes here. */
+  private async addressed(asked: readonly ConfigWriteInput[], proposal = false): Promise<{ inputs: readonly ConfigWriteInput[]; shared: boolean }> {
     const project = (item: ConfigWriteInput) => (item.layer ?? 'project') === 'project';
     const shared = asked.some(project) && await this.documents.writeLayer?.('project') === 'global';
+    if (shared && (proposal || asked.some(item => isAiPrincipal(item.principal)))) throw new ConfigApplicationError('POLICY_DENIED');
     return { inputs: shared ? asked.map(item => project(item) ? { ...item, layer: 'global' as const } : item) : asked, shared };
   }
   private admitInput(input: ConfigWriteInput) {
@@ -153,7 +157,6 @@ export class ConfigApplication {
   }
   private async change(asked: ConfigWriteInput, unset: boolean) {
     this.admitInput(asked); const { inputs, shared } = await this.addressed([asked]), input = inputs[0]!;
-    if (shared && isAiPrincipal(input.principal)) throw new ConfigApplicationError('POLICY_DENIED');
     await this.authority.authorize(input);
     return this.write([input], unset, null, [], false, shared);
   }
@@ -199,7 +202,17 @@ export class ConfigApplication {
 }
 /** The address decided before the lock must still hold on a later read: a project write may not meet one shared file, nor a re-addressed write two
  * files (the authority was decided for the other layer). */
-const movedLayout = (input: ConfigWriteInput, snapshot: ConfigSnapshot, shared: boolean) => shared ? !snapshot.oneFile : (input.layer ?? 'project') === 'project' && !!snapshot.oneFile;
+const movedLayout = (input: ConfigWriteInput, snapshot: ConfigSnapshot, shared: boolean) => { const decided = decidedLayout(input, shared); return !!decided && (snapshot.oneFile ?? 'different') !== decided; };
+/** The layout a write's address was decided on: one shared file for a re-addressed write, two for a project write, none bound for an installation one. */
+const decidedLayout = (input: ConfigWriteInput, shared: boolean) => shared ? 'same' as const : (input.layer ?? 'project') === 'project' ? 'different' as const : undefined;
+/** The approval port's check on the context it opens a card with, before its key or store: that context's loader observation shows the layout the
+ * card was decided on (`decided`, from `admit`; none bound: no check). Unproven: a read hold; another layout: the revision hold, no card. */
+export function assertDecidedConfigLayout(config: object, decided: 'same' | 'different' | undefined) {
+  if (!decided) return;
+  const seen = configIdentityOf(config);
+  if (seen !== 'same' && seen !== 'different') throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
+  if (seen !== decided) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
+}
 const packageRows = (document: Record<string, unknown>) => (document['toolchains'] as { packageAllowances?: unknown } | undefined)?.packageAllowances;
 /** alpha.55.1: whether a write of `keyPath` changes a protected root (the AI floor's config roots, ancestors included) — a person's act at a terminal. */
 export const isProtectedConfigWrite = (keyPath: string): boolean => protectedConfigKey(keyPath);

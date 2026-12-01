@@ -34,8 +34,10 @@ export function managedPackageRows(document: Record<string, unknown>) {
   return workerPackageAllowancesSchema.parse(tools?.packageAllowances ?? []);
 }
 
-export async function readManagedPackageRows<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C) {
+/** `layout` (given): the rows' own read must show the layout the caller decided on (one shared file or two). */
+export async function readManagedPackageRows<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, layout?: 'same' | 'different') {
   const snapshot = await ports.snapshotConfig();
+  if (layout && (snapshot.oneFile ?? 'different') !== layout) throw packageRefused();
   const rows = managedPackageRows(snapshot.document);
   if (rows.length && !await ports.rowsArePrivate(context)) throw packageRefused();
   return rows;

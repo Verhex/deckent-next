@@ -60,7 +60,7 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
  * reached two ways). Each path's folder is named by its nearest existing folder (device and inode, so a symlinked or bind-mounted ancestor
  * counts) and the missing names below it: `same` for equal paths, or the same name in one such folder whose entries are both missing or one
  * file; `different` when that is disproven (another name or folder, another file); `unknown` when nothing is proven (a stat error other than a
- * missing entry, a file id of 0, a missing name that is a link, missing names differing only by letter case, one entry seen and the other not).
+ * missing entry, a file id of 0, a parent name that is a file, a missing name that is a link, missing names differing only by letter case, one entry seen and the other not).
  * Two hard links are two entries: the first atomic write splits them. */
 export async function configFileIdentity(a: string, b: string): Promise<'same' | 'different' | 'unknown'> {
   if (a === b) return 'same';
@@ -70,7 +70,8 @@ export async function configFileIdentity(a: string, b: string): Promise<'same' |
   const anchor = async (folder: string) => {
     for (const missing: string[] = []; ; folder = dirname(folder)) {
       const found = await identity(folder, stat);
-      if (found !== 'absent') return found === 'unknown' ? found : { found, missing: JSON.stringify(missing) };
+      // A parent name that is not a folder (a file) proves no folder entry: unproven, as the leaf below it is never measured.
+      if (found !== 'absent') return found === 'unknown' || !found.isDirectory() ? 'unknown' as const : { found, missing: JSON.stringify(missing) };
       if (dirname(folder) === folder || await identity(folder, lstat) !== 'absent') return 'unknown' as const;
       missing.unshift(basename(folder));
     }

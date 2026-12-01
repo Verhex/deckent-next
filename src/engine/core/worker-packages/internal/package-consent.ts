@@ -88,11 +88,13 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     await verifyPackagePerson(ports, current, scopeId, row);
     return { status: 'active' as const, ...exact };
   }
-  // The package document, its digest and the activity version are read under one partition lock, after the replay check.
+  // Under one partition lock: the command's own intent (its seal verified) before a repeat answers, then the package document, its digest
+  // and the activity version after the replay check.
   const read = await withPackagePartition(ports, context, partition, async audit => {
     const before = packageActivity(audit, scopeId, partition), publication = packagePublication(audit, scopeId, partition, commandId);
+    const intent = audit.load(scopeId, packageIntentId(partition, commandId));
     const replay = publication ? await replayDecision(context, audit, publication, before) : undefined;
-    return replay ? { replay } : { before, intent: audit.load(scopeId, packageIntentId(partition, commandId)), snapshot: await ports.snapshotConfig() };
+    return replay ? { replay } : { before, intent, snapshot: await ports.snapshotConfig() };
   });
   if ('replay' in read) return read.replay;
   const { before, intent, snapshot } = read;
@@ -169,6 +171,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     return { answer };
   });
   if (!await answer) return { status: 'declined' as const };
+  sameLayout(await ports.snapshotConfig()); // the card's layout still holds after the person's answer, before its approval and seal
 
   const subject: ConfigChangeSubject = { kind: 'config-change', layer, commandId, action: 'set', keyPath,
     before: String(before.version), after: basis, valueDigest: basis, expectDigest: intent?.event.subject.kind === 'config-change' ? intent.event.subject.beforeDigest : snapshot.digest, ruleId: decisionPolicy.ruleId ?? 'policy' };
@@ -197,7 +200,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
       return replay;
     }
     const fresh = await ports.snapshotConfig();
-    sameLayout(fresh); // also before a recovered publication's activity row
+    sameLayout(fresh);
     const evidence = await verifyPackagePerson(ports, current, scopeId, row, true);
     if (activity.latest?.sequence !== before.latest?.sequence || activity.version + 1 !== version) throw packageRefused();
     const now = await ports.prepare(current, scopeId);
@@ -213,7 +216,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
       if (!recovered) {
         if (evidence.expectDigest !== fresh.digest) throw packageRefused();
         await publishPackageRows(documents, input, shared, current, audit, partition, fresh.digest, [...own.filter(record => record.partition !== partition), row], decisionId);
-      }
+      } else { const last = await ports.snapshotConfig(); sameLayout(last); if (last.digest !== fresh.digest) throw packageRefused(); } // the activity row's own observation
       recordPackagePublication(audit, current, scopeId, partition, commandId, row, 'grant');
       return { status: 'active' as const, decisionId, version };
     });
