@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { type ModelConnectCommand, type ModelReference, type ProviderCatalogDocument } from '#domain/index.js';
 import { evaluateConfigWrite, subscriptionActor, ModelCatalogPolicyAuthorization, ModelActivationPolicyAuthorization, ModelConnectApplication, type ModelConnectPorts } from '#engine/index.js';
 import { discoveredProviderCatalog, providerDiscoveryChannel, nativeCliHeadlessDefinitionSchema, localPrincipalChannel, localPrincipalPeer, SIWC_INFERENCE, type ProviderConnectKind } from '#adapters/index.js';
-import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { assertConfigLayout, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import { assertConfiguredActivationWitness, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -21,10 +21,11 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
     if (result) return result;
     const pending = readCatalog(channelId); catalogs.set(channelId, pending); return pending;
   };
-  // The config pre-check decides the layer the final writer will (one proven shared file: the installation layer; unproven: a read hold).
-  let projectWrites: 'global' | 'project' = 'project';
+  // The first config read decides the layer the final writer will (one proven shared file: the installation layer; unproven: a read hold); every later
+  // read of this connect, also the one before each child effect (`beforeWrite`: adapter, catalog, activation, config), must show that layout.
+  let projectWrites: 'global' | 'project' | undefined;
   const read = async () => { const [context, layer] = await Promise.all([loadConfiguredScopeContext(root, scopeId, options, 'read'), configuredWriteLayer(root, options, 'project')]);
-    projectWrites = layer; return context; };
+    assertConfigLayout(layer === 'global' ? 'same' : 'different', projectWrites && { layout: projectWrites === 'global' ? 'same' : 'different' }); projectWrites = layer; return context; };
   let initial: Context | undefined;
   const channel = localPrincipalChannel(), peer = localPrincipalPeer();
   let witnessed = false;
@@ -50,7 +51,7 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
   const chat = (context: Context, reference: ModelReference) =>
     new ModelActivationPolicyAuthorization(contextPolicySource(context, context.document)).authorize('activate', { scopeId, reference }, context.principal);
   const config = (context: Context, writes: readonly { layer: 'global' | 'project'; keyPath: string }[]) => {
-    for (const item of writes) evaluateConfigWrite(context.document, context.principal, { ...item, layer: item.layer === 'project' ? projectWrites : item.layer,
+    for (const item of writes) evaluateConfigWrite(context.document, context.principal, { ...item, layer: item.layer === 'project' ? projectWrites ?? 'project' : item.layer,
       commandId: command.commandId, scopeId, principal: context.principal });
   };
   const workerFacts = async (reference: ModelReference, registration: ProviderCatalogDocument | null, reading = inspect) =>

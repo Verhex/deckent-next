@@ -5,7 +5,8 @@ import { join, resolve } from 'node:path';
 import type { VerifiedPrincipal } from '#domain/index.js';
 import { gitCommittedInputSource, resolveGitWorkTarget, selectWorkTarget } from '#adapters/core/git-workspace/index.js';
 import { authorizeWorkTargetUse, type PackageKnownSecrets, type PolicySource } from '#engine/index.js';
-import { ErrorRegistry, loadConfig, prepareProductDirectory, withConfigWriteLock, type ConfigLoadOptions, type DeckentConfig, type ProductLayout } from '#platform/index.js';
+import { assertConfigLayout, configIdentityOf, ErrorRegistry, loadConfig, prepareProductDirectory, withConfigWriteLock, type ConfigLayoutBinding, type ConfigLoadOptions, type DeckentConfig,
+  type ProductLayout } from '#platform/index.js';
 import { codingPreparedInput, produceCodingPackageList } from './prepared-input.js';
 
 type Context = Readonly<{ config: DeckentConfig; layout: ProductLayout; installationLayout: ProductLayout; principal: VerifiedPrincipal }>;
@@ -45,11 +46,13 @@ export async function openPreparedPackageInput(root: string, context: Context, s
       if (current.workTarget !== workTarget || current.file.commit !== file.commit)
         throw ErrorRegistry.createError('NATIVE_WORKER_LOCKFILE_CHANGED');
     },
-    async seal(reference: Parameters<typeof source.seal>[1]) {
+    /** `bound`: the sealing command's config file layout, checked on the capacity read's own config, under the store lock before a new object is staged. */
+    async seal(reference: Parameters<typeof source.seal>[1], bound?: ConfigLayoutBinding) {
       return source.seal(await prepareProductDirectory(context.installationLayout, 'artifacts'), reference, {
         run: (store, work) => withConfigWriteLock(store, work, execution.secretGate.timeoutMs),
         async maxBytes() {
           const fresh = await loadConfig(root, { ...options, heal: false, force: true });
+          assertConfigLayout(configIdentityOf(fresh), bound);
           return fresh.installation.sealedPackageStoreMaxBytes;
         },
       });

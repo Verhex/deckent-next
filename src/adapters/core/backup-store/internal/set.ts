@@ -130,8 +130,9 @@ export async function createBackupSet(layout: ProductLayout, projectRoot: string
     await writePrivate(join(staging, 'MANIFEST.sha256'), payload.join('') + manifestLine(await digestFile(join(staging, 'authority.key.enc')), 'authority.key.enc'));
     const verified = await verifyBackupSet(staging, passphrase, limits);
     const result = { ...verified.result('create'), set }; verified.close();
-    // Staging is private, sibling and fully verified; a partial set is never published.
+    // Staging is private, sibling and fully verified; a partial set is never published, nor a one-file split whose layout no longer holds.
     if (await lstat(set).catch(() => null)) return refuse('BACKUP_SET_EXISTS');
+    await config?.recheck?.();
     await rename(staging, set); await syncDirectory(dirname(set)); return result;
   } finally { await rm(staging, { recursive: true, force: true }); }
 }

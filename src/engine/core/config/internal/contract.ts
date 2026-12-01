@@ -1,7 +1,7 @@
 import type { ConfigSchemaNode } from './schema-node.js';
 import { DeckentError, ErrorRegistry, type Params } from '#platform/index.js';
 import type { ApprovalSubject, AuditEvent, VerifiedPrincipal } from '#domain/index.js';
-import type { DeckentConfig } from '#platform/index.js';
+import type { ConfigLayoutBinding, DeckentConfig } from '#platform/index.js';
 import type { Environment } from '#platform/index.js';
 export type ConfigLayer = 'project' | 'global';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ConfigSource = 'default' | ConfigLayer | 'env';
@@ -38,7 +38,8 @@ export interface ConfigDocumentPort {
 export interface ConfigAuthorityPort {
   /** Allow-only authorization (`require-approval` is `POLICY_APPROVAL_UNSUPPORTED`): `set`/`unset` and every caller without approvals. */
   authorize(input: ConfigWriteInput): Promise<string>;
-  audit(event: AuditEvent): Promise<void>;
+  /** `bound`: the layout the write was decided on, checked on the context the event is recorded with (`assertConfigLayout`), before it is. */
+  audit(event: AuditEvent, bound?: ConfigLayoutBinding): Promise<void>;
   /** T3 L2: the approval-aware write path of `submit`; absent, `submit` behaves as `set`/`unset`. */
   readonly approvals?: ConfigApprovalPort;
   /** S4B-7: a check of the effective configuration before and after one change (a protected switch whose measured preconditions must hold);
@@ -71,10 +72,10 @@ export interface ConfigApprovalPort {
   /** `entry` (display only, never stored or bound; absent: not known): whether the written layer itself holds a value at the key path; when the
    * planned document leaves that layer's own list empty (else null), the marker names that then leave the effective `cli.agentEnvironment` with the
    * other layer as read now; and whether both layers are one file (then the approval's digest binds that other layer too).
-   * `layout`: the file layout the card was decided on (one shared file or two; absent: none bound), compared with the context the card is opened
-   * with before its key or store opens (`assertDecidedConfigLayout`). */
+   * `bound`: the file layout the card was decided on (one shared file or two; absent: none bound), checked on the context the card is opened or
+   * found with, before its key or store opens (`assertConfigLayout`): on the first admission and again on the approved retry under the write lock. */
   admit(input: ConfigWriteInput, subject: ConfigChangeSubject, authorization: ConfigAuthorization, personDecision?: boolean, entry?: ConfigEntryDisplay,
-    layout?: 'same' | 'different'): Promise<ConfigApprovalAdmission>;
+    bound?: ConfigLayoutBinding): Promise<ConfigApprovalAdmission>;
 }
 /** What `submit` did: applied (with the approval it consumed, if one was needed) or nothing written and an approval pending. */
 export type ConfigChangeOutcome =

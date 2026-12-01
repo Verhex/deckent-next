@@ -53,8 +53,8 @@ export async function readJsonFile(path: string): Promise<JsonRead> {
 export function serializeJsonDocument(value: unknown): string {
   return `${JSON.stringify(value, (_key, item: unknown) => item === undefined ? null : item, 2)}\n`;
 }
-export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  await writeTextAtomic(path, serializeJsonDocument(value));
+export async function writeJsonAtomic(path: string, value: unknown, beforeRename?: () => Promise<void>): Promise<void> {
+  await writeTextAtomic(path, serializeJsonDocument(value), beforeRename);
 }
 /** Whether two paths name one directory entry, the one `writeTextAtomic` replaces (the reader refuses a final symlink, so only a directory can be
  * reached two ways). Each path's folder is named by its nearest existing folder (device and inode, so a symlinked or bind-mounted ancestor

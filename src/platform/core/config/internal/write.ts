@@ -40,14 +40,15 @@ export async function pruneConfigBackups(path: string, keep = getConfigFieldDefa
   const prior = regular.filter(name => name !== protectedName);
   for (const name of prior.slice(keep - (protectedName === undefined ? 0 : 1))) await unlink(join(dirname(path), name));
 }
-export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigLockOptions = {}): Promise<void> {
+/** `beforeRename`: runs under the write lock, after the preimage check, right before the file is replaced (the caller's last check of that effect). */
+export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigLockOptions & { beforeRename?: () => Promise<void> } = {}): Promise<void> {
   const validated = validateConfig(deepMerge(createDefaultConfig(), versionedConfig(config))).config;
   await withConfigWriteLock(path, async () => {
     const before = await readJsonFile(path);
     if (before.kind === 'io') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: before.error });
     const expected = expectedDigest === undefined ? before.kind === 'absent' ? null : before.digest : expectedDigest;
     await assertConfigPreimage(path, expected);
-    await writeJsonAtomic(path, versionedConfig(config));
+    await writeJsonAtomic(path, versionedConfig(config), options.beforeRename);
   }, validated.configFile.writeLockTimeoutMs, options);
 }
 export async function saveGlobalConfig(config: JsonRecord, options: PathContext & ConfigLockOptions = {}): Promise<void> {

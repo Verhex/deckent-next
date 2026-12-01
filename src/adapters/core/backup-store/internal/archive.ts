@@ -1,7 +1,7 @@
 import { BACKUP_RESOURCES, packBackupState, type BackupState, type BackupLimits } from '#engine/index.js';
 export { splitArchivedConfig, archivedConfigDocument, BACKUP_RESOURCES, packBackupState, unpackBackupState as unpackState } from '#engine/index.js';
 export type { BackupState, BackupLimits } from '#engine/index.js';
-import { isRecord, productResourcePath, sameConfigFile, type ProductLayout, type ProductResource } from '#platform/index.js';
+import { assertConfigLayout, configFileIdentity, isRecord, productResourcePath, type ProductLayout, type ProductResource } from '#platform/index.js';
 import { lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPrivate, refuse } from './files.js';
@@ -30,20 +30,23 @@ export async function archiveState(layout: ProductLayout, projectRoot: string, i
   return packBackupState({ createdAt, installationId, projectRoot, layoutRoot: layout.root, resources: layout.resources, keyFile }, entries, config?.global ?? null, total, limits.maxTotalBytes);
 }
 export const directoryResources = new Set<ProductResource>(['installationIdentity', 'projectIdentity', 'audit', 'artifacts']);
-export interface BackupConfigLayers { readonly project: Buffer; readonly global: Buffer | null }
+/** `recheck` (a one-file split): the set's publication measures again, right before it, that both paths are still the one file the split was read as. */
+export interface BackupConfigLayers { readonly project: Buffer; readonly global: Buffer | null; readonly recheck?: () => Promise<void> }
 /** The authored layers, each as written (no secret reference resolved, nothing merged): the project layer and the per-user global layer. */
 export async function readBackupConfig(projectPath: string, globalPath: string, limits: BackupLimits): Promise<BackupConfigLayers> {
   const read = async (path: string) => {
     try { return JSON.parse((await readPrivate(path, limits.maxFileBytes)).toString('utf8')) as unknown; }
     catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null; throw error; }
   };
-  const [project, global] = [await read(projectPath), await read(globalPath)];
+  // The source layout is observed once, before the bytes are read: a split decided on it is checked again right before the set is published.
+  const identity = await configFileIdentity(projectPath, globalPath), [project, global] = [await read(projectPath), await read(globalPath)];
   const bytes = (value: unknown) => { const out = Buffer.from(JSON.stringify(value)); return out.length > limits.maxFileBytes ? refuse('BACKUP_LIMIT') : out; };
-  // One file for both layers is the installation layer, archived once as the global layer; the project layer keeps only
-  // its package allowances, the project's own consent. An attached project's file names its shared registration in the project document,
-  // the only config a v3 set carries: kept there.
+  // One file for both layers is the installation layer, archived once as the global layer; the project layer keeps only the project's own:
+  // its package allowances (its consent) and its work targets (moved to a restore's new root, also into a folder with two config files). An
+  // attached project's file names its shared registration in the project document, the only config a v3 set carries: kept there.
   const shared = isRecord(project) && isRecord(project['installation']) && project['installation']['sharedRegistrationId'] !== undefined;
-  const rows = isRecord(project) && isRecord(project['toolchains']) ? project['toolchains']['packageAllowances'] : undefined;
-  if (!shared && await sameConfigFile(projectPath, globalPath)) return { project: bytes(rows === undefined ? {} : { toolchains: { packageAllowances: rows } }), global: global === null ? null : bytes(global) };
+  const own = (section: string, key: string) => isRecord(project) && isRecord(project[section]) && project[section][key] !== undefined ? { [section]: { [key]: project[section][key] } } : {};
+  if (!shared && identity === 'same') return { project: bytes({ ...own('toolchains', 'packageAllowances'), ...own('execution', 'workTargets') }), global: global === null ? null : bytes(global),
+    recheck: async () => assertConfigLayout(await configFileIdentity(projectPath, globalPath), { layout: 'same', refusal: 'BACKUP_STATE_CHANGED', unproven: 'BACKUP_STATE_CHANGED' }) };
   return { project: bytes(project ?? {}), global: global === null ? null : bytes(global) };
 }

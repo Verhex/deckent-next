@@ -257,9 +257,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   or approval request, before its card or write; a worker package grant or withdrawal, before its lock, card or write; a Run with a worker
   package list (also in a two-file install, which before asked for approval), before its package input is prepared; a package use (Run
   admission or Attempt opening), before its use record; a Run's use of a stored allowance, when its package lock is held, before the package
-  input is prepared again there or a changed one is retired; a model-use grant, before its record lock and pending lease; the installation's authority check of a custom policy while a config publication is pending, before the terminal witness; a toolchain refresh records `failed` with this code (its state and an audit file), and that state stays until the next refresh.
+  input is prepared again there or a changed one is retired; a model-use grant, before its record lock and pending lease (it does not measure the layout again later: when the target's layout changes
+  while the grant holds the registration and inspects the source preparation, its pending lease can be written before the first config field
+  write checks the layout again, and a grant refused there can leave that pending lease, as before this change); the installation's authority check of a custom policy while a config publication is pending, before the terminal witness; a toolchain refresh tries to record `failed` with this code (its state and an audit file; both writes are best effort, so either can be missing), and a recorded state stays until the next refresh.
   Monitor's config map then shows the project file's sections, as before (only a proven one file shows none). A restore stops with `BACKUP_TARGET_CONFIG_CONFLICT` before its restore
-  hold, and measures again right before its first publication and before it writes the project config after the installation file. Run the command again once the file system answers; on a file system that
+  hold, and measures again under the installation file's write lock right before that file is replaced and right before it publishes the project config. Run the command again once the file system answers; on a file system that
   reports file id 0 these commands keep stopping. A config folder that does not exist yet counts by its nearest existing parent folder and
   the names below it, so a fresh project and a global home not yet created under different names are two files, as before; missing names
   that differ only in letter case, or a missing name that is a link, prove neither and stop the same way. In such a
@@ -270,22 +272,32 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   AI actor's write or proposal addressed to the project layer is refused before any card (`POLICY_DENIED`). A write or proposal addressed
   to the installation (`global`) layer follows the installation rule exactly as with two files (an AI proposal still needs the person's
   approval on a "(global)" card). One atomic write decides its layer once for all of its fields. A write whose file layout (one file or two) changes after its check is refused when deckent reads the file again, before an approval card,
-  when the approval is opened and under the write lock (`CONFIG_CONCURRENT_REVISION_HOLD`). The preview and the `/config` permission view
-  follow the same rule (an AI actor's project row there shows the refusal) and measure the layout only when the project layer is asked. A pending approval made for the project address before this change is
+  when the approval is opened or found again (also on the approved retry under the write lock), when its audit record is written and under
+  the write lock (`CONFIG_CONCURRENT_REVISION_HOLD`). A model connect decides the layout at its first config read; every later read, also
+  the one right before each of its effects (adapter record, catalog registration, activation, config write), must show it (else
+  `CONFIG_CONCURRENT_REVISION_HOLD`, before that effect). The preview and the `/config` permission view follow the same rule (an AI actor's
+  project row there shows the refusal); their check of the write address measures the layout only when the project layer is asked, while the
+  preview's own config read, for either layer, holds on an unproven layout (`CONFIG_READ_IO_HOLD`) and refuses one that differs from its
+  address decision (`CONFIG_CONCURRENT_REVISION_HOLD`). A pending approval made for the project address before this change is
   not applied; when the installation rule asks for approval, the same command opens a new one. A worker package allowance stays the
   project's own consent: its row, its sealed decision and its audit record name the project layer as before, and a new Run uses it. Granting
   or withdrawing it there needs installation write authority for `toolchains.packageAllowances` in every scope, also for a scope administrator's
   withdrawal (else `POLICY_DENIED`; a withdrawal whose rule asks for approval: `POLICY_APPROVAL_UNSUPPORTED`, as before); only a person at the
   terminal can do it, never an AI actor (without the terminal witness `AUTHORITY_WITNESS_REQUIRED`, which comes first). Its own card, the
   person's witnessed consent, opens for a new change that passed these checks and says it is written to the installation (global)
-  configuration; a repeat of a finished command and a withdrawal of an allowance that is not there return without a card. The file's layout is checked again when the allowance's config is read under its package lock, before a withdrawal is recorded,
-  after the person answers a grant card (before its approval and seal), before a grant is published, right before an interrupted grant's
-  completion is recorded, and under the config write lock; a layout proven changed there, or a general config write that tries to change the
-  stored allowances, is refused (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), while a layout that cannot be proven there stops with
-  `CONFIG_READ_IO_HOLD`. A repeat of a finished command verifies the command's own sealed record first, as before (`AUDIT_INTEGRITY`). A withdrawal refused before it is
+  configuration; a repeat of a finished command and a withdrawal of an allowance that is not there return without a card. The file's layout is checked again when the allowance's config is read under its package lock,
+  and then by each step that records something, on its own reading, right before it: the grant card's approval when it is opened and when it
+  is decided after the person's answer (these measure only the file identity, so an installation file that cannot be read at that moment does
+  not stop them), the seal's read of the package store limit, the config write lock, and every package activity record (a grant, completed
+  normally or after an interruption, a withdrawal, a retirement, a Run admission or an Attempt opening, the last two after their work target
+  and object checks); a layout proven changed there, or a general config write that tries to change the stored allowances, is refused
+  (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), while a layout that cannot be proven there stops with `CONFIG_READ_IO_HOLD`. What an earlier step
+  recorded stays: an approval decided or a package list sealed before a later refusal (the same command reuses them), and a grant refused at
+  its activity record after its config publication leaves its row in the file unusable (a Run is refused, `NATIVE_WORKER_DEPENDENCIES_REFUSED`)
+  until the same command is run again on the decided layout. A repeat of a finished command verifies the command's own sealed record first, as before (`AUDIT_INTEGRITY`). A withdrawal refused before it is
   recorded leaves the allowance in use. Once recorded, a withdrawal is effective even when its publication is then refused or interrupted,
-  as before this change (for example the file changed meanwhile, or between that last check and the config write lock its layout changed or became
-  unproven, `CONFIG_READ_IO_HOLD`);
+  as before this change (for example the file changed meanwhile or its layout was proven changed at the config write lock,
+  `NATIVE_WORKER_DEPENDENCIES_REFUSED`, or it could not be proven there, `CONFIG_READ_IO_HOLD`);
   run it again to remove the row from the file. A corrupt project file that
   loading reads as a file of its own is replaced by defaults only when, under its write lock, it is still proven to be one; otherwise loading
   stops (`CONFIG_FILE_INVALID`) and the file is kept. When loading already reads the file as the shared one, a corrupt file is the
@@ -301,19 +313,26 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   edit's card, rewrite the shared config file through such a name, its stored package allowances included; and the open (full-access)
   Bubblewrap view pins the real folders behind its protective mounts but not such a link's own name, which a command there can then change,
   so a later config write by name may follow it. A backup (v2 set) of such a folder archives the file once, as the installation
-  layer, with its package allowances as the project's rows; an attached project's set (v3) keeps it as its project config, as before. A
+  layer, with the project's own package allowances and work targets also as its project layer; it measures the layout before it reads the
+  file and again right before the set is published, and stops without a set (`BACKUP_STATE_CHANGED`) when the folder's two config paths are
+  then no longer proven one file. An attached project's set (v3) keeps the file as its project config, as before. A
   restore into such a folder moves the set's paths under its old project or data root to the new ones, also those of the installation layer,
-  and reports each path it changed in the file; it keeps the file's keys, adds the set's missing ones (also inside a section, package allowances included) and sets
+  and reports each path whose moved value it wrote into the file (a value the file or the project layer holds there wins and is not reported;
+  a key holding `/` or `~` is encoded in the reported pointer); it keeps the file's keys, adds the set's missing ones (also inside a section, package allowances included) and sets
   the restored layout, scheduler and key name, and writes the file once whenever that result differs from it, a difference inside a section
-  included. A v2 set taken from such a folder, restored into a folder with two config files, fills only the installation file's missing
-  sections, unmoved as for any installation layer, and the project file receives the set's package allowances; a set taken before this change, or one taken while deckent could not
+  included. A v2 set taken from such a folder, restored into a folder with two config files, gives the project file the set's package
+  allowances and work targets, the work targets moved to the new root and reported, and fills only the installation file's missing sections,
+  unmoved as for any installation layer; a set taken before this change, or one taken while deckent could not
   prove the folder's two config paths are one file (two names for one entry that pass the backup's path checks, such as a bind mount, and a
   file-system error or file id 0: the whole file is then archived as both layers, as before this change), also fills the project file. An
   attached project's (v3) set holds the file as its project config: restored into such a folder, an `installation.sealedPackageStoreMaxBytes`
-  it holds does not come back (a project value of it is ignored, and the set cannot show whether the file was the installation's); the target
-  file keeps its own value, if it has one, and the restore names `installation.sealedPackageStoreMaxBytes` among the values the file keeps.
+  it holds does not come back (a project value of it is ignored, and the set cannot show whether the file was the installation's); whenever the file
+  does not end up with the set's value, the restore names `installation.sealedPackageStoreMaxBytes` among the values not restored from the set
+  (`kept`): the file keeps its own value or, without one, the default applies (a file that already holds the same value is not named).
   If the restore's layout changes after it wrote the installation file, it stops before the project config and reports an incomplete
-  restore (`BACKUP_RESTORE_INCOMPLETE`; the restore hold stays until a restore completes). Taking a backup refuses
+  restore (`BACKUP_RESTORE_INCOMPLETE`; the restore hold stays until a restore completes). A write of the installation file refused before
+  the file is replaced (for example its lock cannot be taken) has published nothing: the restore stops with `BACKUP_IO` (that refusal as its cause) and withdraws a
+  restore hold it created; a failure from the replacement on counts as published (`BACKUP_RESTORE_INCOMPLETE`). Taking a backup refuses
   a config path reached through a linked parent folder, as before.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.

@@ -1,5 +1,5 @@
 import type { AttemptIdentity, ExecutionProfileDefinition, NativeNodeDependencyParameters, NativeNodeDependencyReference, RunSnapshot, VerifiedPrincipal } from '#domain/index.js';
-import type { DeckentConfig, IntegrityAuthority, KnownSecretSnapshot, ProductLayout } from '#platform/index.js';
+import type { ConfigLayoutBinding, DeckentConfig, IntegrityAuthority, KnownSecretSnapshot, ProductLayout } from '#platform/index.js';
 import type { ApprovalCommand, ApprovalStore } from '#engine/core/approval/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
 import type { ConfigDocumentPort, ConfigSnapshot } from '#engine/core/config/index.js';
@@ -42,7 +42,8 @@ export interface PreparedPackageInput {
   review(): Promise<{ digest: string; manifest: { schemaVersion: 2; entries: readonly PackageManifestEntry[] } }>;
   withCurrentSecrets<T>(work: () => Promise<T>): Promise<T>;
   assertCurrent(): Promise<void>;
-  seal(reference: Omit<NativeNodeDependencyReference, 'state' | 'approval'> & { approval: { scopeId: string } }): Promise<unknown>;
+  /** `bound`: the config file layout the sealing command decided on, checked on the capacity read's own config before the object is staged. */
+  seal(reference: Omit<NativeNodeDependencyReference, 'state' | 'approval'> & { approval: { scopeId: string } }, bound?: ConfigLayoutBinding): Promise<unknown>;
 }
 export interface WorkerPackagePorts<C extends PackageContext> {
   loadScope(scopeId: string, access: ScopeAccess): Promise<C>;
@@ -57,9 +58,11 @@ export interface WorkerPackagePorts<C extends PackageContext> {
   lockPartition<T>(context: C, partition: string, work: () => Promise<T>): Promise<T>;
   withAudit<T>(context: C, work: (audit: AuditApplication) => Promise<T>, createKey?: boolean, access?: ScopeAccess): Promise<T>;
   lockPolicy<T>(context: C, work: () => Promise<T>): Promise<T>;
-  withApprovals<T>(context: C, createKey: boolean, work: (store: ApprovalStore, integrity: IntegrityAuthority) => T | Promise<T>): Promise<T>;
+  /** `bound` (an approval this command opens): its config file layout, checked on a fresh measurement before the key or the store opens. */
+  withApprovals<T>(context: C, createKey: boolean, work: (store: ApprovalStore, integrity: IntegrityAuthority) => T | Promise<T>, bound?: ConfigLayoutBinding): Promise<T>;
   witness(operation: string): Promise<void>;
-  decideApproval(input: ApprovalCommand): Promise<unknown>;
+  /** `bound`: the deciding command's config file layout, checked on the decision's own context before its key or store opens. */
+  decideApproval(input: ApprovalCommand, bound?: ConfigLayoutBinding): Promise<unknown>;
   readonly secrets: PackageSecretPort;
   prepare(context: C, scopeId: string, pinnedCommit?: string, known?: PackageKnownSecrets): Promise<PreparedPackageInput>;
   verifyObject(context: C, reference: NativeNodeDependencyReference, known: PackageKnownSecrets): Promise<() => Promise<void>>;

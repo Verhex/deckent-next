@@ -1,10 +1,10 @@
 import { composeCore } from '#composition/core/root/index.js';
-import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, assertDecidedConfigLayout, evaluateConfigWrite, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
+import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
   type ConfigDocumentPort, type ConfigSnapshot } from '#engine/index.js';
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openSqliteApprovalStore,
   resolveTerminalModel, type TerminalModelChoice } from '#adapters/index.js';
-import { isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { assertConfigLayout, configIdentityOf, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { configuredMemoryRolloutPrecondition } from '#composition/core/memory-rollout/index.js';
 export async function resolveConfiguredConfigPrincipal(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<VerifiedPrincipal> {
@@ -38,7 +38,8 @@ export function createConfiguredConfigApplication(projectRoot: string, options: 
   const load = (scopeId: string) => loadConfiguredScopeContext(projectRoot, scopeId, { ...options, force: true, heal: false }, 'write');
   // S4B-7: the protected memory live switches are written only when their measured rollout criteria hold (every write path builds this app).
   return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, options),
-    async audit(event) { await withScopeAudit(await load(event.scopeId), audit => { audit.record(event); }); },
+    // The decided layout on the context the event is recorded with, before it is (as the approval port's own check).
+    async audit(event, bound) { const context = await load(event.scopeId); assertConfigLayout(configIdentityOf(context.config), bound); await withScopeAudit(context, audit => { audit.record(event); }); },
     precondition: configuredMemoryRolloutPrecondition(projectRoot, options), witness: configPersonWitness(witness) });
 }
 
@@ -76,9 +77,9 @@ function configuredConfigApprovals(load: (scopeId: string) => ReturnType<typeof 
         catch (error) { if (isCodedError(error, 'POLICY_DENIED')) return { decision: 'deny' as const, ruleId: error instanceof ConfigApplicationError && typeof error.params?.['ruleId'] === 'string' ? error.params['ruleId'] : null }; throw error; }
       });
     },
-    async admit(input, subject, authorization, personDecision, entry, decided) {
+    async admit(input, subject, authorization, personDecision, entry, bound) {
       const context = await load(input.scopeId), { config, layout, principal } = context;
-      assertDecidedConfigLayout(config, decided); // the card's layout on this very context, before the key or the store opens
+      assertConfigLayout(configIdentityOf(config), bound); // the card's layout on this very context, before the key or the store opens
       // A producer of approvals (like Run reservation and the agent turn): the integrity key is created on first use.
       const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
       const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite);

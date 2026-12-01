@@ -59,6 +59,17 @@ const observedIdentity = new WeakMap<object, Awaited<ReturnType<typeof configFil
 /** Product-internal, never in the SDK: the config file identity the loader itself observed when it produced `config` (undefined: not the loader's
  * value). A reader derives its layers from this one observation; no caller supplies one. */
 export const configIdentityOf = (config: object) => observedIdentity.get(config);
+/** The config file layout a command decided on (one shared file or two), carried to each component that performs one of its durable effects,
+ * with that effect's own refusal for another proven layout (`unproven`: for an unproven one; `params`: the refusal's). */
+export type ConfigLayoutBinding = Readonly<{ layout: 'same' | 'different'; refusal?: string; unproven?: string; params?: Record<string, string> }>;
+/** The one check of a carried layout: the effect's owner makes it on its own observation (the loader's identity of its config, its snapshot's or a
+ * fresh measurement), inside its own lock or context, right before that effect. Nothing carried: nothing bound. Unproven: a read hold unless the
+ * binding names another code; another proven layout: the binding's refusal (default: the revision hold). */
+export function assertConfigLayout(seen: string | undefined, bound: ConfigLayoutBinding | undefined): void {
+  if (!bound) return;
+  const proven = seen === 'same' || seen === 'different', code = proven ? bound.refusal ?? 'CONFIG_CONCURRENT_REVISION_HOLD' : bound.unproven ?? 'CONFIG_READ_IO_HOLD';
+  if (!proven || seen !== bound.layout) throw ErrorRegistry.createError(code, bound.params ? { params: bound.params } : {});
+}
 const cache = new Map<string, Cached>();
 export function clearConfigCache(): void { cache.clear(); }
 async function stamp(path: string): Promise<string> {

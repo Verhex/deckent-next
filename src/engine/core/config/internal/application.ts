@@ -4,7 +4,8 @@ import { clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { AUDIT_EVENT_SCHEMA_VERSION, CONFIG_CHANGE_DISPLAY_MAX, encodeCommandProjection, identitySchema, isAiPrincipal, protectedConfigKey, verifiedPrincipalSchema, type AuditEvent } from '#domain/index.js';
-import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, configIdentityOf, isAgentEnvironmentIndex, isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry } from '#platform/index.js';
+import { AGENT_ENVIRONMENT_KEY, agentEnvironmentFloor, assertConfigLayout, isAgentEnvironmentIndex, isCodedError, digestText, serializeJsonDocument, sha256, ErrorRegistry,
+  type ConfigLayoutBinding } from '#platform/index.js';
 import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPort, type ConfigChangeOutcome, type ConfigChangeSubject, type ConfigDocumentPort, type ConfigEntryDisplay,
   type ConfigSnapshot, type ConfigWriteInput, type ConfigWritePermission } from './contract.js';
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
@@ -39,9 +40,10 @@ export class ConfigApplication {
   }
   /** Read-only governed preview. Uses the same planner, layer validation and policy as submit; grants no write authority. */
   async preview(action: 'set' | 'unset', asked: ConfigWriteInput) {
-    this.admitInput(asked); const input = (await this.addressed([asked])).inputs[0]!;
+    this.admitInput(asked); const { inputs, shared } = await this.addressed([asked]), input = inputs[0]!;
     if (this.authority.approvals) await this.authority.approvals.evaluate(input); else await this.authority.authorize(input);
-    const snapshot = await this.documents.snapshot(input.layer ?? 'project');
+    // The snapshot it previews must show the layout its address was decided on, as submit's does.
+    const snapshot = await this.documents.snapshot(input.layer ?? 'project'); assertConfigLayout(snapshot.oneFile ?? 'different', layoutOf(input, shared));
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
     const document = planConfigChange(snapshot.document, input.keyPath, input.value, action === 'unset');
     await this.check(input, snapshot, document);
@@ -113,7 +115,7 @@ export class ConfigApplication {
     const decisions = await Promise.all(inputs.map(item => approvals.evaluate(item)));
     if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, [], false, shared), approvalId: null };
     const preview = await this.documents.snapshot(input.layer ?? 'project');
-    if (movedLayout(input, preview, shared)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD'); // before any card is admitted
+    assertConfigLayout(preview.oneFile ?? 'different', layoutOf(input, shared)); // the snapshot the card is built from, before any card
     for (const item of inputs) if (item.expect !== undefined && item.expect !== preview.digest) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
     const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), preview.document);
     for (const item of inputs) await this.check(item, preview, document);
@@ -122,7 +124,7 @@ export class ConfigApplication {
       const authorization = await approvals.evaluate(item);
       if (!proposal && authorization.decision === 'allow') { subjects.push(null); continue; }
       const subject = configChangeSubject(preview, item, unset, authorization.ruleId ?? 'policy');
-      const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document), decidedLayout(item, shared));
+      const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document), layoutOf(item, shared));
       if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
       subjects.push(subject); approvalId = admission.approved.approvalId;
     }
@@ -168,7 +170,7 @@ export class ConfigApplication {
   private write(inputs: readonly ConfigWriteInput[], unset: boolean, approvals: ConfigApprovalPort | null, subjects: readonly (ConfigChangeSubject | null)[], proposal = false, shared = false) {
     const input = inputs[0]!;
     return this.documents.publish(input, async snapshot => {
-      if (movedLayout(input, snapshot, shared)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
+      assertConfigLayout(snapshot.oneFile ?? 'different', layoutOf(input, shared)); // the writer's own read under its lock
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document);
@@ -182,7 +184,7 @@ export class ConfigApplication {
           const current = await approvals.evaluate(input);
           if (proposal || current.decision === 'require-approval') {
             if (!approved) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
-            const admission = await approvals.admit(input, approved, current, proposal, writtenEntry(snapshot, input.keyPath, document));
+            const admission = await approvals.admit(input, approved, current, proposal, writtenEntry(snapshot, input.keyPath, document), layoutOf(input, shared));
             if (!('approved' in admission)) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
             approvalId = admission.approved.approvalId;
           }
@@ -195,24 +197,16 @@ export class ConfigApplication {
             ...(approvalId === null ? {} : { approvalId }) } };
         events.push(event);
       }
-      for (const event of events) await this.authority.audit(event);
+      for (const [index, event] of events.entries()) await this.authority.audit(event, layoutOf(inputs[index]!, shared));
       return { document, event: events[0]! };
     });
   }
 }
-/** The address decided before the lock must still hold on a later read: a project write may not meet one shared file, nor a re-addressed write two
- * files (the authority was decided for the other layer). */
-const movedLayout = (input: ConfigWriteInput, snapshot: ConfigSnapshot, shared: boolean) => { const decided = decidedLayout(input, shared); return !!decided && (snapshot.oneFile ?? 'different') !== decided; };
-/** The layout a write's address was decided on: one shared file for a re-addressed write, two for a project write, none bound for an installation one. */
-const decidedLayout = (input: ConfigWriteInput, shared: boolean) => shared ? 'same' as const : (input.layer ?? 'project') === 'project' ? 'different' as const : undefined;
-/** The approval port's check on the context it opens a card with, before its key or store: that context's loader observation shows the layout the
- * card was decided on (`decided`, from `admit`; none bound: no check). Unproven: a read hold; another layout: the revision hold, no card. */
-export function assertDecidedConfigLayout(config: object, decided: 'same' | 'different' | undefined) {
-  if (!decided) return;
-  const seen = configIdentityOf(config);
-  if (seen !== 'same' && seen !== 'different') throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
-  if (seen !== decided) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
-}
+/** The layout a write's address was decided on, carried to each owner of its effects (the writer's locked read, the approval port's context, the
+ * audit's context): one shared file for a re-addressed write, two for a project write; an installation write binds none (another proven layout
+ * there: the revision hold). */
+const layoutOf = (input: ConfigWriteInput, shared: boolean): ConfigLayoutBinding | undefined =>
+  shared ? { layout: 'same' } : (input.layer ?? 'project') === 'project' ? { layout: 'different' } : undefined;
 const packageRows = (document: Record<string, unknown>) => (document['toolchains'] as { packageAllowances?: unknown } | undefined)?.packageAllowances;
 /** alpha.55.1: whether a write of `keyPath` changes a protected root (the AI floor's config roots, ancestors included) — a person's act at a terminal. */
 export const isProtectedConfigWrite = (keyPath: string): boolean => protectedConfigKey(keyPath);

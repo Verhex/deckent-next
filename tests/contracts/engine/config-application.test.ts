@@ -14,13 +14,13 @@ const command = { keyPath: 'max_workers', value: 2, principal, scopeId: 'test', 
 function fixture(approvals?: ConfigApprovalPort) {
   const document = {}, effective = createDefaultConfig();
   const snapshot = { document, global: {}, project: {}, effective, digest: null, layer: 'project' as const, env: {} };
-  const events: unknown[] = [];
+  const events: unknown[] = [], bound: unknown[] = [];
   let published: unknown; let reads = 0;
   const app = new ConfigApplication({
     async snapshot() { reads++; return snapshot; },
     async publish(input, planner) { const plan = await planner(snapshot); published = plan.document; return { keyPath: input.keyPath, layer: 'project', beforeDigest: null, afterDigest: digestText(JSON.stringify(plan.document)), backupPath: null, overridden: false }; },
-  }, { ...(approvals ? { approvals } : {}), async authorize() { return 'test-policy'; }, async audit(event) { events.push(event); } });
-  return { app, events, reads: () => reads, published: () => published };
+  }, { ...(approvals ? { approvals } : {}), async authorize() { return 'test-policy'; }, async audit(event, layout) { events.push(event); bound.push(layout); } });
+  return { app, events, bound, reads: () => reads, published: () => published };
 }
 describe('registry config application', () => {
   it('rejects invalid fields before publish', async () => {
@@ -40,6 +40,8 @@ describe('registry config application', () => {
       const drift = new ConfigApplication({ writeLayer: async () => decided, async snapshot() { return locked; }, async publish(input, planner) { await planner(locked);
         return { keyPath: input.keyPath, layer: decided, beforeDigest: null, afterDigest: 'x', backupPath: null, overridden: false }; } }, { async authorize() { return 'test-policy'; }, async audit() {} });
       await expect(drift.set(command)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+      // SF: the preview compares the snapshot it shows with its address decision, as submit does.
+      await expect(drift.preview('set', command)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
       // SF: the same check binds the previewed layout before a card is admitted: a changed layout opens no approval.
       let admitted = 0;
       const carded = new ConfigApplication({ writeLayer: async () => decided, async snapshot() { return locked; }, async publish() { throw Error('no publication'); } },
@@ -49,12 +51,12 @@ describe('registry config application', () => {
     }
   });
   it('PROPFIX: a proposal needs an exact approval under allow, again under the write lock; ordinary writes keep allow', async () => {
-    let allow = false, deny = false, withdraw = false, admissions = 0;
+    let allow = false, deny = false, withdraw = false, admissions = 0; const layouts: unknown[] = [];
     const f = fixture({ evaluate: async () => {
       if (deny) throw new ConfigApplicationError('POLICY_DENIED');
       return { decision: 'allow', revision: 'test-policy', ruleId: 'old-ai-allow' };
-    }, admit: async () => {
-      admissions++;
+    }, admit: async (...args) => {
+      admissions++; layouts.push(args[5]);
       return allow && !(withdraw && admissions === 2) ? { approved: { approvalId: 'person-card', actionDigest: 'exact-change' } }
         : { pending: { approvalId: 'person-card', revision: 0, expiresAt: 1000, summary: 'Person decides' } };
     } });
@@ -67,8 +69,10 @@ describe('registry config application', () => {
     await expect(f.app.propose(command)).rejects.toMatchObject({ code: 'CONFIG_APPROVAL_REQUIRED' });
     expect(f.published()).toBeUndefined(); expect(f.events).toEqual([]);
     withdraw = false;
-    await expect(f.app.propose(command)).resolves.toMatchObject({ status: 'applied', approvalId: 'person-card' });
+    layouts.length = 0; await expect(f.app.propose(command)).resolves.toMatchObject({ status: 'applied', approvalId: 'person-card' });
     expect(f.events).toMatchObject([{ subject: { approvalId: 'person-card' } }]);
+    // SF: the decided layout travels to the approval port on both admissions (the approved retry under the write lock too) and to the audit.
+    expect([layouts, f.bound]).toEqual([[{ layout: 'different' }, { layout: 'different' }], [{ layout: 'different' }]]);
     const ordinary = fixture({ evaluate: async () => ({ decision: 'allow', revision: 'test-policy', ruleId: 'old-ai-allow' }),
       admit: async () => { throw Error('ordinary allow must not ask'); } });
     await expect(ordinary.app.submit('set', command)).resolves.toMatchObject({ status: 'applied', approvalId: null });

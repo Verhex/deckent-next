@@ -1,5 +1,5 @@
 import type { AuditRecord, NativeNodeDependencyReference } from '#domain/index.js';
-import { ErrorRegistry, WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/index.js';
+import { assertConfigLayout, ErrorRegistry, WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/index.js';
 import { admitDecided, approvalRequestDigest, configChangeApprovalActionDigest, verifyApproval } from '#engine/core/approval/index.js';
 import { AUDIT_PAGE_MAX, type AuditApplication } from '#engine/core/audit/index.js';
 import { packageConsentDigest as packageDigest, samePackagePerson } from '#engine/core/config/index.js';
@@ -7,6 +7,10 @@ import type { PackageContext, PackageProfile, WorkerPackagePorts } from './ports
 
 export type PackageInput = Pick<NativeNodeDependencyReference, 'layout' | 'platform' | 'project' | 'workTarget'>;
 export const packageRefused = () => ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED');
+/** The config file layout a package command decided on (one shared file or two), carried to each owner of its effects; another proven layout there
+ * is the package refusal. `ports` measures it again at the record writer. */
+export type PackageLayout = Readonly<{ ports: Pick<WorkerPackagePorts<PackageContext>, 'configDocuments'>; layout: 'same' | 'different' }>;
+export const packageLayoutBinding = (layout: 'same' | 'different') => ({ layout, refusal: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' }) as const;
 export async function packagePartition<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, scope: string, profile: PackageProfile, input: PackageInput) {
   const { installationId, projectId, config } = context;
   if (!installationId || !projectId) throw packageRefused();
@@ -37,7 +41,7 @@ export function managedPackageRows(document: Record<string, unknown>) {
 /** `layout` (given): the rows' own read must show the layout the caller decided on (one shared file or two). */
 export async function readManagedPackageRows<C extends PackageContext>(ports: WorkerPackagePorts<C>, context: C, layout?: 'same' | 'different') {
   const snapshot = await ports.snapshotConfig();
-  if (layout && (snapshot.oneFile ?? 'different') !== layout) throw packageRefused();
+  assertConfigLayout(snapshot.oneFile ?? 'different', layout && packageLayoutBinding(layout));
   const rows = managedPackageRows(snapshot.document);
   if (rows.length && !await ports.rowsArePrivate(context)) throw packageRefused();
   return rows;
@@ -83,23 +87,26 @@ export function packageRetirement(audit: AuditApplication, scopeId: string, row:
   if (subject?.action !== 'retire' || subject.digest !== packageRowDigest(row)) throw packageRefused();
   return { reason: 'version-changed' as const, at: record.event.atMs };
 }
-export function retirePackageGeneration(audit: AuditApplication, context: PackageContext, scopeId: string, row: WorkerPackageAllowance,
+export function retirePackageGeneration(bound: PackageLayout, audit: AuditApplication, context: PackageContext, scopeId: string, row: WorkerPackageAllowance,
   current: Pick<WorkerPackageAllowance, 'listDigest' | 'lockfileDigest'>) {
   const id = retirementId(row);
-  recordPackageAuthority(audit, context, scopeId, row.partition, id, id, 'package-retire',
+  return recordPackageAuthority(bound, audit, context, scopeId, row.partition, id, id, 'package-retire',
     packageRowDigest(row), packageDigest('worker-package-current-version:1', current));
 }
-export function recordPackageAuthority(audit: AuditApplication, context: PackageContext, scopeId: string, partition: string, commandId: string,
+/** The partition's record writer: every activity row (grant, withdrawal, retirement, admission, opening). Under the partition lock, right before the
+ * row, it checks the layout its command decided on (`bound`) on a fresh measurement of the file identity only (never the documents). */
+export async function recordPackageAuthority(bound: PackageLayout, audit: AuditApplication, context: PackageContext, scopeId: string, partition: string, commandId: string,
   eventId: string, action: 'package-grant' | 'package-withdraw' | 'package-retire' | 'package-admit' | 'package-open', inputDigest: string, basisDigest: string | null) {
+  assertConfigLayout(await bound.ports.configDocuments().writeLayer?.('project') === 'global' ? 'same' : 'different', packageLayoutBinding(bound.layout));
   const { id, issuer, subject } = context.principal, revision = context.document.revision;
   return audit.record({ schemaVersion: 1, eventId, scopeId, principal: { issuer, subject }, policyRevision: revision, atMs: Date.now(),
     subject: { kind: 'authority-decision', schemaVersion: 1, envelope: { schemaVersion: 1, commandId, scopeId, principalRef: { id, issuer, subject },
       idempotencyKeyHash: packageDigest('worker-package-command-key:1', commandId) }, action, resource: { kind: 'config', id: partition },
       inputDigest, basisDigest, policyDigest: packageDigest('policy:1', context.document), verdict: { decision: 'allow', revision, reason: 'GRANTED' } } });
 }
-export function recordPackagePublication(audit: AuditApplication, context: PackageContext, scopeId: string, partition: string, commandId: string,
+export function recordPackagePublication(bound: PackageLayout, audit: AuditApplication, context: PackageContext, scopeId: string, partition: string, commandId: string,
   row: WorkerPackageAllowance, action: 'grant' | 'withdraw') {
-  return recordPackageAuthority(audit, context, scopeId, partition, commandId, activityId(partition, commandId),
+  return recordPackageAuthority(bound, audit, context, scopeId, partition, commandId, activityId(partition, commandId),
     action === 'grant' ? 'package-grant' : 'package-withdraw', packageRowDigest(row), null);
 }
 

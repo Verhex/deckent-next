@@ -51,7 +51,7 @@ const hooks = vi.hoisted(() => ({
   prepared: undefined as unknown, extraKnown: undefined as unknown,
   afterScopeLoad: undefined as undefined | (() => Promise<void>),
   lock: undefined as undefined | ((path: string, phase: 'request' | 'held') => void | Promise<void>),
-  statFault: undefined as string | undefined,
+  statFault: undefined as string | undefined, afterPublish: undefined as undefined | (() => Promise<void>),
 }));
 // SF: a one-shot failure of the identity observation's `stat` of one directory (a transient unproven config file identity).
 vi.mock('node:fs/promises', async load => {
@@ -95,15 +95,15 @@ vi.mock('../../../src/adapters/core/config-file/internal/documents.js', async lo
   const actual = await load<typeof import('../../../src/adapters/core/config-file/internal/documents.js')>();
   return { ...actual, createConfigFileDocuments: (...args: Parameters<typeof actual.createConfigFileDocuments>) => {
     const documents = actual.createConfigFileDocuments(...args);
-    return { ...documents, publish: (...[input, plan]: Parameters<typeof documents.publish>) => documents.publish(input, async before => {
+    return { ...documents, publish: async (...[input, plan]: Parameters<typeof documents.publish>) => { const result = await documents.publish(input, async before => {
       const publication = await plan(before);
       if (input.keyPath === 'toolchains.packageAllowances' && hooks.failPublication) throw Error('fixture interruption after stored write intent');
       return publication;
-    }) };
+    }); const after = hooks.afterPublish; hooks.afterPublish = undefined; await after?.(); return result; } };
   } };
 });
 afterEach(async () => {
-  hooks.person = undefined; hooks.failPublication = false; hooks.extraKnown = undefined; hooks.lock = undefined; hooks.statFault = undefined;
+  hooks.person = undefined; hooks.failPublication = false; hooks.extraKnown = undefined; hooks.lock = undefined; hooks.statFault = undefined; hooks.afterPublish = undefined;
   hooks.prepared = undefined;
   hooks.afterScopeLoad = undefined;
   for (const root of roots.splice(0)) await removeFixture(root);
@@ -419,7 +419,12 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     // SF: the package document and its activity version are read under one partition lock: a grant completed while this one waits for that
     // lock is this card's basis, so this grant is not refused afterwards against an earlier read.
     hooks.lock = async (path, phase) => { if (phase === 'request' && path.includes('package-allowance-locks')) { hooks.lock = undefined; await f.change('grant'); } };
-    expect(await f.change('grant')).toMatchObject({ status: 'active', version: 4 });
+    // SF: after the person's answer the layout is checked by identity only (by the approval port, the decision and the seal), so with two proven
+    // files an installation file that cannot be read while the card is answered no longer stops the approval (HEAD proceeded too).
+    const unreadable = async () => { await mkdir(dirname(f.globalPath), { recursive: true, mode: 0o700 }); await writeFile(f.globalPath, '{bad', { mode: 0o600 });
+      hooks.afterScopeLoad = async () => { await unlink(f.globalPath); }; return true; };
+    expect(await changeConfiguredPackageAllowance(f.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' }, f.options, unreadable))
+      .toMatchObject({ status: 'active', version: 4 });
     await f.run('before-refused-withdraw');
     // SF: as at HEAD, an authorized withdrawal whose locked config read finds the file changed (two proven files) is still effective: its row is
     // recorded before that check.
@@ -429,6 +434,10 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     // SF: a grant whose config publication landed but whose activity row did not completes on the layout it was decided on: a layout that changes
     // during that completion's checks records no activity row (the layout is read again right before it); on the decided layout it completes.
     const inject = (sql: string) => { const db = new DatabaseSync(ledgerPath); try { db.exec(sql); } finally { db.close(); } }, interrupted = randomUUID();
+    // SF: the normal completion is bound the same way: the record writer checks the decided layout right before the grant row, so a layout
+    // that changes after the config publication records no activity row (the publication stays; the same command completes below).
+    const twoFiles = f.options.env.DECKENT_GLOBAL_HOME; hooks.afterPublish = async () => { f.options.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent'); };
+    await expect(f.change('grant', interrupted)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' }); f.options.env.DECKENT_GLOBAL_HOME = twoFiles;
     inject("CREATE TRIGGER sf_injected_grant_failure BEFORE INSERT ON audit_events WHEN NEW.record LIKE '%\"package-grant\"%' BEGIN SELECT RAISE(ABORT, 'injected'); END;");
     await expect(f.change('grant', interrupted)).rejects.toMatchObject({ code: 'AUDIT_UNAVAILABLE' }); inject('DROP TRIGGER sf_injected_grant_failure');
     const prepared = hooks.prepared as Record<string, unknown>, home = f.options.env.DECKENT_GLOBAL_HOME;
@@ -540,6 +549,11 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
       const opened = vi.fn(async () => {}); hooks.prepared = { ...prepared, assertCurrent: async () => { hooks.statFault = alias; } };
       await expect(shared.use('shared-reused', 'open', opened)).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); hooks.prepared = prepared;
       expect(opened).not.toHaveBeenCalled();
+      // SF: each use row's writer checks the decided layout right before its row, after the work target and object checks: a layout proven
+      // changed during those checks records no use row and opens nothing.
+      let checks = 0; hooks.prepared = { ...prepared, assertCurrent: async () => { if (++checks === 2) shared.options.env.DECKENT_GLOBAL_HOME = join(shared.root, 'home'); } };
+      await expect(shared.use('shared-reused', 'open', opened)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      hooks.prepared = prepared; shared.options.env.DECKENT_GLOBAL_HOME = alias; expect(opened).not.toHaveBeenCalled();
       // SF: a Run pins its managed allowance on the layout it was decided on: the scope read under the package lock, unproven, stops before the
       // package input is prepared again there (so no retirement can follow).
       hooks.lock = async (path, phase) => { if (phase === 'held' && path.includes('package-allowance-locks')) { hooks.lock = undefined; hooks.statFault = alias;

@@ -1,4 +1,4 @@
-export { ConfigApplication, assertConfigPersonWitness, assertDecidedConfigLayout, configWriteOperation, isProtectedConfigWrite } from './internal/application.js';
+export { ConfigApplication, assertConfigPersonWitness, configWriteOperation, isProtectedConfigWrite } from './internal/application.js';
 export { ConfigApplicationError } from './internal/contract.js';
 export type { ConfigFieldView, ConfigSnapshot, ConfigLayer, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ConfigSource, ConfigWriteInput, ConfigWriteResult, ConfigDocumentPort, ConfigAuthorityPort, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ConfigPlan,
   ConfigApprovalPort, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ConfigApprovalAdmission, ConfigAuthorization, ConfigChangeOutcome, ConfigChangeSubject, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ConfigPermissionDecision, ConfigWritePermission } from './internal/contract.js';

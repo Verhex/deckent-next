@@ -5,7 +5,7 @@ import { createConfigFileDocuments, createInstallationSecretCustody, openConfigu
 import { NATIVE_NODE_DEPENDENCY_LAYOUT as layout } from '#domain/index.js';
 import { capturePackageSecrets, changePackageAllowance, withPackageUse as usePackages,
   type PackageBinding, type PackageConsentCard, type PackageConsentRequest, type PackageKnownSecrets, type PackageSecretPort, type WorkerPackagePorts } from '#engine/index.js';
-import { privateDirectory, privateFile, productResourcePath, withConfigWriteLock, type ConfigLoadOptions } from '#platform/index.js';
+import { assertConfigLayout, privateDirectory, privateFile, productResourcePath, withConfigWriteLock, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { configPersonWitness, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
@@ -53,13 +53,14 @@ export function configuredWorkerPackagePorts(root: string, options: ConfigLoadOp
     },
     withAudit: withScopeAudit,
     lockPolicy: (context, work) => withLayoutPolicyWriteLock(context.layout, work),
-    async withApprovals(context, createKey, work) {
+    async withApprovals(context, createKey, work, bound) {
+      if (bound) assertConfigLayout(await createConfigFileDocuments(root, options).writeLayer?.('project') === 'global' ? 'same' : 'different', bound); // before the key or store
       const { config } = context, integrity = await openLocalIntegrityAuthority(context.layout, config.approvals.keyFile, createKey);
       const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite, 'forbid');
       try { return await work(journal.store, integrity); } finally { journal.close(); }
     },
     witness: operation => configPersonWitness()(operation),
-    decideApproval: input => configuredApproval(root, 'decide', input, options),
+    decideApproval: (input, bound) => configuredApproval(root, 'decide', input, options, undefined, undefined, {}, undefined, undefined, bound),
     secrets,
     prepare: (context, scopeId, pinnedCommit, known) =>
       openPreparedPackageInput(root, context, scopeId, layout, pinnedCommit, options, preparedHost(context, secrets), known),

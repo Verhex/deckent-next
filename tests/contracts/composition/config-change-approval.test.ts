@@ -89,6 +89,12 @@ describe('config-change approval: request, decision, apply', () => {
     // Asking again before a decision is the same request (no second card).
     expect(await f.app.submit('set', { ...f.command, commandId: 'cmd-1', keyPath: 'max_workers', value: 2, expect: pending.expect })).toEqual(pending);
     await f.decide(pending.approval.approvalId, 'allow', 'decide-1');
+    // SF: the approved retry's own approval check, under the write lock after the writer's read, compares the card's layout with the context it
+    // finds the approval with, before the key or the store: the installation folder becoming the project's config folder there applies nothing.
+    const globalHome = f.options.env.DECKENT_GLOBAL_HOME; await mkdir(globalHome, { recursive: true, mode: 0o700 });
+    rollout.hook = async () => { rollout.hook = async () => { await rename(globalHome, `${globalHome}-held`); await symlink(dirname(f.path), globalHome); }; };
+    await expect(f.app.submit('set', { ...f.command, commandId: 'cmd-1', keyPath: 'max_workers', value: 2, expect: pending.expect })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    await rm(globalHome); await rename(`${globalHome}-held`, globalHome); expect([await bytesOf(f.path), f.auditCount()]).toEqual([before, audits]);
     const applied = await f.app.submit('set', { ...f.command, commandId: 'cmd-1', keyPath: 'max_workers', value: 2, expect: pending.expect });
     expect(applied).toMatchObject({ status: 'applied', approvalId: pending.approval.approvalId, result: { keyPath: 'max_workers', layer: 'project', beforeDigest: pending.expect } });
     expect(JSON.parse((await bytesOf(f.path))!).max_workers).toBe(2); expect(f.auditCount()).toBe(audits + 1);
