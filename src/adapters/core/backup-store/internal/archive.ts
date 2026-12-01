@@ -39,7 +39,7 @@ export async function readBackupConfig(projectPath: string, globalPath: string, 
   };
   const [project, global] = [await read(projectPath), await read(globalPath)];
   const bytes = (value: unknown) => { const out = Buffer.from(JSON.stringify(value)); return out.length > limits.maxFileBytes ? refuse('BACKUP_LIMIT') : out; };
-  // SF (lead 2026-11-29): one file for both layers is the installation layer, archived once as the global layer; the project layer keeps only
+  // One file for both layers is the installation layer, archived once as the global layer; the project layer keeps only
   // its package allowances, the project's own consent. An attached project's file names its shared registration in the project document,
   // the only config a v3 set carries: kept there.
   const shared = isRecord(project) && isRecord(project['installation']) && project['installation']['sharedRegistrationId'] !== undefined;

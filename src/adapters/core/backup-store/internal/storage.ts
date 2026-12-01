@@ -139,7 +139,7 @@ export class FileBackupStorage implements BackupStoragePort {
           // One shared file has no project layer: nothing versioned stands in for it (a `{}` would carry the default schema_version over the file's).
           const loaded = (global: Record<string, unknown>, project?: Record<string, unknown>) => { try { return validateConfig(project ? deepMerge(versionedConfig(global), versionedConfig(project)) : versionedConfig(global)).config; }
             catch (error) { return conflict(error instanceof ConfigValidationError ? String(error.issues[0]?.path ?? '').split('.')[0] || 'config' : 'config'); } };
-          // SF (lead 2026-11-29): one file for the target's project and installation config is the installation layer: the archived layers are
+          // One file for the target's project and installation config is the installation layer: the archived layers are
           // written there once, with this restore's own layout, scheduler and key name, and no project config is published over it.
           // An unproven layout stops before the first publication: neither one write nor two is known to be right.
           const identity = this.source.globalConfigPath === undefined ? 'different' : await configFileIdentity(productResourcePath(layout, 'config'), this.source.globalConfigPath);
