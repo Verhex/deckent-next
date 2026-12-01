@@ -387,6 +387,18 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     hooks.person = proxyAdmin;
     expect(await f.change('withdraw', withdrawId)).toMatchObject({ status: 'withdrawn', version: 1 });
     expect(await f.change('withdraw', withdrawId)).toMatchObject({ status: 'withdrawn', version: 1 });
+    // SF: a repeat reads the command's own config-change intent and verifies its seal under the partition lock before it answers: a broken
+    // seal there refuses the repeat (AUDIT_INTEGRITY), as before this change. The record is then put back as it was.
+    const ledgerPath = await (await f.context()).path(), setMac = (next: (mac: string) => string) => { const db = new DatabaseSync(ledgerPath); try {
+      const where = [scopeId, packageIntentId(key, withdrawId)], row = db.prepare('SELECT mac, record FROM audit_events WHERE scope_id=? AND event_id=?').get(...where)!;
+      const mac = String(row['mac']), value = next(mac);
+      db.exec('DROP TRIGGER audit_events_no_update');
+      db.prepare('UPDATE audit_events SET mac=?, record=? WHERE scope_id=? AND event_id=?').run(value, JSON.stringify({ ...JSON.parse(String(row['record'])), mac: value }), ...where);
+      db.exec("CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT,'AUDIT_APPEND_ONLY'); END;");
+      return mac; } finally { db.close(); } };
+    const sealed = setMac(mac => `${mac[0] === '0' ? '1' : '0'}${mac.slice(1)}`);
+    await expect(f.change('withdraw', withdrawId)).rejects.toMatchObject({ code: 'AUDIT_INTEGRITY' });
+    setMac(() => sealed);
     hooks.person = undefined;
     await f.policy();
     await writeFile(f.configPath, backup);
@@ -414,6 +426,16 @@ it.skipIf(process.platform !== 'linux')('withdrawal, stale pointer, witnessed ac
     hooks.lock = async (path, phase) => { if (phase === 'held' && path === f.configPath) { hooks.lock = undefined; await writeFile(f.configPath, `${await readFile(f.configPath, 'utf8')}\n`); } };
     await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
     await expect(f.run('after-refused-withdraw')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+    // SF: a grant whose config publication landed but whose activity row did not completes on the layout it was decided on: a layout that changes
+    // during that completion's checks records no activity row (the layout is read again right before it); on the decided layout it completes.
+    const inject = (sql: string) => { const db = new DatabaseSync(ledgerPath); try { db.exec(sql); } finally { db.close(); } }, interrupted = randomUUID();
+    inject("CREATE TRIGGER sf_injected_grant_failure BEFORE INSERT ON audit_events WHEN NEW.record LIKE '%\"package-grant\"%' BEGIN SELECT RAISE(ABORT, 'injected'); END;");
+    await expect(f.change('grant', interrupted)).rejects.toMatchObject({ code: 'AUDIT_UNAVAILABLE' }); inject('DROP TRIGGER sf_injected_grant_failure');
+    const prepared = hooks.prepared as Record<string, unknown>, home = f.options.env.DECKENT_GLOBAL_HOME;
+    hooks.prepared = { ...prepared, assertCurrent: async () => { f.options.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent'); } };
+    await expect(f.change('grant', interrupted)).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+    hooks.prepared = prepared; f.options.env.DECKENT_GLOBAL_HOME = home;
+    expect(await f.change('grant', interrupted)).toMatchObject({ status: 'active', version: 5 });
     console.log('withdrawal: stored intent before a refused publication; repeat returned same grant; admin and approver retired versions 1 and 2');
   } finally { f.store.close(); }
 });
@@ -518,6 +540,18 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
       const opened = vi.fn(async () => {}); hooks.prepared = { ...prepared, assertCurrent: async () => { hooks.statFault = alias; } };
       await expect(shared.use('shared-reused', 'open', opened)).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); hooks.prepared = prepared;
       expect(opened).not.toHaveBeenCalled();
+      // SF: a Run pins its managed allowance on the layout it was decided on: the scope read under the package lock, unproven, stops before the
+      // package input is prepared again there (so no retirement can follow).
+      hooks.lock = async (path, phase) => { if (phase === 'held' && path.includes('package-allowance-locks')) { hooks.lock = undefined; hooks.statFault = alias;
+        hooks.prepared = new Proxy({}, { get() { throw Error('fixture: package input prepared before the read hold'); } }); } };
+      await expect(shared.run('shared-unproven-pin')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' }); hooks.prepared = prepared;
+      // SF: the package card's layout is read again after the person's answer, before the approval and the seal: a layout that changes while
+      // the card is open records and seals nothing.
+      const seal = vi.fn(), equal = { ...shared.options, env: { ...shared.options.env, DECKENT_GLOBAL_HOME: join(shared.root, '.deckent') } };
+      hooks.prepared = { ...prepared, seal: async (...args: unknown[]) => { seal(); return (prepared.seal as (...input: unknown[]) => unknown)(...args); } };
+      await expect(changeConfiguredPackageAllowance(shared.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' }, equal,
+        async () => { equal.env.DECKENT_GLOBAL_HOME = join(shared.root, 'home'); return true; })).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      hooks.prepared = prepared; expect(seal).not.toHaveBeenCalled();
     } finally { shared.store.close(); }
   } finally { first.store.close(); }
 });

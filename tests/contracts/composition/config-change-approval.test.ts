@@ -4,7 +4,7 @@ import { cachePanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { planConfiguredProfileCache } from '#composition/core/model-connect/index.js';
 import { anthropicPublishedTariff } from '#adapters/core/provider-anthropic-messages/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,6 +17,15 @@ import { ModelBindingApplication } from '#engine/index.js';
 import { approvalSubject, type ApprovalRecord } from '#domain/index.js';
 import { resolveGlobalConfigPaths, clearConfigCache, getConfigFieldDefault, prepareProductFile, productResourcePath, resolveProductLayout, SystemTrustedClock } from '#platform/index.js';
 
+// SF: a one-shot hook inside the configured write path's precondition check (after the preview, before the approval is admitted).
+const rollout = vi.hoisted(() => ({ hook: undefined as undefined | (() => Promise<void>) }));
+vi.mock('#composition/core/memory-rollout/index.js', async load => {
+  const actual = await load<typeof import('#composition/core/memory-rollout/index.js')>();
+  return { ...actual, configuredMemoryRolloutPrecondition: (...args: Parameters<typeof actual.configuredMemoryRolloutPrecondition>) => {
+    const check = actual.configuredMemoryRolloutPrecondition(...args);
+    return async (...input: Parameters<typeof check>) => { const hook = rollout.hook; rollout.hook = undefined; await hook?.(); return check(...input); };
+  } };
+});
 // T3 L2 CONFIG-APPROVAL (Jev f0214347 + 9181d2be) through the real configured path: the installed policy, the ledger's approval store, the
 // one decision path (`configuredApproval`, which the terminal window and /approvals use) and the atomic config writer with its sealed audit.
 beforeEach(context => {
@@ -94,6 +103,12 @@ describe('config-change approval: request, decision, apply', () => {
     // Without --expect the same command id previews the new layer: another change, another request — never the old allow.
     expect(await f.app.submit('set', { ...f.command, commandId: 'cmd-1', keyPath: 'max_workers', value: 2 })).toMatchObject({ status: 'approval-pending' });
     expect(await bytesOf(f.path)).toBe(after); expect(f.auditCount()).toBe(audits + 1);
+    // SF: the layout a card was decided on goes to the approval port, which compares it with the context it opens the card with, before the key
+    // or the store: the installation folder becoming the project's config folder (a link) after the preview opens no card.
+    const home = f.options.env.DECKENT_GLOBAL_HOME, cardsBefore = (await f.list()).length; await mkdir(home, { recursive: true, mode: 0o700 });
+    rollout.hook = async () => { await rename(home, `${home}-held`); await symlink(dirname(f.path), home); };
+    await expect(f.app.submit('set', { ...f.command, commandId: 'cmd-layout-moved', keyPath: 'max_workers', value: 3 })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    await rm(home); await rename(`${home}-held`, home); expect((await f.list()).length).toBe(cardsBefore);
     // BS-B7: all four config limits narrow, with no extra effect owner or approval bypass.
     const beforeLimits = await bytesOf(f.path);
     for (const [keyPath, value] of [['beuser.limits.maxWallMs', 3600001], ['beuser.limits.maxReruns', 3], ['beuser.limits.maxSteps', 243], ['beuser.limits.maxCost', 3.01],

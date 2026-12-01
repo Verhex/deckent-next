@@ -322,4 +322,15 @@ it('ERR-M: config permissions accepts branded refusals from either package and r
     await expect(app.permissions(input)).resolves.toEqual([{ keyPath: 'max_workers', layer: 'project', decision: 'deny', ruleId: null }]);
   for (failure of [{ code: 'POLICY_DENIED' }, Object.assign(new Error('POLICY_DENIED'), { code: 'POLICY_DENIED' }), new Error('POLICY_DENIED')])
     await expect(app.permissions(input)).rejects.toBe(failure);
+  // SF: with one shared file the preview and the permission view follow submit's rule for an AI actor's project address (refused, shown as deny,
+  // never evaluated), and the layout is measured only when the project layer is asked.
+  let measured = 0;
+  const shared = new ConfigApplication({ writeLayer: async layer => { measured++; return layer === 'project' ? 'global' : layer; }, snapshot: async () => { throw Error('unexpected read'); },
+    publish: async () => { throw Error('unexpected write'); } }, { authorize: async () => 'policy', audit: async () => {},
+    approvals: { evaluate: async () => ({ decision: 'allow', revision: 'policy', ruleId: 'allow' }), admit: async () => { throw Error('unexpected approval'); } } });
+  const ai = { ...principal, assurance: 'workload-verified' } as const;
+  await expect(shared.preview('set', { ...command, principal: ai })).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  await expect(shared.permissions({ ...input, principal: ai, layers: ['project', 'global'] })).resolves.toEqual([{ keyPath: 'max_workers', layer: 'project', decision: 'deny', ruleId: null },
+    { keyPath: 'max_workers', layer: 'global', decision: 'allow', ruleId: 'allow' }]);
+  measured = 0; await shared.permissions({ ...input, layers: ['global'] }); expect(measured).toBe(0);
 });

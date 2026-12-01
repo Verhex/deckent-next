@@ -238,6 +238,12 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   statFault.path=dirname(targetConfig);statFault.skip=1;
   await expect(call(f,'restore',phrase,{confirmTarget:f.target})).rejects.toMatchObject({code:'BACKUP_TARGET_CONFIG_CONFLICT'});
   statFault.path=undefined;expect(await readFile(targetConfig,'utf8')).toBe(kept);
+  // SF: the decision to publish the project config after the global one is measured again at that step: a layout no longer proven there
+  // stops it, and the global layer already written is reported as a partial restore (the hold stays).
+  await writeFile(join(f.env.DECKENT_GLOBAL_HOME,'config.json'),'{}',{mode:0o600});await writeFile(targetConfig,`${kept}\n`);statFault.path=dirname(targetConfig);statFault.skip=2;
+  await expect(call(f,'restore',phrase,{confirmTarget:f.target})).rejects.toMatchObject({code:'BACKUP_RESTORE_INCOMPLETE'});
+  statFault.path=undefined;expect(await readFile(targetConfig,'utf8')).toBe(`${kept}\n`);
+  expect(JSON.parse(await readFile(join(f.env.DECKENT_GLOBAL_HOME,'config.json'),'utf8'))).toMatchObject({language:'tr'});
 });
 const SELECTED_STORE='core.secret-store.encrypted-file@1';
 const SET_FILES=['MANIFEST.sha256','authority.key.enc','ledger.db','ledger.fingerprint.json','state.archive.json.gz'];
@@ -246,7 +252,10 @@ async function selectStore(f: Awaited<ReturnType<typeof fixture>>) {
   await writeFile(join(f.env.DECKENT_GLOBAL_HOME,'config.json'),JSON.stringify({language:'tr',secrets:{store:SELECTED_STORE}}),{mode:0o600});clearConfigCache();
 }
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] store selected → backup → ledger and config lost → in-place restore → config admitted and the service starts, no manual step (S1 D1)',async()=>{
-  const f=await fixture();await selectStore(f);await call(f,'create');
+  const f=await fixture();await selectStore(f);
+  // SF: an installation-only limit in the project file is ignored there (used at the end of this case).
+  const projectConfig=join(f.root,'.deckent/config.json');await writeFile(projectConfig,JSON.stringify({...JSON.parse(await readFile(projectConfig,'utf8')),installation:{sealedPackageStoreMaxBytes:1073741824}}),{mode:0o600});
+  await call(f,'create');
   await rm(f.ledger);await writeFile(join(f.root,'.deckent/config.json'),'{broken');clearConfigCache();
   const result=await call(f,'restore',phrase,{target:f.root,confirmTarget:f.root});
   expect(result.globalConfig).toMatchObject({added:[],kept:[]});
@@ -261,7 +270,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const shared={...f.env,DECKENT_GLOBAL_HOME:join(f.root,'.deckent')},sharedSet=join(f.base,'set-shared'),configPath=join(f.root,'.deckent/config.json');
   // A package allowance in that file is the project's own consent: archived as the project's row and restored.
   const row={operation:'worker-dependencies.consent@1',partition:'a'.repeat(64),generation:'0b5c3f1e-2d4a-4e6b-8c7d-9e0f1a2b3c4d',version:1,decisionId:'1c6d4e2f-3a5b-4f7c-9d8e-0f1a2b3c4d5e',lockfileDigest:'b'.repeat(64),listDigest:'c'.repeat(64)};
-  const own=JSON.parse(await readFile(configPath,'utf8'));await writeFile(configPath,JSON.stringify({...own,language:'tr',secrets:{store:SELECTED_STORE},backup:{...own.backup,retention:30},toolchains:{...own.toolchains,packageAllowances:[row]}}),{mode:0o600});clearConfigCache();
+  const repo={id:'main',kind:'git',path:join(f.root,'repo'),baseRef:'refs/heads/main'};
+  const own={...JSON.parse(await readFile(configPath,'utf8')),execution:{git:{gitExecutable:'git',timeoutMs:5000},workTargets:{schemaVersion:1,targets:[repo]}}};await writeFile(configPath,JSON.stringify({...own,language:'tr',secrets:{store:SELECTED_STORE},backup:{...own.backup,retention:30},toolchains:{...own.toolchains,packageAllowances:[row]}}),{mode:0o600});clearConfigCache();
   await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'create',set:sharedSet},phrase,{env:shared});
   await writeFile(configPath,JSON.stringify(own),{mode:0o600});clearConfigCache();
   const setAside=async()=>(await readdir(join(f.root,'.deckent'))).filter(name=>name.startsWith('config.json.damaged-')),before=await setAside();
@@ -277,6 +287,18 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const inSection=JSON.parse(await readFile(configPath,'utf8'));delete inSection.backup.retention;await writeFile(configPath,JSON.stringify(inSection),{mode:0o600});clearConfigCache();
   await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:f.root,confirmTarget:f.root},phrase,{env:shared});
   expect(JSON.parse(await readFile(configPath,'utf8')).backup.retention).toBe(30);
+  // SF: that set restored into another folder whose config is one file too: every archived value landing in the file is moved to the new root
+  // (here the work target, from the installation layer), the move is reported and read back.
+  const moved=join(f.base,'moved'),movedEnv={...f.env,DECKENT_GLOBAL_HOME:join(moved,'.deckent')};await mkdir(moved,{mode:0o700});
+  const relocated=await executeBackup(moved,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:moved,confirmTarget:moved},phrase,{env:movedEnv});
+  expect(relocated.relocation?.changedPaths).toContain('/execution/workTargets/targets/0/path');
+  clearConfigCache();expect((await loadConfig(moved,{env:movedEnv})).execution?.workTargets?.targets[0]).toEqual({...repo,path:join(moved,'repo')});
+  // SF: a project layer's installation package-store limit (ignored where it was taken) is not promoted into such a file: it stays out and the
+  // restore names it among the values the file keeps.
+  const limited=join(f.base,'limited'),limitedEnv={...f.env,DECKENT_GLOBAL_HOME:join(limited,'.deckent')};await mkdir(limited,{mode:0o700});
+  const unpromoted=await executeBackup(limited,{schemaVersion:1,scopeId:'scope',action:'restore',set:f.set,target:limited,confirmTarget:limited},phrase,{env:limitedEnv});
+  expect(unpromoted.globalConfig?.kept).toContain('installation.sealedPackageStoreMaxBytes');
+  expect(JSON.parse(await readFile(join(limited,'.deckent/config.json'),'utf8')).installation?.sealedPackageStoreMaxBytes).toBeUndefined();
 });
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] whole machine lost: the empty global home receives the archived global layer, the project config stays project-only (S1 D1)',async()=>{
   const f=await fixture();await selectStore(f);await call(f,'create');

@@ -246,16 +246,20 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yöneldiği katmanı adlandırır); terminalin modeli kurulum sırasını izler (dosyadaki `terminal.chat.reference` önce değil, sizin
   `terminal.defaultModel` değeriniz önce); bir model profilinin istem önbelleği, protokol ya da çalışma alanı güncellemesi artık o
   dosyaya bir kez yazılır (önceden ortak diye adlandırılıp yazılmıyordu). deckent iki yolun tek dosya mı iki dosya mı olduğunu kanıtlayamadığında (iki ayar klasörü ve dosyası üzerindeki ölçümü eksik bir
-  klasör ya da dosya dışında bir dosya sistemi hatasıyla karşılaşırsa, ya da dosya sistemi dosya kimliğini 0 bildirirse) yükleme bu
+  klasör ya da dosya dışında bir dosya sistemi hatasıyla, dosya olan bir üst klasör adıyla karşılaşırsa, dosya sistemi dosya kimliğini 0
+  bildirirse ya da iki kez görülen tek bir klasörde iki dosya adından yalnız biri görünürse) yükleme bu
   değişiklikten önceki gibi iki yolu da okur ve bu yüklemenin kopyasını saklamaz; iki yol tek bir dosyanın iki adıysa (bağlantılı bir üst
   klasör) o dosya önceki gibi proje katmanı olarak da denetlenir ve içindeki yalnız kuruluma ait bir ayar yüklemeyi reddedebilir
   (`CONFIG_VALIDATION`, o zaman önce gelir). Düzene
   göre karar veren işlemler bunun yerine `CONFIG_READ_IO_HOLD` ile durur: katmanlarıyla yapılan bir ayar okuması (`config get`, `explain`,
   bir model penceresi) ve bir ayar yazması ya da onay isteği, kartından ya da yazmasından önce; bir çalışan paket izni verme ya da geri
   çekme, kilidinden, kartından ya da yazmasından önce; çalışan paket listesi olan bir çalışma (önceden onay isteyen iki dosyalı kurulumda
-  da), paket girdisi hazırlanmadan önce; bir paket kullanımı (çalışma kabulü ya da deneme açılışı), kullanım kaydından önce; bir model
-  kullanım izni, kayıt kilidinden ve bekleyen izin kaydından önce; bir ayar yayımı beklerken kurulumun özel bir politika için yetki denetimi, terminal tanığından önce.
-  Geri yükleme, geri yükleme bekletmesini koymadan önce `BACKUP_TARGET_CONFIG_CONFLICT` ile durur ve ilk yayımından hemen önce yeniden ölçer.
+  da), paket girdisi hazırlanmadan önce; bir paket kullanımı (çalışma kabulü ya da deneme açılışı), kullanım kaydından önce; bir çalışmanın saklanan bir izni kullanması, paket
+  kilidi alındığında, paket girdisi orada yeniden hazırlanmadan ya da değişmiş bir izin emekliye ayrılmadan önce; bir model
+  kullanım izni, kayıt kilidinden ve bekleyen izin kaydından önce; bir ayar yayımı beklerken kurulumun özel bir politika için yetki denetimi, terminal tanığından önce; bir araç zinciri yenilemesi bu
+  kodla `failed` kaydeder (durumu ve bir denetim dosyası) ve bu durum sonraki yenilemeye kadar kalır. Monitor'ün ayar haritası o zaman proje
+  dosyasının bölümlerini önceki gibi gösterir (yalnız kanıtlanmış tek dosya hiç göstermez).
+  Geri yükleme, geri yükleme bekletmesini koymadan önce `BACKUP_TARGET_CONFIG_CONFLICT` ile durur ve ilk yayımından hemen önce ve kurulum dosyasından sonra proje ayarını yazmadan önce yeniden ölçer.
   Dosya sistemi yanıt verdiğinde komutu yeniden çalıştırın; dosya kimliğini 0 bildiren bir dosya sisteminde bu komutlar durmayı sürdürür.
   Henüz var olmayan bir ayar klasörü, var olan en yakın üst klasörü ve onun altındaki adlarla değerlendirilir; bu yüzden yeni bir proje ve
   farklı adlarla henüz oluşturulmamış bir genel klasör önceki gibi iki dosyadır; yalnız büyük/küçük harfle ayrışan eksik adlar ya da bir
@@ -266,17 +270,20 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   reddedebilir, `AUTHORITY_WITNESS_REQUIRED`); bir AI aktörünün proje katmanına yönelik
   yazması ya da önerisi kart açılmadan reddedilir (`POLICY_DENIED`). Kurulum (`global`) katmanına yönelik bir yazma ya da öneri iki dosyalı
   kurulumdaki gibi kurulum kuralını izler (AI önerisi yine kişinin "(genel)" karttaki onayını ister). Tek bir atomik yazma katmanına tüm
-  alanları için bir kez karar verir. Dosya düzeni (tek dosya ya da iki dosya) denetiminden sonra değişen bir yazma, deckent dosyayı onay kartından önce ve yazma kilidi
-  altında yeniden okuduğunda reddedilir (`CONFIG_CONCURRENT_REVISION_HOLD`).
+  alanları için bir kez karar verir. Dosya düzeni (tek dosya ya da iki dosya) denetiminden sonra değişen bir yazma, deckent dosyayı onay kartından önce, onay açılırken ve
+  yazma kilidi altında yeniden okuduğunda reddedilir (`CONFIG_CONCURRENT_REVISION_HOLD`). Önizleme ve `/config` izin görünümü aynı kuralı
+  izler (bir AI aktörünün proje satırı orada reddi gösterir) ve düzeni yalnız proje katmanı sorulduğunda ölçer.
   Bu değişiklikten önce proje adresi için açılmış bekleyen bir onay uygulanmaz; kurulum kuralı onay istediğinde aynı komut yeni bir onay
   açar. Çalışan paket izni projenin kendi onayı olarak kalır: satırı, mühürlü kararı ve denetim kaydı önceki gibi proje katmanını adlandırır
   ve yeni bir çalışma onu kullanır. Orada izni vermek ya da geri çekmek her kapsamda `toolchains.packageAllowances` için kurulum yazma
   yetkisi ister, bir kapsam yöneticisinin geri çekmesi için de (yoksa `POLICY_DENIED`; kuralı onay isteyen bir geri çekme önceki gibi
   `POLICY_APPROVAL_UNSUPPORTED`); bunu yalnız terminaldeki bir kişi yapabilir, hiçbir zaman bir AI aktörü yapamaz (terminal tanığı yoksa önce
   gelen `AUTHORITY_WITNESS_REQUIRED`). Kendi kartı, kişinin tanıklı onayı, bu denetimleri geçen yeni bir değişiklikte açılır ve kurulum (genel)
-  yapılandırmasına yazıldığını söyler; tamamlanmış bir komutun tekrarı ve bulunmayan bir iznin geri çekilmesi kart açmadan döner. Dosyanın düzeni; iznin ayarı paket kilidi altında okunduğunda, bir geri çekme kaydedilmeden önce, bir izin yayımlanmadan ya da
-  kesintiye uğramış yayımı tamamlanmadan önce ve ayar yazma kilidi altında yeniden denetlenir; orada bir değişiklik ya da saklanan izinleri
-  değiştirmeye çalışan genel bir ayar yazması reddedilir (`NATIVE_WORKER_DEPENDENCIES_REFUSED`). Kaydedilmeden önce reddedilen bir geri
+  yapılandırmasına yazıldığını söyler; tamamlanmış bir komutun tekrarı ve bulunmayan bir iznin geri çekilmesi kart açmadan döner. Dosyanın düzeni; iznin ayarı paket kilidi altında okunduğunda, bir geri çekme kaydedilmeden önce, kişi bir izin kartını yanıtladıktan
+  sonra (onayından ve mühründen önce), bir izin yayımlanmadan önce, kesintiye uğramış bir iznin tamamlanması kaydedilmeden hemen önce ve
+  ayar yazma kilidi altında yeniden denetlenir; orada değiştiği kanıtlanan bir düzen ya da saklanan izinleri değiştirmeye çalışan genel bir
+  ayar yazması reddedilir (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), orada kanıtlanamayan bir düzen ise `CONFIG_READ_IO_HOLD` ile durur.
+  Tamamlanmış bir komutun tekrarı önceki gibi önce komutun kendi mühürlü kaydını doğrular (`AUDIT_INTEGRITY`). Kaydedilmeden önce reddedilen bir geri
   çekme izni kullanımda bırakır. Kaydedilmiş bir geri çekme, yayımı sonradan reddedilse ya da kesintiye uğrasa da bu değişiklikten önceki
   gibi etkilidir (örneğin dosya bu arada değiştiyse ya da o son denetim ile ayar yazma kilidi arasında düzeni değiştiyse ya da kanıtlanamaz olduysa,
   `CONFIG_READ_IO_HOLD`); satırı dosyadan
@@ -298,14 +305,18 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   klasörleri sabitler ama böyle bir bağlantının kendi adını sabitlemez, oradaki bir komut onu değiştirebilir ve sonraki bir ayar yazması
   adıyla onu izleyebilir. Böyle bir klasörün yedeği (v2) dosyayı bir kez,
   kurulum katmanı olarak, paket izinlerini projenin satırları olarak arşivler; bağlı bir projenin yedeği (v3) onu önceki gibi proje ayarı
-  olarak tutar. Böyle bir klasöre geri yükleme dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
+  olarak tutar. Böyle bir klasöre geri yükleme yedeğin eski proje ya da veri kökü altındaki yollarını, kurulum katmanınınkiler de dahil, yeni köklere
+  taşır ve dosyada değiştirdiği her yolu bildirir; dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
   izinleri dahil) ekler, geri yüklenen layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün
   içinde olsa da, dosyayı bir kez yazar. Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince yalnız kurulum
-  dosyasının eksik bölümlerini doldurur ve proje dosyası yedeğin paket izinlerini alır; bu değişiklikten önce alınmış bir yedek ya da
+  dosyasının eksik bölümlerini, her kurulum katmanında olduğu gibi taşınmadan, doldurur ve proje dosyası yedeğin paket izinlerini alır; bu değişiklikten önce alınmış bir yedek ya da
   deckent'in klasörün iki ayar yolunun tek dosya olduğunu kanıtlayamadığı sırada alınmış bir yedek (yedeğin yol denetimlerini geçen, tek bir
   girdiye giden iki ad, örneğin bir bind mount, ve bir dosya sistemi hatası ya da 0 dosya kimliği: o zaman dosyanın tamamı bu değişiklikten önceki gibi iki
   katman olarak arşivlenir) proje dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak tutar: böyle bir klasöre geri yüklendiğinde içindeki
-  `installation.sealedPackageStoreMaxBytes` geri gelmez (projenin bu değeri yok sayılır); hedef dosya varsa kendi değerini korur. Yedek
+  `installation.sealedPackageStoreMaxBytes` geri gelmez (projenin bu değeri yok sayılır ve yedek dosyanın kurulumunki olup olmadığını
+  gösteremez); hedef dosya varsa kendi değerini korur ve geri yükleme `installation.sealedPackageStoreMaxBytes` değerini dosyanın koruduğu
+  değerler arasında adlandırır. Geri yüklemenin düzeni kurulum dosyasını yazdıktan sonra değişirse proje ayarından önce durur ve eksik bir
+  geri yükleme bildirir (`BACKUP_RESTORE_INCOMPLETE`; geri yükleme bekletmesi bir geri yükleme tamamlanana kadar kalır). Yedek
   alma, bağlantılı bir üst klasör üzerinden ulaşılan ayar yolunu önceki gibi reddeder.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç

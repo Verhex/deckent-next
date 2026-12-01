@@ -106,9 +106,10 @@ it('uses configured lock waiting for governed publication and compatibility writ
     ? Promise.reject(Object.assign(new Error('fixture'), { code: 'ENOENT' })) : actual.lstat(path, options as never)) as never);
   await expect(aliased.snapshot('global')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
   vi.mocked(lstat).mockImplementation(actual.lstat);
-  // SF: missing folder names under one existing folder that differ only by letter case, or a missing name that is a link, are not proven two
-  // files: the write address is a read hold.
+  // SF: missing folder names under one existing folder that differ only by letter case, a missing name that is a link, or a parent name that is
+  // a file are not proven two files: the write address is a read hold.
   const cased = await mkdtemp(join(tmpdir(), 'config-cased-')); roots.push(cased); await symlink(join(cased, 'nowhere'), join(cased, 'dangling'));
-  for (const home of ['.Deckent', 'dangling'])
+  await writeFile(join(cased, 'plain'), '');
+  for (const home of ['.Deckent', 'dangling', 'plain'])
     await expect(createConfigFileDocuments(cased, { env: { DECKENT_GLOBAL_HOME: join(cased, home) } }).writeLayer!('project')).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
 });
