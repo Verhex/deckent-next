@@ -275,9 +275,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kurulumdaki gibi kurulum kuralını izler (AI önerisi yine kişinin "(genel)" karttaki onayını ister). Tek bir atomik yazma katmanına tüm
   alanları için bir kez karar verir. Dosya düzeni (tek dosya ya da iki dosya) denetiminden sonra değişen bir yazma, deckent dosyayı onay kartından önce, onay açılırken ya da
   yeniden bulunurken (yazma kilidi altındaki onaylı yeniden denemede de), denetim kaydı yazılırken ve yazma kilidi altında yeniden okuduğunda
-  reddedilir (`CONFIG_CONCURRENT_REVISION_HOLD`). Bir model bağlama düzene ilk ayar okumasında karar verir; sonraki her okuma, her etkisinden
-  (adaptör kaydı, katalog kaydı, etkinleştirme, ayar yazması) hemen önceki okuma da, aynı düzeni göstermelidir (yoksa o etkiden önce
-  `CONFIG_CONCURRENT_REVISION_HOLD`). Önizleme ve `/config` izin görünümü aynı kuralı izler (bir AI aktörünün proje satırı orada reddi
+  reddedilir (`CONFIG_CONCURRENT_REVISION_HOLD`). Bir model bağlama düzene ilk ayar okumasında karar verir (yüklediği ayar ile yazma adresi
+  uyuşmalıdır); bağlamanın kendi sonraki her okuması, her etkisinden hemen önceki okuma da, aynı düzeni ikisinde de göstermelidir ve bir şey kaydeden
+  her alt adımı (katalog kaydı, sohbet ya da işçi etkinleştirmesi, ayar yazması, adaptör kaydı, denetim kaydı) kendi ayarını bu düzenle yükler
+  (yoksa o alt adım kaydetmeden önce `CONFIG_CONCURRENT_REVISION_HOLD`, kanıtlanamıyorsa `CONFIG_READ_IO_HOLD`). Keşif sırasındaki abonelik
+  girişi ve kirası kendi yetkisiyle çalışır ve bağlanmaz: onlardan sonra reddedilen bir bağlama, önceki gibi, bağlanmış hesabı bırakabilir. Önizleme ve `/config` izin görünümü aynı kuralı izler (bir AI aktörünün proje satırı orada reddi
   gösterir); yazma adresi denetimleri düzeni yalnız proje katmanı sorulduğunda ölçer, önizlemenin kendi ayar okuması ise her iki katman için
   de kanıtlanamayan bir düzende durur (`CONFIG_READ_IO_HOLD`) ve adres kararından farklı bir düzeni reddeder (`CONFIG_CONCURRENT_REVISION_HOLD`).
   Bu değişiklikten önce proje adresi için açılmış bekleyen bir onay uygulanmaz; kurulum kuralı onay istediğinde aynı komut yeni bir onay
@@ -287,9 +289,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `POLICY_APPROVAL_UNSUPPORTED`); bunu yalnız terminaldeki bir kişi yapabilir, hiçbir zaman bir AI aktörü yapamaz (terminal tanığı yoksa önce
   gelen `AUTHORITY_WITNESS_REQUIRED`). Kendi kartı, kişinin tanıklı onayı, bu denetimleri geçen yeni bir değişiklikte açılır ve kurulum (genel)
   yapılandırmasına yazıldığını söyler; tamamlanmış bir komutun tekrarı ve bulunmayan bir iznin geri çekilmesi kart açmadan döner. Dosyanın düzeni, iznin ayarı paket kilidi altında okunduğunda ve
-  sonra bir şey kaydeden her adımca, kendi okumasında, hemen öncesinde yeniden denetlenir: izin kartının onayı açılırken ve kişinin yanıtından
-  sonra karara bağlanırken (bunlar yalnız dosya kimliğini ölçer, bu yüzden o anda okunamayan bir kurulum dosyası onları durdurmaz), mührün
-  paket deposu sınırı okuması, ayar yazma kilidi ve her paket etkinlik kaydı (normal ya da kesintiden sonra tamamlanan bir izin, bir geri
+  sonra bir şey kaydeden her adımca, kendi okumasında, hemen öncesinde yeniden denetlenir: izin kartının onayı açılırken (yalnız dosya kimliği ölçülür, bu
+  yüzden o anda okunamayan bir kurulum dosyası onu durdurmaz) ve kişinin yanıtından sonra karara bağlanırken (kararın yüklediği her ayar, ilki ve
+  karar verirken yeniden okuduğu her politika, ve karar kaydedilmeden hemen önce dosya kimliğinin ölçümü; orada okunamayan bir ayar, her ayar
+  yüklemesinde olduğu gibi, onu durdurur), mührün paket deposu sınırı okuması ve yeni bir nesne için, depo kilidi yeniden alındığında o nesne
+  yayımlanmadan hemen önce dosya kimliğinin ölçümü (var olan bir nesne bu ölçüm olmadan yeniden kullanılır), ayar yazma kilidi ve her paket etkinlik kaydı (normal ya da kesintiden sonra tamamlanan bir izin, bir geri
   çekme, bir emekliye ayırma, bir çalışma kabulü ya da deneme açılışı; son ikisi çalışma hedefi ve nesne denetimlerinden sonra); orada
   değiştiği kanıtlanan bir düzen ya da saklanan izinleri değiştirmeye çalışan genel bir ayar yazması reddedilir
   (`NATIVE_WORKER_DEPENDENCIES_REFUSED`), orada kanıtlanamayan bir düzen ise `CONFIG_READ_IO_HOLD` ile durur. Önceki bir adımın kaydettiği
@@ -316,16 +320,18 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   önceki gibi davranır: AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ortak ayar dosyasını böyle bir ad üzerinden,
   saklanan paket izinleri dahil, yeniden yazabilir; açık (tam erişimli) Bubblewrap görünümü de koruyucu bağlamalarının arkasındaki gerçek
   klasörleri sabitler ama böyle bir bağlantının kendi adını sabitlemez, oradaki bir komut onu değiştirebilir ve sonraki bir ayar yazması
-  adıyla onu izleyebilir. Böyle bir klasörün yedeği (v2) dosyayı bir kez,
-  kurulum katmanı olarak, projenin kendi paket izinlerini ve çalışma hedeflerini ayrıca proje katmanı olarak arşivler; düzeni dosyayı
-  okumadan önce ve yedek yayımlanmadan hemen önce yeniden ölçer, klasörün iki ayar yolu o zaman artık tek dosya olarak kanıtlanmıyorsa yedek
+  adıyla onu izleyebilir. Böyle bir klasörün yedeği (v2) dosyayı bir kez okur ve
+  bu tek okumayı kurulum katmanı, proje dosyasının tutabileceği kısmını (bir proje dosyasının tutabileceği her bölüm, projenin kendi paket izinleri
+  dahil) proje katmanı olarak arşivler; düzeni bu okumadan önce ve yedek yayımlanmadan hemen önce yeniden ölçer, klasörün iki ayar yolu o zaman artık tek dosya olarak kanıtlanmıyorsa yedek
   yayımlamadan durur (`BACKUP_STATE_CHANGED`). Bağlı bir projenin yedeği (v3) dosyayı önceki gibi proje ayarı olarak tutar. Böyle bir klasöre geri yükleme yedeğin eski proje ya da veri kökü altındaki yollarını, kurulum katmanınınkiler de dahil, yeni köklere
-  taşır ve taşınan değerini dosyaya yazdığı her yolu bildirir (dosyanın ya da proje katmanının orada tuttuğu değer kazanır ve bildirilmez;
-  `/` ya da `~` içeren bir anahtar bildirilen işaretçide kodlanır); dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
+  taşır ve taşınan bir değerin, onu taşıyan katmandan dosyaya geldiği her yolu bildirir (dosyanın kendi değerinin, aynı metinde olsa da birleştirmeyi
+  kazanan öbür katmanın değerinin ya da geri yüklemenin kendi layout, zamanlayıcı ve anahtar adının durduğu yerde hiçbir şey bildirilmez; `/` ya da
+  `~` içeren bir anahtar bildirilen işaretçide kodlanır); dosyanın yedektekinden farklı bir değeri, kaldığı derinlikte yedekten geri yüklenmeyen
+  değerler arasında (`kept`) adlandırılır, geri yüklemenin yalnız doldurduğu bir bölüm adlandırılmaz; dosyanın anahtarlarını korur, yedeğin eksik anahtarlarını (bir bölümün içinde de, paket
   izinleri dahil) ekler, geri yüklenen layout, zamanlayıcı ve anahtar adını yazar ve sonuç dosyadan farklıysa, fark yalnız bir bölümün
-  içinde olsa da, dosyayı bir kez yazar. Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince proje dosyası yedeğin paket
-  izinlerini ve çalışma hedeflerini alır, çalışma hedefleri yeni köke taşınır ve bildirilir; kurulum dosyasının yalnız eksik bölümlerini, her
-  kurulum katmanında olduğu gibi taşınmadan, doldurur; bu değişiklikten önce alınmış bir yedek ya da
+  içinde olsa da, dosyayı bir kez yazar. Böyle bir klasörden alınmış v2 yedek iki ayar dosyalı bir klasöre geri yüklenince proje dosyası dosyanın
+  proje dosyasının tutabileceği kısmını alır, bu değişiklikten önce dosyanın proje kopyası gibi yeni köke taşınır ve bildirilir; kurulum
+  dosyasının yalnız eksik bölümlerini, her kurulum katmanında olduğu gibi taşınmadan, doldurur (proje dosyasının değerleri onların üstünde geçerlidir); bu değişiklikten önce alınmış bir yedek ya da
   deckent'in klasörün iki ayar yolunun tek dosya olduğunu kanıtlayamadığı sırada alınmış bir yedek (yedeğin yol denetimlerini geçen, tek bir
   girdiye giden iki ad, örneğin bir bind mount, ve bir dosya sistemi hatası ya da 0 dosya kimliği: o zaman dosyanın tamamı bu değişiklikten önceki gibi iki
   katman olarak arşivlenir) proje dosyasını da doldurur. Bağlı bir projenin yedeği (v3) dosyayı proje ayarı olarak tutar: böyle bir klasöre geri yüklendiğinde içindeki
@@ -335,8 +341,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   değerini korur ya da değeri yoksa varsayılan geçerli olur (aynı değeri zaten tutan bir dosyada adlandırılmaz). Geri yüklemenin düzeni
   kurulum dosyasını yazdıktan sonra değişirse proje ayarından önce durur ve eksik bir geri yükleme bildirir (`BACKUP_RESTORE_INCOMPLETE`;
   geri yükleme bekletmesi bir geri yükleme tamamlanana kadar kalır). Kurulum dosyasının dosya değiştirilmeden önce reddedilen bir yazması
-  (örneğin kilidi alınamadığında) hiçbir şey yayımlamamıştır: geri yükleme `BACKUP_IO` ile (nedeni o ret) durur ve kendi koyduğu geri yükleme bekletmesini kaldırır;
-  değiştirmeden itibaren bir hata yayımlanmış sayılır (`BACKUP_RESTORE_INCOMPLETE`). Yedek
+  (örneğin kilidi alınamadığında) ya da sistemin reddettiği bir değiştirme veya bozuk dosyayı kenara alma adı (dosya olduğu gibi kalır) hiçbir şey
+  yayımlamamıştır: geri yükleme `BACKUP_IO` ile (nedeni o ret) durur ve kendi koyduğu geri yükleme bekletmesini kaldırır (önceki bir denemenin
+  bekletmesi kalır); yazıcının kilidi altında kanıtlanamayan ya da değişen bir düzen ise `BACKUP_TARGET_CONFIG_CONFLICT` ile durur. Kurulum dosyasının
+  gerçekleşen bir ad değiştirmesinden sonraki bir hata ya da o ad değiştirmedeki bir giriş/çıkış hatası (hiçbir şeyin değişmediğini kanıtlamaz)
+  yayımlanmış sayılır (`BACKUP_RESTORE_INCOMPLETE`). Yedek
   alma, bağlantılı bir üst klasör üzerinden ulaşılan ayar yolunu önceki gibi reddeder.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç

@@ -3,11 +3,14 @@ import { PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { Worker } from 'node:worker_threads';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 // SF: the identity observation's directory `stat` fails while `statFault` names that directory (an unproven config file identity).
-const statFault = vi.hoisted(() => ({ path: undefined as string | undefined, skip: 0 }));
+const statFault = vi.hoisted(() => ({ path: undefined as string | undefined, skip: 0, rename: undefined as { to: string; code: string } | undefined }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, stat: (async (path: string, ...rest: [{ bigint?: boolean }?]) => { if (rest[0]?.bigint && String(path) === statFault.path && statFault.skip-- <= 0) throw Object.assign(new Error('fault'), { code: 'EIO' });
-    return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest); }) as unknown as typeof actual.stat };
+    return (actual.stat as (...args: unknown[]) => unknown)(path, ...rest); }) as unknown as typeof actual.stat,
+  // SF: a one-shot rename onto `statFault.rename.to` fails with its code, as the system call reports it (nothing renamed).
+  rename: (async (from: string, to: string) => { const fault = statFault.rename; if (fault && String(to) === fault.to) { statFault.rename = undefined;
+    throw Object.assign(new Error('fault'), { code: fault.code, syscall: 'rename', path: from, dest: to }); } return actual.rename(from, to); }) as typeof actual.rename };
 });
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -34,7 +37,7 @@ const filesystem = await import('#adapters/core/installation-files/internal/file
 const roots: string[] = [], workers: Worker[] = [], services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [];
 const phrase = 'CANARY-backup-operator-secret-🐦';
 afterEach(async () => {
-  statFault.path = undefined; statFault.skip = 0;
+  statFault.path = undefined; statFault.skip = 0; statFault.rename = undefined;
   for (const worker of workers.splice(0)) await worker.terminate();
   for (const service of services.splice(0)) { await service.stop(); await service.done; }
   clearConfigCache(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -245,6 +248,14 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
     const unwritten=await call(f,'restore',phrase,{confirmTarget:f.target}).then(()=>null,(error:unknown)=>error);await chmod(f.env.DECKENT_GLOBAL_HOME,0o700);
     expect(unwritten).toMatchObject({code:'BACKUP_IO',cause:{code:'CONFIG_READ_IO_HOLD'}});
     await expect(stat(restoreHoldPath(f.target))).rejects.toMatchObject({code:'ENOENT'});expect(await readFile(targetConfig,'utf8')).toBe(kept);}
+  // SF: a replacement the system refuses (the file is untouched) published nothing either; an I/O error there cannot prove that, so it counts
+  // as published (a partial restore, the hold stays).
+  const globalConfig=join(f.env.DECKENT_GLOBAL_HOME,'config.json');statFault.rename={to:globalConfig,code:'EACCES'};
+  await expect(call(f,'restore',phrase,{confirmTarget:f.target})).rejects.toMatchObject({code:'BACKUP_IO'});
+  await expect(stat(restoreHoldPath(f.target))).rejects.toMatchObject({code:'ENOENT'});expect([await readFile(globalConfig,'utf8'),await readFile(targetConfig,'utf8')]).toEqual(['{}',kept]);
+  statFault.rename={to:globalConfig,code:'EIO'};
+  await expect(call(f,'restore',phrase,{confirmTarget:f.target})).rejects.toMatchObject({code:'BACKUP_RESTORE_INCOMPLETE'});
+  expect([(await stat(restoreHoldPath(f.target))).isFile(),await readFile(globalConfig,'utf8')]).toEqual([true,'{}']);
   // SF: the decision to publish the project config after the global one is measured again at that step: a layout no longer proven there
   // stops it, and the global layer already written is reported as a partial restore (the hold stays).
   await writeFile(join(f.env.DECKENT_GLOBAL_HOME,'config.json'),'{}',{mode:0o600});await writeFile(targetConfig,`${kept}\n`);statFault.path=dirname(targetConfig);statFault.skip=2;
@@ -261,8 +272,8 @@ async function selectStore(f: Awaited<ReturnType<typeof fixture>>) {
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] store selected → backup → ledger and config lost → in-place restore → config admitted and the service starts, no manual step (S1 D1)',async()=>{
   const f=await fixture();await selectStore(f);
   // SF: an installation-only limit in the project file is ignored there (used at the end of this case).
-  const projectConfig=join(f.root,'.deckent/config.json');await writeFile(projectConfig,JSON.stringify({...JSON.parse(await readFile(projectConfig,'utf8')),installation:{sealedPackageStoreMaxBytes:1073741824},projectName:'plain'}),{mode:0o600});
-  // SF: an installation value under the old project root that the project layer overrides (used at the end of this case).
+  const projectConfig=join(f.root,'.deckent/config.json');await writeFile(projectConfig,JSON.stringify({...JSON.parse(await readFile(projectConfig,'utf8')),installation:{sealedPackageStoreMaxBytes:1073741824},projectName:join(f.base,'limited','named')}),{mode:0o600});
+  // SF: an installation value under the old project root that the project layer overrides with the text it moves to (used at the end of this case).
   const globalFile=join(f.env.DECKENT_GLOBAL_HOME,'config.json');await writeFile(globalFile,JSON.stringify({...JSON.parse(await readFile(globalFile,'utf8')),projectName:join(f.root,'named')}),{mode:0o600});
   await call(f,'create');
   await rm(f.ledger);await writeFile(join(f.root,'.deckent/config.json'),'{broken');clearConfigCache();
@@ -280,8 +291,13 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   // A package allowance in that file is the project's own consent: archived as the project's row and restored.
   const row={operation:'worker-dependencies.consent@1',partition:'a'.repeat(64),generation:'0b5c3f1e-2d4a-4e6b-8c7d-9e0f1a2b3c4d',version:1,decisionId:'1c6d4e2f-3a5b-4f7c-9d8e-0f1a2b3c4d5e',lockfileDigest:'b'.repeat(64),listDigest:'c'.repeat(64)};
   const repo={id:'main',kind:'git',path:join(f.root,'repo'),baseRef:'refs/heads/main'};
-  const own={...JSON.parse(await readFile(configPath,'utf8')),execution:{git:{gitExecutable:'git',timeoutMs:5000},workTargets:{schemaVersion:1,targets:[repo]}}};await writeFile(configPath,JSON.stringify({...own,language:'tr',secrets:{store:SELECTED_STORE},backup:{...own.backup,retention:30},toolchains:{...own.toolchains,packageAllowances:[row]}}),{mode:0o600});clearConfigCache();
-  await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'create',set:sharedSet},phrase,{env:shared});
+  const authored=JSON.parse(await readFile(configPath,'utf8')),own={...authored,installation:{...authored.installation,npmPackageCache:join(f.root,'npm-cache')},execution:{git:{gitExecutable:join(f.root,'bin','git'),timeoutMs:5000},workTargets:{schemaVersion:1,targets:[repo]}}};await writeFile(configPath,JSON.stringify({...own,language:'tr',secrets:{store:SELECTED_STORE},backup:{...own.backup,retention:30},toolchains:{...own.toolchains,packageAllowances:[row]}}),{mode:0o600});clearConfigCache();
+  // SF: the backup reads that file once and derives both archived layers from that one read: an atomic update of the file between two reads
+  // (here before a second read of it) cannot pair one revision's project layer with another's installation layer.
+  const files=await import('#adapters/core/backup-store/internal/files.js'),readOnce=files.readPrivate;let reads=0;
+  const between=vi.spyOn(files,'readPrivate').mockImplementation(async(path,maxBytes)=>{if(path===configPath&&++reads===2){const next=JSON.parse(await readFile(configPath,'utf8'));
+    next.execution.workTargets.targets[0].path=join(f.root,'other');await writeFile(`${configPath}.next`,JSON.stringify(next),{mode:0o600});await rename(`${configPath}.next`,configPath);}return readOnce(path,maxBytes);});
+  try{await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'create',set:sharedSet},phrase,{env:shared});}finally{between.mockRestore();}
   await writeFile(configPath,JSON.stringify(own),{mode:0o600});clearConfigCache();
   const setAside=async()=>(await readdir(join(f.root,'.deckent'))).filter(name=>name.startsWith('config.json.damaged-')),before=await setAside();
   const restored=await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:f.root,confirmTarget:f.root},phrase,{env:shared});
@@ -290,31 +306,43 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   expect((await loadConfig(f.root,{env:shared})).backup).toMatchObject({retention:30,schedule:'off'});
   const { gunzipSync } = await import('node:zlib'), archived=JSON.parse(gunzipSync(await readFile(join(sharedSet,'state.archive.json.gz'))).toString());
   const entry=archived.entries.find((item: { resource: string; path: string }) => item.resource==='config'&&item.path==='');
-  expect([JSON.parse(Buffer.from(entry.content,'base64').toString()),JSON.parse(Buffer.from(archived.globalConfig,'base64').toString()).secrets]).toEqual([{toolchains:{packageAllowances:[row]},execution:{workTargets:{schemaVersion:1,targets:[repo]}}},{store:SELECTED_STORE}]);
+  const [projectLayer,installationLayer]=[entry.content,archived.globalConfig].map((content: string)=>JSON.parse(Buffer.from(content,'base64').toString()));
+  expect([projectLayer.execution?.workTargets,installationLayer.execution.workTargets.targets]).toEqual([installationLayer.execution.workTargets,[repo]]);
+  // The project layer is that read's project-legal part (an installation-only section such as the secrets selection stays in the installation layer).
+  expect([projectLayer.secrets,projectLayer.toolchains.packageAllowances,projectLayer.execution,installationLayer.secrets]).toEqual([undefined,[row],installationLayer.execution,{store:SELECTED_STORE}]);
   expect(JSON.parse(await readFile(configPath,'utf8')).toolchains.packageAllowances).toEqual([row]);
   // SF: a restore whose only difference is a key missing inside a section the file already has is written too.
   const inSection=JSON.parse(await readFile(configPath,'utf8'));delete inSection.backup.retention;await writeFile(configPath,JSON.stringify(inSection),{mode:0o600});clearConfigCache();
-  await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:f.root,confirmTarget:f.root},phrase,{env:shared});
+  const filled=await executeBackup(f.root,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:f.root,confirmTarget:f.root},phrase,{env:shared});
   expect(JSON.parse(await readFile(configPath,'utf8')).backup.retention).toBe(30);
+  // SF: the section the restore filled is not named among the values not restored from the set (no value of the file won over the set's there).
+  expect(filled.globalConfig?.kept).toEqual([]);
   // SF: that set restored into another folder whose config is one file too: every archived value landing in the file is moved to the new root
   // (here the work target, from the installation layer), the move is reported and read back.
   const moved=join(f.base,'moved'),movedEnv={...f.env,DECKENT_GLOBAL_HOME:join(moved,'.deckent')};await mkdir(moved,{mode:0o700});
   const relocated=await executeBackup(moved,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:moved,confirmTarget:moved},phrase,{env:movedEnv});
   expect(relocated.relocation?.changedPaths).toContain('/execution/workTargets/targets/0/path');
   clearConfigCache();expect((await loadConfig(moved,{env:movedEnv})).execution?.workTargets?.targets[0]).toEqual({...repo,path:join(moved,'repo')});
-  // SF: restored into a folder with two config files, that set moves the work target too: it is archived with the project's own rows, so the
-  // project config holds it under the new root (the installation file gains only its missing sections, unmoved, as any installation layer).
+  // SF: restored into a folder with two config files, that set moves what a project copy of the file moved: its project-legal part is the
+  // project config, under the new root (here the work target, the Git executable and the package cache), and the installation file gains only its
+  // missing sections.
   const twoFiles=join(f.base,'two-files'),twoEnv={...f.env,DECKENT_GLOBAL_HOME:join(f.base,'two-files-home')};await mkdir(twoFiles,{mode:0o700});
   const split=await executeBackup(twoFiles,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:twoFiles,confirmTarget:twoFiles},phrase,{env:twoEnv});
-  expect(split.relocation?.changedPaths).toContain('/execution/workTargets/targets/0/path');
-  clearConfigCache();expect((await loadConfig(twoFiles,{env:twoEnv})).execution?.workTargets?.targets[0]).toEqual({...repo,path:join(twoFiles,'repo')});
+  expect(split.relocation?.changedPaths).toEqual(expect.arrayContaining(['/execution/workTargets/targets/0/path','/execution/git/gitExecutable','/installation/npmPackageCache']));
+  clearConfigCache();const twoConfig=await loadConfig(twoFiles,{env:twoEnv});
+  expect([twoConfig.execution,twoConfig.installation.npmPackageCache]).toMatchObject([{workTargets:{targets:[{...repo,path:join(twoFiles,'repo')}]},git:{gitExecutable:join(twoFiles,'bin','git')}},join(twoFiles,'npm-cache')]);
+  // SF: an installation file that already has its own `execution` (here none) keeps it, and the restored project config still loads over it.
+  const present=join(f.base,'two-present'),presentEnv={...f.env,DECKENT_GLOBAL_HOME:join(f.base,'two-present-home')};
+  await mkdir(present,{mode:0o700});await mkdir(presentEnv.DECKENT_GLOBAL_HOME,{mode:0o700});await writeFile(join(presentEnv.DECKENT_GLOBAL_HOME,'config.json'),JSON.stringify({execution:null}),{mode:0o600});
+  await executeBackup(present,{schemaVersion:1,scopeId:'scope',action:'restore',set:sharedSet,target:present,confirmTarget:present},phrase,{env:presentEnv});
+  clearConfigCache();expect((await loadConfig(present,{env:presentEnv})).execution?.git.gitExecutable).toBe(join(present,'bin','git'));
   // SF: a project layer's installation package-store limit (ignored where it was taken) is not promoted into such a file: it stays out and the
   // restore names it among the values the file keeps.
   const limited=join(f.base,'limited'),limitedEnv={...f.env,DECKENT_GLOBAL_HOME:join(limited,'.deckent')};await mkdir(limited,{mode:0o700});
   const unpromoted=await executeBackup(limited,{schemaVersion:1,scopeId:'scope',action:'restore',set:f.set,target:limited,confirmTarget:limited},phrase,{env:limitedEnv});
   expect(unpromoted.globalConfig?.kept).toContain('installation.sealedPackageStoreMaxBytes');
-  // SF: a moved value that the merge did not keep (the project layer's own value wins there) is not reported as moved.
-  expect([unpromoted.relocation?.changedPaths.includes('/projectName'),JSON.parse(await readFile(join(limited,'.deckent/config.json'),'utf8')).projectName]).toEqual([false,'plain']);
+  // SF: a moved value that the merge did not keep is not reported as moved: the project layer's own value wins there, even with the same text.
+  expect([unpromoted.relocation?.changedPaths.includes('/projectName'),JSON.parse(await readFile(join(limited,'.deckent/config.json'),'utf8')).projectName]).toEqual([false,join(limited,'named')]);
   expect(JSON.parse(await readFile(join(limited,'.deckent/config.json'),'utf8')).installation?.sealedPackageStoreMaxBytes).toBeUndefined();
 });
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] whole machine lost: the empty global home receives the archived global layer, the project config stays project-only (S1 D1)',async()=>{

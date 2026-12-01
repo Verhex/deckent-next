@@ -118,19 +118,19 @@ export class FileBackupStorage implements BackupStoragePort {
         if ((!isDir && item.path !== '') || (isDir && item.path === '')) return refuse('BACKUP_SET_INVALID');
         let content = Buffer.from(item.content, 'base64');
         if (item.resource === 'config') {
-          const moved = new Map<string, { path: string[]; values: string[] }>(), relocate = (value: unknown, path: string[]): unknown => {
+          const moves = { project: [] as string[][], global: [] as string[][] }, relocate = (value: unknown, path: string[], into: string[][]): unknown => {
             if (typeof value === 'string') {
               const mapping = [[state.layoutRoot, layout.root], [state.projectRoot, target]] as const;
-              // A text rewrite of any config string, not a containment check: only the exact root or its literal `root/` prefix is moved.
-              for (const [before, after] of mapping) if ((value === before || value.startsWith(before + sep)) && before !== after) return remember(moved, path, after + value.slice(before.length));
+              // A text rewrite of any config string, not a containment check: only the exact root or its literal `root/` prefix is moved (per layer, by path).
+              for (const [before, after] of mapping) if ((value === before || value.startsWith(before + sep)) && before !== after) { into.push(path); return after + value.slice(before.length); }
               return value;
             }
-            if (Array.isArray(value)) return value.map((item, i) => relocate(item, [...path, String(i)]));
-            if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, relocate(item, [...path, key])]));
+            if (Array.isArray(value)) return value.map((item, i) => relocate(item, [...path, String(i)], into));
+            if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, relocate(item, [...path, key], into)]));
             return value;
           };
           // S1 D1: the project layer is published as the project config; the global layer only fills the per-user global config below.
-          const layers = splitArchivedConfig(state), config = relocate(layers.project, []) as Record<string, unknown>;
+          const layers = splitArchivedConfig(state), config = relocate(layers.project, [], moves.project) as Record<string, unknown>;
           config['layout'] = { ...(config['layout'] as Record<string, unknown> | undefined), root: layout.root === resolveProductLayout({ projectRoot: target }).root ? null : layout.root, resources: targetResources };
           // A restored scheduler must be re-enabled deliberately after identity keep and credential provisioning.
           config['backup'] = { ...(config['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule };
@@ -146,13 +146,12 @@ export class FileBackupStorage implements BackupStoragePort {
           if (identity === 'unknown') return refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: this.source.globalConfigPath!, section: 'config' });
           targetLayout = identity;
           if (identity === 'same') {
-            // Both archived layers, moved to the new roots, fold key by key; the file keeps its keys, gains the missing ones; moved paths it changes are reported.
-            globalPlan = await planGlobalLayer(this.source.globalConfigPath!, foldConfigLayers(relocate(layers.global, []) as Record<string, unknown>, config), (merged, present) => {
+            // Both archived layers, moved to the new roots, fold key by key; the file keeps its keys, gains the missing ones; the merge's record reports.
+            const global = relocate(layers.global, [], moves.global) as Record<string, unknown>, archived = foldConfigLayers(global, config); globalPlan = await planGlobalLayer(this.source.globalConfigPath!, archived, (merged, present) => {
               const settled: Record<string, unknown> = { ...merged, layout: { ...(merged['layout'] as Record<string, unknown> | undefined), ...(config['layout'] as Record<string, unknown>) }, backup: { ...(merged['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule } };
               const document = loaded(settled).approvals.keyFile === state.keyFile ? settled : { ...settled, approvals: { ...(settled['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile } }; if (document !== settled) changed.add('/approvals/keyFile');
-              // A moved value the merge kept (a value the file or the project layer holds there wins and is not reported) that changes the file.
-              for (const { path, values } of moved.values()) if (values.includes(valueAt(document, path) as string) && !isDeepStrictEqual(valueAt(document, path), valueAt(present, path))) changed.add(pointerOf(path));
-              return { document, kept: unpromotedLimit(config, document) };
+              const report = sharedReport({ global, project: config }, moves, archived, present, path => path[0] === 'layout' || pointerOf(path) === '/backup/schedule' || document !== settled && pointerOf(path) === '/approvals/keyFile');
+              report.moved.forEach(pointer => changed.add(pointer)); return { document, kept: [...report.kept, ...unpromotedLimit(config, document)] };
             });
             restoredConfig = loaded(globalPlan.effective);
           } else {
@@ -162,7 +161,7 @@ export class FileBackupStorage implements BackupStoragePort {
               try { section.options.validateLayers?.(layers.global[name], config[name]); } catch { return refuse('BACKUP_SET_INVALID'); }
               try { section.options.validateLayers?.(targetGlobal[name], config[name]); } catch { return conflict(name); }
             }
-            moved.forEach(({ path }) => changed.add(pointerOf(path))); if (loaded(targetGlobal, config).approvals.keyFile !== state.keyFile) { config['approvals'] = { ...(config['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile }; changed.add('/approvals/keyFile'); }
+            moves.project.forEach(path => changed.add(pointerOf(path))); if (loaded(targetGlobal, config).approvals.keyFile !== state.keyFile) { config['approvals'] = { ...(config['approvals'] as Record<string, unknown> | undefined), keyFile: state.keyFile }; changed.add('/approvals/keyFile'); }
             restoredConfig = loaded(targetGlobal, config);
           }
           changed.add('/backup/schedule'); content = Buffer.from(JSON.stringify(config, null, 2) + '\n');
@@ -233,12 +232,41 @@ export class FileBackupStorage implements BackupStoragePort {
   }
 }
 
+type Layer = Record<string, unknown>;
 /** The value at a path of the restored config (absent: undefined), and that path as a JSON pointer (`~` and `/` in a key encoded). */
-const valueAt = (value: unknown, path: readonly string[]) => path.reduce<unknown>((at, key) => at !== null && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined, value);
-/** One rewritten value recorded by its path segments (a key may hold `/`), returned as written; reported as a JSON pointer only where it lands. */
-const remember = (moved: Map<string, { path: string[]; values: string[] }>, path: string[], value: string) => {
-  const key = JSON.stringify(path); (moved.get(key) ?? moved.set(key, { path, values: [] }).get(key)!).values.push(value); return value; };
+const valueAt = (value: unknown, path: readonly string[]) => path.reduce<unknown>((at, key) => at !== null && typeof at === 'object' ? (at as Layer)[key] : undefined, value);
 const pointerOf = (path: readonly string[]) => path.map(key => `/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`).join('');
+/** Which side of `deepMerge(base, over)` supplies the value at `path`: records merge key by key; any other value, an array included, replaces. */
+function supplier(base: unknown, over: unknown, path: readonly string[]): 'base' | 'over' {
+  for (const key of path) {
+    const next = isRecord(over) ? over[key] : undefined, below = isRecord(base) ? base[key] : undefined;
+    if (next === undefined) return 'base';
+    if (!isRecord(next) || !isRecord(below)) return 'over';
+    [base, over] = [below, next];
+  }
+  return 'over';
+}
+/** The archived values that a differing value of the file won over in `deepMerge(archived, present)`, each at the depth where it won. */
+const lostTo = (archived: Layer, present: Layer, path: string[] = []): string[][] => Object.keys(archived).flatMap(key => present[key] === undefined || isDeepStrictEqual(archived[key], present[key]) ? []
+  : isRecord(archived[key]) && isRecord(present[key]) ? lostTo(archived[key], present[key], [...path, key]) : [[...path, key]]);
+/** One shared file's restore, reported from the merge's own record (`deepMerge(archived, present)` over `foldConfigLayers(global, project)`), never by
+ * comparing values afterwards: a moved value is reported where it lands in the file from the layer whose move made it (not where the file's own value
+ * or this restore's own field, `own`, stands); `kept` names each archived value a differing value of the file won over, at the depth where it won. The
+ * fold's layer views drop only package rows and a number, neither a moved text, so the raw layers decide which layer supplies a moved value. */
+function sharedReport(layers: { global: Layer; project: Layer }, moves: { global: string[][]; project: string[][] }, archived: Layer, present: Layer, own: (path: readonly string[]) => boolean) {
+  const lands = (layer: 'global' | 'project') => (path: string[]) => !own(path) && supplier(archived, present, path) === 'base'
+    && (supplier(layers.global, layers.project, path) === 'over') === (layer === 'project');
+  return { moved: [...moves.project.filter(lands('project')), ...moves.global.filter(lands('global'))].map(pointerOf),
+    kept: lostTo(archived, present).filter(path => !own(path)).map(path => path.join('.')) };
+}
+/** Whether a failed rename onto `to` is known to have changed nothing: the system call refused it (rename is atomic); an I/O error proves nothing. */
+const renameRefused = (error: unknown, to: string) => { const failed = error as NodeJS.ErrnoException & { dest?: string }; return failed.syscall === 'rename' && failed.dest === to && failed.code !== 'EIO'; };
+/** The installation file's publishing rename: `effect` marks it once it happened, or when its failure cannot prove that nothing changed (an I/O
+ * error); a rename the system refused marks nothing. */
+async function renamed(from: string, to: string, effect: () => void) {
+  try { await rename(from, to); } catch (error) { if (!renameRefused(error, to)) effect(); throw error; }
+  effect();
+}
 /** A project layer's installation package-store limit restored into one shared file is never promoted to it (a v3 set cannot show the file was the
  * installation's): when the file does not end up with that value, it is named in `kept`: the set's value is not restored, the file's own value
  * stays or, where it has none, the default applies. */
@@ -247,8 +275,9 @@ function unpromotedLimit(project: Record<string, unknown>, document: Record<stri
   return limit !== undefined && valueAt(document, PROJECT_IGNORED_INSTALLATION_PATH) !== limit ? [PROJECT_IGNORED_INSTALLATION_PATH.join('.')] : [];
 }
 /** S1 D1: the per-user global config is shared by this user's installations: restore adds only archived sections it lacks, never replaces a present
- * one (`kept`), keeps an unreadable file (ignored by config loading) as `.damaged-<token>` and writes with the config writer (lock, read digest
- * precondition, atomic 0600). Astra 2475 R1: read before any write; `effective` is the layer loaded after restore; no archived layer, no write. */
+ * one (`kept`; one shared file: `settle` reports, at the depth the merge kept the file's value), keeps an unreadable file (ignored by config loading)
+ * as `.damaged-<token>` and writes with the config writer (lock, read digest precondition, atomic 0600). Astra 2475 R1: read before any write;
+ * `effective` is the layer loaded after restore; no archived layer, no write. */
 async function planGlobalLayer(path: string, archived: Record<string, unknown>,
   settle?: (merged: Record<string, unknown>, present: Record<string, unknown>) => { document: Record<string, unknown>; kept: readonly string[] }) {
   const current = await readJsonFile(path); if (current.kind === 'io') throw current.error;
@@ -258,12 +287,14 @@ async function planGlobalLayer(path: string, archived: Record<string, unknown>,
   const settled = settle?.(deepMerge(archived, present), present);
   // One shared file is written whenever the result differs from it anywhere, also only inside a section; the global step on new sections only.
   const effective = settled?.document ?? { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) }, differs = settled ? !isDeepStrictEqual(effective, present) : added.length > 0;
-  const kept = [...Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])), ...settled?.kept ?? []].sort();
+  const kept = [...new Set(settled?.kept ?? Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])))].sort();
   // `apply`: under the config writer's lock, after its preimage check, right before the file is replaced: `check` (the restore's decided layout), then
-  // an unreadable file set aside; `effect` marks the publication there (a failure from then on cannot prove that nothing was published).
+  // an unreadable file set aside. `effect` marks a publication: a rename that happened, or one whose failure cannot prove that nothing changed.
   return { path, effective, apply: async (token: string, preserved: string[], effect: () => void, check: () => Promise<void>): Promise<BackupResult['globalConfig']> => {
     if (!Object.keys(archived).length) return null;
+    let replacing = false;
     if (differs) await writeConfig(path, effective, current.kind === 'absent' ? null : current.digest, { beforeRename: async () => { await check();
-      if (current.kind !== 'absent' && !ready) { const saved = `${path}.damaged-${token}`; effect(); await rename(path, saved); preserved.push(saved); } effect(); } });
+      if (current.kind !== 'absent' && !ready) { const saved = `${path}.damaged-${token}`; await renamed(path, saved, effect); preserved.push(saved); } replacing = true; } })
+      .then(effect, (error: unknown) => { if (replacing && !renameRefused(error, path)) effect(); throw error; });
     return { path, added, kept }; } };
 }

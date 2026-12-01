@@ -65,7 +65,8 @@ export async function reviewSealedWorkerTree(source: string, label: string, opti
 }
 
 /** Publication renames a private, verified directory. An existing object is usable only through full verification. */
-type SealedCapacity = Readonly<{ run<T>(store: string, work: () => Promise<T>): Promise<T>; maxBytes(): Promise<number> }>;
+/** `beforePublish`: under the store lock taken for the publication, right before a new object is renamed into the store (never for an existing object). */
+type SealedCapacity = Readonly<{ run<T>(store: string, work: () => Promise<T>): Promise<T>; maxBytes(): Promise<number>; beforePublish?(): Promise<void> }>;
 
 export function sealWorkerTree(source: string, object: string, label: string, approvedDigest: string, options: WorkerTreeGateOptions, known: WorkerTreeKnownSecrets,
   selection?: TreeSelection, capacity?: SealedCapacity) {
@@ -152,7 +153,9 @@ async function publishSealedWorkerTree(source: string, object: string, label: st
     const handle = await open(directory, readFlags | constants.O_DIRECTORY);
     try { await handle.sync(); } finally { await handle.close(); }
     await underCapacity(async () => {
-      if (!await lstat(object).then(() => true, present)) try { await rename(directory, object); published = true; }
+      if (await lstat(object).then(() => true, present)) return;
+      await capacity?.beforePublish?.();
+      try { await rename(directory, object); published = true; }
       catch (error) { if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw refused(); }
     });
     if (published) {

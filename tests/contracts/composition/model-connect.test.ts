@@ -588,6 +588,20 @@ it.skipIf(process.platform !== 'linux')('refuses unwitnessed seedless connect be
   expect.soft((await f.config()).provider_invocation_profiles.profiles).toContainEqual(foreign);
   // One file serving as both the project and the installation settings: the connect's own write is not taken for a foreign one.
   const sharedId = 'witness-loopback-shared', shared = { env: { ...f.options.env, DECKENT_GLOBAL_HOME: join(f.project, '.deckent') } };
+  // SF: each child of the connect loads its own context with the layout the connect decided: a layout that changes after the connect's own check,
+  // right before the catalog registration or the chat activation, stops that child before it records anything.
+  for (const [owner, table] of [['applyConfiguredModelCatalog', 'model_catalog_models'], ['carryConfiguredModelActivation', 'model_activations']] as const) {
+    const rows = f.rows(`SELECT * FROM ${table}`), child = activationOwners[owner] as (...args: unknown[]) => Promise<unknown>, movedId = `${sharedId}-${owner}`; let calls = 0;
+    const moved = vi.spyOn(activationOwners, owner).mockImplementation((async (...args: unknown[]) => {
+      calls++; shared.env.DECKENT_GLOBAL_HOME = join(f.data, 'moved-home'); return child(...args); }) as never);
+    try {
+      await expect.soft(asPerson(() => connect(f.project, { ...command, commandId: `witness-shared-${owner}`, model: { nativeId: movedId } }, shared,
+        { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
+          return Response.json(init.method === 'GET' ? { data: [{ id: movedId }] } : { choices: [] });
+        } } }))).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    } finally { moved.mockRestore(); shared.env.DECKENT_GLOBAL_HOME = join(f.project, '.deckent'); }
+    expect.soft([owner, calls, f.rows(`SELECT * FROM ${table}`)]).toEqual([owner, 1, rows]);
+  }
   await expect.soft(asPerson(() => connect(f.project, { ...command, commandId: 'witness-shared', model: { nativeId: sharedId } }, shared,
     { discoveryOptions: { async fetch(_url: string, init: RequestInit) {
       return Response.json(init.method === 'GET' ? { data: [{ id: sharedId }] } : { choices: [] });

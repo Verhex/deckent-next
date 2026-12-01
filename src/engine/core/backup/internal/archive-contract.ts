@@ -67,13 +67,18 @@ type Layer = Record<string, unknown>;
  */
 export function splitArchivedConfig(state: BackupState): { project: Layer; global: Layer } {
   const item = state.entries.find(entry => entry.resource === 'config' && entry.path === '');
-  const project = layer(Buffer.from(item!.content, 'base64')), archived = state.schemaVersion === 2 && state.globalConfig ? layer(Buffer.from(state.globalConfig, 'base64')) : {};
-  const moved: Layer = {};
+  const archived = state.schemaVersion === 2 && state.globalConfig ? layer(Buffer.from(state.globalConfig, 'base64')) : {};
+  const { project, moved } = projectLegalConfig(layer(Buffer.from(item!.content, 'base64')));
+  return { project, global: { ...moved, ...archived } };
+}
+/** One authored document as a project layer may hold it (`project`) and the sections a project layer may not hold (`moved`, by the registered rule above). */
+export function projectLegalConfig(document: Layer): { project: Layer; moved: Layer } {
+  const project = { ...document }, moved: Layer = {};
   for (const [name, section] of configSections()) {
     if (!Object.hasOwn(project, name) || !section.options.validateLayers) continue;
     try { section.options.validateLayers(undefined, project[name]); } catch { moved[name] = project[name]; delete project[name]; }
   }
-  return { project, global: { ...moved, ...archived } };
+  return { project, moved };
 }
 /** The effective archived document (global under project), for layout and limits before any target state exists. */
 export const archivedConfigDocument = (state: BackupState): Layer => { const { project, global } = splitArchivedConfig(state); return deepMerge(global, project); };

@@ -46,6 +46,9 @@ export interface ConfigLoadOptions {
   readonly restoreHold?: RestoreHoldAdmission;
   /** Trusted uninstall recovery only, with healing disabled. Every other configured admission honors the durable fence. */
   readonly uninstallHold?: 'admit';
+  /** The config file layout the command this load serves decided on: the loader checks its own observation of the file identity against it,
+   * also for a cached value, before the project layer is read (`assertConfigLayout`). Process-local; nothing is stored. */
+  readonly layout?: ConfigLayoutBinding;
 }
 /** Resolved configs and effective validators are read-only; freeze once, including children of already-frozen layout objects. */
 function freezeResolved(value: unknown, seen = new WeakSet<object>()): void {
@@ -69,6 +72,11 @@ export function assertConfigLayout(seen: string | undefined, bound: ConfigLayout
   if (!bound) return;
   const proven = seen === 'same' || seen === 'different', code = proven ? bound.refusal ?? 'CONFIG_CONCURRENT_REVISION_HOLD' : bound.unproven ?? 'CONFIG_READ_IO_HOLD';
   if (!proven || seen !== bound.layout) throw ErrorRegistry.createError(code, bound.params ? { params: bound.params } : {});
+}
+/** A fresh measurement of the file identity the loader observes for `projectRoot` (its project and global config paths), without reading either file. */
+export async function measureConfigLayout(projectRoot: string, options: Pick<ConfigLoadOptions, 'env' | 'platform'> = {}) {
+  const platform = options.platform ?? process.platform, layout = resolveProductLayout({ projectRoot: resolve(projectRoot), platform: platform === 'win32' ? 'win32' : 'posix' });
+  return configFileIdentity(productResourcePath(layout, 'config'), await resolveGlobalConfigReadPath({ ...(options.env ?? process.env) }, platform));
 }
 const cache = new Map<string, Cached>();
 export function clearConfigCache(): void { cache.clear(); }
@@ -158,6 +166,7 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   // The file identity also hangs on parent folders the stamps do not cover: a hit is measured again, and one that changed is dropped.
   if (cached && await configFileIdentity(projectPath, globalPath) !== observedIdentity.get(cached.value)) { cache.delete(key); cached = undefined; }
   if (cached) {
+    assertConfigLayout(observedIdentity.get(cached.value), options.layout);
     cacheOutcome = 'hit';
     for (const section of configSections().values()) section.options.validateEffective?.(cached.value, env);
     cached.warnings.forEach(w => options.onWarning?.(w));
@@ -169,6 +178,7 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   // One proven file for both layers (also through a linked parent directory) is read once, as the installation layer: no project read, so no
   // project healing either. An unproven identity reads both paths, as before this measure existed, and is never cached below.
   const identity = await configFileIdentity(projectPath, globalPath), absent = options.globalOnly || identity === 'same';
+  assertConfigLayout(identity, options.layout);
   const project: unknown = absent ? {} : await readProjectConfig(projectPath, {
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     // Under the heal lock the project file is replaced only while it is still proven a file of its own.

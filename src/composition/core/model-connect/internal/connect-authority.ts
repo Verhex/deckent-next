@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { type ModelConnectCommand, type ModelReference, type ProviderCatalogDocument } from '#domain/index.js';
 import { evaluateConfigWrite, subscriptionActor, ModelCatalogPolicyAuthorization, ModelActivationPolicyAuthorization, ModelConnectApplication, type ModelConnectPorts } from '#engine/index.js';
 import { discoveredProviderCatalog, providerDiscoveryChannel, nativeCliHeadlessDefinitionSchema, localPrincipalChannel, localPrincipalPeer, SIWC_INFERENCE, type ProviderConnectKind } from '#adapters/index.js';
-import { assertConfigLayout, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { assertConfigLayout, configIdentityOf, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import { assertConfiguredActivationWitness, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -22,10 +22,12 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
     const pending = readCatalog(channelId); catalogs.set(channelId, pending); return pending;
   };
   // The first config read decides the layer the final writer will (one proven shared file: the installation layer; unproven: a read hold); every later
-  // read of this connect, also the one before each child effect (`beforeWrite`: adapter, catalog, activation, config), must show that layout.
+  // read of this connect, also the one before each child effect (`beforeWrite`), must show that layout, on the loader's observation of the context
+  // it authorizes with as on the address measurement; `binding` carries it to each child's own config loads (connect.ts).
   let projectWrites: 'global' | 'project' | undefined;
+  const binding = () => projectWrites && { layout: projectWrites === 'global' ? 'same' as const : 'different' as const };
   const read = async () => { const [context, layer] = await Promise.all([loadConfiguredScopeContext(root, scopeId, options, 'read'), configuredWriteLayer(root, options, 'project')]);
-    assertConfigLayout(layer === 'global' ? 'same' : 'different', projectWrites && { layout: projectWrites === 'global' ? 'same' : 'different' }); projectWrites = layer; return context; };
+    const seen = layer === 'global' ? 'same' : 'different'; assertConfigLayout(configIdentityOf(context.config), { layout: seen }); assertConfigLayout(seen, binding()); projectWrites = layer; return context; };
   let initial: Context | undefined;
   const channel = localPrincipalChannel(), peer = localPrincipalPeer();
   let witnessed = false;
@@ -124,7 +126,7 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
     }
   };
   const writtenChannels = new Map<string, { state: 'active'; revision: number }>();
-  return { current, initial: () => initial!, witness, attest, inspect, beforeDiscovery, mightWithdraw, mightObserve, withdrawal, discoveryAuthority, targets, config,
+  return { current, initial: () => initial!, binding, witness, attest, inspect, beforeDiscovery, mightWithdraw, mightObserve, withdrawal, discoveryAuthority, targets, config,
     authorizeCarry: (reference: ModelReference) => chat(initial!, reference),
     async applyWorker(reference: ModelReference, write: (plannedChannel?: number) => Promise<Readonly<{ written: boolean; channel: number | null }>>) {
       const parent = ModelConnectApplication.assertWorkerWrite(plannedWorkers.get(key(reference)), await workerFacts(reference, null, readCatalog),

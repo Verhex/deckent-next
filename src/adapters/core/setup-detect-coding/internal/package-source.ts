@@ -5,8 +5,8 @@ import { join, resolve } from 'node:path';
 import type { VerifiedPrincipal } from '#domain/index.js';
 import { gitCommittedInputSource, resolveGitWorkTarget, selectWorkTarget } from '#adapters/core/git-workspace/index.js';
 import { authorizeWorkTargetUse, type PackageKnownSecrets, type PolicySource } from '#engine/index.js';
-import { assertConfigLayout, configIdentityOf, ErrorRegistry, loadConfig, prepareProductDirectory, withConfigWriteLock, type ConfigLayoutBinding, type ConfigLoadOptions, type DeckentConfig,
-  type ProductLayout } from '#platform/index.js';
+import { assertConfigLayout, configIdentityOf, ErrorRegistry, loadConfig, measureConfigLayout, prepareProductDirectory, withConfigWriteLock, type ConfigLayoutBinding, type ConfigLoadOptions,
+  type DeckentConfig, type ProductLayout } from '#platform/index.js';
 import { codingPreparedInput, produceCodingPackageList } from './prepared-input.js';
 
 type Context = Readonly<{ config: DeckentConfig; layout: ProductLayout; installationLayout: ProductLayout; principal: VerifiedPrincipal }>;
@@ -46,7 +46,8 @@ export async function openPreparedPackageInput(root: string, context: Context, s
       if (current.workTarget !== workTarget || current.file.commit !== file.commit)
         throw ErrorRegistry.createError('NATIVE_WORKER_LOCKFILE_CHANGED');
     },
-    /** `bound`: the sealing command's config file layout, checked on the capacity read's own config, under the store lock before a new object is staged. */
+    /** `bound`: the sealing command's config file layout, checked on the capacity read's own config under the store lock before a new object is staged,
+     * and on a fresh measurement of the file identity under the store lock taken again right before that object is published. */
     async seal(reference: Parameters<typeof source.seal>[1], bound?: ConfigLayoutBinding) {
       return source.seal(await prepareProductDirectory(context.installationLayout, 'artifacts'), reference, {
         run: (store, work) => withConfigWriteLock(store, work, execution.secretGate.timeoutMs),
@@ -55,6 +56,7 @@ export async function openPreparedPackageInput(root: string, context: Context, s
           assertConfigLayout(configIdentityOf(fresh), bound);
           return fresh.installation.sealedPackageStoreMaxBytes;
         },
+        async beforePublish() { if (bound) assertConfigLayout(await measureConfigLayout(root, options), bound); },
       });
     } };
 }

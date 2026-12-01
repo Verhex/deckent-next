@@ -52,7 +52,9 @@ export function approvalCommandFingerprint(tag: string, command: z.infer<typeof 
 export interface ApprovalDecisionRestriction { readonly catalog: OperationCatalog; readonly surface?: 'authority'; readonly refused?: (event: AuditEvent) => void | Promise<void> }
 /** B1: service-held assurance producers (turn capability ring; Enterprise's own), registered client channel ids (absent: any id),
  * and socket peer process (null: an in-process SDK call, never turn-bound). */
-export interface ApprovalAssuranceOptions { readonly producers?: readonly ApprovalAssuranceProducer[]; readonly channels?: ReadonlySet<string>; readonly peerPid?: number | null; readonly interactive?: () => Promise<boolean> }
+/** `beforeTransition`: the caller's last check of a decision, after every other wait of it, right before the decision is recorded (it may refuse). */
+export interface ApprovalAssuranceOptions { readonly producers?: readonly ApprovalAssuranceProducer[]; readonly channels?: ReadonlySet<string>; readonly peerPid?: number | null; readonly interactive?: () => Promise<boolean>;
+  readonly beforeTransition?: () => Promise<void> }
 export class ApprovalApplication {
   static requiresInteractiveTerminal(principal: VerifiedPrincipal): boolean { return !isAiPrincipal(principal); }
   constructor(private readonly store: ApprovalStore, private readonly verifier: PrincipalVerifier,
@@ -178,6 +180,7 @@ export class ApprovalApplication {
     if (command.decision === 'allow' && separationOfDutiesViolation(policy, { scopeId: command.scopeId, requester: record.request.requester,
       decider: verified.session.principalRef }) !== null) throw new ApprovalError('APPROVAL_DENIED');
     await assertSessionActive(verified.session, this.sessions, this.clock);
+    await this.assurance.beforeTransition?.();
     const now = this.clock.sample().wallMs;
     record = this.expired(record, now);
     if (record.status === 'expired') throw new ApprovalError('APPROVAL_EXPIRED');

@@ -565,6 +565,16 @@ it.skipIf(process.platform !== 'linux')('copied managed rows and global inherita
       hooks.prepared = { ...prepared, seal: async (...args: unknown[]) => { seal(); return (prepared.seal as (...input: unknown[]) => unknown)(...args); } };
       await expect(changeConfiguredPackageAllowance(shared.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' }, equal,
         async () => { equal.env.DECKENT_GLOBAL_HOME = join(shared.root, 'home'); return true; })).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      // SF: the decision checks that layout on each context that authorizes it, each policy it reads again while deciding included (here the layout
+      // changes after the decision's first context and back after the next read), and on a fresh measurement right before the decision is recorded
+      // (here it changes after the decision's last policy read). Each entry is the layout set after the decision's next scope load.
+      const arm = (after: readonly (string | undefined)[]) => { hooks.afterScopeLoad = async () => {
+        const [next, ...later] = after; if (next) equal.env.DECKENT_GLOBAL_HOME = next; if (later.length) arm(later); }; };
+      for (const after of [[join(shared.root, 'home'), join(shared.root, '.deckent')], [undefined, undefined, join(shared.root, 'home')]]) {
+        equal.env.DECKENT_GLOBAL_HOME = join(shared.root, '.deckent');
+        await expect(changeConfiguredPackageAllowance(shared.root, { action: 'grant', scopeId, kind, commandId: randomUUID(), locale: 'en' }, equal,
+          async () => { arm(after); return true; })).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+      }
       hooks.prepared = prepared; expect(seal).not.toHaveBeenCalled();
     } finally { shared.store.close(); }
   } finally { first.store.close(); }
@@ -1057,6 +1067,13 @@ it.skipIf(process.platform !== 'linux')('releases secret custody while the perso
     expect(await allowances()).toEqual(none);
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(await packageApprovals(f)).toEqual([]);
+    // SF: the sealed object's publication checks the decided layout under the store lock it takes again after the copy and scan, right before the
+    // object is renamed into the store: a layout proven changed there publishes no object.
+    const objects = join(f.artifacts, 'sealed-worker-inputs'), home = f.options.env.DECKENT_GLOBAL_HOME; let held = 0;
+    hooks.lock = async (path, phase) => { if (phase === 'held' && path === objects && ++held === 2) f.options.env.DECKENT_GLOBAL_HOME = join(f.root, '.deckent'); };
+    await expect(f.change('grant')).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+    hooks.lock = undefined; f.options.env.DECKENT_GLOBAL_HOME = home;
+    expect([held, (await readdir(objects)).filter(name => !name.startsWith('.'))]).toEqual([3, []]);
     // A declined withdrawal keeps the granted row exactly.
     await f.change('grant');
     const granted = await allowances();

@@ -1,4 +1,4 @@
-import { BACKUP_RESOURCES, packBackupState, type BackupState, type BackupLimits } from '#engine/index.js';
+import { BACKUP_RESOURCES, packBackupState, projectLegalConfig, type BackupState, type BackupLimits } from '#engine/index.js';
 export { splitArchivedConfig, archivedConfigDocument, BACKUP_RESOURCES, packBackupState, unpackBackupState as unpackState } from '#engine/index.js';
 export type { BackupState, BackupLimits } from '#engine/index.js';
 import { assertConfigLayout, configFileIdentity, isRecord, productResourcePath, type ProductLayout, type ProductResource } from '#platform/index.js';
@@ -38,15 +38,15 @@ export async function readBackupConfig(projectPath: string, globalPath: string, 
     try { return JSON.parse((await readPrivate(path, limits.maxFileBytes)).toString('utf8')) as unknown; }
     catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null; throw error; }
   };
-  // The source layout is observed once, before the bytes are read: a split decided on it is checked again right before the set is published.
-  const identity = await configFileIdentity(projectPath, globalPath), [project, global] = [await read(projectPath), await read(globalPath)];
+  // The source layout is observed once, before the bytes are read: one proven file is read once and both layers come from that one read (a split
+  // decided on it is checked again right before the set is published); two files, or an unproven layout, are read path by path.
+  const identity = await configFileIdentity(projectPath, globalPath), project = await read(projectPath), global = identity === 'same' ? project : await read(globalPath);
   const bytes = (value: unknown) => { const out = Buffer.from(JSON.stringify(value)); return out.length > limits.maxFileBytes ? refuse('BACKUP_LIMIT') : out; };
-  // One file for both layers is the installation layer, archived once as the global layer; the project layer keeps only the project's own:
-  // its package allowances (its consent) and its work targets (moved to a restore's new root, also into a folder with two config files). An
-  // attached project's file names its shared registration in the project document, the only config a v3 set carries: kept there.
+  // One file for both layers is the installation layer, archived as the global layer; the project layer is that document's project-legal part, as a
+  // restore splits a project copy of it (its package allowances, its consent, included): moved to a restore's new root, also into a folder with two
+  // config files. An attached project's file names its shared registration in the project document, the only config a v3 set carries: kept there.
   const shared = isRecord(project) && isRecord(project['installation']) && project['installation']['sharedRegistrationId'] !== undefined;
-  const own = (section: string, key: string) => isRecord(project) && isRecord(project[section]) && project[section][key] !== undefined ? { [section]: { [key]: project[section][key] } } : {};
-  if (!shared && identity === 'same') return { project: bytes({ ...own('toolchains', 'packageAllowances'), ...own('execution', 'workTargets') }), global: global === null ? null : bytes(global),
+  if (!shared && identity === 'same') return { project: bytes(isRecord(project) ? projectLegalConfig(project).project : {}), global: global === null ? null : bytes(global),
     recheck: async () => assertConfigLayout(await configFileIdentity(projectPath, globalPath), { layout: 'same', refusal: 'BACKUP_STATE_CHANGED', unproven: 'BACKUP_STATE_CHANGED' }) };
   return { project: bytes(project ?? {}), global: global === null ? null : bytes(global) };
 }

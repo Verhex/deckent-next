@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { assertConfigLayout, configIdentityOf, sha256, ErrorRegistry, SystemTrustedClock, type ConfigLayoutBinding, type ConfigLoadOptions } from '#platform/index.js';
+import { assertConfigLayout, measureConfigLayout, sha256, ErrorRegistry, SystemTrustedClock, type ConfigLayoutBinding, type ConfigLoadOptions } from '#platform/index.js';
 import { verifyApproval, verifiedPrincipal, ApprovalApplication, AuditApplication, authorizeApproval, approvalCommandSchema, approvalQuerySchema, approvalListSchema, approvalRenewalSchema, RuntimeServiceProtocolError,
   resolveAuditedApprovalAssurance, registerApprovalChannel, registeredApprovalChannels, parseApprovalAnswer, SessionApprovalAnswers, type RunSessionPin, type ApprovalSubjectKind, type TurnDecisionCapabilities,
   EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, type EffectTarget } from '#engine/index.js';
@@ -14,11 +14,11 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
   options: ConfigLoadOptions = {}, peer?: LocalPeerIdentity, capacity?: number, view: { readonly excludeSubjects?: readonly ApprovalSubjectKind[] } = {}, decisions?: TurnDecisionCapabilities, answers?: SessionApprovalAnswers, bound?: ConfigLayoutBinding) {
   try {
     const parsed = (action === 'list' ? approvalListSchema : action === 'inspect' ? approvalQuerySchema : action === 'renew' ? approvalRenewalSchema : approvalCommandSchema).parse(input);
-    const access = action === 'list' || action === 'inspect' ? 'read' : 'write';
-    const context = peer ? await loadConfiguredPeerScopeContext(projectRoot, parsed.scopeId, options, peer, access)
-      : await loadConfiguredScopeContext(projectRoot, parsed.scopeId, options, access);
-    // `bound`: a deciding command's config file layout, checked on this context before its key or store opens.
-    const { config, layout, document, principal } = context; assertConfigLayout(configIdentityOf(config), bound); const id = 'approvalId' in parsed ? parsed.approvalId : parsed.scopeId;
+    // `bound`: a deciding command's layout, checked by the loader on each context that authorizes, then measured right before the decision is recorded.
+    const access = action === 'list' || action === 'inspect' ? 'read' : 'write', loads = bound ? { ...options, layout: bound } : options;
+    const context = peer ? await loadConfiguredPeerScopeContext(projectRoot, parsed.scopeId, loads, peer, access)
+      : await loadConfiguredScopeContext(projectRoot, parsed.scopeId, loads, access);
+    const { config, layout, document, principal } = context; const id = 'approvalId' in parsed ? parsed.approvalId : parsed.scopeId;
     if (action === 'decide' && ApprovalApplication.requiresInteractiveTerminal(principal) && !await attestLocalInteractiveTerminal(peer?.pid, peer?.uid)) throw ErrorRegistry.createError('APPROVAL_INTERACTIVE_REQUIRED');
     authorizeApproval(document, action === 'renew' ? 'renew' : action === 'decide' ? 'decide' : 'inspect', parsed.scopeId, id, principal);
     const clock = new SystemTrustedClock();
@@ -44,9 +44,10 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
       const producers = action !== 'decide' ? [] : resolveAuditedApprovalAssurance(config.approvals.assuranceProducers, decisions,
         { scopeId: parsed.scopeId, principal, policyRevision: document.revision, atMs: clock.sample().wallMs }, event => { new AuditApplication(audit!, integrity).record(event); });
       const app = new ApprovalApplication(journal.store, verifiedPrincipal(principal), sessions,
-        contextPolicySource(context, async () => (peer ? await loadConfiguredPeerScopeContext(projectRoot, parsed.scopeId, options, peer, access)
-          : await loadConfiguredScopeContext(projectRoot, parsed.scopeId, options, access)).document), integrity, clock,
-        'local-sdk', config.approvals.pageSize, record => check('standing' in parsed ? { record, standing: { scope: 'session', status: 'unconfirmed', reason: 'result-unavailable' } } : record), restriction, { producers, channels: registeredApprovalChannels(), peerPid: peer?.pid ?? null, interactive: () => attestLocalInteractiveTerminal(peer?.pid, peer?.uid) });
+        contextPolicySource(context, async () => (peer ? await loadConfiguredPeerScopeContext(projectRoot, parsed.scopeId, loads, peer, access)
+          : await loadConfiguredScopeContext(projectRoot, parsed.scopeId, loads, access)).document), integrity, clock,
+        'local-sdk', config.approvals.pageSize, record => check('standing' in parsed ? { record, standing: { scope: 'session', status: 'unconfirmed', reason: 'result-unavailable' } } : record), restriction, { producers, channels: registeredApprovalChannels(), peerPid: peer?.pid ?? null, interactive: () => attestLocalInteractiveTerminal(peer?.pid, peer?.uid),
+          ...(bound ? { beforeTransition: async () => assertConfigLayout(await measureConfigLayout(projectRoot, options), bound) } : {}) });
       const result = action === 'list'  ? await app.list(parsed, undefined, view) : action === 'inspect' ? await app.inspect(parsed) : action === 'renew' ? await app.renew(parsed, config.approvals.requestTtlMs) : ('standing' in parsed && parsed.standing === 'session' ? await (answers ?? new SessionApprovalAnswers()).answer(approvalCommandSchema.parse(parsed), principal, peer?.pid ?? null, app) : await app.decide(parsed));
       const answer = action === 'decide' ? parseApprovalAnswer('standing' in parsed, result) : result;
       check(answer); return answer;

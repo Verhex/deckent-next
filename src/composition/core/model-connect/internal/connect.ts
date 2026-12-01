@@ -31,9 +31,10 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
       if (observed && (!isDeepStrictEqual(observed.global, snapshot.global) || !isDeepStrictEqual(observed.project, snapshot.project)))
         throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
     };
-    const config = createConfiguredConfigApplication(projectRoot, options, sameLayers);
+    // Each child write (catalog, chat or worker activation, config, adapter commit, audit) loads its own context with the layout the connect decided.
+    const pinned = () => { const layout = authority?.binding(); return layout ? { ...options, layout } : options; }, config = () => createConfiguredConfigApplication(projectRoot, pinned(), sameLayers);
     const authority = command && kind ? connectAuthority(projectRoot, command, options, kind) : null;
-    const scope = (access: 'read' | 'write') => loadConfiguredScopeContext(projectRoot, scopeId, options, access);
+    const scope = (access: 'read' | 'write') => loadConfiguredScopeContext(projectRoot, scopeId, pinned(), access);
     const principal = async () => (await authority!.current()).principal;
     let withdrawing = false;
     const cli = command && kind?.connect?.chatPath === null && kind.connect.adapter !== SIWC_INFERENCE.adapter.id
@@ -112,7 +113,7 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
       },
       adapter: (_id, value) => siwc ? siwc.adapter(value.existing) : cli ? cli.adapter(kind!, value) : connectionAdapter(kind!, { ...value, endpoint: value.endpoint ?? '' }),
       workerActivate: (reference, commandId, beforeWrite) => authority!.applyWorker(reference,
-        planned => activateConfiguredWorkerModel(projectRoot, scopeId, reference, commandId, options, beforeWrite, planned)),
+        planned => activateConfiguredWorkerModel(projectRoot, scopeId, reference, commandId, pinned(), beforeWrite, planned)),
       async authorizeDelegation() { await authority!.witness(); },
       principal,
       async layers() {
@@ -141,8 +142,8 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
           currency: registry.profileDefaults.currency, existing: profile.adapter.definition }) : null;
         // submit can reject after publication (e.g. backup pruning); a rejection alone proves no rollback.
         if (change.keyPath === 'provider_invocation_profiles') connectPhase = 'profile-write-started';
-        const outcome = target && profile ? await config.submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
-          : await config.submit('set', input);
+        const outcome = target && profile ? await config().submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
+          : await config().submit('set', input);
         if (outcome.status === 'applied') own = { layer: outcome.result.layer, digest: outcome.result.afterDigest };
         if (change.keyPath === 'provider_invocation_profiles' && outcome.status === 'applied') connectPhase = 'profile-written';
         if (outcome.status === 'approval-pending') return { approvalId: outcome.approval.approvalId, keyPath: outcome.keyPath, layer: outcome.layer };
@@ -160,14 +161,14 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
         if (entry) refuseRetiredModelActivation(channel.models, entry.modelId, Date.now());
         return entry ? { providerVersion: channel.providerVersion, modelRevision: entry.revision, model: entry.model } : null;
       },
-      async register(catalog, commandId) { await applyConfiguredModelCatalog(projectRoot, { schemaVersion: 1, commandId, scopeId, action: 'register', catalog }, options); },
+      async register(catalog, commandId) { await applyConfiguredModelCatalog(projectRoot, { schemaVersion: 1, commandId, scopeId, action: 'register', catalog }, pinned()); },
       binding: reference => inspectModelBinding(projectRoot, reference, options),
       async activation(reference, fresh) {
         return (await inspectConfiguredModelActivation(projectRoot, { schemaVersion: 1, scopeId: scopeId, reference }, options, facts, fresh || !('modelUse' in facts) ? undefined : activationContext)).activation;
       },
       async activate(value) {
         await carryConfiguredModelActivation(projectRoot, { schemaVersion: 1, action: 'activate', commandId: value.commandId, scopeId: scopeId, reference: value.reference,
-          expectedRevision: value.expectedRevision, catalogRevision: value.catalogRevision, expectedBinding: { encodingVersion: 1, algorithm: 'sha256', digest: value.digest } }, options);
+          expectedRevision: value.expectedRevision, catalogRevision: value.catalogRevision, expectedBinding: { encodingVersion: 1, algorithm: 'sha256', digest: value.digest } }, pinned());
       },
       delivers: (profile, binding, spare) => assessModelInvocationProfileDeliveries([{ profile: profile as never, definition: binding.definition, catalogRevision: binding.catalogRevision }],
         configuredModelInvocationDeliverySurfaces(observed!.effective as never).map(([surface, frame]) => [surface, { maxResultBytes: frame.maxResultBytes - spare }] as const)).length === 0,

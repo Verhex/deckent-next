@@ -6,4 +6,4 @@ export { backupCoverageManifestSchema, /** @deprecated No importer in Core; barr
 export type { BackupCoverageManifest, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BackupCoverageResource, BackupContributionOwner } from './internal/coverage.js';
 export { BACKUP_RESOURCES, packBackupState, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ backupStateSchema, unpackBackupState } from './internal/archive-contract.js';
 export type { BackupState, BackupLimits } from './internal/archive-contract.js';
-export { splitArchivedConfig, archivedConfigDocument } from './internal/archive-contract.js';
+export { splitArchivedConfig, archivedConfigDocument, projectLegalConfig } from './internal/archive-contract.js';
