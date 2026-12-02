@@ -305,7 +305,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yazılmaz ya da değişmez. Zaten açık modlar arasında geçiş runtime servisinden geçer; servis, başlatma ortamı yapay zekâ ajanı ya da CI
   işareti taşıyan bir istek sahibi sürecin daha geniş bir moda geçişini reddeder. beta.2.2'den beri böyle işaretli bir süreç gerçek bir terminalde
   kendi modunu yine de daha sıkı yapabilir (mevcut moddan geniş olmayan bir mod, kayıtlı tam erişim başlangıç modundan yalnız
-  standart, "düzenlemeleri de sor" kapatılmadan, oturumluk tam erişime geçiş hiçbir zaman); bu geçiş her geçiş gibi denetime yazılır. *Etki:* `echo ANAHTAR | deckent secret set AD`, bir betikten, boru hattından ya da `--json` ile
+  standart, "düzenlemeleri de sor" kapatılmadan, oturumluk tam erişime geçiş hiçbir zaman); bu geçiş her geçiş gibi denetime yazılır. İşaretli
+  bir süreç ilk kullanımda hiçbir şey oluşturmaz: bütünlük anahtarı ya da kimlikleri henüz olmayan (şimdiye kadar hiçbir şey denetime yazılmamış)
+  bir kurulumda daraltma da reddedilir; bu ilk değişikliği işaretsiz terminalinizden yapın. *Etki:* `echo ANAHTAR | deckent secret set AD`, bir betikten, boru hattından ya da `--json` ile
   `deckent config set <korumalı anahtar>`, bir betikten çağrılan SDK ve yapay zekâ araçları bu değişiklikleri artık yapamaz; bunlar
   için henüz bir onay isteği yolu yok. *Geçici çözüm:* `deckent secret set AD --main` (ya da `--project`; gizli istem),
   `deckent secret store`, `deckent config set <anahtar> <değer>` ya da terminalin `/provider`, `/config` ve mod değiştirmesini kendi

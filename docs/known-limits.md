@@ -305,7 +305,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   AI-agent marker; the MCP actor is always refused, and nothing is decided, audited or written. Switching between modes that are already
   open goes through the runtime service, which refuses a wider switch from a requesting process whose launch environment carries an AI-agent or CI marker. Since beta.2.2 such a
   marked process at a real terminal may still make its own mode stricter (a mode no wider than the current one, from a stored full-access start
-  mode only standart, "ask for edits too" not turned off, never a session full-access switch); that switch is audited like any other. *Impact:*
+  mode only standart, "ask for edits too" not turned off, never a session full-access switch); that switch is audited like any other. A marked
+  process creates nothing on first use: on an installation without its integrity key or identities yet (nothing audited so far) the narrowing is
+  refused too; make that first change from your unmarked terminal. *Impact:*
   `echo KEY | deckent secret set NAME`, `deckent config set <protected key>` from a script, a pipe or with `--json`, the SDK called from a
   script and AI tools can no longer make these changes, and there is no approval-request path for them yet. *Workaround:* run
   `deckent secret set NAME --main` (or `--project`; hidden prompt), `deckent secret store`, `deckent config set <key> <value>` or the
