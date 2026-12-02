@@ -115,6 +115,11 @@ it('pool hold on a terminal: scope picker, then the reason by selection, then wh
   expect(await main(['pool', 'set-capacity'], io(f, poolHandlers(calls)).context)).toBe(0);
   expect(calls).toEqual([expect.objectContaining({ capacity: { executionSlots: 2, inFlightSlots: 4 } })]);
   expect(card.asked.at(-2)!.options.map(option => option.id)).toContain('4');
+  // Releasing a quota hold lets waiting work run again: its card shares the pool helper and keeps nothing preselected.
+  card.answers = ['live', 'cancel']; card.asked = []; calls.length = 0;
+  expect(await main(['pool', 'quota-release', '--channel', 'c'], io(f, poolHandlers(calls)).context)).toBe(1);
+  expect(calls).toEqual([]); expect(card.asked.at(-1)!.initial).toBeUndefined();
+  expect(card.asked.at(-1)!.hints).toBe(t('cli.admin.card.hintsUnselected', {}, 'en'));
 });
 
 it('lead 2026-10-19: a TR and an EN session record the same language-neutral reason id; every reader renders it in its own language', async () => {
@@ -385,8 +390,9 @@ it('runtime shutdown: any caller off a terminal names its reason (audited); a pe
   expect(card.asked[0]!.body![0]).toBe('Affected work now: 1 running, 2 being evaluated (scope live)'); expect(calls).toEqual([]);
   card.answers = ['cancel'];
   expect(await main(['runtime', 'restart'], io(f, runtimeHandlers(calls)).context)).toBe(1); expect(calls).toEqual([]);
-  // Owner (beta.2.2): a stop or restart card preselects its action, so Enter confirms it (its opening guard stays); the hint says Enter confirm.
-  expect(card.asked.map(request => [request.initial, request.hints])).toEqual([['apply', undefined], ['apply', undefined]]);
+  // Owner decision 220: only the restart card preselects Apply (Enter confirms; its opening guard stays). Shutdown stays unselected and says so.
+  const unselected = t('cli.admin.card.hintsUnselected', {}, 'en');
+  expect(card.asked.map(request => [request.initial, request.hints])).toEqual([[undefined, unselected], ['apply', undefined]]);
   card.answers = ['apply'];
   expect(await main(['runtime', 'shutdown'], io(f, runtimeHandlers(calls)).context)).toBe(0);
   expect(calls).toEqual(['Stopped from the terminal']);
@@ -419,7 +425,7 @@ it('toolchains update off a terminal without --apply only reports; on a terminal
   card.interactive = true; card.answers = ['cancel']; calls.length = 0;
   expect(await main(['toolchains', 'update', '--apply'], io(f, handlers).context)).toBe(1);
   expect(calls).toEqual([false]);
-  expect(card.asked[0]!.initial).toBe('apply');
+  expect(card.asked[0]!.initial).toBeUndefined();
   expect(card.asked[0]!.body).toEqual([expect.stringContaining('Updates: claude'), expect.stringContaining('Builds a Docker image; it may take up to 30 min 0 s'), expect.stringContaining('Running work keeps its current image')]);
   card.answers = ['apply']; calls.length = 0;
   const built = io(f, handlers);

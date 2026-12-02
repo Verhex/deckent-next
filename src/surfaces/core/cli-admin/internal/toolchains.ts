@@ -72,7 +72,7 @@ export async function toolchainsCommand(argv: readonly string[], context: AdminC
   const tools = (plan.plan.affectedProfiles ?? []).map(item => `${terminalSafeText(item.provider)} ${terminalSafeText(item.cliVersion)}`).join(', ') || t('cli.toolchains.none', {}, locale);
   const answer = await askAdminCard(context, locale, { title: t('cli.toolchains.card.title', { version: plan.plan.next.imageVersion }, locale), body: [
     t('cli.toolchains.card.what', { tools: (plan.plan.staleProviders ?? []).map(id => terminalSafeText(id)).join(', ') || t('cli.toolchains.none', {}, locale), profiles: tools }, locale),
-    t('cli.toolchains.card.build', { limit: formatDuration(policy.buildTimeoutMs, locale) }, locale), t('cli.toolchains.card.running', {}, locale)], options: confirmOptions(locale), initial: 'apply' });
+    t('cli.toolchains.card.build', { limit: formatDuration(policy.buildTimeoutMs, locale) }, locale), t('cli.toolchains.card.running', {}, locale)], options: confirmOptions(locale) });
   if (answer !== 'apply') { reportCancelled(context, locale); return EXIT_CODES.error; }
   emit(t('cli.toolchains.card.building', { limit: formatDuration(policy.buildTimeoutMs, locale) }, locale), { level: 'warning', ...adminSinks(context) });
   const built = await context.updateToolchains(root, { apply: true }, options);

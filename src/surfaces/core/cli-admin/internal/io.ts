@@ -15,8 +15,7 @@ export async function askAdminCard(context: AdminCommandContext, locale: Locale,
     ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
     agentEnvironment: context.agentEnvironment });
 }
-/** Apply / cancel answers. A card about a reversible action passes `initial: 'apply'` (Enter confirms); an irreversible or authority card leaves
- * it unselected, so Enter alone decides nothing. */
+/** Apply / cancel answers; nothing is preselected, so Enter alone decides nothing (owner decision 220: only `runtime restart` preselects Apply). */
 export const confirmOptions = (locale: Locale): readonly CliCardOption[] => [{ id: 'apply', label: t('cli.admin.card.apply', {}, locale), role: 'yes' },
   { id: 'cancel', label: t('cli.admin.card.cancel', {}, locale), role: 'no' }];
 /** The command's stdout/stderr sinks as `emit` takes them. */

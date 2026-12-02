@@ -331,8 +331,8 @@ Geri alındı: <ref>, <sonra> → <önce> taşındı (sıra 2). Checkout, index 
   başlatmaz.
 - **Yeniden başlatma ve durdurma.** `deckent runtime restart` (ya da terminalde `/service-restart`) servisi yönetilen
   durdurmayla kapatır, güncel derleme ve yapılandırmayla yeniden başlatır; `deckent runtime shutdown` yalnız durdurur (servis
-  kimlikleri olmadan `--reason` ister). Terminalde kartları Uygula'yı önceden seçer; açılış koruması bitince Enter onaylar (`pool` ve
-  `toolchains update` kartları da öyle); silme, yetki verme, geri yükleme, güven ve anahtar deposu kartları seçimsiz kalır ve önce seçmenizi söyler.
+  kimlikleri olmadan `--reason` ister). Terminalde yeniden başlatma kartı Uygula'yı önceden seçer; açılış koruması bitince Enter onaylar. Durdurma
+  kartı ve diğer tüm onay kartları (pool, kota bırakma, toolchains, anahtarlar, yedek, güven) seçimsiz kalır ve önce seçmenizi söyler.
   `deckent runtime describe` çalışanı gösterir. Yeniden başlatma da durdurma da servisin
   kimliğini (`deckent config explain service.identity`) ve sizin o servis üzerindeki `shutdown` kuralınızı ister; ilk kurulum
   policy'si bunu yalnız kuran kişiye verir. Yerel MCP aktörü varsayılan olarak servisi durduramaz (ona `service` MCP grubunu
