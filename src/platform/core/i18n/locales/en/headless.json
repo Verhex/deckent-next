@@ -214,6 +214,7 @@
   "headless.agent.login.method.device-auth": "Sign in with a device code",
   "headless.agent.login.method.claudeai": "Sign in to your Claude subscription",
   "headless.agent.readiness.ready": "Agent prerequisites verified; consent, policy and capacity are checked again when work starts.",
+  "headless.agent.readiness.firstUse": "Agent readiness is verified on first use for this scope and model.",
   "headless.agent.readiness.unknown": "Agent readiness unknown: {reason}",
   "headless.agent.readiness.unavailable": "Agent unavailable: {reason}",
   "headless.agent.agents.help": "Prepare an agent and its pinned skills for a task (read-only): deckent agents use <id> --task <task-id> --revision <inspected-revision> --scope <scope> [--json]. This prepares a pin; it does not start work.",

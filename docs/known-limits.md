@@ -543,7 +543,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   source is registered. Existing installations are not registered automatically. From the installed folder, run
   `deckent terminal attach --register --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
 - **Provider sign-in menu:** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
-  person's CLI flow; once connected, Claude's model rows name the connection (Claude subscription). The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
+  person's CLI flow; once connected, Claude's model rows name the connection (Claude subscription). Nothing is verified at connect:
+  until its first use, a scope and model's row says readiness is verified on first use. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
   to you and AI actors; connected MCP clients use that same AI identity. You may restrict use to yourself; background/system
   use needs separate consent. **Connect with an API key** keeps masked entry, custody, grants and priced-call budgets.
   Real-account login and Windows Terminal acceptance still need the assembled-release walk.

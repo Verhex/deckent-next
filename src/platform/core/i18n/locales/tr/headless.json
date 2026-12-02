@@ -214,6 +214,7 @@
   "headless.agent.login.method.device-auth": "Cihaz kodu ile giriş",
   "headless.agent.login.method.claudeai": "Claude aboneliğinize giriş",
   "headless.agent.readiness.ready": "Ajan önkoşulları doğrulandı; izin, politika ve kapasite iş başlarken yeniden denetlenir.",
+  "headless.agent.readiness.firstUse": "Ajan hazırlığı bu kapsam ve model için ilk kullanımda doğrulanır.",
   "headless.agent.readiness.unknown": "Ajan hazırlığı bilinmiyor: {reason}",
   "headless.agent.readiness.unavailable": "Ajan kullanılamıyor: {reason}",
   "headless.agent.agents.help": "Bir görev için ajanı ve sabit beceri sürümlerini hazırlayın (salt okunur): deckent agents use <kimlik> --task <görev-kimliği> --revision <incelenen-sürüm> --scope <kapsam> [--json]. Bu işlem kullanım kaydını hazırlar; işi başlatmaz.",

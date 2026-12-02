@@ -1,6 +1,7 @@
 {
   "custodyInspectionMs": 5000,
   "readinessInspectionMs": 5000,
+  "firstUseReasons": ["NATIVE_AGENT_CLI_UNAVAILABLE"],
   "connectionLabelKeys": {
     "tui.provider.kind.claudeCliSubscription": "tui.provider.connection.claudeCliSubscription"
   },
