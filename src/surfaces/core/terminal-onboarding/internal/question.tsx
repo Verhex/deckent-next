@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Text, render, useInput, usePaste, useWindowSize } from 'ink';
+import { Box, Text, render, useInput, usePaste } from 'ink';
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
 import { cardCopyLabels, cliCardGate, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import presentation from './presentation.json' with { type: 'json' };
-import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph } from '#surfaces/core/terminal-render-ink/index.js';
+import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 export type OnboardingQuestion = Readonly<{ title: string; body: readonly string[]; choices: readonly Readonly<{ id: string; label: string; disabled?: boolean; detail?: readonly string[] }>[];
@@ -26,7 +26,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const [at, select] = useState(initial), [text, setText] = useState(''), [empty, setEmpty] = useState(false), [bodyAt, scroll] = useState(0), done = useRef(false), busy = useRef(false);
   const [applying, setApplying] = useState(false), [refused, setRefused] = useState(false), [unavailable, setUnavailable] = useState(false), spinner = useSpinnerGlyph(applying);
   const ignoredTyping = useRef(false), [typingHint, setTypingHint] = useState(false);
-  const size = useWindowSize(), width = Math.max(8, size.columns - 4), height = Math.max(1, Math.min(question.choices.length || 1, Math.floor(size.rows / 3)));
+  const size = useTerminalSize(), width = Math.max(8, size.columns - 4), height = Math.max(1, Math.min(question.choices.length || 1, Math.floor(size.rows / 3)));
   const bodyHeight = Math.max(1, size.rows - height - 9 - (question.text ? 3 : 0)), detail = question.choices[at]?.detail ?? [];
   const bodyLines = [...(unavailable ? [t('onboarding.session.unavailableChoice', {}, locale)] : question.body), ...detail].flatMap(line => wrapCells(terminalSafeText(line), width));
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };

@@ -24,26 +24,37 @@ const startup = (locale: 'en' | 'tr', options: Partial<WorklineStartup> = {}, as
   ({ clear: true, banner: 'full', ...terminalStartupLabels(locale, facts, ascii), ...options });
 const plain = resolveWorklinePalette('none');
 
-it('opening and closing a slash window repeatedly releases resize listeners and stays within the stream limit', async () => {
-  let text = '';
+it('opening and closing a slash window repeatedly adds no resize listener to the stream and releases all of them', async () => {
+  let text = '', offset = 0;
   const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { text += String(chunk); done(); } }), { isTTY: true, columns: 100, rows: 30 });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+  const screen = new BeuserScreenRenderer({ columns: 100, rows: 30, scrollback: 100 }, 1_000_000);
   const baseline = stdout.listenerCount('resize'); let peak = baseline;
   stdout.on('newListener', event => { if (event === 'resize') peak = Math.max(peak, stdout.listenerCount('resize') + 1); });
-  const labels = { ...worklineLabels('en', ''), windows: SLASH_WINDOW_TEST_LABELS }, controller = new AbortController();
+  const labels = { ...worklineLabels('en', ''), windows: SLASH_WINDOW_TEST_LABELS }, controller = new AbortController(), title = labels.windows.reasoning.title;
+  // The listener count no longer moves with a window, so the drawn screen says when the window is open or closed.
+  const windowShown = async (shown: boolean, label: string) => {
+    for (let attempt = 0; attempt < 500; attempt++) {
+      await screen.write(Buffer.from(text.slice(offset).replaceAll('\n', '\r\n'))); offset = text.length;
+      if (screen.snapshot().text.includes(title) === shown) return;
+      await settle(10);
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  };
   const host = await openTerminalHost({ palette: plain, stdout: stdout as never, stdin: stdin as never, view: () => createElement(Text, null, 'ready') });
   const running = runTerminalWorkline({ labels, shell: { host, take: () => ({ draft: null, queued: [], armedAt: null }) }, palette: plain, signal: controller.signal,
     context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 'scope', systemPrompt: 'system', historyMessages: 40,
     completeTurn: async () => 'unused', errorText: String, decisionArmMs: 0 });
   try {
     await host.flushed(); await settle(80);
-    const closed = stdout.listenerCount('resize');
+    const closed = stdout.listenerCount('resize'); peak = closed;
     for (let index = 0; index < 12; index++) {
-      text = ''; stdin.write('/reasoning\r'); await until(() => text.includes(labels.windows!.reasoning.title), 'reasoning window'); await host.flushed();
-      stdin.write('\u001b'); await until(() => stdout.listenerCount('resize') === closed, 'closed window listeners released'); await host.flushed();
+      stdin.write('/reasoning\r'); await windowShown(true, 'reasoning window'); await host.flushed();
+      stdin.write('\u001b'); await windowShown(false, 'reasoning window closed'); await host.flushed();
       expect(stdout.listenerCount('resize')).toBe(closed);
     }
-    expect(peak).toBeLessThanOrEqual(stdout.getMaxListeners());
+    // Every view that follows the size shares one stream listener, so an open window never brings the stream nearer its limit.
+    expect(peak).toBe(closed);
   } finally { controller.abort(); await host.close(); await running; }
   expect(stdout.listenerCount('resize')).toBe(baseline);
 });
