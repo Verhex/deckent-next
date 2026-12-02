@@ -33,10 +33,12 @@ describe('candidate pin resolution', () => {
     for (const key of Object.keys(changed)) changed[key] = changed[key]!.map(pin => pin.replace('musl-1.2.6-r3', 'musl-1.2.6-r4'));
     expect(() => refreshedLock(lock, changed)).toThrow('BWRAP_LICENSE_REFRESH_REQUIRED');
   });
-  it('rejects a build whose resolved closure differs from the proposed one for either architecture', () => {
+  it('rejects a build whose resolved sysroot closure differs from the proposed one for either architecture; the floating host closure is not compared', () => {
     const root = fixture(); mkdirSync(join(root, 'out/x86_64'), { recursive: true }); mkdirSync(join(root, 'out/aarch64'));
     writeFileSync(join(root, 'out/host-packages.txt'), lock.resolvedPackages.host.join('\n'));
     for (const arch of ['x86_64', 'aarch64']) writeFileSync(join(root, `out/${arch}/sysroot-packages.txt`), lock.resolvedPackages[`sysroot-${arch}`].join('\n'));
+    expect(() => assertResolved(lock.resolvedPackages, root)).not.toThrow();
+    writeFileSync(join(root, 'out/host-packages.txt'), 'busybox-1.0-r0\n');
     expect(() => assertResolved(lock.resolvedPackages, root)).not.toThrow();
     writeFileSync(join(root, 'out/aarch64/sysroot-packages.txt'), 'bad-1.0-r0\n');
     expect(() => assertResolved(lock.resolvedPackages, root)).toThrow('BWRAP_REFRESH_CLOSURE_DRIFT: sysroot-aarch64');

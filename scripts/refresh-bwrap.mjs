@@ -39,8 +39,10 @@ export function refreshedLock(lock, resolved) {
   return result;
 }
 export function assertResolved(expected, build, arches = BWRAP_ARCHES) {
-  for (const key of ['host', ...arches.map(arch => `sysroot-${arch}`)]) {
-    const path = key === 'host' ? 'host-packages.txt' : `${key.slice(8)}/sysroot-packages.txt`;
+  // Host build tools float (only sysroots are pinned), as in build-bwrap's check mode: the image's base packages the build does not
+  // upgrade may lag the resolved host closure, so only the sysroot closures must match.
+  for (const key of arches.map(arch => `sysroot-${arch}`)) {
+    const path = `${key.slice(8)}/sysroot-packages.txt`;
     const actual = readFileSync(join(build, 'out', path), 'utf8').trim().split('\n').filter(Boolean);
     if (JSON.stringify(actual) !== JSON.stringify(expected[key])) throw new Error(`BWRAP_REFRESH_CLOSURE_DRIFT: ${key}`);
   }
