@@ -3,20 +3,25 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, afterEach, expect, it } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, inspectPolicyTemplate, previewPolicyTemplateInstallation, upgradePolicyTemplateInstallation as upgradeInstallation } from '#composition/core/installation/index.js';
+import { applySetupPermissions, configuredSetup, observeSetupPermissions } from '#composition/core/setup/index.js';
+import { main as cliMain } from '#composition/core/cli/index.js';
 import { main } from '#surfaces/index.js';
 import { FileInstallationIdentityStore, readLocalOsIdentity } from '#adapters/index.js';
 
-import { FIRST_RUN_TOOL_NAMES } from '#engine/index.js';
-import { clearConfigCache, resolveProductLayout } from '#platform/index.js';
+import { FIRST_RUN_TOOL_NAMES, PermissionModeApplication, type SetupStage } from '#engine/index.js';
+import { clearConfigCache, resolveProductLayout, sha256 } from '#platform/index.js';
 import { installationBindingNotRunReason } from '../support/binding-capability.js';
-import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION, POLICY_CHANGE_MAX, firstRunPolicyTemplate } from '#domain/index.js';
+import { FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION, POLICY_CHANGE_MAX, firstRunExecutionRules, firstRunPolicyTemplate, policyFileSchema } from '#domain/index.js';
 import { FIRST_RUN_V15_RULE_IDS } from '../support/first-run-v15.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
+import { contextPolicySource } from '#composition/core/policy/index.js';
+import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { unsetRunnerMarkers } from '../support/person-env.js';
 
 // Historical fixtures before v16 exclude both later additive deltas.
-const POST_V15_RULE_IDS: readonly string[] = [...FIRST_RUN_V16_RULE_IDS, 'first-run-first-commit', ...FIRST_RUN_V18_RULE_IDS, ...FIRST_RUN_V19_RULE_IDS, ...FIRST_RUN_CURRENT_UPGRADE_RULE_IDS];
+const POST_V15_RULE_IDS: readonly string[] = [...FIRST_RUN_V16_RULE_IDS, 'first-run-first-commit', ...FIRST_RUN_V18_RULE_IDS, ...FIRST_RUN_V19_RULE_IDS, ...FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, ...FIRST_RUN_CURRENT_UPGRADE_RULE_IDS];
 /** I-POL (alpha.48): the v13 delta; an older template reconstructed from the current one leaves it out, and the upgrade adds it last. */
 /** The v13 delta (I-POL) and the current v14 delta (S4): the rules added after v12, in plan order. */
 const V13: readonly string[] = ['first-run-execution-environment-install', 'first-run-installation-repair', 'first-run-model-deactivation', 'first-run-decision-inspect', 'first-run-monitor-scope-diagnostics', 'first-run-standing-grants-all', 'first-run-mcp-observe-pool', 'first-run-memory-inspect', 'first-run-mcp-observe-memory', ...FIRST_RUN_V15_RULE_IDS, ...POST_V15_RULE_IDS];
@@ -24,13 +29,14 @@ const V13: readonly string[] = ['first-run-execution-environment-install', 'firs
 /** SEC-1 (I-POL): `init policy --upgrade --apply` is an authority write and vitest has no terminal, so this file attests the witness; the refusal
  * without one is tests/contracts/composition/policy-upgrade-witness.test.ts. */
 const upgradePolicyTemplateInstallation = (...args: Parameters<typeof upgradeInstallation>) =>
-  upgradeInstallation(args[0], args[1], args[2], args[3], args[4], args[5], args[6], { attest: async () => true });
+  upgradeInstallation(args[0], args[1], args[2], args[3], { ...args[4], env: args[4]?.env ?? { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, DECKENT_GLOBAL_HOME: process.env.DECKENT_GLOBAL_HOME } }, args[5], args[6], { attest: async () => true });
 const bindingNotRun = await installationBindingNotRunReason();
 
 // SCR-B (owner 2026-09-28, checkpoint option B, proof/SCR-B-2026-09-28/review.md): a real journal + real adapters
 // end to end. W5: no Docker or pool; absent config and ledger are initialized for the first session.
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+beforeEach(unsetRunnerMarkers); // M1: an in-process person journey: the runner's own markers are not this person's
+afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function project() { const root = await mkdtemp(join(tmpdir(), 'deckent-policy-template-')); roots.push(root); return root; }
 
 describe.skipIf(process.platform === 'win32')('requires POSIX local principal and private installation journal', () => {
@@ -39,6 +45,10 @@ it('previews without touching disk, then a real apply journals and writes policy
   const preview = await previewPolicyTemplateInstallation(root, 'installation');
   expect(preview).toMatchObject({ status: 'preview', scopeId: 'installation', template: { id: 'first-run-template', version: FIRST_RUN_POLICY_TEMPLATE_VERSION } });
   await expect(stat(join(root, '.deckent'))).rejects.toMatchObject({ code: 'ENOENT' });
+  const fresh = preview.policy as { grants: { id: string }[] };
+  expect(preview.template.version).toBe(20);
+  expect(fresh.grants.filter(rule => FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS.includes(rule.id))).toHaveLength(4);
+  expect(fresh.grants.some(rule => FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.includes(rule.id))).toBe(false);
   const identity = readLocalOsIdentity();
   expect(preview.principal).toEqual({ issuer: identity.issuer, subject: identity.subject });
   expect(await inspectPolicyTemplate(root)).toBeNull(); // no policy file yet
@@ -158,10 +168,10 @@ it('migrates exactly an untouched first-run v4 policy to v7 (v5 owner 2026-10-07
   expect(await readFile(policyPath, 'utf8')).toBe(v4Bytes);
 
   expect(await upgradePolicyTemplateInstallation(root, 'installation', true)).toMatchObject({ status: 'upgraded', template: { to: 20 } });
-  expect(JSON.parse(await readFile(policyPath, 'utf8'))).toEqual(v5);
+  expect(JSON.parse(await readFile(policyPath, 'utf8'))).toEqual({ ...v5, revision: expect.stringMatching(/^a-/u), grants: [...v5.grants, ...preview.rules.filter((rule: unknown) => FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.includes((rule as { id: string }).id))] });
   expect(await readFile(bindingsPath, 'utf8')).toBe(bindingsBefore);
   expect((await stat(policyPath)).mode & 0o777).toBe(0o600);
-  expect(await inspectPolicyTemplate(root)).toEqual({ id: 'first-run-template', version: FIRST_RUN_POLICY_TEMPLATE_VERSION });
+  expect(await inspectPolicyTemplate(root)).toBeNull(); // adding the separate family is an administered revision, not a new baseline
   expect(await upgradePolicyTemplateInstallation(root, 'installation', true)).toMatchObject({ status: 'current' });
 });
 
@@ -182,7 +192,7 @@ it('upgrades a changed v4 policy additively (owner 2026-10-07): hand-added and e
   const bindingsBefore = await readFile(bindingsPath, 'utf8');
   const preview = await upgradePolicyTemplateInstallation(root, 'installation', false);
   expect(preview).toMatchObject({ status: 'preview', revision: edited.revision, conflicts: ['first-run-approvals'], wireRules: ['hand-mcp-github'] });
-  expect(preview.rules.map(rule => (rule as { id: string }).id)).toEqual(['first-run-mcp-servers', 'first-run-mcp-call-operation', 'first-run-mcp-propose-tool', 'first-run-policy-administer', 'first-run-secret-switch', 'first-run-model-activation', 'first-run-model-invocation', 'first-run-provider-spending', 'first-run-backup', 'first-run-mcp-observe-run', 'first-run-mcp-observe-scope', 'first-run-mcp-observe-approval', 'first-run-mcp-observe-model-activation', 'first-run-mcp-observe-model-invocation', 'first-run-mcp-observe-provider-spend-account', 'first-run-runs', 'first-run-pools', 'first-run-attempts', 'first-run-work-targets', 'first-run-quota-release', 'first-run-integration', 'first-run-work-target-adopt', ...V13].slice(0, POLICY_CHANGE_MAX)); // one policy change holds POLICY_CHANGE_MAX rules; the rest is the next run's
+  expect(preview.rules.map(rule => (rule as { id: string }).id)).toEqual(['first-run-mcp-servers', 'first-run-mcp-call-operation', 'first-run-mcp-propose-tool', 'first-run-policy-administer', 'first-run-secret-switch', 'first-run-model-activation', 'first-run-model-invocation', 'first-run-provider-spending', 'first-run-backup', 'first-run-mcp-observe-run', 'first-run-mcp-observe-scope', 'first-run-mcp-observe-approval', 'first-run-mcp-observe-model-activation', 'first-run-mcp-observe-model-invocation', 'first-run-mcp-observe-provider-spend-account', 'first-run-runs', 'first-run-pools', 'first-run-attempts', 'first-run-work-targets', 'first-run-quota-release', 'first-run-integration', 'first-run-work-target-adopt', ...V13].filter(id => !FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.includes(id)).slice(0, POLICY_CHANGE_MAX).concat(FIRST_RUN_CURRENT_UPGRADE_RULE_IDS)); // baseline batch, then the separate execution publication; one policy change holds POLICY_CHANGE_MAX rules; the rest is the next run's
   expect(await upgradePolicyTemplateInstallation(root, 'installation', true, 'stale')).toMatchObject({ status: 'conflict' });
   const applied = await upgradePolicyTemplateInstallation(root, 'installation', true, preview.expect!);
   expect(applied).toMatchObject({ status: 'upgraded' });
@@ -287,7 +297,7 @@ it.skipIf(process.platform === 'win32')('CLI previews exactly the v11 + v12 + v1
   await writeFile(bindingPath, JSON.stringify(oldBindings), { mode: 0o600 });
   const before = await readFile(path, 'utf8'), bindings = await readFile(bindingPath, 'utf8');
   const output: string[] = [], errors: string[] = [];
-  const ctx = { root, initialize() {}, upgradePolicyTemplateInstallation, stdout: { write(value: string) { output.push(value); } },
+  const ctx = { root, initialize() {}, upgradePolicyTemplateInstallation: (root: string, scope: string, apply: boolean, expect?: string) => upgradePolicyTemplateInstallation(root, scope, apply, expect), stdout: { write(value: string) { output.push(value); } },
     stderr: { write(value: string) { errors.push(value); } } };
   for (const locale of ['en', 'tr']) {
     output.length = 0;
@@ -300,12 +310,129 @@ it.skipIf(process.platform === 'win32')('CLI previews exactly the v11 + v12 + v1
   expect(token).toBeDefined();
   output.length = 0;
   // Negative (Astra 2596): the bare policy revision binds no service identity, so nothing is written.
-  expect(await main(['init', 'policy', '--scope', 'installation', '--upgrade', '--apply', '--expect', 'first-run-template-v10', '--json'], ctx)).toBe(0);
+  expect(await main(['init', 'policy', '--scope', 'installation', '--upgrade', '--apply', '--expect', 'first-run-template-v10', '--json'], ctx)).toBe(1);
   expect(JSON.parse(output.join(''))).toMatchObject({ status: 'conflict', reason: 'service-identity-unbound', rules: [] });
   expect(await readFile(path, 'utf8')).toBe(before);
   output.length = 0;
   expect(await main(['init', 'policy', '--scope', 'installation', '--upgrade', '--apply', '--expect', token!, '--json'], ctx)).toBe(0);
   expect(JSON.parse(output.join(''))).toMatchObject({ status: 'upgraded', template: { to: 20 } });
-  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(current); expect(await readFile(bindingPath, 'utf8')).toBe(bindings);
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ ...current, revision: expect.stringMatching(/^a-/u), grants: [...current.grants, ...firstRunExecutionRules([], readLocalOsIdentity(), ['installation']).wanted] }); expect(await readFile(bindingPath, 'utf8')).toBe(bindings);
   expect(errors).toEqual([]);
+});
+
+it.skipIf(process.platform === 'win32')('explains a bindings-only permission change and retains the generic refusal for external drift', async () => {
+  const root = await project(), scopeId = 'w05', options = { env: { DECKENT_GLOBAL_HOME: join(root, 'global') } };
+  const paths = ['installation/journal.json', 'policy.json', 'bindings.json', 'config.json'].map(path => join(root, '.deckent', path));
+  const snapshot = () => Promise.all(paths.map(path => readFile(path, 'utf8')));
+  await applyPolicyTemplateInstallation(root, scopeId, options);
+  const initial = await snapshot();
+  const context = await loadConfiguredScopeContext(root, scopeId, options, 'write');
+  const changed = await withScopeAudit(context, audit => new PermissionModeApplication(contextPolicySource(context), event => { audit.record(event); }, Date.now)
+    .set(context.principal, { schemaVersion: 1, scopeId, mode: 'standart', askEdits: true, expectedRevision: context.document.revision }));
+  expect(changed).toMatchObject({ changed: true, mode: 'standart', askEdits: true });
+  const before = await snapshot();
+  expect(before.map((bytes, index) => bytes === initial[index])).toEqual([true, true, false, true]);
+  await expect(applyPolicyTemplateInstallation(root, scopeId, options)).rejects.toMatchObject({
+    code: 'INSTALLATION_PUBLICATION_CHANGED', reason: 'governed-policy-advanced',
+  });
+  expect(await snapshot()).toEqual(before);
+
+  const drift = `${before[2]}\n`;
+  await writeFile(paths[2]!, drift);
+  await expect(applyPolicyTemplateInstallation(root, scopeId, options)).rejects.toMatchObject({ code: 'INSTALLATION_PUBLICATION_CHANGED', reason: undefined });
+  expect(await snapshot()).toEqual([before[0], before[1], drift, before[3]]);
+
+  await writeFile(paths[2]!, before[2]!);
+  const reformatted = `${JSON.stringify(policyFileSchema.parse(JSON.parse(before[1]!)), null, 2)}\n`;
+  expect(reformatted).not.toBe(before[1]);
+  await writeFile(paths[1]!, reformatted);
+  await expect(applyPolicyTemplateInstallation(root, scopeId, options)).rejects.toMatchObject({ code: 'INSTALLATION_PUBLICATION_CHANGED', reason: undefined });
+  expect(await snapshot()).toEqual([before[0], reformatted, before[2], before[3]]);
+});
+
+it.skipIf(process.platform === 'win32')('explains why plain init policy cannot replay after witnessed starting permissions and preserves the committed publication', async () => {
+  const root = await project(), scopeId = 'w05', global = join(root, 'global');
+  vi.stubEnv('DECKENT_GLOBAL_HOME', global);
+  vi.stubEnv('AI_AGENT', '1');
+  try {
+    const options = { env: { DECKENT_GLOBAL_HOME: global } }, witness = { attest: async () => true };
+    const setup = configuredSetup({}, { attest: async () => false });
+    const policyStage: SetupStage = { id: 'core:policy', namespace: 'core', title: 'setup.stage.policy', phase: 'install', state: 'ready',
+      reason: { code: 'setup.reason.policyFresh', params: {} }, operation: { id: 'installation.policy-template', version: 1, input: { scopeId } },
+      question: null, default: true, cli: null, autoEligible: true };
+    expect(await setup.applySetupStage(root, policyStage, { ...options, scopeId })).toMatchObject({ status: 'applied' });
+    const run = async (action: '--apply' | '--preview', locale: 'en' | 'tr', json = true) => {
+      let stdout = '', stderr = '';
+      const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root);
+      const output = vi.spyOn(process.stdout, 'write').mockImplementation(value => { stdout += String(value); return true; });
+      const errors = vi.spyOn(process.stderr, 'write').mockImplementation(value => { stderr += String(value); return true; });
+      try {
+        const exit = await cliMain(['init', 'policy', '--scope', scopeId, action, ...(json ? ['--json'] : []), '--lang', locale]);
+        return { exit, stdout, stderr };
+      } finally {
+        errors.mockRestore(); output.mockRestore(); cwd.mockRestore();
+      }
+    };
+    const resources = ['installation/journal.json', 'policy.json', 'bindings.json', 'config.json'];
+    const snapshot = () => Promise.all(resources.map(path => readFile(join(root, '.deckent', path), 'utf8')));
+    const initial = await snapshot();
+    const replay = await run('--apply', 'en');
+    expect(replay.exit).toBe(0);
+    expect(JSON.parse(replay.stdout)).toMatchObject({ status: 'replayed' });
+    expect((await snapshot()).every((bytes, i) => bytes === initial[i])).toBe(true);
+    vi.stubEnv('AI_AGENT', undefined);
+    const permission = await observeSetupPermissions(root, scopeId, options);
+    expect(permission).toMatchObject({ state: 'needs-profile', mode: 'full-auto' });
+    await applySetupPermissions(root, scopeId, permission.digest, options, witness);
+    expect(await observeSetupPermissions(root, scopeId, options)).toMatchObject({ state: 'applied', effectiveMode: 'full-auto' });
+
+    const before = await snapshot();
+    const journal = JSON.parse(before[0]!) as { phase: string; planDigest: string; resources: { resource: string; targetDigest: string; state: string }[] };
+    expect(journal.phase).toBe('committed');
+    expect(journal.resources.every(resource => resource.state === 'published')).toBe(true);
+    expect(before.map((bytes, i) => bytes === initial[i])).toEqual([true, false, false, true]);
+    const policyTarget = journal.resources.find(resource => resource.resource === 'policy')!;
+    expect(policyTarget.targetDigest === sha256(initial[1]!)).toBe(true);
+    expect(policyTarget.targetDigest === sha256(before[1]!)).toBe(false);
+    const preview = await run('--preview', 'en');
+    expect(preview.exit).toBe(0);
+    expect(JSON.parse(preview.stdout).planDigest === journal.planDigest).toBe(true);
+    const english = await run('--apply', 'en');
+    vi.stubEnv('AI_AGENT', '1');
+    const turkish = await run('--apply', 'tr');
+    expect(english.exit).toBe(78);
+    expect(turkish.exit).toBe(78);
+    expect(english.stdout).toBe(''); expect(turkish.stdout).toBe('');
+    expect((await snapshot()).every((bytes, i) => bytes === before[i])).toBe(true);
+    expect(JSON.parse(english.stderr)).toEqual({ code: 'INSTALLATION_PUBLICATION_CHANGED',
+      message: 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope <id>` to inspect the current policy.' });
+    expect(JSON.parse(turkish.stderr)).toEqual({ code: 'INSTALLATION_PUBLICATION_CHANGED',
+      message: 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope <id>` komutunu kullanın.' });
+    vi.stubEnv('AI_AGENT', undefined);
+    for (const [locale, expected] of [['en', english], ['tr', turkish]] as const) {
+      const plain = await run('--apply', locale, false);
+      expect(plain).toMatchObject({ exit: 78, stdout: '' });
+      expect(plain.stderr).toContain(JSON.parse(expected.stderr).message);
+    }
+    vi.stubEnv('AI_AGENT', '1');
+    expect(await setup.applySetupStage(root, policyStage, { ...options, scopeId })).toEqual({
+      stage: 'core:policy', operation: 'installation.policy-template', status: 'refused',
+      code: 'INSTALLATION_PUBLICATION_CHANGED', reason: 'governed-policy-advanced',
+    });
+    expect(await snapshot()).toEqual(before);
+
+    // Even where an earlier governed write exists, a later external edit must use the general refusal.
+    const drift = `${before[1]}\n`;
+    await writeFile(join(root, '.deckent/policy.json'), drift);
+    const external = await run('--apply', 'en');
+    expect(external.exit).toBe(78);
+    expect(JSON.parse(external.stderr)).toEqual({ code: 'INSTALLATION_PUBLICATION_CHANGED',
+      message: 'Installation evidence or published state changed; completion was not accepted.' });
+    expect(await setup.applySetupStage(root, policyStage, { ...options, scopeId })).toEqual({
+      stage: 'core:policy', operation: 'installation.policy-template', status: 'refused', code: 'INSTALLATION_PUBLICATION_CHANGED',
+    });
+    expect((await snapshot()).every((bytes, i) => bytes === (i === 1 ? drift : before[i]))).toBe(true);
+  } finally {
+    vi.unstubAllEnvs(); clearConfigCache();
+  }
 });

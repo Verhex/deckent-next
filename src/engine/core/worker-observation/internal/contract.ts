@@ -15,6 +15,7 @@ export interface WorkerActivity {
   readonly provider: string; readonly workspace: string; readonly observedAt: number;
   readonly process: WorkerProcessState; readonly handle: string | null;
   readonly terminal: DispatchTerminal | null; readonly outputRecorded: boolean;
+  readonly refusalAuditLoss?: 'refusal-audit-loss';
 }
 export interface WorkerSidecars {
   readonly provider: string;
@@ -22,6 +23,8 @@ export interface WorkerSidecars {
   readonly log: { readonly state: string; readonly byteLength: number; readonly truncated: boolean; readonly sampledLines: number; readonly diagnostics: readonly string[]; readonly events: readonly { readonly sequence: number; readonly observedAt: number; readonly process: string; readonly exitCode: number | null }[] };
   readonly result: { readonly state: string; readonly exitCode: number | null; readonly reportedAssessment: string | null };
   readonly pid: number | null;
+  /** From the host heartbeat or result for an exact Attempt. */
+  readonly refusalAuditLoss?: WorkerActivity['refusalAuditLoss'];
   /** From worker-reported events (untrusted): what the worker is doing now and its usage so far; null without events. */
   readonly activity: (WorkerActivityPhase & { readonly receivedAt: number | null }) | null; readonly usage: WorkerEventSummary | null; readonly eventsTruncated: boolean;
 }
@@ -68,12 +71,20 @@ export interface WorkerObservationReport {
 export class WorkerObservationError extends CodedError {
   constructor(override readonly code: 'WORKER_OBSERVATION_INVALID' | 'WORKER_OBSERVATION_UNAVAILABLE') { super(code); this.name = 'WorkerObservationError'; }
 }
+const stamp = () => persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
 /** Sealed worker-reported events of one attempt: the redacted event log artifact; the summary is always recomputed from it. */
-export const workerEventLogSchema = z.strictObject({ schemaVersion: z.literal(1), identity: attemptIdentitySchema, events: artifactReceiptSchema,
-  eventCount: persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), sealedAt: persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
-  /** 'partial' when the live worker.events projection failed to write some events; the sealed artifact is built from all received events. */
+const sealedWorkerEventLogSchema = z.strictObject({ schemaVersion: z.literal(1), identity: attemptIdentitySchema, events: artifactReceiptSchema,
+  eventCount: stamp(), sealedAt: stamp(),
+  /** 'partial' when the live worker.events projection could not be confirmed complete (a write or the file close failed, or the sink never opened). */
   projection: z.enum(['complete', 'partial']).optional() }).readonly();
+/** The close owner's record that this Attempt's log could not be verified. Not a sealed log (no events receipt): every sealed-log
+ * reader treats it as absent; the store keeps the first row of either shape, so it never replaces a sealed log nor is replaced by one. */
+const unverifiedWorkerEventLogSchema = z.strictObject({ schemaVersion: z.literal(1), identity: attemptIdentitySchema, sealedAt: stamp(), outcome: z.literal('unverified') }).readonly();
+export const workerEventLogSchema = z.union([sealedWorkerEventLogSchema, unverifiedWorkerEventLogSchema]);
 export type WorkerEventLog = z.infer<typeof workerEventLogSchema>;
+export type SealedWorkerEventLog = z.infer<typeof sealedWorkerEventLogSchema>;
+/** The sealed shape only: null for no row and for the failure row. */
+export const sealedWorkerEventLog = (log: WorkerEventLog | null): SealedWorkerEventLog | null => log && 'events' in log ? log : null;
 export interface WorkerEventLogStore {
   saveWorkerEventLog(record: WorkerEventLog): Promise<WorkerEventLog>;
   loadWorkerEventLog(scopeId: string, attemptId: string): Promise<WorkerEventLog | null>;

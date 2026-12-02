@@ -195,13 +195,13 @@ const HANDLER_SOURCES: Readonly<Record<string, readonly string[]>> = {
   task: ['cli-task/internal/task.ts', 'delivery-queue/internal/cli.ts'], pool: ['cli-admin/internal/pool.ts'], decide: ['cli-decision/internal/command.ts'], memory: ['cli-memory/internal/command.ts'], agents: ['cli-agents/internal/command.ts', 'cli-agents/internal/signers.ts', 'cli-agents/internal/evolution.ts'],
   models: ['cli-models/internal/models.ts', 'cli-models/internal/model-catalog.ts', 'cli-models/internal/model-roles.ts'], approval: ['cli-approval/internal/approvals.ts'],
   identity: ['cli-identity/internal/command.ts', 'cli-identity/internal/distribution.ts'],
-  policy: ['cli/internal/entry.ts', 'cli-approval/internal/policy-grants.ts', 'cli-approval/internal/policy-delegations.ts', 'cli-approval/internal/policy-mcp.ts', 'cli-observe/internal/policy-vocabulary.ts'],
+  policy: ['cli/internal/entry.ts#CLI_COMMANDS', 'cli-approval/internal/policy-grants.ts', 'cli-approval/internal/policy-delegations.ts', 'cli-approval/internal/policy-mcp.ts', 'cli-observe/internal/policy-vocabulary.ts'],
   recovery: ['cli-approval/internal/recovery.ts#recoveryCommand'],
   config: ['config/internal/command.ts'], mcp: ['cli/internal/mcp.ts#mcpCommand'], secret: ['cli-admin/internal/secret.ts'], toolchains: ['cli-admin/internal/toolchains.ts'],
   runtime: ['cli-admin/internal/runtime.ts'], coding: ['cli-admin/internal/coding.ts', 'cli-admin/internal/worker-instructions.ts'], inference: ['cli-models/internal/inference.ts'], operation: ['cli-admin/internal/operation.ts'],
 };
 /** Action words a handler source dispatches on: `argv[1]|action|verb === 'x'`, `[...].includes(argv[1]|action)` and an `ACTIONS` list.
- * `file#name` reads only that exported function (a file that also holds a terminal slash handler with its own verbs). */
+ * `file#name` reads only that exported function or constant (a file that also holds a terminal slash handler, or another family's verbs). */
 function handlerActions(family: string): Set<string> {
   // The hub handler dispatches on the operation schema keys (`hub.sources.add`), not on literal comparisons.
   if (family === 'hub') return new Set(Object.keys(hubOperationSchemas).flatMap(operation => operation.split('.').slice(1)));
@@ -209,7 +209,7 @@ function handlerActions(family: string): Set<string> {
   for (const entry of HANDLER_SOURCES[family]!) {
     const [file, only] = entry.split('#') as [string, string | undefined];
     const whole = readFileSync(new URL(`../../../src/surfaces/core/${file}`, import.meta.url), 'utf8');
-    const from = only ? whole.indexOf(`function ${only}(`) : 0, to = only ? whole.indexOf('\nexport ', from) : -1;
+    const from = only ? whole.search(new RegExp(`(?:function|const) ${only}\\b`)) : 0, to = only ? whole.indexOf('\nexport ', from) : -1;
     expect(from, entry).toBeGreaterThanOrEqual(0);
     const source = whole.slice(from, to < 0 ? undefined : to);
     const lists = [...source.matchAll(/\[([^[\]]*)\]\.includes\((?:argv\[1\]|action|verb)/g), ...source.matchAll(/ACTIONS[^=]*=\s*\[([^\]]*)\]/g)].map(match => match[1]!);

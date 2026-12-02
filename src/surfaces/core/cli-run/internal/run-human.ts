@@ -1,4 +1,4 @@
-import { ErrorRegistry, HOST_LIMITS_REGISTRY, loadConfig, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, loadConfig, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
   heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import { runQuerySchema, type RunView } from '#engine/index.js';
@@ -12,11 +12,12 @@ export type RunHumanIo = Readonly<{ locale: Locale; root: string; options: Confi
 /** CLI cards on the person's terminal, bounded by the session approval time (silence answers nothing) and the command's own signal. */
 export async function runHumanIo(context: RunCommandContext, locale: Locale): Promise<RunHumanIo> {
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, out = context.stdout ?? process.stdout;
-  const ttlMs = (await loadConfig(root, options)).approvals.sessionTtlMs;
+  // After an entry repair the configuration is read without healing, as the repair's own write admission reads it (owner 2026-11-27).
+  const ttlMs = (await loadConfig(root, context.repairedRunControlBinding === undefined ? options : { ...options, heal: false })).approvals.sessionTtlMs;
   return { locale, root, options, print: text => out.write(`${text}\n`),
     ask: request => askCliCard(request, { locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
-      ...(context.agentEnvironment ? { agentEnvironment: context.agentEnvironment } : {}) }) };
+      agentEnvironment: context.agentEnvironment }) };
 }
 
 /** The Run as a person names it: its first titled task, else the first line of a task request, else (PRE-5: a delivery-queue verify Run records
@@ -60,7 +61,14 @@ const runWaits = (run: RunView): boolean => run.state.kind === 'parked';
  */
 export async function resolveRunId(context: RunCommandContext, scopeId: string, typed: string): Promise<string> {
   let ids: readonly string[];
-  try { ids = await listRunIds(context, context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }); } catch { return typed; }
+  const repaired = context.repairedRunControlBinding;
+  // After an entry repair the list is read only under the repaired binding (owner 2026-11-27); a changed binding stops the call.
+  if (repaired !== undefined) {
+    try { ids = await context.inspectSurfaceRunIds?.(context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }, repaired) ?? []; }
+    catch (error) { if (isCodedError(error, 'RUN_CONTROL_BINDING_CHANGED')) throw error; return typed; }
+  } else {
+    try { ids = await listRunIds(context, context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }); } catch { return typed; }
+  }
   const match = matchIdPrefix(typed, ids);
   if (match.kind === 'ambiguous') requireIdPrefix(typed, ids);
   return match.kind === 'unique' ? match.id : typed;
@@ -89,11 +97,24 @@ export const scopeLine = (scope: ScopeResolution, locale: Locale): string[] => s
  * The scope's Runs as the terminal's `/runs` window reads them: the same id query (`listRunIds`), each Run read through the same inspect application,
  * then waiting Runs first and newest first (the id query is newest first). One query for both surfaces; a Run that is gone is skipped.
  */
-export async function readScopeRuns(context: RunCommandContext, scopeId: string): Promise<readonly RunView[]> {
+export async function readScopeRuns(context: RunCommandContext, scopeId: string, observed?: (data: Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>) => void,
+  answerTaskId?: string): Promise<readonly RunView[]> {
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-  const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, inspect = context.inspectRun;
-  const ids = await listRunIds(context, root, scopeId, options);
-  const views = await mapBounded(ids, HOST_LIMITS_REGISTRY.observationConcurrency, async id => (await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options)).run);
+  const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, repaired = context.repairedRunControlBinding, bound = context.inspectRunControl;
+  // After an entry repair the list and each Run are read only under the repaired binding (owner decision on the picker), each Run checked
+  // before it is read; without both bound readers (ids and Runs) the picker stops rather than list through the ordinary ones.
+  if (repaired !== undefined && (!bound || !context.inspectSurfaceRunIds)) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
+  const inspect: NonNullable<RunCommandContext['inspectRun']> = repaired === undefined ? context.inspectRun : async (at, query, read, answerTaskId) => {
+    const data = await bound!(at, query, read, answerTaskId, repaired);
+    if (data.controlBinding !== repaired) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
+    return data;
+  };
+  const ids = repaired === undefined ? await listRunIds(context, root, scopeId, options) : await context.inspectSurfaceRunIds!(root, scopeId, options, repaired);
+  const views = await mapBounded(ids, HOST_LIMITS_REGISTRY.observationConcurrency, async id => {
+    const data = await inspect(root, runQuerySchema.parse({ schemaVersion: 1, scopeId, runId: id }), options, answerTaskId);
+    observed?.(data);
+    return data.run;
+  });
   const order = new Map(ids.map((id, index) => [id, index]));
   return orderPendingFirst(views.filter((view): view is RunView => view !== null), { pending: runWaits, time: view => -(order.get(view.runId) ?? 0) });
 }

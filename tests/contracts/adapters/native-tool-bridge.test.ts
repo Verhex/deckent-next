@@ -1,4 +1,4 @@
-import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
+import { request as httpRequest, ServerResponse, type IncomingHttpHeaders } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,8 @@ import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 import { nativeEgressLimits, openNativeEgressGateway } from '#adapters/core/native-connection/index.js';
 import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, snapshotKnownSecrets } from '#platform/index.js';
-import type { NativeAgentToolResult, ToolSessionPort } from '#capabilities/index.js';
+import { agentToolArgumentsDigest, runAgentTurn } from '#engine/core/agent-turn/index.js';
+import type { NativeAgentToolResult, SameTurnPlanningPort, ToolSessionPort } from '#capabilities/index.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { await Promise.all(cleanup.splice(0).reverse().map(close => close())); });
@@ -22,18 +23,19 @@ const resultEnvelope = (answer: Answer) => JSON.parse(jsonMessages(answer).find(
 async function fixture(over: Partial<Parameters<typeof createNativeToolBridge>[0]> = {}, propose?: ToolSessionPort['propose']) {
   const directory = await mkdtemp(join(tmpdir(), 'native-bridge-')); cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const session = { schemaVersion: 1 as const, turnId: 'fixture-turn', generation: 1, tools: [tool], approvalTtlMs: 5000 };
-  const submit = vi.fn(propose ?? (async (call) => ({ schemaVersion: 1, turnId: session.turnId, generation: session.generation,
+  const submit = vi.fn<ToolSessionPort['propose']>(propose ?? (async (call) => ({ schemaVersion: 1, turnId: session.turnId, generation: session.generation,
     deckentCallId: call.id, outcome: { status: 'ok', text: 'scoped-result' } })));
   const closure = { turnId: session.turnId, generation: session.generation, pendingCallIds: [], termination: 'confirmed' as const, effects: 'unknown' as const };
-  const port: ToolSessionPort = { session, propose: submit, cancel: vi.fn(async () => ({ ...closure, kind: 'cancelled' })), revoke: vi.fn(async () => ({ ...closure, kind: 'revoked' })) };
+  const port: ToolSessionPort = { session, selected: vi.fn(), propose: submit, cancel: vi.fn(async () => ({ ...closure, kind: 'cancelled' as const })), revoke: vi.fn(async () => ({ ...closure, kind: 'revoked' as const })) };
   const bridge = await createNativeToolBridge({ port, bridge: registry.bridge, correlationKind: 'claude-tool-use',
     limits: { idleMs: 300, maxConnections: 3, replayMaxEntries: 8, replayMaxBytes: registry.bridge.frameMaxBytes * 8 }, ...over });
   const gateway = await openNativeEgressGateway({ provider: registry.id, directory, mcp: bridge }); cleanup.push(() => gateway.close());
-  const send = (body: unknown, options: { method?: string; headers?: Record<string, string>; path?: string; raw?: string } = {}) => new Promise<Answer>((resolve, reject) => {
-    const req = httpRequest({ socketPath: gateway.socketPath, path: options.path ?? bridge.url, method: options.method ?? 'POST', agent: false,
+  const send = (body: unknown, options: { method?: string; headers?: Record<string, string>; path?: string; raw?: string; signal?: AbortSignal; onData?: () => void } = {}) => new Promise<Answer>((resolve, reject) => {
+    const req = httpRequest({ socketPath: gateway.socketPath, path: options.path ?? bridge.url, method: options.method ?? 'POST', agent: false, signal: options.signal,
       headers: { host: bridge.sentinelHost, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
         [registry.bridge.tokenHeaderName]: bridge.tokenHeader, ...options.headers } }, response => {
       let text = ''; response.on('data', chunk => { text += String(chunk); }); response.on('error', reject);
+      if (options.onData) response.once('data', options.onData);
       response.on('end', () => resolve({ status: response.statusCode!, headers: response.headers, body: text }));
     });
     req.on('error', reject); req.end(options.raw ?? (body === undefined ? undefined : JSON.stringify(body)));
@@ -49,6 +51,9 @@ it('routes only the exact sentinel; exposes only session tools and sends correla
   const answer = await f.send(rpc(3), { headers }); expect(resultEnvelope(answer)).toMatchObject({ generation: 1, outcome: { text: 'scoped-result' } });
   expect(f.submit).toHaveBeenCalledOnce(); expect(f.submit.mock.calls[0]![1]).toMatchObject({ kind: 'claude-tool-use', toolUseId: 'tool-3' });
   const forbidden = await f.send(rpc(4, 'decide_approval'), { headers }); expect(resultEnvelope(forbidden).outcome.text).toBe('NATIVE_BRIDGE_TOOL_UNKNOWN');
+  expect(jsonMessages(forbidden)[0].result.isError).toBe(true);
+  expect(resultEnvelope(forbidden).outcome.status).toBe('error');
+  expect(f.submit).toHaveBeenCalledOnce();
   expect((await f.send(init, { path: '/mcp' })).status).toBe(403);
   expect((await f.send(init, { path: `${f.bridge.url}?redirect=1` })).status).toBe(403);
   expect((await f.send(init, { path: 'http://foreign.invalid/mcp' })).status).toBe(403);
@@ -67,19 +72,269 @@ it('authenticates before parsing, rejects second initialize/foreign sessions and
   expect((await f.send({ ...rpc(2), id: 'x'.repeat(registry.bridge.frameMaxBytes / 2) }, { headers })).status).toBe(400);
 });
 
-it('replays a pending and completed call once, refuses changed arguments and never evicts to re-execute', async () => {
+it('refuses a batched POST before any tool execution or plan finalization', async () => {
+  let preparation = false, reply: Answer | undefined;
+  const tools = [{ ...tool, name: 'propose_work' }], finishPlanning = vi.fn(async () => 'proposed');
+  const planning: SameTurnPlanningPort = {
+    get active() { return preparation; }, pin: null, normalClosed: true, beforeTool: vi.fn(),
+    privateResult: () => null, bindNativeSession: vi.fn(), bindDeliveryProjection: vi.fn(), preparationSettled: vi.fn(),
+    preparationDelivered: vi.fn(), terminalEnvelope: vi.fn(), nativeClosed: vi.fn(), responseBody: vi.fn(), abandon: vi.fn(),
+  };
+  const execute = vi.fn(async () => {
+    preparation = true;
+    return { status: 'ok' as const, text: 'prepared' };
+  });
+  const result = await runAgentTurn({ nativeSession: { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, approvalTtlMs: 5000, tools },
+    messages: [{ role: 'user', content: 'fixture' }], tools, emit: vi.fn(), signal: new AbortController().signal, language: 'en' }, {
+    planning, finishPlanning, execute, now: Date.now, authorize: async () => 'allow', describe: () => null,
+    invokeRound: async () => { throw new Error('unexpected model round'); },
+    invokeAgent: async ({ session }) => {
+      const f = await fixture({ port: session }), headers = await f.initialize();
+      reply = await f.send([rpc(2, 'propose_work'), rpc(3, 'propose_work')], { headers });
+      return { status: 'responded', content: 'done', reasoning: '', finish: 'stop', toolCalls: [], usage: null };
+    },
+  });
+  expect({ status: reply?.status, executions: execute.mock.calls.length, finalizations: finishPlanning.mock.calls.length })
+    .toEqual({ status: 400, executions: 0, finalizations: 0 });
+  expect(JSON.parse(reply!.body)).toMatchObject({ id: null, error: { data: { reason: 'NATIVE_BRIDGE_REQUEST_INVALID' } } });
+  expect(result).toMatchObject({ finish: 'stop', answer: 'done' });
+});
+
+it.each(['claude-tool-use', 'codex-mcp'] as const)('replays pending and completed %s calls once, refuses changed arguments and never evicts to re-execute', async correlationKind => {
   let release!: () => void; const wait = new Promise<void>(resolve => { release = resolve; });
-  const f = await fixture({ limits: { idleMs: 300, maxConnections: 3, replayMaxEntries: 1, replayMaxBytes: registry.bridge.frameMaxBytes } }, async (call) => {
+  const call = (id: number, args = {}) => correlationKind === 'claude-tool-use' ? rpc(id, tool.name, args)
+    : rpc(id, tool.name, args, { callId: `call-${id}`, itemId: `item-${id}` });
+  const entryLimited = correlationKind === 'claude-tool-use';
+  const f = await fixture({ correlationKind, limits: { idleMs: 300, maxConnections: 3, replayMaxEntries: entryLimited ? 1 : 2,
+    replayMaxBytes: registry.bridge.frameMaxBytes * (entryLimited ? 2 : 1) } }, async (call) => {
     await wait; return { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, deckentCallId: call.id, outcome: { status: 'ok', text: 'once' } };
   });
-  const headers = await f.initialize(), first = f.send(rpc(2), { headers });
+  const headers = await f.initialize(), first = f.send(call(2), { headers });
   await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce());
-  expect((await f.send(rpc(2), { headers })).status).toBe(409);
-  const duplicate = f.send({ ...rpc(2), id: 3 }, { headers }); release();
+  expect((await f.send(call(2), { headers })).status).toBe(409);
+  const acceptedReplay = vi.fn();
+  const duplicate = f.send({ ...call(2), id: 3 }, { headers, onData: acceptedReplay });
+  try { await vi.waitFor(() => expect(acceptedReplay).toHaveBeenCalledOnce()); } finally { release(); }
   const [a, b] = await Promise.all([first, duplicate]); expect(resultEnvelope(a)).toEqual(resultEnvelope(b));
-  expect(resultEnvelope(await f.send(rpc(2), { headers }))).toEqual(resultEnvelope(a));
-  expect(resultEnvelope(await f.send(rpc(2, tool.name, { changed: true }), { headers })).outcome.text).toBe('NATIVE_BRIDGE_REPLAY_CONFLICT');
-  expect(resultEnvelope(await f.send(rpc(5), { headers })).outcome.text).toBe('NATIVE_BRIDGE_REPLAY_LIMIT'); expect(f.submit).toHaveBeenCalledOnce();
+  expect(resultEnvelope(await f.send(call(2), { headers }))).toEqual(resultEnvelope(a));
+  expect(resultEnvelope(await f.send(call(2, { changed: true }), { headers })).outcome.text).toBe('NATIVE_BRIDGE_REPLAY_CONFLICT');
+  expect.soft(f.bridge.replayLimitReached).toBe(false);
+  expect(resultEnvelope(await f.send(call(5), { headers })).outcome.text).toBe('NATIVE_BRIDGE_REPLAY_LIMIT'); expect(f.submit).toHaveBeenCalledOnce();
+  expect.soft(f.bridge.replayLimitReached).toBe(true);
+  expect(resultEnvelope(await f.send(call(2), { headers }))).toEqual(resultEnvelope(a));
+  expect(f.submit).toHaveBeenCalledOnce();
+  await f.bridge.close();
+  expect.soft(f.bridge.replayLimitReached).toBe(true);
+});
+
+it.each([
+  { exit: 'guard', finish: 'error', note: 'This turn reached its tool-call limit. The remaining calls did not run. The answer is incomplete.' },
+  { exit: 'cancel', finish: 'cancelled', note: /^Cancelled\./u },
+  { exit: 'service', finish: 'error', note: /^The runtime service stopped during this turn/u },
+  { exit: 'revoke', finish: 'cancelled', note: /^Cancelled\./u },
+  { exit: 'uncertain', finish: 'error', note: /\(unknown\)/u },
+])('keeps the $exit outcome truthful when the native bridge refuses a call at capacity', async ({ exit, finish, note }) => {
+  const edit = { ...tool, name: 'write_file', toolClass: 'edit' as const }, tools = [edit];
+  const parent = new AbortController(), execute = vi.fn(async () => exit === 'uncertain'
+    ? { status: 'error' as const, text: 'fixture effect unresolved' } : { status: 'ok' as const, text: 'written' });
+  const settled = vi.fn(async () => {});
+  const result = await runAgentTurn({ nativeSession: { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, approvalTtlMs: 5000, tools },
+    messages: [{ role: 'user', content: 'fixture' }], tools, emit: vi.fn(), signal: parent.signal, language: 'en' }, {
+    now: Date.now, describe: () => null, authorize: async () => 'allow', execute, settled, serviceStopping: () => exit === 'service',
+    invokeRound: async () => { throw new Error('unexpected model round'); },
+    invokeAgent: async ({ session, markToolLimitReached }) => {
+      const f = await fixture({ port: session, limits: { idleMs: 300, maxConnections: 3, replayMaxEntries: 1, replayMaxBytes: registry.bridge.frameMaxBytes } });
+      try {
+        const headers = await f.initialize();
+        const admitted = resultEnvelope(await f.send(rpc(2, edit.name), { headers }));
+        expect(admitted.outcome.status).toBe(exit === 'uncertain' ? 'error' : 'ok');
+        expect(resultEnvelope(await f.send(rpc(3, edit.name), { headers })).outcome.text).toBe('NATIVE_BRIDGE_REPLAY_LIMIT');
+        if (f.bridge.replayLimitReached) markToolLimitReached();
+        if (exit === 'cancel' || exit === 'service') parent.abort();
+        if (exit === 'revoke') await session.revoke();
+        // A CLI guard can stop the model round without the person cancelling.
+        return { status: 'failed', state: 'cancelled' };
+      } finally { await f.bridge.close(); }
+    },
+  });
+  expect(execute).toHaveBeenCalledOnce();
+  expect(settled).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({ finish, note: typeof note === 'string' ? note : expect.stringMatching(note), toolCalls: 1 });
+});
+
+it('selects pending results against the live K1 session and preserves ordinary chat replay', async () => {
+  for (const prepare of [false, true]) {
+    const waiting = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), duplicateStream = Promise.withResolvers<void>();
+    const executions: string[] = [], deliveries: string[] = [];
+    let candidate: string | undefined;
+    const planning: SameTurnPlanningPort = {
+      get active() { return candidate !== undefined; }, pin: null, normalClosed: true,
+      beforeTool(id) { if (candidate && candidate !== id) throw new Error('stale call'); },
+      privateResult: () => null, bindNativeSession: vi.fn(), bindDeliveryProjection: vi.fn(),
+      preparationSettled: vi.fn(), preparationDelivered: vi.fn(), terminalEnvelope: vi.fn(), nativeClosed: vi.fn(), responseBody: vi.fn(), abandon: vi.fn(),
+    };
+    const tools = [tool, { ...tool, name: 'propose_work' }], finishPlanning = vi.fn(async () => 'proposed');
+    const result = await runAgentTurn({ nativeSession: { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, approvalTtlMs: 5000, tools },
+      messages: [{ role: 'user', content: 'fixture' }], tools, emit: vi.fn(), signal: new AbortController().signal, language: 'en' }, {
+      planning, finishPlanning, now: Date.now, authorize: async () => 'allow', describe: () => null,
+      invokeRound: async () => { throw new Error('unexpected model round'); },
+      execute: async (spec, _args, _signal, id) => {
+        executions.push(spec.name);
+        if (spec.name === 'propose_work') candidate = id;
+        return { status: 'ok', text: spec.name };
+      },
+      invokeAgent: async ({ session }) => {
+        const f = await fixture({ port: { ...session, async propose(call, correlation, signal) {
+          const result = await session.propose(call, correlation, signal);
+          if (call.name === tool.name) { waiting.resolve(); await release.promise; }
+          return result;
+        } } });
+        const headers = await f.initialize();
+        const first = f.send(rpc(2), { headers });
+        await waiting.promise;
+        const repeat = f.send({ ...rpc(2), id: 3 }, { headers, onData: duplicateStream.resolve });
+        // The pending duplicate's own SSE emits a keepalive before preparation can begin.
+        try {
+          await duplicateStream.promise;
+          if (prepare) {
+            const prepared = resultEnvelope(await f.send(rpc(4, 'propose_work'), { headers }));
+            expect(prepared.outcome).toEqual({ status: 'ok', text: 'propose_work' });
+            deliveries.push(prepared.outcome.text);
+          }
+        } finally { release.resolve(); }
+        for (const answer of await Promise.all([first, repeat])) {
+          const outcome = resultEnvelope(answer).outcome;
+          if (outcome.status === 'ok') deliveries.push(outcome.text);
+          expect.soft(outcome).toEqual(prepare ? { status: 'error', text: 'BRAIN_SAME_TURN_REFUSED' } : { status: 'ok', text: tool.name });
+        }
+        return { status: 'responded', content: 'done', reasoning: '', finish: 'stop', toolCalls: [], usage: null };
+      },
+    });
+    expect.soft(deliveries).toEqual(prepare ? ['propose_work'] : [tool.name, tool.name]);
+    expect.soft(executions).toEqual(prepare ? [tool.name, 'propose_work'] : [tool.name]);
+    expect.soft(result.finish).toBe(prepare ? 'error' : 'stop');
+    expect.soft(finishPlanning).not.toHaveBeenCalled();
+  }
+});
+
+it('checks both first and replay delivery behind HTTP backpressure and closes preparation during an uncertain earlier write', async () => {
+  for (const mode of ['first', 'replay', 'ordinary', 'uncertain'] as const) {
+    const blocked = Promise.withResolvers<() => void>(), selected = Promise.withResolvers<void>(), releaseResult = Promise.withResolvers<void>();
+    const executions: string[] = [], written: string[] = [];
+    let candidate: string | undefined, selections = 0, armed = true;
+    const finishPlanning = vi.fn(async () => 'proposed'), beforeTool = vi.fn((id: string) => {
+      if (candidate && candidate !== id) throw new Error('stale-terminal');
+    });
+    const planning: SameTurnPlanningPort = {
+      get active() { return candidate !== undefined; }, pin: null, normalClosed: true, beforeTool,
+      privateResult: () => null, bindNativeSession: vi.fn(), bindDeliveryProjection: vi.fn(), preparationSettled: vi.fn(),
+      preparationDelivered: vi.fn(), terminalEnvelope: vi.fn(), nativeClosed: vi.fn(), responseBody: vi.fn(), abandon: vi.fn(),
+    };
+    const tools = [tool, { ...tool, name: 'propose_work' }];
+    const write = ServerResponse.prototype.write;
+    const spy = vi.spyOn(ServerResponse.prototype, 'write').mockImplementation(function (this: ServerResponse, ...args: Parameters<typeof write>) {
+      const chunk = String(args[0]), early = chunk.includes('read_file');
+      if (armed && this.req.headers['x-fixture-block-write'] === 'yes' && (mode === 'uncertain' ? early : chunk.startsWith(':'))) {
+        armed = false;
+        blocked.resolve(() => {
+          Reflect.apply(write, this, args);
+          this.emit('drain');
+        });
+        if (early) written.push(chunk);
+        return false;
+      }
+      written.push(chunk);
+      return Reflect.apply(write, this, args) as boolean;
+    });
+    let unexpected: unknown;
+    try {
+      const result = await runAgentTurn({ nativeSession: { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, approvalTtlMs: 5000, tools },
+        messages: [{ role: 'user', content: 'fixture' }], tools, emit: vi.fn(), signal: new AbortController().signal, language: 'en' }, {
+        planning, finishPlanning, now: Date.now, authorize: async () => 'allow', describe: () => null,
+        invokeRound: async () => { throw new Error('unexpected model round'); },
+        execute: async (spec, _args, _signal, id) => {
+          executions.push(spec.name);
+          if (spec.name === 'propose_work') candidate = id;
+          return { status: 'ok', text: spec.name };
+        },
+        invokeAgent: async ({ session }) => {
+          const f = await fixture({ port: { ...session, checkResultDelivery(call) {
+            if (call.name === tool.name && ++selections === (mode === 'replay' ? 2 : 1)) selected.resolve();
+            return session.checkResultDelivery!(call);
+          }, async propose(call, correlation, signal) {
+            const answer = await session.propose(call, correlation, signal);
+            if (call.name === tool.name && mode !== 'uncertain') await releaseResult.promise;
+            return answer;
+          } } });
+          const headers = await f.initialize();
+          const blockedHeaders = { ...headers, 'x-fixture-block-write': 'yes' };
+          const first = f.send(rpc(2), { headers: mode === 'replay' ? headers : blockedHeaders }).catch(() => null);
+          if (mode === 'replay') await vi.waitFor(() => expect(executions).toEqual([tool.name]));
+          const repeat = mode === 'replay' ? f.send({ ...rpc(2), id: 3 }, { headers: blockedHeaders }).catch(() => null) : first;
+          const resume = await blocked.promise;
+          releaseResult.resolve();
+          try {
+            await selected.promise;
+            if (mode === 'replay') expect(resultEnvelope((await first)!)).toMatchObject({ outcome: { status: 'ok', text: tool.name } });
+            if (mode !== 'ordinary') await f.send(rpc(4, 'propose_work'), { headers }).catch(() => null);
+          } catch (error) { unexpected = error; }
+          finally { resume(); }
+          await repeat;
+          return { status: 'responded', content: 'done', reasoning: '', finish: 'stop', toolCalls: [], usage: null };
+        },
+      });
+      if (unexpected) throw unexpected;
+      const writtenEarlier = written.filter(frame => frame.includes('read_file'));
+      expect.soft(writtenEarlier, mode).toHaveLength(mode === 'first' ? 0 : 1);
+      expect.soft(written.filter(frame => frame.includes('propose_work')), mode).toHaveLength(mode === 'first' || mode === 'replay' ? 1 : 0);
+      expect.soft(executions, mode).toEqual(mode === 'ordinary' ? [tool.name] : [tool.name, 'propose_work']);
+      expect.soft(result.finish, mode).toBe(mode === 'ordinary' ? 'stop' : 'error');
+      expect.soft(finishPlanning, mode).not.toHaveBeenCalled();
+      if (candidate) expect.soft(beforeTool.mock.results.some(result => result.type === 'throw' && result.value.message === 'stale-terminal'), mode).toBe(true);
+    } finally { spy.mockRestore(); releaseResult.resolve(); }
+  }
+});
+
+it('closes a bound preparation on changed replay arguments without executing again', async () => {
+  let candidate: { id: string; digest: string } | undefined, executions = 0;
+  const finishPlanning = vi.fn(async () => 'proposed');
+  const beforeTool = vi.fn((id: string, digest: string) => {
+    if (candidate && (candidate.id !== id || candidate.digest !== digest)) throw new Error('stale-terminal');
+  });
+  const planning: SameTurnPlanningPort = {
+    get active() { return candidate !== undefined; }, pin: null, normalClosed: true, beforeTool,
+    privateResult: () => null, bindNativeSession: vi.fn(), bindDeliveryProjection: vi.fn(),
+    preparationSettled: vi.fn(), preparationDelivered: vi.fn(), terminalEnvelope: vi.fn(), nativeClosed: vi.fn(), responseBody: vi.fn(), abandon: vi.fn(),
+  };
+  const tools = [{ ...tool, name: 'propose_work' }];
+  let identical: NativeAgentToolResult | undefined, first: NativeAgentToolResult | undefined, conflict: NativeAgentToolResult | undefined;
+  let sessionStopped = false;
+  const turn = await runAgentTurn({ nativeSession: { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, approvalTtlMs: 5000, tools },
+    messages: [{ role: 'user', content: 'fixture' }], tools, emit: vi.fn(), signal: new AbortController().signal, language: 'en' }, {
+    planning, finishPlanning, now: Date.now, authorize: async () => 'allow', describe: () => null,
+    invokeRound: async () => { throw new Error('unexpected model round'); },
+    execute: async (spec, args, _signal, id) => {
+      executions++;
+      candidate = { id, digest: agentToolArgumentsDigest(spec.name, args) };
+      return { status: 'ok', text: 'prepared' };
+    },
+    invokeAgent: async ({ session }, _delta, signal) => {
+      const f = await fixture({ port: session }), headers = await f.initialize(), original = rpc(2, 'propose_work');
+      first = resultEnvelope(await f.send(original, { headers }));
+      identical = resultEnvelope(await f.send({ ...original, id: 3 }, { headers }));
+      conflict = resultEnvelope(await f.send({ ...original, id: 4, params: { ...original.params, arguments: { changed: true } } }, { headers }));
+      sessionStopped = signal.aborted;
+      return { status: 'responded', content: 'done', reasoning: '', finish: 'stop', toolCalls: [], usage: null };
+    },
+  });
+  expect(first?.outcome).toEqual({ status: 'ok', text: 'prepared' });
+  expect(identical).toEqual(first);
+  expect(conflict?.outcome).toEqual({ status: 'error', text: 'NATIVE_BRIDGE_REPLAY_CONFLICT' });
+  expect(executions).toBe(1);
+  expect.soft(beforeTool).toHaveBeenCalledWith(first!.deckentCallId, agentToolArgumentsDigest('propose_work', { changed: true }));
+  expect.soft(sessionStopped).toBe(true);
+  expect.soft(turn.finish).toBe('error');
+  expect.soft(finishPlanning).not.toHaveBeenCalled();
 });
 
 it('serves the ninth call through the registry budget of 128 calls and refuses the next call without an effect', async () => {
@@ -136,6 +391,60 @@ it('bounds declared/chunked bodies and output frames, without invoking unknown e
   expect(tooLarge.status).toBe(413); expect(f.submit).toHaveBeenCalledOnce();
   expect((await f.send(undefined, { raw: 'x'.repeat(4097), headers: { ...headers, 'Transfer-Encoding': 'chunked' } })).status).toBe(413);
   expect(JSON.stringify(f.gateway.statistics())).not.toContain(canary);
+});
+
+it('WER-A publishes the selected redacted text only after the actual request id fits and invalidates it on closure', async () => {
+  const canary = 'synthetic-selected-secret', selected = vi.fn<NonNullable<ToolSessionPort['selected']>>();
+  let release!: () => void;
+  const late = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ correlationKind: 'codex-mcp', bridge: { ...registry.bridge, frameMaxBytes: 2048 },
+    knownSecrets: snapshotKnownSecrets([{ name: null, value: canary }]) }, async (call, correlation) => {
+    if (correlation.kind === 'codex-mcp' && correlation.callId === 'late') await late;
+    return { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, deckentCallId: call.id, outcome: { status: 'error', text: canary + 'x'.repeat(900) } };
+  });
+  f.port.selected = selected;
+  const headers = await f.initialize(), request = rpc(2, tool.name, {}, { callId: 'a', itemId: 'b' });
+  const tooLarge = await f.send({ ...request, id: 'r'.repeat(1000) }, { headers });
+  expect(resultEnvelope(tooLarge).outcome.text).toBe('NATIVE_BRIDGE_FRAME_LIMIT'); expect(selected).not.toHaveBeenCalled();
+  const sent = await f.send(rpc(3, tool.name, {}, { callId: 'c', itemId: 'd' }), { headers });
+  const [[host, text, live]] = selected.mock.calls as [Parameters<NonNullable<ToolSessionPort['selected']>>];
+  expect(host.outcome.text).toContain(canary); expect(text).not.toContain(canary);
+  expect(jsonMessages(sent)[0].result.content[0].text).toBe(text); expect(live()).toBe(true);
+  const lateRequest = rpc(4, tool.name, {}, { callId: 'late', itemId: 'other' });
+  const waiting = f.send(lateRequest, { headers });
+  await vi.waitFor(() => expect(f.submit).toHaveBeenCalledTimes(3));
+  await f.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 4 } }, { headers });
+  await waiting; release();
+  const replay = await f.send({ ...lateRequest, id: 5 }, { headers });
+  expect(resultEnvelope(replay).outcome.text).toBe('NATIVE_BRIDGE_CANCELLED');
+  expect(selected).toHaveBeenCalledOnce();
+  await f.bridge.close(); expect(live()).toBe(false);
+});
+it('WER-A only the original SSE stream can establish ordinary error delivery', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ correlationKind: 'codex-mcp',
+    limits: { idleMs: 300, maxConnections: 1, replayMaxEntries: 8, replayMaxBytes: registry.bridge.frameMaxBytes * 8 } }, async (call, correlation) => {
+    if (correlation.kind === 'codex-mcp' && correlation.callId === 'pending') await pending;
+    return { schemaVersion: 1, turnId: 'fixture-turn', generation: 1, deckentCallId: call.id, outcome: { status: 'error', text: 'fixture-error' } };
+  });
+  const headers = await f.initialize(), abort = new AbortController();
+  const call = rpc(2, tool.name, {}, { callId: 'pending', itemId: 'first' });
+  const first = f.send(call, { headers, signal: abort.signal }).catch(() => null);
+  await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce());
+  abort.abort();
+  expect(await first).toBeNull();
+  // The gateway has one MCP slot. Listing can complete only once the first stream releases it.
+  await vi.waitFor(async () => expect((await f.send({ jsonrpc: '2.0', id: 6, method: 'tools/list' }, { headers })).status).toBe(200));
+  release();
+  expect(resultEnvelope(await f.send({ ...call, id: 3 }, { headers })).outcome.text).toBe('fixture-error');
+  expect(f.port.selected).not.toHaveBeenCalled();
+  expect(f.submit).toHaveBeenCalledOnce();
+  const delivered = rpc(4, tool.name, {}, { callId: 'delivered', itemId: 'second' });
+  const original = resultEnvelope(await f.send(delivered, { headers }));
+  expect(resultEnvelope(await f.send({ ...delivered, id: 5 }, { headers }))).toEqual(original);
+  expect(f.port.selected).toHaveBeenCalledOnce();
+  expect(f.submit).toHaveBeenCalledTimes(2);
 });
 
 it('preserves unknown outcomes, validates result identity, and redacts the Deckent token from tool output', async () => {

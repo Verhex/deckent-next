@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentTurnStreamEvent } from '#domain/index.js';
+import { getConfigFieldDefault } from '#platform/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 import { main } from '#surfaces/core/cli/index.js';
 import { closeModeRuntimes, modeRuntime, rule } from '../support/agent-turn-modes.js';
@@ -77,6 +78,18 @@ describe.skipIf(process.platform !== 'linux')('service-attested interactive huma
         expect(refused.response).toMatchObject({ ok: false, error: { code: 'APPROVAL_INTERACTIVE_REQUIRED' } });
       }
       expect(await mcp(f, { ...base, commandId: 'mcp', decision: 'allow' })).toContain('MCP_TOOL_UNKNOWN');
+      // Q1 (Answer 205): a marked process at a real terminal is not human-tty evidence: it never answers "this session", and the card stays pending.
+      const registrations = () => f.rows("SELECT sequence FROM audit_events WHERE kind = 'approval-assurance-registration'").length, registered = registrations();
+      const agent = { ...f, env: { ...f.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' } };
+      const marked = await terminalRequest(agent, 'decideApproval', { ...base, commandId: 'marked', decision: 'allow', standing: 'session', channel: 'local-cli' });
+      expect(marked.response).toMatchObject({ ok: false, error: { code: 'AI_AUTHORITY_NON_DELEGABLE' } });
+      expect(registrations()).toBe(registered); // Q1 stage 6: decided from read-only evidence, before the producer inventory event
+      // Q1: an allow sent without a capability first passes the service's inner `inspect` under its own authority, so a marked caller
+      // holding the delegated `decide` but not `inspect` is refused there.
+      await f.writeAuthority([...edit('require-approval', 'allow'), rule('no-inspect', 'approval', [event.approvalId], 'deny', false, ['inspect'])], null);
+      expect((await terminalRequest(agent, 'decideApproval', { ...base, commandId: 'marked-blind', decision: 'allow', channel: 'local-cli' })).response)
+        .toMatchObject({ ok: false, error: { code: 'APPROVAL_DENIED' } });
+      await f.writeAuthority(edit('require-approval', 'allow'), null);
       expect(await f.client.inspectApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: event.approvalId })).toMatchObject({ status: 'pending' });
       const accepted = await terminalRequest(f, 'decideApproval', { ...base, commandId: 'human', decision: 'allow', channel: 'local-cli' });
       expect(accepted.response).toMatchObject({ ok: true, result: { status: 'decided', decision: { decision: 'allow', channel: 'local-cli', assurance: 'peer-session' } } });

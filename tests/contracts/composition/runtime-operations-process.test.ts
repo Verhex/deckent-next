@@ -104,7 +104,7 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
     const decision = { schemaVersion: 1, scopeId: 's', approvalId: pending.approval!.approvalId, commandId: 'cli-allow', expectedRevision: 0, decision: 'allow', reason: 'Reviewed' };
     await expect(call('decide_approval', { ...decision, commandId: 'mcp-allow' })).rejects.toThrow(/MCP_TOOL_UNKNOWN/u);
     const commandPath = join(root, 'decision.json'); await writeFile(commandPath, JSON.stringify(decision));
-    const decisionProcess = await bounded(terminalProgram([process.execPath, cli, 'approval', 'decide', '--input', commandPath, '--json'], env, project), 'CLI_DECIDE_TIMEOUT');
+    const decisionProcess = await bounded(terminalProgram([process.execPath, cli, 'approval', 'decide', '--input', commandPath, '--json'], env, project, 'tty', '', true), 'CLI_DECIDE_TIMEOUT'); // a person's terminal: no runner marker
     expect(decisionProcess.status, decisionProcess.output).toBe(0);
     const decided = JSON.parse(decisionProcess.output.trim());
     expect(decided).toMatchObject({ status: 'decided', decision: { decision: 'allow', channel: 'local-cli', assurance: 'peer-session' } });

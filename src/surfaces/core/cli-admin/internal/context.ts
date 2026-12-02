@@ -3,9 +3,10 @@ import type { AuditListQuery, AuditListView } from '#domain/index.js';
 import type { ServiceShutdownAdmissionResult, ShutdownCommand, ToolchainCurrencyReport } from '#engine/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { TerminalLaunchContext } from '#surfaces/core/cli-terminal/index.js';
-import type { AuditRebaselineHandler, AuditVerifyHandler } from './audit.js';
+import type { DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
+import type { AuditCandidateHandler, AuditRebaselineHandler, AuditVerifyHandler } from './audit.js';
 import type { BackupHandler, BackupSetsHandler } from './backup.js';
-import type { CodingProfilePreparationHandler, CodingTemplateHandler } from './coding.js';
+import type { CodingAllowanceHandler, CodingDependenciesHandler, CodingProfilePreparationHandler, CodingTemplateHandler, ProduceCodingDependenciesHandler } from './coding.js';
 import type { OperationEffectHandler, OperationInspectHandler } from './operation.js';
 import type { PoolCapacityApplyHandler, PoolCapacityInspectHandler, PoolHoldApplyHandler, PoolHoldInspectHandler, QuotaReleaseHandler } from './pool.js';
 import type { AdminPathsHandler, RuntimeServiceDescribeHandler, RuntimeServiceShutdownHandler, RuntimeServiceStartHandler } from './runtime.js';
@@ -17,10 +18,11 @@ import type { WorkerInstructionStatusHandler, WorkerInstructionTrustHandler } fr
 
 /** The host operations the administration commands use (pool, backup, secret, audit, runtime, toolchains, operation, coding);
  * the CLI's full command context satisfies it. */
-export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'restartRuntimeService' | 'runningImageBuild' | 'configChoiceSources' | 'prepareMainSecret'> {
+export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'restartRuntimeService' | 'runningImageBuild' | 'configChoiceSources' | 'prepareMainSecret' | 'inspectModelActivation'> {
   verifyAudit?: AuditVerifyHandler;
   /** BeUser S-04: one verified page of a scope's audit log (`deckent audit list`). */
   listAudit?: (root: string, query: AuditListQuery, options: ConfigLoadOptions) => Promise<AuditListView>;
+  showAuditCandidate?: AuditCandidateHandler;
   rebaselineAudit?: AuditRebaselineHandler;
   executeBackup?: BackupHandler;
   /** S4B-4 §6.6: after a restore, how many memory purges the journal holds that the restored ledger lacks (re-applied before work starts). */
@@ -37,10 +39,15 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   updateToolchains?: ToolchainUpdateHandler;
   prepareCodingProfile?: CodingProfilePreparationHandler;
   configureCodingTemplate?: CodingTemplateHandler;
+  changeCodingAllowance?: CodingAllowanceHandler;
+  inspectCodingDependencies?: CodingDependenciesHandler;
+  produceCodingDependencies?: ProduceCodingDependenciesHandler;
+  hasInstalledSubscriptionWorkerCli?: (env: NodeJS.ProcessEnv, signal?: AbortSignal) => Promise<boolean | undefined>;
   /** R8b/R8c: the worker CLI id a subscription connection's protocol family runs (native agent registry), or null. */
   workerCliOf?: (protocolFamily: string) => string | null;
   inspectWorkerReadiness?: (root: string, scopeId: string, options: ConfigLoadOptions, targetKind: string) => Promise<import('#domain/index.js').WorkerReadiness | null>;
   inspectWorkerKinds?: (root: string, options: ConfigLoadOptions) => Promise<readonly import('#engine/index.js').WorkerKindAvailability[]>;
+  readHeadlessLogins?: (profiles: unknown, scopeId: string, options?: ConfigLoadOptions) => Promise<NonNullable<DoctorCheckFacts['headlessLogins']>>;
   // alpha.53 F1: `coding instructions status|trust|revoke` — the worker instruction file a Run snapshots, trusted only at a person's terminal.
   inspectWorkerInstructions?: WorkerInstructionStatusHandler;
   changeWorkerInstructionTrust?: WorkerInstructionTrustHandler;

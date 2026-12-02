@@ -1,9 +1,9 @@
-import { attestLocalInteractiveTerminal, installationSecretRoot, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore } from '#adapters/index.js';
+import { installationSecretRoot, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore } from '#adapters/index.js';
 import { assertAuthorityWitness, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import { defaultSecretStore } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { changeProjectSecretGrant } from '#composition/core/secrets/index.js';
 import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
@@ -12,14 +12,14 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
-const witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() };
 const refusal = (error: unknown): ProviderSecretStep => {
   const failure = queryFailure(error), path = failure.params?.['path'];
   return { state: 'refused', code: failure.code, ...(typeof path === 'string' ? { path } : {}) };
 };
 
 /** Before reading a key: retain explicit selections; retry the absent default through the same switch, with a durable audit this time. */
-export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority: AuthorityWitness = witness): Promise<ProviderCustodyResult> {
+export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority: AuthorityWitness = personWitness(projectRoot, options)): Promise<ProviderCustodyResult> {
+  // Before the default store can be selected, the same person class as the service's secret writes.
   try {
     await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority);
     const selected = await defaultSecretStore(projectRoot, scopeId, options, async event => {

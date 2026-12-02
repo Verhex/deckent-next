@@ -10,7 +10,8 @@ import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
 /** What applying one stage did. `not-wired`: this build has no apply owner for the stage yet (I-S3 wires each operation to its existing
  * owner); nothing was written. `declined`: the person said no on the owner's card. A surface never reports a stage as done from an apply
  * result, only from the next observation. */
-export type SetupApplyResult = Readonly<{ stage: string; operation: string; status: 'not-wired' | 'applied' | 'refused' | 'declined'; code?: string; secretStore?: SetupSecretStoreDetail }>;
+export type SetupApplyResult = Readonly<{ stage: string; operation: string; status: 'not-wired' | 'applied' | 'refused' | 'declined';
+  code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail }>;
 /** U1 S1 (additive): what the fresh installation's secret store default did, on the policy stage's result (store ids, a typed code and the refused
  * directory only; never a name or value). `not-set` keeps the stage `applied`: the installation stands, the default was refused. */
 export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string }>;
@@ -35,6 +36,16 @@ type SetupShellRealmView = Readonly<{ selected: string | null; rejected: readonl
  * reads only the existing read-only handlers below, and every apply answers `not-wired`.
  */
 export interface SetupCommandContext extends CliBaseContext {
+  /** Existing governed upgrade, exposed on setup's host context; preview reads, apply uses its witnessed writer. */
+  upgradePolicyTemplate?: (root: string, scopeId: string, input: { readonly mode: 'preview' | 'apply' | 'rollback'; readonly expect?: string; readonly reason: string; readonly only?: 'ai-proposals' | 'ai-execution' }, options: { readonly env: NodeJS.ProcessEnv }) => Promise<Readonly<{
+    status: string; revision: string; summary: string | null; missing: readonly string[]; reason: string | null; conflicts?: readonly string[];
+    executionHistory?: 'never' | 'withdrawn' | 'unknown'; executionScopes?: readonly string[]; held?: readonly string[];
+    rules?: readonly { readonly id: string; readonly principals?: 'all' | readonly { readonly issuer: string; readonly subject: string }[] }[];
+    executionContext?: readonly unknown[]; covered?: readonly { readonly ruleId: string; readonly heldBy: string }[];
+  }>>;
+
+  /** Wizard-only preview; composition supplies the verified first-publication root, never the request. */
+  previewSetupExecutionPermission?: (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => ReturnType<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>;
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;
@@ -51,9 +62,10 @@ export interface SetupCommandContext extends CliBaseContext {
   /** BR1 (composition/core/setup): the person's worker image, built after a card or adopted (`imageId`); `present|declined|built|adopted`. */
   prepareWorkerImage?: (root: string, io: CliCardIo, request?: Readonly<{ imageId?: string }>) => Promise<string>;
   /** The first-run policy upgrade (`init policy --upgrade`): preview (`apply: false`) gives `expect`; the apply needs the terminal witness. */
-  upgradePolicyTemplateInstallation?: (root: string, scopeId: string, apply: boolean, expect?: string) => Promise<Readonly<{ status: string; expect?: string | null;
+  upgradePolicyTemplateInstallation?: (root: string, scopeId: string, apply: boolean, expect?: string, person?: { readonly issuer: string; readonly subject: string }, options?: ConfigLoadOptions, baselineOnly?: boolean) => Promise<Readonly<{ status: string; expect?: string | null;
     rules?: readonly unknown[] }>>;
   inspectModelCatalog?: (root: string, query: ModelCatalogQuery, options: ConfigLoadOptions) => Promise<ModelCatalogInspection>;
+  describeTerminalChatPlan?: (root: string, options: ConfigLoadOptions, scopeId?: string) => Promise<Readonly<{ status: string; reference: Readonly<{ providerId: string; modelId: string }> | null; governedUse?: 'outside-installation' }>>;
   /** The pool ledger read doctor uses (`deckent pool status`); read-only. */
   inspectPoolCapacity?: PoolCapacityInspectHandler;
   configChoiceSources?: (root: string, options: ConfigLoadOptions) => { list(source: 'scopes', keyPath: string): Promise<readonly { readonly value: unknown }[]> };

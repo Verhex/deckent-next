@@ -9,8 +9,8 @@ import type { McpPanelRun } from '#surfaces/core/mcp-presentation/index.js';
 import type { TerminalSecretGrantHandlers } from './secret-grant-card.js';
 import type { ModelReference, ProjectIdentity } from '#domain/index.js';
 import type { DeliveryPortHost } from '#surfaces/core/delivery-port/index.js';
-import type { DescribeService, IdentityRead, InstallationIdentityRead, RunCommand, RunCancellationOutcome, RunQuery, RunView, SurfaceSnapshotAccess,
-  TaskWorkerModel } from '#engine/index.js';
+import type { DescribeService, IdentityRead, InstallationIdentityRead, RunCommand, RunCancellationOutcome, RunInspectionApplication, RunQuery, RunView, SurfaceSnapshotAccess,
+  SourceRepairKind, TaskWorkerModel } from '#engine/index.js';
 import type { ConfigLoadOptions, Locale, OutputSink, ProductLayout } from '#platform/index.js';
 import type { ModelCommandContext } from '#surfaces/core/cli-models/index.js';
 import type { AutonomyShadowReader } from '#surfaces/core/delivery-summary/index.js';
@@ -22,10 +22,11 @@ import type { TerminalSessionStoreView, WorklineProps } from '#surfaces/core/ter
 import type { TerminalChatPlanHandler, TerminalChatStreamHandler, TerminalChatTurnHandler, TerminalMentionAttachHandler, TerminalMentionFindHandler,
   TerminalPermissionModeInspectHandler, TerminalPermissionModeSetHandler, TerminalScratchClearHandler, TerminalScratchInspectHandler } from './terminal-chat.js';
 /** Same handlers as `deckent run` and `deckent run cancel`; the terminal's run card and `/cancel` use them through the ledger ports. */
-export type RunQueryHandler = (root: string, query: RunQuery, options: ConfigLoadOptions) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout; run: RunView | null;
-  models?: readonly TaskWorkerModel[] }>>;
+export type RunQueryHandler = (root: string, query: RunQuery, options: ConfigLoadOptions, answerTaskId?: string | null) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout; run: RunView | null;
+  models?: readonly TaskWorkerModel[]; progression?: import('#engine/index.js').RunProgressionDiagnostic; controlBinding?: string }>
+  & Pick<Awaited<ReturnType<RunInspectionApplication['inspectWithModels']>>, 'answerSource' | 'selectAnswerQuestion'>>;
 /** Same handler as `deckent run hold|resume|close` (the CLI's in-process lifecycle application); the terminal's Runs window keys use it through the ledger ports. */
-export type RunLifecycleHandler = (root: string, input: import('#engine/index.js').RunLifecycleCommand, options: ConfigLoadOptions) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout;
+export type RunLifecycleHandler = (root: string, input: import('#engine/index.js').RunLifecycleCommand, options: ConfigLoadOptions, binding?: string) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout;
   lifecycle: Readonly<{ schemaVersion: 1; commandId: string; run: RunView }> }> | null>;
 export type RunCancellationDeliveryHandler = (root: string, command: RunCommand, options: ConfigLoadOptions) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout; delivery: Readonly<{ schemaVersion: 2; runId: string; scopeId: string; cancellationRequested: true; outcomes: readonly RunCancellationOutcome[] }> }>>;
 interface RuntimeServiceReadinessView {
@@ -80,7 +81,12 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   loadInstallationIdentity?: (root: string, options: ConfigLoadOptions) => Promise<InstallationIdentityRead>;
   loadProjectIdentity?: (root: string, options: ConfigLoadOptions) => Promise<IdentityRead<ProjectIdentity>>;
   /** Managed interactive startup only; status and piped observation never call this write port. */
-  ensureTerminalIdentity?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<{ readonly installationId: string; readonly projectId: string }>;
+  ensureTerminalIdentity?: (root: string, scopeId: string, options: ConfigLoadOptions, onSourceRepair?: (kind: SourceRepairKind) => void) =>
+    Promise<{ readonly installationId: string; readonly projectId: string }>;
+  preflightTerminalIdentity?: (root: string, options: ConfigLoadOptions) => Promise<void>;
+  /** The CLI entry's read for a parsed local `run hold|resume` naming scope and Run: a provable binding move is repaired first (owner 2026-11-27).
+   * Resolves the repaired binding the control must still find, or undefined when nothing was repaired; any refusal is the entry's own. */
+  preflightRunControl?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<string | undefined>;
   selfSourceProject?: (root: string) => Promise<boolean>;
   describeRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<ServiceDescription>;
   ensureRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<RuntimeServiceReadinessView>;
@@ -100,10 +106,14 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
     confirm: (preview: import('#engine/index.js').InstallerPermissionModesResult) => Promise<boolean>; signal?: AbortSignal }, options: ConfigLoadOptions) => Promise<boolean>;
   inspectPermissionMode?: TerminalPermissionModeInspectHandler;
   setPermissionMode?: TerminalPermissionModeSetHandler;
+  /** This process's person evidence from its launch environment (no AI-agent or CI marker of the fresh floor) and its controlling terminal: read only, nothing written. */
+  attestPerson?: (root: string, options: ConfigLoadOptions) => Promise<boolean>;
   inspectScratch?: TerminalScratchInspectHandler;
   clearScratch?: TerminalScratchClearHandler;
   describeTerminalChatPlan?: TerminalChatPlanHandler;
   inspectRun?: RunQueryHandler;
+  /** The control read; with `binding` (a repaired picker's listing) another Run-control binding refuses before any Run is read. */
+  inspectRunControl?: (root: string, query: RunQuery, options: ConfigLoadOptions, answerTaskId?: string | null, binding?: string) => ReturnType<RunQueryHandler>;
   deliverRunCancellation?: RunCancellationDeliveryHandler;
   applyRunLifecycle?: RunLifecycleHandler;
   inspectWorkerTranscript?: WorkerTranscriptHandler;
@@ -112,7 +122,8 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   /** Approval, run and worker publications already written by the runtime service. */
   inspectSurfaceAccess?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SurfaceSnapshotAccess | null>;
-  inspectSurfaceRunIds?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<readonly string[]>;
+  /** With `binding` (a CLI entry repair), the ids are read only under that Run-control binding; another refuses RUN_CONTROL_BINDING_CHANGED. */
+  inspectSurfaceRunIds?: (root: string, scopeId: string, options: ConfigLoadOptions, binding?: string) => Promise<readonly string[]>;
   followSurfaceEvents?: (root: string, scopeId: string, options: ConfigLoadOptions, signal: AbortSignal) => AsyncIterable<SurfaceFollowEvent>;
 }
 /** Human rendering of a typed cancellation delivery (the CLI's `run cancel` text, shared by the terminal `/cancel` card). */

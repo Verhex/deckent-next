@@ -34,7 +34,7 @@ package); the planned name is the scoped `@verhex/deckent` (proposed name; not f
 -->
 
 > [!NOTE]
-> This README describes **beta pre-release `1.0.0-beta.2`**, the current release candidate; [CHANGELOG.md](CHANGELOG.md)
+> This README describes **beta pre-release `1.0.0-beta.2.1`**, the current release candidate; [CHANGELOG.md](CHANGELOG.md)
 > lists beta releases, newest first; older releases are in [CHANGELOG-alpha.md](CHANGELOG-alpha.md).
 > deckent is not on npm yet: install it from source as shown in
 > [Get started](#get-started). An npm package is planned during the beta line, probably as `@verhex/deckent` (the name is
@@ -234,9 +234,10 @@ flowchart LR
    ```
 
    The policy lets you connect and call models, keep keys and set budgets in that scope; each of those actions is still
-   checked and recorded. `deckent doctor` reports what is ready and exits non-zero if setup cannot start. `deckent init`
-   runs the same setup step by step and lists what is still missing.
-   On main (unreleased), setup checks the configured first-job kind. If the pool reports ready but doctor cannot
+   checked and recorded. `deckent doctor` reports installation health and separately shows whether the first worker can
+   start. If the worker pool is missing, follow the setup step shown there. Doctor exits non-zero if the installation
+   cannot start. `deckent init` runs the same setup step by step and lists what is still missing.
+   In beta.2.1, setup checks the configured first-job kind. If the pool reports ready but doctor cannot
    confirm that kind’s first worker can be assigned, the summary says “needs attention”.
 2. **Open the terminal** with `deckent`. It opens in the scope you just set up (`deckent --scope my-project` picks one
    explicitly) and starts the runtime service in the background. To start in Turkish, run `deckent --lang tr`; save that

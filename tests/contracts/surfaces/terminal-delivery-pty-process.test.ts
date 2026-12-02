@@ -12,12 +12,14 @@ import { gitBlobOid } from '#engine/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
 import { DRIVER, inPty as runInPty, type Step } from '../support/pty-steps.js';
+import { LATE_MARKER, lateMarkerConfig, personEnv, personMarkersUnset } from '../support/person-env.js';
 
 // TESLIM-PENCERESI at the real boundary: the built Workline on its own controlling PTY with the built delivery port over the real configured
 // composition and real Git (Docker executes the coding attempt). Only the Run view that triggers the window is a fixture ledger port.
 const execute = promisify(execFile);
 const program = resolve('tests/fixtures/delivery-window-application.mjs');
-const inPty = (project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty') => runInPty(program, project, env, mode, steps, stdin);
+// M1: the person's own terminal carries no AI-agent or CI marker of the runner's environment.
+const inPty = (project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty') => runInPty(program, project, { ...env, ...personMarkersUnset() }, mode, steps, stdin);
 const track: FixtureTracker = { roots: [], cleanup: [] };
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -138,7 +140,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       await grant(f, ['read-output', 'prepare-integration', 'deliver-integration', 'adopt-integration']);
       const source = await f.source();
       const steps: Step[] = [...opening, ...decide('y'), ['y adopt into the selected branch', answer]];
-      steps.push(answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery stays at', '']);
+      steps.push(answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
       const result = await inPty(f.project, f.options.env, 'window', steps);
       expect(result.output).toContain('After delivery, adopting into a branch is a separate choice: refs/heads/adopted');
       const [line] = await f.deliveries(); const commit = line!.split(' ')[1]!;
@@ -195,11 +197,22 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
 
   it('a session that is not a verified terminal is refused before any candidate is prepared, even when the answer would be yes', async () => {
     const f = await fixture(), before = await f.refs();
-    const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, 'port-direct']), JSON.stringify([['"response"', '']]), 'piped-input'],
-      { cwd: f.project, env: { ...process.env, ...f.options.env }, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
-    const output = (JSON.parse(stdout) as { output: string }).output, line = output.split(/\r?\n/u).find(value => value.startsWith('{"response"'));
-    expect(JSON.parse(line!)).toEqual({ response: { ok: false, code: 'DELIVERY_INTERACTIVE_REQUIRED' } });
-    expect(await f.refs()).toEqual(before);
-    expect((await inspectConfiguredWorkspaceIntegration(f.project, { schemaVersion: 1, identity: f.identity, commandId: 'direct-candidate' }, f.options)).status).toBe('absent');
+    // Piped input (without the runner's markers, so only the pipe refuses), then (M1) a real PTY whose process carries an AI-agent marker:
+    // the preview is read, the delivery is refused.
+    for (const [stdin, marker] of [['piped-input', {}], ['tty', { CLAUDECODE: '1' }]] as const) {
+      const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, 'port-direct']), JSON.stringify([['"response"', '']]), stdin],
+        { cwd: f.project, env: { ...personEnv({ ...process.env, ...f.options.env }), ...marker }, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
+      const output = (JSON.parse(stdout) as { output: string }).output, line = output.split(/\r?\n/u).find(value => value.startsWith('{"response"'));
+      expect(JSON.parse(line!)).toEqual({ response: { ok: false, code: 'DELIVERY_INTERACTIVE_REQUIRED' } });
+      expect(await f.refs()).toEqual(before);
+      expect((await inspectConfiguredWorkspaceIntegration(f.project, { schemaVersion: 1, identity: f.identity, commandId: 'direct-candidate' }, f.options)).status).toBe('absent');
+    }
+    // M1 round 2 + round 10 (reviewer 3859): the marker list changes while the Workline is open (this project's layer; the installation layer is
+    // the run's shared test home) and now names a variable this terminal carries. The window shows the worker's changes and the refusal before
+    // any delivery question; no y is taken.
+    const projectConfig = join(f.project, '.deckent/config.json');
+    const marked = await runInPty(program, f.project, { ...f.options.env, ...personMarkersUnset(), [LATE_MARKER]: '1' }, 'window',
+      [[opening[0]![0], opening[0]![1], 'fresh', [projectConfig, await lateMarkerConfig(projectConfig)]], ...opening.slice(1), [WINDOW, CTRL_O], ['To confirm a new delivery', '']]);
+    expect([marked.output.includes('note.txt | +1 -1'), marked.output.includes(READY_HINT), await f.refs(), await f.deliveries()]).toEqual([true, false, before, []]);
   });
 });

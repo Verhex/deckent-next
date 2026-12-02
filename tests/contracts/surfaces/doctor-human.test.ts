@@ -1,26 +1,31 @@
+import fs from 'node:fs/promises';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as surface from '#surfaces/index.js';
 import { main } from '#surfaces/core/cli/index.js';
-import { ErrorRegistry, t, clearConfigCache, productResourcePath, serializeJsonDocument } from '#platform/index.js';
+import { ErrorRegistry, t, clearConfigCache, loadConfig, productResourcePath, readHeadlessDiagnosticRecord, serializeJsonDocument } from '#platform/index.js';
 import { registerProviderConfig, captureAttachmentLocation } from '#adapters/index.js';
-import { readableInstallationRegistrationSchema } from '#domain/index.js';
+import { evaluatePolicy, firstRunExecutionRules, mcpPrincipalRef, readableInstallationRegistrationSchema, resolvePolicyBindings } from '#domain/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { main as cliMain } from '#composition/core/cli/index.js';
 import { runKernelCommand } from '#surfaces/core/cli/index.js';
 import { doctorVerdict } from '#surfaces/core/cli-observe/index.js';
-import { planSetup, SetupStageRegistry, type SetupObservation } from '#engine/index.js';
+import { executionPermissionCoverage, planSetup, SetupStageRegistry, type SetupObservation } from '#engine/index.js';
 import { renderSetupLines } from '#surfaces/core/setup/index.js';
 import { poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
 import { terminalAdminPorts } from '#surfaces/core/terminal-admin/index.js';
 import { EMPTY_SESSION_USAGE } from '#surfaces/core/terminal-kit/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
-import { DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_FIXES, doctorChecks, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
+import { closedPreflightRefusal } from '#adapters/core/native-cli-headless/index.js';
+import { argumentCountRefusal } from '#adapters/core/shell-sandbox-bwrap/index.js';
+import { producedSandboxRefusal, UNPRODUCIBLE_SANDBOX_REFUSAL } from '../../fixtures/native-headless/sandbox-refusal.js';
+import { DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_FIXES, doctorChecks, doctorReadinessChecks, firstJobKind, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 
 // C-DOCTOR (alpha.48, CLI review 2026-10-19 §doctor): grouped rows, word markers, one next step per warning, internals behind --verbose,
 // the schema-2 --json report with additive health counts, and the interactive fix offer only on a person's terminal through an existing operation.
@@ -48,6 +53,42 @@ const report = {
 };
 
 describe('doctor rows (pure)', () => {
+  it('describes a parked run without inferring a failure count (EN/TR)', () => {
+    for (const [locale, expected] of [
+      ['en', 'Run run-fixture is parked (HEADLESS_PREFLIGHT_FAILED__CHECK_LOCK_DIRECTORY_CREATE). The sign-in lock directory could not be created.'],
+      ['tr', 'run-fixture işi beklemede (HEADLESS_PREFLIGHT_FAILED__CHECK_LOCK_DIRECTORY_CREATE). Giriş kilidi dizini oluşturulamadı.'],
+    ] as const) {
+      const checks = doctorChecks(report, facts({ stuckRuns: [{ runId: 'run-fixture', code: 'HEADLESS_PREFLIGHT_FAILED__CHECK_LOCK_DIRECTORY_CREATE' }] }), locale);
+      expect.soft(checks.find(row => row.id === 'work.stuckRun')?.text).toBe(expected);
+    }
+    // C3: a registered short code outside the reason allowlist is named as the recorded code, its cause not determined; the stored credits code
+    // shows its own sentence in both languages.
+    const parked = (code: string, locale: 'en' | 'tr') => doctorChecks(report, facts({ stuckRuns: [{ runId: 'run-fixture', code }] }), locale).find(row => row.id === 'work.stuckRun')?.text;
+    expect.soft(parked('SIWC_USAGE_UNAVAILABLE', 'en'))
+      .toBe('Run run-fixture is parked (SIWC_USAGE_UNAVAILABLE). The record contains the error code SIWC_USAGE_UNAVAILABLE. The specific cause could not be determined.');
+    expect.soft([parked('HEADLESS_CREDITS_REQUIRED', 'en'), parked('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([
+      'Run run-fixture is parked (HEADLESS_CREDITS_REQUIRED). The subscription asks for extra credits for this request.',
+      'run-fixture işi beklemede (HEADLESS_CREDITS_REQUIRED). Abonelik bu istek için ek kredi istiyor.']);
+  });
+  it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
+    const root = await project();
+    const code = 'HEADLESS_PREFLIGHT_FAILED__CHECK_VERSION__REASON_TOO_OLD__2.0.0__1.0.0';
+    const snapshot = { installs: [{ runs: [
+      { runId: 'fixture-run', blocker: { code: 'parked', detail: code } },
+      { runId: 'private-run', blocker: { code: 'parked', detail: code.replace(/1\.0\.0$/u, '/private/fixture') } },
+    ] }] };
+    for (const [locale, expected] of [
+      ['en', 'Run fixture-run is parked'],
+      ['tr', 'fixture-run işi beklemede'],
+    ] as const) {
+      let output = '';
+      await runKernelCommand(['doctor', '--lang', locale], { root, env: { HOME: join(root, 'h') },
+        inspectMonitor: (async () => snapshot) as never, stdout: { write: chunk => { output += chunk; } } });
+      expect(output).toContain(expected);
+      expect(output).toContain(code);
+      expect(output).not.toMatch(/private-run|\/private\/fixture/u);
+    }
+  });
   // BeUser S-11: "Where your data can go" lists the configured outbound routes as facts, last, and says plainly that no telemetry is sent.
   it('lists where data can go: local and remote models, web fetch, MCP servers, the toolchain check, workers, Hub and no telemetry (EN/TR)', () => {
     const egress = { models: [{ name: 'openai-chat-http', host: '127.0.0.1', local: true }, { name: 'anthropic', host: 'api.anthropic.com', local: false }],
@@ -67,22 +108,26 @@ describe('doctor rows (pure)', () => {
   });
   it('groups rows under Kurulum / Güvenlik / Çalışma / Araçlar with word markers, a summary first and one next step per warning', () => {
     for (const locale of ['en', 'tr'] as const) {
-      const unavailable = doctorChecks(report, facts({ workerKinds: [{ kind: 'missing-code', reason: 'image-missing', rebind: true }, { kind: 'prepared-code', reason: 'image-unverified', rebind: false }] }), locale).filter(row => row.id === 'work.kind');
-      expect(unavailable).toHaveLength(2);
+      const unavailable = doctorChecks(report, facts({ workerKinds: [{ kind: 'missing-code', reason: 'image-missing', rebind: true }, { kind: 'prepared-code', reason: 'image-unverified', rebind: false }, // owner 114 below: the true reason wins
+        { kind: 'probe-a', reason: 'image-missing', rebind: false, notRunnable: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' }, { kind: 'docker-t', reason: null, rebind: true, notRunnable: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' }] }), locale).filter(row => row.id === 'work.kind');
+      expect(unavailable).toHaveLength(4);
       expect(unavailable[0]).toMatchObject({ group: 'work', state: 'warning' });
       expect(unavailable[0]!.text).toContain(locale === 'en' ? 'worker image is missing' : 'işçi imajı eksik');
       expect(unavailable[0]!.next).toContain('deckent coding template --kind missing-code --connection <id>');
       expect(unavailable[1]!.next).toContain('deckent coding --json'); expect(unavailable[1]!.next).not.toContain('--connection');
+      expect(unavailable.slice(2).map(row => [row.state, row.next])).toEqual([['warning', undefined], ['warning', expect.stringContaining('template --kind docker-t --connection <id>')]]); // a prepared profile: no step
+      expect(unavailable[2]!.text).toBe(locale === 'en' ? "Task kind probe-a cannot run: it runs its CLI in Docker, and deckent does not use this CLI's login in Docker." : "probe-a iş türü çalıştırılamaz: CLI'sini Docker içinde çalıştırır ve deckent bu CLI'nin oturumunu Docker'da kullanmaz.");
     }
     expect(renderDoctorReport(report, [], 'tr')).toContain("deckent'in işçileri ve yalıtım alanı bu anahtarları okuyamaz; sizin hesabınızla çalışan diğer programlar okuyabilir.");
     expect(renderDoctorReport(report, [], 'en')).toContain("deckent's workers and sandbox cannot read them; other programs running as your user can.");
     const checks = doctorChecks(report, facts(), 'tr');
-    for (const check of checks.filter(row => row.state === 'warning' || row.state === 'error')) expect(check.next, check.id).toBeTruthy();
+    // Owner 114: the failed image refresh row alone offers no step (asserted below); every other warning keeps its next step.
+    for (const check of checks.filter(row => (row.state === 'warning' || row.state === 'error') && row.id !== 'work.image')) expect(check.next, check.id).toBeTruthy();
     const budget = doctorChecks(report, facts({ budgetPeriodText: 'No API budget yet' }), 'en').find(row => row.id === 'work.budgetPeriod');
     expect(budget).toMatchObject({ state: 'warning', next: 'deckent models create-budget --usd <amount> --scope live' });
     const text = renderDoctorChecks(checks, 'tr');
     const lines = text.split('\n');
-    expect(lines[0]).toMatch(/^Durum: hazır · \d+ uyarı · \d+ sınanmadı$/);
+    expect(lines[0]).toMatch(/^Durum: ilgi bekliyor · \d+ uyarı · \d+ sınanmadı$/); // owner 114: the report's failed image refresh is never "ready"
     expect(lines.indexOf('Kurulum')).toBeLessThan(lines.indexOf('Güvenlik'));
     expect(lines.indexOf('Güvenlik')).toBeLessThan(lines.indexOf('Çalışma'));
     expect(lines.indexOf('Çalışma')).toBeLessThan(lines.indexOf('Araçlar'));
@@ -101,7 +146,8 @@ describe('doctor rows (pure)', () => {
     // Internals stay out of the default view (CLI review §doctor findings 1, 2): no socket path, backend id, realm marker or "(-)".
     for (const internal of ['/tmp/dk-', 'core.secret-store', 'terminal.shell.realm', '[deckent]', '(-)', 'ready', 'degraded']) expect(text).not.toContain(internal);
     const en = renderDoctorChecks(doctorChecks(report, facts(), 'en'), 'en');
-    expect(en.split('\n')[0]).toMatch(/^Status: ready · \d+ warning\(s\) · \d+ not tested$/);
+    expect(en.split('\n')[0]).toMatch(/^Status: needs attention · \d+ warning\(s\) · \d+ not tested$/);
+    for (const [locale, line] of [['en', /^Status: ready · \d+ warning\(s\) · \d+ not tested$/], ['tr', /^Durum: hazır · \d+ uyarı · \d+ sınanmadı$/]] as const) expect(renderDoctorChecks(doctorChecks({ ...report, imageRefresh: null }, facts(), locale), locale).split('\n')[0]).toMatch(line); // no failure: HEAD's lines
     expect(en).toContain('Installation\n  ok          Node.js v26.10.0 (minimum 24.22.0)');
   });
   it('PRE-34: the Docker row is the setup decision in the setup\'s words; not reachable is an error only when work is configured to run there', () => {
@@ -128,6 +174,8 @@ describe('doctor rows (pure)', () => {
     expect(doctorChecks(image, facts(), 'en').find(row => row.id === 'work.image')?.text).toBe('Worker image is current');
     expect(doctorChecks({ ...image, imageRefresh: { status: 'current', reason: null, imageVersion: 'v7' } }, facts({ imageId: id }), 'en').find(row => row.id === 'work.image')?.text)
       .toBe('Worker image is current (v7)');
+    for (const locale of ['en', 'tr'] as const) { const failed = doctorChecks(report, facts({ imageId: id }), locale).find(row => row.id === 'work.image')!; expect(failed.fix).toBeUndefined(); expect(failed.next).toBeUndefined(); // owner 114
+      expect(failed).toMatchObject({ state: 'warning', needsAttention: true, text: locale === 'en' ? 'The last worker image refresh failed (BUILD_FAILED); task kinds keep the image they pin' : 'Son işçi imajı yenilemesi başarısız (BUILD_FAILED); iş türleri sabitledikleri imajı korur' }); }
   });
   it('PRE-34: the verbose pool line names the pool row and capacity it read, never a bare "(-)"', () => {
     const pool = { schemaVersion: 1, poolId: 'live', capacity: { executionSlots: 4, inFlightSlots: 6 } } as never;
@@ -168,7 +216,7 @@ describe('doctor rows (pure)', () => {
 });
 
 describe('doctor subscription rows (pure)', () => {
-  it('S3-3 "Brain girişi": each subscription login with its kind, plan, directory, channel state and consent; no check yet is "not tested"', () => {
+  it('S3-3 "Brain girişi": each subscription login with its kind, plan, directory, channel state and consent; unavailable verification is shown as unknown', () => {
     const logins = [{ state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/home/p/.claude', consent: ['ai', 'system'] },
       { state: 'closed' as const, authMethod: null, subscriptionType: null, configDir: '/home/p/.claude-team', consent: [] },
       { state: 'unknown' as const, authMethod: null, subscriptionType: null, configDir: '/home/p/.other', consent: [] }];
@@ -192,49 +240,77 @@ describe('doctor subscription rows (pure)', () => {
     }
     const rows = doctorChecks(report, facts({ headlessLogins: logins }), 'tr').filter(row => row.id === 'work.brainLogin');
     expect(rows.map(row => [row.state, row.text, row.next])).toEqual([
-      ['ok', 'Brain girişi: claude.ai (max), dizin /home/p/.claude, kanal açık, onay ai, system', undefined],
-      ['warning', 'Brain girişi: -, dizin /home/p/.claude-team, kanal kapalı, onay yok (yalnız siz)', 'deckent models connect --scope live'],
-      ['untested', 'Brain girişi: henüz denetlenmedi (dizin /home/p/.other); ilk çağrı ya da yeniden bağlama denetimi koşar', undefined]]);
+      ['ok', 'Brain girişi: claude.ai (max), dizin /home/p/.claude, kanal son kaydedilen denetimde açık (şimdi doğrulanmadı), onay ai, system', undefined],
+      ['warning', 'Brain girişi: -, dizin /home/p/.claude-team, kanal kapalı, onay yok (yalnız siz)', undefined],
+      ['untested', 'Brain girişi: güncel doğrulama kullanılamıyor (dizin /home/p/.other).', undefined]]);
     expect(doctorChecks(report, facts({ headlessLogins: logins.slice(0, 1) }), 'en').find(row => row.id === 'work.brainLogin')?.text)
-      .toBe('Brain login: claude.ai (max), directory /home/p/.claude, channel open, consent ai, system');
+      .toBe('Brain login: claude.ai (max), directory /home/p/.claude, channel open at the last recorded check (not verified now), consent ai, system');
     for (const value of [[], null, undefined]) expect(doctorChecks(report, facts({ headlessLogins: value }), 'en').some(row => row.id === 'work.brainLogin')).toBe(false);
   });
   it('s3c "Brain girişi" names the Brain\'s own login dir; a connection sealed to another dir keeps working and the next step is the move', () => {
+    // Historical open status supports checking current status before any sign-in or reconnect.
     const logins = [{ state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/home/p/.deckent/headless/logins/claude', owned: true, consent: [] },
-      { state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/home/p/.claude', owned: false, consent: [] }];
+      { state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/home/p/.deckent/custom', owned: false, connection: 'claude-cli-subscription', consent: [] }];
     expect(doctorChecks(report, facts({ headlessLogins: logins }), 'en').filter(row => row.id === 'work.brainLogin').map(row => [row.state, row.text, row.next])).toEqual([
-      ['ok', 'Brain login: claude.ai (max), directory /home/p/.deckent/headless/logins/claude, channel open, consent none (you only); the Brain\'s own login directory', undefined],
-      ['ok', 'Brain login: claude.ai (max), directory /home/p/.claude, channel open, consent none (you only); not the Brain\'s own login directory (it keeps working): sign the '
-        + 'Brain\'s own in, then connect again', 'deckent models login --connection claude-cli-subscription']]);
-    expect(doctorChecks(report, facts({ headlessLogins: logins.slice(1) }), 'tr').find(row => row.id === 'work.brainLogin')?.text).toContain("Brain'in kendi giriş dizini değil");
+      ['ok', 'Brain login: claude.ai (max), directory /home/p/.deckent/headless/logins/claude, channel open at the last recorded check (not verified now), consent none (you only); the Brain\'s own login directory', undefined],
+      ['ok', "Brain login: claude.ai (max), directory /home/p/.deckent/custom, channel open at the last recorded check (not verified now), consent none (you only); not the Brain's own login directory. "
+        + "Verify the connection's current status before acting.", undefined]]);
+    expect(doctorChecks(report, facts({ headlessLogins: logins.slice(1) }), 'tr').find(row => row.id === 'work.brainLogin')?.text).toContain(
+      "Brain'in kendi giriş dizini değil. İşlem yapmadan önce bağlantının güncel durumunu doğrulayın.");
+    const outside = { ...logins[1]!, configDir: '/fixture/external', governedUse: 'outside-installation' as const };
+    for (const locale of ['en', 'tr'] as const) {
+      const shown = doctorChecks(report, facts({ headlessLogins: [outside] }), locale).find(row => row.id === 'work.brainLogin')!;
+      expect(shown.state).toBe('warning');
+      expect(shown.text).toContain(locale === 'en' ? 'Governed chat and workers are not ready' : 'yönetilen sohbet ve işçiler hazır değil');
+      expect(shown.next).toContain('deckent models login --connection claude-cli-subscription');
+      expect(shown.next).toContain('--config-dir');
+      const unresolved = doctorChecks(report, facts({ headlessLogins: [{ state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/fixture/external', owned: false,
+        governedUse: 'outside-installation' as const, consent: [] }] }), locale).find(row => row.id === 'work.brainLogin')!;
+      expect(unresolved.state).toBe('warning');
+      expect(unresolved.text).toContain(locale === 'en' ? 'Governed chat and workers are not ready' : 'yönetilen sohbet ve işçiler hazır değil');
+      expect(unresolved.next).toBeUndefined();
+    }
   });
   it('S3-5 "Brain girişi" names the isolation realm of the last passing check, or that the realm closed the channel', () => {
     const logins = [{ state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/home/p/.claude', consent: [], isolation: { launcher: 'bundled', version: '0.13.0' } },
       { state: 'closed' as const, authMethod: null, subscriptionType: null, configDir: '/home/p/.claude', consent: [], isolation: 'unavailable' as const }];
     expect(doctorChecks(report, facts({ headlessLogins: logins }), 'en').filter(row => row.id === 'work.brainLogin').map(row => [row.state, row.text])).toEqual([
-      ['ok', 'Brain login: claude.ai (max), directory /home/p/.claude, channel open, consent none (you only); isolated by bubblewrap 0.13.0 (bundled)'],
-      ['warning', 'Brain login: -, directory /home/p/.claude, channel closed, consent none (you only); isolation unavailable (no usable bubblewrap: see the sandbox rows)']]);
+      ['ok', 'Brain login: claude.ai (max), directory /home/p/.claude, channel open at the last recorded check (not verified now), consent none (you only); isolated by bubblewrap 0.13.0 (bundled)'],
+      ['warning', 'Brain login: -, directory /home/p/.claude, channel closed, consent none (you only). The check recorded an isolation refusal.']]);
     expect(doctorChecks(report, facts({ headlessLogins: logins.slice(0, 1) }), 'tr').find(row => row.id === 'work.brainLogin')?.text).toContain('bubblewrap 0.13.0 (bundled) ile yalıtılmış');
   });
   it('f5 "Brain girişi" names the realm gateway refusals: counts and host names (most refused first, bounded), never a payload', () => {
     const egress = { refused: 9, hosts: ['h1.example', 'h2.example', 'h3.example', 'h4.example', 'h5.example', 'h6.example', 'h7.example'], other: 1 };
     const login = { state: 'open' as const, authMethod: 'claude.ai', subscriptionType: null, configDir: '/home/p/.claude', consent: [], isolation: null, egress };
     expect(doctorChecks(report, facts({ headlessLogins: [login] }), 'en').find(row => row.id === 'work.brainLogin')?.text).toBe('Brain login: claude.ai, directory '
-      + '/home/p/.claude, channel open, consent none (you only); network: 9 connection(s) outside the provider allowlist refused (hosts: h1.example, h2.example, h3.example, '
+      + '/home/p/.claude, channel open at the last recorded check (not verified now), consent none (you only); network: 9 connection(s) outside the provider allowlist refused (hosts: h1.example, h2.example, h3.example, '
       + 'h4.example, h5.example and 2 more)');
     expect(doctorChecks(report, facts({ headlessLogins: [{ ...login, egress: { refused: 1, hosts: [], other: 1 } }] }), 'tr').find(row => row.id === 'work.brainLogin')?.text)
       .toContain('; ağ: sağlayıcı izin listesi dışında 1 bağlantı reddedildi (adresler: -)');
     expect(doctorChecks(report, facts({ headlessLogins: [{ ...login, egress: null }] }), 'en').find(row => row.id === 'work.brainLogin')?.text).not.toContain('network');
   });
-  it('tool rows: stale offers the update fix, not-admitted and offline are "not tested" in words (no raw status code)', () => {
+  it('tool rows: the update step and fix only with the policy on and an image pin behind, not-admitted and offline are "not tested" in words (no raw status code)', () => {
     const toolchains = { mode: 'report', registryEndpoint: 'https://registry.npmjs.org', providers: [
       { provider: 'claude', status: 'stale', admitted: [], latest: { version: '2.9.0' } }, { provider: 'codex', status: 'not-admitted', admitted: [], latest: null },
       { provider: 'cursor', status: 'unknown-offline', reason: 'CURRENCY_UNKNOWN_OFFLINE', admitted: [], latest: null }] };
-    const rows = doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true }), 'tr').filter(row => row.group === 'tools');
+    const rows = doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainImagePins: [{ provider: 'claude', cliVersion: '2.8.0' }] }), 'tr').filter(row => row.group === 'tools');
     expect(rows.map(row => [row.state, row.fix ?? null])).toEqual([['warning', 'toolchain-update'], ['untested', null], ['untested', null]]);
     expect(rows[1]!.text).toBe('codex: bu kurulumda kabul edilmiş sürüm yok, karşılaştırılacak bir şey yok');
     expect(rows.map(row => row.text).join('\n')).not.toContain('not-admitted');
-    expect(doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainUpdateEnabled: false }), 'en').find(row => row.id === 'tools.toolchains')?.fix).toBeUndefined();
+    // Astra 3841 P2: with update.mode=off the same stale row and the same image pin behind offer no step either (the update would return `disabled`).
+    expect(doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainUpdateEnabled: false, toolchainImagePins: [{ provider: 'claude', cliVersion: '2.8.0' }] }), 'en')
+      .find(row => row.id === 'tools.toolchains')).toEqual({ group: 'tools', id: 'tools.toolchains', state: 'warning', text: 'claude: a newer version exists (2.9.0)' });
+    // Owner 114 (Astra 3835 P2; this declaration pinned the offer on every stale row): with no image pin behind (none, an image pin already current while
+    // a connected pin is stale, or pins not read) the row keeps informing but offers no image update; an unreadable row with one behind offers it.
+    for (const pins of [[], [{ provider: 'claude', cliVersion: '2.9.0' }], undefined]) expect(doctorChecks({ ...report, toolchains } as never, facts({ toolchainsRequested: true, toolchainImagePins: pins }), 'en')
+      .find(row => row.id === 'tools.toolchains')).toEqual({ group: 'tools', id: 'tools.toolchains', state: 'warning', text: 'claude: a newer version exists (2.9.0)' });
+    const unparsed = { ...toolchains, providers: [{ provider: 'codex', status: 'unparsed', admitted: [], latest: { version: '0.156.0' } }] };
+    // The same unreadable row and the same codex image pin behind: the update with the policy on, the verbose diagnosis with update.mode=off.
+    const codexPin = [{ provider: 'codex', cliVersion: 'codex-cli 0.155.1' }];
+    expect(([[codexPin, true], [codexPin, false], [[], true]] as const).map(([pins, on]) => doctorChecks({ ...report, toolchains: unparsed } as never,
+      facts({ toolchainsRequested: true, toolchainUpdateEnabled: on, toolchainImagePins: pins }), 'en').find(row => row.id === 'tools.toolchains'))
+      .map(row => [row?.state, row?.next, row?.fix ?? null])).toEqual([['warning', 'deckent toolchains update', 'toolchain-update'],
+      ['warning', 'deckent doctor --toolchains --verbose', null], ['warning', 'deckent doctor --toolchains --verbose', null]]);
   });
   it('fixes come from the registry: the hard-floor item is listed and never offered, chmod waits for its policy action', async () => {
     expect(DOCTOR_FIXES.find(fix => fix.id === 'audit-rebaseline')?.hardFloor).toBe(true);
@@ -244,17 +320,32 @@ describe('doctor subscription rows (pure)', () => {
   });
 });
 
-const failedImage = { inspectToolchainRefresh: async () => ({ status: 'failed', reason: 'BUILD_FAILED', imageVersion: null }) };
+// Owner 114: the failed image row no longer carries the update fix (a manual build re-pins nothing); the stale tool row does, so the card is still reached.
+const fixable = { inspectToolchainRefresh: async () => ({ status: 'failed', reason: 'BUILD_FAILED', imageVersion: null }), inspectToolchainCurrency: async () => ({ schemaVersion: 1,
+  measuredAt: '2026-11-27T00:00:00.000Z', mode: 'report', registryEndpoint: 'https://registry.npmjs.org', basis: 'fixture', providers: [{ provider: 'codex', mechanism: 'npm',
+    admitted: [], latest: { version: '0.156.0', source: 'fixture', observedAt: '2026-11-27T00:00:00.000Z' }, status: 'stale', update: 'fixture' }] }),
+  inspectToolchainImagePins: async () => [{ provider: 'codex', cliVersion: 'codex-cli 0.155.1' }] };
+const doctorRegistry = fixtureDockerRegistry(['coding']);
+const doctorDocker = {
+  docker: Object.fromEntries(Object.entries({ ...doctorRegistry.profiles[0]!.parameters, executable: 'docker' }).filter(([key]) => key !== 'argv')),
+  git: { gitExecutable: 'git', timeoutMs: 5000 },
+};
+const doctorDockerReady = async () => ({ state: 'done', reason: { code: 'setup.execution.ready', params: { runtime: 'Docker', version: '1' } } });
+const monitorPool = (held = false) => async () => ({ installs: [
+  { id: 'current', status: 'available', runs: [], pools: [{ poolId: 'fixture-pool', held, capacity: 1, inFlight: 0, executionCapacity: 1, executing: 0 }] },
+] }) as never;
+
 describe('first-worker health verdict', () => {
   async function check(workerReadiness: DoctorCheckFacts['workerReadiness'], status: 'ready' | 'degraded', pending: number) {
     registerProviderConfig();
     const capacity = { executionSlots: 1, inFlightSlots: 1 };
     const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', ...capacity,
-      ordering: 'input-order', registry: fixtureDockerRegistry(['coding']) } });
+      ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
     const env = { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') };
     await mkdir(join(env.HOME, '.deckent'), { recursive: true });
     await writeFile(join(env.HOME, '.deckent/config.json'), JSON.stringify({ identity: { profile: { id: 'core:solo', version: 1 } } }));
-    const context = { root, env, inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', poolId: 'fixture-pool', capacity,
+    const context = { root, env, inspectMonitor: monitorPool(), inspectExecutionEnvironment: doctorDockerReady, inspectWorkerImage: async () => 'present' as const,
+      inspectExecutionPermission: async () => ({ actor: 'fixture/mcp/person', total: 6, allowed: workerReadiness?.ready ? 0 : 6, restricted: false }), inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', poolId: 'fixture-pool', capacity,
       occupancy: { execution: 0, inFlight: 0 }, receipt: null }),
       inspectWorkerReadiness: async (_root: string, scope: string, _options: unknown, kind?: string) => {
         expect(scope).toBe('fixture'); expect(kind).toBe('coding'); return workerReadiness ?? null;
@@ -279,6 +370,18 @@ describe('first-worker health verdict', () => {
       }
       const model = (await terminalAdminPorts({ root, scopeId: 'fixture', installationId: 'fixture-install', projectId: 'fixture-project', locale, options: { env }, context: {}, status: async () => '',
         doctor: async sink => { sink.write(human); }, doctorReport: async sink => { sink.write(json); } }).info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model;
+      const [first, permission] = result.summary.checks;
+      const directory = process.env['DECKENT_I_S3_TRANSCRIPTS'];
+      if (directory && workerReadiness) await writeFile(join(directory, `119-doctor-${locale}-${workerReadiness.ready ? 'absent' : 'present'}.json`),
+        JSON.stringify({ text: human.split('\n').slice(1, 3), checks: result.summary.checks }, null, 2));
+      expect(first).toMatchObject({ id: 'work.firstWorker', state: workerReadiness === null ? 'untested' : workerReadiness?.ready ? 'ok' : 'warning' });
+      expect(permission).toMatchObject({ id: 'work.aiExecution', state: workerReadiness?.ready ? 'warning' : 'ok' });
+      expect(permission.text).toContain('fixture/mcp/person');
+      if (workerReadiness?.ready) expect(permission.next).toBe('deckent policy upgrade --template current --only ai-execution --scope fixture --preview');
+      for (const row of [first, permission]) {
+        expect(human.split('\n').slice(1, 3).join('\n')).toContain(row.text);
+        expect(model.sections[0]?.notes?.join('\n')).toContain(row.text);
+      }
       expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('doctor.summary.untested', { n: result.summary.untested }, locale)}`);
     }
     expect(await doctorVerdict(root, context, { env })).toEqual({ state: pending ? 'warnings' : 'ok', pending });
@@ -293,17 +396,135 @@ describe('first-worker health verdict', () => {
     await check(null, 'degraded', 1);
   });
 });
+it.each(['held pool', 'missing image', 'narrow grant'] as const)('3349 doctor reports the observed %s in text and JSON', async scenario => {
+  registerProviderConfig();
+  const capacity = { executionSlots: 1, inFlightSlots: 1 };
+  const person = { id: 'fixture-person', issuer: 'fixture', subject: 'person', assurance: 'os-user' as const, scopeIds: ['fixture'] };
+  const [reserve] = firstRunExecutionRules([], person, ['fixture']).wanted;
+  const policy = resolvePolicyBindings({ schemaVersion: 2, revision: 'p', roles: [], restrictions: [], separationOfDuties: [],
+    grants: [{ ...reserve, resource: { kind: 'run', ids: ['one-run'] }, principals: [mcpPrincipalRef(person)] }] },
+  { schemaVersion: 1, revision: 'b', bindings: [] });
+  expect(evaluatePolicy(policy, { principal: { ...person, ...mcpPrincipalRef(person), assurance: 'workload-verified' }, scopeId: 'fixture', action: 'reserve', resource: { kind: 'run', id: 'one-run' } }).decision).toBe('allow');
+  const coverage = executionPermissionCoverage(policy, person, 'fixture');
+  expect(coverage).toMatchObject({ allowed: 0, total: 6, restricted: false });
+  const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', ...capacity, ordering: 'input-order', registry: doctorRegistry },
+    execution: doctorDocker });
+  const context = { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') },
+    inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, poolId: 'fixture-pool', capacity, occupancy: { execution: 0, inFlight: 0 }, receipt: null }),
+    inspectMonitor: scenario === 'narrow grant' ? async () => { throw new Error('monitor unavailable'); } : monitorPool(scenario === 'held pool'),
+    inspectWorkerReadiness: async () => ({ ready: true, code: 'WORKER_READY', cli: [] }),
+    inspectExecutionPermission: async () => coverage,
+    inspectExecutionEnvironment: doctorDockerReady,
+    inspectWorkerImage: async () => scenario === 'missing image' ? 'missing' as const : 'present' as const };
+  for (const locale of ['en', 'tr'] as const) {
+    const run = async (args: string[]) => {
+      let output = '';
+      await runKernelCommand(['doctor', '--lang', locale, ...args], { ...context, stdout: { write: chunk => { output += chunk; } } });
+      return output;
+    };
+    const data = JSON.parse(await run(['--json'])), human = await run([]);
+    const [first, permission] = data.summary.checks;
+    const directory = process.env['DECKENT_I_S3_TRANSCRIPTS'];
+    if (directory) await writeFile(join(directory, `3349-doctor-${scenario.replace(' ', '-')}-${locale}.json`),
+      JSON.stringify({ text: human.split('\n').slice(1, 3), checks: data.summary.checks }, null, 2));
+    expect(data.poolReadiness.status).toBe('ready');
+    if (scenario === 'narrow grant') {
+      expect(permission).toMatchObject({ id: 'work.aiExecution', state: 'warning',
+        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture.' : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok.' });
+      expect(human).toContain(permission.text);
+      expect(first).toMatchObject({ id: 'work.firstWorker', state: 'untested' });
+    } else {
+      expect(first).toMatchObject({ id: 'work.firstWorker', state: 'warning', next: expect.any(String) });
+      expect(first.text).toContain(scenario === 'held pool'
+        ? locale === 'en' ? 'pool on hold' : 'havuz bekletiliyor'
+        : locale === 'en' ? 'not on this Docker' : "bu Docker'da yok");
+      expect(human.split('\n')[1]).toContain(first.text);
+    }
+  }
+});
+
+it('3358 doctor reports full, available and unknown effective pool capacity in text and JSON (EN/TR)', async () => {
+  registerProviderConfig();
+  const capacity = { executionSlots: 2, inFlightSlots: 2 };
+  const root = await project({ max_workers: 1, terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', ...capacity,
+    ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
+  const home = join(root, 'h'), env = { HOME: home, USERPROFILE: home };
+  await mkdir(join(home, '.deckent'), { recursive: true });
+  await writeFile(join(home, '.deckent/config.json'), JSON.stringify({ identity: { profile: { id: 'core:solo', version: 1 } } }));
+  const next = 'deckent pool status --scope fixture';
+  const scenarios = [
+    { state: 'warning', executionCapacity: 1, used: 1, next,
+      en: 'First worker is not ready (waiting for a pool slot).', tr: 'İlk işçi hazır değil (havuzda yer bekliyor).' },
+    { state: 'ok', executionCapacity: 1, used: 0,
+      en: 'First worker is ready.', tr: 'İlk işçi hazır.' },
+    { state: 'untested', executionCapacity: null, used: 0, next,
+      en: 'First worker readiness was not measured.', tr: 'İlk işçinin hazır olup olmadığı ölçülemedi.' },
+  ];
+  for (const locale of ['en', 'tr'] as const) {
+    let health;
+    for (const scenario of scenarios) {
+      const context = { root, env, inspectExecutionEnvironment: doctorDockerReady, inspectWorkerImage: async () => 'present' as const,
+        inspectWorkerReadiness: async () => ({ ready: true, code: 'WORKER_READY', cli: [] }),
+        inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, poolId: 'fixture-pool', capacity,
+          occupancy: { execution: scenario.used, inFlight: scenario.used }, receipt: null }),
+        inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [], pools: [
+          { poolId: 'fixture-pool', held: false, capacity: 1, inFlight: scenario.used, executionCapacity: scenario.executionCapacity, executing: scenario.used },
+        ] }] }) as never };
+      const run = async (...args: string[]) => {
+        let output = '';
+        await runKernelCommand(['doctor', '--lang', locale, ...args], { ...context, stdout: { write: chunk => { output += chunk; } } });
+        return output;
+      };
+      const data = JSON.parse(await run('--json')), human = await run();
+      const { checks, ...counts } = data.summary;
+      health ??= { status: data.status, counts };
+      expect(data.poolReadiness.status).toBe('ready');
+      expect({ status: data.status, counts }).toEqual(health);
+      expect.soft(checks[0], `${locale} ${scenario.state}`).toEqual({ group: 'work', id: 'work.firstWorker', state: scenario.state,
+        text: scenario[locale], ...(scenario.next ? { next: scenario.next } : {}) });
+      expect.soft(human.split('\n')[1], `${locale} ${scenario.state}`).toBe([scenario[locale], scenario.next].filter(Boolean).join(' · '));
+    }
+  }
+});
+
 describe('deckent doctor (command)', () => {
+  it('explains folder scope in the selected language without echoing a flag value or an unknown flag', async () => {
+    const root = await project();
+    const env = { HOME: join(root, 'h') };
+    for (const [lang, heading, usage] of [
+      ['en', 'Invalid --scope for deckent doctor.', 'deckent doctor checks the folder it is run in and that folder\'s scope, so it takes no --scope. Go to the project folder and run deckent doctor there.'],
+      ['tr', 'deckent doctor için --scope geçersiz.', 'deckent doctor çalıştırıldığı klasörü ve o klasörün kapsamını denetler; bu yüzden --scope almaz. Proje klasörüne geçin ve deckent doctor komutunu orada çalıştırın.'],
+    ] as const) {
+      const args = ['doctor', '--scope', 'x', '--lang', lang];
+      await expect.soft(runKernelCommand(args, { root, env })).rejects.toMatchObject({
+        code: 'CLI_USAGE', params: { command: 'deckent doctor', flag: '--scope', usage },
+      });
+      for (const [flags, scoped] of [[['--scope', 'SECRETVALUE'], true], [['--not-a-flag-SECRETVALUE'], false]] as const) {
+        let output = '';
+        const writer = { write: (text: string) => { output += text; } };
+        expect(await main(['doctor', ...flags, '--lang', lang], { root, env, stdout: writer, stderr: writer })).toBe(2);
+        expect(output).toContain('[CLI_USAGE]');
+        expect(output).not.toContain('SECRETVALUE');
+        if (scoped) {
+          expect.soft(output).toContain(heading);
+          expect.soft(output).toContain(usage);
+        } else {
+          expect(output).not.toContain(usage);
+        }
+      }
+    }
+  });
+
   it('default output is grouped text; --verbose adds the old details; --json keeps the collected report contract', async () => {
     registerProviderConfig();
     const root = await project({ terminal: { scopeId: 'fixture' } });
-    let legacy = true;
+    let legacy = true, logins: NonNullable<DoctorCheckFacts['headlessLogins']> = [];
     const run = async (args: string[]) => { const out: string[] = [];
-      await runKernelCommand(['doctor', '--lang', 'en', ...args], { root, inspectLegacyProjectInstructions: async () => legacy, env: { HOME: join(root, 'h') }, stdout: { write: (v: string) => { out.push(v); } }, stderr: { write() {} } })
+      await runKernelCommand(['doctor', '--lang', 'en', ...args], { root, inspectLegacyProjectInstructions: async () => legacy, readHeadlessLogins: async () => logins, env: { HOME: join(root, 'h') }, stdout: { write: (v: string) => { out.push(v); } }, stderr: { write() {} } })
         .catch((error: unknown) => out.push(`[${(error as { code?: string }).code}]`));
       return out.join(''); };
     const grouped = await run([]);
-    expect(grouped.split('\n')[0]).toMatch(/^Status: /);
+    expect(grouped.split('\n')[0]).toMatch(/^Installation health: /u);
     expect(grouped).toContain('\nInstallation\n');
     expect(grouped).toContain('Tool versions were not checked (the check contacts the npm registry)');
     expect(grouped).not.toContain('Details (--verbose):');
@@ -318,11 +539,32 @@ describe('deckent doctor (command)', () => {
     expect(verbose).toContain('Details (--verbose):');
     expect(verbose).toContain('Platform: ');
     // C-DOCTOR follow-up (J3): one status only — the grouped summary; the old report's ready/degraded line is not repeated.
-    expect(verbose.match(/^Status: /gmu)).toHaveLength(1);
+    expect(verbose.match(/^(?:Installation health|Status): /gmu)).toHaveLength(1);
     const json = JSON.parse((await run(['--json'])).replace(/\[[A-Z_]+\]$/u, ''));
     expect(json.schemaVersion).toBe(2);
     expect(Object.keys(json)).not.toContain('checks');
     for (const key of ['platform', 'host', 'node', 'status', 'poolReadiness', 'secretStore', 'shellRealm', 'imageRefresh', 'recoveryFiles']) expect(Object.keys(json)).toContain(key);
+    // A Brain login's re-read sandbox argument-count refusal is an optional field: code, safe counts and the row's sentence; an altered or
+    // missing record adds nothing (the row keeps its generic text).
+    const sandbox = producedSandboxRefusal('en'), closed = (check: unknown) => closedPreflightRefusal({ schemaVersion: 1, refusal: 'SANDBOX_VIEW_TOO_LARGE', check });
+    const login = (check: unknown) => ({ state: 'closed' as const, authMethod: null, subscriptionType: null, configDir: '/fixture/login', consent: [], isolation: null,
+      connection: 'claude-cli-subscription', profileId: 'fixture-profile', diagnostic: closed(check) });
+    expect(json).not.toHaveProperty('headlessLoginRefusals');
+    logins = [login(sandbox)];
+    const withRefusal = JSON.parse((await run(['--json'])).replace(/\[[A-Z_]+\]$/u, ''));
+    expect(withRefusal.headlessLoginRefusals).toEqual([{ connection: 'claude-cli-subscription', code: 'SANDBOX_VIEW_TOO_LARGE',
+      params: readHeadlessDiagnosticRecord('SANDBOX_VIEW_TOO_LARGE', sandbox).params, message: sandbox }]);
+    const hidden = producedSandboxRefusal('en', 1_500, true); logins = [login(hidden)];
+    expect(JSON.parse((await run(['--json'])).replace(/\[[A-Z_]+\]$/u, '')).headlessLoginRefusals).toMatchObject([{ code: 'SANDBOX_VIEW_TOO_LARGE', message: hidden }]);
+    // An altered sum, a missing check, the earlier example (its sum and text hold, but no isolated view yields "other setup 4") and one or four
+    // "other setup" arguments more than the producer's (no composition of its groups gives them) add nothing.
+    const made = readHeadlessDiagnosticRecord('SANDBOX_VIEW_TOO_LARGE', sandbox).params as Record<string, number>;
+    const more = (extra: number) => argumentCountRefusal(made['count']! + extra, { home: 0, protective: made['protective']!, pins: 0, remounts: 2, tail: made['tail']! }, { DECKENT_LANGUAGE: 'en' }, true);
+    for (const old of [sandbox.replace(/needs (\d+)/u, (_, n: string) => `needs ${Number(n) + 1}`), null, UNPRODUCIBLE_SANDBOX_REFUSAL, more(1), more(4)]) {
+      logins = [login(old)];
+      expect(JSON.parse((await run(['--json'])).replace(/\[[A-Z_]+\]$/u, ''))).not.toHaveProperty('headlessLoginRefusals');
+    }
+    logins = [];
     await mkdir(join(env.HOME, '.deckent'), { recursive: true });
     await writeFile(join(env.HOME, '.deckent/config.json'), JSON.stringify({ identity: { profile: { id: 'core:solo', version: 1 } } }));
     clearConfigCache();
@@ -394,8 +636,8 @@ describe('deckent doctor (command)', () => {
     const tty = { isTTY: true, setRawMode: () => undefined };
     for (const [env, stdin, json] of [[{}, { isTTY: false }, false], [{ CLAUDECODE: '1' }, tty, false], [{}, tty, true]] as const) {
       const out: string[] = [];
-      await runKernelCommand(['doctor', '--lang', 'en', ...(json ? ['--json'] : [])], { root, env: { HOME: join(root, 'h'), ...env }, stdin: stdin as never,
-        stdout: Object.assign({ write: (v: string) => { out.push(v); } }, { isTTY: true }) as never, stderr: { write() {} }, ...failedImage,
+      await runKernelCommand(['doctor', '--lang', 'en', '--toolchains', ...(json ? ['--json'] : [])], { root, env: { HOME: join(root, 'h'), ...env }, stdin: stdin as never,
+        stdout: Object.assign({ write: (v: string) => { out.push(v); } }, { isTTY: true }) as never, stderr: { write() {} }, ...fixable,
         updateToolchains: async () => { applied++; return { decision: 'built', plan: null, build: null, proposalPath: null }; } } as never).catch(() => undefined);
       expect(out.join('')).not.toContain('Update the worker tools?');
     }
@@ -430,7 +672,7 @@ describe('interactive doctor (person on a terminal)', () => {
   it('negative: a declined fix changes nothing and the operation is never called', async () => {
     const root = await project(), io = terminal('n');
     let applied = 0;
-    await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, stdin: io.stdin as never, stdout: io.stdout as never, stderr: { write() {} }, ...failedImage,
+    await runKernelCommand(['doctor', '--lang', 'en', '--toolchains'], { root, env: { HOME: join(root, 'h') }, stdin: io.stdin as never, stdout: io.stdout as never, stderr: { write() {} }, ...fixable,
       updateToolchains: async () => { applied++; return { decision: 'built', plan: null, build: null, proposalPath: null }; } } as never);
     expect(applied).toBe(0);
     expect(io.written.join('')).toContain('Not applied: nothing was changed.');
@@ -438,13 +680,13 @@ describe('interactive doctor (person on a terminal)', () => {
   it('an accepted fix runs the existing operation once, then measures again', async () => {
     const root = await project(), io = terminal('y');
     const calls: unknown[] = [];
-    await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, stdin: io.stdin as never, stdout: io.stdout as never, stderr: { write() {} }, ...failedImage,
+    await runKernelCommand(['doctor', '--lang', 'en', '--toolchains'], { root, env: { HOME: join(root, 'h') }, stdin: io.stdin as never, stdout: io.stdout as never, stderr: { write() {} }, ...fixable,
       updateToolchains: async (_root: string, input: unknown) => { calls.push(input); return { decision: 'built', plan: { next: { imageVersion: 'r9-20261019' } }, build: null, proposalPath: '/p.json' }; } } as never);
     expect(calls).toEqual([{ apply: true }]);
     const text = io.written.join('');
     expect(text).toContain('New worker image r9-20261019 built; profile proposal: /p.json');
     // Measured again: the summary line appears twice (before and after); the same fix is not offered a second time in one call.
-    expect(text.split('Status: ').length - 1).toBe(2);
+    expect(text.split('Installation health: ').length - 1).toBe(2);
   });
   it('negative: a hard-floor row (audit chain) is never offered, even with its operation wired', async () => {
     registerProviderConfig(); // the host registers the `terminal` section (terminal.scopeId) at ingress
@@ -461,10 +703,10 @@ describe('interactive doctor (person on a terminal)', () => {
   });
   it('negative: a fix the operation refuses (for example a missing grant) ends with that typed error, after the report', async () => {
     const root = await project(), io = terminal('y');
-    const error = await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, stdin: io.stdin as never, stdout: io.stdout as never, stderr: { write() {} },
-      ...failedImage, updateToolchains: async () => { throw Object.assign(new Error('POLICY_DENIED'), { code: 'POLICY_DENIED' }); } } as never).then(() => null, (caught: unknown) => caught);
+    const error = await runKernelCommand(['doctor', '--lang', 'en', '--toolchains'], { root, env: { HOME: join(root, 'h') }, stdin: io.stdin as never, stdout: io.stdout as never, stderr: { write() {} },
+      ...fixable, updateToolchains: async () => { throw Object.assign(new Error('POLICY_DENIED'), { code: 'POLICY_DENIED' }); } } as never).then(() => null, (caught: unknown) => caught);
     expect(error).toMatchObject({ code: 'POLICY_DENIED' });
-    expect(io.written.join('')).toContain('Status: ');
+    expect(io.written.join('')).toContain('Installation health: ');
   });
 });
 
@@ -538,6 +780,14 @@ it('shows scoped ChatGPT custody refusals without account labels, tokens or host
   expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject({ state: 'warning', next: 'deckent models connect --connection fixture-subscription --scope live' });
   expect(rows[0]!.text).toContain('kimlik profili');
   expect(JSON.stringify(rows)).not.toContain('/home/');
+  for (const locale of ['en', 'tr'] as const) {
+    const refused = doctorChecks(report, facts({ siwcConnections: [{ reference, connection: 'fixture-subscription', state: 'unavailable', planUse: false,
+      code: 'SIWC_STORE_NOT_PERSONAL', reason: 'binding-changed' }] }), locale).find(row => row.id === 'work.chatgptConnection');
+    expect(refused?.text).toContain(locale === 'en'
+      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record.'
+      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin.');
+    expect(refused).not.toHaveProperty('next');
+  }
 });
 
 it('names an open secret folder ssh-style with chmod 700 and says when ChatGPT sign-in custody would refuse (FIX8b E01, R22)', () => {
@@ -646,6 +896,42 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
   await check({ ...record, entries: record.entries.map(item => ({ ...item, state: 'revoked' })) }, 0);
 });
 
+it('119-rev F3: doctor distinguishes no grant, denial and approval while keeping model checks separate (EN/TR)', () => {
+  const run = { runId: 'r', scopeId: 'live', revision: 1 }, now = Date.now();
+  for (const locale of ['en', 'tr'] as const) for (const reason of ['NO_GRANT', 'DENIED', 'APPROVAL_REQUIRED']) {
+    const progression = { schemaVersion: 1 as const, ...run, observedAtMs: now, validUntilMs: now + 60000, actorClass: 'ai' as const,
+      state: 'blocked' as const, reason: 'POLICY_DENIED', session: 'eligible' as const, suspended: false, parkUnavailable: false,
+      missing: [{ kind: 'run' as const, id: 'r', action: 'reserve', scope: 'live', reason, code: 'POLICY_DENIED' as const }] };
+    const checks = doctorChecks(report, facts({ progressionRuns: [{ run, progression }], modelConnections: [{ profile: 'offline-model', tools: 'unknown', stale: false }] }), locale);
+    const text = checks.find(row => row.id === 'work.progression')!.text;
+    expect(text).toContain(reason === 'DENIED' ? locale === 'en' ? 'AI execution is explicitly denied' : 'Yapay zekâ yürütmesi açıkça reddedildi'
+      : reason === 'APPROVAL_REQUIRED' ? locale === 'en' ? 'AI execution requires approval' : 'Yapay zekâ yürütmesi için onay gerekiyor'
+        : locale === 'en' ? 'AI execution permission is missing' : 'Yapay zekâ yürütme izni eksik');
+    if (reason !== 'NO_GRANT') expect(text).not.toContain('--only ai-execution');
+    expect(checks.find(row => row.id === 'work.modelConnection')!.text).toContain('offline-model');
+  }
+});
+
+it('119-C4: doctor separates service policy diagnosis from unavailable login/model; missing or stale diagnosis is unknown (EN/TR)', () => {
+  const run = { runId: 'r', scopeId: 'live', revision: 1 }, now = Date.now();
+  const diagnostic = { schemaVersion: 1 as const, ...run, observedAtMs: now, validUntilMs: now + 60000, actorClass: 'ai' as const,
+    state: 'blocked' as const, reason: 'POLICY_DENIED', session: 'eligible' as const, suspended: true, parkUnavailable: true,
+    missing: [{ kind: 'run' as const, id: 'r', action: 'reserve', scope: 'live', reason: 'NO_GRANT', code: 'POLICY_DENIED' as const }] };
+  for (const locale of ['en', 'tr'] as const) {
+    const checks = doctorChecks(report, facts({ progressionRuns: [{ run, progression: diagnostic }], modelConnections: [{ profile: 'offline-model', tools: 'unknown', stale: false }] }), locale);
+    const policy = checks.find(row => row.id === 'work.progression')!;
+    expect(policy.state).toBe('warning'); expect(policy.text).toContain('--only ai-execution --scope live --preview');
+    expect(policy.text).toContain('run/r/reserve'); expect(policy.text).toContain('RUN_PROGRESSION_PARK_UNAVAILABLE');
+    expect(checks.find(row => row.id === 'work.modelConnection')!.text).toContain('offline-model');
+    const stale = doctorChecks(report, facts({ progressionRuns: [{ run: { ...run, revision: 2 }, progression: diagnostic }] }), locale).find(row => row.id === 'work.progression')!;
+    expect(stale.state).toBe('untested'); expect(stale.text).not.toContain('--only ai-execution');
+    expect(doctorChecks(report, facts({ progressionRuns: null }), locale).find(row => row.id === 'work.progression')).toMatchObject({ state: 'untested' });
+    for (const closed of [{ ...run, state: { kind: 'terminal' as const, outcome: 'completed' as const, reason: 'completed' as const } }, { ...run, cancellationRequested: true }]) {
+      expect(doctorChecks(report, facts({ progressionRuns: [{ run: closed, progression: diagnostic }] }), locale).find(row => row.id === 'work.progression')).toBeUndefined();
+    }
+  }
+});
+
 it('D1 doctor reports the shared Git directory warning and command without offering repair', async () => {
   const root = await project();
   for (const command of ["chmod go-w -- '/project/.git'", '']) for (const lang of ['en', 'tr']) for (const json of [false, true]) {
@@ -669,5 +955,80 @@ it('D2 a recorded pool does not mean the small worker is ready (EN/TR)', () => {
     const pool = rows.find(row => row.id === 'work.pool')!;
     expect(pool.state).toBe('warning'); expect(pool.next).toBe(workerReadiness.cli.join(' '));
     expect(pool.text).toContain(locale === 'en' ? 'Small worker is not ready' : 'Küçük iş çalışanı hazır değil');
+  }
+});
+
+it('recommends plain deckent doctor in both unmeasured worker rows for a configured scope', () => {
+  const scoped = facts({ workerReadiness: null, poolHeld: false, poolHasRoom: true });
+  const checks = doctorChecks(report, scoped, 'en');
+  expect.soft(checks.find(row => row.id === 'work.pool')).toMatchObject({ state: 'untested', next: 'deckent doctor' });
+  expect(doctorReadinessChecks(scoped, checks, 'en').find(row => row.id === 'work.firstWorker'))
+    .toMatchObject({ state: 'untested', next: 'deckent doctor' });
+  // Owner 114: a first work kind that cannot run (its CLI's login may not be used in Docker) blocks the first worker with that reason, image present or not.
+  const closed = facts({ workerReadiness: null, poolHeld: false, poolHasRoom: true, workerKinds: [{ kind: firstJobKind, reason: null, rebind: false, notRunnable: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' }] });
+  expect(doctorReadinessChecks(closed, doctorChecks(report, closed, 'en'), 'en').find(row => row.id === 'work.firstWorker'))
+    .toMatchObject({ state: 'warning', text: expect.stringContaining(`Task kind ${firstJobKind} cannot run`) });
+});
+
+it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {
+  for (const [locale, text] of [
+    ['en', 'AI execution permission was not checked: this folder has no deckent scope yet. Set the folder up with deckent init, or run deckent doctor inside a project that is already set up.'],
+    ['tr', 'Yapay zekâ yürütme izni denetlenmedi: bu klasörün henüz bir deckent kapsamı yok. Klasörü deckent init ile kurun ya da deckent doctor komutunu kurulmuş bir proje klasöründe çalıştırın.'],
+  ] as const) {
+    const noScope = facts({ scopeId: null, executionPermission: null, policyFileAbsent: true });
+    const configured = facts({ executionPermission: null });
+    expect.soft(doctorReadinessChecks(noScope, doctorChecks(report, noScope, locale), locale).find(row => row.id === 'work.aiExecution'))
+      .toMatchObject({ state: 'untested', text, next: 'deckent init' });
+    expect(doctorReadinessChecks(configured, doctorChecks(report, configured, locale), locale).find(row => row.id === 'work.aiExecution'))
+      .toMatchObject({ state: 'untested', text: t('doctor.aiExecution.unknown', { scope: 'live' }, locale), next: 'deckent policy upgrade --template current --only ai-execution --scope live --preview' });
+  }
+});
+
+it('suggests setup only when the policy file is known to be absent (EN/TR)', async () => {
+  const root = await project();
+  const home = join(root, 'home'), env = { HOME: home, USERPROFILE: home };
+  const { productLayout } = await loadConfig(root, { env, heal: false });
+  const policyPath = productResourcePath(productLayout, 'policy');
+  const locales = [
+    ['en', 'AI execution permission was not checked because no default scope could be selected. Check which scope to use for this project, or run deckent doctor in the folder for that scope.'],
+    ['tr', 'Varsayılan kapsam seçilemediği için yapay zekâ yürütme izni denetlenmedi. Bu proje için hangi kapsamı kullanacağınızı kontrol edin ya da deckent doctor komutunu o kapsama ait klasörde çalıştırın.'],
+  ] as const;
+  const run = async (locale: 'en' | 'tr', json = true) => {
+    let output = '';
+    await runKernelCommand(['doctor', '--lang', locale, ...(json ? ['--json'] : [])], {
+      root, env, inspectPolicyTemplate: async () => null, stdout: { write: text => { output += text; } },
+    });
+    return output;
+  };
+  const permission = (output: string) => JSON.parse(output).summary.checks.find((row: { id: string }) => row.id === 'work.aiExecution');
+  for (const [locale] of locales) {
+    expect(permission(await run(locale))).toMatchObject({ state: 'untested', next: 'deckent init' });
+  }
+
+  await mkdir(dirname(policyPath), { recursive: true });
+  await writeFile(policyPath, JSON.stringify({ schemaVersion: 2, revision: 'custom', roles: [], grants: [], restrictions: [], separationOfDuties: [] }));
+  for (const [locale, text] of locales) {
+    const row = permission(await run(locale));
+    expect.soft(row, `custom policy (${locale})`).toMatchObject({ state: 'untested', text });
+    expect.soft(row, `custom policy (${locale})`).not.toHaveProperty('next');
+    expect.soft(await run(locale, false)).toContain(text);
+  }
+
+  const original = fs.lstat;
+  const lstat = vi.spyOn(fs, 'lstat').mockImplementation(async (...args: Parameters<typeof fs.lstat>) => {
+    if (args[0] === policyPath) throw Object.assign(new Error('policy metadata unreadable'), { code: 'EACCES' });
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const [locale, text] of locales) {
+      const row = permission(await run(locale));
+      expect.soft(row, `unreadable policy (${locale})`).toMatchObject({ state: 'untested', text });
+      expect.soft(row, `unreadable policy (${locale})`).not.toHaveProperty('next');
+    }
+    expect(lstat).toHaveBeenCalledWith(policyPath);
+  } finally {
+    lstat.mockRestore();
+    syncBuiltinESMExports();
   }
 });

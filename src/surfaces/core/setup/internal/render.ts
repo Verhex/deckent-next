@@ -1,8 +1,9 @@
-import { workerReadinessText } from '#surfaces/core/doctor/index.js';
-import { messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
-import type { SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
+import { workerReadinessText, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
+import { ErrorRegistry, headlessGovernedUseText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import type { SetupObservation, SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
 import type { SetupApplyResult } from './contract.js';
+import type { ExecutionPermissionNotice } from './execution-permission.js';
 
 /** The versioned `deckent init --json` document (I-S4): locale-free (message keys and their parameters), so an AI or script reads the same
  * contract in every language. `cli` is the exact long command for a stage; `apply` lists what `--yes` tried and how each attempt ended.
@@ -10,12 +11,16 @@ import type { SetupApplyResult } from './contract.js';
  * (what the first job still needs; the v1 `firstJob` list is gone); an apply result may be `declined`. */
 export const SETUP_DOCUMENT_SCHEMA_VERSION = 2 as const;
 export type SetupDocument = ReturnType<typeof setupDocument>;
-export function setupDocument(plan: SetupPlan, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>) {
+export function setupDocument(plan: SetupPlan, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>, externalConnections?: readonly string[]) {
+  const results: readonly Omit<SetupApplyResult, 'reason'>[] = apply.results.map(({ reason, ...result }) => {
+    void reason;
+    return result;
+  });
   return { schemaVersion: SETUP_DOCUMENT_SCHEMA_VERSION, planSchemaVersion: plan.schemaVersion, planDigest: plan.planDigest, registryDigest: plan.registryDigest,
     stages: plan.stages.map(stage => ({ id: stage.id, namespace: stage.namespace, phase: stage.phase, state: stage.state, title: stage.title, reason: stage.reason,
       question: stage.question, default: stage.default, cli: stage.cli, operation: stage.operation, autoEligible: stage.autoEligible })),
-    authority: setupAuthority(plan),
-    apply: { requested: apply.requested, results: apply.results } };
+    authority: setupAuthority(plan), ...(externalConnections?.length ? { externalConnections } : {}),
+    apply: { requested: apply.requested, results } };
 }
 
 /** Derived from the install carrier's observation, never from --yes or an apply exit code. */
@@ -28,6 +33,8 @@ function setupAuthority(plan: SetupPlan) {
 /** A message the plan names by key (stage titles, reasons, questions are message keys of the setup contract): read from the shared
  * catalog and filled the same way as every literal message; an unknown key stays visible as itself. */
 export function setupMessage(key: string, params: Readonly<Record<string, string | number>>, locale: Locale): string {
+  if (key === 'headless.governedUse.blocked' || key === 'setup.work.governedUseBlocked') { const { text, next } = headlessGovernedUseText(locale, String(params['connection'])); return `${text} ${next}`; }
+  if (key === 'setup.work.firstWorkerPool') return t('doctor.firstWorker.pool', {}, locale);
   return key === 'setup.work.workerMissing' ? workerReadinessText(String(params['code']), locale) : messageText(key, locale, params) ?? key;
 }
 const STATE_LABELS: Readonly<Record<SetupStageState, (locale: Locale) => string>> = Object.freeze({ done: l => t('setup.state.done', {}, l),
@@ -58,12 +65,18 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   const found = plan.stages.find(item => item.id === result.stage), stage = found ? stageTitle(found, locale) : terminalSafeText(result.stage);
   if (result.status === 'not-wired') return t('setup.apply.notWired', { stage }, locale);
   if (result.status === 'declined') return t('setup.apply.declined', { stage }, locale);
-  if (result.status === 'refused') return t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
+  if (result.status === 'refused') {
+    const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
+    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason
+      ? ErrorRegistry.get(result.code, locale, { reason: result.reason })?.message : undefined;
+    return detail ? `${line} ${detail}` : line;
+  }
   return found?.state === 'done' ? t('setup.apply.applied', { stage }, locale) : t('setup.summary.state', { stage, state: stateLabel(found?.state ?? 'blocked', locale) }, locale);
 }
 
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
-export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>): string {
+export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
+  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
     lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${stageStateLabel(stage, locale)} · ${stageText(plan, stage.reason.code, stage.reason.params, locale)}`);
@@ -72,12 +85,33 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
     if (command && stage.state !== 'done') lines.push(`   $ ${command}`);
   });
   for (const result of apply.results) lines.push(applyLine(plan, result, locale));
+  const authorityPending = setupAuthority(plan).status === 'authority-pending';
+  const postponedPermission = authorityPending ? plan.stages.find(stage =>
+    (stage.id === 'core:policy' || stage.id === 'permissions:start-mode') && details?.postponed?.includes(stage.id)) : undefined;
+  for (const stage of plan.stages) if (stage !== postponedPermission && details?.postponed?.includes(stage.id)) {
+    lines.push(t('setup.apply.postponed', { stage: stageTitle(stage, locale) }, locale));
+  }
   // BeUser S-10: a fresh installation whose encrypted key store default was refused says so and where to fix it (never silent: keys then come from
   // the environment, which the README does not lead a person to expect).
   for (const result of apply.results) if (result.secretStore?.status === 'not-set') lines.push(t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
   if (!apply.results.some(result => result.status === 'applied')) lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {}, locale));
-  if (setupAuthority(plan).status === 'authority-pending') lines.push('', t('setup.permissions.pending', {}, locale));
+  if (authorityPending) {
+    lines.push('', postponedPermission ? t('setup.permissions.postponed', { stage: stageTitle(postponedPermission, locale) }, locale) : t('setup.permissions.pending', {}, locale));
+  }
   // The installation is complete once the final check settled; the first open sets up the provider and the first job (onboarding).
   if (plan.stages.some(stage => stage.id === 'core:final-check' && stage.state === 'done')) lines.push('', t('setup.install.done', {}, locale));
+  if (details?.firstJob?.poolMissing && !plan.stages.some(stage => stage.id === 'work:pool'))
+    lines.push(t('doctor.firstWorker.pool', {}, locale), t('doctor.firstWorker.poolNext', {}, locale));
+  const model = details?.model;
+  if (model?.externalConnections?.length) {
+    if (model.selection && !plan.stages.some(stage => stage.id === 'core:model'))
+      lines.push(t('setup.reason.modelSelected', { model: terminalSafeText(model.selection) }, locale));
+    for (const id of model.externalConnections) {
+      const connection = terminalSafeText(id), limit = headlessGovernedUseText(locale, connection);
+      lines.push(`${connection} · ${limit.text}`, limit.next);
+    }
+  }
+  const notice = details?.executionNotice;
+  if (notice?.key === 'setup.aiExecution.covered') lines.push(setupMessage(notice.key, notice.params, locale));
   return lines.join('\n');
 }

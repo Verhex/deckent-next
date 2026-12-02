@@ -2,7 +2,7 @@ import preview from './preview.json' with { type: 'json' };
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { ErrorRegistry, getConfigFieldDefault, redactForRecord, shortId, t, type Locale, messageText } from '#platform/index.js';
-import type { EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
+import type { EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const text = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The card's operation words: a working-tree rollback puts files back, an adoption rollback moves a branch back (F2-9: no "adoption" jargon). */
@@ -63,4 +63,22 @@ export function renderQueueStatus(view: TargetQueueView, locale: Locale): string
     outcome: [view.outcome ? word(`queue.outcome.${view.outcome}`, locale) : '', view.reason ? ErrorRegistry.createError(view.reason, { locale }).message : ''].filter(Boolean).join(' · ') || '—',
     owner: word(`queue.owner.${view.responsibility}`, locale), next: word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale) }, locale)
     + (view.delegation ? '\n' + t('queue.delegation.submittedFor', { human: text(view.delegation.grantedBy.id), run: text(view.delegation.runId), requeues: view.delegation.requeues }, locale) : '');
+}
+/** One batch line per ticket: its settlement, whether its publication happened and the typed reason a refusal or an unknown outcome carries. `unpublished`:
+ * the word a caller shows for `published: false` (the batch sets it whenever no settled publication returned, which does not prove the reference absent). */
+type ItemParams = Readonly<{ ticket: string; published: string; reason: string }>;
+const itemLine = (item: TargetBatchExecution['items'][number], locale: Locale, unpublished: string, settledReason?: (params: ItemParams) => string) => {
+  const params = { ticket: text(item.commandId), published: item.published ? t('queue.cli.confirm.published.yes', {}, locale) : unpublished,
+    reason: item.reason ? ErrorRegistry.createError(item.reason, { locale }).message : '' };
+  return item.state === 'settled' ? item.reason && settledReason ? settledReason(params) : t('queue.cli.confirm.item.settled', params, locale) : item.state === 'refused' ? t('queue.cli.confirm.item.refused', params, locale)
+    : t('queue.cli.confirm.item.unknown', params, locale);
+};
+/** The result of `integration-queue-confirm`: the settled prefix and one line per ticket of the batch, with its typed reason when it stopped. `title`: the
+ * caller's own first line (the window names the returned outcomes; the CLI keeps its own). `settledReason` (DW round 8, the window): the line of a settled
+ * ticket returned with a reason, keeping that reason; the CLI's settled line stays without it. */
+export function renderQueueExecution(execution: TargetBatchExecution, locale: Locale, unpublished = t('queue.cli.confirm.published.no', {}, locale),
+  title = t('queue.cli.confirm.title', { settled: execution.settledPrefix, total: execution.items.length }, locale), settledReason?: (params: ItemParams) => string): string {
+  if (!execution.items.length) return t('queue.cli.confirm.none', {}, locale);
+  return [title,
+    ...execution.items.map(item => itemLine(item, locale, unpublished, settledReason))].join('\n');
 }

@@ -1,11 +1,11 @@
 # Known limits
 
-- **Git folder permissions (on main, unreleased).** Delivery still refuses a Git directory writable by other accounts. Init, doctor and the first `/do` warn using the delivery check. Init and refused delivery offer a person card to remove group/other write permission from that directory only; an AI-marked caller, `--json` or `--yes` cannot answer it. The folder is pinned and checked again before the change. The refusal shows a safe path and omits the command when the path cannot be displayed faithfully. This root check does not inspect permissions of its children, and deliberately shared repositories remain outside this repair. A prepared candidate stays in `/deliver` until its successful delivery receipt. Installed acceptance still requires the beta.2.1 walk.
+- **Git folder permissions (beta.2.1).** Delivery still refuses a Git directory writable by other accounts. Init, doctor and the first `/do` warn using the delivery check. Init and refused delivery offer a person card to remove group/other write permission from that directory only; an AI-marked caller, `--json` or `--yes` cannot answer it. The folder is pinned and checked again before the change. The refusal shows a safe path and omits the command when the path cannot be displayed faithfully. This root check does not inspect permissions of its children, and deliberately shared repositories remain outside this repair. A prepared candidate stays in `/deliver` until its successful delivery receipt. Installed acceptance still requires the beta.2.1 walk.
 
 - **Claude subscription limits and paid extra usage.** Text chat, agent tool turns and workers share the registry classification. A rejected plan limit stops unless paid usage is explicitly active (`isUsingOverage` / `overageInUse` true, or a rejected status with a registry-allowed string `overageStatus`). Unknown or malformed overage availability never grants permission. On terminal text and tool paths with a live notice callback, the default is to continue only after the notice is delivered when the event arrives, once per session and scope. Delivery means a successful write to a live terminal socket, not proof that a person read it. Dropped, skipped, finished, overflowed or cancelled deliveries do not suppress the next notice. A missing callback or failed delivery stops at the limit. Planner, Brain, generic and worker calls stop at the limit; worker policy refuses paid continuation in beta.2. deckent cannot see the provider's paid amount. Use `deckent config set models.headless.paidExtraUsage '"stop-at-limit"'` to stop both chat paths instead, or `deckent config set models.headless.paidExtraUsage '"continue"'` to restore the default. Unknown/missing main statuses stop agent turns explicitly; text chat keeps them informational.
 - **Container worker quota stop.** At a reached limit, including an ordinary rejection without paid usage, the bootstrap kills the CLI's owned process group and waits up to one second for its pipes to close. If a descendant leaves that group and holds a pipe open, the bootstrap closes its pipe ends and writes the final quota exit evidence with `capacity:quota-stop-incomplete`; later output is ignored. Such an escaped process remains under the existing container stop at the deadline, rather than being stopped by the quota event. Partial output and effects already produced remain in the attempt's existing custody.
-- **beta.2 paid-usage evidence and rollback.** A turn that continued on paid extra usage and then ended by error, cancel or timeout showed the notice but left no record of the paid usage. Successful responses keep bounded status/window/reset facts in the existing open native response map; successful agent turns also keep the delivered notice in their existing note. beta.2 reads beta.2.1 plan-usage v2 observations and retained worker `cli.observation` lines, including failed endings; it keeps writing plan-usage v1 and emits no new worker observation. Full recording and worker coverage come in beta.2.1. A host crash mid-call, before settlement, leaves no deckent record of that call’s plugin or paid-usage facts; the provider bill shows the charge. `models.headless.paidExtraUsage` is a new config value that an older build's strict config reader does not accept: remove the setting before rolling back to an older version. Strict-policy presets are unchanged. Model-side percentages and Codex limit signals remain outside this change.
-- **Card keys (beta.2).** On a card that asks for a choice and has no text field, typed text is never the answer: after typed text every letter and digit is text, the Enter after it chooses nothing, and the card says so; an arrow key or a second Enter brings the choices back. First-open (onboarding) cards take no letter answers and block the Enter after typed text with their own sentence. The same holds for every step that confirms or applies something, also when it is drawn as a list or a number step (the `/config` layer and number steps, the `/model` scope step, budget and cache confirmations); Shift+Enter, like Ctrl+Enter and Alt+Enter, never answers. Catalog and command lists with a filter are not confirmation steps: typing there is the filter and Enter takes the highlighted row of the filtered list, in some lists at once (`/mode`, `/theme`, `/reasoning`, the `/model` and `/provider` rows, `/mcp` actions). On main (unreleased), a list opened by a command queued during a turn waits for 0.3 s with no key pressed; every key during that wait is discarded and restarts it, including letters and Enter. Afterwards typing filters and Enter selects as usual. Directly opened lists keep their immediate behaviour. `/mode` opens on the current mode; if it is unknown, the first row is highlighted. The onboarding provider list is not covered by this change. On a card `j` and `k` are ordinary letters; move the highlight with the arrow keys instead. What stays, by decision: on a card that is ready, a first `y`, `n`, offered letter or row number answers at once, and Enter with no text before it accepts the highlighted row, including a highlighted "Yes" (setup steps, the setup offer, the first row of the sign-in card). A key pressed while a card is still opening (the first 0.3 s) is not counted and only the same key pressed again answers; so the same offered letter typed twice with a pause while a card opens can answer it. Automated tests cover the shared card component and the kinds of card built on it. An approval card opens only when a model asks to use a tool, so a walk of it on an installed release uses a scripted local stand-in for a model, not a real model.
+- **beta.2 paid-usage evidence and rollback.** A turn that continued on paid extra usage and then ended by error, cancel or timeout showed the notice but left no record of the paid usage. Successful responses keep bounded status/window/reset facts in the existing open native response map; successful agent turns also keep the delivered notice in their existing note. beta.2 reads beta.2.1 plan-usage v2 observations and retained worker `cli.observation` lines, including failed endings; it keeps writing plan-usage v1 and emits no new worker observation. beta.2.1 adds the worker coverage: a worker that runs its provider CLI on this computer keeps the built-in plugin count and the first paid extra usage notice in its sealed log, also when it ends by error, timeout or cancel. beta.2.1 does not yet write plan-usage v2 for model calls, so the gap above remains for them. A host crash mid-call, before settlement, leaves no deckent record of that call’s plugin or paid-usage facts; the provider bill shows the charge. `models.headless.paidExtraUsage` is a new config value that an older build's strict config reader does not accept: remove the setting before rolling back to an older version. Strict-policy presets are unchanged. Model-side percentages and Codex limit signals remain outside this change.
+- **Card keys (beta.2).** On a card that asks for a choice and has no text field, typed text is never the answer: after typed text every letter and digit is text, the Enter after it chooses nothing, and the card says so; an arrow key or a second Enter brings the choices back. First-open (onboarding) cards take no letter answers and block the Enter after typed text with their own sentence. The same holds for every step that confirms or applies something, also when it is drawn as a list or a number step (the `/config` layer and number steps, the `/model` scope step, budget and cache confirmations); Shift+Enter, like Ctrl+Enter and Alt+Enter, never answers. Catalog and command lists with a filter are not confirmation steps: typing there is the filter and Enter takes the highlighted row of the filtered list, in some lists at once (`/mode`, `/theme`, `/reasoning`, the `/model` and `/provider` rows, `/mcp` actions). In beta.2.1, a list opened by a command queued during a turn waits for 0.3 s with no key pressed; every key during that wait is discarded and restarts it, including letters and Enter. Afterwards typing filters and Enter selects as usual. Directly opened lists keep their immediate behaviour. `/mode` opens on the current mode; if it is unknown, the first row is highlighted. The onboarding provider list is not covered by this change. On a card `j` and `k` are ordinary letters; move the highlight with the arrow keys instead. What stays, by decision: on a card that is ready, a first `y`, `n`, offered letter or row number answers at once, and Enter with no text before it accepts the highlighted row, including a highlighted "Yes" (setup steps, the setup offer, the first row of the sign-in card). A key pressed while a card is still opening (the first 0.3 s) is not counted and only the same key pressed again answers; so the same offered letter typed twice with a pause while a card opens can answer it. Automated tests cover the shared card component and the kinds of card built on it. An approval card opens only when a model asks to use a tool, so a walk of it on an installed release uses a scripted local stand-in for a model, not a real model.
 
 The shell guard also refuses the single-quoted literal `'$DECKENT_HOME/x'`; this is a conservative false refusal because quote information is lost during parsing.
 
@@ -240,6 +240,31 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   refuses the whole config load with `SECRET_REFERENCE_PROJECT_LAYER`, and the delivery commit author may not be a reference
   in any config (`SECRET_REFERENCE_LEAVES_HOST`). *Impact:* a project file written before alpha.48 that used `$DECK:` stops
   loading until it is changed. *Workaround:* move the reference into the installation config, or write the plain value.
+- **Project and installation config can be one file, and config writes then misjudge it.** This happens when a project runs in the
+  home folder with the default installation folder (its `.deckent/config.json` is then also the installation config), when
+  `DECKENT_GLOBAL_HOME` (or, without it, `DECKENT_HOME`) names the project's `.deckent` folder, or when the two config paths reach one
+  file through a linked parent folder or a bind mount. A config write still checks that file as two layers. *Impact:* turning memory
+  context or verification fully on with `deckent config set ... --global` can skip the measurement check (`MEMORY_ROLLOUT_CRITERIA_UNMET`)
+  when the file already holds that mode key; once the file holds a setting only the installation config may hold, such as
+  `terminal.defaultModel` or a `$DECK:` secret reference, every `deckent config` write to it, on either address, is refused (for example
+  `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`), although loading by one path name accepts the file; and after a `--global` write of a key the
+  file already held, the notice "Saved value is overridden by a later layer (project or environment)." can appear although the new
+  value is in effect. The fix is planned for beta.2.2. *Workaround:* keep the project config and the installation config two separate
+  files: run the project in its own folder, not the home folder, keep `DECKENT_GLOBAL_HOME` outside the project, and do not link or mount
+  one config folder onto the other; check the criteria with `deckent memory rollout` before turning a memory phase on.
+- **In that layout, project authority also changes the installation config.** A config write addressed to the project is decided by the
+  project's write rule, yet it changes the installation config too. An AI's proposed change is still written only after the person
+  approves exactly that change. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+- **Two names for one config file are also read as two files.** When the two config paths reach one file through a linked parent folder
+  or a bind mount, deckent compares the path names, so loading also reads the file as the project config. *Impact:* a setting only the
+  installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
+  (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
+  while the change reaches both. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+- **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
+  config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
+  person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own
+  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.2. *Workaround:* keep
+  no such link in a folder the AI may write.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -273,11 +298,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **The secret gate's config rule covers config-like files only.** A password written into ordinary source code is not
   detected. *Workaround:* keep secrets in a secret store, never in source.
 
-- **Authority changes need a person at a terminal.** Changing the permission mode, setting or deleting a secret, switching
+- **Authority changes need a person at a terminal.** Opening a closed permission mode (see "Opening full-auto or full-access" below), setting or deleting a secret, switching
   the secret store, or (alpha.55.1) changing a protected setting with `deckent config set|unset`, the terminal's `/config`,
   `init registry --apply` or `coding template --apply` is refused
   with `AUTHORITY_WITNESS_REQUIRED` unless the requesting process has its input and output on an interactive terminal and carries no
-  AI-agent marker; the MCP actor is always refused, and nothing is decided, audited or written. *Impact:*
+  AI-agent marker; the MCP actor is always refused, and nothing is decided, audited or written. Switching between modes that are already
+  open goes through the runtime service, which also refuses a requesting process whose launch environment carries an AI-agent marker, even a switch to a stricter mode (planned to be allowed in beta.2.2). *Impact:*
   `echo KEY | deckent secret set NAME`, `deckent config set <protected key>` from a script, a pipe or with `--json`, the SDK called from a
   script and AI tools can no longer make these changes, and there is no approval-request path for them yet. *Workaround:* run
   `deckent secret set NAME --main` (or `--project`; hidden prompt), `deckent secret store`, `deckent config set <key> <value>` or the
@@ -293,7 +319,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   installing person; anything wider (edit or shell tools allowed without asking, MCP actor grants beyond the template's own v19 and v20 rules, or grants to everyone) is refused
   with `AUTHORITY_WITNESS_REQUIRED` off an interactive terminal, before any evidence step or write. *Impact:* whoever can run a first
   install on a fresh project gets the template's starting authority (never more), and an agent can still run a template-bounded
-  supplied install unattended; this gate checks the terminal, not the AI-agent marker, the same as `init policy --upgrade --apply`.
+  supplied install unattended; a wider profile needs both the terminal and no AI-agent marker of the installation's settled list, as `init policy --upgrade --apply` does.
   *Workaround:* run first installs yourself; apply a wider supplied profile in your own interactive terminal.
 - **The runtime socket refuses sandboxed processes, not other processes of your account.** The runtime service refuses a
   peer outside its own PID, mount and user namespaces, the full-access bubblewrap view hides the runtime socket directories,
@@ -310,13 +336,159 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   kept on a separate device. A separate approval channel, a fixed audit floor and the design for remote decisions are worked on during the beta process; hardware-key signed policy and approvals follow after beta. *Workaround:* run other AI agents under a
   separate account without Docker or sudo, and keep deckent's workers in their sandbox.
 - **Opening full-auto or full-access is a person's act at their own terminal.** `deckent init policy --scope <id> --modes <list>|none`
-  opens or closes the modes for the installation owner; AI tools, pipes and CI cannot. After an apply the policy has a new `a-…`
+  opens or closes the modes for the installation owner; the terminal also offers to open a closed mode (the `/mode` window,
+  `/mode start full-access`, Shift+Tab or Alt+M onto a closed stop) and so does `deckent --full-access`. Each needs an interactive
+  terminal whose process carries no AI-agent or CI marker (the installation's `cli.agentEnvironment` list and the CI marker). In a
+  marked terminal the opening is refused with `AUTHORITY_WITNESS_REQUIRED` before its question. In a terminal that is already open, the
+  terminal stays open and the previous mode and policy revision stay in effect. `deckent --full-access` is refused at startup (it no
+  longer says `TERMINAL_TTY_REQUIRED` there) and no terminal session starts. Open the mode from an unmarked terminal. AI tools, pipes and
+  CI cannot. After an apply the policy has a new `a-…`
   revision, so `deckent doctor` no longer names it `first-run-template-v13` and a later `init policy --upgrade` takes the add-only path.
-  The terminal witness is the controlling terminal: a same-UID process can manufacture a pseudo-terminal (the SEC-1 limit; an
-  Enterprise composition can pass a stronger witness); an AI agent's shell is refused by the agent marker and the CLI card gate, not by
-  the witness alone. Closing a mode keeps the stored full-auto entry in the person's bindings but not in effect: every call re-checks
-  the grant.
+  The terminal witness is the controlling terminal and the marker check reads the process's environment: a same-UID process can
+  manufacture a pseudo-terminal or drop its marker variables (the SEC-1 limit; an Enterprise composition can pass a stronger witness); an AI
+  agent's shell is refused by the agent marker and the CLI card gate, not by the witness alone, when its environment gives a name of the
+  effective marker list (`cli.agentEnvironment`) a value that counts: an empty value does not, nor `0` or `false` after trimming and
+  lower-casing, while a value of only spaces does. This command's person check and its card read the same list: the installation's list (the
+  built-in list when the installation sets none; an empty installation list counts as set), to which a project file can add names but from
+  which it cannot remove them. The installation setting itself can still be shortened, and a process of your account can unset its own marker
+  variable or imitate a terminal (the SEC-1 limit), so the marker is never a security boundary. Closing a mode keeps the stored full-auto
+  entry in the person's bindings but not in effect: every call re-checks the grant.
+- **Person-only decisions: fifteen gaps in beta.2.1.** They were already present before beta.2.1's person-only decision changes and
+  remain after them; their fixes are a separate beta.2.2 card.
+  - Removing your own standing permission with `deckent policy revoke <id>` at a real terminal (also one carrying an AI-agent marker)
+    shows only the first target of your `standing-` allow rule but deletes the whole rule, so a hand-written rule that gives only you
+    several targets or scopes is removed in full.
+  - If `policy.json` is rewritten between the shown preview and the delete while the rule keeps its id, owner, scope and the policy
+    keeps its revision tag (a direct file edit or file restore with write access to the policy file; deckent's own policy writes always
+    advance the revision), the delete removes the changed rule.
+  - On Linux, if the process that connected to the runtime socket exits and its process id is reused by another process of the same
+    account before the service's first `/proc` read, while the socket still looks alive, the service judges the new process's namespaces
+    and terminal as the caller's person evidence.
+  - With service decision capabilities on, an `allow` sent through the runtime socket without a decision capability (a person's from a
+    real terminal included) stops with `INSTALLATION_IDENTITY_RELOCATED` when the caller is a member of the approval's scope and the plain
+    read of the registered source then fails with exactly that code although an authorised write could repair it, because the service
+    reads the approval before the decision's write admission runs (before the approval's own `inspect` authority is checked, so a caller
+    without that authority gets the same code).
+  - In the same socket case (service decision capabilities on, an `allow` without a decision capability), when the caller's `inspect`
+    authority passes, the full read context succeeds, the existing integrity key opens, the
+    ledger is at the current version and SQLite applies the journal-mode change, the service's inner `inspect` opens the ledger for
+    writing and switches a journal mode that differs from the configured `storage.sqlite.journalMode` before the decision's own `decide`
+    pre-check runs, so a decision refused afterwards still leaves the ledger in the configured mode.
+  - A decision, a renewal and an audit re-baseline (`deckent audit rebaseline`) first check the person's authority without repairing
+    anything, then load their full write context; in the same socket case the service also loads that write context, after its inner
+    `inspect` and before the decision's own repair-free check. Before the loaded context's own `decide`, `renew` or re-baseline authority
+    check runs (for the socket step, before any check of the decision), this load can create or finish a missing or unfinished
+    installation identity and, when the caller is a write member of the scope, repair a registered source or this folder's attachment,
+    record a declared scope that is not yet in the ledger for the company, upgrade the installation binding, or create or finish the
+    project identity. A decision's first, replay and final authority checks and a renewal's authority check reload the same write
+    context, so these writes can also happen there; they remain when the request is refused afterwards (for example when the authority is
+    withdrawn in between). The final check of a shared "this session" answer reads its context without a repair, publication, pin, scope
+    record, journal-mode change, key creation, or approval, audit or expiry row. The first repair-free check creates no SQLite file next
+    to the ledger either: when the ledger is in WAL mode and its `-wal` or `-shm` file is missing, that check reads the ledger file as it
+    stands, so changes kept only in a `-wal` file whose `-shm` file is missing are not part of it (the full context reads them), and a
+    write by another process to the ledger file during that read can make the first check refuse the request.
+  - A decision's last authority and session check and the SQLite transaction that records it are separate steps: an authority withdrawn or
+    a session that ends after that check but before the transaction does not stop the decision, because the transaction re-checks only the
+    approval row and the command receipt.
+  - Repeating a decision with the matching command fingerprint of the same decision and a valid receipt returns the recorded result after
+    checking the decider's live session, identity and current authority, without running again the four-eyes rule, the assurance minimum,
+    the "this session" guard or the size check of a fresh decision.
+  - The size limit of a decision's or renewal's answer (`service.responseMaxBytes` or the client's own) is checked again on the real
+    result after it is recorded, so an answer refused for its size can still leave the decision, renewal, expiry or audit record written.
+  - In the first-run onboarding of an interactive `deckent` terminal, the worker-image consent is written after checking that its preview
+    is unchanged and that the process still has its controlling terminal, without reclassifying the process against the current
+    effective AI-agent marker list (`cli.agentEnvironment`). When that list is changed after the terminal started so that a variable of the running process now
+    counts as a marker, a consent confirmed afterwards in the same onboarding, with an unchanged preview, the same person and the ordinary
+    configuration authority, is still recorded.
+  - The check that the full context of a decision, renewal or audit re-baseline names the same ledger as its first repair-free check
+    reads the file identity (`dev:ino`) at the ledger path on each side at that comparison, one after the other, not the file the first
+    check read. When the ledger file is replaced at the same path after the first check has read it and before both of those reads (for
+    example a process of your account renaming another file onto it), the replacement stays in place until the action opens the ledger,
+    and the other compared fields (company, key, ledger and policy paths, actor and scopes) are equal, the comparison passes and the
+    action's own checks run on the replacement; the first check's result then belongs to a file the action no longer uses. A replacement
+    between the two reads stops the action with `RUN_CONTROL_BINDING_CHANGED`. The later policy reads of a decision or renewal compare
+    the ledger they read against the identity read at that comparison, so they detect a replacement made after it, not one made before.
+  - An audit re-baseline checks the person evidence (the process carries no AI-agent marker of the current list and keeps its
+    controlling terminal) only before its first confirmation is shown, on its first repair-free check and again on its write context,
+    and not after any answer. When that list changes so that a variable of the process now counts as a marker, or the process loses its
+    controlling terminal, while a confirmation is open, a confirmation given afterwards still records the re-baseline as long as the
+    current policy still grants it and the audit status, the audit head's sequence and full digest, and the full policy and producers
+    digests are the same as when that confirmation was shown (the CLI card shows those digests shortened to 12 characters).
+  - A "this session" answer that repeats one already sent, with the same command id and content, can find its card closed because the
+    card closed while the runtime service was still checking the request (the location and person checks beta.2.1 adds run before the
+    answer looks at its card). It then gets the verified past decision with "session permission could not be confirmed": the approval is
+    confirmed, but the answer does not show whether the permission for this session is still in effect. While the card is open, only the
+    card's own person from the same process id can send such a repeat; after it has closed, another authorised process of the same person
+    can, with the same command id and content. Answering a card again in the Workline sends a new command id, so it is not such a repeat.
+    The same answer occurred before beta.2.1 when the card closed before the service looked it up; the checks beta.2.1 adds first make
+    that window longer. How often it happens has not been measured.
+  - The process whose "this session" answer decides first gets its result without a last check of its authority after the permission
+    is recorded: when its person evidence or its `decide` authority changes while the permission for this session is being recorded, it
+    still receives its result, while a repeat of the same answer sent at that moment is refused by its own last check.
+  - `--full-access` on an open company grant writes nothing and checks the terminal process's launch environment (read from
+    `/proc/<pid>/environ`, so removing a marker after launch does not pass) for an AI-agent or CI marker of the current list, and its
+    controlling terminal; when that launch record cannot be read, the start is refused with `AUTHORITY_WITNESS_REQUIRED`. A process of
+    your account that changes its own deckent client or imitates a terminal can still pass this check, as with every marker check. A
+    terminal that opens in full access from the person's stored full-access start mode (without `--full-access`) does so on the company
+    grant alone, without this check at start. Every full-access turn and call still checks the company grant and is audited.
 
+- **Native Node dependency inputs.** Install the npm v3 packages at the selected Git work target and commit
+  `package-lock.json`. Run `deckent coding template --produce-dependencies` to write `deckent-package-files.json`.
+  Deckent works offline. It matches npm archive bytes to the committed lockfile and checks installed files against
+  each archive's inventory. It uses `~/.npm/_cacache` by default. Use `--npm-cache <directory>` to supply another
+  `_cacache` directory. To use that directory for later inspection and admission, an authorised operator sets
+  `installation.npmPackageCache` to its absolute path. If an archive is missing or mismatched, run your package
+  installation again and retry. The list excludes npm bookkeeping and test caches. It includes proved executable
+  links and copies each proved hard name independently when sealing. Review the full list and every match row in
+  the command output, then commit the generated list. The same Deckent verifier checks production and admission,
+  so a shared implementation error can pass both checks. The person's approval records the reviewed choice.
+
+  Declare the layout with `deckent coding template --connection <profile-id> --kind <kind> --node-dependencies`.
+  Run `deckent coding template --inspect-dependencies` to review the exact list and both SHA-256 digests. The Run card
+  shows every pattern match as a path, rule and content digest. A path and rule name do not show whether the content
+  is safe. If you approve a real secret that Deckent does not know, the worker can read it and send it to the model
+  provider. You may decline. A registered secret, unsafe path, unreadable file, archive or incomplete scan prevents
+  approval. Changed bytes or matching rules require new approval. An authorized operator can raise
+  `execution.secretGate.maxFileBytes` in the effective execution configuration. This affects all scans that use
+  that configuration. Total bytes, file count and timeout limits still apply.
+
+  The sealed package store has a shared 2 GiB bound per installation. It counts retained copies, private stages
+  and abandoned partial copies. If the next copy does not fit, Deckent shows the bound, accounted bytes in use
+  and bytes needed. An authorised person can raise `installation.sealedPackageStoreMaxBytes` using
+  `deckent config set --global`. A verified copy can be reused at the bound. Deckent keeps retained copies.
+
+  Each shell check has its own approval. The worker gets the read-only `node_modules` mount and a bounded private
+  `/tmp` for temporary files and caches. Add `--run <id>` to the inspection command to see the recorded checkout mount
+  and digests. Run checks from the checkout. For Vitest with a filesystem module cache, use
+  `--configLoader runner --no-cache --fsModuleCachePath /tmp/vitest-fs`. Record an unavailable required check as
+  `not-run` with its reason. A lost copy or changed lockfile requires a new admission.
+
+- **Reusable package approval.** From the project, run
+  `deckent coding template --allow-dependencies --kind <kind> --scope <id>`. A terminal-verified person with
+  configuration and work-target authority reviews the complete list and every pattern match. The allowance
+  applies only to that exact version in the same installation, company, scope, project, Git target and profile.
+  Runs without an allowance still use the per-Run package card. Each Run and Attempt has its own authority checks.
+  An unregistered secret approved by mistake can be read by later authorised workers and sent to a model provider.
+
+  A per-Run approval holds up to 16,384 UTF-16 units of package review. If the complete review exceeds that
+  limit, an authorised person may grant the reusable allowance above. Without it, the Run cannot start with
+  that list. If only the combined plan and review exceed the chat card's 65,536-unit limit, chat stops before
+  opening an approval. Start a new request under your own authority with
+  `deckent do --scope <scope> --request "<request>"` or `/do <request>`. If approval is requested, read the
+  package risk warning and every match row in `/approvals` or with `deckent approval inspect`.
+
+  The still-authorised approver or a scope administrator can withdraw the allowance. Withdrawal stops the next
+  admission or package opening that relies on it. Running processes and historical evidence are kept.
+  `deckent coding template --inspect-dependencies --scope <id> --run <id>` shows the recorded decision and,
+  when the version was retired, the reason and time. The final checks are ordered with the managed policy writer
+  and the selected, enumerable installation-managed secret store. Project vault changes, out-of-band writes to
+  external backends, manual file edits and process environment changes are outside that ordering guarantee.
+
+  A verified change in the authoritative Git source permanently ends the grant generation once the retirement
+  event is written. An incompatible pinned revision is refused on its own. If deckent is interrupted after
+  verifying a change and before writing retirement, and the approved version returns before the retry,
+  the allowance can still be used for that exact version under current policy and secret checks. A source that
+  stays changed is refused on retry. Once retirement is recorded, returning to the old version requires a new approval.
 - **A worker sees the project's instruction snapshot only after a person trusts it.** A Run snapshots one project instruction file
   (`.deckent/worker-instructions.md` by default, or `AGENTS.md`, or none; `execution.workerInstructions.source`) at the Git work target
   root. With a configured work target the file is read from the commit the target's base ref names (alpha.54), not from the folder:
@@ -375,6 +547,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   to you and AI actors; connected MCP clients use that same AI identity. You may restrict use to yourself; background/system
   use needs separate consent. **Connect with an API key** keeps masked entry, custody, grants and priced-call budgets.
   Real-account login and Windows Terminal acceptance still need the assembled-release walk.
+- **Codex CLI installed with npm (beta.2.1):** on Linux x64, the verified global `@openai/codex` layout uses
+  `<prefix>/bin/codex`, the package launcher `bin/codex.js`, and the platform package's
+  `vendor/x86_64-unknown-linux-musl/bin/codex`. Connect keeps the selected path and checks the native executable again
+  before use. Only that executable from the package is available in the isolated CLI process. If your layout differs,
+  you can select a verified Linux x64 ELF executable directly, including the native file inside the package, with `deckent models connect --connection codex-cli-subscription --executable <path>`.
+  Automatic selection refuses a group-writable npm installation. Choose a program file you have verified with `--executable`.
 - **Codex CLI subscription (alpha.60):** the Brain can also plan with your own Codex CLI (ChatGPT plan) through the isolated
   `codex-cli-subscription` connection, one `codex exec` turn at a time. Sign in with `deckent models login --connection
   codex-cli-subscription` (it runs `codex login` into its own deckent-owned directory, `headless/logins/codex`; `--config-dir` and
@@ -401,6 +579,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   deckent's bubblewrap sandbox works (Linux and WSL), see [core layers](#core-layers); without it `/provider` shows the Claude
   sign-in row disabled with that reason and lists the providers usable instead. Alpha.62 added text chat; since alpha.63
   subscription chat uses deckent tools under policy and approval. The CLI's built-in tools stay disabled; the deckent MCP bridge is available after verification. *Workaround where the sandbox is missing:* use an Anthropic API key.
+- **A subscription sign-in folder outside deckent’s state can serve isolated one-shot model calls.** `deckent models connect --config-dir`
+  accepts the folder after its usual preflight. Governed chat with tools and workers require a sign-in folder inside deckent’s state.
+  From the owning person’s terminal, run `deckent models login --connection <connection>` without `--config-dir`, then reconnect the same
+  model with `deckent models connect` without `--config-dir`.
 - **Terminal chat needs a model connection and, for a paid API, a budget.** Claude and ChatGPT (Codex CLI) subscriptions support deckent tool chat;
   a paid API turn without a scope budget is refused. *Workaround:* sign in with Claude or ChatGPT in `/provider`, or
   connect an API key there, set a budget and choose `/model`.
@@ -410,16 +592,16 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   were recorded as refused with no worker event visible; a later parallel attempt there was refused as well. In one run on a
   real-account beta.2 installation (2026-11-16) the worker called no write tool and reported a read-only workspace. Claude: on the beta.1.2 recording installation a worker's file was accepted on exit code and delivered (the third
   recording in the README); that run's tool calls were not verified from a transcript, and no Claude worker run on beta.2 is on record. Source reading, not seen in a run: on the
-  Codex path a worker run ends at its ninth tool call in beta.2 (the Claude path is unverified). On main (unreleased),
+  Codex path a worker run ends at its ninth tool call in beta.2 (the Claude path is unverified). In beta.2.1,
   worker instruction v6 tells the worker to use deckent’s tools in its work area and to report the actual result of a refused
   or waiting call. The bridge reserves 128 one-MiB call frames. These limits describe the configured budget. The examined
   work tree lacked `node_modules`, so the check commands that need it could not run there; `npm` and `node` commands of a worker ask for a card that only a person at an interactive terminal can answer, inside the
   worker's own time. A Run parked before its worker started keeps the sign-in's single slot until it is cancelled (`deckent run cancel`);
   chat and planning on that sign-in stop meanwhile.
 - **Native worker read limit.** In beta.2, a `service.responseMaxBytes` above 1 MiB prevents native CLI workers from
-  starting. In beta.2, set the limit to 1 MiB and restart the service. This limits service responses to 1 MiB. Main (unreleased) caps native worker read-tool results at 1 MiB while using the configured service limit
+  starting. In beta.2, set the limit to 1 MiB and restart the service. This limits service responses to 1 MiB. beta.2.1 caps native worker read-tool results at 1 MiB while using the configured service limit
   for transport. See the [first-worker check](ai-install.md#prepare-and-install) for readiness.
-- **Work proposed by the AI is admitted but not started (beta.2; fix admitted for beta.2.1).** When the chat AI or an AI client over MCP
+- **Work proposed by the AI is admitted but not started (beta.2; fixed in beta.2.1).** When the chat AI or an AI client over MCP
   proposes work and you approve the card, the Run is admitted and listed, but the service does not advance it (the chat case was shown by a throwaway source probe that is not in the
   repository; the MCP case is a source reading; neither was tried on an installed release). Start the work with `/do` in the terminal or `deckent do --request` instead.
 - **Subscription workers without Docker (alpha.63, R8b; author evidence, real-account and BeUser acceptance open).** A Claude or Codex CLI
@@ -518,6 +700,27 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `deckent models catalog register --file`.
 - **deckent cannot see provider-side settings.** For OpenRouter it cannot see the "Prevent overrides" plugin setting or your
   OpenRouter credit limit. *Workaround:* check both yourself before the first paid call.
+- **Running a stopped connect again does not finish what it left (beta.2.1).** A connect that changes the catalog moves this scope's other
+  active models to the new catalog revision. If it stops part-way, a model can stay on at the older revision. Running the same connect
+  again completes only its own steps (for example its model's missing profile or activation); it does not move that other model. When the
+  connect completes, its result names each model of the connected channel left behind that was read successfully under your own inspect
+  permission, with what the `deckent models activate …` command needs: the CLI and the terminal's provider window show the command,
+  `--json` and MCP give its values. Each row is re-read with your own permission just before it is added to the result (rows are not
+  checked at one common instant): a model is named only if that direct read still shows it on at the same activation revision and its
+  current binding still has the shown catalog revision and digest; a refusal, a failed read or any difference leaves it out. It cannot say why the earlier connect stopped. When the earlier connect stopped before its own audit record, that
+  record stays missing. Models of other channels are not named there; `/model` shows the ones you may see. Over MCP the longer result can
+  pass the configured response size: the connect has still completed, but the caller gets `MCP_RESPONSE_LIMIT` instead of the result.
+  *Workaround:* run the named `deckent models activate` command. After `MCP_RESPONSE_LIMIT`, read the model's activation
+  (`inspect_model_activation`) and its current binding (`inspect_model_binding`: the current catalog revision and binding digest the
+  command needs), or use `/model`.
+- **A flag value that starts with `-` is refused by `deckent models activate` and `models connect`.** Scope, provider and model ids may
+  start with `-`, but the command-line parser takes a separate argument value that starts with `-` (such as `--scope -ops` or
+  `--model -m`) for a flag and refuses it with `CLI_USAGE`, so a shown activate command for such an id does not run. A value that only
+  contains such an id, as in `models connect --reference provider@1/-model@1`, is accepted. *Workaround:* call the SDK's
+  `admitModelActivation` as the person at an unmarked terminal. In the `/model` panel, Turn off and then Turn on also works, but only
+  while the stored activation's binding digest is still the current one; otherwise Turn off is refused with
+  `MODEL_ACTIVATION_BINDING_CONFLICT` (the panel offers Turn on only for a model that is off). MCP `admit_model_activation` is not a
+  route: it needs the terminal witness, which MCP cannot give.
 - **MCP trust from before alpha.48 is asked again once.** Trust for project and local MCP servers moved out of the project
   folder into the deckent global root, so a repository can no longer ship it. A server trusted before alpha.48 waits for its
   card (`mcp list` reason `trust-moved`); `deckent mcp approve <name>` on a terminal shows it (`--yes` does not skip it), and
@@ -600,13 +803,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   configured work target's id (the Run does not record it; Slice 1 of work targets). A target changed in configuration between the card and
   admission is checked again (`work-target/use`) but is not named on the card. *Workaround:* do not change `execution.workTargets` while a
   Run card is open.
-- **Work proposed in chat produces no card when chat and the planner (Brain) share one single-slot subscription sign-in.**
+- **In beta.2, work proposed in chat produces no card when chat and the planner (Brain) share one single-slot subscription sign-in.**
   By source reading, the running chat turn holds that sign-in's only slot, so the planner's own call inside the turn is
   refused and no card or Run appears. Seen once in a sandbox walk on a build of main (not on installed beta.2): of two
   attempts, one stopped on configuration and one on this capacity refusal; the person saw a general tool error. `/do` is a
   separate call outside a chat turn and is not part of this nesting. A Brain on another sign-in or on an API connection
-  avoids the clash by source reading; that path has not been walked. Planning inside the chat turn is decided for beta.2.1
-  and not built yet. *Workaround (not walked):* use `/do`, or set the Brain to a model on another sign-in or API connection.
+  avoids the clash by source reading; that path has not been walked. beta.2.1 plans such work inside the chat turn when the
+  chat's model supports it: one call, one draft, one card; installed acceptance remains open. *Workaround on beta.2 (not walked):* use `/do`, or set the Brain to a model on another sign-in or API connection.
 
 ## Budgets and spend
 
@@ -707,6 +910,77 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   rolled back with `deckent task integration-rollback --scope <id> --run <id> --task <id>` (the delivered row prints it; `--task` may be
   left out only when the Run has one delivered task); it writes only while
   every file still holds the delivered content.
+- **A delivery window keeps an unknown outcome only for its terminal session.** In the `/deliver` window a delivery or adoption
+  is held when its call ends with an error after you answered yes to its card, or when a repeat of a held one ends with an
+  error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `r` after a moved-base
+  refusal while no command of that result is held and the queue can take it (a work target is configured and its branch is not
+  one the queue refuses; a files conflict whose task request is recorded sends `r` to `/do` instead); it is held from the moment
+  the window hands its request to the runtime client: every error after that keeps it held, `RUNTIME_SERVICE_STOPPING` and a
+  client that never reached the service included; only the runtime service refusing that first send as busy
+  (`RUNTIME_SERVICE_BUSY`) does not. While a command is held nothing else starts for that result: its own step (opened again by
+  `/deliver`, whose row and window title name the task and that its outcome is not known yet) shows what its `y` sends again (a
+  delivery's files with the last card answered yes in this terminal, named as that card and not as a write: for a delivery to a
+  reference its reference, base and commit, for a delivery into your files its base and preview; below them, when its preview
+  had them, the worker report, acceptance, verification, model and risk lines of that earlier preview, labelled as from it and
+  not read again; an adoption's branch and delivered commit, named as the adoption request `y` repeats, with the verification
+  Run and its kind that its first send carried, or "Sent without a verification Run." when that send named none (the
+  installation configures no verification, or it is optional and adopting without a Run was chosen); a queue preparation's
+  Attempt, branch and re-attempt intent, handed to the runtime client, and below them the preview or the worker's retained patch
+  that the window showed before it was sent, headed with its own Attempt and, when the request names another Attempt, a line
+  naming both; nothing more when it showed neither) and `y` repeats that same command; the step shows no fresh yes/no line,
+  because its effect may already have happened; a refused step offers only `r` and Esc, and `/deliver` opens the command's own
+  step with `y` again (for a delivery or adoption only once this terminal passes the person check; until then the reopened step
+  is refused again); `r` only shows whether deckent's record lists that command as delivered (a delivery into your files as
+  written there, with no commit) or adopted for this Attempt, that this view does not confirm it, or that the record could not
+  be read, and settles nothing (for a queue preparation it names a ticket with the same id, Attempt and branch; the ticket view
+  does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
+  result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
+  only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
+  and retrying that result as a new command needs a restart (beta.2.2 item). After a restart the id is gone: the window no
+  longer holds it, and a result still awaiting delivery is offered again and its `y` sends a new command; a result delivered to
+  a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
+  when the installation configures verification, a verification step (where optional verification also offers adopting without a
+  Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
+  an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
+  same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
+  *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
+  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing.
+- **Delivery window and queue confirmation limits remain (beta.2.2 items).** A queue preparation's first send uses the task's
+  latest Attempt, the work target branch and the re-attempt setting, each resolved when it starts (`y` or `r` above), not when
+  its step was drawn: the step does not name that branch and its Attempt and any re-attempt line reflect the moment it was
+  drawn, so a newer Attempt or a configuration change in between sends the current Attempt, branch and intent (the later
+  publication and adoption cards still show their exact target). Before any ticket exists, that ready step also keeps the direct
+  delivery's wording (its summary's Yes/No line and its hint say that `y` checks, prepares and delivers), but its first `y` only
+  prepares a queue ticket; publication and adoption each still need their own card. Opening a result already delivered says
+  "Checking the patch against the current source…" while it loads, although that load only reads the configuration and the
+  retained patch. After a queue confirmation the window keeps the outcomes the confirmation returned, one per ticket it reached:
+  an early stop returns none for the tickets after it, so its count is of the returned outcomes, not of the confirmed batch. It
+  shows those saved outcomes in every failed step of that window while it keeps them and no command of that result is held,
+  whichever call failed (a later ticket read, a later confirmation or the read of the reopened ticket), and writes them to the
+  transcript only when the window closes from such a step; a failed ticket read shows only its read error, the ticket as last
+  read and those saved outcomes, with no next-step sentence, and a failed step says to press `r` only while the ticket as last
+  read waits on the service or a reconciliation, or when the ticket can no longer be read at all (that line says `r` reads it
+  again, whatever state the ticket was last read in); a window that closes from its ticket's status step writes that ticket's
+  last read state and next action (none once it settled) and the other returned outcomes nowhere. A ticket's status step offers
+  `y` in every state, but `y` acts only while the ticket awaits confirmation; while a confirmation or preparation runs, the step
+  says to press `r`, but `r` reads nothing until that call ends. A confirmation that ends with an error shows the ticket's last
+  read state, the saved outcomes the window keeps and the error's own next step when it has one that does not say nothing was
+  written, never "Nothing more was written" (a reference may have been written before its acknowledgement was lost); it keeps
+  the preview or the worker's patch the window showed before, headed with its Attempt (and both Attempts when the ticket names
+  another) and with its diffs still readable. The command-line `deckent task integration-queue-confirm` prints "not published"
+  for every ticket whose result returned no settled publication, which does not prove that no reference was written, and for
+  every rollback item, whose flag is always false and says nothing about whether the rollback succeeded (its state says that);
+  its heading "Confirmed batch: S of N ticket(s) settled" counts in N the outcomes the service returned, not the tickets
+  confirmed, so three confirmed tickets whose first one was refused or left not known print "0 of 1" (the command's output is
+  unchanged). While a ticket awaits confirmation, its summary's Yes/No line says the target moves, but `y` on that step only
+  opens the exact publication card; a separate adoption card and its successful execution still come before a branch moves. When
+  the window shows the exact card of an adoption that is not held (its first send) because it differs from the branch step and
+  that card is answered no or times out, the step says "Nothing was written. The task still awaits delivery; /deliver opens it
+  again." although the delivery is recorded (its closing line names the recorded delivery). A fresh verification step is headed
+  with the verification kind read when the result's step was drawn, while its Run list and the adoption's first send read the
+  configured kind again, so a configuration change in between can list and send Runs of the new kind under the earlier kind's
+  heading (the adoption still checks the kind and commit it sends). That Run list reads at most 200 of the scope's Runs, and a
+  list that is empty, or whose read failed, still says that no accepted Run of that kind exists in this scope.
 - **Working-tree delivery (solo projects) has open limits.** With no work target and no adoption targets, a delivery yes writes
   into your files (`execution.deliveryMode`; set `reference` to keep the Git reference path). It runs only on Linux and only when
   the project folder is the repository's top folder; elsewhere the Run is refused before it starts (`PATCH_WORKING_TREE_UNSUPPORTED`,
@@ -731,7 +1005,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (`PATCH_UNSAFE`, alpha.64). *Workaround:* `deckent config set execution.deliveryMode reference`.
 - **A `.git` folder that group or others may write refuses delivery, and installed beta.2 does not say why.** Delivery into
   your working tree stops with `PATCH_UNSAFE` when the repository's Git directory is writable by group or others (for example
-  an account whose umask is 0002). The check is deliberate and stays. On main (not installed yet) the refusal names the folder
+  an account whose umask is 0002). The check is deliberate and stays. In beta.2.1 the refusal names the folder
   and the terminal offers the person one card to narrow the root folder's permissions; deckent never narrows them for an AI
   caller. Seen in one sandbox walk on a Codex worker; not walked again on an installed build. *Workaround:*
   `chmod go-w <repository>/.git`.
@@ -753,7 +1027,15 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `--command-id`. In the terminal `/do` continues by itself.
 - **Answering a worker's question.** In `/runs` press `a` on the Run: Tab writes the answer and a single `y` sends it. On the
   command line: `deckent run resume --scope <id> --id <run> --command-id <id> --expected-revision <n> --task <id> --answer <text>`.
-- **Autonomous delivery is designed but off.** Every delivery and adoption needs your `y` in a verified terminal.
+- **Autonomous delivery is designed but off.** Every new delivery, adoption and rollback needs your `y` at an interactive terminal
+  whose process carries no AI-agent or CI marker: `deckent task integration-deliver|integration-adopt|integration-rollback`,
+  `deckent task integration-queue-confirm` and the terminal's `/deliver` window. In a marked terminal you can still preview a delivery,
+  prepare a queue ticket and read its status; the `/deliver` window there shows the refusal instead of the delivery or adoption
+  question, and a direct delivery's changes stay viewable. Confirm the same ticket from your own unmarked terminal. A queued delivery still asks
+  twice (publish, then adopt) and a rollback ticket once. An effect that was already published settles its receipt without a new
+  answer. In the queue the deckent client checks the marker; the runtime service verifies the connecting process's terminal, identity
+  and single-use challenge but cannot see its marker, so a process of your account that drops its marker or imitates a terminal is not
+  stopped there.
 - **A held Run keeps its pool slot until you resume.** When a hold is laid over another park (progression failed, environment not
   ready, quota exhausted and the others), progression stops and the active or unresolved task keeps its pool slot until `deckent run
   resume`; holds that only stop new reservations keep the slots of tasks that are already running, by design. `/runs`, the `/run`
@@ -808,7 +1090,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 
 ## Installation moved
 
-Beta.2 also reads attachment v2 and registration v3 (including lineage) without repairing them. L2 locations require the same root, inode and filesystem identity; a missing producer never falls back to the device number. After rollback, revoke, detach and unregister remain available on v3 records, preserving their version and other fields. Attaching a new project, relocation (`--relocate`), re-registering after unregister, restoring a revoked project, changing model leases (including a lease-only revoke), tier-`all` uninstall in an attached folder and shared backup restore are refused with `PROJECT_ATTACHMENT_NEWER_RECORD`; use the newer version for these steps. A half-reconciled local reference still refuses with `PROJECT_ATTACHMENT_DENIED`. Stop all newer-version processes before rolling back. A disk renumbering still requires the person for a source with attached folders in beta.2; the complete person-free repair belongs to beta.2.1. The existing legacy v1/v2 size limit is unchanged: a near-cap record can still refuse revoke/detach (+1 byte per active state) or unregister (+24 bytes for an absent member).
+Beta.2 also reads attachment v2 and registration v3 (including lineage) without repairing them. L2 locations require the same root, inode and filesystem identity; a missing producer never falls back to the device number. After rollback, revoke, detach and unregister remain available on v3 records, preserving their version and other fields. Attaching a new project, relocation (`--relocate`), re-registering after unregister, restoring a revoked project, changing model leases (including a lease-only revoke), tier-`all` uninstall in an attached folder and shared backup restore are refused with `PROJECT_ATTACHMENT_NEWER_RECORD`; use the newer version for these steps. A half-reconciled local reference still refuses with `PROJECT_ATTACHMENT_DENIED`. Stop all newer-version processes before rolling back. A disk renumbering still requires the person for a source with attached folders in beta.2; in beta.2.1 an authorized write reconciles a supported device-only change at such a source, while repeated-target repair and installer replay across a reconciled target remain open. The existing legacy v1/v2 size limit is unchanged: a near-cap record can still refuse revoke/detach (+1 byte per active state) or unregister (+24 bytes for an absent member).
 
 beta.2 is the reader release (R): the existing device-number rule and F1 interruption remain unchanged. It can read the machine-strength binding v3 prepared for beta.2.1 (R+1), comparing the persistent filesystem identity only where its producer is proven (Linux ext4). beta.2 never writes v3. After rolling back from R+1, a matching v3 record is read without rewriting it; `init identity --keep/--new` refuses it with `INSTALLATION_IDENTITY_NEWER_BINDING`. Use the newer version or restore the older identity record from backup. Doctor reports filesystem identity availability; it does not enable the new writer.
 
@@ -852,6 +1134,14 @@ installation; this beta may offer no way out there short of restoring a backup. 
 is planned for beta.2.1. beta.2 is the reader release; it does not repair registered-source recovery.
 
 
+### Beta.2.1 binding writer candidate
+
+An authorized scoped write can upgrade a matching retained binding when the capture includes both machine and verified filesystem identity. The installation ID is preserved. A refused scoped write keeps the identity bytes and creates no first copy. The first compatible record is retained as `identity.pre-v3.json` beside `identity.json`. Ordinary backup and restore carry both files. Deeper rollback requires the writer-capable release, a stopped plain installation, verified current and first-copy digests, and evidence that the selected older reader accepts the retained record. Managed replacement requires the same installation ID in both files. A `--new` copy cannot restore its predecessor's ID.
+
+A witnessed `deckent terminal attach --relocate --scope <sourceScope> --apply` keeps the registered source ID after a genuine move. Authorized source writes can also reconcile supported device-only changes. A later attachment uses the reconciled source. A crash between publication of registration and identity can leave the source unavailable on beta.2. On that half-written state, beta.2 refuses `--keep` at the registered source and `--relocate` on the v3 registration. Return to beta.2.1 for recovery against the fresh source evidence. A witnessed move interrupted at the same point can be retried through the witnessed relocation command once the old root is proved absent.
+
+Repeated-target repair and installer replay across a reconciled target remain separate work. The beta.2 binary switch and installed recovery walks require release acceptance.
+
 Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
 
 - Any copy retaining machine id (including a configured identity file), path and root inode passes as device-only:
@@ -884,7 +1174,7 @@ or renew project trust.
 
 ### Rebinding audit reader and rollback
 
-beta.2 reads `installation-rebind` v1; beta.2.1 writes it. Each scope reads its own sealed copy. An intent
+beta.2 and beta.2.1 read `installation-rebind` v1; beta.2.1 does not write it yet. Each scope reads its own sealed copy. An intent
 without a later succeeded record means starting, never failed. Source success covers only its own records;
 projects may still be waiting. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit
@@ -892,6 +1182,22 @@ page with `AUDIT_INTEGRITY`; never prune these records. A policy rule id appears
 in the policy file, as in every other audit record; do not put private text in rule ids.
 
 ## Recovery and upgrades
+
+- **Before switching from beta.2.1 to beta.2, withdraw reusable package allowances while on beta.2.1.**
+  From each affected project with the approved work target and profile selected, run these commands with
+  the affected scope and task kind. Complete the withdrawal card and repeat for each allowance.
+
+  ```sh
+  deckent config get toolchains.packageAllowances --json
+  deckent coding template --withdraw-dependencies --kind <kind> --scope <id>
+  deckent config get toolchains.packageAllowances --json
+  ```
+
+  The last withdrawal removes `toolchains.packageAllowances` from the managed project setting. Verify that the
+  setting is absent before switching binaries. For an exact retry of withdrawal, pass the same UUID with
+  `--command-id <uuid>`. If a setting remains or the original target or profile cannot be selected, keep beta.2.1
+  while resolving the cleanup. beta.2 refuses the new setting on load. After cleanup, the open Run and
+  historical evidence remain, and beta.2 refuses execution of the package-bearing Attempt.
 
 - **Before rolling back from beta.2 to beta.1.2, remove the paid-usage key while still on beta.2.** In each project where you set it, run:
 
@@ -905,8 +1211,8 @@ in the policy file, as in every other audit record; do not put private text in r
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
 - **Upgrade in order: beta.2 → beta.2.1 → beta.2.2, without skipping a release.** beta.2 is the reader release; it creates none
-  of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1; the
-  paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
+  of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except the rebinding audit record
+  and plan-usage v2 for model calls, which beta.2.1 does not write yet; the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
   The personal secret store wave, delegation that does not travel with a copy, and control of `init identity --new` have
   readers in beta.2.1 and writers in beta.2.2. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
 - **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
@@ -914,10 +1220,17 @@ in the policy file, as in every other audit record; do not put private text in r
   listed under “Installation moved”; they need beta.2.1 again. Shared beta.2.1 backups cannot be restored on beta.2; an older
   shared backup is also refused if the current registration is v3. An uninstall begun on beta.2.1 with its last step pending
   keeps its hold. A crash between the registration and identity writes can leave the installation unusable on beta.2 until
-  beta.2.1 returns; a half-reconciled attached folder refuses with `PROJECT_ATTACHMENT_DENIED`. Replaying `init --policy --apply`
-  in a reconciled attached folder reports CHANGED on beta.2. Going further back to beta.1.2 makes every invocation recorded
+  beta.2.1 returns; a half-reconciled attached folder refuses with `PROJECT_ATTACHMENT_DENIED`. Re-running
+  `deckent init policy --scope <id> --apply` in an attached folder whose first publication completed with a valid
+  shared-registration configuration is refused with `INSTALLATION_PUBLICATION_CONFLICT` (exit 78) on beta.2 and on beta.2.1 alike;
+  an interrupted publication can report another error. The attached folder's route is `deckent terminal attach`; applying the
+  attachment can also be refused on a target whose disk number was repaired, even where its preview succeeds.
+  Going further back to beta.1.2 makes every invocation recorded
   with plan-usage v2 fail on read with `MODEL_INVOCATION_CORRUPT`, whole audit pages with the new subjects fail with
   `AUDIT_INTEGRITY`, and worker transcripts containing `cli.observation` fail as a whole. Never prune the new audit records.
+- **The setup wizard's execution-permission preview can leave SQLite sidecar files.** Its own scoped read opens the source and target
+  ledgers; beside a cleanly closed ledger it can leave `ledger.db-shm` and an empty `ledger.db-wal`. This is the preview's read, not
+  the first-publication witness (which reads a private copy), and it changes no record.
 
 - **A configuration without Docker settings cannot be read by an older build (alpha.63, R8b).** Once `execution` holds only `git`, a build
   before alpha.63 refuses the config with its strict schema and does not open. *Workaround:* to go back, restore the pre-upgrade backup.
@@ -1035,6 +1348,35 @@ in the policy file, as in every other audit record; do not put private text in r
   clones are sparse); Codex and Cursor `disabled` kinds are refused by alpha.52; have an empty delivery queue at the switch (tickets
   are titled differently); the alpha.52 audit verify does not see the shadow store (it is outside the chain). If the Cursor catalog was
   registered for alpha.53 profiles, restore the backup. Ledger v59 and runtime protocol v29 did not change.
+
+### AI work after the beta.2.1 upgrade (119)
+
+The first policy does not grant AI execution permission. When a service Run diagnosis says that permission is missing,
+a person should preview it at their own plain terminal (outside an AI tool's terminal):
+
+```sh
+deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview
+```
+
+Check the named AI identity, scopes and broad permission before using the same command with `--apply`
+in place of `--preview`. An explicit company denial or approval requirement needs an authorized administrator's review;
+adding an allow may not resolve it. This permission is not restricted to the AI's own proposals.
+
+Use `/runs` (Enter for details), `deckent run inspect --scope SCOPE_ID --id RUN_ID` or `deckent doctor` to read the
+current service observation. The cause includes actor, scope and missing permission cells. `attempt/all` is coverage for
+not-yet-reserved attempts, not an invented Attempt id. A missing, stale or unavailable observation says unknown;
+recorded Run state remains separate. No observation is stored in the Run record. Eligible means current progression
+prerequisites, not proof of launch or acceptance; model, login and network checks remain separate.
+
+An AI proposal approved but not started before a service restart must be proposed again. If a Run was recorded,
+cancel it under your own permissions with `deckent run cancel --scope SCOPE_ID --id RUN_ID`, then make a new proposal
+through the service and answer the new card. A missing service-session start record does not establish when the Run
+was created. A card opened earlier but genuinely answered fresh through the new service can still admit fresh work.
+If AI cancel permission is also missing, the service may be unable to park the Run durably; applying permission alone
+does not restart that suspended Run. Your hold (`h` or `deckent run hold --scope SCOPE_ID --id RUN_ID`) and cancel
+use your own current permissions and can themselves be refused. Started or uncertain work stays under maintenance;
+cancellation neither proves worker termination nor settles uncertain effects. Revocation does not undo past effects.
+Assembled-release and real-account journey acceptance remain open.
 
 ## Core layers
 
@@ -1220,6 +1562,9 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   warning; no answer within the detection deadline reads "not tested". `deckent init`'s own final check does not repeat this probe.
   The interactive doctor offers only fixes that an existing product command applies (today: the worker tool update); making the
   installation folder private waits for its policy action, so that row shows the `chmod 700 <folder>` step to run yourself.
+  The opening summary in text, JSON and `/doctor` reports installation health and first-worker readiness separately. When there is
+  no worker pool, run `deckent` and open `/setup`. If the registry already names a pool, preview its setup with
+  `deckent init pool --scope <scope> --preview` and follow the apply step it prints.
 - **Commands that read the installation start in about 0.45–0.6 s** (`doctor`, `config`, `operation`, `approval`, `run`, the terminal)
   on a 16-core host, because Node loads ~1400 modules; `--version` and help start in about 0.12 s. Faster starts for the other
   commands are an open owner decision after beta (bundling or a module-boundary change).

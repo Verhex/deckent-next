@@ -10,8 +10,8 @@ import { userInfo } from 'node:os';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { loadMonitorSurface, monitorSlash } from '#surfaces/core/monitor/index.js';
-import { optionalField, DeckentError, ErrorRegistry, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort } from '#engine/index.js';
+import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
 import { prefersAsciiGlyphs, runTerminalWorkline, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, type TerminalThemeSetting, type WorklineStartup, buildWorklineBridgeSnapshot, streamLineTurn, boundAgentHistory, boundChatHistory, bindSessionScope, type AgentChatMessage, type ChatTurnMessage, type TurnDelta } from '#surfaces/core/terminal/index.js';
 import { fillTemplate, plainText, projectHumanText, shortenHomePath } from '#surfaces/core/terminal-render/index.js';
 import { slashWindowLabels, worklineLabels, terminalStartupLabels } from '#surfaces/core/terminal-labels/index.js';
@@ -32,16 +32,27 @@ import { policyPanelPort } from './policy-panel.js';
 import type { TerminalLaunchContext, TerminalLaunchPorts } from './context.js';
 import { terminalAdminPorts, spendRecoveryView } from '#surfaces/core/terminal-admin/index.js';
 import type { ProjectIdentity, PermissionMode, ModelReference, BrainPlanObserver, BrainPlanProgress } from '#domain/index.js';
-import type { TerminalChatPlanView } from './terminal-chat.js';
+import type { TerminalChatPlanView, TerminalChatTurnResult } from './terminal-chat.js';
 import { providerDisplayName } from '#surfaces/core/terminal-provider/index.js';
 const DEFAULT_HISTORY_MESSAGES = 40;
-/** Refusals of the identity write admission that leave the interactive view usable (nothing was created; no authority is implied). */
+/** Identity write refusals after which a read-only identity observation can still let the view open. */
 const ADMISSION_DEFERRED = {
   POLICY_UNAVAILABLE: (locale: Locale) => t('terminal.admission.policyUnavailable', {}, locale),
   POLICY_DENIED: (locale: Locale) => t('terminal.admission.policyDenied', {}, locale),
   SCOPE_UNKNOWN: (locale: Locale) => t('terminal.admission.scopeUnknown', {}, locale),
   ATTEMPT_STORE_VERSION: (locale: Locale) => t('terminal.admission.ledgerUpgrade', {}, locale),
 } as const;
+function membershipFailureDetails(readError: unknown, sourceRepair: SourceRepairKind | undefined, locale: Locale): readonly string[] {
+  const lines: string[] = [];
+  if (sourceRepair === 'device-only') lines.push(t('terminal.admission.sourceBindingUpdated', {}, locale));
+  if (sourceRepair === 'registration-only') lines.push(t('terminal.admission.sourceLocationUpdated', {}, locale));
+  let code = 'QUERY_UNEXPECTED_FAILURE';
+  try {
+    const candidate = (readError as { code?: unknown } | null | undefined)?.code;
+    if (typeof candidate === 'string' && isCodedError(readError, candidate) && ErrorRegistry.has(candidate)) code = candidate;
+  } catch { /* A secondary diagnostic cannot replace the primary refusal. */ }
+  return [...lines, code];
+}
 const UNADMITTED_CUSTODY_LABEL = 'unadmitted';
 function ttyState(context: TerminalLaunchContext) {
   const stdin = context.stdin ?? process.stdin;
@@ -66,11 +77,12 @@ function yesNo(value: boolean, locale: Locale): string { return value ? t('termi
 function chatTarget(plan: TerminalChatPlanView | null, locale: Locale): string {
   if (!plan || !plan.reference) return t('terminal.chat.notConfigured', {}, locale);
   const model = `${plan.reference.providerId}/${plan.reference.modelId}@${plan.reference.modelVersion}`;
-  return plan.status === 'ready' ? model : `${model} · ${t('terminal.chat.modelNotDeclared', {}, locale)}`;
+  return plan.governedUse ? `${model} · ${t('headless.governedUse.notReady', {}, locale)}` : plan.status === 'ready' ? model : `${model} · ${t('terminal.chat.modelNotDeclared', {}, locale)}`;
 }
 
 function renderStatus(payload: ReturnType<typeof statusPayload>, locale: Locale): string {
   const { tty, inference, chat, projectId, installationId, identity } = payload;
+  const limit = chat?.governedUse ? headlessGovernedUseText(locale, chat.reference?.providerId) : null;
   const unavailable = (reason: 'not-created' | 'unsupported') => reason === 'not-created'
     ? t('terminal.identity.notCreated', {}, locale) : t('terminal.identity.unsupported', {}, locale);
   return [
@@ -83,7 +95,7 @@ function renderStatus(payload: ReturnType<typeof statusPayload>, locale: Locale)
         endpoint: inference.endpoint ?? t('terminal.value.none', {}, locale) }, locale)
       : t('terminal.status.inferenceAbsent', {}, locale),
     t('terminal.status.chat', { target: chatTarget(chat, locale) }, locale),
-    chat?.tools === 'available' ? t('terminal.admin.model.toolsSupported', {}, locale) : chat?.tools === 'none' ? t('terminal.admin.model.toolsUnsupported', {}, locale) : t('terminal.admin.model.toolsUnknown', {}, locale),
+    ...(limit ? [limit.text, limit.next] : [chat?.tools === 'available' ? t('terminal.admin.model.toolsSupported', {}, locale) : chat?.tools === 'none' ? t('terminal.admin.model.toolsUnsupported', {}, locale) : t('terminal.admin.model.toolsUnknown', {}, locale)]),
     t('terminal.status.hint', {}, locale),
   ].join('\n');
 }
@@ -137,9 +149,9 @@ function panelProps(root: string, scopeId: string, context: TerminalLaunchContex
 }
 
 /** Line mode is the degraded adapter: it works piped (one turn per input line) and prompts only on a terminal. */
-async function runSession(locale: Locale, context: TerminalLaunchContext, turn: (messages: readonly ChatTurnMessage[], signal?: AbortSignal) => Promise<string>,
+async function runSession(locale: Locale, context: TerminalLaunchContext, turn: (messages: readonly ChatTurnMessage[], signal?: AbortSignal) => Promise<TerminalChatTurnResult>,
   historyMessages: number, interactive: boolean, status: () => Promise<string>, known: Parameters<typeof projectHumanText>[2],
-  stream?: (messages: readonly AgentChatMessage[], signal: AbortSignal | undefined) => AsyncIterable<TurnDelta>, instructionSources?: () => readonly string[]): Promise<void> {
+  stream?: (messages: readonly AgentChatMessage[], signal: AbortSignal | undefined) => AsyncIterable<TurnDelta>, instructionSources?: () => readonly string[]): Promise<ExitCode> {
   // The rich view's one projection (B7 record redaction, controls removed, B8 hidden marks) on every model-written line.
   const project = (text: string, kind: 'exact' | 'prose') => plainText(projectHumanText(text, kind, known).spans);
   const stdin = context.stdin ?? process.stdin;
@@ -147,6 +159,7 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
   const rl = createInterface({ input: stdin, ...(interactive ? { output: process.stdout } : {}), terminal: interactive,
     prompt: t('terminal.session.prompt', {}, locale) });
   const system = { role: 'system' as const, content: t('terminal.chat.systemPrompt', {}, locale) };
+  let unsupportedCommand = false, turnFailed = false;
   let history: readonly ChatTurnMessage[] = [system];
   // Streaming path (the service's agent turn): the history is the agent's own (tool messages included), written as the turn appends.
   let agentHistory: readonly AgentChatMessage[] = [system];
@@ -157,9 +170,11 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
       if (trimmed === '/exit' || trimmed === '/quit') break;
       if (trimmed === '/context') { for (const line of instructionSources?.() ?? []) emit(line, sinks); }
       else if (trimmed === '/status') { emit(await status(), sinks); }
-      else if (trimmed === '/help') { emit(t('terminal.session.help', {}, locale), sinks); } // KER-09: line mode's own commands, on stdout
-      else if (trimmed.startsWith('/')) emit(t('terminal.notice.error', { text: t('terminal.session.unknown', { command: trimmed.split(/\s/u)[0]! }, locale) }, locale), { ...sinks, level: 'error' }); // local, never sent to the model
-      else if (trimmed.length > 0) {
+      else if (trimmed === '/help') { emit(`${t('terminal.session.help', {}, locale)}\n${t('terminal.session.exitStatus', {}, locale)}`, sinks); }
+      else if (trimmed.startsWith('/')) {
+        unsupportedCommand = true;
+        emit(t('terminal.notice.error', { text: t('terminal.session.unknown', { command: trimmed.split(/\s/u)[0]! }, locale) }, locale), { ...sinks, level: 'error' }); // local, never sent to the model
+      } else if (trimmed.length > 0) {
         if (stream) {
           const messages = boundAgentHistory(system, [...agentHistory, { role: 'user', content: trimmed }], historyMessages);
           const stop = new AbortController(), signal = context.signal ? AbortSignal.any([context.signal, stop.signal]) : stop.signal;
@@ -167,10 +182,12 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
             const turn = await streamLineTurn(stream(messages, signal), { out: context.stdout ?? process.stdout, err: context.stderr ?? process.stderr, cancel: () => stop.abort(), ...(known ? { knownSecrets: known } : {}), project,
               toolLine: call => t('terminal.line.tool', { name: call.name, target: call.target ?? '-', status: call.status ?? '-', ms: call.ms ?? 0 }, locale),
               approvalLine: summary => t('terminal.line.approvalRefused', { summary }, locale) });
+            turnFailed ||= turn.approvalRefused || turn.finish !== 'stop';
             // Only a finished turn continues the conversation; a cancelled or failed one leaves the question without an answer.
             agentHistory = turn.finish === 'stop' || turn.finish === 'length'
               ? boundAgentHistory(system, [...(turn.compacted ? [system, ...turn.compacted] : messages), ...turn.appended], historyMessages) : messages;
           } catch (error) {
+            turnFailed = true;
             agentHistory = messages;
             emit(t('terminal.notice.error', { text: errorText(error, locale) }, locale), { ...sinks, level: 'error' });
           }
@@ -179,10 +196,12 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
         }
         const messages = boundChatHistory(system, [...history, { role: 'user', content: trimmed }], historyMessages);
         try {
-          const reply = await turn(messages, context.signal);
-          history = boundChatHistory(system, [...messages, { role: 'assistant', content: reply }], historyMessages);
-          emit(project(reply, 'prose'), sinks);
+          const { text, truncated } = await turn(messages, context.signal);
+          history = boundChatHistory(system, [...messages, { role: 'assistant', content: text }], historyMessages);
+          emit(project(text, 'prose'), sinks);
+          turnFailed ||= truncated;
         } catch (error) {
+          turnFailed = true;
           history = messages;
           emit(t('terminal.notice.error', { text: errorText(error, locale) }, locale), { ...sinks, level: 'error' });
         }
@@ -191,9 +210,10 @@ async function runSession(locale: Locale, context: TerminalLaunchContext, turn: 
     }
   } finally { rl.close(); }
   if (interactive) emit(t('terminal.session.closed', {}, locale), sinks);
+  return unsupportedCommand ? EXIT_CODES.usage : turnFailed ? EXIT_CODES.error : EXIT_CODES.success;
 }
 
-export async function terminalCommand(argv: readonly string[], context: TerminalLaunchContext, ports: TerminalLaunchPorts): Promise<void> {
+export async function terminalCommand(argv: readonly string[], context: TerminalLaunchContext, ports: TerminalLaunchPorts): Promise<ExitCode | void> {
   const parsed = (await import('#surfaces/core/terminal-onboarding/index.js')).parseTerminalLaunch(argv);
   const root = context.root ?? process.cwd();
   const env = context.env ?? process.env;
@@ -207,8 +227,11 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     approvals: { pageSize: number; sessionTtlMs: number } };
   locale = resolveLocale(parsed.language, env, config.language);
   context.onLocale?.(locale);
-  const chat = context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options) : null;
+  const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
+  const scopeId = parsed.scopeId ?? (typeof configured === 'string' ? configured : undefined);
+  const describeChat = () => context.describeTerminalChatPlan?.(root, options, scopeId) ?? Promise.resolve(null);
   if (parsed.action === 'chat-plan') {
+    const chat = await describeChat();
     if (!chat) throw ErrorRegistry.createError('TERMINAL_CHAT_UNAVAILABLE');
     emit(chat, { ...sinks, json: true, render: value => formatValue(value) });
     return;
@@ -224,14 +247,12 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ?? { status: 'unavailable', reason: 'unsupported', bindingCapability: 'not-observed' } as const,
   project: await context.loadProjectIdentity?.(root, options) ?? { status: 'unavailable', reason: 'unsupported' } as const });
   if (parsed.action === 'status') {
-    const payload = statusPayload(tty, config, chat, await readIdentity());
+    const payload = statusPayload(tty, config, await describeChat(), await readIdentity());
     emit(payload, { ...sinks, json: parsed.json, render: value => parsed.json ? formatValue(value) : renderStatus(value, locale) });
     return;
   }
   const completeTerminalChat = context.completeTerminalChat;
   if (!completeTerminalChat) throw ErrorRegistry.createError('TERMINAL_CHAT_UNAVAILABLE');
-  const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
-  const scopeId = parsed.scopeId ?? (typeof configured === 'string' ? configured : undefined);
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const hereModel = async (pinned?: ModelReference) => pinned ?? await context.describeTerminalChatPlan?.(root, options).then(plan => plan.source === 'connected' || plan.skippedDefault ? plan.reference ?? undefined : undefined, () => undefined); // M-08/AYSE-13: the model this terminal shows is the person's choice; /do passes it
   if (parsed.action !== 'session' && (!tty.stdin || !tty.stdout)) throw ErrorRegistry.createError('TERMINAL_TTY_REQUIRED');
@@ -243,20 +264,29 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   if (left()) return;
   if (tty.stdin && tty.stdout) {
     if (!context.ensureTerminalIdentity) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
-    try { ({ installationId, projectId } = await context.ensureTerminalIdentity(root, scopeId, options)); }
+    let sourceRepair: SourceRepairKind | undefined;
+    try { ({ installationId, projectId } = await context.ensureTerminalIdentity(root, scopeId, options, kind => { sourceRepair = kind; })); }
     catch (error) {
-      // Identity integrity refusals (unsupported, relocated, invalid, locked) stay fatal. A write admission that the trusted policy or a
-      // not-yet-upgraded ledger refuses creates nothing; the view still opens and every governed command meets its own gate (B36 R6).
+      // Identity integrity refusals (unsupported, relocated, invalid, locked) stay fatal. After a policy or ledger refusal, the view can
+      // still open on a successful read and every governed command meets its own gate (B36 R6).
       // Existing identities are only read; absent ones get a fixed panel custody label that is never persisted, shown or authority.
       const code = String((error as { code?: unknown }).code);
       if (!Object.hasOwn(ADMISSION_DEFERRED, code)) throw error;
+      const observed = await readIdentity().catch((readError: unknown) => {
+        if (code !== 'POLICY_DENIED' && code !== 'SCOPE_UNKNOWN' && code !== 'POLICY_UNAVAILABLE') throw readError;
+        throw new FatalErrorWithDetails(error, membershipFailureDetails(readError, sourceRepair, locale));
+      });
       accessNotices.push({ level: 'error', text: ADMISSION_DEFERRED[code as keyof typeof ADMISSION_DEFERRED](locale) });
-      const observed = await readIdentity();
       installationId = observed.installation.status === 'available' ? observed.installation.value.installationId : UNADMITTED_CUSTODY_LABEL;
       projectId = observed.project.status === 'available' ? observed.project.value.projectId : UNADMITTED_CUSTODY_LABEL;
     }
     if (!installationId) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
     if (!projectId) throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
+  }
+  const chat = await describeChat();
+  if (chat?.governedUse) {
+    const limit = headlessGovernedUseText(locale, chat.reference?.providerId);
+    accessNotices.unshift({ level: 'warning', text: limit.text }, { level: 'info', text: limit.next });
   }
   // Owner 2026-09-23: an interactive terminal starts the runtime service when none is running; it keeps running after exit.
   // Piped line mode never starts background processes. A start failure is shown, not fatal: local commands still work.
@@ -289,7 +319,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const surface = await import('#surfaces/core/terminal-onboarding/index.js'), openOnboarding = context.openOnboarding;
     const port = lazy(() => openOnboarding(root, scopeId, context.rootResolution?.folder ?? '', options));
     // Astra 2834 R1: onboarding cards copy through the record projection, which also masks this config's known secrets.
-    const io = { locale, env, stdin: process.stdin, stdout: process.stdout, known: getConfigKnownSecrets(config), ...(context.signal ? { signal: context.signal } : {}) };
+    const io = { locale, env, stdin: process.stdin, stdout: process.stdout, known: getConfigKnownSecrets(config), agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
     const ui = (): import('#surfaces/core/terminal-onboarding/index.js').OnboardingUi => {
       const panels = panelProps(root, scopeId, context, ports, options, locale, env, config).panels;
       return { locale, provider: async () => {
@@ -324,7 +354,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const channel = read.channels.find(row => row.channelId === chat.reference!.providerId), entry = channel && channel.access !== 'denied' && channel.providerVersion === chat.reference!.providerVersion
       ? channel.models.find(row => row.model.id === chat.reference!.modelId && row.model.version === chat.reference!.modelVersion) : undefined;
     return (entry?.model as { displayName?: string } | undefined)?.displayName ?? modelName; }, () => modelName) : modelName;
-  const chatName = shownName && chat?.reference ? `${shownName} · ${providerDisplayName(chat.reference.providerId, context.providerConnect, locale)}` : chatTarget(chat, locale); // FIX9: names as `deckent models` shows them; the exact reference stays in /model details
+  const chatName = shownName && chat?.reference ? [shownName, providerDisplayName(chat.reference.providerId, context.providerConnect, locale),
+    ...(chat.governedUse ? [t('headless.governedUse.notReady', {}, locale)] : [])].join(' · ') : chatTarget(chat, locale);
   const instructions = context.openProjectInstructions ? lazy(() => context.openProjectInstructions!(root, options)) : null;
   const instructionPort: ProjectInstructionPort | undefined = instructions ? { inspect: async () => (await instructions()).inspect(), trust: async digest => (await instructions()).trust(digest), decline: async digest => (await instructions()).decline?.(digest),
     declined: async digest => await (await instructions()).declined?.(digest) ?? false, preview: async (bridges, skeleton) => (await instructions()).preview(bridges, skeleton), initialize: async preview => (await instructions()).initialize(preview) } : undefined;
@@ -339,17 +370,18 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const system = { role: 'system' as const, content: t('terminal.chat.systemPrompt', {}, locale) + instructionModelContext(view) };
     return [system, ...messages.filter(message => message.role !== 'system')];
   };
-  const turn = async (messages: readonly ChatTurnMessage[], signal?: AbortSignal) =>
-    completeTerminalChat(root, { scopeId, messages: parsed.action === 'session' ? await withInstructions(messages) : messages }, options, signal);
+  const turn = async (messages: readonly ChatTurnMessage[], signal?: AbortSignal): Promise<TerminalChatTurnResult> => {
+    const reply = await completeTerminalChat(root, { scopeId, messages: parsed.action === 'session' ? await withInstructions(messages) : messages }, options, signal);
+    return typeof reply === 'string' ? { text: reply, truncated: false } : reply;
+  };
   if (parsed.action === 'session') {
     const serviceLine = service ? (await serviceNotices)[0]?.text ?? null : null;
     for (const notice of accessNotices) emit(notice.text, sinks);
     if (serviceLine) emit(serviceLine, sinks);
     const lineStream = context.streamTerminalChat ? (messages: readonly AgentChatMessage[], signal: AbortSignal | undefined) =>
       (async function* () { yield* humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages: await withInstructions(messages) }, options, signal), locale); })() : undefined;
-    await runSession(locale, context, turn, historyMessages, tty.stdin && tty.stdout,
+    return runSession(locale, context, turn, historyMessages, tty.stdin && tty.stdout,
       async () => [renderStatus(statusPayload(tty, config, chat, await readIdentity()), locale), ...(serviceLine ? [serviceLine] : [])].join('\n'), getConfigKnownSecrets(config), lineStream, () => lineSources);
-    return;
   }
   if (!tty.stdin || !tty.stdout) throw ErrorRegistry.createError('TERMINAL_TTY_REQUIRED');
   // T-L4 slice 4c: the mode is read and set through the runtime service (v15); this surface reads and writes no policy file.
@@ -367,6 +399,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   if (parsed.fullAccess && modePort) {
     await settled;
     let view = await modePort.inspect(context.signal);
+    // An explicit start on an open grant classifies this process's launch environment (fresh marker floor, controlling terminal) and writes nothing; a closed grant's card below witnesses it.
+    if (view.fullAccess && !await context.attestPerson?.(root, options)) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED');
     if (!view.fullAccess) {
       if (!modePort.open) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access' } });
       if (!await modePort.open('full-access')) return;
@@ -380,6 +414,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     approvalPageSize: config.approvals.pageSize,
     ...(context.inspectWorkers ? { inspectWorkers: context.inspectWorkers } : {}),
     ...(context.inspectRun ? { inspectRun: context.inspectRun } : {}),
+    ...(context.inspectRunControl ? { inspectRunControl: context.inspectRunControl } : {}),
     ...(context.describeDeliverySummaries ? { describeQueueSummaries: context.describeDeliverySummaries } : {}),
     ...(context.inspectInventory ? { inspectInventory: context.inspectInventory } : {}),
     ...(context.inspectWorkerTranscript ? { inspectWorkerTranscript: context.inspectWorkerTranscript } : {}),
@@ -416,18 +451,20 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   // TERM-UX-1 a: the first `@` finds the service's file list already walked. One empty query warms it in the background (same authorization
   // and deny as any `@`); a service that is not there or refuses is left to the person's own first `@`. The watch is armed by the same answer.
   void settled.then(reached => { if (reached) { serviceWatch.arm(); if (context.findTerminalMentions) void context.findTerminalMentions(root, { scopeId, query: '' }, options, context.signal).catch(() => undefined); } });
+  const toolsDiagnostic = chat?.toolsDiagnostic?.localize?.(locale).message;
   try { await runTerminalWorkline({
     context: { installationId, projectId, scopeId }, ...(onboarding ? { onboarding } : {}),
     knownSecrets: getConfigKnownSecrets(config),
     selfSource: await context.selfSourceProject?.(root) ?? false,
     labels: { ...worklineLabels(locale, t('terminal.status.chat', { target: chatName }, locale)), ...(chat?.toolsVerifiedAtMs !== undefined ? { toolsUnverified: t('headless.agent.unknown.earlier', { time: clockText(chat.toolsVerifiedAtMs) }, locale) } : {}),
+      ...(toolsDiagnostic && { toolsNone: toolsDiagnostic, toolsUnverified: toolsDiagnostic }),
       ...(pickerNeedsTextFallback(env, true) ? {} : { windows: slashWindowLabels(locale), delivery: deliveryWindowLabels(locale) }) },
     ...(instructionPort && !pickerNeedsTextFallback(env, true) ? { projectInstructions: { port: instructionPort, labels: instructionLabels } } : {}),
     // Owner 2026-10-30: in a person's terminal (setup cards at hand) the status row says a missing model is set up with /setup.
     target, model: shownName ?? chat?.reference?.modelId ?? (onboarding && !await connected() ? t('onboarding.model.status', {}, locale) : chatTarget(chat, locale)),
     ...(chat?.reference ? { provider: providerDisplayName(chat.reference.providerId, context.providerConnect, locale) } : {}),
     // QW 16b: the plan's tool state (available | none | unknown) reaches the workline once, beside the model name.
-    ...(chat?.tools ? { modelTools: chat.tools } : {}),
+    ...(chat?.tools && !chat.governedUse ? { modelTools: chat.tools } : {}),
     systemPrompt: t('terminal.chat.systemPrompt', {}, locale), historyMessages, maxTrackedRuns: ((config['terminal'] ?? getConfigMetadata().find(row => row.key === 'terminal')?.defaultValue) as { maxTrackedRuns?: number } | undefined)?.maxTrackedRuns, projectRoot: root, ...(home ? { homeDirectory: home } : {}),
     // Owner 2026-10-08: `/clear` clears screen and scrollback; no escape sequence on TERM=dumb (and never to a non-TTY).
     // NO_COLOR concerns colour only, so it does not stop the clear.
@@ -435,7 +472,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     // TERMINAL-SABIT-DUZEN: the full-window layout unless the person keeps the inline one (`terminal.layout: inline`).
     ...(presentation.notify !== 'off' ? { attention: true } : {}),
     ...(presentation.layout === 'inline' ? { fullscreen: false } : {}), ...(presentation.viewportRows ? { viewportRows: presentation.viewportRows } : {}),
-    completeTurn: turn, errorText: error => errorText(error, locale),
+    completeTurn: async (messages, signal) => (await turn(messages, signal)).text, errorText: error => errorText(error, locale),
     ...(context.planRun ? { doPlan: { warning: async () => { const warning = await context.gitDeliveryPermission?.(root, options); return warning ? ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...warning, reason: 'git-directory-write' }, locale }).message : null; }, planning: t('brain.planning', {}, locale), cancelHint: t('brain.cancelHint', {}, locale), requestHint: t('brain.requestHint', {}, locale), localFallback: t('brain.localFallback', {}, locale), localNoTools: t('brain.localNoTools', {}, locale), offerHere: async (code: unknown) => await context.localRunOffer?.(root, scopeId, options, code).catch(() => false) ?? false, // K2/K3: the one host answer (profile defaults, held pool)
         chatReady: async () => !context.describeTerminalChatPlan || Boolean(await context.describeTerminalChatPlan(root, options).then(plan => plan.status === 'ready' && plan.reference, () => false)),
         ...(context.workingTreeChanges ? { tree: async () => context.workingTreeChanges!(root, options) } : {}), dirty: { title: t('brain.dirty.title', {}, locale), check: async () => { const families = (await (context as { observeSetup?: (root: string, options: ConfigLoadOptions) => Promise<{ observation: { families?: Record<string, unknown> } }> }).observeSetup?.(root, options))?.observation.families ?? {}; const work = families['work'] as { registry?: boolean; pool?: boolean } | undefined; if ((families['coding'] as { changes?: string } | undefined)?.changes !== 'present' || work?.registry !== true || work.pool !== true) return null; // NF-4: worded for the configured delivery mode
@@ -471,7 +508,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       clear: (sessionId: string) => context.clearScratch!(root, { schemaVersion: 1, scopeId, sessionId }, options) } } : {}),
     // TERMINAL-CLOSE S09: `/status`, `/model`, `/usage`, `/doctor`, `/scope` re-read their typed producers on every call (this surface keeps no copy).
     ...terminalAdminPorts({ root, scopeId, installationId, projectId, options, locale, context, principalName: hostUserName(), columns: Math.max(40, (tty.columns ?? 100) - 4),
-      status: async () => renderStatus(statusPayload(ttyState(context), await loadConfig(root, options), context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options) : null, await readIdentity()), locale),
+      status: async () => renderStatus(statusPayload(ttyState(context), await loadConfig(root, options), context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options, scopeId) : null, await readIdentity()), locale),
       doctor: sink => ports.runKernelCommand(['doctor', '--lang', locale], { root, env, stdout: sink, stderr: sink }),
       // SW-1: the `/doctor` window groups the same command's structured report by area.
       doctorReport: sink => ports.runKernelCommand(['doctor', '--json', '--lang', locale], { root, env, stdout: sink, stderr: sink }) }),

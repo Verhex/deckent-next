@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeNativeCodingRegistry, configureNativeCodingTemplate, addNativeCodingProfile } from '#composition/core/native-coding/index.js';
 import { observeSetupPermissions, applySetupPermissions, configuredSetup } from '#composition/core/setup/index.js';
 import { applyPolicyTemplateInstallation, openOwnPermissionMode, inspectPolicyTemplate } from '#composition/core/installation/index.js';
@@ -13,6 +13,7 @@ import { listIdentityProfiles } from '#composition/core/identity-profile/index.j
 import { setupInitCommand, createSetupController } from '#surfaces/core/setup/index.js';
 import { executionRegistrySchema } from '#domain/index.js';
 import { main } from '#surfaces/core/cli/index.js';
+import { unsetRunnerMarkers } from '../support/person-env.js';
 
 const roots: string[] = [];
 /** alpha.55.1: an apply writes the protected `admission` root, so these cases run as the witnessed person at a terminal. */
@@ -24,7 +25,8 @@ const resultOf = (output: string) => JSON.parse(output.slice(output.indexOf('\n'
 const refusedOffTerminal = async (path: string, run: () => Promise<number>, stderr: () => string) => {
   const before = await readFile(path, 'utf8'); expect(await run()).not.toBe(0); expect(stderr()).toContain('AUTHORITY_WITNESS_REQUIRED'); expect(await readFile(path, 'utf8')).toBe(before);
 };
-afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+beforeEach(unsetRunnerMarkers); // M1: an in-process person journey: the runner's own markers are not this person's
+afterEach(async () => { vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const docker = { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 268435456, cpus: 1, pids: 64,
   logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216, deadlineMs: 20000, controlTimeoutMs: 10000, outputBytes: 65536 };
 const request = { schemaVersion: 1, scopeId: 's', provider: 'codex', kind: 'feature', poolId: 'customer', executionSlots: 3,
@@ -84,6 +86,12 @@ it('U4C: witnessed profile defaults resume a partially opened grant and persist 
   await applySetupPermissions(f.root, 's', interrupted.digest, f.options, person.witness);
   expect(f.auditCount()).toBe(audits + 2);
   expect(await observeSetupPermissions(f.root, 's', f.options)).toMatchObject({ state: 'applied' });
+  // M1 round 3: with the start mode's grant already open nothing is opened, so a marked process goes on as before (profile, `current` grant, mode; no rule added).
+  const open = await setup(); await openOwnPermissionMode(open.root, { scopeId: 's', mode: 'full-auto', confirm: async () => true }, open.options, undefined, person.witness);
+  const opened = await observeSetupPermissions(open.root, 's', open.options), grants = await readFile(open.policyPath, 'utf8');
+  expect(opened).toMatchObject({ state: 'needs-profile', preserveMode: false, mode: 'full-auto' });
+  await applySetupPermissions(open.root, 's', opened.digest, { env: { ...open.options.env, AI_AGENT: '1' } }, person.witness);
+  expect([await readFile(open.policyPath, 'utf8'), await observeSetupPermissions(open.root, 's', open.options)]).toMatchObject([grants, { state: 'applied', effectiveMode: 'full-auto', selectedProfile: { id: 'core:solo' } }]);
 });
 it('U4E G2: real headless init leaves authority pending; the first witnessed carrier saves the profile, resumes only the mode after a post-grant crash', async () => {
   const root = await mkdtemp(join(tmpdir(), 'setup-permission-headless-')); roots.push(root);
@@ -103,6 +111,11 @@ it('U4E G2: real headless init leaves authority pending; the first witnessed car
   expect(missing).toMatchObject({ state: 'needs-profile', currentMode: 'standart', effectiveMode: 'standart', mode: 'full-auto', selectedProfile: { id: 'core:solo', version: 1 } });
   expect((await loadConfig(root, options))['identity']).toBeUndefined();
   const policyPath = join(root, '.deckent/policy.json'), bytes = await readFile(policyPath, 'utf8');
+  // M1 round 2: the profile's start mode (full-auto) is a closed mode: a marked process is refused before the global profile or its audit record is written.
+  const audits = () => { const db = new DatabaseSync(join(root, '.deckent/state/ledger.db'), { readOnly: true });
+    try { return Number(db.prepare('SELECT count(*) AS n FROM audit_events').get()!['n']); } finally { db.close(); } }, auditsBefore = audits();
+  await expect(applySetupPermissions(root, 's', missing.digest, { env: { ...options.env, AI_AGENT: '1' } }, person.witness)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  clearConfigCache(); expect([(await loadConfig(root, options))['identity'], audits(), await readFile(policyPath, 'utf8')]).toEqual([undefined, auditsBefore, bytes]);
   await expect(applySetupPermissions(root, 's', missing.digest, options, { attest: async () => false })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
   await expect(withLocalPrincipalChannel('mcp', () => applySetupPermissions(root, 's', missing.digest, options, person.witness))).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
   expect(await readFile(policyPath, 'utf8')).toBe(bytes);

@@ -1,11 +1,13 @@
-import { ErrorRegistry, EXIT_CODES, emit, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, t, terminalSafeText, type DeckentError, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
-import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
+import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks } from './io.js';
 import type { ModelCommandContext } from './context.js';
 
 /** s3c: what the sign-in reported (the composition's result; login kind and plan only, never an account name or a token). */
 export type HeadlessLoginView = Readonly<{ configDir: string; owned: boolean; exit: 'completed' | 'cancelled' | 'failed'; signedIn: boolean; authMethod: string | null;
-  subscriptionType: string | null }>;
+  subscriptionType: string | null; statusIssue?: DeckentError; cleanupIssue?: DeckentError; followUpFailed?: true }>;
+/** The interactive command's own cleanup and cleanup after a positive status both block connect. */
+export const blockingLoginCleanup = (view: HeadlessLoginView) => view.signedIn || !view.statusIssue ? view.cleanupIssue : undefined;
 export type HeadlessLoginHandler = (command: Readonly<{ connection: string; configDir?: string; executable?: string; sso?: boolean; loginMethod?: string }>, options: ConfigLoadOptions,
   confirm: (dir: Readonly<{ configDir: string; owned: boolean }>) => Promise<boolean>) => Promise<HeadlessLoginView | null>;
 const FLAGS = ['--connection', '--config-dir', '--executable', '--login-method', '--lang'] as const;
@@ -29,12 +31,19 @@ function parse(argv: readonly string[]) {
 const dirLine = (dir: Readonly<{ configDir: string; owned: boolean }>, locale: Locale) => dir.owned ? t('headless.login.dirOwned', { dir: terminalSafeText(dir.configDir) }, locale)
   : t('headless.login.dirOther', { dir: terminalSafeText(dir.configDir) }, locale);
 /** The sign-in's outcome in the person's words: signed in (kind and plan), not signed in, or stopped. */
-export function renderHeadlessLogin(view: HeadlessLoginView, locale: Locale, connection: string): string {
+export function renderHeadlessLogin(view: HeadlessLoginView, locale: Locale, connection: string, localDetails = false): string {
   const lines = [dirLine(view, locale)];
+  const cleanup = blockingLoginCleanup(view);
   if (view.exit !== 'completed') lines.push(view.exit === 'cancelled' ? t('headless.login.cancelled', {}, locale) : t('headless.login.failed', {}, locale));
-  // NF-8: an unfinished sign-in never reads "Signed in"; a login that was already there is named as the earlier one, unchanged.
+  else if (cleanup || view.followUpFailed) lines.push(t('error.headless.loginOutcome.completed', {}, locale));
   const login = { method: terminalSafeText(view.authMethod ?? '-'), plan: view.subscriptionType ? ` (${terminalSafeText(view.subscriptionType)})` : '', connection: terminalSafeText(connection) };
-  lines.push(!view.signedIn ? t('headless.login.notSignedIn', { connection: login.connection }, locale) : view.exit === 'completed' ? t('headless.login.signedIn', login, locale) : t('headless.login.stillSignedIn', login, locale));
+  if (view.statusIssue) lines.push(view.statusIssue.localize?.(locale).message ?? view.statusIssue.message);
+  else if (!view.signedIn) lines.push(t('headless.login.notSignedIn', { connection: login.connection }, locale));
+  else lines.push(view.exit === 'completed' && !cleanup
+    ? t('headless.login.signedIn', login, locale) : t('headless.login.stillSignedIn', login, locale));
+  if (cleanup) lines.push(cleanup.localize?.(locale).message ?? cleanup.message);
+  const detail = localDetails && view.followUpFailed && view.statusIssue ? ErrorRegistry.localHeadlessPathDetail(view.statusIssue, locale) : undefined;
+  if (detail) lines.push(detail);
   return lines.join('\n');
 }
 
@@ -45,7 +54,7 @@ export function renderHeadlessLogin(view: HeadlessLoginView, locale: Locale, con
  */
 export async function modelLoginCommand(argv: readonly string[], context: ModelCommandContext): Promise<void | ExitCode> {
   const parsed = parse(argv), locale = commandLocale(context, parsed.values.get('--lang')), sinks = modelsSinks(context);
-  if (parsed.help) { emit(t('headless.help.login', {}, locale), sinks); return; }
+  if (parsed.help) { emit(`${t('headless.help.login', {}, locale)}\n${t('headless.help.login.examples', {}, locale)}`, sinks); return; }
   if (!modelsInteractive(context, parsed.json)) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: argv.slice(0, 2).join(' ') } });
   const login = context.loginHeadless;
   if (!login) throw ErrorRegistry.createError('CLI_USAGE');
@@ -55,9 +64,9 @@ export async function modelLoginCommand(argv: readonly string[], context: ModelC
   const view = await login(command, { env: context.env ?? process.env }, async dir => await askModelsCard(context, locale, { title: t('headless.login.card.title', { connection: terminalSafeText(command.connection) }, locale),
     body: [dirLine(dir, locale), t('headless.login.card.what', {}, locale)],
     options: modelsConfirmOptions(locale) }) === 'apply');
-  if (!view) { reportModelsCancelled(context, locale); return EXIT_CODES.error; }
+  if (!view) { emit(t('headless.login.declined', {}, locale), { level: 'warning', ...sinks }); return EXIT_CODES.error; }
   // PV 2e: the CLI's own sign-in wrote to this terminal; its last line may lack a line break, so the result starts on a line of its own.
   (context.stdout ?? process.stdout).write('\n');
-  emit(renderHeadlessLogin(view, locale, command.connection), { ...sinks, ...(view.signedIn ? {} : { level: 'warning' as const }) });
-  return view.signedIn && view.exit === 'completed' ? undefined : EXIT_CODES.error;
+  emit(renderHeadlessLogin(view, locale, command.connection, process.stdin.isTTY && process.stderr.isTTY), { ...sinks, ...(view.signedIn && !view.cleanupIssue ? {} : { level: 'warning' as const }) });
+  return view.signedIn && view.exit === 'completed' && !view.cleanupIssue ? undefined : EXIT_CODES.error;
 }

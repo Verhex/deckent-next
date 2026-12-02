@@ -109,23 +109,35 @@ export async function main(argv: readonly string[] = process.argv.slice(2), cont
     context.initialize?.();
     // ID-1C: the relocation stop precedes every installation-bound command. Commands that own their installation load/recovery and
     // identity check (config, init) or need no installation (policy vocabulary) declare it in the catalog and are not gated here.
-    if (context.loadInstallationIdentity && (interactive || CLI_COMMANDS.some(item => item.name === argv[0]))
+    const terminalAction = argv[1], terminalWriter = interactiveTerminal(context) && (interactive || (argv[0] === 'terminal'
+      && (terminalAction === undefined || terminalAction.startsWith('-') || terminalAction === 'session' || terminalAction === 'workline')));
+    const preflight = (terminalWriter ? context.preflightTerminalIdentity : undefined) ?? context.loadInstallationIdentity;
+    if (preflight && (interactive || CLI_COMMANDS.some(item => item.name === argv[0]))
       && cliInstallationContract(argv, CLI_COMMANDS) === undefined) {
       locale = resolveLocale(language, context.env,
         await loadConfigLanguage(context.root, { ...(context.env ? { env: context.env } : {}) }));
-      await context.loadInstallationIdentity(context.root ?? process.cwd(), { ...(context.env ? { env: context.env } : {}), globalOnly: argv.includes('--global') });
+      const root = context.root ?? process.cwd(), preflightOptions = { ...(context.env ? { env: context.env } : {}), globalOnly: argv.includes('--global') };
+      // A parsed local `run hold|resume` naming scope and Run repairs a proven binding move first, on the location this read saw (owner 2026-11-27);
+      // the control must then still find the repaired binding. Every other form, the answers and the picker included, keeps this read and refusal.
+      const controlScope = !terminalWriter && context.preflightRunControl && argv[0] === 'run' && (argv[1] === 'hold' || argv[1] === 'resume')
+        ? (await cliRun()).runControlRepairScope(argv, context) : undefined;
+      const repaired = controlScope === undefined ? await preflight(root, preflightOptions) : await context.preflightRunControl!(root, controlScope, preflightOptions);
+      if (controlScope !== undefined && typeof repaired === 'string') context = { ...context, repairedRunControlBinding: repaired };
     }
     // `deckent` alone opens the interactive terminal on a real terminal; piped or dumb terminals get help (owner 2026-09-23).
     // `deckent --full-access` (MODES-3) opens it in full access; without a terminal it is refused by the terminal itself (never silent).
     if (interactive) {
-      const launch = async (selected = context) => (await import('./terminal.js')).terminalCommand(['terminal', ...argv], { ...selected, onLocale: value => { locale = value; context.onLocale?.(value); } });
+      const launch = async (selected = context) => (await import('./terminal.js'))
+        .terminalCommand(['terminal', ...argv], { ...selected, onLocale: value => { locale = value; context.onLocale?.(value); } });
       // I-S5 (owner D8): bare `deckent` with no scope in a folder with no installation offers the guided setup to a person on a terminal.
-      await launch().catch(async (error: unknown) => {
+      const result = await launch().catch(async (error: unknown) => {
         if (argv.length !== 0 || !isCodedError(error, 'TERMINAL_SCOPE_REQUIRED')) throw error;
-        await (await import('./setup-offer.js')).offerSetup(error, context, locale, launch);
+        return (await import('./setup-offer.js')).offerSetup(error, context, locale, launch);
       });
       await shell?.host.close(); // the Workline did not take the shell (it closed or the launch returned early)
-      return 0;
+      if (result === 'cancelled') return (await import('./setup-offer.js')).reportSetupCancellation(context, locale);
+      if (typeof result === 'object') return (await import('./setup-offer.js')).reportAttachmentCancellation(context, locale, result.cancelledAttachmentScope);
+      return result ?? 0;
     }
     // Installation on a Node.js below the supported floor is allowed to proceed, but never silently (a known heap overrun in older 24.x).
     if (argv[0] === 'init') {

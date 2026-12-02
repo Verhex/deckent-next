@@ -1,16 +1,20 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SetupStageRegistry, type SetupObservation, type SetupStage } from '#engine/index.js';
 import { configuredSetup } from '#composition/core/setup/index.js';
-import { loadConfigLanguage } from '#platform/index.js';
-import { OWNER_BASELINE_DEFAULT_FAMILIES } from '#domain/index.js';
+import * as platform from '#platform/index.js';
+import { verifiedFirstPublicationPolicy, openPermissionModesInstallation } from '#composition/core/installation/index.js';
+import { configuredPolicyTemplateUpgrade } from '#composition/core/approvals/index.js';
+import { loadConfigLanguage, observeBootstrapState, encodeBootstrapJournal, productResourcePath, resolveProductLayout } from '#platform/index.js';
+import { firstRunExecutionRules, OWNER_BASELINE_DEFAULT_FAMILIES, policyFileSchema } from '#domain/index.js';
 import { PROJECT_INSTRUCTION_SETUP_FAMILY } from '#surfaces/core/project-instructions/index.js';
 import { createSetupController, setupInitCommand, type SetupApplyResult, type SetupCommandContext } from '#surfaces/core/setup/index.js';
+import { unsetRunnerMarkers } from '../support/person-env.js';
 
 /**
  * I-S3: every `deckent init` stage reaches its existing owner. The real binary (dist) in a throwaway folder and HOME drives the unattended
@@ -20,7 +24,8 @@ const execute = promisify(execFile);
 const cli = resolve('dist/composition/core/cli/internal/entry.js');
 const ELIGIBLE = ['installation.policy-template', 'config.set'];
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+beforeEach(unsetRunnerMarkers); // M1: an in-process person journey: the runner's own markers are not this person's
+afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 async function fixture() {
   const base = await mkdtemp(join(tmpdir(), 'deckent-i-s3-')); roots.push(base);
@@ -64,6 +69,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init: unattended --y
     const first = await f.run(['init', '--yes', '--scope', 'erp-demo', '--lang', 'tr', '--json']);
     expect(first.code, first.stderr).toBe(0);
     const one = f.document(first.stdout);
+    expect(JSON.parse(first.stdout).executionPermission).toMatchObject({ key: 'setup.aiExecution.notAdded', params: { command: 'deckent policy upgrade --template current --only ai-execution --scope erp-demo --preview' } });
     expect(one.apply.results.map(result => [result.stage, result.operation, result.status])).toEqual([['core:policy', 'installation.policy-template', 'applied'],
       ['core:language', 'config.set', 'applied']]);
     const state = (doc: Document, id: string) => doc.stages.find(stage => stage.id === id)?.state;
@@ -71,6 +77,9 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init: unattended --y
     // A62-ONCE: the selected personal language belongs to the global layer; opening B only observes it.
     const policy = join(f.root, '.deckent', 'policy.json');
     expect(await readFile(policy, 'utf8')).toContain('erp-demo');
+    const firstPolicy = JSON.parse(await readFile(policy, 'utf8'));
+    expect(firstPolicy.grants.filter((rule: { id: string }) => rule.id.startsWith('first-run-mcp-propose-'))).toHaveLength(4);
+    expect(firstPolicy.grants.some((rule: { id: string }) => rule.id.startsWith('first-run-mcp-progress-'))).toBe(false);
     const projectConfig = join(f.root, '.deckent', 'config.json'), globalConfig = join(f.home, '.deckent', 'config.json');
     expect(JSON.parse(await readFile(globalConfig, 'utf8'))).toMatchObject({ language: 'tr' });
     expect(JSON.parse(await readFile(projectConfig, 'utf8'))).not.toHaveProperty('language');
@@ -240,4 +249,76 @@ describe('I-S3 surface: refusals are typed and name the stage; the window never 
     expect(await controller.step('apply')).toBeNull();
     expect(run.applied).toEqual(['config.set']);
   });
+});
+
+
+describe.skipIf(process.platform !== 'linux')('119-C2 setup execution permission notice', () => {
+  it('names each managed execution rule once in English and Turkish and marks the notice for wrapping', async () => {
+    const f = await fixture();
+    const scope = 'erp-demo';
+    const initialized = await f.run(['init', '--yes', '--scope', scope, '--lang', 'en', '--json']);
+    expect(initialized.code, initialized.stderr).toBe(0);
+    const path = productResourcePath(resolveProductLayout({ projectRoot: f.root }), 'policy');
+    const policy = policyFileSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+    const { wanted } = firstRunExecutionRules([], { issuer: hostname(), subject: String(userInfo().uid) }, [scope]);
+    await writeFile(path, JSON.stringify({ ...policy, grants: [...policy.grants, ...wanted] }), { mode: 0o600 });
+
+    const previewSetupExecutionPermission: NonNullable<SetupCommandContext['previewSetupExecutionPermission']> = async (root, scopeId, options) =>
+      configuredPolicyTemplateUpgrade(root, scopeId, options, { mode: 'preview', only: 'ai-execution', reason: 'observe' },
+        await verifiedFirstPublicationPolicy(root, scopeId, options));
+    const upgradePolicyTemplate = vi.fn<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>();
+    const en = 'Execution permissions are already covered: first-run-mcp-progress-run-reserve, first-run-mcp-progress-run-cancel, first-run-mcp-progress-attempts. Managed rollback leaves custom or role permissions in place.';
+    const tr = 'Yürütme izinleri zaten karşılanıyor: first-run-mcp-progress-run-reserve, first-run-mcp-progress-run-cancel, first-run-mcp-progress-attempts. Yönetilen izinleri geri almak, özel veya rol üzerinden verilen izinleri kaldırmaz.';
+    for (const [locale, notice] of [['en', en], ['tr', tr]] as const) {
+      const run = surface(() => 'refused');
+      const context = { ...run.context, env: f.env, upgradePolicyTemplate, previewSetupExecutionPermission };
+      const controller = createSetupController({ context, root: f.root, locale, observed: { observation: base, registry }, flags: { json: false, yes: false } });
+      expect(await controller.offerExecution()).toBe(true);
+      expect(run.out()).toBe(`${notice}\n`);
+      expect(controller.model()).toMatchObject({ rows: expect.arrayContaining([notice]), wrapNotice: true });
+    }
+    expect(upgradePolicyTemplate).not.toHaveBeenCalled();
+  }, 120_000);
+});
+
+describe.skipIf(process.platform !== 'linux')('119 verified first-publication root', () => {
+  it('proves a fresh origin across non-execution writes; rejects unproved journals and changes no bytes', async () => {
+    const f = await fixture();
+    expect((await f.run(['init', '--yes', '--scope', 'erp-demo', '--lang', 'en', '--json'])).code).toBe(0);
+    const tree = async () => {
+      const walk = async (dir: string): Promise<unknown> => Promise.all((await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)).map(async entry =>
+        [entry.name, entry.isDirectory() ? await walk(join(dir, entry.name)) : (await readFile(join(dir, entry.name))).toString('hex')]));
+      return JSON.stringify(await walk(f.base));
+    };
+    const before = await tree(), root = await verifiedFirstPublicationPolicy(f.root, 'erp-demo', { env: f.env });
+    expect(root).not.toBeNull(); expect(await tree()).toBe(before);
+    const preview = async () => configuredPolicyTemplateUpgrade(f.root, 'erp-demo', { env: f.env },
+      { mode: 'preview', only: 'ai-execution', reason: 'observe' }, await verifiedFirstPublicationPolicy(f.root, 'erp-demo', { env: f.env }));
+    expect(await preview()).toMatchObject({ executionHistory: 'never' });
+    expect(await configuredPolicyTemplateUpgrade(f.root, 'erp-demo', { env: f.env }, { mode: 'preview', only: 'ai-execution', reason: 'governed CLI' })).toMatchObject({ executionHistory: 'unknown' });
+    const modes = async (modes: readonly string[]) => openPermissionModesInstallation(f.root, 'erp-demo', { modes, apply: true }, { env: f.env }, process.getuid?.(), { attest: async () => true });
+    expect(await modes(['full-auto'])).toMatchObject({ status: 'applied' });
+    expect(await modes([])).toMatchObject({ status: 'applied' });
+    expect(await preview()).toMatchObject({ executionHistory: 'never' });
+    const afterWrites = await tree(); await verifiedFirstPublicationPolicy(f.root, 'erp-demo', { env: f.env }); expect(await tree()).toBe(afterWrites);
+    expect(await verifiedFirstPublicationPolicy(f.root, 'other', { env: f.env })).toBeNull();
+    const path = productResourcePath(resolveProductLayout({ projectRoot: f.root }), 'installationJournal');
+    const original = await readFile(path, 'utf8'), observed = await observeBootstrapState(f.root);
+    const { checksum: ignored, ...payload } = observed.record!; void ignored;
+    // Distinct risks: another plan, adopted bytes, relocated resource paths and no retained journal.
+    await writeFile(path, encodeBootstrapJournal({ ...payload, planDigest: 'f'.repeat(64) }));
+    expect(await preview()).toMatchObject({ executionHistory: 'unknown' });
+    await writeFile(path, encodeBootstrapJournal({ ...payload, resources: payload.resources.map(item => item.resource === 'bindings' ? { ...item, preimageDigest: item.targetDigest } : item) }));
+    expect(await preview()).toMatchObject({ executionHistory: 'unknown' });
+    await writeFile(path, encodeBootstrapJournal({ ...payload, resources: payload.resources.map(item => ({ ...item, path: join(f.base, 'relocated', item.resource) })) }));
+    expect(await preview()).toMatchObject({ executionHistory: 'unknown' });
+    await rm(path); expect(await preview()).toMatchObject({ executionHistory: 'unknown' });
+    await writeFile(path, original, { mode: 0o600 });
+    const observer = vi.spyOn(platform, 'observeBootstrapState');
+    observer.mockResolvedValue({ ...observed, generation: 'changed' });
+    observer.mockResolvedValueOnce(observed);
+    try { expect(await verifiedFirstPublicationPolicy(f.root, 'erp-demo', { env: f.env })).toBeNull(); } finally { observer.mockRestore(); }
+    const archive = join(f.root, '.deckent', 'audit', 'authority-revisions');
+    await rm(archive, { recursive: true }); expect(await preview()).toMatchObject({ executionHistory: 'unknown' });
+  }, 120_000);
 });

@@ -42,6 +42,11 @@ for step in steps:
             os.kill(pid, 9); os.waitpid(pid, 0)
             sys.stdout.write(json.dumps({'timeout': wait, 'output': out.decode('utf8', 'replace')})); sys.exit(0)
     matched_at = out.index(wait.encode(), since) + len(wait.encode())
+    # A fourth element [path, text] replaces that file once the text is shown, before the keys (a change made while the program is open).
+    if len(step) > 3:
+        path, text = step[3]
+        with open(os.open(path + '.next', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as handle: handle.write(text)
+        os.replace(path + '.next', path)
     read_for(0.4)
     # One write per key: an escape sequence (PgDn, an arrow) stays whole, as a terminal sends it (CI 2026-10-18: byte by byte it split into
     # several reads on a loaded host and a decision window rightly refused the multi-event read).
@@ -69,7 +74,8 @@ if status is None:
 read_for(0.2)
 sys.stdout.write(json.dumps({'status': status, 'output': out.decode('utf8', 'replace')}))
 `;
-export type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next'];
+export type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next']
+  | readonly [wait: string, keys: string, fresh: 'fresh' | 'next', write: readonly [path: string, text: string]];
 /** Runs `node <program> <mode>` on its own controlling PTY in `project` and types the steps (see DRIVER). */
 export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty') {
   const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin],

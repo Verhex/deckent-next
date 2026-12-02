@@ -47,7 +47,7 @@ export async function startFixtureRuntime(project: string, root: string, fixture
     args.push('--json');
     let status = 0, output: string;
     if (interactive) {
-      const answer = await terminalProgram([process.execPath, cli, ...args], env, project);
+      const answer = await terminalProgram([process.execPath, cli, ...args], env, project, 'tty', '', true); // a person's terminal: no runner marker
       status = answer.status; output = answer.output;
     } else {
       try { output = (await promisify(execFile)(process.execPath, [cli, ...args], { cwd: project, env,

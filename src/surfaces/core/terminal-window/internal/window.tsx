@@ -1,5 +1,6 @@
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Box, Text, useInput, usePaste, useWindowSize, type DOMElement, type Key } from 'ink';
+import { stripVTControlCharacters } from 'node:util';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Box, Text, Transform, useInput, useIsScreenReaderEnabled, usePaste, useWindowSize, type DOMElement, type Key } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowInputContext, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
@@ -10,11 +11,50 @@ import { CardCopyContext, CardCopyOptionsContext, cardCopyText, cardRowRange, ca
 import { PointerContext } from './fullscreen-workline.js';
 import { highlightCells } from './selection.js';
 
+/** A host may identify a specific Window so a person can focus it from its matching work row. */
+export const WindowLayerIdContext = createContext<string | undefined>(undefined);
+
 /** One logical body row: an optional field label kept in its own column (values wrap under the value column, never under the label; an
  * empty label continues the previous field in its value column).
  * `exact`: the value is a command, path, pattern or preview — it breaks at the cell limit and keeps every character (no word wrap).
  * `link`: every drawn row of the line is an OSC 8 hyperlink to this http(s) address, so a click on any piece of a wrapped link opens all of it. */
-export type WindowLine = Readonly<{ label?: readonly Span[]; spans: readonly Span[]; exact?: boolean; link?: string }>;
+type DrawnRow = Readonly<{ text: string; precedingText: string }>;
+type ReportRows = (rows: readonly DrawnRow[]) => void;
+export type WindowLine = Readonly<{ label?: readonly Span[]; spans: readonly Span[]; exact?: boolean; link?: string;
+  /** Report the visible rows of this logical line together, from one output frame. */
+  onDrawn?: ReportRows | undefined }>;
+
+export function createWindowDrawing() {
+  let pending = new Map<ReportRows, DrawnRow[]>();
+  return {
+    add(report: ReportRows, row: DrawnRow) {
+      const rows = pending.get(report);
+      if (rows) rows.push(row); else pending.set(report, [row]);
+    },
+    finish(presented: boolean) {
+      if (!pending.size) return;
+      const frame = pending;
+      pending = new Map();
+      if (presented) for (const [report, rows] of frame) report(rows);
+    },
+  };
+}
+export const WindowDrawingContext = createContext<ReturnType<typeof createWindowDrawing> | null>(null);
+
+export function DrawnText({ children, text, precedingText = '', onDrawn }: {
+  readonly children: ReactNode; readonly text: string; readonly precedingText?: string; readonly onDrawn: ReportRows;
+}) {
+  const screenReader = useIsScreenReaderEnabled(), drawing = useContext(WindowDrawingContext);
+  const report = (line: string) => {
+    const row = { text: stripVTControlCharacters(line), precedingText };
+    if (drawing) drawing.add(onDrawn, row); else onDrawn([row]);
+  };
+  // Ink visits Box state after building its accessible label. Returning false adds no state announcement.
+  // A nested Transform would also run during Yoga measurement.
+  return screenReader
+    ? <Box aria-label={text} aria-state={{ get selected() { report(text); return false; } }} />
+    : <Transform transform={line => { report(line); return line; }}>{children}</Transform>;
+}
 
 /** Breaks spans at exactly `width` cells, keeping every character (whitespace included) in order. */
 function hardWrapSpans(spans: readonly Span[], width: number): Span[][] {
@@ -108,12 +148,15 @@ interface WindowProps {
   /** Right side of the title row (a countdown, a count); shortened before the title is. */
   readonly status?: readonly Span[];
   readonly body?: readonly WindowLine[];
-  /** Content under the body that does not scroll (a picker, a reason field); `rows` counts its height for the cap. */
-  readonly footer?: (focused: boolean) => ReactNode;
+  /** Content under the body with the same column limit as the body; footerRows reserves its height. */
+  readonly footer?: (focused: boolean, contentColumns: number) => ReactNode;
   readonly footerRows?: number;
   /** Visible labels of a custom option footer; entries must never be included. Shared pickers register their own labels. */
   readonly copyOptions?: readonly string[];
   readonly hints: string;
+  /** A short decision explanation kept in view as the body scrolls. */
+  readonly notice?: string | undefined;
+  readonly scrollHint?: string | undefined;
   /** `{from}`, `{to}`, `{total}`: shown when the body does not fit. */
   readonly position: string;
   readonly priority?: number;
@@ -143,11 +186,12 @@ interface WindowProps {
  * A bounded modal window in the live area (owner 2026-10-07): frame, title left and status right, a body capped to the terminal's rows
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
-export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false,
+export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false,
   onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useWindowSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
-  const id = useId(), focused = useWindowLayer(id, interactive, priority), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
+  const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
+  const focused = useWindowLayer(id, interactive, priority), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
   // Card copy (card-copy.ts): Ctrl+Y sends the drawn, redacted title, body and option labels; it never reaches the owner, decides or touches the arming.
   const optionLabels = useRef(new Map<string, readonly string[]>());
@@ -191,9 +235,13 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const armedHints = burstText || typing.hint === null ? keyHints : typing.hint === 'early' ? armLabels.ignored : typing.hint === 'text' ? armLabels.typedText : `${armLabels.unchosen} ${keyHints}`;
   const hintText = queuedList && interactive && !arming.shown ? armLabels.arming : !guarded || !interactive ? keyHints : behind ? '' : arming.shown ? armedHints : armLabels.arming;
   // Key hints wrap on a narrow terminal instead of losing their last keys.
-  const hintRows = wrapCells(hintText, width);
+  const noticeRows = notice ? wrapCells(notice, width) : [];
+  const baseHints = [...noticeRows, ...wrapCells(hintText, width)];
   const minimum = reserve === undefined ? MIN_BODY_ROWS : 1;
-  const room = Math.max(minimum, terminalRows - reserved - FRAME_ROWS - footerRows - (hintRows.length - 1) - (noteText === null ? 0 : 1) - (waitingText === null ? 0 : 1));
+  const bodyRoom = terminalRows - reserved - FRAME_ROWS - footerRows - (noteText === null ? 0 : 1) - (waitingText === null ? 0 : 1);
+  const hintRows = scrollHint && hintText === keyHints && rows.length > Math.max(minimum, bodyRoom - baseHints.length + 1)
+    ? [...noticeRows, ...wrapCells(`${scrollHint} · ${hintText}`, width)] : baseHints;
+  const room = Math.max(minimum, bodyRoom - hintRows.length + 1);
   const overflow = rows.length > room, visible = overflow ? Math.max(1, room - 1) : rows.length;
   const [offset, setOffset] = useState(0);
   const revealRow = reveal === undefined ? undefined : starts[reveal];
@@ -325,10 +373,18 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         {statusText ? <Text {...palette.muted} wrap="truncate">{statusText}</Text> : null}
       </Box>
       {noteText === null ? null : <Text {...palette.warning} wrap="truncate-end">{`! ${noteText}`}</Text>}
-      {rows.slice(first, first + visible).map((row, index) => (ends => { const range = picked ? cardRowRange(picked, first + index) : null;
-        return <Text key={first + index} wrap="truncate">{ends?.open}{range ? highlightCells(plainText(row) || ' ', range.start, range.end, palette.selection) : row.length ? <SpanText spans={row} /> : ' '}{ends?.close}</Text>; })(hyperlinkEnds(links[first + index])))}
+      {rows.slice(first, first + visible).map((row, index) => {
+        const at = first + index, logicalLine = rowLines[at]!.line;
+        const ends = hyperlinkEnds(links[at]), range = picked ? cardRowRange(picked, at) : null;
+        const text = <Text key={at} wrap="truncate">{ends?.open}{range ? highlightCells(plainText(row) || ' ', range.start, range.end, palette.selection)
+          : row.length ? <SpanText spans={row} /> : ' '}{ends?.close}</Text>;
+        const onDrawn = body[logicalLine]?.onDrawn;
+        if (!onDrawn) return text;
+        const precedingText = rows.slice(starts[logicalLine], at).map(plainText).join('');
+        return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
+      })}
       {overflow ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
-      {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
+      {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
       {hintRows.map((row, index) => <Text key={`hint:${index}`} {...palette.muted} wrap="truncate">{row}</Text>)}
     </Box>

@@ -37,15 +37,19 @@ export class ApprovalAssuranceProducerRegistry {
     this.rows.set(manifest.id, Object.freeze({ manifest, create: () => create.call(input) }));
   }
   seal(): void { this.sealed = true; }
-  manifests(): readonly ApprovalAssuranceProducerManifest[] { return Object.freeze([CORE, ...[...this.rows.values()].map(row => row.manifest)]); }
-  /** Audit precedes construction/activation. All registrations (including inactive ones) are retained, never attestation secrets. */
-  resolve(selection: readonly Reference[], turn: TurnDecisionCapabilities | undefined,
-    record: (manifests: readonly (ApprovalAssuranceProducerManifest & { readonly active: boolean })[]) => void): readonly ApprovalAssuranceProducer[] {
+  /** The selection check of `resolve` alone: no inventory audit, no attester. */
+  assertSelection(selection: readonly Reference[]): readonly ApprovalAssuranceProducerManifest[] {
     if (!this.sealed) throw new RegistryError('REGISTRY_MANIFEST_INVALID');
     const manifests = this.manifests();
     if (selection.length > manifests.length || new Set(selection.map(row => row.id)).size !== selection.length
       || selection.some(ref => !manifests.some(manifest => manifest.id === ref.id && manifest.version === ref.version))) throw new RegistryError('REGISTRY_ADAPTER_UNKNOWN');
-    const active = new Set(selection.map(row => row.id));
+    return manifests;
+  }
+  manifests(): readonly ApprovalAssuranceProducerManifest[] { return Object.freeze([CORE, ...[...this.rows.values()].map(row => row.manifest)]); }
+  /** Audit precedes construction/activation. All registrations (including inactive ones) are retained, never attestation secrets. */
+  resolve(selection: readonly Reference[], turn: TurnDecisionCapabilities | undefined,
+    record: (manifests: readonly (ApprovalAssuranceProducerManifest & { readonly active: boolean })[]) => void): readonly ApprovalAssuranceProducer[] {
+    const manifests = this.assertSelection(selection), active = new Set(selection.map(row => row.id));
     record(Object.freeze(manifests.map(manifest => Object.freeze({ ...manifest, active: active.has(manifest.id) }))));
     return Object.freeze(selection.flatMap(ref => {
       const row = this.rows.get(ref.id);
@@ -76,10 +80,14 @@ export function approvalAssuranceRegistrationEvent(context: Omit<AuditEvent, 'sc
   return { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, ...context, principal: { issuer: context.principal.issuer, subject: context.principal.subject }, subject: { kind: 'approval-assurance-registration', schemaVersion: 1, producers: [...producers] } };
 }
 
+const insufficient = <T>(run: () => T): T => {
+  try { return run(); } catch (error) { if (error instanceof RegistryError && error.code === 'REGISTRY_ADAPTER_UNKNOWN') throw new ApprovalError('APPROVAL_ASSURANCE_INSUFFICIENT'); throw error; }
+};
 /** Composition port shared by normal and authority approvals; audit failure is never swallowed. */
 export function resolveAuditedApprovalAssurance(selection: readonly Reference[], turn: TurnDecisionCapabilities | undefined,
   context: Omit<AuditEvent, 'schemaVersion' | 'subject' | 'eventId'>, record: (event: AuditEvent) => void): readonly ApprovalAssuranceProducer[] {
-  try { return approvalAssuranceProducerRegistry.resolve(selection, turn,
-    producers => record(approvalAssuranceRegistrationEvent({ ...context, eventId: randomUUID() }, producers))); }
-  catch (error) { if (error instanceof RegistryError && error.code === 'REGISTRY_ADAPTER_UNKNOWN') throw new ApprovalError('APPROVAL_ASSURANCE_INSUFFICIENT'); throw error; }
+  return insufficient(() => approvalAssuranceProducerRegistry.resolve(selection, turn,
+    producers => record(approvalAssuranceRegistrationEvent({ ...context, eventId: randomUUID() }, producers))));
 }
+/** The configured selection's read-only check, with `resolve`'s refusal, before a decision's engine work (replay and expiry included). */
+export function assertApprovalAssuranceSelection(selection: readonly Reference[]): void { insufficient(() => approvalAssuranceProducerRegistry.assertSelection(selection)); }

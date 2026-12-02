@@ -1,6 +1,7 @@
-export { ensureConfiguredTerminalIdentity, inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, loadConfiguredScopeContext, loadConfiguredPeerScopeContext, withScopeAudit } from './internal/context.js';
+export { ensureConfiguredTerminalIdentity, preflightConfiguredTerminalIdentity, inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, loadConfiguredScopeContext, loadConfiguredScopeAuthority, preflightConfiguredRunControl, loadConfiguredPeerScopeContext, withScopeAudit } from './internal/context.js';
 export { resolveConfiguredScopeMembership, registerConfiguredScopesAtStart } from './internal/registry.js';
 
 export { configuredInstallationProjectContext, configuredAttachmentStore, inspectConfiguredInstallationSource } from './internal/installation-context.js';
 export { openConfiguredLedger } from './internal/ledger.js';
 export { plainMacosRebinding } from './internal/rebind.js';
+export { personMarkerFloor, personWitness, unmarkedCaller } from './internal/person-witness.js';

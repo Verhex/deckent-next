@@ -1,4 +1,5 @@
-import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, readLocalOsIdentity } from '#adapters/index.js';
+import { localPrincipalChannel, readLocalOsIdentity } from '#adapters/index.js';
+import { personWitness } from '#composition/core/scoped-request/index.js';
 import { assertAuthorityWitness, type AuthorityWitness, type InstallerPermissionModesResult } from '#engine/index.js';
 import type { OpenablePermissionMode } from '#domain/index.js';
 import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
@@ -9,9 +10,7 @@ export async function openOwnPermissionMode(root: string, input: { readonly scop
   readonly confirm: (preview: InstallerPermissionModesResult) => Promise<boolean>; readonly signal?: AbortSignal;
   /** A carrier binds its preview to the raw grant revision and consumes the owner's exact opened receipt. */
   readonly expect?: string; readonly onOpened?: (receipt: InstallerPermissionModesResult) => void }, options: ConfigLoadOptions = {},
-  callerUid: number | undefined = process.getuid?.(), witness: AuthorityWitness = { attest: () => {
-    const peer = localPrincipalPeer(); return attestLocalInteractiveTerminal(peer?.pid, peer?.uid);
-  } }): Promise<boolean> {
+  callerUid: number | undefined = process.getuid?.(), witness: AuthorityWitness = personWitness(root, options) /* The shared writer's default */): Promise<boolean> {
   await assertAuthorityWitness('policyPermissionModes', localPrincipalChannel(), witness);
   const refuse = (result: InstallerPermissionModesResult): never => {
     throw ErrorRegistry.createError(result.status === 'conflict' ? 'PERMISSION_MODE_CONFLICT' : 'PERMISSION_MODE_DENIED',

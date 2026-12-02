@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach } from 'vitest';
@@ -6,6 +7,7 @@ import type { ConfiguredRuntimeClient } from '#composition/core/runtime-service/
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import type { LocalPeerIdentity } from '#adapters/index.js';
 import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { personEnv } from './person-env.js';
 
 // Separate control pipes leave the SDK child's stdin/stdout on a real controlling PTY.
 const DRIVER = String.raw`
@@ -35,14 +37,16 @@ finally:
     except ProcessLookupError: pass
     os.waitpid(pid, 0)
 `;
+const startOf = (pid: number) => { try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return { processStart: stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[19]! }; } catch { return {}; } };
 const cleanups: (() => void)[] = [];
 const peers = new WeakMap<ConfiguredRuntimeClient, Promise<LocalPeerIdentity>>();
 const approvalPeers = new Map<string, Promise<LocalPeerIdentity>>();
 afterEach(() => { for (const close of cleanups.splice(0)) close(); approvalPeers.clear(); });
-/** Real interactive peer for existing terminal approval integration cases; no attestation is mocked. */
-export function createTerminalRuntimeClient(project: string, options: ConfigLoadOptions = {}): ConfiguredRuntimeClient {
+/** Real interactive peer for existing terminal approval integration cases; no attestation is mocked. Q1: the service classifies the peer's launch
+ * environment, so the default is a person's (the runner's environment without agent or CI markers); a marked peer passes its own. */
+export function createTerminalRuntimeClient(project: string, options: ConfigLoadOptions = {}, environment = personEnv(process.env)): ConfiguredRuntimeClient {
   const argv = [process.execPath, resolve('tests/fixtures/approval-terminal-client.mjs'), project, JSON.stringify(options)];
-  const child = spawn('python3', ['-c', DRIVER, JSON.stringify(argv)], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn('python3', ['-c', DRIVER, JSON.stringify(argv)], { env: environment, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void; args: unknown[]; clear: () => void }>();
   let ready!: (peer: LocalPeerIdentity) => void, unready!: (error: Error) => void, started = false;
   const peer = new Promise<LocalPeerIdentity>((resolve, reject) => { ready = resolve; unready = reject; });
@@ -59,7 +63,8 @@ export function createTerminalRuntimeClient(project: string, options: ConfigLoad
     for (const item of pending.values()) { item.clear(); item.reject(new Error(stderr || 'terminal peer exited')); } pending.clear(); });
   createInterface({ input: child.stdout }).on('line', line => {
     const value = JSON.parse(line) as { ready?: { pid: number; uid: number; gid: number }; id: number; event?: unknown; index?: number; result?: unknown; error?: { code?: string; params?: Record<string, unknown>; message: string } };
-    if (value.ready) { started = true; ready({ ...value.ready, assurance: 'linux-so-peercred', connection: connection.signal, isConnectionActive: () => alive }); return; }
+    // Q1: the start time the native listener records at accept, so the service-held launch class binds this process.
+    if (value.ready) { started = true; ready({ ...value.ready, assurance: 'linux-so-peercred', connection: connection.signal, isConnectionActive: () => alive, ...startOf(value.ready.pid) }); return; }
     const item = pending.get(value.id); if (!item) return;
     if ('event' in value) { (item.args[value.index!] as (event: unknown) => void)(value.event); return; }
     pending.delete(value.id); item.clear();
