@@ -616,7 +616,8 @@ not used, and each onboarding card erases its own frame so the next one draws in
 **A62 provider sign-in projection (owner 2026-11-02).** The provider-connect registry's optional `presentation` metadata
 (listed, hidden, beta) controls the menu projection without renaming or migrating a connection. The subscription rows are
 Sign in with Claude and Sign in with ChatGPT; the existing Codex CLI kind stays readable and callable through the CLI,
-while its duplicate menu row is hidden. Cursor is labelled beta. ChatGPT's consent card explicitly names chat, AI workers
+while its duplicate menu row is hidden. Cursor is labelled beta. Once connected, `/model` rows, provider notes and the status row name the
+connection (`presentation.json` `connectionLabelKeys`: Claude subscription), never the menu's sign-in action. ChatGPT's consent card explicitly names chat, AI workers
 (`ai`) and Brain/background features (`system`); extra-use choices remain off by default and the existing person witness,
 policy and delegated-use validation still decide authorization. Worker readiness, including the SIWC activation hold, is
 separate from sign-in. The API-continuation step explicitly offers ChatGPT sign-in with continuation off; it also offers

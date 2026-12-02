@@ -154,6 +154,7 @@
   "error.HEADLESS_CREDITS_REQUIRED": "The subscription asks for extra credits for this request.",
   "headless.chat.legacyCreditsAdvice": "The subscription asks for extra credits for this request. deckent never buys usage: nothing was accepted and no other model was chosen. Decide in your provider account, then try again.",
   "error.HEADLESS_QUOTA_EXHAUSTED": "The subscription's usage limit is reached, so this step did not run. No other model was chosen and nothing is retried on its own; send a new request after the reset.",
+  "tui.provider.connection.claudeCliSubscription": "Claude subscription",
   "tui.provider.kind.claudeCliSubscription": "Sign in with Claude",
   "headless.connect.login": "CLI login used: {dir} (the CLI reads it itself; deckent never opens it).",
   "headless.connect.delegated": "Besides you, these may use this login after your consent: {classes}.",

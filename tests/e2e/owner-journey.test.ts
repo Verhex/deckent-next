@@ -166,7 +166,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     await s.closed;
     const seen = s.flat(from);
     expect(seen).not.toContain('This model cannot use tools here');
-    expect(seen).toContain('Claude Sonnet 5.5 (Sign in with Claude) · default'); expect.soft(seen, 'Brain mark on /model').toContain('plans /do work (Brain model)');
+    expect(seen).toContain('Claude Sonnet 5.5 (Claude subscription) · default'); expect.soft(seen, 'Brain mark on /model').toContain('plans /do work (Brain model)');
     expect(seen).not.toMatch(/USD|\$\s?\d/u);
     expect(seen).toContain('claude-sonnet-5-5: Agent prerequisites verified');
     // J3

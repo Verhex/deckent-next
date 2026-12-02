@@ -154,6 +154,7 @@
   "error.HEADLESS_CREDITS_REQUIRED": "Abonelik bu istek için ek kredi istiyor.",
   "headless.chat.legacyCreditsAdvice": "Abonelik bu istek için ek kredi istiyor. deckent hiçbir zaman kullanım satın almaz: hiçbir şey kabul edilmedi, başka bir model seçilmedi. Sağlayıcı hesabınızda karar verip yeniden deneyin.",
   "error.HEADLESS_QUOTA_EXHAUSTED": "Aboneliğin kullanım sınırı doldu, bu adım çalışmadı. Başka bir model seçilmedi ve hiçbir şey kendiliğinden yeniden denenmiyor; sıfırlanmadan sonra yeni bir istek gönderin.",
+  "tui.provider.connection.claudeCliSubscription": "Claude aboneliği",
   "tui.provider.kind.claudeCliSubscription": "Claude ile giriş",
   "headless.connect.login": "Kullanılan CLI girişi: {dir} (CLI onu kendisi okur; deckent hiçbir zaman açmaz).",
   "headless.connect.delegated": "Sizin dışınızda, onayınızla bu girişi şunlar kullanabilir: {classes}.",

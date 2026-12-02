@@ -1,6 +1,9 @@
 {
   "custodyInspectionMs": 5000,
   "readinessInspectionMs": 5000,
+  "connectionLabelKeys": {
+    "tui.provider.kind.claudeCliSubscription": "tui.provider.connection.claudeCliSubscription"
+  },
   "subscriptionLabelKeys": {
     "tui.provider.kind.claudeCliSubscription": "headless.agent.tui.provider.kind.claudeCliSubscription",
     "tui.provider.kind.codexCli": "headless.agent.tui.provider.kind.codexCli"
