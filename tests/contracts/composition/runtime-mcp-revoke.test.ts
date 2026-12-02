@@ -212,8 +212,7 @@ describe.skipIf(process.platform !== 'linux')('a stale MCP tool card after the s
 
 it.skipIf(process.platform !== 'linux')('keeps the send refused when the project moves inside the trust lock, without auditing a revocation', async () => {
   const m = fixture(), f = await runtime({ extraGrants: grants });
-  // The cancellation loop recovers once at start and then not within this row: its write admission on a later poll would publish a first-use
-  // project identity at the vacated path once the project has moved (seen on loaded runners), recreating the folder this row proves gone.
+  // Poll raised so the running cancellation loop's write admission cannot mint a first-use project identity at the vacated path mid-row.
   const configPath = join(f.project, '.deckent', 'config.json'), config = JSON.parse(readFileSync(configPath, 'utf8')) as { cancellationRuntime: Record<string, unknown> };
   Object.assign(config.cancellationRuntime, { pollIntervalMs: 3_600_000, failureBackoffMs: 3_600_000 }); writeFileSync(configPath, JSON.stringify(config));
   const service = await f.start();
