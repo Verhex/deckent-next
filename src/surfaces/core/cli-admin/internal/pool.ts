@@ -94,7 +94,7 @@ export async function poolCommand(argv: readonly string[], context: AdminCommand
   const poolLabel = pool ? terminalSafeText(pool) : t('cli.pool.card.defaultPool', {}, locale);
   // A person on a terminal confirms what changes, on which pool and why; anyone else already named the scope and is never asked.
   const confirmed = async (title: string, body: readonly string[]) => !interactive || await askAdminCard(context, locale, { title,
-    body: [t('cli.pool.card.where', { scope: terminalSafeText(scopeId), pool: poolLabel }, locale), ...body], options: confirmOptions(locale) }) === 'apply';
+    body: [t('cli.pool.card.where', { scope: terminalSafeText(scopeId), pool: poolLabel }, locale), ...body], options: confirmOptions(locale), initial: 'apply' }) === 'apply';
   const cancelled = () => { reportCancelled(context, locale); return EXIT_CODES.error; };
   const commandId = values.get('--command-id') ?? randomUUID();
   if (action === 'quota-release') {

@@ -111,7 +111,7 @@ async function confirmStop(context: AdminCommandContext, root: string, options: 
   const work = await runningWork(context, root, options);
   return await askAdminCard(context, locale, { title: restart ? t('cli.runtime.card.restartTitle', {}, locale) : t('cli.runtime.card.shutdownTitle', {}, locale), body: [
     workText(work, locale, true), ...(building ? [t('cli.runtime.card.imageBuild', {}, locale)] : []),
-    t('cli.runtime.card.effect', {}, locale), ...(restart ? [t('cli.runtime.card.restartEffect', {}, locale)] : [])], options: confirmOptions(locale) }) === 'apply';
+    t('cli.runtime.card.effect', {}, locale), ...(restart ? [t('cli.runtime.card.restartEffect', {}, locale)] : [])], options: confirmOptions(locale), initial: 'apply' }) === 'apply';
 }
 
 function waitForStop(signal: AbortSignal): Promise<void> {

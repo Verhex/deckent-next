@@ -257,6 +257,8 @@ it('off a terminal: secret set is refused before stdin is read (SEC-1 note), del
   card.answers = ['live', 'cancel']; card.asked = [];
   expect(await main(['secret', 'delete', 'DECKENT_OPENAI_KEY'], io(f, secretHandlers(calls)).context)).toBe(1);
   expect(card.asked[1]!.body).toEqual(['Still used by: config probe.token. They stop working until it is set again.']);
+  // An irreversible delete stays unselected: Enter alone answers nothing, and its hint says to choose first.
+  expect(card.asked[1]!.initial).toBeUndefined(); expect(card.asked[1]!.hints).toBe(t('cli.admin.card.hintsUnselected', {}, 'en'));
   expect(calls).toHaveLength(1);
 });
 
@@ -383,6 +385,8 @@ it('runtime shutdown: any caller off a terminal names its reason (audited); a pe
   expect(card.asked[0]!.body![0]).toBe('Affected work now: 1 running, 2 being evaluated (scope live)'); expect(calls).toEqual([]);
   card.answers = ['cancel'];
   expect(await main(['runtime', 'restart'], io(f, runtimeHandlers(calls)).context)).toBe(1); expect(calls).toEqual([]);
+  // Owner (beta.2.2): a stop or restart card preselects its action, so Enter confirms it (its opening guard stays); the hint says Enter confirm.
+  expect(card.asked.map(request => [request.initial, request.hints])).toEqual([['apply', undefined], ['apply', undefined]]);
   card.answers = ['apply'];
   expect(await main(['runtime', 'shutdown'], io(f, runtimeHandlers(calls)).context)).toBe(0);
   expect(calls).toEqual(['Stopped from the terminal']);
@@ -415,6 +419,7 @@ it('toolchains update off a terminal without --apply only reports; on a terminal
   card.interactive = true; card.answers = ['cancel']; calls.length = 0;
   expect(await main(['toolchains', 'update', '--apply'], io(f, handlers).context)).toBe(1);
   expect(calls).toEqual([false]);
+  expect(card.asked[0]!.initial).toBe('apply');
   expect(card.asked[0]!.body).toEqual([expect.stringContaining('Updates: claude'), expect.stringContaining('Builds a Docker image; it may take up to 30 min 0 s'), expect.stringContaining('Running work keeps its current image')]);
   card.answers = ['apply']; calls.length = 0;
   const built = io(f, handlers);

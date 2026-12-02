@@ -37,6 +37,7 @@
   "error.BACKUP_SET_UNREADABLE": "Bu kullanıcı {path} kurtarma setini okuyamıyor (izin reddedildi); hiçbir şey değiştirilmedi. Setin sahibi olarak okumaya izin verin (klasöre chmod 700, dosyalarına chmod 600), sonra aynı komutu yeniden çalıştırın.",
   "error.BACKUP_PASSPHRASE_REQUIRED": "Parola verilmedi, bu yüzden set açılmadı. Parolayı bir terminalde gizli isteme yazın ya da standart girdiden verin (asla argüman olarak değil), sonra aynı komutu yeniden çalıştırın.",
   "error.BACKUP_MANIFEST_INVALID": "Kurtarma seti değiştirilmiş: dosyaları artık manifestiyle eşleşmiyor, bu yüzden kullanılmıyor. Hiçbir şey geri yüklenmedi ya da değiştirilmedi; başka bir set kullanın.",
+  "cli.admin.card.hintsUnselected": "↑↓ seçin, sonra Enter onaylar · Esc vazgeç",
   "cli.admin.card.apply": "Uygula",
   "cli.admin.card.cancel": "Vazgeç",
   "cli.admin.card.cancelled": "Vazgeçildi; hiçbir şey değişmedi.",
