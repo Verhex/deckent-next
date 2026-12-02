@@ -95,6 +95,11 @@ export function refresh({ root = ROOT, out, execute = run }) {
   };
   build('build-record', true); build('build-check', false);
   const checked = json(join(scratch, REFRESH_PATHS[0]));
+  // The recording build writes back the host closure it installed; when that equals the base lock nothing is published (the generated
+  // runtime identity is derived from the lock alone).
+  if (JSON.stringify(checked) === JSON.stringify(lock)) {
+    writeFileSync(join(out, 'result.json'), JSON.stringify({ changed: false }) + '\n'); return { changed: false };
+  }
   const evidenceUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
     ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : 'local retained refresh directory';
   writeFileSync(join(out, 'PR-BODY.md'), refreshBody(lock, checked, evidenceUrl));
