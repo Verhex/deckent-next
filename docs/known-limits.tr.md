@@ -572,7 +572,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   dizinine (`headless/logins/claude`, yedeğe girmez) `deckent models login --connection claude-cli-subscription` ile giriş yapar,
   sizin `~/.claude` dizininiz kullanılmaz; `--config-dir` başka bir dizin seçer. Terminalin `/provider` penceresi de aynısını yapar
   (alpha.60): önce giriş dizinini gösterir, terminali CLI'ın kendi girişine devreder (Ctrl+C durdurur; kayıttaki süre sınırı bitirir; beta.2.2'den
-  itibaren deckent dizinindeki mevcut giriş, `deckent models connect --connection claude-cli-subscription` gibi yeni giriş olmadan da bağlanabilir;
+  itibaren kendi menü eylemi "Mevcut girişi bağla (yeni giriş yok)" deckent dizinindeki mevcut girişi, gösterdiği kabuk satırı `deckent models connect --connection claude-cli-subscription` gibi yeni giriş olmadan bağlar;
   sizin belirttiğiniz dizin yine giriş yapar, CLI yolu `--config-dir`),
   bağlar, sonra sizden başka kimin bu girişi kullanabileceğini sorar (ilk bağlantı varsayılanı siz + AI; bağlı MCP istemcileri
   aynı AI aktörüdür; yalnız kişiye daraltabilirsiniz, system ayrı onay ister). Yalnız deckent'in bubblewrap

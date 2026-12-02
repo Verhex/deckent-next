@@ -995,7 +995,7 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
 }, 90_000); // 18 mounts, each waiting for the consent list to arm (owner 108): well above the default on a slow runner
 
 // No existing row covers connecting a sign-in that already exists, and the subscription row above is at its time budget (18 mounts).
-it('the login directory step connects the sign-in already in deckent\'s directory without a CLI sign-in; a refused connect leaves the fresh sign-in reachable', async () => {
+it('the kind\'s own action connects the sign-in already in deckent\'s directory without a CLI sign-in, its shell line says only that; a refused connect leaves the fresh sign-in reachable', async () => {
   const { port } = providerPort();
   for (const refused of [false, true]) {
     let logins = 0; const commands: unknown[] = [];
@@ -1014,9 +1014,15 @@ it('the login directory step connects the sign-in already in deckent\'s director
       } }, {}, 'en', () => 'POLICY_DENIED').subscription!;
     const provider: ProviderWindowPort = { ...port, inspect: async () => ({ ...KINDS, kinds: [kind] }), subscription };
     const ui = mount(panel('provider', { provider }).element, 140, 40);
-    await enterWhenStill(ui, 'Fixture subscription', () => ui.frame().includes('Sign in'), 'subscription actions loaded');
-    await enterWhenStill(ui, 'Sign in', () => ui.frame().includes(subscription.words.dirExisting), 'login directory with the existing sign-in');
-    await ui.press(DOWN); await ui.press(ENTER);
+    await enterWhenStill(ui, 'Fixture subscription', () => ui.frame().includes(subscription.words.existingAction), 'both sign-in actions loaded');
+    expect(ui.frame()).toContain(subscription.words.action); // the new sign-in stays the first action
+    await ui.press(DOWN); await ui.press(DOWN); await ui.press(ENTER);
+    const question = subscription.words.existingQuestion.replace('{kind}', 'Fixture subscription');
+    await until(() => ui.frame().includes(question), 'existing sign-in card');
+    const card = ui.frame().replace(/[│\s]+/gu, ' ');
+    expect(card).toContain('deckent models connect --connection fixture-subscription --scope scope');
+    expect(card).not.toContain('models login'); expect(card).not.toMatch(/may open your browser/iu);
+    await armed(ui.frame, subscription.words.existingKeys); await ui.press('y');
     if (refused) await until(() => ui.frame().includes(t('tui.provider.login.notApplied', {}, 'en')), 'refused connect of the existing sign-in');
     else await until(() => ui.frame().includes('Who may use this login now:'), 'consent after connecting the existing sign-in');
     // `deckent models connect --connection <kind>`: deckent's own directory, no `cli.configDir`, and no CLI sign-in.
