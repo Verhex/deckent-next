@@ -31,7 +31,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
   connect: ProviderConnectHost & Required<Pick<ProviderConnectHost, 'login' | 'loginDir'>>; kindLabel: (id: string) => string; refusal: () => unknown; connectModel: Connect }>): ProviderSubscriptionPort {
   const { scopeId, options, locale, errorText, connect } = input, owned = new Map<string, string>();
   const words: ProviderSubscriptionPort['words'] = { action: t('tui.provider.login.action', {}, locale), dirTitle: t('tui.provider.login.dirTitle', {}, locale),
-    dirOwned: t('tui.provider.login.dirOwned', {}, locale), dirOther: t('tui.provider.login.dirOther', {}, locale), otherTitle: t('tui.provider.login.otherTitle', {}, locale),
+    dirOwned: t('tui.provider.login.dirOwned', {}, locale), dirExisting: t('tui.provider.login.dirExisting', {}, locale), dirOther: t('tui.provider.login.dirOther', {}, locale), otherTitle: t('tui.provider.login.otherTitle', {}, locale),
     otherHint: t('tui.provider.login.otherHint', {}, locale), otherAbsolute: t('tui.provider.login.otherAbsolute', {}, locale), banner: t('tui.provider.login.banner', {}, locale),
     retryKeys: t('tui.provider.login.retryKeys', {}, locale), consentTitle: t('tui.provider.login.consentTitle', {}, locale), consentNow: t('tui.provider.login.consentNow', {}, locale),
     consentConfirm: t('tui.provider.login.consentConfirm', {}, locale), configPolicy: t('tui.provider.login.configPolicy', {}, locale), onlyYou: t('tui.provider.login.onlyYou', {}, locale), youAnd: t('tui.provider.login.youAnd', {}, locale),

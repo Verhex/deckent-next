@@ -35,16 +35,18 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack }: { rea
   const connect = (configDir: string | null, delegate?: readonly ProviderDelegateClass[]) => port.connect(kind.id, configDir, delegate);
   const methods = port.methods?.(kind.id) ?? [];
   const chooseMethod = (configDir: string | null) => methods.length > 1 ? show({ kind: 'method', configDir }) : signIn(configDir, methods[0]?.id);
+  // Lead 2026-10-31: the card opens with the consent in force ticked (none on a first connect, S10), so an unchanged Enter keeps it; revoking is an untick.
+  const connected = async (configDir: string | null, before: readonly PanelLine[]) => {
+    const outcome = await connect(configDir), shown = { ...outcome, lines: [...before, ...outcome.lines] };
+    if (outcome.state !== 'applied') { onDone(shown); return; }
+    show({ kind: 'consent', outcome: shown, configDir, now: outcome.delegate, ticked: outcome.delegate, pos: 0 });
+  };
   const signIn = (configDir: string | null, method?: NativeAgentLoginMethod) => {
     show({ kind: 'busy' });
     void (async () => {
       const done = await handOver(fillTemplate(words.banner, { kind: kind.label }), () => port.login(kind.id, configDir, method));
       if (!done || !done.signedIn) { ended(done?.title ?? kind.label, done?.lines ?? [], !done?.refused); return; }
-      const outcome = await connect(configDir);
-      const shown = { ...outcome, lines: [...done.lines, ...outcome.lines] };
-      if (outcome.state !== 'applied') { onDone(shown); return; }
-      // Lead 2026-10-31: the card opens with the consent in force ticked (none on a first connect, S10), so an unchanged Enter keeps it; revoking is an untick.
-      show({ kind: 'consent', outcome: shown, configDir, now: outcome.delegate, ticked: outcome.delegate, pos: 0 });
+      await connected(configDir, done.lines);
     })();
   };
   const who = (classes: readonly ProviderDelegateClass[]) => classes.length ? fillTemplate(words.youAnd, { classes: classes.join(', ') }) : words.onlyYou;
@@ -62,8 +64,14 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack }: { rea
     onResult={result => { if (result.kind !== 'selected') { prepare(); return; } const method = methods.find(row => row.id === result.id); if (method) signIn(step.configDir, method.id); }} />;
   if (step.kind === 'dir') return <PickerWindow title={title(`${kind.label} · ${words.dirTitle}`)} body={step.lines.map(line => ({ spans: [...(line.label ? [span(`${line.label}: `, { bold: true })] : []),
     span(line.text, line.tone === 'muted' ? { role: 'muted' } : {})] }))} bodyRows={DIR_BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey="login-dir"
-    tree={{ title: words.dirTitle, items: [{ id: 'owned', label: words.dirOwned, detail: step.owned }, { id: 'other', label: words.dirOther }] }}
-    onResult={result => { if (result.kind !== 'selected') { onBack(); return; } if (result.id === 'other') show({ kind: 'other', problem: null }); else chooseMethod(null); }} />;
+    tree={{ title: words.dirTitle, items: [{ id: 'owned', label: words.dirOwned, detail: step.owned }, { id: 'existing', label: words.dirExisting, detail: step.owned },
+      { id: 'other', label: words.dirOther }] }}
+    onResult={result => {
+      if (result.kind !== 'selected') { onBack(); return; }
+      // The sign-in already in deckent's own directory is connected as `deckent models connect --connection <kind>` does: no CLI sign-in runs.
+      if (result.id === 'existing') { show({ kind: 'busy' }); void connected(null, []); return; }
+      if (result.id === 'other') show({ kind: 'other', problem: null }); else chooseMethod(null);
+    }} />;
   if (step.kind === 'confirm') {
     const { outcome, configDir, now, ticked } = step;
     return <QuestionWindow title={fillTemplate(words.question, { classes: ticked.join(', '), kind: kind.label })} lines={[]} hints={words.questionKeys} position={labels.position}

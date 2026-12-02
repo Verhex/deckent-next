@@ -911,6 +911,7 @@
   "tui.provider.login.action": "CLI'ıyla giriş yap ve bağla…",
   "tui.provider.login.dirTitle": "Giriş dizini",
   "tui.provider.login.dirOwned": "deckent'in kendi giriş dizini (önerilen)",
+  "tui.provider.login.dirExisting": "deckent'in giriş dizinindeki mevcut girişi bağla (yeni giriş yok)",
   "tui.provider.login.dirOther": "Sizin belirttiğiniz bir dizin…",
   "tui.provider.login.otherTitle": "Başka bir giriş dizini",
   "tui.provider.login.otherHint": "Dizinin mutlak yolu · Enter: orada giriş yap · Esc: geri. Başka bir CLI'ın zaten kullandığı dizin (örneğin kendi CLI girişiniz) o girişi paylaşır: burada giriş ya da çıkış yapmak orayı da değiştirir.",

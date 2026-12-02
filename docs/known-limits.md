@@ -574,7 +574,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   deckent-owned login directory (`headless/logins/claude`, never backed up) with `deckent models login --connection
   claude-cli-subscription`, not your `~/.claude`; `--config-dir` names another directory. The terminal's `/provider` does the same
   (alpha.60): it shows the login directory first, hands the terminal to the CLI's own sign-in (Ctrl+C stops it; the registry time
-  bound ends it), connects, then asks who besides you may use the login (first connect defaults to you + AI; connected MCP
+  bound ends it), connects (or, from beta.2.2, connects the sign-in already in deckent's directory without a new one, as
+  `deckent models connect --connection claude-cli-subscription` does; a directory you name still signs in, `--config-dir` is the CLI route), then asks who besides you may use the login (first connect defaults to you + AI; connected MCP
   clients share that AI actor; you may narrow to person-only, and system needs its own consent). It runs only where
   deckent's bubblewrap sandbox works (Linux and WSL), see [core layers](#core-layers); without it `/provider` shows the Claude
   sign-in row disabled with that reason and lists the providers usable instead. Alpha.62 added text chat; since alpha.63
