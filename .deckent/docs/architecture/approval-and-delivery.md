@@ -41,7 +41,7 @@ allow and deny; a client-declared channel or a turn capability does not bypass t
 pending and adds no decision. The session rechecks terminal evidence before privileged settlement. Hard-floor allow still requires
 at least turn-bound assurance (Core attests it with the initiating process's capability; selected extension producers may attest a stronger level). There is no automation exception; TTY attestation cannot prove human presence against a same-UID
 process that allocates its own PTY. MCP handlers run under the separate `<host>/mcp` actor; protocol v26 introduced that actor context on
-service calls (lifecycle `[26,25]` at the time) and the current runtime protocol (v31) still carries it; model/spend mutations require a rule explicitly naming that actor. Template v9 adds only MCP observation,
+service calls (lifecycle `[26,25]` at the time) and the current runtime protocol (v32) still carries it; model/spend mutations require a rule explicitly naming that actor. Template v9 adds only MCP observation,
 including through add-only custom-policy upgrades; that is the historical v9 default. The v19/v20 template now gives the
 shared AI actor scoped model-call, read and scratch rights, mode-eligible edit/shell rules, and proposal rules that require
 a person's card in every mode. Consent, budget/quota and sandbox checks still bind. MCP has no approval-decision tool.

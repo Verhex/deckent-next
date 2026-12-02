@@ -10,7 +10,7 @@ import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agent
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
   renderAgentTurnSystemPrompt, SESSION_STATE_TOOL_SPEC, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
-import { DeckentError, isHeadlessDiagnosticCode, t, messageText, globalStateRoot, getConfigKnownSecrets, ErrorRegistry, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { DeckentError, isHeadlessDiagnosticCode, t, messageText, globalStateRoot, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, WORKSPACE_EDIT_TOOL_SPECS, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
   readTerminalFetchConfig, FETCH_URL_TOOL_SPEC, PROPOSE_MCP_SERVER_TOOL_SPEC, SYSTEM_FETCH_TRANSPORT, readTerminalShellConfig, shellSandboxCapabilities, RUN_SHELL_TOOL_SPEC, SCRATCH_TOOL_SPECS, scratchSessionKey, createScratchActivity,
@@ -103,7 +103,8 @@ type ChatTurnStart = { readonly command: ChatTurnCommand; readonly witness: Awai
 export async function runPeerConfiguredChatTurn(projectRoot: string, input: unknown, peer: LocalPeerIdentity, options: ConfigLoadOptions,
   delivery: ModelInvocationDelivery, host: RuntimeChatTurnHost, channel: RuntimeServiceTurnChannel): Promise<ChatTurnResult> {
   const parsed = chatTurnCommandSchema.safeParse(input);
-  if (!parsed.success) throw new AgentTurnStoreError('AGENT_TURN_INVALID');
+  // v32: the session language is honoured only as a supported locale of the catalog (the contract checks its shape).
+  if (!parsed.success || parsed.data.language !== undefined && !(LOCALES as readonly string[]).includes(parsed.data.language)) throw new AgentTurnStoreError('AGENT_TURN_INVALID');
   const command = parsed.data, witness = await loadPeerInvocationContext(projectRoot, command.scopeId, options, peer, 'write');
   const config = witness.config;
   // T4 MODEL-SWITCH/S19, T4-B D1: a session pin wins over project/default/config; a refused pin never falls back.
@@ -125,7 +126,7 @@ export async function runPeerConfiguredChatTurn(projectRoot: string, input: unkn
         } catch (error) {
           diagnostic = error instanceof DeckentError && isHeadlessDiagnosticCode(error.code) ? error : undefined;
           if (preflightSignal.aborted) {
-            const language = resolveLocale(undefined, options.env ?? process.env, witness.config.language);
+            const language = resolveLocale(command.language, options.env ?? process.env, witness.config.language);
             const notice = diagnostic?.params?.['check'] === 'cancelled' ? undefined : diagnostic?.localize?.(language).message;
             if (notice && !channel.signal.aborted) channel.emit({ kind: 'text', text: notice + '\n' });
             return runChatTurn(projectRoot, loaded, peer, options, delivery, host, channel, undefined, controller, notice);
@@ -134,14 +135,14 @@ export async function runPeerConfiguredChatTurn(projectRoot: string, input: unkn
         }
       }
       if (execution && readiness.state !== 'ready') {
-        const language = resolveLocale(undefined, options.env ?? process.env, witness.config.language);
+        const language = resolveLocale(command.language, options.env ?? process.env, witness.config.language);
         channel.emit({ kind: 'text', text: (diagnostic?.localize?.(language).message ?? t('headless.agent.readiness.verifying', {}, language)) + '\n' });
         await channel.drained();
       }
       if (execution && host.nativeAgent) return withMcpPrincipal(() => runChatTurn(projectRoot, loaded, peer, options,
         delivery, host, channel, { profile, execution, witness: witness.principal }, controller));
       const reason = readiness.state === 'ready' ? 'NATIVE_AGENT_CAPABILITY_UNSEALED' : readiness.reason;
-      const language = resolveLocale(undefined, options.env ?? process.env, witness.config.language);
+      const language = resolveLocale(command.language, options.env ?? process.env, witness.config.language);
       const notice = diagnostic?.params?.['check'] === 'cancelled' ? undefined : diagnostic?.localize?.(language).message;
       channel.emit({ kind: 'text', text: (notice ?? nativeChatReasonText(reason, language, readiness.state === 'unknown')) + '\n' });
       await channel.drained();
@@ -216,8 +217,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       turnId: command.turnId, ...(command.sessionId ? { sessionId: command.sessionId } : {}), signal, emit: emitApproval, sandboxes: host.shellSandboxes(agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, fullAccess ? isWriteApprovalFloored : writeFloor, false, null, options.env ?? process.env)), cwd: workspace.scope.root }) : null;
     const mcpTools = agentMcpToolScope(mcp, !!profile && isolatesAsSubscription(profile));
     mcpNotices = [...mcpNotices, ...mcpTools.notices];
-    // LANG-CRASH (prompt v5): the reply language is the person's locale — the service's environment, then the configured language.
-    const language = resolveLocale(undefined, options.env ?? process.env, context.config.language);
+    // LANG-CRASH (prompt v5): the reply language is the person's locale — the session's language (v32), else the service's environment, then the
+    // configured language. `propose_work`'s plan is asked in it too (the /do way: the planner reads DECKENT_LANGUAGE).
+    const language = resolveLocale(command.language, options.env ?? process.env, context.config.language);
+    const planOptions = { ...options, env: { ...(options.env ?? process.env), DECKENT_LANGUAGE: language } };
     const sameTurn = native && runtime && host.planSameTurn && host.proposalViews
       ? createChatSameTurnPlanning({ root: projectRoot, options, actor: context, witness: loaded.witness, peer, profile: native.profile,
         signal, locale: language, turnId: command.turnId, bridgeMaxBytes: runtime.limits.replayMaxBytes, create: host.planSameTurn, recheck: recheckNative,
@@ -235,7 +238,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // alpha.64 B + C (owner S4/S5): work and setting proposals, decided and applied as the AI actor in both loops; the person's card decides.
     const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, ...(host.proposalViews ? { views: host.proposalViews } : {}),
       emit: event => event.kind === 'work' || event.kind === 'text' ? channel.emit(event) : emitApproval(event),
-      ...(host.planWork ? { plan: (plan, planSignal, observe, checkPackageCard) => host.planWork!(projectRoot, plan, options, (invocation, invokeSignal) => invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model,
+      ...(host.planWork ? { plan: (plan, planSignal, observe, checkPackageCard) => host.planWork!(projectRoot, plan, planOptions, (invocation, invokeSignal) => invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model,
         undefined, invokeSignal ?? planSignal), planSignal, observe, checkPackageCard) } : {}) }) : null;
     // NATIVE-BAGLAM: `session_state` is offered only where policy allows it now (decided like every call; never a default grant).
     const toolAuthority = new AgentToolPolicyAuthorization(context.policy), tools: readonly AgentToolSpec[] = workspace ? [...workspace.specs, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC, ...SCRATCH_TOOL_SPECS,

@@ -119,11 +119,11 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       const raw = await connect(options.endpoint);
       raw.end(encodeServiceFrame({ schemaVersion: 24, requestId: 'request-3', operation: 'inspectRun', input: {} }, options.inputMaxBytes));
       await once(raw, 'close');
-      // A lifecycle envelope older than the window ([31, 30] since v31) is outside it and never dispatched.
+      // A lifecycle envelope older than the window ([32, 31] since v32) is outside it and never dispatched.
       const outside = await connect(options.endpoint);
       outside.end(encodeServiceFrame({ schemaVersion: 22, requestId: 'request-4', operation: 'describeService', input: {} }, options.inputMaxBytes));
       await once(outside, 'close');
-      // v30 (L0), v31: an older terminal's chat turn is closed unanswered — no byte comes back, so its client raises the typed LOCAL_RUNTIME_TRANSPORT.
+      // v30 (L0), v31, v32: an older terminal's chat turn (here a v31 one) is closed unanswered — no byte comes back, so its client raises the typed LOCAL_RUNTIME_TRANSPORT.
       const v29 = await connect(options.endpoint), answered: Buffer[] = []; v29.on('data', chunk => answered.push(chunk));
       v29.end(encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-5', operation: 'chatTurn', delivery: { maxResultBytes: 4096 },
         input: { schemaVersion: 1, scopeId: 'scope', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] } }, options.inputMaxBytes));

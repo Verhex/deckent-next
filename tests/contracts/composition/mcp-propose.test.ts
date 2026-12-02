@@ -268,6 +268,15 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     await expect(withMcpPrincipal(() => inspectConfiguredModelInvocation(w.project, { ...read, includeResponseContent: true }, { env: w.env }))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     expect((await withMcpPrincipal(() => inspectConfiguredModelInvocation(w.project, read, { env: w.env }))).responseContent).toBeUndefined();
     for (const turn of [declinedWork, admitted]) expect(turn.text).not.toMatch(/graph|readback|budgetCeiling/u);
+    // v32: the session's language (a `--lang tr` terminal on this English service) reaches the plan's Brain request and the card; a value outside the
+    // catalog's locales refuses the turn before anything runs.
+    const brainAsked = () => JSON.parse(((w.sent.filter(request => !(request as { stream?: boolean }).stream).at(-1) as { messages: { role: string; content: string }[] })
+      .messages.find(message => message.role === 'user')!.content)) as { language?: string };
+    expect(brainAsked().language).toBe('en'); const turkish = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny', { language: 'tr' });
+    expect(turkish, w.evidence(turkish)).toMatchObject({ card: true, status: 'error' }); expect(brainAsked().language).toBe('tr');
+    expect(cardOf(turkish.events)?.preview).toContain('Bu sohbetteki yapay zekâ önerdi; kararı sen verirsin.'); expect(cardOf(turkish.events)?.summary).toContain('Plan · görevler: 1');
+    const trSetting = await w.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny', { language: 'tr' }); expect(cardOf(trSetting.events)?.summary).toContain('Setting will change: language'); // a setting's summary keeps the installation language (declared limit)
+    await expect(w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny', { language: 'xx' })).rejects.toMatchObject({ code: 'AGENT_TURN_INVALID' });
   }, 180_000);
 
   it('full-auto and a full-access turn still open the window; a no writes nothing in either', async () => {

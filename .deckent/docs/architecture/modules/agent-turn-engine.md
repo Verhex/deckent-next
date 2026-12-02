@@ -156,7 +156,11 @@ unanswered (`LOCAL_RUNTIME_TRANSPORT`).
 `quota-wait` with `untilMs`, `attempt` and `maxAttempts`, `admitted` with the `runId`): the plan application's progress (`PlanServiceRun`
 takes `observe`) as `/do` shows it; the card stays `approval.requested`. The terminal maps them onto `/do`'s own quota-wait window, its
 uncommitted-changes line on the Run card and its `/tasks` handoff (one shared workline function each). A v30 terminal's `chatTurn` is
-closed unanswered; the lifecycle window is `[31, 30]`. Stores:
+closed unanswered; the lifecycle window was `[31, 30]`.
+**Protocol v32 (beta.2.2).** `chatTurn` carries the session's optional `language` (shape-checked; the service accepts only a catalog locale,
+else `AGENT_TURN_INVALID`): the reply-language rule, the chat's notices, the proposal cards and a `propose_work` plan (its Brain request and sealed
+summary, through `DECKENT_LANGUAGE` in the plan's options) use it; a `propose_setting` card's sealed summary keeps the installation language. A v31 terminal's `chatTurn` is closed unanswered; the lifecycle window is
+`[32, 31]`. Stores:
 `agent_turns`/`agent_turn_tool_calls` (T-L3b2). Errors: `AGENT_TURN_IN_PROGRESS | CONFLICT | CORRUPT | INVALID | UNAVAILABLE`.
 MCP `not-decided` notices carry a short `code` (at most 64 characters) and an optional identifier-shaped `detail` (at most 256);
 suggested commands are rendered from the surface's EN/TR catalog. Start failure phases include `decision`. A repeated failure with

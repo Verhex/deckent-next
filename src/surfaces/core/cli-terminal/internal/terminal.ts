@@ -379,7 +379,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     for (const notice of accessNotices) emit(notice.text, sinks);
     if (serviceLine) emit(serviceLine, sinks);
     const lineStream = context.streamTerminalChat ? (messages: readonly AgentChatMessage[], signal: AbortSignal | undefined) =>
-      (async function* () { yield* humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages: await withInstructions(messages) }, options, signal), locale); })() : undefined;
+      (async function* () { yield* humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages: await withInstructions(messages), language: locale }, options, signal), locale); })() : undefined;
     return runSession(locale, context, turn, historyMessages, tty.stdin && tty.stdout,
       async () => [renderStatus(statusPayload(tty, config, chat, await readIdentity()), locale), ...(serviceLine ? [serviceLine] : [])].join('\n'), getConfigKnownSecrets(config), lineStream, () => lineSources);
   }
@@ -497,7 +497,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(sessions ? { sessions } : {}),
     ...(modePort ? { permissionMode: modePort } : {}), ...(fullAccess ? { fullAccess } : {}),
     ...(context.streamTerminalChat ? { streamTurn: (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Parameters<WorklineStreamTurn>[2]) =>
-      humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
+      humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, language: locale, ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
         ...(turn?.sessionId ? { sessionId: turn.sessionId } : {}), ...(turn?.fullAccess ? { fullAccess: true as const } : {}), ...(turn?.reference ? { reference: turn.reference } : {}),
         ...(turn?.onTurnBound ? { onTurnBound: turn.onTurnBound } : {}) }, options, signal), locale) } : {}),
     ...(context.streamTerminalChat && context.secretGrantCard ? { secretGrant: secretGrantCardPort(root, scopeId, options, locale, context.secretGrantCard, home) } : {}),

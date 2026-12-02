@@ -119,7 +119,10 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
   get fullAccess() { return z.literal(true).optional(); },
   /** v23 (T4 MODEL-SWITCH, S19): the model this session pinned with `/model`; the service uses exactly it or refuses typed (never the configured
    * model in its place). Absent: the configured `terminal.chat.reference`. */
-  get reference() { return modelReferenceSchema.optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
+  get reference() { return modelReferenceSchema.optional(); },
+  /** v32: the language the person's terminal session runs in (its `--lang` choice included); the service states the reply language, its notices and
+   * the proposal cards in it. The shape is checked here; the service accepts only a supported locale of the catalog. Absent: the service's own locale. */
+  get language() { return z.string().regex(/^[a-z]{2}$/).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
   { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' }).readonly();
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);
