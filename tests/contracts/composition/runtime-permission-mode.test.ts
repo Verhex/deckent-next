@@ -96,6 +96,14 @@ describe.skipIf(process.platform !== 'linux')('permission mode read and write th
     await expect(marked.setPermissionMode({ schemaVersion: 1, scopeId: 'scope', mode: 'full-auto', expectedRevision: 'p1+b1' })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(text);
     expect(f.audit()).toEqual([]);
+    // A marked terminal may make its own mode stricter (audited like any switch); a wider, unchanged or session move stays refused with nothing written, as does a stricter move from a plain process or the MCP actor.
+    const refused = { code: 'AUTHORITY_WITNESS_REQUIRED' }, own = { schemaVersion: 1 as const, scopeId: 'scope' }, stricter = { ...own, mode: 'standart' as const, askEdits: true, expectedRevision: 'p1+b1' };
+    await expect(plain.setPermissionMode(stricter)).rejects.toMatchObject(refused); await expect(withMcpPrincipal(() => plain.setPermissionMode(stricter))).rejects.toMatchObject(refused); const tightened = await marked.setPermissionMode(stricter); expect(tightened).toMatchObject({ mode: 'standart', askEdits: true, previous: 'standart', changed: true }); expect(changes(f)).toEqual([expect.objectContaining({ requested: 'standart', previous: 'standart', decision: { effect: 'allow', ruleId: null }, askEdits: { requested: true, previous: false } })]);
+    const raised = await client(f).setPermissionMode({ ...own, mode: 'full-auto', expectedRevision: tightened.revision }), held = await readFile(join(f.data, 'bindings.json'), 'utf8');
+    for (const move of [{ mode: 'full-access' }, { mode: 'full-auto', askEdits: false }, { mode: 'full-auto' }, { mode: 'full-access', session: { sessionId: 'conversation-1' } }] as const) await expect(marked.setPermissionMode({ ...own, expectedRevision: raised.revision, ...move })).rejects.toMatchObject(refused);
+    expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(held); expect(changes(f)).toHaveLength(2); const lowered = await marked.setPermissionMode({ ...own, mode: 'standart', expectedRevision: raised.revision }); expect(lowered).toMatchObject({ mode: 'standart', askEdits: true, previous: 'full-auto', changed: true });
+    const stored = await client(f).setPermissionMode({ ...own, mode: 'full-access', expectedRevision: lowered.revision }); /* a stored full-access runs standart in a turn: full-auto from it widens */ await expect(marked.setPermissionMode({ ...own, mode: 'full-auto', expectedRevision: stored.revision })).rejects.toMatchObject(refused);
+    expect(await marked.setPermissionMode({ ...own, mode: 'standart', expectedRevision: stored.revision })).toMatchObject({ mode: 'standart', previous: 'full-access', changed: true }); expect(changes(f)).toHaveLength(5);
   }, 90_000);
 
   it('answers a held authority write lock with its own typed refusal (PERMISSION_MODE_LOCKED) that names the lock; nothing is written or audited', async () => {

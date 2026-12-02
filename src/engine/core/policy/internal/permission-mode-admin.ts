@@ -1,9 +1,10 @@
-import { CodedError } from '#platform/index.js';
+import { CodedError, ErrorRegistry } from '#platform/index.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, bindingsFileSchema, evaluatePolicy, parsePermissionModeCommand, parsePermissionModeQuery, permissionModeView, policyResources,
-  resolvePolicyBindings, withPrincipalPermissionMode, type AuditEvent, type PermissionModeChange, type PermissionModeView,
+import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, bindingsFileSchema, evaluatePolicy, PERMISSION_MODES, parsePermissionModeCommand, parsePermissionModeQuery, permissionModeView, policyResources,
+  resolvePolicyBindings, withPrincipalPermissionMode, type AuditEvent, type PermissionMode, type PermissionModeChange, type PermissionModeView,
   type PolicyDecision, type VerifiedPrincipal } from '#domain/index.js';
 import { PolicyAuthorizationError } from './authorize.js';
+import { turnPermissionMode } from './permission-mode.js';
 import { policyVerdictRefusal } from './verdict.js';
 import { AuthorityChangeError, chainAuthorityRevision, governedPolicyDigest, type AuthorityDocumentStore } from './authority.js';
 
@@ -46,14 +47,15 @@ export class PermissionModeApplication {
   /** The store is the installation's one authority writer (POLICY-ADMIN P3: the same `updateAuthority` path `policy.administer` uses). */
   constructor(private readonly store: AuthorityDocumentStore, private readonly audit: PermissionModeAudit, private readonly now: () => number) {}
 
-  async set(principal: VerifiedPrincipal, input: unknown): Promise<PermissionModeChange> {
+  /** `narrowOnly`: the caller is a marked terminal (an AI-agent or CI launch marker at a real terminal), which may only make its own mode stricter. */
+  async set(principal: VerifiedPrincipal, input: unknown, narrowOnly = false): Promise<PermissionModeChange> {
     let command;
     try { command = parsePermissionModeCommand(input); } catch { throw new PermissionModeError('PERMISSION_MODE_INVALID'); }
-    try { return await this.write(principal, command); }
+    try { return await this.write(principal, command, narrowOnly); }
     catch (error) { throw error instanceof AuthorityChangeError && error.code === 'POLICY_CONFLICT' ? new PermissionModeError('PERMISSION_MODE_CONFLICT') : error; }
   }
 
-  private write(principal: VerifiedPrincipal, command: ReturnType<typeof parsePermissionModeCommand>): Promise<PermissionModeChange> {
+  private write(principal: VerifiedPrincipal, command: ReturnType<typeof parsePermissionModeCommand>, narrowOnly: boolean): Promise<PermissionModeChange> {
     const actor = { issuer: principal.issuer, subject: principal.subject };
     return this.store.updateAuthority<PermissionModeChange>(snapshot => {
       const policy = snapshot.bindings === null ? asPolicy(snapshot.policy) : resolvePolicyBindings(snapshot.policy, snapshot.bindings);
@@ -62,6 +64,13 @@ export class PermissionModeApplication {
       const bindings = bindingsFileSchema.parse(snapshot.bindings);
       const before = permissionModeView(policy, principal, command.scopeId);
       const askEdits = command.askEdits ?? before.askEdits;
+      // A marked terminal moves only to a stricter pair, judged on this snapshot: a mode no wider in the registry's order, neither as stored nor as a
+      // turn reads it (a stored full-access runs standart, so full-access → full-auto would widen the turn), "ask for edits too" not turned off, a
+      // different pair, never a session switch. Anything else is the witness refusal, before any decision or audit record (as before).
+      const wider = (next: PermissionMode, current: PermissionMode) => PERMISSION_MODES.indexOf(next) > PERMISSION_MODES.indexOf(current);
+      if (narrowOnly && (command.session || wider(command.mode, before.mode) || wider(turnPermissionMode(command.mode), turnPermissionMode(before.mode))
+        || before.askEdits && !askEdits || command.mode === before.mode && askEdits === before.askEdits))
+        throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'setPermissionMode' } });
       const evaluated = evaluatePolicy(policy, { principal, scopeId: command.scopeId, action: policyResources.permissionMode.actions[0],
         resource: { kind: policyResources.permissionMode.kind, id: command.mode } });
       // Owner R4 (2026-09-27), MODES-3: `standart` — the most restrictive mode, the absence of an entry — and the edits preference need no set

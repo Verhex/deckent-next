@@ -158,7 +158,10 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
         return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result },
           afterResponseOrDisconnect: () => finishRemoteShutdown(result.admission) };
       }
-      /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ await requireAuthorityWitness(request.operation, request.channel, personWitness(projectRoot, options, peer)); const result = await lifecycle.admitBounded(() => request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
+      /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ const person = personWitness(projectRoot, options, peer);
+      // A marked terminal (agent or CI launch marker at a real terminal) may only make its own mode stricter: one classification, the application judges the direction.
+      const grade = request.operation === 'setPermissionMode' && request.channel !== 'mcp' ? await person.grade() : null;
+      await requireAuthorityWitness(request.operation, request.channel, grade === null ? person : { attest: async () => grade !== 'none' }); const result = await lifecycle.admitBounded(() => request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
         ? executeRuntimeApproval(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost.decisions, chatTurnHost.answers)
         : request.operation === 'inspectProviderSpendAccount' || request.operation === 'auditProviderSpendAccount' || request.operation === 'manageProviderSpend'
         ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
@@ -171,7 +174,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
           : isRuntimeServiceEffectOperation(request.operation)
           ? executeConfiguredRuntimeEffectOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
           : isRuntimeServicePermissionModeOperation(request.operation)
-          ? executeConfiguredRuntimePermissionModeOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
+          ? executeConfiguredRuntimePermissionModeOperation(projectRoot, request, peer, config.service.responseMaxBytes, options, grade === 'marked-terminal')
           : isRuntimeServiceSecretOperation(request.operation)
           ? executeConfiguredRuntimeSecretOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
           : isRuntimeServiceQueueOperation(request.operation) ? targetQueue.execute(request, peer, config.service.responseMaxBytes)

@@ -13,7 +13,7 @@ import { loadConfiguredPeerScopeContext, withScopeAudit } from '#composition/cor
  * layout policy source as its conditional bindings store and the Core audit port as its evidence. The surface never touches a file.
  */
 export async function executeConfiguredRuntimePermissionModeOperation(projectRoot: string, request: RuntimeServiceRequest, peer: LocalPeerIdentity,
-  responseMaxBytes: number, options: ConfigLoadOptions): Promise<unknown> {
+  responseMaxBytes: number, options: ConfigLoadOptions, narrowOnly = false): Promise<unknown> {
   if (!request.delivery) throw new RuntimeServiceProtocolError('RUNTIME_SERVICE_DELIVERY_INVALID');
   const capacity = runtimeServiceResultCapacity(request.requestId, responseMaxBytes, request.delivery.maxResultBytes);
   let result: unknown;
@@ -28,7 +28,7 @@ export async function executeConfiguredRuntimePermissionModeOperation(projectRoo
       // A producer of audit evidence, like the approval request: the integrity key is created on first use.
       result = await withScopeAudit(context, audit => { const clock = new SystemTrustedClock();
         return new PermissionModeApplication(contextPolicySource(context),
-          event => { audit.record(event); }, () => clock.sample().wallMs).set(context.principal, request.input); });
+          event => { audit.record(event); }, () => clock.sample().wallMs).set(context.principal, request.input, narrowOnly); });
     } else throw new RuntimeServiceProtocolError('RUNTIME_SERVICE_DELIVERY_INVALID');
   } catch (error) {
     if (error instanceof PermissionModeError && error.code === 'PERMISSION_MODE_DENIED') throw ErrorRegistry.createError(error.code, { params: { mode: error.mode ?? '' } });
