@@ -211,7 +211,12 @@ describe.skipIf(process.platform !== 'linux')('a stale MCP tool card after the s
 });
 
 it.skipIf(process.platform !== 'linux')('keeps the send refused when the project moves inside the trust lock, without auditing a revocation', async () => {
-  const m = fixture(), f = await runtime({ extraGrants: grants }); await f.start();
+  const m = fixture(), f = await runtime({ extraGrants: grants });
+  // The cancellation loop recovers once at start and then not within this row: its write admission on a later poll would publish a first-use
+  // project identity at the vacated path once the project has moved (seen on loaded runners), recreating the folder this row proves gone.
+  const configPath = join(f.project, '.deckent', 'config.json'), config = JSON.parse(readFileSync(configPath, 'utf8')) as { cancellationRuntime: Record<string, unknown> };
+  Object.assign(config.cancellationRuntime, { pollIntervalMs: 3_600_000, failureBackoffMs: 3_600_000 }); writeFileSync(configPath, JSON.stringify(config));
+  const service = await f.start();
   writeRegistry(f.project, m.entry()); await approve(f);
   const directory = await mcpTrustDirectory('project', { projectRoot: f.project, environment: f.env });
   const owner = join(directory, `${MCP_TRUST_FILE}.write-lock`, 'owner.json');
@@ -234,6 +239,7 @@ it.skipIf(process.platform !== 'linux')('keeps the send refused when the project
     expect(refusals(f)).toEqual([]);
   } finally {
     vi.mocked(realpath).mockReset();
+    await service.stop().catch(() => undefined); await service.settled;   // nothing of the service writes while the project moves back
     if (existsSync(movedProject)) await rename(movedProject, f.project);
   }
 }, 60_000);

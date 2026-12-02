@@ -28,7 +28,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, verifiedFirstPublicationPolicy } from '#composition/core/installation/index.js';
 import { configuredAttachmentStore, ensureConfiguredTerminalIdentity, inspectConfiguredInstallationSource, loadConfiguredScopeContext, loadConfiguredInstallationIdentity, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -152,7 +152,7 @@ async function exerciseA3AttachedFolder(f: AttachmentFixture, target: Awaited<Re
   await writeFile(configPath, JSON.stringify({ ...parsed, installation: { ...parsed.installation, sharedRegistrationId: undefined } })); await rename(refPath, `${refPath}.held`); clearConfigCache();
   expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'unknown' }); await writeFile(configPath, config); await rename(`${refPath}.held`, refPath); clearConfigCache();
 }
-/** Same existing journey case: keep its real backup/removal/recovery sequence together without adding test declarations. */
+/** The attached project's real backup/removal/recovery sequence, run by its own row on the installation the registration row hands over. */
 async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: Awaited<ReturnType<AttachmentFixture['make']>>;
   attached: Awaited<ReturnType<ProjectAttachmentApplication['apply']>>; original: Awaited<ReturnType<typeof loadConfiguredInstallationIdentity>>;
   leasedContext: Awaited<ReturnType<typeof loadConfiguredScopeContext>>; sourceProfile: ReturnType<typeof configuredModelProfiles>[number];
@@ -455,6 +455,7 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
 });
 
 describe.skipIf(process.platform !== 'linux')('shared installation / isolated project context', () => {
+  let handover: Parameters<typeof exerciseAttachedLifecycle>[0] | undefined; const kept: string[] = []; afterAll(async () => { await Promise.all(kept.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
   it('registers explicitly, journals one attachment, replays, revokes and never creates a missing source identity', async () => {
     const f = await fixture(), original = await loadConfiguredInstallationIdentity(f.a, f.options), target = await f.make(f.b);
     const preview = await target.app.preview('target'), commandId = randomUUID();
@@ -586,8 +587,11 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect(await readFile(sourcePath)).toEqual(sourceBytes);
     await expect(attachmentLifecycle(await loadComposedConfig(f.a, f.options), f.options).assert()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' });
     await expect(attachmentLifecycle(await loadComposedConfig(f.b, f.options), f.options).assert()).resolves.toBeUndefined();
-    await exerciseAttachedLifecycle({ f, target, attached, original, leasedContext, sourceProfile, sourcePath, sourceBytes, installationId: context.installationId });
+    roots.splice(roots.indexOf(f.root), 1); kept.push(f.root); handover = { f, target, attached, original, leasedContext, sourceProfile, sourcePath, sourceBytes, installationId: context.installationId };
   });
+  // Continues the registration row's installation (one journey, split: together near the hosted per-test budget, and a fresh attachment and lease cost most of it again); it cannot run alone.
+  it('the attached installation backs up, moves, restores, uninstalls and recovers without touching the source or its identity', async () => { if (!handover) throw new Error('the registration row did not hand over its attached installation');
+    for (const key of [...(await loadComposedConfig(handover.f.a, handover.f.options)).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined); vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true); await exerciseAttachedLifecycle(handover); });
   it('recovers a pending reservation with the same command and rejects scope, principal, drift, symlink and concurrent attachment', async () => {
     const f = await fixture(), target = await f.make(f.b, true), preview = await target.app.preview('target'), commandId = randomUUID();
     await expect(target.app.apply('target', preview.planDigest, commandId)).rejects.toThrow('injected before installer');
