@@ -4,7 +4,8 @@ Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kayde
 
 ## beta.2.1 — 2026-12-02 (PR #184, merge `81fc02f89`; defter v75, runtime protokol v31 değişmedi)
 
-- **Durum:** yayımlandı. Sürüm PR #184 (sürüm commit'i `90497be09`) ile main'e alındı; aşağıdaki PR'lar ondan önce main'e indi, #176–#182 belge ve kayıt PR'larıdır. Bu kayıt kabul iddiası değildir; kurulu kabul açık. Ürün özeti [CHANGELOG.md](CHANGELOG.md)'de, sınırlar [bilinen sınırlarda](docs/known-limits.tr.md).
+- **Durum:** yayımlandı. Sürümün ürün kodunun büyük bölümü (AI yürütme izni, aynı turda planlama, kişi kararı koruması, yeni biçim yazıcıları, mühürlü npm paketleri, dürüst çıkış kodları) sürüm PR'ı #184 ile tek commit olarak (`90497be09`, 988 dosya) main'e alındı. Aşağıdaki tablo ondan önce inen PR'ları gösterir. #176–#182 belge, kayıt, host aracı ve test temizliğidir; `src/` değiştirmez. Bu kayıt kabul iddiası değildir.
+- **Açık kalan:** kurulu sürüm yürüyüşü ve kabulü; yeniden bağlama denetim kaydı ve model çağrıları için plan-usage v2 yazılmıyor; tekrarlanan hedef onarımı ve yükleyicinin onarılmış hedefte yeniden koşusu; kişisel sır deposu, kopyayla taşınmayan yetki devri ve `init identity --new` denetiminin yazıcıları beta.2.2'de; #184'ün bağımsız inceleme ve hosted CI kaydı bu tabloda yok. Ürün özeti [CHANGELOG.md](CHANGELOG.md)'de, sınırlar [bilinen sınırlarda](docs/known-limits.tr.md).
 - **Sonraki:** beta.2.2 küçük düzeltmeleri, ardından Masaüstü; sıra PLAN'dadır.
 - **Kanıt:** Bağımsız inceleme PR başına, hosted CI ilgili PR koşumuna bağlıdır. #158'in yeşil koşumu `3e8a6e983` ağacını, #160'tan önceki main tabanını kullandı. #160'ın test süre sınırı değişikliği kendi PR'ında yeşildi. Bu koşumlar birleşik adayın kurulu kabulünü karşılamaz. İnceleme kayıtları ve CI makbuzları depo dışında tutulur.
 
