@@ -4,7 +4,7 @@
 
 Use this guide when a person asks you to install deckent. Ask for their target folder and the verified package artifact.
 With deckent, work runs on the person's own infrastructure; installation does not authorize their business operations.
-This guide was re-checked against the CLI help and source of the alpha.58 candidate (`f6b119d4f`), released on 2026-10-29 as `0ba89deab`; alpha.59 (released 2026-10-30 as `4d12d6fa8`) and the alpha.60 candidate change no CLI command it uses. It is not a claim that an npm package or the website has been released.
+On 2026-12-02 every command and flag in this guide (`init`, `doctor`, `config set`, `policy upgrade`, `run inspect`, `uninstall`, `backup restore`) was re-checked against the CLI help and command catalog of beta.2.1 (`81fc02f89`). It is not a claim that an npm package or the website has been released.
 For the last released version's source-install path, use the README.
 
 ## Prepare and install

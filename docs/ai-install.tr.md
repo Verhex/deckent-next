@@ -4,7 +4,7 @@
 
 Bir kişi deckent kurmanızı istediğinde bu rehberi kullanın. Hedef klasörünü ve doğrulanmış paket dosyasını öğrenin.
 İşler deckent ile kişinin kendi altyapısında yürür; kurulum iş operasyonlarını yürütme izni vermez.
-Bu rehber alpha.58 adayının (`f6b119d4f`; 2026-10-29'da `0ba89deab` olarak yayımlandı) CLI yardımı ve kaynağıyla yeniden kontrol edildi; alpha.59 (2026-10-30'da `4d12d6fa8` olarak yayımlandı) ve alpha.60 adayı kullandığı hiçbir CLI komutunu değiştirmez. npm paketinin ya da sitenin yayımlandığı iddiası değildir.
+Bu rehberdeki her komut ve seçenek (`init`, `doctor`, `config set`, `policy upgrade`, `run inspect`, `uninstall`, `backup restore`) 2026-12-02'de beta.2.1'in (`81fc02f89`) CLI yardımı ve komut kataloğuyla yeniden kontrol edildi. npm paketinin ya da sitenin yayımlandığı iddiası değildir.
 Son yayımlanan sürümün kaynaktan kurulum yolu README'dedir.
 
 ## Hazırlık ve kurulum
