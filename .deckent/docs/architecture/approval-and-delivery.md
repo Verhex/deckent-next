@@ -1306,7 +1306,7 @@ paths are rooted at the project folder, so support needs a path-prefix mapping t
 
 ## Delivery refusals and fresh decisions
 
-On main (unreleased, PR #166), a group- or other-writable Git custody directory causes `PATCH_UNSAFE`
+Since beta.2.1 (PR #166), a group- or other-writable Git custody directory causes `PATCH_UNSAFE`
 with reason `git-directory-write`. Init, doctor and the first `/do` use the delivery check for their warning.
 Interactive init and delivery can offer a witnessed card to remove group and other write bits on that
 directory. The adapter pins the directory and rechecks custody before changing its mode. Displayed paths

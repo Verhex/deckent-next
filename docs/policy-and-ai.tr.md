@@ -64,8 +64,8 @@ etmek için kişi veya politika dosyasında doğrudan açık izin gerekir: adlan
 `installation` kaynağı, `moved` içeren kimlik dizisi ve `scopes: "all"`. Roller izin vermez; her kapsamda eşleşen
 ret, kısıtlama ve onay gerektiren kurallar yalnız dosya kuralı yolunu kapatır. Beta.2'de ret veya kurum politikası
 kişiyi veya device-only onarımını engellemez. Varsayılan veya şablon bu kuralı yazmaz. `init identity --new` açık kalır.
-Politika dosyası kopyayla taşınır ve aynı hesapta çalışan süreç onu düzenleyebilir. Beta.2 sınıf/dayanağı yalnız
-çıktıda gösterir; kalıcı kayıt işletim sistemi hesabı ve zamanı tutar. macOS sade proje istisnası ve kopya/zayıf
+Politika dosyası kopyayla taşınır ve aynı hesapta çalışan süreç onu düzenleyebilir. Beta.2 ve beta.2.1 sınıf/dayanağı
+yalnız çıktıda gösterir (yeniden bağlama denetim kaydını henüz hiçbir sürüm yazmaz); kalıcı kayıt işletim sistemi hesabı ve zamanı tutar. macOS sade proje istisnası ve kopya/zayıf
 bağ, anlık görüntü, doğrudan dosya düzenleme ve eski sürüme dönüş sınırları
 [Kurulumun konumu değiştiğinde](known-limits.tr.md#kurulumun-konumu-değiştiğinde) bölümündedir.
 
@@ -221,7 +221,7 @@ yönetici ihlali değişikliği reddeder. Terminal `/policy` paneli aynı kayıt
 örnekten değil `list` çıktısından alın. Geri alma yalnız grubun yönettiği izinleri kaldırır;
 özel/rol izinleri eyleme izin vermeyi sürdürebilir. Ardından **effective** (etkin) durumu
 inceleyin. Geri alma geçmiş etkileri silmez.
-Main’de (yayımlanmadı) MCP izin sonucu, “her zaman sor” işaretli bir aracın her kipte
+beta.2.1’den beri MCP izin sonucu, “her zaman sor” işaretli bir aracın her kipte
 her çağrıda onay istediğini belirtir. Çağrılar denetim kaydına yazılır.
 
 Politika onay kartının 2048 karakter sınırı korunur. Yapay zekâ kimliğine izin veren

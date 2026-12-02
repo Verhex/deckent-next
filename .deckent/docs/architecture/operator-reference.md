@@ -144,7 +144,7 @@ one section; other sections link to it.
   On an image-backed path, `/setup` offers an additional signed-in provider through a profile-add preview with that provider's image; existing profiles, kinds and
   evaluators are preserved. A changed preview or denied write is refused. Bootstrap never overwrites an existing registry.
   `deckent config explain execution` and `deckent config explain admission` show the effective settings.
-- **First-worker check on main (unreleased):** Setup and doctor read the small-worker assignment and
+- **First-worker check (beta.2.1):** Setup and doctor read the small-worker assignment and
   connected model binding for the configured first-job kind. A missing requirement comes with its next step.
   When the pool reports ready, a refused or untested assignment makes doctor report “needs attention”.
 - **Explicit CLI setup:** `deckent init registry --scope <id> --provider <id> --kind <kind> --pool <id>
@@ -230,7 +230,7 @@ is refused because this build has no second-approver path. Configuration changes
 
 ### Delivery window in the terminal
 
-On main (unreleased), a writable Git custody folder refusal gives the person a reason and, where available,
+Since beta.2.1, a writable Git custody folder refusal gives the person a reason and, where available,
 a permission repair card. The card narrows write permission only on that folder. Each new decision waits for
 a fresh answer. Refreshing the same ordered verification list keeps your choice. A changed list asks again.
 

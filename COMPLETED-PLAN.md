@@ -2,9 +2,11 @@
 
 Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kaydeder: her sürüm için paket, sürüm kanıtı (tam test, bağımsız inceleme, hosted CI), canlı geçiş ve açık kalan takipler. Kod inmesi kabul değildir; kabul kanıtı ayrıca yazılır. Beta sürümlerinin özellikleri [CHANGELOG.md](CHANGELOG.md), eski alpha sürümlerinin özellikleri [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır. Yeni sürümler en üste eklenir; 2026-10-14 ve öncesinden taşınan bölümler taşındıkları sırayla durur, bu yüzden aralarında tarih sırası karışıktır.
 
-## beta.2.1 — main'de, yayımlanmadı (on main, not released)
+## beta.2.1 — 2026-12-02 (PR #184, merge `81fc02f89`; defter v75, runtime protokol v31 değişmedi)
 
-- **Durum:** Aşağıdaki PR'lar `61c47ef30` itibarıyla main'de. Son yayımlanan sürüm beta.2. Birleşik beta.2.1 adayının kurulu kabulü ve yayını açık.
+- **Durum:** yayımlandı. Sürümün ürün kodunun büyük bölümü (AI yürütme izni, aynı turda planlama, kişi kararı koruması, yeni biçim yazıcıları, mühürlü npm paketleri, dürüst çıkış kodları) sürüm PR'ı #184 ile tek commit olarak (`90497be09`, 988 dosya) main'e alındı. Aşağıdaki tablo ondan önce inen PR'ları ve son satırda #184'ü gösterir. #176–#182 belge, kayıt, host aracı ve test temizliğidir; `src/` değiştirmez. Bu kayıt kabul iddiası değildir.
+- **Açık kalan:** kurulu sürüm yürüyüşü ve kabulü; yeniden bağlama denetim kaydı ve model çağrıları için plan-usage v2 yazılmıyor; tekrarlanan hedef onarımı ve yükleyicinin onarılmış hedefte yeniden koşusu; kişisel sır deposu, kopyayla taşınmayan yetki devri ve `init identity --new` denetiminin yazıcıları beta.2.2'de. Ürün özeti [CHANGELOG.md](CHANGELOG.md)'de, sınırlar [bilinen sınırlarda](docs/known-limits.tr.md).
+- **Sonraki:** beta.2.2 küçük düzeltmeleri, ardından Masaüstü; sıra PLAN'dadır.
 - **Kanıt:** Bağımsız inceleme PR başına, hosted CI ilgili PR koşumuna bağlıdır. #158'in yeşil koşumu `3e8a6e983` ağacını, #160'tan önceki main tabanını kullandı. #160'ın test süre sınırı değişikliği kendi PR'ında yeşildi. Bu koşumlar birleşik adayın kurulu kabulünü karşılamaz. İnceleme kayıtları ve CI makbuzları depo dışında tutulur.
 
 | PR ve baş | Kişinin gördüğü sonuç | Bağımsız inceleme | Hosted CI (yeşil) | Birleşik adayda açık kanıt |
@@ -27,6 +29,17 @@ Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kayde
 | [#173](https://github.com/Verhex/deckent-next/pull/173) · `dd220be89` | Hosted test dilimi için iş süresi tavanı 6 dakikadan 8 dakikaya çıktı. | Geçti | [44453810775](https://github.com/Verhex/deckent-next/actions/runs/44453810775) | Birleşik adayın iki Node sürümündeki CI koşusu. |
 | [#174](https://github.com/Verhex/deckent-next/pull/174) · `09576b214` | Hosted hazırlık, main önbelleği varsa her dosya için önbellek ile commit’teki süre tohumunun büyük olanını seçer. Tohum bir süreyi yükseltirse iki girdinin kökenini kaydeder. | Geçti | [44522124326](https://github.com/Verhex/deckent-next/actions/runs/44522124326) (yeniden koşum) | Birleşik adayın iki Node sürümündeki dilim kanıtı. |
 | [#175](https://github.com/Verhex/deckent-next/pull/175) · `92a2d0894` | 146–172b-2 kararları ve tek paketli beta.2.1 kabul sırası kayda geçti. | Geçti | [44777070903](https://github.com/Verhex/deckent-next/actions/runs/44777070903) | Belge/kayıt değişikliği. |
+| [#184](https://github.com/Verhex/deckent-next/pull/184) · `90497be09` (squash; merge `81fc02f89`) | Sürümün ürün kodu: AI'ın önerdiği iş kendi izniyle ilerler ya da nedenini söyler; sohbet aynı turda planlar; kişi kararı işaretsiz terminal ister; yeni biçim yazıcıları; işçiye mühürlü npm paketleri; dürüst çıkış kodları. | Geçti (son adayın okuması, `90497be09`) | `90497be09` üzerinde 49 iş geçti; yalnız zorunlu olmayan aarch64 bwrap yeniden üretilebilir derlemesi kırmızı (Alpine paket aynası) | Birleşimde tam paket normal kipte 13.182 geçti (28 hata sürümden önce düzeltildi). Kurulu yürüyüşler: Claude yolculuğu `7fb005212` üzerinde düz cümle → plan kartı → işçi → teslim; init `90497be09` üzerinde exit 0. Kurulu kabul açık. |
+
+PLAN'dan taşınan beta.2.1 planı (2026-12-02, sürümden önceki metin):
+
+3. **Masaüstü + ajan organizasyonu:** owner 2026-10-18 masaüstünün 17 dilimini beta kapsamına aldı; 2026-10-23 masaüstü tasarım şeridini iptal edip önce yedi çekirdek katmanı istedi. Masaüstü geliştirmesi orkestrasyon katmanları kapandıktan sonra başlar; tanıtım owner'ın kabul ettiği masaüstünü bekler. On yedi dilim [yol haritasının masaüstü bölümündedir](.deckent/docs/plan/roadmap-2026-10-15.md#masaustu): önce karne, havuz ve olay akışı, dilim 4'ten sonrası bağımlılıkla. Altı AJAN-ORG sorusu owner 2026-10-16'da cevaplandı ([karar](.deckent/docs/decisions/owner-decisions.md#karar-2026-10-16)).
+
+**Beta.2.1 sırası (2026-11-20):** Owner'ın hedefi kendi işini yalnız deckent terminalinde yürütmek: sohbet → plan kartı → işçi → teslim. İlk kapalı teknik davet, kurulu adayda tek Codex aboneliğiyle bu uçtan uca yolculuğa bağlı (165a). Tek sürümün geçiş onayları tüm işlerin bitmesini bekler. Her geçiş ayrı, açık owner onayına bağlıdır (169). Adayın geniş kanıtı iki Node sürümünde hosted CI. Yerel tam test paketi koşmaz (170). [Kararlar](.deckent/docs/decisions/owner-decisions.md#owner-kararlari-2026-11-17-20-beta21)
+
+| beta.2.1 | Kapı 5; kurulum bağının kalıcı düzeltmesi | beta.2 yayımlandı (2026-11-15); kanıt [COMPLETED-PLAN](COMPLETED-PLAN.md)'da | beta.2.1: bağ yazıcıları, bağlı klasörlü kaynağın kişisiz onarımı, ek kullanım kaydı, kendiliğinden açılan listeler (112), imaj yenileme kapsamı ve Docker onarım yolu (114), sohbet önerisinin ilerlememesi (119; C4 geçici servis tanısı ve kişi kurtarma yüzeyleri adayda, kurulu yürüyüş/kabul açık), yürüyüş düzeltmeleri (123), abonelik işçisi kartları (124; iki N1 denemesi geçişten sonra, 151); defter sürümü yükselmez |
+
+**beta.2:** okuyucu sürümü, defter ve protokol değişmez: kurulum bağı okuyucuları ve neye göre onarım, abonelik sınırı mesajları ve ücretli ek kullanım bildirimi, Türkçe sözlük, kart tuş kuralları (owner 107–109, 111) ve ilk BeUser yürüyüşünün ekran düzeltmeleri. Yazıcılar beta.2.1'dedir; owner sürümü bölmeyi iki kez reddetti ([karar](.deckent/docs/decisions/owner-decisions.md#owner-kararlari-2026-11-12-15-beta2)).
 
 ## beta.2 — 2026-11-15 (PR #152 ve #153; defter v75, runtime protokol v31 değişmedi)
 
@@ -93,6 +106,12 @@ Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kayde
 - **Geri alma:** defter v73 aynı kaldığı için alpha.57'ye dönüş sürüm işaretçisi geçişidir; alpha.58'in yazdığı kayıtların alpha.57 tarafından geri okunması ölçülmedi, bilinmiyor.
 - **Açık kalan:** beta.1 kabulü verilmedi. Alpha.58 ile yürütülen BeUser denemesi üç yolculukta hatalı persona-stuck RED verdi; harness düzeltmesi alpha.59 paket 1'de, yolculuk kabulü yok. CI test yarışı, F2/F5 ve D2 boyut kilidi açık ([PLAN](PLAN.md)).
 - **Kaynaklar:** dış `proof/ANALIZ-2026-10-29/` (`FULLSUITE-a58/`, `CI-a58/`, `REQUEST_REVIEW-a58-2.md`), `proof/ASTRA-OVERSIGHT-2026-10-30/review2831/`.
+
+PLAN'dan taşınan durum notu (2026-12-02):
+
+**Durum (2026-10-30):** 1–5 alpha.58 ile yayımlandı (main `0ba89deab`; 1–2 PR #122, 3–4 ve yan oturum paket 1 F1/F3/F4/F6 PR #123; Node 26.13.0 bu sürümle). 3 evet/hayır harfleri ortak soru sözleşmesinden, tek seçimli kartta gösterilen rakam o satırı cevaplar, RESTART-HUNT yarışı taze describe ile; 4 BeUser başlangıç durumu portu (`beuser-arrange-2`) ve walker düzeltmeleri; şablondan geniş sağlanan profil kişi tanığı ister (`1404a78f8`). 6 açık.
+Alpha.58 ile yürütülen BeUser denemesi üç yolculukta hatalı persona-stuck RED verdi; harness düzeltmesi alpha.59 paket 1'de, yolculuk kabulü yok.
+**Tarihsel alpha.59–alpha.61 (owner 2026-10-30…11-02; PR #124, #125–#131, #132):** ayrıntılı kayıt, ölçümler ve açık takipler [COMPLETED-PLAN](COMPLETED-PLAN.md)'da; ürün ayrıntıları [CHANGELOG-alpha.md](CHANGELOG-alpha.md)'da. alpha.60 kapsamı 2026-11-01'de donduruldu; o tarihte dört yolculuk ve owner terminal testi betadan önceye alınmıştı. Owner 2026-11-11 ile bu kabul kapıları beta sürecindedir; kapanış kanıtı yok.
 
 ## alpha.57 — 2026-10-29 (PR #120 + #121, merge `7c624d18d`; defter v73, runtime protocol v29)
 
