@@ -6,7 +6,7 @@ import { PermissionModeKeys } from '#surfaces/core/terminal/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { span } from '#surfaces/core/terminal-render/index.js';
 import { Window, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
-import { mountWorkline, settle, until } from '../support/workline-harness.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 // T2 T-MODE-CYCLE on the real interactive workline (in-memory TTY): Shift+Tab and Alt+M step the mode through the port only while the composer
 // owns the keyboard and no turn runs; a running turn keeps its mode (as a queued `/mode` does), so the status row never disagrees with it.
@@ -42,10 +42,16 @@ describe('Shift+Tab / Alt+M ownership (T2 T-MODE-CYCLE)', () => {
 
   it('reads the mode once while idle: a re-render never re-reads it (FIX8a R28, a render ↔ service-read loop)', async () => {
     const { port: permissionMode } = port();
-    let reads = 0;
-    const mountedView = mountWorkline({ permissionMode: { ...permissionMode, inspect: () => { reads += 1; return permissionMode.inspect(); } } });
+    let reads = 0, ready!: () => void;
+    // Until the start answers and the mode is read the row says it is starting, so the first ready row already carries the mode.
+    const readyRows: string[] = [], rows = (frame: string) => frame.split('\n').filter(row => row.includes('READY'));
+    const mountedView = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, statusStarting: 'STARTING' }, opening: { ready: new Promise<void>(resolve => { ready = resolve; }), wait: 'OPENING-WAIT', notices: async () => [] },
+      permissionMode: { ...permissionMode, inspect: () => { reads += 1; return permissionMode.inspect(); } } }, 200, { onFrame: frame => { readyRows.push(...rows(frame)); } });
     mounted.push(mountedView.instance);
-    await settle(60);
+    await until(() => mountedView.stdout.frame.includes('STARTING'), 'starting row');
+    expect(reads).toBe(0); expect(readyRows).toEqual([]);
+    ready(); await until(() => readyRows.length > 0, 'ready row');
+    expect(readyRows.every(row => row.includes('standart'))).toBe(true);
     mountedView.stdin.write('abc');
     await settle(120);
     expect(reads).toBe(1);

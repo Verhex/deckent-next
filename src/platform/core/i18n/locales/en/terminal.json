@@ -50,6 +50,7 @@
   "terminal.workline.runsEmpty": "No runs in the dispatch inventory.",
   "terminal.workline.statusReady": "Ready",
   "terminal.workline.statusBusy": "Working…",
+  "terminal.workline.statusStarting": "Starting…",
   "terminal.workline.roleUser": "You",
   "terminal.workline.roleAssistant": "deckent",
   "terminal.render.thinking": "thinking… {tokens} tokens · {seconds}s",

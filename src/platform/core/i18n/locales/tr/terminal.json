@@ -50,6 +50,7 @@
   "terminal.workline.runsEmpty": "Sevkiyat envanterinde iş yok.",
   "terminal.workline.statusReady": "Hazır",
   "terminal.workline.statusBusy": "Çalışıyor…",
+  "terminal.workline.statusStarting": "Başlatılıyor…",
   "terminal.workline.roleUser": "Sen",
   "terminal.workline.roleAssistant": "deckent",
   "terminal.render.thinking": "düşünüyor… {tokens} token · {seconds} sn",
