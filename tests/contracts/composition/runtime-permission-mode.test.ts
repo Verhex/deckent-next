@@ -1,5 +1,5 @@
-import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getConfigFieldDefault, withConfigWriteLock } from '#platform/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
@@ -203,5 +203,24 @@ describe.skipIf(process.platform !== 'linux')('permission mode read and write th
     await expect(runtime.setPermissionMode({ schemaVersion: 1, scopeId: 'scope', mode: 'full-auto', expectedRevision: 'p1+b1' })).rejects.toMatchObject({ code: 'AUDIT_UNAVAILABLE' });
     expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(text);
     expect(await runtime.inspectPermissionMode({ schemaVersion: 1, scopeId: 'scope' })).toMatchObject({ mode: 'standart', revision: 'p1+b1' });
+  }, 90_000);
+});
+
+describe.skipIf(process.platform !== 'linux')('a marked terminal on first use (beta.2.2)', () => {
+  it('a marked terminal that cannot prove a narrowing is refused before any write on a never-audited install; a CI marker narrows like an agent marker', async () => {
+    const f = await modeRuntime({ grants: [], mode: null });
+    await authority(f, [...editEligible, setGrant()]);
+    // Every file of the fixture (project, data, home), the ledger's own files aside: a refusal must create no identity, key or lock file.
+    const files = async () => (await readdir(dirname(f.project), { recursive: true })).filter(name => !/ledger|\.sqlite|-wal$|-shm$|-journal$/u.test(name)).sort();
+    const own = { schemaVersion: 1 as const, scopeId: 'scope' }, before = await files(), text = await readFile(join(f.data, 'bindings.json'), 'utf8');
+    expect(before.some(name => name.endsWith(getConfigFieldDefault('approvals').keyFile))).toBe(false); expect(f.audit()).toEqual([]);
+    const ci = createTerminalRuntimeClient(f.project, clientEnv(f), { ...personEnv(process.env), CI: 'true' });
+    for (const move of [{ mode: 'full-auto', expectedRevision: 'p1+b1' }, { mode: 'standart', expectedRevision: 'p1+b1' }, { mode: 'standart', askEdits: true, expectedRevision: 'stale' },
+      { mode: 'full-access', expectedRevision: 'p1+b1', session: { sessionId: 'conversation-1' } }] as const)
+      await expect(ci.setPermissionMode({ ...own, ...move })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect(await files()).toEqual(before); expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(text); expect(f.audit()).toEqual([]);
+    // The same CI-marked terminal narrows (ask for edits too, on) and that switch is recorded like any switch.
+    expect(await ci.setPermissionMode({ ...own, mode: 'standart', askEdits: true, expectedRevision: 'p1+b1' })).toMatchObject({ askEdits: true, changed: true });
+    expect(changes(f)).toEqual([expect.objectContaining({ requested: 'standart', askEdits: { requested: true, previous: false } })]);
   }, 90_000);
 });

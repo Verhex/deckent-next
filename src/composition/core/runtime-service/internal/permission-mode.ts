@@ -1,5 +1,5 @@
 import { AuditError, PolicyError } from '#domain/index.js';
-import { inspectPermissionMode, PermissionModeApplication, PermissionModeError, RuntimeServiceProtocolError, runtimeServiceResultCapacity,
+import { inspectPermissionMode, provesPermissionModeNarrowing, PermissionModeApplication, PermissionModeError, RuntimeServiceProtocolError, runtimeServiceResultCapacity,
   type RuntimeServiceRequest } from '#engine/index.js';
 import { PolicyFileError, type LocalPeerIdentity } from '#adapters/index.js';
 import { DeckentError, ErrorRegistry, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
@@ -12,6 +12,11 @@ import { loadConfiguredPeerScopeContext, withScopeAudit } from '#composition/cor
  * policy + bindings snapshot (scope admission `read`); the write goes through the one application that owns the change, with the
  * layout policy source as its conditional bindings store and the Core audit port as its evidence. The surface never touches a file.
  */
+/** Whether the move narrows the caller's current mode on a read-only context (no identity, key or lock is created); an unreadable context is no proof. */
+async function provesNarrowing(projectRoot: string, scopeId: string, input: unknown, peer: LocalPeerIdentity, options: ConfigLoadOptions): Promise<boolean> {
+  try { const context = await loadConfiguredPeerScopeContext(projectRoot, scopeId, options, peer, 'read'); return provesPermissionModeNarrowing(context.document, context.principal, input); }
+  catch { return false; }
+}
 export async function executeConfiguredRuntimePermissionModeOperation(projectRoot: string, request: RuntimeServiceRequest, peer: LocalPeerIdentity,
   responseMaxBytes: number, options: ConfigLoadOptions, narrowOnly = false): Promise<unknown> {
   if (!request.delivery) throw new RuntimeServiceProtocolError('RUNTIME_SERVICE_DELIVERY_INVALID');
@@ -24,6 +29,10 @@ export async function executeConfiguredRuntimePermissionModeOperation(projectRoo
       const context = await loadConfiguredPeerScopeContext(projectRoot, scopeId, options, peer, 'read');
       result = inspectPermissionMode(context.document, context.principal, request.input);
     } else if (request.operation === 'setPermissionMode') {
+      // A marked terminal may only narrow its own mode. It is proved read-only first, so a refusal starts no write: no identity, integrity key,
+      // authority lock or audit record. The application checks the direction again atomically with the revision.
+      if (narrowOnly && !await provesNarrowing(projectRoot, scopeId, request.input, peer, options))
+        throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'setPermissionMode' } });
       const context = await loadConfiguredPeerScopeContext(projectRoot, scopeId, options, peer, 'write');
       // A producer of audit evidence, like the approval request: the integrity key is created on first use.
       result = await withScopeAudit(context, audit => { const clock = new SystemTrustedClock();
