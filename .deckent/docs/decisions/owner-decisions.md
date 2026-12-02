@@ -1497,9 +1497,9 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 
 - **Tek dosyalı düzende projeye yönelik yazma ve teslim penceresi bulguları (209, 2026-11-29)**
 
-  Kurulum ve proje ayarının tek dosya olduğu düzende projeye yönelik bir yazma kurulum yetkisi ister. Yazma kurulum dosyasına düştüğü için genel kurulum yazma yetkisi değerlendirilir ve kurulum katmanının kuralları doğrular. Kurulumu yapan kişi bu yetkiye zaten sahiptir. Yalnız proje yetkisi olan bir kişi ya da bir yapay zekâ önerisi orada reddedilir. Proje yetkisini koruyup kural başına proje sınırları eklemek seçilmedi; bu yol sonu belirsiz turlar gerektiriyordu.
+  Kurulum ve proje ayarının tek dosya olduğu düzende projeye yönelik bir yazma kurulum yetkisi ister. Yazma kurulum dosyasına düştüğü için genel kurulum yazma yetkisi değerlendirilir ve kurulum katmanının kuralları doğrular. Kurulumu yapan kişi bu yetkiye zaten sahiptir. Yalnız proje yetkisi olan bir kişi ya da bir yapay zekâ önerisi orada reddedilir. Proje yetkisini koruyup kural başına proje sınırları eklemek seçilmedi; bu yol sonu belirsiz turlar gerektiriyordu. 211, tek dosyalı kurulum ve proje ayarı kartını beta.2.2'ye erteledi.
 
-  205'te bildirilen işaretsiz terminal kuralını uygulayan kart kendi kapsamıyla commit edilir. Teslim penceresindeki sonuç uzlaştırma bulguları beta.2.1'de ayrı bir karta gider. 211 bu kararın teslim zamanını değiştirdi.
+  205'te bildirilen işaretsiz terminal kuralını uygulayan kart kendi kapsamıyla commit edilir. Teslim penceresindeki sonuç uzlaştırma bulguları beta.2.1'de ayrı bir karta gider; 213 bu teslim penceresi kartını beta.2.1 birleşimine aldı.
 
 - **Kartların yaratmadığı bulgular (210, 2026-11-30)**
 
@@ -1523,12 +1523,12 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 
 - **Son yürüyüş, mod geçişi sınırı, kurulum düzeltmesi, yayım ve temizlik (214–218, 2026-12-02)**
 
-  214: 175'teki ikinci sağlayıcı yolculuğunun ikinci yürüyüşüne aynı sınırlarla izin verildi: en çok beş sohbet isteği ve bir işçi işi. Yürüyüş, mevcut abonelik girişini kullanan `deckent models connect` bağlantı yoluyla yapılır. Terminaldeki sağlayıcı menüsü mevcut bir girişi yeniden kullanamıyor; bu beta.2.2'nin ilk işidir.
+  214: 175'teki ikinci sağlayıcı yolculuğu için aynı sınırlarla bir ek yürüyüşe izin verildi: en çok beş sohbet isteği ve bir işçi işi. Yürüyüş, mevcut Claude abonelik girişini kullanan `deckent models connect` bağlantı yoluyla yapılır. Terminaldeki sağlayıcı menüsünün Claude yolu mevcut bir Claude girişini yeniden kullanamıyor; bu beta.2.2'nin ilk işidir.
 
   215: Birleşimde verilen karar beta.2.1'de açıklanmış sınır olarak kalır: işaretli bir süreç, daha sıkı olan da dahil her mod geçişinde reddedilir. Daha sıkı geçişe izin vermek beta.2.2 için planlandı.
 
   216: Etkileşimli kurulumdaki `PERMISSION_MODE_CONFLICT` hatası yayımdan önce düzeltilir; sınır olarak açıklanmaz.
 
-  217: PR #184'ün birleştirilmesine ve bakım ekibinin kurulumlarının beta.2.1'e geçirilmesine izin verildi. beta.2.1, 2 Aralık'ta yayımlandı (PR #184, birleştirme `81fc02f89`).
+  217: PR #184'ün birleştirilmesine ve bakım ekibinin kurulumlarının beta.2.1'e geçirilmesine izin verildi. beta.2.1, 2 Aralık'ta yayımlandı (PR #184, birleştirme `81fc02f89`). Bu geçiş yalnız paket istemci duman denetiminden bir kez feragat etti: denetim, örnek kurulumda izni reddedilen `mcp add` komutundan eski çıkış kodunu bekliyor; kalıcı bir feragat yoktur.
 
   218: Ardından bir temizlik turu yapılır: tüm belgeler güncellenir, eski uzak dallar silinir ve gereksiz PR'lar kapatılır. Yeni iş bundan sonra belirlenir.
