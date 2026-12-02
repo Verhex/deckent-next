@@ -2,13 +2,13 @@ import type { ModelInspectionSnapshot } from '#composition/core/model-inspection
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { configuredSecretResolver, ErrorRegistry, isCodedError, SystemTrustedClock, withConfigWriteLock, type ConfigLoadOptions } from '#platform/index.js';
-import { admitProjectVault, attestLocalInteractiveTerminal, directoryLocation, FileProjectIdentityStore, handOverProjectVault, installationSecretRoot,
+import { admitProjectVault, directoryLocation, FileProjectIdentityStore, handOverProjectVault, installationSecretRoot,
   localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openProjectVaultStore, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readProjectDeck } from '#adapters/index.js';
 import { assessProjectVaultOwnership, assertPublicSecretName, assertAuthorityWitness, AuditApplication, AuthorityDecisionRecords, SecretStoreAdministration, credentialSourceError, decideCredentialSource, decideProjectVaultHandover, decideSecretGrant,
   deckDeclaration, findSecretGrant, parseDeckDeclarations, policySecretChangeAuthorization, projectVaultAnchorSchema, projectVaultClaimed, type AuthorityWitness,
   type CredentialSource, type SecretProjectTarget, type ProjectCredentialResolver, type ProjectVaultAnchor } from '#engine/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { loadConfiguredScopeContext, loadConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, loadConfiguredInstallationIdentity, personWitness } from '#composition/core/scoped-request/index.js';
 
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 /** What the project credential path needs of a verified scope context (the invocation and scoped-request contexts both carry it). */
@@ -112,7 +112,6 @@ export async function assertProjectCredential(context: ProjectSecretContext, sco
 export async function assertConfiguredProjectCredential(projectRoot: string, scopeId: string, name: string, options: ConfigLoadOptions = {}): Promise<void> {
   await assertProjectCredential(await loadConfiguredScopeContext(projectRoot, scopeId, options, 'read'), scopeId, name, options);
 }
-const defaultWitness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() };
 /** The human gate of every project-secret authority write (law audit MAJOR 2): the same terminal attestation as `approval decide`, refused for the
  * MCP actor and for any request relayed over the runtime socket (a peer); off a terminal (an agent's host shell) nothing is read or written. */
 async function witnessed(write: string, witness: AuthorityWitness) {
@@ -133,7 +132,7 @@ async function writerContext(projectRoot: string, scopeId: string, options: Conf
 }
 /** `deckent secret grant|revoke NAME --scope S`: lend (or take back) main-vault key NAME to this project, decided on `secret`/`set` and sealed first. */
 export async function changeProjectSecretGrant(projectRoot: string, scopeId: string, name: string, action: 'grant' | 'revoke', source: 'card' | 'admin',
-  options: ConfigLoadOptions = {}, witness: AuthorityWitness = defaultWitness, shown?: SecretProjectTarget) {
+  options: ConfigLoadOptions = {}, witness: AuthorityWitness = personWitness(projectRoot, options), shown?: SecretProjectTarget) {
   assertPublicSecretName(name);
   await witnessed('secretGrant', witness);
   const { context, anchor, root, clock, open } = await writerContext(projectRoot, scopeId, options, shown), ledger = await open();
@@ -145,7 +144,7 @@ export async function changeProjectSecretGrant(projectRoot: string, scopeId: str
   } finally { ledger.store.close(); }
 }
 /** `deckent secret set NAME --project`: the governed change (policy cell, `secret-change` audit before the write) on this project's own vault. */
-export async function setProjectSecret(projectRoot: string, scopeId: string, name: string, value: string | null, options: ConfigLoadOptions = {}, witness: AuthorityWitness = defaultWitness) {
+export async function setProjectSecret(projectRoot: string, scopeId: string, name: string, value: string | null, options: ConfigLoadOptions = {}, witness: AuthorityWitness = personWitness(projectRoot, options)) {
   await witnessed('secretSet', witness);
   const { context, anchor, directory, clock, open } = await writerContext(projectRoot, scopeId, options), ledger = await open(), { env, platform } = envOf(options);
   try {
@@ -160,7 +159,7 @@ export async function setProjectSecret(projectRoot: string, scopeId: string, nam
 }
 /** `deckent secret handover`: a moved project takes its vault along — an intact record whose owner's data root is gone, authorized on `secret`/`set`
  * (resource `project-vault`) and sealed before the binding changes (Astra REVISE 2704 A). A lost record is refused, never recovered here. */
-export async function handOverProjectSecrets(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, witness: AuthorityWitness = defaultWitness, shown?: SecretProjectTarget) {
+export async function handOverProjectSecrets(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, witness: AuthorityWitness = personWitness(projectRoot, options), shown?: SecretProjectTarget) {
   await witnessed('secretHandover', witness);
   const { context, anchor } = await secretWriteContext(projectRoot, scopeId, options, shown);
   const directory = await projectVaultDirectory(globalRoot(options), anchor, false);

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { selectSetupPermissionProfile, finishSetupPermissionPreview, inspectPermissionMode, PermissionModeApplication, AuditApplication,
   AUDIT_PAGE_MAX, assertAuthorityWitness, type AuthorityWitness, type SetupPermissionPreview } from '#engine/index.js';
-import { readIdentityProfileConfig, localPrincipalChannel, attestLocalInteractiveTerminal, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority } from '#adapters/index.js';
+import { readIdentityProfileConfig, localPrincipalChannel, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority } from '#adapters/index.js';
 import { ErrorRegistry, sha256, SystemTrustedClock, withConfigLayersLocked, type ConfigLoadOptions } from '#platform/index.js';
-import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { openOwnPermissionMode, openPermissionModesInstallation } from '#composition/core/installation/index.js';
+import { openOwnPermissionMode, openPermissionModesInstallation, unmarkedPerson } from '#composition/core/installation/index.js';
 import { createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 
 /** Read-back, never a UI done flag. Missing profile is distinct from a selected package without permission defaults. */
@@ -43,13 +43,18 @@ export async function observeSetupPermissions(root: string, scopeId: string, opt
 
 /** U5 sole carrier: witnessed config profile → PRE-9 grant → fresh observation → mode entry. Each owner keeps its CAS and audit. */
 export async function applySetupPermissions(root: string, scopeId: string, digest: string, options: ConfigLoadOptions,
-  witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() }, selected?: Readonly<{ id: string; version: number }>) {
+  witness: AuthorityWitness = personWitness(root, options) /* Before the profile/grant prefix and again at set */, selected?: Readonly<{ id: string; version: number }>) {
   await assertAuthorityWitness('policyPermissionModes', localPrincipalChannel(), witness);
   let preview = await observeSetupPermissions(root, scopeId, options, selected);
   if (preview.digest !== digest || preview.state === 'blocked') throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
   if (preview.state === 'needs-profile') {
     if (!preview.selectedProfile) throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
     const context = await loadConfiguredScopeContext(root, scopeId, options, 'write');
+    // M1: when this profile goes on to open a closed mode (its grant does not allow yet), the mode writer's person check runs before the profile is written,
+    // so a refusal leaves nothing behind; an already open grant goes on as before (`current`, nothing added).
+    const view = inspectPermissionMode(context.document, context.principal, { schemaVersion: 1, scopeId });
+    if (!preview.preserveMode && preview.mode !== 'standart' && !(preview.mode === 'full-auto' ? view.fullAuto : view.fullAccess))
+      await assertAuthorityWitness('policyPermissionModes', localPrincipalChannel(), unmarkedPerson(root, options, witness));
     const global = await snapshotConfiguredConfig(root, options, 'global');
     await createConfiguredConfigApplication(root, options, current => {
       if (sha256(JSON.stringify({ project: current.project, global: current.global })) !== preview.configDigest)

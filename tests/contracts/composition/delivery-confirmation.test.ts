@@ -5,9 +5,10 @@ import { access, lstat, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GitIntegrationTarget, fingerprintGitSource } from '#adapters/index.js';
+import { GitIntegrationTarget, attestLocalInteractiveTerminal, fingerprintGitSource } from '#adapters/index.js';
 import { adoptionRepositoryIdentity, integrationManifestSchema, integrationDeliveryCommandSchema, integrationAdoptionCommandSchema, patchDigest, patchExclusions, patchFile, workspacePatchSchema } from '#engine/index.js';
 import { terminalProgram } from '../support/approval-terminal.js';
+import { LATE_MARKER } from '../support/person-env.js';
 const exec = promisify(execFile), roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
@@ -38,8 +39,14 @@ async function fixture() {
   // The child runs the compiled engine (same path on Node 24 and 26); source-type flags differ between majors.
   await access(resolve('dist/composition/core/workspace-patch/index.js')).catch(() => { throw new Error('BUILD_REQUIRED: run npm run build before this process proof'); });
   const refs = async () => JSON.stringify({ refs: await git('for-each-ref', '--format=%(refname) %(objectname)'), objects: await git('count-objects', '-v') });
+  // M1 (owner 618/691): the person's own terminal carries no AI-agent or CI marker; `marked` is a real PTY whose process carries one.
+  // `marked-at-answer` (reviewer 3859): the process carries a variable the marker list names only once the fixture adds it during the question.
+  // `corrupt-at-answer` (reviewer 3863): the installation file (this test's own global root) becomes unreadable JSON during the question.
   const execute = async (mode = 'deliver', answer = 'y', tty = 'tty') => {
-    const result = await terminalProgram([process.execPath, resolve('tests/fixtures/delivery-confirmation-application.mjs'), root, mode], {}, root, tty, answer);
+    const marked = tty === 'marked', late = tty === 'marked-at-answer', corrupt = tty === 'corrupt-at-answer';
+    const extra = marked ? { CLAUDECODE: '1' } : late ? { [LATE_MARKER]: '1' } : corrupt ? { DECKENT_GLOBAL_HOME: join(root, 'installation'), DECKENT_M1_CORRUPT_GLOBAL: '1' } : {};
+    const result = await terminalProgram([process.execPath, resolve('tests/fixtures/delivery-confirmation-application.mjs'), root, mode],
+      extra, root, marked || late || corrupt ? 'tty' : tty, answer, !marked);
     const line = result.output.split(/\r?\n/u).find(line => line.startsWith('{"response":'));
     if (!line) throw new Error(result.output);
     return { ...JSON.parse(line).response, output: result.output };
@@ -47,9 +54,11 @@ async function fixture() {
   return { root, git, base, target, execute, refs, time, sourceRoot };
 }
 describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human confirmation — real controlling PTY, Git and engine', () => {
-  it.each(['piped-input', 'redirected-output'])('refuses %s without a delivery intent or reference', async tty => {
-    const f = await fixture(), before = await f.refs();
-    expect(await f.execute('deliver', 'y', tty)).toMatchObject({ ok: false, error: { code: 'DELIVERY_INTERACTIVE_REQUIRED' } });
+  it.each(['piped-input', 'redirected-output', 'marked', 'marked-at-answer', 'corrupt-at-answer'])('refuses %s without a delivery intent or reference', async tty => {
+    const f = await fixture(), before = await f.refs(), result = await f.execute('deliver', 'y', tty);
+    expect(result).toMatchObject({ ok: false, error: { code: 'DELIVERY_INTERACTIVE_REQUIRED' } });
+    // only the late mark and the late corruption see the card: the yes meets the list (or the unreadable installation file) valid then
+    expect(result.output.includes('y/N: ')).toBe(tty.endsWith('-at-answer'));
     expect(await f.refs()).toBe(before); await expect(readFile(join(f.root, 'delivery.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
   it('declines silence at the configured bounded wait without writing a reference', async () => {
@@ -135,7 +144,7 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
     expect(await f.git('rev-parse', f.target)).toBe(commit); expect(await f.refs()).toBe(before);
     await expect(readFile(join(f.root, 'rollback.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
-  it.each([['rollback', 'piped-input'], ['rollback-sdk', 'tty'], ['rollback-mcp', 'tty']])('%s (%s) is refused before any journal claim; the branch stays adopted', async (mode, tty) => {
+  it.each([['rollback', 'piped-input'], ['rollback-sdk', 'tty'], ['rollback-mcp', 'tty'], ['rollback', 'marked']])('%s (%s) is refused before any journal claim; the branch stays adopted', async (mode, tty) => {
     const { f, commit } = await adopted(), before = await f.refs(), result = await f.execute(mode, 'y', tty);
     expect(result).toMatchObject({ ok: false, error: { code: 'DELIVERY_INTERACTIVE_REQUIRED' } }); expect(result.output).not.toContain('y/N: ');
     expect(await f.git('rev-parse', f.target)).toBe(commit); expect(await f.refs()).toBe(before);
@@ -166,6 +175,6 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
 });
 
 it.skipIf(process.platform === 'linux')('refuses the unavailable verified-terminal capability before effects on other platforms', async () => {
-  const port = verifiedDeliveryConfirmation(async () => true);
+  const port = verifiedDeliveryConfirmation(async () => true, { attest: () => attestLocalInteractiveTerminal() });
   await expect(port.assertAvailable()).rejects.toMatchObject({ code: 'DELIVERY_INTERACTIVE_REQUIRED' });
 });

@@ -3,6 +3,7 @@ import { rebindEvent, rebindIds, sealFutureAuditFixture } from '../../fixtures/a
 import { createHmacIntegrity } from '#platform/index.js';
 import { refusalSubject } from '../../fixtures/audit-refusal.js';
 import type { AuditListView, AuditEvent } from '#domain/index.js';
+import { ProjectAttachmentError } from '#engine/index.js';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
@@ -200,6 +201,14 @@ it('backup restore on a terminal: a running service is refused before the passph
   expect(executed).toEqual([{ command: expect.objectContaining({ action: 'restore', set: '/srv/r/manual-set', target: resolve(f.root), confirmTarget: resolve(f.root), scopeId: 'live' }), passphrase: CANARY }]);
   expect(stopped.out.text()).toContain('Replaced files kept next to them: /p/.deckent/policy.json.damaged-1');
   expect(stopped.out.text() + stopped.err.text()).not.toContain(CANARY);
+
+  card.answers = ['live', '/srv/r/manual-set', 'apply'];
+  const incomplete = io(f, { ...handlers(false), stdin: piped(`${CANARY}\n`),
+    executeBackup: async () => { throw new ProjectAttachmentError('PROJECT_ATTACHMENT_INCOMPLETE'); } });
+  const en = 'The backup restore is unfinished. Rerun the same `deckent backup restore` command with the same backup set and target. If it is still blocked, ask an installation administrator for help.';
+  const code = await main(['backup', 'restore'], incomplete.context);
+  expect.soft([code, incomplete.err.text(), incomplete.out.text()]).toEqual([1, `Error: ${en} [PROJECT_ATTACHMENT_INCOMPLETE]\n`, '']);
+  expect(t('cli.backup.restore.incomplete', {}, 'tr')).toBe('Yedeği geri yükleme tamamlanmadı. Aynı `deckent backup restore` komutunu aynı yedek kümesi ve hedefle yeniden çalıştırın. İşlem hâlâ duruyorsa kurulum yöneticisinden yardım isteyin.');
 });
 
 // ---- secret -----------------------------------------------------------------------------------------------------------------------------
@@ -469,6 +478,51 @@ it('audit lists the refusal source and role, shows lower bounds and unresolved t
       expect(exact.out.text()).toContain(t('cli.audit.refusal.correlationLimited', {}, language));
     }
   }
+});
+
+it('audit show passes one bounded locator file or pipe to the audit query and rejects invalid candidate usage', async () => {
+  const f = await project({ terminal: { scopeId: 'live' }, cli: { invocationInputMaxBytes: 256 } });
+  const locator = { invocationId: 'independently-held', reference: { providerId: 'provider', providerVersion: 1, modelId: 'model', modelVersion: 1 } };
+  const encoded = JSON.stringify(locator), oversized = encoded.padEnd(257);
+  await writeFile(join(f.root, 'candidate.json'), encoded, { mode: 0o600 });
+  await writeFile(join(f.root, 'oversized.json'), oversized, { mode: 0o600 });
+  const showAuditCandidate = vi.fn(async () => null);
+  const listAudit = vi.fn(async () => { throw new Error('candidate used the separate list query'); });
+  const host = { showAuditCandidate, listAudit };
+  const valid = ['audit', 'show', '1', '--scope', 'live', '--candidate'];
+  for (const source of ['candidate.json', '-']) {
+    const call = io(f, { ...host, stdin: piped(encoded) });
+    const result = await main([...valid, source, '--json'], call.context);
+    expect(result).not.toBe(0);
+    expect(call.err.text()).toContain('AUDIT_RECORD_NOT_FOUND');
+    expect(call.out.text()).toBe('');
+  }
+  expect(showAuditCandidate).toHaveBeenCalledTimes(2);
+  expect(showAuditCandidate).toHaveBeenNthCalledWith(1, f.root, { sequence: 1, scopeId: 'live', candidate: locator }, { env: f.env });
+  expect(showAuditCandidate).toHaveBeenNthCalledWith(2, f.root, { sequence: 1, scopeId: 'live', candidate: locator }, { env: f.env });
+  const inputs: { argv: string[]; text?: string; tty?: boolean }[] = [
+    { argv: valid }, { argv: [...valid, '--json'] },
+    { argv: [...valid, '-', '--candidate', '-'] }, { argv: [...valid, '-', '--scope', 'live'] },
+    { argv: [...valid, '-', '--json', '--json'] }, { argv: ['audit', 'list', '--candidate', '-'] },
+    { argv: ['audit', 'show', '1', '--candidate', '-'] }, { argv: ['audit', 'show', '1', '--scope', '--candidate', '-'] },
+    { argv: ['audit', 'show', '1', '--scope', ' '.repeat(300), '--candidate', '-'] },
+    { argv: ['audit', 'show', '0', '--scope', 'live', '--candidate', '-'] },
+    { argv: ['audit', 'show', '9007199254740992', '--scope', 'live', '--candidate', '-'] },
+    { argv: [...valid, 'oversized.json'] }, { argv: [...valid, '-'], text: oversized }, { argv: [...valid, '-'], text: '{' },
+    { argv: [...valid, '-'], text: JSON.stringify({ ...locator, scopeId: 'other' }) },
+    { argv: [...valid, '-'], text: JSON.stringify({ ...locator, reference: { ...locator.reference, extra: true } }) },
+    { argv: [...valid, '-'], text: JSON.stringify({ ...locator, reference: { ...locator.reference, modelVersion: 0 } }) },
+    { argv: [...valid, '-'], tty: true },
+  ];
+  for (const { argv, text, tty } of inputs) {
+    const call = io(f, { ...host, stdin: Object.assign(piped(text ?? encoded), { isTTY: tty ?? false }) });
+    expect(await main(argv, call.context), argv.join(' ')).toBe(2);
+    expect(call.err.text()).toContain('CLI_USAGE');
+    expect(call.out.text()).toBe('');
+    expect(call.err.text()).not.toContain(locator.invocationId);
+  }
+  expect(showAuditCandidate).toHaveBeenCalledTimes(2);
+  expect(listAudit).not.toHaveBeenCalled();
 });
 
 it('audit rebind list/show preserve source and target events in EN/TR, four bases and an unmatched starting record', async () => {

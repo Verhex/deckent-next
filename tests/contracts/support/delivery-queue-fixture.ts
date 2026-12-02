@@ -8,6 +8,7 @@ import { openConfiguredAttemptStore } from './configured-open.js';
 import { productResourcePath } from '#platform/index.js';
 import { fixtureDockerRegistry } from './execution-registry.js';
 import { DRIVER, type Step } from './pty-steps.js';
+import { personEnv } from './person-env.js';
 
 export const exec = promisify(execFile);
 export const git = async (cwd: string, ...args: string[]) => (await exec('/usr/bin/git', ['-C', cwd, ...args])).stdout.trim();
@@ -71,7 +72,8 @@ export const CLI_DRIVER = DRIVER.replace('if time.time() > deadline or not read_
 export async function cliInPty(project: string, env: NodeJS.ProcessEnv, args: readonly string[], steps: readonly Step[]) {
   const argv = [process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...args];
   const { stdout } = await exec('python3', ['-c', CLI_DRIVER, JSON.stringify(argv), JSON.stringify(steps), 'tty', 'until-exit'],
-    { cwd: project, env: { ...process.env, ...env }, timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
+    // M1: the person's own terminal: no AI-agent or CI marker of the runner's environment, only one the test sets in `env`.
+    { cwd: project, env: { ...personEnv(process.env), ...env }, timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
   const result = JSON.parse(stdout) as { status?: number | string; timeout?: string; output: string };
   if (result.timeout) throw new Error(`waited for ${JSON.stringify(result.timeout)}\n${result.output.slice(-6000)}`);
   expect(CLI_DRIVER).not.toBe(DRIVER);

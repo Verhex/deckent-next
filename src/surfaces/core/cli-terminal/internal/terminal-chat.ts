@@ -1,7 +1,7 @@
 import type { PanelTurnBinding } from '#surfaces/core/terminal-kit/index.js';
 import type { ModelReference, PermissionModeChange, PermissionModeCommand, PermissionModeQuery, PermissionModeView, ScratchClearance, ScratchQuery,
   ScratchView } from '#domain/index.js';
-import type { ConfigLoadOptions } from '#platform/index.js';
+import type { ConfigLoadOptions, DeckentError } from '#platform/index.js';
 import type { AgentChatMessage, TurnDelta, WorklineMentionAttachment } from '#surfaces/core/terminal/index.js';
 
 type TerminalChatMessage = Readonly<{ role: 'system' | 'user' | 'assistant'; content: string }>;
@@ -17,15 +17,18 @@ export type TerminalChatPlanView = Readonly<{
   tools?: 'available' | 'none' | 'unknown' | 'unverified';
   /** NF-7: the last tool verification's time when only its age made `tools` unverified. */
   toolsVerifiedAtMs?: number;
+  governedUse?: 'outside-installation';
+  toolsDiagnostic?: DeckentError;
 }>;
 
-/** One governed model invocation per turn in the caller's scope; abort requests cancellation of that invocation. */
+export type TerminalChatTurnResult = Readonly<{ text: string; truncated: boolean }>;
+/** One governed invocation per turn in the caller's scope. A text-only host result carries no truncation signal. */
 export type TerminalChatTurnHandler = (
   root: string,
   input: Readonly<{ scopeId: string; messages: readonly TerminalChatMessage[] }>,
   options: ConfigLoadOptions,
   signal?: AbortSignal,
-) => Promise<string>;
+) => Promise<TerminalChatTurnResult | string>;
 
 /**
  * Streamed agent turn (runtime `chatTurn`, T-L3): deltas in order (tool lines and history messages included), exactly one `done`
@@ -40,7 +43,7 @@ export type TerminalChatStreamHandler = (
   signal?: AbortSignal,
 ) => AsyncIterable<TurnDelta>;
 
-export type TerminalChatPlanHandler = (root: string, options: ConfigLoadOptions) => Promise<TerminalChatPlanView>;
+export type TerminalChatPlanHandler = (root: string, options: ConfigLoadOptions, scopeId?: string) => Promise<TerminalChatPlanView>;
 /** Composer `@file` candidates (runtime v15 `findWorkspaceFiles`): paths the service's scoped read port lists for the query. */
 export type TerminalMentionFindHandler = (root: string, input: Readonly<{ scopeId: string; query: string }>, options: ConfigLoadOptions,
   signal?: AbortSignal) => Promise<readonly string[]>;

@@ -1,12 +1,12 @@
 // L-KIT: one CLI toolkit for human output. Ink-free at import (CLI start must not reach ink/react: startup-graph test), so every command may
 // use it; only askCliCard loads its Ink view (./internal/card-view.js) lazily, after the TTY gate.
 export { AGENT_ENVIRONMENT, cliMode, detectCliMode } from './internal/mode.js';
-export { formatAgo, formatBytes, formatClock, formatDecimal, formatDuration, formatKnown, formatUsd, orderPendingFirst, untitledWorkName } from './internal/format.js';
+export { formatAgo, formatBytes, formatClock, formatDecimal, formatDuration, formatKnown, formatUsd, modelActivateCommand, orderPendingFirst, untitledWorkName } from './internal/format.js';
 export { cliTableStyle, renderCliTable, safeCell, textCells, type CliTableStyle } from './internal/table.js';
 export { displayId, listRunIds, matchIdPrefix, requireIdPrefix } from './internal/short-id.js';
 export { resolveCommandScope, scopeLister, scopeNotice, type ScopeResolution } from './internal/scope.js';
 export { holdTerminalInput, lendHeldInput } from './internal/input-hold.js';
-export { askCliCard, cardCopyLabels, decisionArmLabels, cliCardGate, standingCardOptions, type CliCardIo, type CliCardOption, type CliCardRequest } from './internal/card.js';
+export { askCliCard, executionGrantDecision, cardCopyLabels, decisionArmLabels, cliCardGate, standingCardOptions, type CliCardIo, type CliCardOption, type CliCardRequest } from './internal/card.js';
 export { assertInputFields, renderInputSchema, schemaRequested, type InputSchema } from './internal/schema.js';
 export { acceptanceEvidenceQualifier, acceptanceEvidenceText } from './internal/acceptance.js';
 export { withFounderStep } from './internal/refusal.js';

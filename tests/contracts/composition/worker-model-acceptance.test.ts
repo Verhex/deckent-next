@@ -1,3 +1,4 @@
+import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { FileArtifactStore, compileNativeCodingDockerProfile, openSqliteAttemptStore } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
 import { clearConfigCache, prepareProductDirectory } from '#platform/index.js';
+import { sealedWorkerEventLog } from '#engine/index.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 
@@ -59,7 +61,10 @@ async function fixture(kind: 'claude' | 'codex' = 'claude', retainOutput = true)
     { id: 'catalog', effect: 'allow', actions: ['activate', 'deactivate', 'inspect'], scopes: 'all', principals, resource: { kind: 'model-activation', ids: 'all' } },
   ] }), { mode: 0o600 });
   let sequence = 0;
-  const catalog = (command: Record<string, unknown>) => applyModelCatalog(project, { schemaVersion: 1, commandId: `catalog-${++sequence}`, scopeId: 's', ...command }, options);
+  const command = (fields: Record<string, unknown>) => ({ schemaVersion: 1, commandId: `catalog-${++sequence}`, scopeId: 's', ...fields });
+  const catalog = (fields: Record<string, unknown>) => fields['action'] === 'activate'
+    ? witnessedModelActivation('applyModelCatalog', project, options, command(fields))
+    : applyModelCatalog(project, command(fields), options);
   await catalog({ action: 'register', catalog: await seedCatalog() }); await catalog({ action: 'register', catalog: codexCatalog });
   // Law 6 (owner Q-L6): a channel activation already activates its fresh priced models; activate only what is still inactive, at its revision.
   for (const [channelId, modelId] of [[SEED_CHANNEL, null], [SEED_CHANNEL, SONNET], [SEED_CHANNEL, HAIKU], [CODEX_CHANNEL, null], [CODEX_CHANNEL, 'gpt-exact-1']] as const) {
@@ -150,12 +155,17 @@ describe.skipIf(process.platform === 'win32')('worker model acceptance through t
     ['no sealed log', null],
     ['a sealed log without a host verdict (no session end)', [started(SONNET)]],
     ['a sealed unverified verdict (usage without the pinned model)', [started(SONNET), ended(), verdict('unverified', [SONNET])]],
+    // The close owner's stored failure row is no sealed evidence: the session-events model stays unknown, never accepted on the row.
+    ['the close owner\'s failure row', 'failure-row'],
   ] as const)('parks a pinned Claude attempt with %s for a human decision, never plain verified acceptance', async (_label, events) => {
     const f = await fixture();
-    if (events) await f.seal(events);
+    if (events === 'failure-row') {
+      const writer = await f.open();
+      try { await writer.saveWorkerEventLog({ schemaVersion: 1, identity: f.identity, sealedAt: 1, outcome: 'unverified' }); } finally { writer.close(); }
+    } else if (events) await f.seal(events);
     const result = await f.evaluate();
     expect(result.evaluation.run.tasks[0]!.phase).toBe('awaiting-decision');
-    expect(result.evaluation.model).toMatchObject({ verdict: events ? 'unverified' : 'unverified', evidence: events ? 'sealed' : 'absent' });
+    expect(result.evaluation.model).toMatchObject({ verdict: 'unverified', evidence: events && events !== 'failure-row' ? 'sealed' : 'absent' });
   });
   it('refuses real evidence-less reevaluation and records a human SDK decision with visible unverified acceptance', async () => {
     const f = await fixture();
@@ -192,7 +202,8 @@ describe.skipIf(process.platform === 'win32')('worker model acceptance through t
     const store = await f.open();
     try {
       const receipt = JSON.parse((await store.loadRunReceipt('s', 'later'))!.command);
-      const seal = await store.loadWorkerEventLog('s', 'a');
+      // The stored row is a union (sealed log or failure row); narrow to the sealed variant before reading its events receipt.
+      const seal = sealedWorkerEventLog(await store.loadWorkerEventLog('s', 'a'));
       expect(receipt.evaluation.returnEvidence).toEqual({ kind: 'model-seal', digest: seal!.events.digest });
     } finally { store.close(); }
     expect(await f.evaluate('later', 3)).toEqual(accepted);

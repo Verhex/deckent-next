@@ -1,5 +1,5 @@
 export { readConfiguredRunBudget, classifyConfiguredRunSpending } from './internal/budget.js';
-export { inspectConfiguredRun } from './internal/inspect.js';
+export { inspectConfiguredRun, inspectConfiguredRunAnswer, inspectConfiguredRunControl } from './internal/inspect.js';
 export { createConfiguredRun, createConfiguredDeliveryRun, withConfiguredRunAdmission } from './internal/create.js';
 export { requestConfiguredRunCancellation } from './internal/cancel.js';
 export { deliverConfiguredRunCancellation } from './internal/deliver-cancellation.js';
@@ -15,11 +15,12 @@ export { inspectConfiguredRecoveryMode, prepareConfiguredRecovery } from './inte
 export { changeConfiguredRecoveryPolicy, configuredRecoveryReview, inspectConfiguredRecoveryPolicy, inspectConfiguredRecoveryRollout } from './internal/recovery-cards.js';
 export { sweepConfiguredAttemptCustody, sweepConfiguredRunBases, runBaseSettled } from './internal/custody-sweep.js';
 export { applyConfiguredRunLifecycle, advanceConfiguredRunLifecycle, parkConfiguredRunProgression } from './internal/lifecycle.js';
-export { proposeConfiguredRun, inspectConfiguredRunProposal } from './internal/proposals.js';
+export { proposeConfiguredRun, inspectConfiguredRunProposal, bindConfiguredTurnProposal } from './internal/proposals.js';
 export { releaseConfiguredQuota } from './internal/pool-hold.js';
 export { inspectConfiguredWorkerInstructions, changeConfiguredWorkerInstructionTrust } from './internal/worker-instructions.js';
 export { createRecordedCancellationDelivery } from './internal/cancellation-runtime.js';
 
 export { nativeWorkerAdmission, resolveNativeWorkerUse, recheckNativeWorkerUse, assertNativeWorkerReservation, type NativeWorkerUse } from './internal/native-worker.js';
+export { inspectConfiguredNativeInputs, produceConfiguredNativeInputs } from './internal/native-inputs.js';
 
 export { inspectConfiguredWorkerReadiness } from './internal/worker-readiness.js';

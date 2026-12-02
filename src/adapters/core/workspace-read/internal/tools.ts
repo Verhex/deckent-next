@@ -1,9 +1,10 @@
+import { withToolErrorClass, type ToolErrorClass } from '#capabilities/index.js';
 import { readdir } from 'node:fs/promises';
 import type { AgentToolOutcome, AgentToolSpec } from '#domain/index.js';
 import { boundLine, readBoundedTextFile, sliceUtf8, splitLines } from './bounded.js';
 import { compileSearchPattern, metaPattern, renderReadFileView, resolveReadFileBudget, resolveReadFileViewRequest } from './views.js';
 import { createGlobMatcher, createWorkspaceScope, DEFAULT_WORKSPACE_READ_DENY, describeIncomplete, MAX_WALK_DEPTH, openWalkedFile, walkWorkspaceFiles,
-  type WorkspacePathDiagnostic, type WorkspacePathError, type WorkspaceScope } from './scope.js';
+  type WorkspacePathFailure, type WorkspaceScope } from './scope.js';
 import { createRegexRunner, RegexCancelled } from './regex-runner.js';
 import LIMITS from './limits.json' with { type: 'json' };
 
@@ -38,34 +39,40 @@ export const WORKSPACE_READ_TOOL_SPECS: readonly AgentToolSpec[] = Object.freeze
       startLine: int('1-based first line.'), endLine: int('1-based last line (inclusive).'), lineByteOffset: int('Byte offset inside long lines.'),
       maxBytesPerLine: int('Per-line byte window.'), outlineOffset: int('1-based first heading.'), pattern: str('Regular expression (search mode).'),
       literal: { type: 'boolean' }, ignoreCase: { type: 'boolean' }, context: int('Context lines around matches (max 10).'), maxMatches: int('Max matches (max 500).') } } },
-  { name: 'list_dir', version: 1, toolClass: 'read', description: 'List a workspace directory; directories end with "/".',
+  { name: 'list_dir', version: 1, toolClass: 'read', description: 'List one workspace directory (not recursive), sorted by name: directories end with "/", symbolic links with "@". At most 500 entries are shown and the result says how many exist; generated, vendored, ignored and protected entries are not shown, only counted. Use glob to find files by name across directories and grep to search their contents.',
     inputSchema: { type: 'object', properties: { path: str('Workspace-relative directory; default the workspace root.') } } },
   { name: 'grep', version: 1, toolClass: 'read', description: 'Search workspace files with a regular expression; returns path:line:text hits, or path:line-text context lines around them when requested. Long lines are elided, never missed; skipped files and unscanned directories are reported. A result with hits ends with "[deckent] grep: matches=N" (N hit lines returned; "N+" when more exist).',
     inputSchema: { type: 'object', required: ['pattern'], properties: { pattern: str('Regular expression.'), path: str('Directory or file to search; default the workspace root.'),
       glob: str('Only files whose workspace-relative path matches this glob.'), ignoreCase: { type: 'boolean' },
       context: int('Context lines around each hit (max 5).'), maxHits: int('Cap on hits that open a context window (max 200); hits inside an opened window are also shown.') } } },
-  { name: 'glob', version: 1, toolClass: 'read', description: 'Find workspace files by glob ("**" any directories, "*" within a name).',
+  { name: 'glob', version: 1, toolClass: 'read', description: 'Find regular workspace files whose path under path matches a glob ("**" any directories, "*" within a name). Generated, vendored and ignored directories are skipped, symbolic links are not followed, the walk stops at a fixed depth and reports what it skipped, and at most 500 matches are returned. Returns paths only; use grep to search contents and read_file to read a match.',
     inputSchema: { type: 'object', required: ['pattern'], properties: { pattern: str('Glob relative to path.'), path: str('Directory; default the workspace root.') } } },
 ] as const satisfies readonly AgentToolSpec[]);
 
 const quote = (value: unknown) => metaPattern(String(value ?? ''));
-const fail = (tool: string, detail: string): AgentToolOutcome => ({ status: 'error', text: `[deckent] ${tool}: error=${detail}` });
+const fail = (tool: string, detail: string, kind: ToolErrorClass = 'ordinary'): AgentToolOutcome => withToolErrorClass({ status: 'error', text: `[deckent] ${tool}: error=${detail}` }, kind);
 /**
  * A refused workspace path (B4 diagnosis, owner terminal test 2026-10-07): `not-found` and `path-changed` also say at which step they fell
  * (`realpath`, `open:<segment>`, `verify:<segment>`, `stat`) and the errno, in the text (`error=not-found step=open:2 errno=ENOENT path=…`)
  * and as the outcome's `diagnostic` (the turn's tool-call record keeps it). No path or content beyond the requested one is added.
  */
-function pathFail(tool: string, refused: { readonly error: WorkspacePathError; readonly diagnostic?: WorkspacePathDiagnostic }, path: string): AgentToolOutcome {
+type WorkspaceReadRefusal = 'path-outside-workspace' | 'path-denied' | 'hardlink-refused' | 'descriptor-moved';
+type ObserveRefusal = (decision: WorkspaceReadRefusal) => void;
+function pathFail(tool: string, refused: WorkspacePathFailure, path: string,
+  observe?: ObserveRefusal): AgentToolOutcome {
+  const error = refused.error;
+  if (error === 'path-outside-workspace' || error === 'path-denied' || error === 'hardlink-refused') observe?.(error);
+  if (refused.descriptorMoved) observe?.('descriptor-moved');
   const diagnostic = refused.error === 'not-found' || refused.error === 'path-changed' ? refused.diagnostic : undefined;
   const detail = diagnostic ? ` step=${diagnostic.step}${diagnostic.errno ? ` errno=${diagnostic.errno}` : ''}` : '';
-  return { status: 'error', text: `[deckent] ${tool}: error=${refused.error}${detail} path=${path}`, ...(diagnostic ? { diagnostic } : {}) };
+  return withToolErrorClass({ status: 'error' as const, text: `[deckent] ${tool}: error=${refused.error}${detail} path=${path}`, ...(diagnostic ? { diagnostic } : {}) }, 'ordinary');
 }
 /** The last line of defence for every branch: a result never exceeds the cap, and a cut always says so (Astra 2072 R3). */
 function capped(outcome: AgentToolOutcome, maxBytes: number): AgentToolOutcome {
   const bytes = Buffer.byteLength(outcome.text, 'utf8');
   if (bytes <= maxBytes) return outcome;
   const marker = `\n[deckent] result cut at the ${maxBytes}-byte cap (${bytes} bytes); narrow the request`;
-  return { status: outcome.status, text: sliceUtf8(Buffer.from(outcome.text, 'utf8'), maxBytes - Buffer.byteLength(marker, 'utf8')) + marker };
+  return withToolErrorClass({ status: outcome.status, text: sliceUtf8(Buffer.from(outcome.text, 'utf8'), maxBytes - Buffer.byteLength(marker, 'utf8')) + marker }, 'limit');
 }
 /** Rows that fit the byte budget before the trailer; a cut is always stated with how to narrow. `kept` counts the rows returned. */
 function fitRows(rows: readonly string[], trailer: readonly string[], maxBytes: number, narrow: string, extraReserve = 0) {
@@ -133,21 +140,21 @@ async function literalGlobNote(scope: WorkspaceScope, prefix: string, pattern: s
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface WorkspaceReadTools {
   readonly specs: readonly AgentToolSpec[];
   readonly scope: WorkspaceScope;
-  execute(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<AgentToolOutcome>;
+  execute(name: string, args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome>;
 }
 
 export async function createWorkspaceReadTools(root: string, options: { deny?: readonly string[]; limits?: Partial<WorkspaceReadLimits> } = {}): Promise<WorkspaceReadTools> {
   const limits = validLimits({ ...DEFAULT_WORKSPACE_READ_LIMITS, ...options.limits });
   const scope = await createWorkspaceScope(root, options.deny ?? DEFAULT_WORKSPACE_READ_DENY);
-  const cancelled = (tool: string) => fail(tool, 'cancelled');
+  const cancelled = (tool: string) => fail(tool, 'cancelled', 'cancelled');
 
-  const readFileTool = async (args: Record<string, unknown>, signal?: AbortSignal): Promise<AgentToolOutcome> => {
+  const readFileTool = async (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {
     const target = await scope.resolve(args['path']);
-    if (!target.ok) return pathFail('read_file', target, quote(args['path']));
+    if (!target.ok) return pathFail('read_file', target, quote(args['path']), observe);
     const opened = await scope.open(target.rel, 'file');
-    if (!opened.ok) return pathFail('read_file', opened, quote(target.rel));
+    if (!opened.ok) return pathFail('read_file', opened, quote(target.rel), observe);
     const read = await readBoundedTextFile(opened.handle, limits.maxFileBytes, signal);
-    if (!read.ok) return read.kind === 'cancelled' ? cancelled('read_file') : fail('read_file', `${read.kind} (${read.detail}) path=${quote(target.rel)}`);
+    if (!read.ok) return read.kind === 'cancelled' ? cancelled('read_file') : fail('read_file', `${read.kind} (${read.detail}) path=${quote(target.rel)}`, read.kind === 'too-large' ? 'limit' : 'ordinary');
     const request = resolveReadFileViewRequest(args);
     let matching: ReadonlySet<number> | null = null;
     if (request.mode === 'search' && request.pattern !== null && compileSearchPattern(request.pattern, request.literal, request.ignoreCase)) {
@@ -160,11 +167,11 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
     return { status: 'ok', text: renderReadFileView(read.text, request, resolveReadFileBudget(limits.maxResultBytes), matching) };
   };
 
-  const listDir = async (args: Record<string, unknown>): Promise<AgentToolOutcome> => {
+  const listDir = async (args: Record<string, unknown>, _signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {
     const target = await scope.resolve(args['path'], true);
-    if (!target.ok) return pathFail('list_dir', target, quote(args['path'] ?? '.'));
+    if (!target.ok) return pathFail('list_dir', target, quote(args['path'] ?? '.'), observe);
     const opened = await scope.open(target.rel, 'dir');
-    if (!opened.ok) return pathFail('list_dir', opened, quote(target.rel || '.'));
+    if (!opened.ok) return pathFail('list_dir', opened, quote(target.rel || '.'), observe);
     let entries;
     try { entries = await readdir(`/proc/self/fd/${opened.handle.fd}`, { withFileTypes: true }); }
     catch { return fail('list_dir', `unreadable path=${quote(target.rel || '.')}`); }
@@ -178,13 +185,13 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
     return { status: 'ok', text: rows.length === 0 && trailer.length === 0 ? '[deckent] list_dir: empty directory' : rowsWithin(rows, trailer, limits.maxResultBytes, 'list a subdirectory') };
   };
 
-  const grep = async (args: Record<string, unknown>, signal?: AbortSignal): Promise<AgentToolOutcome> => {
+  const grep = async (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {
     const pattern = typeof args['pattern'] === 'string' ? args['pattern'] : '';
     if (!pattern) return fail('grep', 'empty-pattern');
     const re = compileSearchPattern(pattern, false, args['ignoreCase'] === true);
     if (!re) return fail('grep', `invalid-pattern pattern=${quote(pattern)}`);
     const target = await scope.resolve(args['path'], true);
-    if (!target.ok) return pathFail('grep', target, quote(args['path'] ?? '.'));
+    if (!target.ok) return pathFail('grep', target, quote(args['path'] ?? '.'), observe);
     const only = typeof args['glob'] === 'string' && args['glob'] ? createGlobMatcher(args['glob']) : null;
     // D3 (owner): grep gains read_file's `context`/cap naming; context=0 (the default) keeps the exact old one-line-per-hit
     // shape (no separators), so every existing caller and result is unaffected.
@@ -259,12 +266,12 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
     } finally { await runner.close(); }
   };
 
-  const glob = async (args: Record<string, unknown>, signal?: AbortSignal): Promise<AgentToolOutcome> => {
+  const glob = async (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal): Promise<AgentToolOutcome> => {
     const pattern = typeof args['pattern'] === 'string' ? args['pattern'] : '';
     if (!pattern) return fail('glob', 'empty-pattern');
-    if (Buffer.byteLength(pattern, 'utf8') > MAX_GLOB_ARG_BYTES) return fail('glob', `argument-too-long name=pattern limit=${MAX_GLOB_ARG_BYTES}`);
+    if (Buffer.byteLength(pattern, 'utf8') > MAX_GLOB_ARG_BYTES) return fail('glob', `argument-too-long name=pattern limit=${MAX_GLOB_ARG_BYTES}`, 'limit');
     const target = await scope.resolve(args['path'], true);
-    if (!target.ok) return pathFail('glob', target, quote(args['path'] ?? '.'));
+    if (!target.ok) return pathFail('glob', target, quote(args['path'] ?? '.'), observe);
     const matches = createGlobMatcher(pattern), matched: string[] = [];
     const prefix = target.rel === '' ? '' : `${target.rel}/`;
     let hitCapped = false;
@@ -283,19 +290,19 @@ export async function createWorkspaceReadTools(root: string, options: { deny?: r
     return { status: 'ok', text: rowsWithin(matched, trailer, limits.maxResultBytes, 'narrow the pattern') };
   };
 
-  const run: Record<string, (args: Record<string, unknown>, signal?: AbortSignal) => Promise<AgentToolOutcome>> = { read_file: readFileTool, list_dir: listDir, grep, glob };
+  const run: Record<string, (args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal) => Promise<AgentToolOutcome>> = { read_file: readFileTool, list_dir: listDir, grep, glob };
   return Object.freeze({
     specs: WORKSPACE_READ_TOOL_SPECS, scope,
-    async execute(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
+    async execute(name: string, args: Record<string, unknown>, signal?: AbortSignal, observe?: ObserveRefusal) {
       const label = sliceUtf8(Buffer.from(String(name), 'utf8'), 64);
       const tool = Object.hasOwn(run, name) ? run[name] : undefined;
-      if (!tool) return fail(label, 'unknown-tool');
+      if (!tool) return fail(label, 'unknown-tool', 'session');
       if (!args || typeof args !== 'object' || Array.isArray(args)) return fail(label, 'arguments-not-an-object');
       if (signal?.aborted) return cancelled(label);
       const problem = argumentProblem(args);
-      if (problem) return fail(label, problem);
+      if (problem) return fail(label, problem, 'limit');
       let outcome: AgentToolOutcome;
-      try { outcome = await tool(args, signal); } catch { outcome = fail(label, 'failed'); }
+      try { outcome = await tool(args, signal, observe); } catch { outcome = fail(label, 'failed', 'uncertain'); }
       return capped(signal?.aborted && outcome.status === 'ok' ? cancelled(label) : outcome, limits.maxResultBytes);
     },
   });

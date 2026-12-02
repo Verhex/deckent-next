@@ -1,9 +1,10 @@
+import { readRunProgressionDiagnostic } from '#surfaces/core/recovery-text/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
 import { type RunView, type SurfaceSnapshotAccess, sessionApprovalResultSchema, acceptSessionStandingClearance, runLifecycleCommandSchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
+import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
 import type { RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
 import { renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
@@ -32,6 +33,7 @@ function approvalView(record: ApprovalRecord, locale?: Locale): WorklineApproval
     ...(record.decision ? { deciderLabel: approvalDeciderLabel(record, locale) } : {}),
     createdAt: request.createdAt, ...(subject.kind === 'agent-tool-call' ? { tool: subject.tool, target: subject.resource } : {}),
     ...(request.schemaVersion === 3 && request.preview ? { preview: request.preview.text, ...(request.preview.cut ? { previewCut: request.preview.cut } : {}) } : {}),
+    ...(subject.kind === 'run-create' && (requiresPersonRunInputDecision(request) || request.schemaVersion === 3 && request.preview) ? { packageReview: true } : {}),
     ...(subject.kind === 'config-change' ? { config: { action: subject.action, layer: subject.layer, keyPath: subject.keyPath, ruleId: subject.ruleId } } : {}) });
 }
 
@@ -55,6 +57,7 @@ export function createWorklineLedgerPorts(input: {
   readonly approvalPageSize?: number;
   readonly inspectWorkers?: WorkerObservationHandler;
   readonly inspectRun?: RunQueryHandler;
+  readonly inspectRunControl?: RunQueryHandler;
   /** The queue rows' summaries of a Run window, from the delivery card's reader; absent: the rows show without them. */
   readonly describeQueueSummaries?: DeliverySummaryReader;
   readonly inspectInventory?: InventoryQueryHandler;
@@ -84,6 +87,15 @@ export function createWorklineLedgerPorts(input: {
     ...optionalField('workerHeartbeatMs', workerHeartbeatMs),
     async listWorkers() { return inspectWorkers(root, { schemaVersion: 1, scopeId, after: null, limit: 20 }, options); },
     async inspectRun(runId: string) { return (await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options)).run; },
+    async inspectRunAnswer(runId: string) {
+      const { run, selectAnswerQuestion } = await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options, null);
+      return { run, ...optionalField('selectAnswerQuestion', selectAnswerQuestion) };
+    },
+    ...(input.inspectRunControl ? { inspectRunControl: (runId: string) => input.inspectRunControl!(root, { schemaVersion: 1, scopeId, runId }, options) } : {}),
+    async inspectRunObservation(runId: string) {
+      const data = await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options);
+      return data.run ? { ...data.run, progression: readRunProgressionDiagnostic(data.run, data.progression) } : null;
+    },
     ...(input.describeQueueSummaries ? { async queueSummaryLines(views) {
       const read = await input.describeQueueSummaries!(root, views.map(view => queueSummaryRequest(view, DELIVERY_RENDER_LIMITS.cardTopPaths)), options).catch(() => null);
       return views.map((_, index) => ticketSummaryBlock(read?.[index] ?? null, undefined, locale));
@@ -140,12 +152,12 @@ export function createWorklineLedgerPorts(input: {
     // Y1: the same lifecycle command as `deckent run hold|resume|close` against the revision the person confirmed; policy and the
     // service's state rules decide (a refusal is the typed error, rendered by the window). Nothing here pre-decides eligibility.
     ...(applyRunLifecycle ? {
-      async controlRun(runId: string, action: 'hold' | 'resume' | 'close', expectedRevision: number, typed?: string) {
+      async controlRun(runId: string, action: 'hold' | 'resume' | 'close', expectedRevision: number, typed?: string, binding?: string) {
         const commandId = `terminal-run-${action}-${randomUUID()}`, own = typed?.trim();
         const command = runLifecycleCommandSchema.parse(action === 'hold'
           ? { schemaVersion: 1, commandId, scopeId, runId, action, holdReason: own || t('terminal.runControl.reasonDefault', {}, locale), expectedRevision }
           : { schemaVersion: 1, commandId, scopeId, runId, action, expectedRevision });
-        const result = await applyRunLifecycle(root, command, options), run = result?.lifecycle.run;
+        const result = await applyRunLifecycle(root, command, options, ...(binding === undefined ? [] : [binding])), run = result?.lifecycle.run;
         const params = { run: shortId(runId), command: commandId, revision: run?.revision ?? '—', state: run ? runStateWord(run.state, locale) : '—' };
         return action === 'hold' ? t('terminal.runControl.result.hold', params, locale)
           : action === 'resume' ? t('terminal.runControl.result.resume', params, locale) : t('terminal.runControl.result.close', params, locale);

@@ -1,9 +1,15 @@
+import { withRecordedToolError, errorCallArgs } from '../../fixtures/native-headless/recorded-error.js';
 import { expect, it, vi } from 'vitest';
-import { mkdtemp, rm, writeFile, readdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, rmdir, writeFile, readdir, readFile, lstat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { GitRunWorkspaceProvider, sealAttemptWorkerEvents } from '#adapters/index.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, assertNativeWorkerBinding, bindNativeWorkerEffort } from '#adapters/core/native-coding/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, snapshotKnownSecrets } from '#platform/index.js';
 import { validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentFlagSetDigest } from '#adapters/core/native-cli-headless/index.js';
@@ -12,12 +18,13 @@ import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNat
   validateNativeCliWorkerSupervisorProfile, nativeCliWorkerFence, recordedNativeCliWorkerSupervisor, nativeWorkerCustodyFile, createNativeWorkerEvents,
   createNativeCliWorkerDriver, executionTask, executionTaskSilenceDeadline, executionTaskHiddenPaths, type NativeCliWorkerTransport,
   type NativeCliWorkerFenceReader, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type NativeCliWorkerDriver } from '#adapters/core/native-cli-worker/index.js';
-import type { NativeAgentExecution, ToolSessionPort } from '#capabilities/index.js';
+import { nativeWorkerProcessResult, type NativeAgentExecution, type ToolSessionPort } from '#capabilities/index.js';
 import { sandboxObservationSchema, type SandboxRequest } from '#engine/index.js';
 import type { WorkerEvent } from '#domain/index.js';
 import { modelInvocationProfileSchema } from '#domain/index.js';
-import { modelInvocationProfileDigest } from '#engine/index.js';
+import { agentToolResult, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
 import { initLine, assistantLine, resultLine } from '../../fixtures/native-headless/stream.js';
+import { workspacePatchFixture } from '../support/workspace-patch-fixture.js';
 
 const entry = nativeCliAgent('claude-code-stream-json')!;
 const binding: NativeCliWorkerBinding = { schemaVersion: 1, connectionId: 'aabbccdd-1234-4123-8123-123456789abc', protocolFamily: entry.headless.protocolFamily ?? entry.command.capabilities.eventStream,
@@ -31,6 +38,21 @@ const invocation = { provider: entry.id, cliVersion: execution.cliVersion, disco
 const workInput = { schemaVersion: 1, task: 'Update the scoped note.', scope: { paths: ['note.txt'] }, acceptance: 'The note matches the requested text.',
   model: { channelId: 'fixture-channel', modelId: 'fixture-exact-model', auxiliaryModelIds: [] } };
 const profile = () => compileNativeCodingWorkInput(createNativeCodingTemplate(docker, invocation, binding), workInput);
+it('compiles a dependency declaration to a nonlaunchable native v2 profile until scoped input custody is supplied', async () => {
+  const declaration = createNativeCodingTemplate(docker, invocation, binding, 'node-npm');
+  const compiled = compileNativeCodingWorkInput(declaration, workInput), resolved = resolveNativeCliWorkerProfile(compiled);
+  expect(declaration.parameters['dependencyLayout']).toBe('node-npm');
+  expect(compiled.adapter).toEqual({ id: 'native-cli-worker', version: 2 });
+  expect(resolved.dependencies).toEqual({ state: 'declared', layout: 'node-npm' });
+  const f = fixture();
+  await expect(prepareNativeCliWorker({ profile: compiled, request: { ...request, argv: resolved.argv }, ports: f.ports, fence: f.fence }))
+    .rejects.toMatchObject({ code: 'SUPERVISOR_IDENTITY_CONFLICT' });
+  expect(f.ports.capacity.acquire).not.toHaveBeenCalled();
+  const sealed = createNativeCliWorkerProfile(resolved.base, resolved.binding, { state: 'sealed', layout: 'node-npm', platform: 'linux-x64', project: '/fixture/project',
+    workTarget: '/fixture/project', listDigest: 'd'.repeat(64), lockfileDigest: 'e'.repeat(64), approval: { scopeId: 'scope', commandId: 'create' } });
+  expect(resolveNativeCliWorkerProfile(JSON.parse(JSON.stringify(sealed))).dependencies).toEqual(sealed.parameters['dependencies']);
+  expect(() => resolveNativeCliWorkerProfile({ ...sealed, adapter: { ...sealed.adapter, version: 1 } })).toThrow('NATIVE_CLI_WORKER_PROFILE_INVALID');
+});
 it('K27: native defaults use the enforcing native bound, preserve declarations and leave Docker defaults unchanged', () => {
   for (const family of ['claude-code-stream-json', 'codex-jsonl']) {
     const agent = nativeCliAgent(family)!;
@@ -51,6 +73,8 @@ const session = { schemaVersion: 1 as const, turnId: 'fixture-turn', generation:
   tools: [{ name: 'read_file', version: 1, toolClass: 'read' as const, description: 'Read the Attempt workspace', inputSchema: { type: 'object' as const, properties: {} } }] };
 const closure = { turnId: session.turnId, generation: session.generation, pendingCallIds: [], termination: 'confirmed' as const, effects: 'settled' as const };
 const report = { schemaVersion: 1, summary: 'scoped answer', changedFiles: [], checks: [], openIssues: [] };
+const offered = (sequence: number, cliVersion: string, fact: string): Extract<WorkerEvent, { kind: 'cli.observation' }> => ({ schemaVersion: 1, sequence, atMs: 1, kind: 'cli.observation', observation: {
+  schemaVersion: 1, cliVersion, builtinPlugins: { names: [fact], omitted: 1 }, paidExtraUsage: { kind: 'overage', status: fact, window: fact, resetsAtMs: null } } });
 function fixture() {
   const release = vi.fn(async () => {}), run = vi.fn<NativeCliWorkerDriver['run']>(async () => ({ termination: 'confirmed', status: 'completed', text: JSON.stringify(report) }));
   const tools: ToolSessionPort = { session, propose: vi.fn(async call => ({ schemaVersion: 1, turnId: session.turnId, generation: session.generation,
@@ -63,8 +87,8 @@ function fixture() {
   const fence = vi.fn(async () => true);
   return { ports, release, run, tools, fence };
 }
-async function prepared(f = fixture(), language?: string) {
-  const result = await prepareNativeCliWorker({ profile: profile(), request, ports: f.ports, fence: f.fence, ...(language ? { language } : {}) });
+async function prepared(f = fixture(), language?: string, extra: Partial<Parameters<typeof prepareNativeCliWorker>[0]> = {}) {
+  const result = await prepareNativeCliWorker({ profile: profile(), request, ports: f.ports, fence: f.fence, ...(language ? { language } : {}), ...extra });
   expect(result.state).toBe('ready'); if (result.state !== 'ready') throw new Error('fixture-not-ready');
   return { ...f, supervisor: result.supervisor };
 }
@@ -108,8 +132,20 @@ it('K12: unsealed, stale F08, mismatched executable and unavailable readiness ne
   expect(await prepareNativeCliWorker({ profile: profile(), request, ports: f.ports, fence: f.fence })).toEqual({ state: 'waiting', reason: 'NATIVE_WORKER_F08_REQUIRED' });
   f.ports.f08 = async () => ({ ...execution, cliVersion: '2.1.316' });
   expect(await inspectNativeCliWorker(binding, f.ports)).toEqual({ state: 'waiting', reason: 'NATIVE_WORKER_F08_REQUIRED' });
-  f.ports.readiness = async () => ({ state: 'ready', execution: { ...execution, executable: '/foreign/cli' } });
-  expect(await inspectNativeCliWorker(binding, f.ports)).toEqual({ state: 'waiting', reason: 'NATIVE_AGENT_CAPABILITY_UNSEALED' });
+  const directory = await mkdtemp(join(tmpdir(), 'deckent-worker-recheck-'));
+  const executable = join(directory, 'program');
+  const recorded = { ...binding, definition: { ...binding.definition, executable } };
+  try {
+    f.ports.readiness = async () => ({ state: 'ready', execution: { ...execution, executable: '/foreign/cli' } });
+    expect(await inspectNativeCliWorker(recorded, f.ports)).toEqual({
+      state: 'waiting', reason: 'HEADLESS_CLI_UNAVAILABLE__CHECK_RECORDED_PATH_MISSING',
+    });
+    await writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    expect(await inspectNativeCliWorker(recorded, f.ports)).toEqual({ state: 'waiting', reason: 'NATIVE_AGENT_CAPABILITY_UNSEALED' });
+  } finally {
+    await rm(executable, { force: true });
+    await rmdir(directory);
+  }
   f.ports.readiness = async () => ({ state: 'unknown', reason: 'NATIVE_AGENT_LOGIN_REQUIRED' });
   expect(await inspectNativeCliWorker(binding, f.ports)).toEqual({ state: 'waiting', reason: 'NATIVE_AGENT_LOGIN_REQUIRED' });
   expect(f.ports.capacity.acquire).not.toHaveBeenCalled(); expect(f.ports.driver).not.toHaveBeenCalled();
@@ -215,7 +251,17 @@ it('K12: cancellation aborts the same driver, closes the facade/session and keep
   const observed = await p.supervisor.cancel(request), result = await running;
   expect(sandboxObservationSchema.parse(observed)).toEqual({ handle: result.handle, result: result.result });
   expect(result).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, interrupted: true, interruptCause: 'cancel' });
-  expect(f.tools.cancel).toHaveBeenCalledOnce(); await p.supervisor.release(request);
+  // N0 R2: a concurrent release (custody sweep, patch preparation) joins the one in flight; capacity and the claim settle once.
+  expect(f.tools.cancel).toHaveBeenCalledOnce(); await Promise.all([p.supervisor.release(request), p.supervisor.release(request)]); expect(f.release).toHaveBeenCalledOnce();
+  // N0: a cancel before any observation hands over nothing; a cancel after one keeps exactly that one row for the Attempt.
+  expect(p.supervisor.offeredObservation()).toBe(false);
+  const g = fixture(), rows: WorkerEvent[] = [], driver = g.ports.driver, begun = Promise.withResolvers<void>(); let offer!: (events: readonly WorkerEvent[]) => void;
+  g.ports.driver = async (input, signal) => { offer = input.onEvents!; return driver(input, signal); };
+  g.run.mockImplementation(async (_bridge, signal) => { offer([offered(1, 'cli-1', 'five_hour')]); begun.resolve(); await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    return { termination: 'confirmed', status: 'completed', text: 'late answer' }; });
+  const q = await prepared(g, undefined, { onEvents: batch => rows.push(...batch) }), cancelled = q.supervisor.execute(request); await begun.promise; await q.supervisor.cancel(request); await cancelled;
+  expect(rows).toEqual([{ ...offered(1, 'cli-1', 'five_hour'), observation: { ...offered(1, 'cli-1', 'five_hour').observation, builtinPlugins: { names: [], omitted: 2 } } }]);
+  expect(q.supervisor.offeredObservation()).toBe(true); await q.supervisor.release(request);
 });
 it('K12: uncertain process or effects cannot produce terminal success or release capacity', async () => {
   const f = fixture(); f.tools.cancel = async () => ({ ...closure, kind: 'cancelled', effects: 'unknown' });
@@ -230,6 +276,21 @@ it('K12: echoed bridge authority is redacted from retained output and a changed 
   } });
   const p = await prepared(f), output = await p.supervisor.execute(request);
   expect(output.stdout).not.toContain(token); expect(output.stdout).toContain(`‹secret:${entry.bridge.tokenEnvName}›`); await p.supervisor.release(request);
+  // N0: the supervisor projects the observation itself (turn token, configured secret; names never travel), only while the CLI runs; a throwing
+  // handover is not rethrown and stays offered without a held row (the close owner reports it).
+  const secret = 'fx-secret-9876', rows: WorkerEvent[] = [], seen = fixture(); let late!: () => void;
+  seen.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run(bridge) {
+    input.onEvents!([offered(1, bridge.turnToken, secret)]); late = () => input.onEvents!([offered(2, 'cli-2', 'five_hour')]);
+    return { termination: 'confirmed', status: 'completed', text: JSON.stringify(report) };
+  } });
+  const s = await prepared(seen, undefined, { knownSecrets: snapshotKnownSecrets([{ name: null, value: secret }]), onEvents: batch => rows.push(...batch) });
+  expect(await s.supervisor.execute(request)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } }); late();
+  expect(rows).toEqual([{ ...offered(1, `‹secret:${entry.bridge.tokenEnvName}›`, secret), observation: { schemaVersion: 1, cliVersion: `‹secret:${entry.bridge.tokenEnvName}›`,
+    builtinPlugins: { names: [], omitted: 2 }, paidExtraUsage: { kind: 'overage', status: '?', window: '?', resetsAtMs: null } } }]);
+  expect(JSON.stringify(rows)).not.toContain(secret); await s.supervisor.release(request);
+  const thrown = await prepared(seen, undefined, { onEvents: () => { throw new Error('handover refused'); } });
+  expect(await thrown.supervisor.execute(request)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } });
+  expect(thrown.supervisor.offeredObservation()).toBe(true); await thrown.supervisor.release(request);
   const changed = fixture();
   await expect(prepareNativeCliWorker({ profile: profile(), request: { ...request, argv: ['other'] }, ports: changed.ports, fence: changed.fence })).rejects.toThrow('SUPERVISOR_IDENTITY_CONFLICT');
   expect(changed.ports.capacity.acquire).not.toHaveBeenCalled();
@@ -259,6 +320,22 @@ it('K17: K1 effects-settled closure and separate confirmed CLI termination can f
   const q = await prepared(refused);
   expect(await q.supervisor.execute(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' } });
   await expect(q.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL'); expect(refused.release).not.toHaveBeenCalled();
+  const cleanup = fixture();
+  cleanup.run.mockResolvedValue({ termination: 'unverified', status: 'failed', text: '',
+    refusal: 'NATIVE_AGENT_PLUGIN_UNEXPECTED',
+    cleanupError: ErrorRegistry.createError('HEADLESS_PREFLIGHT_FAILED', { params: { check: 'lock-marker-remove' } }) });
+  const unresolved = await prepared(cleanup);
+  expect(await unresolved.supervisor.execute(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' },
+    stdout: '', stderr: '', outputCompleteness: 'unavailable' });
+  await expect(unresolved.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL');
+  const lateCleanup = fixture();
+  lateCleanup.run.mockResolvedValue({ termination: 'confirmed', status: 'failed', text: '', refusal: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' });
+  lateCleanup.ports.driver = async input => ({ tools: input.tools, run: lateCleanup.run,
+    async close() { throw new Error('fixture driver disposal failure'); } });
+  const late = await prepared(lateCleanup);
+  expect(await late.supervisor.execute(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' },
+    stdout: '', stderr: '', outputCompleteness: 'unavailable' });
+  await expect(late.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL');
 });
 it('K17: confirmed redacted output survives owner release; restored control never spawns and rejects changed custody', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'native-worker-custody-')), f = fixture();
@@ -326,13 +403,13 @@ async function transportFixture(family: string) {
       stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false, durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
   });
   const transport: NativeCliWorkerTransport = { profile,
-    preflight: vi.fn(async () => ({ execution: seal, preflight: { executable: seal.executable, version: seal.cliVersion, flagSetDigest: seal.flagSetDigest,
+    preflight: vi.fn(async () => ({ execution: seal, preflight: { executable: seal.executable, program: { chosen: seal.executable, executable: seal.executable, identity: 'synthetic', fileStamp: 'synthetic', size: 0, mtimeMs: 0 }, version: seal.cliVersion, flagSetDigest: seal.flagSetDigest,
       runDir: stateDir, env: {}, isolation: { launcher: '/synthetic/bwrap', version: 'synthetic' } } })),
     claudeDriver: vi.fn(options => ({ ...options.port, signal: new AbortController().signal, line() {}, finish: () => ({ kind: 'completed', text: 'answer' }) })),
     runIsolated: isolated };
   const bridge = { turnToken: 'synthetic-turn-token', tokenEnvName: cli.bridge.tokenEnvName,
     url: `http://${cli.bridge.sentinelHost}${cli.bridge.path}` } as Parameters<NativeCliWorkerDriver['run']>[0];
-  return { stateDir, input, transport, bridge, isolated };
+  return { stateDir, input, transport, bridge, isolated, host: f };
 }
 const launchBounds = (outputBytes: number, family: string) => { const limits = nativeCliAgent(family)!.headless.limits;
   return { outputBytes: 2 * outputBytes + limits.responseFramingBytes, stderrBytes: limits.stderrMaxBytes, maxLineBytes: limits.maxLineBytes, interruptGraceMs: limits.killGraceMs }; };
@@ -365,6 +442,218 @@ it('K17: Codex worker uses the real K3 stream guard, token env and no invented t
     expect(f.transport.claudeDriver).not.toHaveBeenCalled(); expect(spawn.promptFile).toContain('worker-run-');
     await driver.close(); expect(await readdir(f.stateDir)).toEqual([]);
     expect(() => createNativeCliWorkerDriver({ ...f.input, maxTurns: 3 }, f.transport, new AbortController().signal)).toThrow('NATIVE_CLI_WORKER_UNAVAILABLE');
+  } finally { await rm(f.stateDir, { recursive: true, force: true }); }
+});
+
+it('WER-A worker processes a synthetic failed/null completion from the durable coordinator', async () => {
+  for (const variant of ['nonzero', 'person-no', 'session', 'uncertain'] as const) {
+    const f = await transportFixture('codex-jsonl');
+    try {
+      await withRecordedToolError(f.stateDir, variant, async host => {
+        const driver = createNativeCliWorkerDriver({ ...f.input, tools: host }, f.transport, new AbortController().signal);
+        f.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, signal, line) => {
+          const send = (value: unknown) => line(JSON.stringify(value));
+          const call = { id: 'host-id', name: 'run_shell', argumentsJson: JSON.stringify(errorCallArgs) };
+          const item = { id: 'stream-id', type: 'mcp_tool_call', server: nativeCliAgent('codex-jsonl')!.bridge.serverName, tool: call.name, arguments: errorCallArgs };
+          await send({ type: 'thread.started', thread_id: 'fixture' }); await send({ type: 'turn.started' });
+          await send({ type: 'item.started', item: { ...item, status: 'in_progress', result: null, error: null } });
+          const result = await driver.tools.propose(call, { kind: 'codex-mcp', callId: 'wire', itemId: 'fc', deckentCallId: call.id }, signal);
+          const text = JSON.stringify(result);
+          driver.tools.selected!(result, text, () => !signal.aborted);
+          const stop = await send({ type: 'item.completed', item: { ...item, status: 'failed', error: null, result: { content: [{ type: 'text', text }] } } });
+          if (!stop) {
+            await send({ type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'after error' } });
+            await send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 } });
+          }
+          return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: 'exit', exitCode: 0, signal: null,
+            stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false, durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+        });
+        try {
+          const outcome = await driver.run({ ...f.bridge, project: value => value }, new AbortController().signal);
+          expect(outcome, variant).toMatchObject(variant === 'nonzero' || variant === 'person-no' ? { status: 'completed', text: 'after error' }
+            : { status: 'failed', refusal: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' });
+        } finally { await driver.close(); }
+      });
+    } finally { await rm(f.stateDir, { recursive: true, force: true }); }
+  }
+});
+
+async function checkWorkerReservation(scenario: 'settled' | 'cleanup' | 'expiry') {
+  const { nativeWorkerEvidenceFile } = await import('#adapters/core/native-cli-worker/index.js');
+  const { claimNativeWorkerVerification, readNativeWorkerEvidence, nativeWorkerEvidenceKey } = await import('#capabilities/index.js');
+  const f = await transportFixture('codex-jsonl'), { ports } = f.host, seal = f.input.execution, reference = f.transport.profile.reference;
+  const cli = nativeCliAgent(f.input.binding.protocolFamily)!;
+  const task = compileNativeCodingWorkInput(createNativeCodingTemplate(docker, { ...invocation, provider: cli.id }, f.input.binding), workInput);
+  const roots: string[] = [], expireApproval = scenario === 'expiry';
+  let project: Awaited<ReturnType<typeof workspacePatchFixture>> | undefined;
+  try {
+    project = scenario === 'cleanup' ? await workspacePatchFixture({ roots, cleanup: [] }) : undefined;
+    const lease = project && await new RunWorkspaceAcquisitionApplication(project.runtime.store, new GitRunWorkspaceProvider(project.runtime.workspaces)).acquire(project.identity);
+    const scoped = { ...request, identity: lease?.identity ?? request.identity, workspace: lease?.workspace ?? join(f.stateDir, 'first', 'workspace'),
+      argv: resolveNativeCliWorkerProfile(task).argv };
+    const next = { ...scoped, workspace: join(f.stateDir, 'second', 'workspace'), identity: { ...scoped.identity, attemptId: 'next' } };
+    const target = { scopeId: scoped.identity.scopeId, connectionId: f.input.binding.connectionId, reference, execution: seal };
+    const file = nativeWorkerEvidenceFile(f.stateDir, process.getuid!(), 8192, nativeWorkerEvidenceKey(target));
+    const prepare = (input: SandboxRequest) => prepareNativeCliWorker({ profile: task, request: input, ports, fence: f.host.fence, custody: nativeWorkerCustodyFile(input) });
+    ports.readiness = async () => ({ state: 'ready', execution: seal }); ports.f08 = () => readNativeWorkerEvidence(file, target);
+    ports.verification = { acquire: async input => claimNativeWorkerVerification(file, target, input.identity.attemptId) };
+    let driver: NativeCliWorkerDriver;
+    ports.driver = async (input, signal) => driver = createNativeCliWorkerDriver(input, f.transport, signal);
+    const tool = { ...session.tools[0]!, toolClass: 'edit' as const,
+      inputSchema: { type: 'object' as const, properties: { path: { type: 'string' as const } } } };
+    const tools = [tool], nativeSession = { ...session, tools };
+    const approvalPending = Promise.withResolvers<void>(), expire = Promise.withResolvers<void>();
+    let approvalFailure: 'approval-expired' | null = null;
+    const approvals = vi.fn<NonNullable<AgentTurnPorts['requestApproval']>>(async () => {
+      if (!expireApproval) return 'allow';
+      approvalPending.resolve(); await expire.promise; approvalFailure = 'approval-expired'; return 'expired';
+    });
+    const effects = vi.fn<AgentTurnPorts['execute']>(async () => agentToolResult({ status: 'ok', text: 'first result' }, 'ordinary'));
+    const positions = vi.fn<NonNullable<AgentTurnPorts['settled']>>(async () => {});
+    await mkdir(join(f.stateDir, 'first'), { mode: 0o700 }); await mkdir(join(f.stateDir, 'second'), { mode: 0o700 });
+    const events: WorkerEvent[] = [];
+    if (project) {
+      await project.policy(['execute', 'read-output', 'recover-output', 'release'], [
+        { id: 'scope', effect: 'allow', scopes: ['s'], principals: project.principals, actions: ['inspect'], resource: { kind: 'scope', ids: ['s'] } },
+      ]);
+      ports.driver = async (input, signal) => driver = createNativeCliWorkerDriver({ ...input, onEvents: batch => events.push(...batch) }, f.transport, signal);
+    }
+    f.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, signal, line) => {
+      const args = { path: 'scoped.txt' }, propose = (id: string, callSignal = signal) => driver.tools.propose({ id, name: tool.name, argumentsJson: JSON.stringify(args) },
+        { kind: 'codex-mcp', callId: id, itemId: `wire-${id}`, deckentCallId: id }, callSignal);
+      await line(JSON.stringify({ type: 'thread.started', thread_id: 'thread' })); await line(JSON.stringify({ type: 'turn.started' }));
+      await line(JSON.stringify({ type: 'item.started', item: { id: 'open-item', type: 'mcp_tool_call', server: cli.bridge.serverName,
+        tool: tool.name, arguments: args, status: 'in_progress', result: null, error: null } }));
+      const pendingFirst = propose('first', expireApproval ? new AbortController().signal : signal);
+      if (expireApproval) await Promise.race([approvalPending.promise, pendingFirst.then(() => { throw new Error('First request completed without waiting for approval'); })]);
+      else expect(await pendingFirst).toMatchObject({ deckentCallId: 'first', outcome: { status: 'ok', text: 'first result' } });
+      try { await expect(propose('second')).rejects.toMatchObject({ code: 'NATIVE_CLI_WORKER_UNAVAILABLE' }); }
+      finally { expire.resolve(); }
+      expect(signal.aborted).toBe(true);
+      if (expireApproval) {
+        expect(await pendingFirst).toMatchObject({ deckentCallId: 'first', outcome: { status: 'error', text: expect.stringContaining('approval-expired') } });
+      }
+      return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: 'cancelled', exitCode: null, signal: 'SIGTERM',
+        stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false, durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+    });
+    const invokeAgent = vi.fn<NonNullable<AgentTurnPorts['invokeAgent']>>(async ({ session: host }) => {
+      ports.openTools = async () => ({ ...host, terminalFailure: () => approvalFailure });
+      const first = await prepare(scoped); if (first.state !== 'ready') throw new Error(JSON.stringify(first));
+      if (project) {
+        const c = await loadConfiguredScopeContext(project.project, scoped.identity.scopeId, project.options, 'read');
+        const dispatch = new DispatchApplication(project.runtime.store, first.supervisor, verifiedPrincipal(c.principal),
+          contextDispatchAuthorization(c, c.document), c.principal.id, project.runtime.artifacts);
+        expect(await dispatch.execute(scoped)).toMatchObject({ kind: 'terminal', record: { terminal: { exitCode: 1 }, output: { scopeId: scoped.identity.scopeId } } });
+      }
+      const stopped = await first.supervisor.execute(scoped);
+      expect(stopped).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, stderr: 'mcp-item-reservation' });
+      if (expireApproval) expect(stopped.stdout).toBe('APPROVAL_EXPIRED');
+      if (!project) await first.supervisor.release(scoped);
+      const recorded = recordedNativeCliWorkerSupervisor(await first.supervisor.captureProfile());
+      expect(await recorded.inspectActivity(scoped)).toMatchObject({ state: 'exited', diagnostic: 'mcp-item-reservation' });
+      if (expireApproval) expect(await recorded.recoverOutput(scoped)).toMatchObject({ stdout: 'APPROVAL_EXPIRED', stderr: 'mcp-item-reservation' });
+      return { status: 'failed', state: 'fixture turn stopped' };
+    });
+    await runAgentTurn({ messages: [], tools, nativeSession, signal: new AbortController().signal, emit() {} }, {
+      now: Date.now, invokeRound: async () => { throw new Error('unexpected pull round'); }, describe: () => 'scoped.txt',
+      authorize: async () => 'require-approval', requestApproval: approvals, execute: effects, settled: positions, invokeAgent,
+    });
+    await invokeAgent.mock.results[0]!.value; // Surface assertions that the turn turns into a failed outcome.
+    expect(positions.mock.calls.map(([row]) => [row.index, row.call.id, row.status, row.content])).toEqual(expireApproval
+      ? [[0, 'first', 'approval-expired', expect.stringContaining('nothing ran')]] : [[0, 'first', 'ok', 'first result']]);
+    expect(approvals.mock.calls.map(([row]) => row.call.id)).toEqual(['first']);
+    if (expireApproval) expect(effects).not.toHaveBeenCalled();
+    else expect(effects).toHaveBeenCalledOnce();
+    if (project) {
+      const { runtime, identity } = project;
+      expect(await sealAttemptWorkerEvents(identity, runtime.artifacts, runtime.store,
+        { events, verification: null, unreported: 0, projectionComplete: true, maxBytes: 65536 })).toMatchObject({ status: 'sealed' });
+      expect((await project.prepare()).custody).toMatchObject({ status: 'released', workspace: 'removed' });
+      await expect(lstat(dirname(scoped.workspace))).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    expect(await file.read()).toBeNull();
+    ports.openTools = async () => f.host.tools;
+    const second = await prepare(next); if (second.state !== 'ready') throw new Error(JSON.stringify(second));
+    expect(await second.supervisor.execute(next)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } }); await second.supervisor.release(next);
+    expect(await file.read()).toMatchObject({ attemptId: next.identity.attemptId, verdict: { state: 'verified' } });
+    if (project) {
+      const { runtime, identity } = project, receipt = (await runtime.store.loadBoundDispatch(identity))!.output!;
+      const { path } = await runtime.artifacts.prepareReadOnlyFile(identity.scopeId, receipt);
+      const inspect = async (locale: string) => (await promisify(execFile)(process.execPath,
+        [resolve('dist/composition/core/cli/internal/entry.js'), 'workers', '--scope', identity.scopeId, '--verbose', '--lang', locale],
+        { cwd: project.project, env: { ...process.env, ...project.options.env } })).stdout;
+      const en = await inspect('en'), tr = await inspect('tr');
+      expect(en).toContain('A repeated or ambiguous tool request was refused before approval or execution.');
+      expect(en).toContain('check the operation record and the target system before retrying.');
+      expect(en).toContain('You can continue with a new message or a new worker attempt.');
+      expect(tr).toContain('onaya sunulmadan ve çalıştırılmadan reddedildi.');
+      expect(tr).toContain('yeniden denemeden önce işlem kaydını ve hedef sistemi kontrol edin.');
+      expect(tr).toContain('Yeni bir mesajla veya yeni bir işçi denemesiyle devam edebilirsiniz.');
+      const scopeInspect = { id: 'scope', effect: 'allow', scopes: ['s'], principals: project.principals, actions: ['inspect'], resource: { kind: 'scope', ids: ['s'] } };
+      await project.policy(['execute', 'release'], [scopeInspect]);
+      expect(await inspect('en')).not.toContain('A repeated or ambiguous tool request');
+      await project.policy(['read-output'], [scopeInspect]);
+      await writeFile(path, 'unreadable retained output');
+      expect(await inspect('en')).not.toContain('A repeated or ambiguous tool request');
+      await unlink(path);
+      expect(await inspect('en')).not.toContain('A repeated or ambiguous tool request');
+    }
+  } finally {
+    project?.runtime.store.close();
+    for (const root of [...roots, f.stateDir]) await rm(root, { recursive: true, force: true });
+  }
+}
+
+it('Card 168 stops only the conflicting Codex worker turn before a second position, approval or effect', async () => {
+  await checkWorkerReservation('settled');
+});
+it.skipIf(!process.env.DECKENT_TEST_DOCKER_IMAGE)('Card 168 keeps the reservation reason readable after normal attempt cleanup', async () => {
+  await checkWorkerReservation('cleanup');
+});
+it('Card 168 retains approval expiry alongside a reservation refusal', async () => {
+  await checkWorkerReservation('expiry');
+});
+
+it('fails a worker whose isolated process returns valid output with a cleanup error', async () => {
+  const f = await transportFixture('codex-jsonl'), signal = new AbortController().signal;
+  const isolated = f.isolated.getMockImplementation()!;
+  f.isolated.mockImplementation(async (...args) => ({ ...await isolated(...args),
+    cleanupError: ErrorRegistry.createError('HEADLESS_PREFLIGHT_FAILED', { params: { check: 'realm-program-close' } }) }));
+  try {
+    const driver = createNativeCliWorkerDriver(f.input, f.transport, signal);
+    expect(await driver.run(f.bridge, signal)).toMatchObject({ status: 'failed', text: '',
+      cleanupError: { code: 'HEADLESS_PREFLIGHT_FAILED', params: { check: 'realm-program-close' } } });
+    await driver.close();
+    expect(await readdir(f.stateDir)).toEqual([]);
+    const completed = f.isolated.mock.results[0]!.value;
+    for (const finding of [
+      { reason: 'exit', exitCode: 23, signal: null, code: 'HEADLESS_WORKER_RESULT__REASON_EXIT__23' },
+      { reason: 'signal', exitCode: null, signal: 'SIGTERM', code: 'HEADLESS_WORKER_RESULT__REASON_SIGNAL' },
+      { reason: 'stopped', exitCode: 1, signal: null, code: 'HEADLESS_WORKER_RESULT__REASON_QUOTA' },
+    ] as const) {
+      f.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, _signal, line) => {
+        if (finding.reason === 'stopped')
+          expect(line(JSON.stringify({ type: 'turn.failed', error: { message: 'Rate limit reached' } }))).toBe('stop');
+        const { reason, exitCode, signal } = finding;
+        return { ...await completed, reason, exitCode, signal };
+      });
+      const stopped = createNativeCliWorkerDriver(f.input, f.transport, signal);
+      const result = await stopped.run(f.bridge, signal);
+      expect.soft(result, finding.reason).toMatchObject({ termination: 'unverified', status: 'failed', text: '', failureCode: finding.code,
+        cleanupError: { params: { check: 'realm-program-close' } } });
+      expect.soft(result, finding.reason).not.toHaveProperty('refusal');
+      await stopped.close();
+    }
+    // C2: the deadline decides the outcome class; a provider status read from the Claude result keeps the reason, otherwise the deadline does.
+    const settle = (finished: Parameters<typeof nativeWorkerProcessResult>[3]) => nativeWorkerProcessResult({ reason: 'timeout', limit: null, exitCode: null, signal: null,
+      stdoutTruncated: false, stderrTruncated: false }, false, false, finished);
+    expect(settle({ kind: 'failed', rejection: { refusal: 'quota', status: 429, resetsAtMs: null } }))
+      .toEqual({ termination: 'confirmed', text: '', status: 'cancelled', failureCode: 'HEADLESS_WORKER_RESULT__REASON_QUOTA' });
+    expect(settle({ kind: 'failed' })).toEqual({ termination: 'confirmed', text: '', status: 'cancelled', failureCode: 'NATIVE_WORKER_DEADLINE_REACHED' });
+    // C6: the Claude parser's own byte bound keeps the bound reason, not the general guard; the stop class is unchanged.
+    expect(nativeWorkerProcessResult({ reason: 'cancelled', limit: null, stdoutTruncated: false, stderrTruncated: false }, false, false,
+      { kind: 'refused', reason: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', field: 'size' }))
+      .toEqual({ termination: 'confirmed', text: '', status: 'failed', stopped: true, failureCode: 'NATIVE_WORKER_OUTPUT_LIMIT' });
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });
 
@@ -434,12 +723,22 @@ it('K24 cancellation during preflight settles without spawning; a genuine prefli
   try {
     const error = Object.assign(new Error('preflight stopped before model spawn'), { code: 'HEADLESS_PREFLIGHT_FAILED' });
     const preflight = vi.spyOn(f.transport, 'preflight').mockImplementation(async signal => {
-      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); throw error;
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); signal.throwIfAborted();
+      throw error;
     });
     const driver = createNativeCliWorkerDriver(f.input, f.transport, cancel.signal), pending = driver.run(f.bridge, cancel.signal);
     cancel.abort();
     expect(await pending).toMatchObject({ status: 'cancelled', termination: 'confirmed' });
     await driver.close(); expect(f.isolated).not.toHaveBeenCalled(); expect(await readdir(f.stateDir)).toEqual([]);
+    const race = new AbortController();
+    preflight.mockImplementationOnce(async signal => {
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      throw error;
+    });
+    const racing = createNativeCliWorkerDriver(f.input, f.transport, race.signal), racingResult = racing.run(f.bridge, race.signal);
+    race.abort();
+    await expect.soft(racingResult).rejects.toBe(error);
+    await racing.close();
     preflight.mockRejectedValue(error);
     const live = createNativeCliWorkerDriver(f.input, f.transport, new AbortController().signal);
     await expect(live.run(f.bridge, new AbortController().signal)).rejects.toBe(error); await live.close();

@@ -1,5 +1,5 @@
 import type { SecretProjectTarget } from '#engine/index.js';
-import { modelConnectLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
+import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
 import { randomUUID } from 'node:crypto';
 import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
@@ -107,6 +107,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
   const subscriptionReadiness = subscriptionReadinessPort(root, scopeId, host, options);
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
+  const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
@@ -124,7 +125,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       const done = { connected: result.status === 'connected' };
       if (kind.headlessLogin && kind.terminalTextChat && result.status === 'connected') {
         const readiness = await subscriptionReadiness.inspect('chat', result.reference);
-        lines.push({ label: '', text: subscriptionReadinessText(readiness, locale), tone: readiness.state === 'unavailable' ? 'warning' : 'success' }); return done;
+        lines.push({ label: '', text: subscriptionReadinessText(readiness, locale, kind.id), tone: readiness.state === 'unavailable' || readiness.state !== 'ready' && readiness.governedUse ? 'warning' : 'success' }); return done;
       }
       const worker = usable ? null : await workerReadiness(host, root, scopeId, options, result.reference.providerId, locale);
       if (worker) { lines.push({ label: '', text: worker }); return done; }
@@ -132,7 +133,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         === referenceKey(row.reference))).map(row => row.availability))) { lines.push({ label: '', text: t('tui.provider.login.brainOnly', {}, locale), tone: 'success' }); return done; }
       lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : t('tui.provider.pull.blocked', { reason: result.status === 'approval-pending' ? result.approval?.approvalId ?? '-' : result.budget?.state === 'missing' ? t('tui.budget.missing', { scope: scopeId }, locale) : t('tui.provider.unavailable', {}, locale) }, locale), tone: usable ? 'success' : 'warning' });
       return done;
-    } catch (error) { lines.push({ label: '', text: errorText(error), tone: 'warning' }); return { connected: false }; }
+    } catch (error) { lines.push({ label: '', text: connectErrorText(error), tone: 'warning' }); return { connected: false }; }
   };
   /** One governed `models.connect` of a chosen model; PV: a CLI subscription also names its login dir and the person's delegated-use choice. */
   async function connectChosen(request: ProviderModelRequest, extra: Pick<ModelConnectCommand, 'cli' | 'delegate'> = {}): Promise<Readonly<{ outcome: ProviderModelOutcome; result: ModelConnectResult | null; observationFailed?: true }>> {
@@ -156,7 +157,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       pendingConnections.delete(pendingKey);
       // PRE-8 v2: a main-vault key without a grant goes back to the window, which offers the first-use card.
       if (isCodedError(error, 'SECRET_GRANT_REQUIRED')) throw error;
-      return refused(request.model === PULL && ['MODEL_CONNECT_MODEL_UNKNOWN', 'MODEL_CONNECT_NO_AVAILABLE'].includes(String((error as { code?: unknown } | null)?.code)) ? `${t('tui.provider.pull.none', { kind: label }, locale)} ${errorText(error)}` : errorText(error), error instanceof DeckentError ? error.params?.['connectPhase'] : undefined); // BeUser M-01: nothing to connect, then the typed cause; never an internal id
+      return refused(request.model === PULL && ['MODEL_CONNECT_MODEL_UNKNOWN', 'MODEL_CONNECT_NO_AVAILABLE'].includes(String((error as { code?: unknown } | null)?.code)) ? `${t('tui.provider.pull.none', { kind: label }, locale)} ${connectErrorText(error)}` : connectErrorText(error), error instanceof DeckentError ? error.params?.['connectPhase'] : undefined); // BeUser M-01: nothing to connect, then the typed cause; never an internal id
     }
     if (result.status === 'approval-pending') pendingConnections.set(pendingKey, command.commandId); else pendingConnections.delete(pendingKey);
     while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
@@ -167,20 +168,23 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       // The mutation already returned success. A failed observation must never turn it into an old consent result or trigger another write.
       const summary = t('tui.provider.login.appliedUnverified', {}, locale);
       return { result, observationFailed: true, outcome: { connected: true, title: summary, summary, approvalId: null,
-        lines: [{ label: '', text: summary, tone: 'warning' }, { label: t('tui.provider.field.check', {}, locale), text: errorText(error), tone: 'warning' }] } };
+        lines: [...(result.cli?.governedUse ? lines : staleActivationLines(result, locale)), { label: '', text: summary, tone: 'warning' }, // K4 rows stay beside the warning
+          { label: t('tui.provider.field.check', {}, locale), text: errorText(error), tone: 'warning' }] } };
     }
     const candidates = reading?.models.filter(row => referenceKey(row.reference) === referenceKey(result.reference) || result.models?.some(model => model.reference && referenceKey(model.reference) === referenceKey(row.reference))) ?? [];
     const prerequisite = result.status === 'connected' && kind?.headlessLogin && kind.terminalTextChat
       ? await subscriptionReadiness.inspect('chat', result.reference) : null;
-    const usable = candidates.some(row => row.availability.invocable) && (!prerequisite || prerequisite.state !== 'unavailable');
+    const governedLimit = prerequisite && prerequisite.state !== 'ready' && prerequisite.governedUse;
+    const usable = candidates.some(row => row.availability.invocable) && !governedLimit && (!prerequisite || prerequisite.state !== 'unavailable');
     // PV: the readiness read is the terminal chat's (its protocol families); a CLI subscription connects for the Brain, whose check ran isolated at connect.
-    const unavailable = prerequisite && prerequisite.state === 'unavailable' ? subscriptionReadinessText(prerequisite, locale) : brainOnly(kind, candidates.map(row => row.availability)) ? t('tui.provider.login.brainOnly', {}, locale)
+    const unavailable = prerequisite && (prerequisite.state === 'unavailable' || governedLimit) ? subscriptionReadinessText(prerequisite, locale, request.kind) : brainOnly(kind, candidates.map(row => row.availability)) ? t('tui.provider.login.brainOnly', {}, locale)
       : t('tui.provider.pull.blocked', { reason: candidates[0] ? modelInvocabilityText(candidates[0].availability, locale) : t('tui.provider.unavailable', {}, locale) }, locale);
     const brain = !usable && brainOnly(kind, candidates.map(row => row.availability));
     if (result.status === 'connected') lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
     return { result, outcome: result.status === 'connected'
       ? { connected: true, title: t('tui.provider.model.connected', { model: shown }, locale), lines, approvalId: null,
-        summary: !usable ? unavailable : result.notCarried.length ? t('tui.provider.model.summaryNotCarried', { model: shown, count: result.notCarried.length }, locale)
+        summary: !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
+          ? t('tui.provider.model.summaryNotCarried', { model: shown, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
           : t('tui.provider.model.summary', { model: shown }, locale) }
       : { connected: false, title: t('tui.provider.model.pending', { model: shown }, locale), lines, summary: t('tui.provider.model.summaryPending', { model: shown }, locale),
         approvalId: result.approval?.approvalId ?? null } };
@@ -195,6 +199,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           timer = setTimeout(() => resolve(null), presentation.custodyInspectionMs); timer.unref();
         })]);
         const custody = store?.personalCustody;
+        if (custody?.status === 'ready') return { id: host.siwc!.connection, reason: null };
         if (custody?.status !== 'refused' && custody?.status !== 'store') return null;
         const { status, ...params } = custody;
         return { id: host.siwc!.connection, reason: ErrorRegistry.createError(status === 'store' ? 'OAUTH_CONNECTION_STORE_REQUIRED' : 'SIWC_STORE_NOT_PERSONAL', { locale, params }).message };
@@ -277,9 +282,14 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           return entry !== undefined && entry.activation?.state !== 'active';
         };
         const open = (reading?.models ?? []).filter(model => displayReadiness.recognizes(model.reference) && !off(model)), readiness = await displayReadiness.inspectMany('chat', open.map(model => model.reference));
-        const rows = (reading?.models ?? []).map(model => { const login = displayReadiness.recognizes(model.reference), closed = login && off(model);
-          return { model, login, off: closed, text: closed ? t('tui.model.state.off', {}, locale) : login ? subscriptionReadinessText(readiness[open.indexOf(model)]!, locale) : model.availability.invocable && answered.has(model.reference.providerId) ? t('tui.provider.model.answered', {}, locale)
-          : brainOnly(connect.kinds.find(kind => kind.catalogProviderId === model.reference.providerId), [model.availability]) ? t('tui.provider.login.brainOnlyNote', {}, locale) : modelInvocabilityText(model.availability, locale) }; });
+        const rows = (reading?.models ?? []).map(model => {
+          const login = displayReadiness.recognizes(model.reference), closed = login && off(model);
+          const kind = connect.kinds.find(kind => kind.catalogProviderId === model.reference.providerId);
+          return { model, login, off: closed, text: closed ? t('tui.model.state.off', {}, locale)
+            : login ? subscriptionReadinessText(readiness[open.indexOf(model)]!, locale, kind?.id ?? model.reference.providerId)
+            : model.availability.invocable && answered.has(model.reference.providerId) ? t('tui.provider.model.answered', {}, locale)
+            : brainOnly(kind, [model.availability]) ? t('tui.provider.login.brainOnlyNote', {}, locale) : modelInvocabilityText(model.availability, locale) };
+        });
         const kinds: ProviderPanelKind[] = await Promise.all(connect.kinds.filter(kind => kind.headlessLogin || (kind.presentation !== 'hidden' && kind.presentation !== 'beta')).map(async kind => {
           const keyName = kind.secretName, stored = keyName !== null && names !== null && names.includes(keyName), using = keyName ? named.filter(ref => ref === keyName).length : 0;
           // A keyless server's models are this kind's own (its seed provider, or the kind id plus the address digest): "connected", never "not connected".
@@ -400,7 +410,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     },
     keyName(kind, endpoint) { return connect.secretName?.(kind, endpoint) ?? kindOf(kind)?.secretName ?? null; },
     ...(host.connectModel ? { connectModel: (request: ProviderModelRequest) => connectChosen(request).then(chosen => chosen.outcome) } : {}),
-    ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, options, locale, errorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
+    ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, options, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
       kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation,
       connectModel: (kind, cli, delegate) => connectChosen({ kind, endpoint: null, model: PULL }, { ...(cli ? { cli } : {}), ...(delegate ? { delegate: [...delegate] } : {}) }) }) } : {}),
     get transparency(): readonly PanelLine[] {

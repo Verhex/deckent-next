@@ -10,16 +10,20 @@ export { readScopeCompanies, registerLedgerScopes, /** @deprecated No importer i
 export { DockerSupervisor, recordedDockerSupervisor, validateDockerSupervisorProfile, recordedWorkerIsolation, validateDockerTaskProfile, resolveDockerTaskProfile, classifyDockerTaskEffects, dockerTaskSilenceDeadline, dockerTaskHiddenPaths, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ DockerTaskProfileError, identifyDockerRequest, runNodeDockerCommand, DockerCommandFailure,
   resolveDockerReadOnlyMounts, dockerProfileObservesWorker, dockerClientEnvironment, DOCKER_CLIENT_ENV_NAMES } from '#adapters/core/docker-supervisor/index.js';
 export type { DockerSupervisorOptions } from '#adapters/core/docker-supervisor/index.js';
-export { LOCAL_AUTHENTICATOR_INVENTORY, LocalOsPrincipalVerifier, readLocalOsIdentity, readLocalOsOwner, withMcpPrincipal, withLocalPrincipalChannel, localPrincipalChannel, localPrincipalPeer, attestLocalInteractiveTerminal, captureLocalInteractiveTerminal } from '#adapters/core/local-principal/index.js';
+export { LOCAL_AUTHENTICATOR_INVENTORY, LocalOsPrincipalVerifier, readLocalOsIdentity, readLocalOsOwner, withMcpPrincipal, withLocalPrincipalChannel, localPrincipalChannel, localPrincipalPeer, attestLocalInteractiveTerminal, captureLocalInteractiveTerminal, classifyLocalPeerLaunch, type LocalPeerLaunch } from '#adapters/core/local-principal/index.js';
 export { GitWorkspaceBroker } from '#adapters/core/git-workspace/index.js';
 export type { GitWorkspaceOptions, GitWorkspaceLease } from '#adapters/core/git-workspace/index.js';
 export { gitSourcePreimageSchema, gitSourceBaseSchema, fingerprintGitSource } from '#adapters/core/git-workspace/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GitSourcePreimage, GitSourceBase } from '#adapters/core/git-workspace/index.js';
 export { GitRunWorkspaceProvider } from '#adapters/core/git-workspace/index.js';
-export { gitRefFileSource, resolveGitWorkTarget, selectWorkTarget, workTargetRefFileSource } from '#adapters/core/git-workspace/index.js';
+export { gitRefFileSource, gitCommittedInputSource, resolveGitWorkTarget, selectWorkTarget, workTargetRefFileSource } from '#adapters/core/git-workspace/index.js';
+export { gitInputMountTracked } from '#adapters/core/git-workspace/index.js';
+export { nativeCodingDependencyLayout } from '#adapters/core/native-coding/index.js';
+export { codingPreparedInput, produceCodingPackageList, openPreparedPackageInput, packageTargetIdentity, writePreparedPackageList } from '#adapters/core/setup-detect-coding/index.js';
 export type { ResolvedGitWorkTarget, WorkTargetDeclaration, WorkTargetExecution, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkTargetSettings } from '#adapters/core/git-workspace/index.js';
 export { scanWorkerTree, workerTreeDenied, workerTreeViews, WORKER_TREE_DENY, WORKER_TREE_PATTERN_RULES } from '#adapters/core/worker-tree-gate/index.js';
 export type { WorkerTreeGateOptions, WorkerTreeView } from '#adapters/core/worker-tree-gate/index.js';
+export { openSealedNativeInput, reopenWorkerTree, sealedWorkerTreeLocation, verifyPackageObject, verifySealedWorkerTree } from '#adapters/core/worker-tree-gate/index.js';
 export { FileArtifactStore } from '#adapters/core/file-artifacts/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ FileArtifactOptions } from '#adapters/core/file-artifacts/index.js';
 export { FilePolicySource, PolicyFileError } from '#adapters/core/file-policy/index.js';
@@ -83,7 +87,7 @@ export * from '#adapters/core/mcp-import/index.js';
 export * from '#adapters/core/agent-workspace-floor/index.js';
 export * from '#adapters/core/secret-store/index.js';
 
-export { createConfigFileDocuments, readConfigFileSnapshot, createConfigFileAuthority, CONFIG_DISCOVERY_BOUNDS, discoverConfigExecutables, discoverConfigBranches, discoverConfigImages, discoverConfigFiles, discoverConfigPools, discoverConfigRecordFiles, readConfigRecordFile } from '#adapters/core/config-file/index.js';
+export { createConfigFileDocuments, readConfigFileSnapshot, configLayersShareFile, createConfigFileAuthority, CONFIG_DISCOVERY_BOUNDS, discoverConfigExecutables, discoverConfigBranches, discoverConfigImages, discoverConfigFiles, discoverConfigPools, discoverConfigRecordFiles, readConfigRecordFile } from '#adapters/core/config-file/index.js';
 export * from '#adapters/core/provider-decision-http/index.js';
 export * from '#adapters/core/native-cli-headless/index.js';
 export * from '#adapters/core/decision-store/index.js';
@@ -98,7 +102,7 @@ export * from '#adapters/core/project-instructions/index.js';
 export * from '#adapters/core/backup-store/index.js';
 export { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 
-export { openSqliteLedger, openSqliteLedgerReadOnly, openSqliteLedgerAnchor, requireLedgerVersion } from '#adapters/core/sqlite-ledger/index.js';
+export { openSqliteLedger, openSqliteLedgerReadOnly, openSqliteLedgerAnchor, requireLedgerVersion, ledgerFileIdentity } from '#adapters/core/sqlite-ledger/index.js';
 export { inspectInstallationStartabilityFiles, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type InstallationStartability } from '#adapters/core/installation-files/index.js';
 export { firstSessionTargets, firstSessionPublication } from '#adapters/core/installation-files/index.js';
 export { openSqliteRunProposalStore, openSqliteRunProposalReader } from '#adapters/core/run-proposal-store/index.js';
@@ -114,7 +118,7 @@ export * from '#adapters/core/siwc-worker/index.js';
 export { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 
 export { detectExecutionFacts, executionSetupFamily, WORKER_IMAGE_ESTIMATED_GB, workerImageEstimate, type ExecutionDetectPorts, type ExecutionFacts } from '#adapters/core/setup-detect-execution/index.js';
-export { detectCodingFacts, workingTreeChanges, codingSetupFamily, gitTracksPaths, previewFirstCommit, observeFirstCommitRecovery, firstCommitTarget, FIRST_COMMIT_OPERATION } from '#adapters/core/setup-detect-coding/index.js';
+export { detectCodingFacts, hasInstalledSubscriptionWorkerCli, workingTreeChanges, codingSetupFamily, gitTracksPaths, previewFirstCommit, observeFirstCommitRecovery, firstCommitTarget, FIRST_COMMIT_OPERATION } from '#adapters/core/setup-detect-coding/index.js';
 export * from '#adapters/core/execution-env-docker/index.js';
 export * from '#adapters/core/hub-client-store/index.js';
 export * from '#adapters/core/hub-package-file/index.js';

@@ -1,5 +1,7 @@
-import { t, resolveLocale, currencyAmountText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
+import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
 import { DeckentError } from './error.js';
 import { errorTable, plainErrors, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
 import { mergeErrorDefinitions } from './merge.js';
@@ -9,6 +11,31 @@ const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unv
   const kinds = p[reason === 'image-missing' ? 'missingKinds' : 'unverifiedKinds'] || Object.entries(p).filter(([key]) => key.startsWith(`${reason}.`)).map(([, value]) => value).join(', ');
   return kinds ? [reason === 'image-missing' ? t('worker.kinds.image-missing', { kinds }, l) : t('worker.kinds.image-unverified', { kinds }, l)] : [];
 }).join(' ');
+function terminalChatRejection(p: Params, l: Locale): string {
+  switch (p['refusal']) {
+    case 'guard': {
+      const message = t('error.TERMINAL_CHAT_REJECTED.guard', p, l);
+      return typeof p['check'] === 'string' ? `${message} (${p['check']})` : message;
+    }
+    case 'quota-status-unrecognized': return t('headless.chat.quotaStatusUnrecognized', {}, l);
+    case 'response-limit': return t('error.TERMINAL_CHAT_REJECTED.responseLimit', p, l);
+    case 'login-required': return t('error.TERMINAL_CHAT_REJECTED.loginRequired', p, l);
+    case 'invalid-output': return t('error.TERMINAL_CHAT_REJECTED.invalidOutput', p, l);
+    case 'model-mismatch': return t('error.TERMINAL_CHAT_REJECTED.modelMismatch', p, l);
+    case 'provider-error': return t('error.TERMINAL_CHAT_REJECTED.providerError', p, l);
+    case 'siwc-quota': return t('siwc.usage.limit', p, l);
+    case 'quota': {
+      const window = p['window'], reset = p['resetsAtMs'];
+      if (typeof window !== 'string') return t('headless.chat.quotaFallback', {}, l);
+      const unknown = t('headless.chat.quotaUnknown', {}, l);
+      return t('headless.chat.quota', {
+        window: messageText(`headless.chat.quotaWindow.${window}`, l) ?? (window === '?' ? unknown : window),
+        reset: typeof reset === 'number' && Number.isFinite(new Date(reset).getTime()) ? clockText(reset) : unknown,
+      }, l);
+    }
+    default: return t('error.TERMINAL_CHAT_REJECTED', p, l);
+  }
+}
 function invocationInputSubject(p: Params, l: Locale): string {
   switch (p['subject']) {
     case 'cli.input.subject.queue': return t('cli.input.subject.queue', {}, l);
@@ -151,6 +178,9 @@ function siwcCustodyMessage(p: Params, l: Locale): string {
   if (reason === 'unsafe-root') return typeof p['path'] !== 'string' ? t('siwc.custody.unsafeRoot', p, l) : p['folder'] === 'parent' ? t('siwc.custody.privateParent', p, l) : t('siwc.custody.privateFolder', p, l);
   if (reason === 'unknown-locality' || reason === 'remote-store') return t('siwc.custody.localDisk', p, l);
   if (reason === 'shared-store' || reason === 'foreign-os-owner') return t('siwc.custody.personalRequired', p, l);
+  if (reason === 'binding-changed') return t('siwc.custody.bindingChanged', p, l);
+  if (reason === 'connection-binding-changed') return t('siwc.custody.connectionBindingChanged', p, l);
+  if (p['operation'] === 'switchSecretStore') return t('siwc.custody.storeRelocation', p, l);
   return reason === 'profile-unresolved' ? t('siwc.custody.profileRequired', p, l) : reason === 'cleanup-pending' ? t('siwc.custody.cleanupPending', p, l)
     : reason === 'non-person-owner' ? t('siwc.custody.nonPersonOwner', p, l) : t('error.SIWC_STORE_NOT_PERSONAL', p, l);
 }
@@ -180,7 +210,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   INSTALLATION_ROOT_UNSAFE: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'mode' ? t('error.INSTALLATION_ROOT_UNSAFE.mode', p, l) : t('error.INSTALLATION_ROOT_UNSAFE', p, l) }) },
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
   INSTALLATION_ROOT_TRACKED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'unknown' ? t('error.INSTALLATION_ROOT_TRACKED.unknown', p, l) : t('error.INSTALLATION_ROOT_TRACKED', p, l) }) },
-  PROJECT_ATTACHMENT_DENIED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'declined' ? t('error.PROJECT_ATTACHMENT_DENIED.declined', p, l) : p['reason'] === 'location-write' ? t('error.PROJECT_ATTACHMENT_DENIED.location-write', p, l) : p['reason'] === 'location' ? t('error.PROJECT_ATTACHMENT_DENIED.location', p, l) : t('error.PROJECT_ATTACHMENT_DENIED', p, l) }) },
+  PROJECT_ATTACHMENT_DENIED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'declined' ? t('error.PROJECT_ATTACHMENT_DENIED.declined', p, l) : p['reason'] === 'location-write' ? t('error.PROJECT_ATTACHMENT_DENIED.location-write', p, l) : p['reason'] === 'location' ? t('error.PROJECT_ATTACHMENT_DENIED.location', p, l)
+    : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
+      : t('error.PROJECT_ATTACHMENT_DENIED', p, l) }) },
   PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l)
     : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
@@ -232,10 +264,16 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   MODEL_CONNECT_DECLARATION_CONFLICT: 'error', MODEL_CONNECT_KEY_NAME_UNAVAILABLE: 'usage', MODEL_CONNECT_SEED_UNAVAILABLE: 'error',
   MODEL_CONNECT_TARIFF_UNKNOWN: 'error', MODEL_CONNECT_TARIFF_UNVERIFIED: 'error', MODEL_CONNECT_KEY_INSECURE: 'usage', MODEL_CONNECT_DEFINITION_INVALID: 'error',
   TERMINAL_DEFAULT_MODEL_PROJECT_LAYER: 'config', TERMINAL_CHAT_MODEL_NOT_DECLARED: 'error', TERMINAL_CHAT_TRUNCATED: 'error', TERMINAL_CHAT_EMPTY: 'error',
-  TERMINAL_CHAT_CANCELLED: 'error', TERMINAL_CHAT_UNAVAILABLE: 'error', AGENT_TURN_IN_PROGRESS: 'error', AGENT_TURN_CONFLICT: 'error', AGENT_TURN_CORRUPT: 'error',
+  TERMINAL_CHAT_UNAVAILABLE: 'error', AGENT_TURN_IN_PROGRESS: 'error', AGENT_TURN_CONFLICT: 'error', AGENT_TURN_CORRUPT: 'error',
   AGENT_TURN_INVALID: 'usage', AGENT_TURN_REASONING_UNSUPPORTED: 'usage', AGENT_TURN_UNAVAILABLE: 'error', TERMINAL_TTY_REQUIRED: 'usage',
   INFERENCE_METRICS_UNREAD: 'error',
 }), {
+  TERMINAL_CHAT_CANCELLED: { category: 'error', render: (p, l) => ({ message: p['beforeSend'] === 'true'
+    ? t('error.TERMINAL_CHAT_CANCELLED.beforeSend', p, l) : t('error.TERMINAL_CHAT_CANCELLED', p, l) }) },
+  TERMINAL_CHAT_REJECTED: { category: 'error', render: (p, l) => ({ message: terminalChatRejection(p, l) }) },
+  TERMINAL_CHAT_PROCESS_EXIT: { category: 'error', render: (p, l) => ({ message: p['observedSignal'] === 'true'
+    ? t('agent.turn.failure.processSignal', {}, l) : t('agent.turn.failure.processExit', p, l) }) },
+  TERMINAL_CHAT_RECORDED_FAILURE: { category: 'error', render: (p, l) => ({ message: t('agent.turn.failure.recordedCode', p, l) }) },
   INFERENCE_NOT_CONFIGURED: { category: 'error', render: (_p, l) => ({ message: t('inference.notConfigured', {}, l) }) },
 }, plainErrors('error.', {
   INFERENCE_PROFILE_UNKNOWN: 'usage', DECISION_INVALID: 'error', DECISION_UNAVAILABLE: 'error', DECISION_COMMAND_CONFLICT: 'error', DECISION_CORRUPT: 'error',
@@ -417,6 +455,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   APPROVAL_ATTENDED_REQUIRED: 'error', APPROVAL_INTERACTIVE_REQUIRED: 'error', APPROVAL_ASSURANCE_INSUFFICIENT: 'error',
   // MCP-CLIENT scoped registry and approval (`deckent mcp add|add-json|list|get|remove|approve`).
   MCP_SERVER_UNKNOWN: 'usage', MCP_SERVER_EXISTS: 'usage', MCP_SERVER_SCOPE_AMBIGUOUS: 'usage', MCP_SERVER_ENTRY_INVALID: 'config', MCP_SERVER_NAME_INVALID: 'usage',
+  MCP_SERVER_CHANGED: 'error', MCP_SERVER_UNVERIFIED: 'error',
   MCP_SANDBOX_UNAVAILABLE: 'error', MCP_SERVER_START_FAILED: 'error',
 }), {
   // MCP-SANDBOX-PATHS (2026-09-29): the default realm's bubblewrap view cannot reach what the server needs (params: name, kind, and role/path/target
@@ -448,7 +487,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   WORKER_OBSERVATION_INVALID: 'error', WORKER_OBSERVATION_UNAVAILABLE: 'error', WORKER_EVENTS_SEAL_FAILED: 'error', PATCH_UNAVAILABLE: 'error',
   NATIVE_CREDENTIAL_UNAVAILABLE: 'error', NATIVE_CONNECTION_UNAVAILABLE: 'error', TASK_EVALUATOR_INVALID: 'error', TASK_KIND_NOT_REGISTERED: 'error',
   TASK_EVALUATOR_NOT_REGISTERED: 'error', EXECUTION_REGISTRY_VALIDATOR_INVALID: 'error', BRAIN_INPUT_INVALID: 'error', BRAIN_TEMPLATE_UNAVAILABLE: 'error',
-  BRAIN_OUTPUT_INVALID: 'error', BRAIN_OUTPUT_TRUNCATED: 'error', BRAIN_CONTEXT_TOO_LARGE: 'error',
+  BRAIN_OUTPUT_INVALID: 'error', BRAIN_OUTPUT_TRUNCATED: 'error', BRAIN_CONTEXT_TOO_LARGE: 'error', BRAIN_SAME_TURN_REFUSED: 'error',
 }), {
   // BeUser D-02: an unregistered task kind names the kinds used and the registered ones, with the person's next step.
   BRAIN_GRAPH_INVALID: { category: 'error', render: (p, l) => ({ message: workerKindIssues(p, l)
@@ -470,6 +509,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   RUN_APPROVAL_REQUIRED: 'error',
 }), {
   RUN_STORE_CONFLICT: { category: 'error', render: (p, l) => ({ message: t('error.RUN_STORE_CONFLICT', p, l), suggestion: t('remedy.RUN_STORE_CONFLICT', p, l) }) },
+  RUN_CONTROL_BINDING_CHANGED: { category: 'error', render: (p, l) => ({ message: t('error.RUN_CONTROL_BINDING_CHANGED', p, l) }) },
 }, plainErrors('error.', {
   HANDOFF_SOURCE_NOT_ACCEPTED: 'error', HANDOFF_ARTIFACT_MISMATCH: 'error', HANDOFF_PATCH_UNAPPLICABLE: 'error', HANDOFF_INVALID: 'error',
   HANDOFF_LIMIT_EXCEEDED: 'error', RUN_NOT_FOUND: 'error', RUN_COMMAND_CONFLICT: 'error', RUN_POOL_REQUIRED: 'error', RUN_POOL_CONFLICT: 'error', RUN_POOL_FULL: 'error',
@@ -486,7 +526,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   SUPERVISOR_RELEASE_UNCONFIRMED: 'error',
 }), {
   QUERY_UNEXPECTED_FAILURE: { category: 'error', render: (p, l) => ({ message: p['record'] === undefined ? t('error.QUERY_UNEXPECTED_FAILURE', p, l) : t('error.QUERY_UNEXPECTED_FAILURE.recorded', p, l) }) },
-}, plainErrors('error.', { RUN_PROGRESSION_PARKED: 'error' }), {
+}, plainErrors('error.', { RUN_PROGRESSION_PARKED: 'error', RUN_PROGRESSION_AUTHORITY_REQUIRED: 'error', RUN_PROGRESSION_REPROPOSE_REQUIRED: 'error', RUN_PROGRESSION_SESSION_UNVERIFIED: 'error' }), {
+  AI_RUN_SESSION_CAPACITY: { category: 'error', render: (p, l) => Number(p['unknown'] ?? 0) > 0 ? { message: t('error.AI_RUN_SESSION_CAPACITY.unknown', p, l) } : ({ message: [t('error.AI_RUN_SESSION_CAPACITY', p, l),
+    p['operation'] === 'proposal' ? t('run.sessionCapacity.proposalNextStep', {}, l) : p['operation'] === 'approval' ? t('run.sessionCapacity.approvalNextStep', {}, l) : ''].filter(Boolean).join(' ') }) },
   // Crash-loop breaker: params task, attempt, phase (last preparation phase entered, or 'unknown'), aborts, bound. Without params (the parked
   // Run's recorded failure code seen later) the summary sentence stands.
   DISPATCH_PREPARATION_ABORTED: { category: 'error', render: (p, l) => ({ message: p['aborts'] === undefined ? t('error.DISPATCH_PREPARATION_ABORTED.summary', p, l) : t('error.DISPATCH_PREPARATION_ABORTED', p, l),
@@ -558,7 +600,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   CONFIG_FILE_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.CONFIG_FILE_INVALID', p, l), suggestion: t('remedy.CONFIG_FILE_INVALID', p, l), whatHappened: t('what.CONFIG_FILE_INVALID', p, l), why: t('why.CONFIG_FILE_INVALID', p, l), howToFix: Object.freeze(t('fix.CONFIG_FILE_INVALID', p, l).split('\n')) }) },
 }, plainErrors('error.', {
   UNSUPPORTED_PLATFORM: 'error', HOME_NOT_RESOLVED: 'config', PATH_TRAVERSAL: 'usage', INVALID_TASK_ID: 'usage', ACTOR_UNVERIFIED: 'usage', CONFIG_UNSAFE_KEY: 'config',
-  CONFIG_BACKUP_PRUNE_FAILED: 'config', CONFIG_READ_IO_HOLD: 'config', CONFIG_CONCURRENT_REVISION_HOLD: 'config', CONFIG_APPROVAL_STALE: 'config',
+  CONFIG_BACKUP_PRUNE_FAILED: 'config',
+}), {
+  CONFIG_READ_IO_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'installation-authority-global-config' && typeof p.path === 'string' && p.path
+    ? t('error.CONFIG_READ_IO_HOLD.installationAuthority', p, l) : t('error.CONFIG_READ_IO_HOLD', p, l) }) },
+}, plainErrors('error.', {
+  CONFIG_CONCURRENT_REVISION_HOLD: 'config', CONFIG_APPROVAL_STALE: 'config',
   CONFIG_APPROVAL_REQUIRED: 'config', CONFIG_WRITE_LOCKED: 'config', CONFIG_VERSION_UNSUPPORTED: 'config', CONFIG_SECTION_DUPLICATE: 'config',
   CONFIG_RECORD_INVALID: 'config', CONFIG_SECTION_INVALID: 'config', CONFIG_KEY_UNKNOWN: 'usage', LAYOUT_VERSION_UNSUPPORTED: 'config', LAYOUT_ROOT_INVALID: 'config',
   LAYOUT_RESOURCE_INVALID: 'config', LAYOUT_RESOURCE_UNKNOWN: 'config', LAYOUT_PATH_UNEXPRESSIBLE: 'config', CONFIG_VALIDATION: 'config',
@@ -614,9 +661,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   UNINSTALL_SERVICE_RUNNING: { category: 'error', render: (p, l) => ({ message: p['unit'] ? t('error.UNINSTALL_SERVICE_RUNNING', p, l) : t('error.UNINSTALL_SERVICE_RUNNING_UNMANAGED', p, l) }) },
 }, plainErrors('error.', {
   UNINSTALL_UNCERTAIN_EFFECTS: 'error', UNINSTALL_UNCERTAIN_MANAGED: 'error', UNINSTALL_DELIVERY_QUEUED: 'error', UNINSTALL_DELIVERY_TARGET_REQUIRED: 'error',
-  UNINSTALL_RETIRED: 'error', UNINSTALL_FLAG_MOVED: 'error', INSTALLATION_PUBLICATION_INVALID: 'config', INSTALLATION_PUBLICATION_CONFLICT: 'config',
-  INSTALLATION_PUBLICATION_CHANGED: 'config',
+  UNINSTALL_RETIRED: 'error', UNINSTALL_FLAG_MOVED: 'error', INSTALLATION_PUBLICATION_INVALID: 'config',
 }), {
+  INSTALLATION_PUBLICATION_CONFLICT: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'attached-folder'
+    ? t('error.INSTALLATION_PUBLICATION_CONFLICT.attachedFolder', {}, l) : t('error.INSTALLATION_PUBLICATION_CONFLICT', {}, l) }) },
+  INSTALLATION_PUBLICATION_CHANGED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'governed-policy-advanced'
+    ? t('error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', {}, l) : t('error.INSTALLATION_PUBLICATION_CHANGED', {}, l) }) },
   WORKER_VERSION_COUNTER_TAKEN: { category: 'error', render: (p, l) => ({ message: t('error.WORKER_VERSION_COUNTER_TAKEN', { detail: '', ...p }, l) }) },
   WORKER_VERSION_TAKEN: { category: 'error', render: (p, l) => ({ message: t('error.WORKER_VERSION_TAKEN', { detail: '', ...p }, l) }) },
   WORKER_IMAGE_VERSION_CHECK_FAILED: { category: 'error', render: (p, l) => ({ message: t('error.WORKER_IMAGE_VERSION_CHECK_FAILED', { detail: '', ...p }, l) }) },
@@ -696,6 +746,7 @@ export const isAuthorizationRefusal = (code: unknown, options: { readonly includ
 /** S2-e4: the launch disposition a registered code carries; null = transient, an unregistered code included. */
 export const launchRefusal = (code: unknown): 'permanent' | 'held' | null => registered(code)?.launch ?? null;
 export const ErrorRegistry = Object.freeze({
+  retainHeadlessPaths, retainHeadlessFailedCheck, localHeadlessPathDetail,
   has(code: string): boolean { return Object.hasOwn(definitions, code); },
   get(code: string, locale: Locale = resolveLocale(), params: Params = {}): Readonly<ErrorEntry> | undefined {
     const definition = Object.hasOwn(definitions, code) ? definitions[code] : undefined;
@@ -705,6 +756,11 @@ export const ErrorRegistry = Object.freeze({
     return new Map(ERROR_CODES.map(code => [code, this.get(code, locale)!]));
   },
   createError(code: string, options: { message?: string; suggestion?: string; params?: Params; locale?: Locale; cause?: unknown } = {}): DeckentError {
+    if (isHeadlessDiagnosticCode(code)) options = {
+      ...(options.locale !== undefined && { locale: options.locale }),
+      // An empty parameter set can itself be a definite diagnosis.
+      params: readHeadlessDiagnosticCase({ code, params: options.params === undefined ? {} : options.params })?.params ?? { check: 'diagnostic-unverified' },
+    };
     const locale = options.locale ?? resolveLocale();
     const entry = this.get(code, locale, options.params);
     const category = Object.hasOwn(definitions, code) ? definitions[code]!.category : 'error';

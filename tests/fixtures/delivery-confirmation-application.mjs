@@ -1,9 +1,11 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { LocalOsSessionAuthority, GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, withMcpPrincipal } from '../../dist/adapters/index.js';
 import { WorkspaceDeliveryApplication, WorkspaceAdoptionApplication } from '../../dist/engine/index.js';
-import { SystemTrustedClock, snapshotKnownSecrets, ErrorRegistry } from '../../dist/platform/index.js';
+import { SystemTrustedClock, snapshotKnownSecrets, ErrorRegistry, resolveGlobalConfigReadPath } from '../../dist/platform/index.js';
 import { verifiedDeliveryConfirmation } from '../../dist/composition/core/workspace-patch/index.js';
+import { personWitness } from '../../dist/composition/core/scoped-request/index.js';
+import { getConfigFieldDefault, productResourcePath, resolveProductLayout } from '../../dist/platform/index.js';
 import { askDeliveryConfirmation } from '../../dist/surfaces/core/effect-confirmation/index.js';
 const [root, mode] = process.argv.slice(2);
 const data = JSON.parse(await readFile(join(root, 'input.json'), 'utf8'));
@@ -21,6 +23,9 @@ const store = {
   async finishAdoption(intent) { return save(`${intent.kind === 'rollback' ? 'rollback' : 'adoption'}.json`, { intent, sequence: intent.kind === 'rollback' ? 2 : 1, settled: true }); },
 };
 let revoked = false;
+// M1 round 10 (reviewer 3859): while the question is open, the marker list (this project's layer) starts naming a variable this process carries.
+const markLate = async () => { const path = productResourcePath(resolveProductLayout({ projectRoot: root }), 'config'); await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: [...getConfigFieldDefault('cli').agentEnvironment, 'DECKENT_M1_LATE_MARK'] } }), { mode: 0o600 }); };
 const authorization = { async authorizeIdentity(action, identity) { if (revoked) throw ErrorRegistry.createError('POLICY_DENIED'); if (!['deliver-integration', 'adopt-integration', 'rollback-integration'].includes(action) || JSON.stringify(identity) !== JSON.stringify(data.patch.identity)) throw Error('unexpected authority'); } };
 const patches = { async preview() { return { patch: data.patch, receipt: data.receipt, scope: { status: 'unscoped' } }; }, assertScope() {} };
 const inspection = { async inspect() { return { manifest: data.manifest, receipt: data.receipt }; } };
@@ -29,8 +34,11 @@ const witness = verifiedDeliveryConfirmation(async view => {
   const stats = await new GitIntegrationDelivery(view.operation === 'deliver-integration' ? { ...data.options, sourceRoot: data.manifest.workspace } : data.options).describe(view.from, view.to);
   const answer = await askDeliveryConfirmation({ ...view, ...stats }, data.locale ?? 'en', process.stdin, process.stderr, { timeoutMs: mode === 'timeout' ? 150 : 60000 });
   if (mode === 'deliver-revoke' || mode === 'adopt-revoke') revoked = true;
+  if (process.env.DECKENT_M1_LATE_MARK) await markLate();
+  // M1 round 11 (reviewer 3863): the installation file exists but no longer parses; the absent-file default must not stand in for it.
+  if (process.env.DECKENT_M1_CORRUPT_GLOBAL) { const path = await resolveGlobalConfigReadPath(process.env); await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, '{', { mode: 0o600 }); }
   return answer;
-});
+}, personWitness(root, { env: process.env })); // the CLI host's person: a controlling terminal and no AI-agent or CI marker of the list valid at each check
 const port = mode.includes('sdk') ? undefined : witness;
 const app = new WorkspaceDeliveryApplication(patches, inspection, target, delivery, store, sessions, authorization, clock, port, snapshotKnownSecrets([{ name: 'FIXTURE_PRIVATE', value: 'fixture-private-title-secret' }]));
 const adopt = new WorkspaceAdoptionApplication(store, delivery, new GitIntegrationAdoption(data.options), [data.target], sessions, authorization, clock,

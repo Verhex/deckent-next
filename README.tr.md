@@ -34,7 +34,7 @@ npm rozetleri: ilk npm yayınından ve paket kimliği doğrulandıktan sonra aç
 -->
 
 > [!NOTE]
-> Bu README geçerli sürüm adayını anlatır: **beta ön sürüm `1.0.0-beta.2`**. [CHANGELOG.md](CHANGELOG.md) beta
+> Bu README geçerli sürüm adayını anlatır: **beta ön sürüm `1.0.0-beta.2.1`**. [CHANGELOG.md](CHANGELOG.md) beta
 > sürümlerini en yenisi başta listeler; eski sürümler [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır.
 > deckent henüz npm'de yok: [Başlarken](#başlarken) bölümündeki gibi kaynaktan kurun. npm paketi beta serisi içinde,
 > büyük olasılıkla `@verhex/deckent` adıyla planlanıyor (ad henüz kesin değil). Sekiz kabul kapısı beta serisinde açık kalır; beta kabulü ayrıca duyurulur.
@@ -235,9 +235,10 @@ flowchart LR
    ```
 
    Bu politika o kapsamda model bağlamanıza ve çağırmanıza, anahtar saklamanıza ve bütçe belirlemenize izin verir; bu
-   eylemlerin her biri yine kontrol edilir ve kaydedilir. `deckent doctor` neyin hazır olduğunu söyler, kurulum
-   başlayamıyorsa sıfır dışı kodla çıkar. `deckent init` aynı kurulumu adım adım yapar ve eksik kalanı listeler.
-   Main’de (yayımlanmadı) kurulum, ayarlı ilk iş türünü denetler. Havuz hazır görünürken doctor o türün ilk
+   eylemlerin her biri yine kontrol edilir ve kaydedilir. `deckent doctor` kurulum sağlığını ve ilk işçinin başlatılıp
+   başlatılamayacağını ayrı ayrı gösterir. İşçi havuzu eksikse çıktıdaki kurulum adımını izleyin. Kurulum başlayamıyorsa
+   doctor sıfır dışı kodla çıkar. `deckent init` aynı kurulumu adım adım yapar ve eksik kalanı listeler.
+   beta.2.1’de kurulum, ayarlı ilk iş türünü denetler. Havuz hazır görünürken doctor o türün ilk
    işçisinin atanabildiğini doğrulayamazsa özette “ilgi bekliyor” yazar.
 2. **Terminali açın**: `deckent`. Az önce kurduğunuz kapsamda açılır (`deckent --scope my-project` kapsamı açıkça seçer) ve
    deckent servisini arka planda başlatır. İlk açılışı Türkçe yapmak için `deckent --lang tr` kullanın; tercihi

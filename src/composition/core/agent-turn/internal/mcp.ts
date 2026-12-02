@@ -1,12 +1,15 @@
+import type { LocalRefusal } from './refusal-audit.js';
+import { effectToolError, isRecordedTargetFailure } from './effect-error.js';
+import { agentToolResult } from '#engine/index.js';
 import { realpath } from 'node:fs/promises';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, agentToolApprovalFacts, assertAuthorityWitness, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
 import { getConfigKnownSecrets, ManagedFileError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
-import { agentWorkspaceDeny, attestLocalInteractiveTerminal, createLocalPeerSession, localPrincipalChannel, localPrincipalPeer, createWorkspaceReadTools, describeMcpRefusal, describeMcpResult, isWriteApprovalFloored, MCP_TOOL_CALL_OPERATION, MCP_TOOL_TARGET_KIND, mcpInspectSandboxes, McpToolTarget, mcpImportEntry, MCP_SERVER_NAME, mcpSendAuthority, mcpTrustAuditWriter, mcpTurnTools, openTurnMcp, readLocalOsIdentity, readMcpImportSources, runMcpCommand, type LocalPeerIdentity, type McpImportFrom, type McpCallOutcome, type McpClientPool, type McpCommandContext, type McpCommandRequest, type McpLaunchContext, type McpStartNotice } from '#adapters/index.js';
+import { agentWorkspaceDeny, createLocalPeerSession, localPrincipalChannel, localPrincipalPeer, createWorkspaceReadTools, describeMcpRefusal, describeMcpResult, isWriteApprovalFloored, MCP_TOOL_CALL_OPERATION, MCP_TOOL_TARGET_KIND, mcpInspectSandboxes, McpToolTarget, mcpImportEntry, MCP_SERVER_NAME, mcpSendAuthority, mcpTrustAuditWriter, mcpTurnTools, openTurnMcp, readLocalOsIdentity, readMcpImportSources, runMcpCommand, type LocalPeerIdentity, type McpImportFrom, type McpCallOutcome, type McpClientPool, type McpCommandContext, type McpCommandRequest, type McpLaunchContext, type McpStartNotice } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { projectCredentialResolver } from '#composition/core/secrets/index.js'; import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { projectCredentialResolver } from '#composition/core/secrets/index.js'; import { openConfiguredLedger, loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
 import { configuredMcpToolGrants } from '#composition/core/approvals/index.js';
 /**
  * The owner-facing text of one MCP start notice (MCP-SANDBOX-PATHS follow-up): the single renderer of the adapter's structured notice, from
@@ -17,8 +20,16 @@ export function renderMcpStartNotice(notice: McpStartNotice, locale: Locale): st
   if (notice.kind === 'tools-changed') return t('mcp.start.toolsChanged', { name, count: notice.count }, locale);
   if (notice.kind === 'not-recorded') return t('mcp.start.notRecorded', { name }, locale);
   if (notice.kind === 'not-decided') {
-    const why = t('mcp.start.notDecided', { name, code: [notice.code, notice.detail].filter(Boolean).join(': ') }, locale);
-    return notice.code === 'secret-unresolved' && notice.detail ? `${why} ${t('mcp.start.secretMissing', { key: notice.detail }, locale)}` : why;
+    const params = { name, code: [notice.code, notice.detail].filter(Boolean).join(': ') };
+    switch (notice.code) {
+      case 'SUBSCRIPTION_HOST_MCP_REFUSED': return t('mcp.start.subscriptionHostRefused', { name }, locale);
+      case 'MCP_TRUST_STORE_UNAVAILABLE': return t('mcp.start.trustStoreUnavailable', params, locale);
+      case 'MCP_SERVER_ENTRY_INVALID': return t('mcp.start.entryInvalid', params, locale);
+      case 'secret-reference-in-project-file': return t('mcp.start.projectSecretReference', { name }, locale);
+      case 'secret-refused': return t('mcp.start.secretUnavailable', { name }, locale);
+      case 'secret-unresolved': return notice.detail ? t('mcp.start.secretMissing', { name, key: notice.detail }, locale) : t('mcp.start.secretMissingKeyUnknown', { name }, locale);
+      default: return t('mcp.start.notDecided', params, locale);
+    }
   }
   if (notice.kind === 'grant-refused') return t('mcp.start.grantRefused', { name, reason: mcpGrantReasonText(notice.reason, locale) }, locale); if (notice.kind === 'secret-refused') { const params = { name, key: notice.key, scope: notice.scope }; return notice.code === 'SECRET_PROJECT_MISSING' ? t('mcp.start.secretProjectMissing', params, locale) : notice.code === 'DECK_DECLARATION_REQUIRED' ? t('mcp.start.secretUndeclared', params, locale) : notice.code === 'SECRET_PROJECT_IDENTITY_REQUIRED' ? t('mcp.start.secretNoIdentity', params, locale) : t('mcp.start.secretRefused', params, locale); }
   const { failure } = notice, diagnosis = failure.diagnosis;
@@ -27,17 +38,30 @@ export function renderMcpStartNotice(notice: McpStartNotice, locale: Locale): st
       role: diagnosis.role === 'command' ? t('error.MCP_SANDBOX_COMMAND_UNREACHABLE.role.command', {}, locale) : t('error.MCP_SANDBOX_COMMAND_UNREACHABLE.role.argument', {}, locale) }, locale)
     : diagnosis?.kind === 'package-runner' ? t('mcp.start.failed.packageRunner', { name, runner: diagnosis.runner }, locale)
     : diagnosis ? t('mcp.start.failed.containerDaemon', { name, runner: diagnosis.runner }, locale)
-    : t('mcp.start.failed.other', { name, code: failure.code, detailSuffix: failure.detail ? `: ${failure.detail}` : '' }, locale);
+    : `${mcpStartFailureText(name, failure.code, locale)} ${t('mcp.start.failed.details', { code: failure.code, detailSuffix: failure.detail ? `: ${failure.detail}` : '' }, locale)}`;
   const next = failure.phase === 'launch' ? t('mcp.start.next.launch', { name }, locale) : t('mcp.start.next.trusted', { name }, locale);
   return `${why} ${next}`;
 }
-/** Why a trusted server's tools got no policy grant (K1), in the owner's words; an unknown code is shown as it is. */
+function mcpStartFailureText(name: string, code: string, locale: Locale): string {
+  switch (code) {
+    case 'MCP_SANDBOX_COMMAND_UNREACHABLE':
+    case 'sandbox-unreachable':
+    case 'MCP_SANDBOX_UNAVAILABLE':
+    case 'sandbox-unavailable': return t('mcp.start.failed.sandbox', { name }, locale);
+    case 'list-failed': return t('mcp.start.failed.list', { name }, locale);
+    case 'too-many-tools': return t('mcp.start.failed.toolLimit', { name }, locale);
+    case 'restart-limit': return t('mcp.start.failed.restartLimit', { name }, locale);
+    default: return t('mcp.start.failed.other', { name }, locale);
+  }
+}
+/** Why a trusted server's tools got no policy grant (K1), in the owner's words. */
 function mcpGrantReasonText(reason: string, locale: Locale): string {
   if (reason === 'delegation') return t('mcp.grant.reason.delegation', {}, locale);
   if (reason === 'unsupported') return t('mcp.grant.reason.unsupported', {}, locale);
   if (reason === 'administer') return t('mcp.grant.reason.administer', {}, locale);
   if (reason === 'principal') return t('mcp.grant.reason.principal', {}, locale);
-  return reason;
+  if (reason === 'POLICY_CHANGE_TOO_LARGE') return t('mcp.grant.reason.tooLarge', { reason }, locale);
+  return t('mcp.grant.reason.other', { reason }, locale);
 }
 /** One turn's MCP tools (wiring): first-use trust cards, pinned tools; a call is a C11 effect of Core `mcp.tool.call` (policy again, intent first), never sent twice. */
 export async function createAgentMcp(input: { readonly pool: McpClientPool; readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly resultMaxBytes: number;
@@ -52,7 +76,7 @@ export async function createAgentMcp(input: { readonly pool: McpClientPool; read
   const credentials = projectCredentialResolver(context, scopeId, input.options), resolveSecret = (name: string) => credentials.resolve(name); // SECRET-K1 + KER-17: `$DECK:` via the PRE-8 decision (grant)
   // K1: a trust card's yes also writes the answering person's grant for the pinned tools (their own authority; the governed policy chain).
   const registry = { projectRoot: input.projectRoot, layout: context.layout, environment, secret: (name: string) => resolveSecret(name), knownSecrets: getConfigKnownSecrets(config), // P21/F30
-    grants: configuredMcpToolGrants(input.projectRoot, scopeId, input.options, context.principal) };
+    grants: configuredMcpToolGrants(input.projectRoot, scopeId, input.options, context.principal, input.peer) }; // The turn's peer is the person evidence
   const opened = await openTurnMcp({ registry, pool, cwd: input.cwd, sandboxes: input.sandboxes, principal: context.principal, sqlite: config.storage.sqlite,
   keyFile: config.approvals.keyFile, requestTtlMs: config.approvals.requestTtlMs, inputMaxBytes: config.mcp.inputMaxBytes, resultMaxBytes: input.resultMaxBytes, scopeId, turnId, ...(input.sessionId ? { sessionId: input.sessionId } : {}),
   signal: input.signal, emit: input.emit, locale, describeNotice: notice => { notices.push(notice); return ''; }, ledgerPath: () => context.path(), requestPolicy: async () => { const policy = await context.policy.load().catch(() => null); return { revision: String((policy as { revision?: unknown } | null)?.revision ?? 'unknown'), trustFacts: agentToolApprovalFacts(policy, scopeId, null) }; } }); // one snapshot (Sol 2237 R2b)
@@ -61,23 +85,28 @@ export async function createAgentMcp(input: { readonly pool: McpClientPool; read
   // MCP-REVOKE: every call re-reads the current registry and trust at its send (the same registry context the turn opened with).
   const { offered } = opened, settings = opened.settings, tools = mcpTurnTools(offered), authority = mcpSendAuthority(registry);
   return { ...tools, async apply(name: string, args: Record<string, unknown>, signal: AbortSignal, execution: { readonly round: number; readonly index: number },
-    gate: EffectApprovalGate): Promise<AgentToolOutcome> {
+    gate: EffectApprovalGate, observe?: (decision: LocalRefusal) => void): Promise<AgentToolOutcome> {
     const entry = tools.entry(name);
-    if (!entry) return { status: 'error', text: `[deckent] ${name}: error=unknown-tool` };
+    if (!entry) return agentToolResult({ status: 'error' as const, text: `[deckent] ${name}: error=unknown-tool` }, 'session');
     const command = tools.command(entry, args, { scopeId, turnId, ...execution, argsDigest: agentToolArgumentsDigest(name, args) }), clock = new SystemTrustedClock();
     let ran: McpCallOutcome | null = null;
     const target = new McpToolTarget({ pool, timeoutMs: entry.timeoutMs, signal, onResult: value => { ran = value; },
-      admit: call => authority({ ...call, binding: call.server === entry.server ? entry.binding : null }) });
+      admit: call => authority({ ...call, binding: call.server === entry.server ? entry.binding : null }, reason => observe?.({
+        basis: 'mcp-send-trust', reason, role: 'mcp-server', operationClass: 'invoke', operation: MCP_TOOL_CALL_OPERATION.operation, commandId: command.commandId,
+      })) });
     const sessions = await createLocalPeerSession(input.peer, context.principal.scopeIds, context.config.approvals.sessionTtlMs, clock);
     const store = await openConfiguredLedger(context, { migration: 'forbid' });
     try {
       await new EffectApplication({ async resolve(ref) { return ref.id === MCP_TOOL_CALL_OPERATION.operation.id && ref.version === 1 ? MCP_TOOL_CALL_OPERATION : null; } },
         { resolve: kind => kind === MCP_TOOL_TARGET_KIND ? target : null }, store, gate, sessions, new OperationPolicyAuthorization(context.policy), clock, { producer: PRINCIPAL_EFFECT_PRODUCER }).execute(command);
-      return ran ? describeMcpResult(ran, entry.display, settings.resultMaxBytes, entry) : describeMcpRefusal(entry.display, 'no-result');
     } catch (error) {
-      return ran ? describeMcpResult(ran, entry.display, settings.resultMaxBytes, entry)
-        : describeMcpRefusal(entry.display, error instanceof EffectError ? error.code : (error as { code?: unknown })?.code);
+      if (!ran) {
+        const code = error instanceof EffectError ? error.code : (error as { code?: unknown })?.code;
+        return agentToolResult(describeMcpRefusal(entry.display, code), effectToolError(error));
+      }
+      if (!isRecordedTargetFailure(error)) return agentToolResult(describeMcpRefusal(entry.display, undefined), 'uncertain');
     } finally { store.close(); }
+    return ran ? describeMcpResult(ran, entry.display, settings.resultMaxBytes, entry) : describeMcpRefusal(entry.display, 'no-result');
   } };
 }
 /** `deckent mcp import` (L1 item 2): the servers another MCP client declares, each added untrusted through the registry's own `add` (its audited
@@ -107,7 +136,7 @@ export async function runConfiguredMcpCommand(projectRoot: string, request: McpC
   // SEC-1 (owner A48-D5): a trust decision is an authority write. The witness (this process, or the service peer that asked) comes before any card,
   // `--yes` included, and before any start, audit or write; the MCP actor never decides. In-turn cards are already witnessed by `decideApproval`.
   const peer = localPrincipalPeer(), channel = localPrincipalChannel(), witnessed: McpCommandContext['ask'] = async card => {
-    await assertAuthorityWitness('mcpTrust', channel, { attest: () => attestLocalInteractiveTerminal(peer?.pid, peer?.uid) }); return ask(card); };
+    await assertAuthorityWitness('mcpTrust', channel, personWitness(projectRoot, options, peer)); return ask(card); }; // Unmarked person, fresh K3 floor
   const context: McpCommandContext = { ...(signal ? { signal } : {}), projectRoot, scopeId, layout: config.productLayout, environment, knownSecrets: getConfigKnownSecrets(config), sandboxes: mcpInspectSandboxes(workspace.scope, isWriteApprovalFloored), principal, ask: witnessed,
     grants: configuredMcpToolGrants(projectRoot, scopeId, options, principal),
     describeNotice: notice => renderMcpStartNotice(notice, shown),

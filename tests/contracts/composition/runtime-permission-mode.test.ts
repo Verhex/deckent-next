@@ -1,11 +1,12 @@
 import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { withConfigWriteLock } from '#platform/index.js';
+import { getConfigFieldDefault, withConfigWriteLock } from '#platform/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { createTerminalRuntimeClient } from '../support/terminal-runtime-client.js';
+import { personEnv } from '../support/person-env.js';
 
 // T-L4 slice 4c (MODES-3: v17 names, bindings v3) on the real runtime service: a person reads and sets their own permission mode. The service
 // replaces bindings.json atomically (temp + rename, conditional on the revision the caller read), only the caller's own entries change,
@@ -90,6 +91,9 @@ describe.skipIf(process.platform !== 'linux')('permission mode read and write th
     // The FA-SESSION switch is a mode write too: refused the same way.
     await expect(plain.setPermissionMode({ schemaVersion: 1, scopeId: 'scope', mode: 'full-access', expectedRevision: 'p1+b1', session: { sessionId: 'conversation-1' } }))
       .rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    // Q1 (Answer 205): a real PTY peer launched with an AI-agent marker of the floor is refused too: the service reads the peer's launch environment.
+    const marked = createTerminalRuntimeClient(f.project, clientEnv(f), { ...personEnv(process.env), [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' });
+    await expect(marked.setPermissionMode({ schemaVersion: 1, scopeId: 'scope', mode: 'full-auto', expectedRevision: 'p1+b1' })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(text);
     expect(f.audit()).toEqual([]);
   }, 90_000);

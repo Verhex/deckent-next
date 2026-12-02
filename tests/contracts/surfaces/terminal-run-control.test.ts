@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runLifecycleCommandSchema, type RunView } from '#engine/index.js';
+import { createRun, type RunSnapshot } from '#domain/index.js';
+import { RunInspectionApplication, runLifecycleCommandSchema, type RunView } from '#engine/index.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { createWorklineLedgerPorts } from '#surfaces/core/cli-terminal/index.js';
-import { runControlActions } from '#surfaces/core/terminal-work/index.js';
+import { runControlActions, runRunsControl, type LocalExecution, type WorklinePanel } from '#surfaces/core/terminal-work/index.js';
+import { execution, graph } from '../domain/acceptance-fixture.js';
 import { exitTypedText, mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 // Y1 (owner 2026-10-14): the Runs window's hold / resume / close keys. Each key opens a y/N card; only a single typed y sends the command to
@@ -168,8 +170,9 @@ describe('terminal lifecycle port over the CLI handler', () => {
 // lifecycle command as `deckent run resume --task --answer`; the answer is typed in the card (Tab) and sent only with a single typed y.
 const ASKING = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 function asking(revision = 5): RunView {
-  return { ...view(ASKING, { kind: 'parked', reason: 'needs-input', since: 1, deadline: 2 } as never, 'Pick a branch', revision),
-    tasks: [{ id: 'task-ask', phase: 'awaiting-decision', decision: { reason: 'needs-input', question: 'Which branch should I use?', since: 1, deadline: 2 },
+  const deadline = Date.now() + 60_000;
+  return { ...view(ASKING, { kind: 'parked', reason: 'needs-input', since: 1, deadline } as never, 'Pick a branch', revision),
+    tasks: [{ id: 'task-ask', phase: 'awaiting-decision', decision: { reason: 'needs-input', question: 'Which branch should I use?', since: 1, deadline },
       taskBrief: { schemaVersion: 1, task: 'Pick a branch', model: null, scopePaths: [], acceptance: null, criteria: [], profile: null, effort: null, contextRefs: [] } }] } as unknown as RunView;
 }
 describe('needs-input answer from the Runs window (BR2)', () => {
@@ -183,10 +186,17 @@ describe('needs-input answer from the Runs window (BR2)', () => {
     return h;
   }
   it('a opens the card with the question; y with no answer sends nothing; a written answer goes with one y at the shown revision', async () => {
-    const answer = vi.fn(async () => 'ANSWER-RESULT'), h = await openAsking(answerPorts(answer));
+    const answer = vi.fn(async () => 'ANSWER-RESULT');
+    const inspectRunAnswer = vi.fn(async () => ({ run: asking(), selectAnswerQuestion: () => ({
+      taskId: 'task-ask', question: 'Which branch should I use?', source: {
+        scopeId: 'scope-a', runId: ASKING, taskId: 'task-ask', attemptId: 'attempt-ask', layoutRevision: 'layout', generation: 1,
+      },
+    }) }));
+    const h = await openAsking({ ...answerPorts(answer), inspectRunAnswer });
     expect(h.stdout.frame).toContain(EN.runControl!.keyAnswer!);
     for (const keys of [`${ESC}a`, 'aa']) { await press(h, keys); expect(h.stdout.frame).not.toContain('Answer run'); } // Alt+a, coalesced
     await press(h, 'a', 120); await until(() => h.stdout.frame.includes('Answer run 9c8b7a6d: Pick a branch?'), 'answer card');
+    expect(inspectRunAnswer).toHaveBeenCalledExactlyOnceWith(ASKING);
     expect(h.stdout.frame).toContain('The worker asks: Which branch should I use?'); expect(h.stdout.frame).toContain('State parked · revision 5');
     await press(h, 'y', 150);
     await until(() => h.stdout.frame.includes('Run 9c8b7a6d: no answer was written; nothing was sent.'), 'empty answer refused here');
@@ -200,6 +210,47 @@ describe('needs-input answer from the Runs window (BR2)', () => {
     expect(answer).toHaveBeenCalledWith(ASKING, 'task-ask', 'use release/2 (y is text here)', 5);
     await until(() => h.stdout.frame.includes('ANSWER-RESULT'), 'result as window status');
     await press(h, ESC, 120); await until(() => h.stdout.text.includes('ANSWER-RESULT'), 'result summary');
+
+    const query = { schemaVersion: 1 as const, scopeId: 'scope-a', runId: ASKING };
+    const identity = { scopeId: query.scopeId, runId: query.runId, layoutRevision: 'layout' };
+    const sources = ['first', 'next'].map(taskId => ({ ...identity, taskId, attemptId: `attempt-${taskId}`, generation: 1 }));
+    const questions = ['Which branch should I use?', 'Which region should I use?'];
+    const deadlines = [200, 300];
+    const twoTasks = { ...graph, tasks: sources.map(source => ({ ...graph.tasks[0]!, id: source.taskId })) };
+    const base = createRun(identity, twoTasks, 0, execution(twoTasks));
+    const snapshot: RunSnapshot = { ...base, revision: 7, state: { kind: 'parked', reason: 'operator-hold', note: 'Waiting for input', since: 100, deadline: 400 },
+      bindings: sources.map(source => ({ identity: source, observedKind: 'exited', observedRevision: 1 })),
+      progress: base.progress.map((task, index) => ({ ...task, phase: 'awaiting-decision',
+        decision: { reason: 'needs-input', since: 100, deadline: deadlines[index]!, question: questions[index]! } })) };
+    const app = new RunInspectionApplication({ async loadRun() { return snapshot; } },
+      { async verify() { return { id: 'operator', issuer: 'fixture', subject: 'operator', assurance: 'os-user', scopeIds: [query.scopeId] }; } },
+      { async authorize() {} });
+    const send = vi.fn(async () => 'NEXT-ANSWER');
+    const choices = ['answer:0', 'answer:0', 'close'];
+    const pick = vi.fn<WorklinePanel['pick']>(async (_execution, card) => card.kind === 'run-answer' ? 'allow' : choices.shift() ?? null);
+    const selections: unknown[] = [];
+    let now = 100, read = 0;
+    const terminal = createWorklineLedgerPorts({ root: '/project', scopeId: query.scopeId, options: {}, renderRunCancellation: () => '',
+      inspectWorkers: async () => ({}) as never, async inspectRun(_root, input, _options, taskId) {
+        const inspected = await app.inspectWithModels(input, undefined, taskId);
+        if (taskId !== null) return { schemaVersion: 1, layout: {} as never, ...inspected };
+        now = deadlines[read++]!;
+        return { schemaVersion: 1, layout: {} as never, ...inspected, selectAnswerQuestion() {
+          const selection = inspected.selectAnswerQuestion!();
+          selections.push(selection);
+          return selection;
+        } };
+      } })!;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const summary = await runRunsControl({ pick } as WorklinePanel, { signal: new AbortController().signal } as LocalExecution, {
+        ...answerPorts(send), inspectRun: terminal.inspectRun, inspectRunAnswer: terminal.inspectRunAnswer!,
+      }, EN, String, () => 'use west');
+      expect(pick.mock.calls[1]?.[1]).toMatchObject({ kind: 'run-answer', question: questions[1], run: { revision: 7 } });
+      expect(selections).toEqual([{ taskId: sources[1]!.taskId, question: questions[1], source: sources[1] }, null]);
+      expect(send).toHaveBeenCalledExactlyOnceWith(ASKING, sources[1]!.taskId, 'use west', 7);
+      expect(summary).toBe(`NEXT-ANSWER · ${EN.runAnswer!.none.replace('{run}', '9c8b7a6d')}`);
+    } finally { clock.mockRestore(); }
   });
   it.each([['n'], ['\r'], [ESC], ['\u0003']])('%j on the answer card keeps the run and sends nothing, even with an answer written', async key => {
     const answer = vi.fn(async () => 'SENT'), h = await openAsking(answerPorts(answer));
@@ -251,6 +302,26 @@ describe('needs-input answer from the Runs window (BR2)', () => {
   it('a run not waiting on a question never offers a (running, held)', async () => {
     const h = await open(ports(vi.fn()), 'en'); await press(h, 'a', 120); expect(h.stdout.frame).not.toContain('Answer run');
   });
+  it('hides the answer action when a fresh read finds cancellation or an elapsed decision', async () => {
+    const openQuestion = asking();
+    const task = openQuestion.tasks[0]!;
+    for (const [locale, words, ineligible] of [
+      ['en', EN, { ...openQuestion, cancellationRequested: true }],
+      ['tr', TR, { ...openQuestion, tasks: [{ ...task, decision: { ...task.decision!, deadline: 2 } }] }],
+    ] as const) {
+      let current = openQuestion;
+      const answer = vi.fn(async () => 'SENT');
+      const h = await openAsking(answerPorts(answer, () => current), locale);
+      expect(h.stdout.frame).toContain(words.runControl!.keyAnswer!);
+      current = { ...ineligible, revision: openQuestion.revision + 1 };
+      await press(h, 'a', 120);
+      expect.soft(h.stdout.frame, locale).toContain(words.runAnswer!.none.replace('{run}', '9c8b7a6d'));
+      expect.soft(h.stdout.frame, locale).not.toContain(words.runControl!.keyAnswer!);
+      expect.soft(h.stdout.frame, locale).not.toContain('Which branch should I use?');
+      expect(answer).not.toHaveBeenCalled();
+      h.instance.unmount();
+    }
+  });
 });
 
 describe('terminal answer port over the CLI handler (BR2)', () => {
@@ -271,4 +342,42 @@ describe('terminal answer port over the CLI handler (BR2)', () => {
     await expect(refusing.answerTask!(ASKING, 'task-ask', 'x', 1)).rejects.toBe(denied);
     expect(createWorklineLedgerPorts({ root: '/p', scopeId: 's', options: {}, renderRunCancellation: () => '', inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never })!.answerTask).toBeUndefined();
   });
+});
+
+it('119-C4: /runs Enter opens the bound diagnosis; h and cancel remain person operations while AI cancel is missing (EN/TR)', async () => {
+  for (const locale of ['en', 'tr'] as const) {
+    const item = runs[RUNNING]!, now = Date.now();
+    const progression = { schemaVersion: 1 as const, scopeId: item.scopeId, runId: item.runId, revision: item.revision, observedAtMs: now, validUntilMs: now + 60000, actorClass: 'ai' as const,
+      state: 'blocked' as const, reason: 'POLICY_DENIED', session: 'eligible' as const, suspended: true, parkUnavailable: true,
+      missing: ['reserve', 'cancel'].map(action => ({ kind: 'run' as const, id: item.runId, action, scope: item.scopeId, reason: 'NO_GRANT', code: 'POLICY_DENIED' as const })) };
+    const control = vi.fn(async () => 'PERSON-HOLD'), cancel = vi.fn(async () => 'PERSON-CANCEL');
+    const ledger = { ...ports(control), cancelRun: cancel, inspectRunObservation: async (id: string) => id === RUNNING ? { ...item, progression } : runs[id] ?? null };
+    const h = await open(ledger, locale);
+    expect(h.stdout.frame).toContain(locale === 'en' ? 'AI execution permission is missing' : 'Yapay zekâ yürütme izni eksik');
+    await press(h, '\r', 150);
+    await until(() => h.stdout.frame.includes('RUN_PROGRESSION_PARK_UNAVAILABLE'), 'diagnosis detail');
+    const text = squeeze(h.stdout.frame);
+    expect(text).toContain(squeeze('deckent policy upgrade --template current --only ai-execution --scope scope-a --preview'));
+    expect(text).toContain(squeeze(`run/${RUNNING}/cancel`));
+    await press(h, ESC, 120); await press(h, 'h', 120);
+    await until(() => h.stdout.frame.includes(locale === 'en' ? 'Hold run' : 'beklet'), 'person hold card');
+    await press(h, 'y', 150); await until(() => control.mock.calls.length === 1, 'person hold');
+    expect(control).toHaveBeenCalledWith(RUNNING, 'hold', 7, undefined);
+    await press(h, ESC, 120); h.stdin.write('/cancel\r');
+    await settle(150); await press(h, '\r', 120); await press(h, 'y', 150);
+    await until(() => cancel.mock.calls.length === 1, 'person cancel');
+    expect(cancel).toHaveBeenCalledWith(RUNNING, 7);
+    h.instance.unmount();
+    for (const reason of ['DENIED', 'APPROVAL_REQUIRED']) {
+      const restricted = { ...ledger, inspectRunObservation: async (id: string) => id === RUNNING ? { ...item, progression: { ...progression,
+        missing: [{ ...progression.missing[0]!, reason }] } } : runs[id] ?? null };
+      const frame = await open(restricted, locale);
+      expect(frame.stdout.frame).toContain(reason === 'DENIED' ? locale === 'en' ? 'AI execution is explicitly denied' : 'Yapay zekâ yürütmesi açıkça reddedildi'
+        : locale === 'en' ? 'AI execution requires approval' : 'Yapay zekâ yürütmesi için onay gerekiyor');
+      await press(frame, '\r', 150);
+      await until(() => frame.stdout.frame.includes(reason), 'restricted policy detail');
+      expect(squeeze(frame.stdout.frame)).not.toContain('--onlyai-execution');
+      frame.instance.unmount();
+    }
+  }
 });

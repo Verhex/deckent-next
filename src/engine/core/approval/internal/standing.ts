@@ -1,6 +1,6 @@
 import { type Policy, AUDIT_EVENT_SCHEMA_VERSION, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, POLICY_RECOVERY_CHANGE_KIND, STANDING_GRANT_KIND, STANDING_GRANTS_MAX, authorityDocuments, delegationWithin, isStandingGrantId,
   planPolicyChange, standingGrantChange, sessionPattern, standingGrantId, standingRevokeChange, type AuditEvent, type EffectCommand, type PolicyChange, type SessionCell, type StandingPattern,
-  type DelegationOptions, type VerifiedPrincipal } from '#domain/index.js';
+  EffectError, type DelegationOptions, type VerifiedPrincipal } from '#domain/index.js';
 import { CodedError, isCodedError, hasSecret, sha256, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AgentToolCallDecision, PolicySource } from '#engine/core/policy/index.js';
 import type { EffectOutcome } from '#engine/core/effect/index.js';
@@ -117,6 +117,8 @@ export interface PersistentStandingDependencies {
   /** Snapshot of values already resolved for this operation; never a new backend lookup. */
   readonly knownSecrets?: KnownSecretSnapshot;
 }
+const inScope = (grant: Policy['grants'][number], scopeId: string) => grant.scopes === 'all' || grant.scopes.includes(scopeId);
+const grantView = (grant: Policy['grants'][number]): StandingGrantView => { const key = grant.resource.ids === 'all' ? '*' : grant.resource.ids[0]!; return Object.freeze({ id: grant.id, key, ...parseKey(key) }); };
 const parseKey = (key: string): Pick<StandingGrantView, 'tool' | 'kind' | 'text'> => {
   const match = /^v1:([^:]+):(command|directory):([\s\S]*)$/u.exec(key);
   return match ? { tool: match[1]!, kind: match[2] as 'command' | 'directory', text: match[3]! } : { tool: '?', kind: 'unknown', text: key };
@@ -144,8 +146,13 @@ export class PersistentStanding {
   }
   /** The person's own persisted standing grants (read-only; for `deckent policy grants --mine` and the future `/policy`). */
   async list(scopeId: string, principal: { readonly issuer: string; readonly subject: string }): Promise<readonly StandingGrantView[]> {
-    const grants = this.mine(await this.snapshot(), principal).filter(grant => grant.scopes === 'all' || grant.scopes.includes(scopeId));
-    return Object.freeze(grants.map(grant => Object.freeze({ id: grant.id, key: grant.resource.ids === 'all' ? '*' : grant.resource.ids[0]!, ...parseKey(grant.resource.ids === 'all' ? '*' : grant.resource.ids[0]!) })));
+    return Object.freeze(this.mine(await this.snapshot(), principal).filter(grant => inScope(grant, scopeId)).map(grantView));
+  }
+  /** Answer 205, removing your own standing grant: one of the person's grants as shown for a revoke, with that view's revision and whether it is a real standing allow (the only
+   * kind a marked terminal may remove by itself); null when it is not theirs in this scope. */
+  async shown(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, id: string) {
+    const snapshot = await this.snapshot(), found = this.mine(snapshot, principal).find(grant => grant.id === id && inScope(grant, scopeId));
+    return found ? Object.freeze({ grant: grantView(found), revision: snapshot.revision, allow: found.effect === 'allow' }) : null;
   }
   /** Whether "always" can be offered for this pattern now: a policy that supports it, room for one more, and the person's own authority over it. */
   async offer(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, pattern: StandingPattern): Promise<StandingOffer> {
@@ -175,13 +182,15 @@ export class PersistentStanding {
     return view(id);
   }
   /** Removes one of the person's own standing grants by the same operation (`revoke <id>`). */
-  async revoke(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly id: string; readonly reason: string }): Promise<void> {
-    const found = this.mine(await this.snapshot(), input.principal).find(grant => grant.id === input.id);
-    if (!found) throw new StandingApprovalError('STANDING_NOT_FOUND');
-    await this.apply({ scopeId: input.scopeId, principal: input.principal, change: standingRevokeChange(input.id), tag: `revoke:${input.id}`, reason: input.reason });
+  async revoke(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly id: string; readonly reason: string; readonly revision?: string }): Promise<void> {
+    // Answer 205, removing your own standing grant: bound to the view the person was shown (its revision; any change in between is a conflict), owner and scope re-checked on it.
+    const snapshot = await this.snapshot();
+    if (input.revision !== undefined && snapshot.revision !== input.revision) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+    if (!this.mine(snapshot, input.principal).some(grant => grant.id === input.id && inScope(grant, input.scopeId))) throw new StandingApprovalError('STANDING_NOT_FOUND');
+    await this.apply({ scopeId: input.scopeId, principal: input.principal, change: standingRevokeChange(input.id), tag: `revoke:${input.id}`, reason: input.reason }, snapshot.revision);
   }
-  private async apply(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly change: PolicyChange; readonly tag: string; readonly reason: string }) {
-    try { await administerOwnPolicyChange(this.deps, { ...input, revision: (await this.snapshot()).revision, kind: 'standing-change' }); }
+  private async apply(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly change: PolicyChange; readonly tag: string; readonly reason: string }, revision?: string) {
+    try { await administerOwnPolicyChange(this.deps, { ...input, revision: revision ?? (await this.snapshot()).revision, kind: 'standing-change' }); }
     catch (error) {
       // The decider's authority is the bound (I3): a person cannot persist what their own rules do not hold.
       if (isCodedError(error, 'POLICY_DELEGATION_EXCEEDS')) throw new StandingApprovalError('STANDING_DELEGATION', (error as { detail?: string | null }).detail ?? null);

@@ -39,8 +39,13 @@ const delegationRefusalParams = (facts: NonNullable<AuthorityChangeError['refusa
 export function queryFailure(error: unknown, inspectedAccount?: ProviderSpendAccount): DeckentError {
   // alpha.56 U5-S1: the bound's refusal names the cell it stopped at and a hint chosen from display facts (never a decision input).
   if (error instanceof AuthorityChangeError && error.refusal) return registeredFailure(error.code, { params: delegationRefusalParams(error.refusal) });
+  if (error instanceof InstallationPublicationError && error.reason) {
+    const failure = registeredFailure(error.code, { params: { reason: error.reason } });
+    return new DeckentError(failure.code, failure.message, undefined, undefined, undefined, undefined, undefined, failure.category, undefined, failure.localize);
+  }
   if (error instanceof WorkspacePatchError) return registeredFailure(error.code, error.detail ? { params: { ...error.params, detail: error.detail, field: patchLimitFields[error.detail] } } : error.params ? { params: error.params } : {});
   if (error instanceof RunLifecycleError && error.approvalId) return registeredFailure(error.code, { params: { approvalId: error.approvalId } });
+  if (error instanceof RunLifecycleError && error.code === 'RUN_NOT_FOUND' && error.runId) return registeredFailure(error.code, { params: { run: error.runId } });
   if (error instanceof RunProgressionFailure) return queryFailure(error.cause);
   if (error instanceof DeckentError) return error.code === 'QUERY_UNEXPECTED_FAILURE' ? sanitizeQueryFailure(error) : ErrorRegistry.has(error.code) ? error : registeredFailure(error.code);
   if (error instanceof ProviderSpendError) return registeredFailure(error.code === 'PROVIDER_SPEND_DATA_POLICY_REFUSED' ? 'OPENROUTER_PRIVACY_UNAVAILABLE' : error.code, { params: {

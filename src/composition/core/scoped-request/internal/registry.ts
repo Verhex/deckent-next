@@ -7,11 +7,11 @@ async function existingLedger(config: ResolvedConfig): Promise<string | null> {
   catch (error) { if (error instanceof ManagedFileError && error.code === 'MANAGED_FILE_MISSING') return null; throw error; }
 }
 /** Read-only lookup; only first write admission inserts pins. Missing ledgers stay absent. */
-function configuredScopeRegistry(config: ResolvedConfig): ScopeRegistry {
+function configuredScopeRegistry(config: ResolvedConfig, sidecarFree = false): ScopeRegistry {
   return {
     async pinnedCompanies(scopeIds) {
       const path = await existingLedger(config);
-      return path ? readScopeCompanies(path, config.storage.sqlite.busyTimeoutMs, scopeIds) : new Map();
+      return path ? readScopeCompanies(path, config.storage.sqlite.busyTimeoutMs, scopeIds, sidecarFree) : new Map();
     },
     async pinDeclared(scopeIds, companyId) {
       const path = await existingLedger(config);
@@ -21,8 +21,8 @@ function configuredScopeRegistry(config: ResolvedConfig): ScopeRegistry {
 }
 /** H34 S1: all entry points share trusted grants plus durable company pins at first write admission. */
 export async function resolveConfiguredScopeMembership(config: ResolvedConfig, document: unknown,
-  identity: { readonly issuer: string; readonly subject: string }, scopeIds: readonly string[], access: ScopeAccess): Promise<readonly string[]> {
-  return resolvePolicyScopeMembership(document, identity, scopeIds, config.company.id, configuredScopeRegistry(config), access);
+  identity: { readonly issuer: string; readonly subject: string }, scopeIds: readonly string[], access: ScopeAccess, sidecarFree = false): Promise<readonly string[]> {
+  return resolvePolicyScopeMembership(document, identity, scopeIds, config.company.id, configuredScopeRegistry(config, sidecarFree), access);
 }
 /** Under endpoint custody after upgrade, register configured company/service/loop and trusted policy scopes.
  * Missing policy uses configured scopes; missing ledger stays absent. H34 S3 Q1 (owner 2026-09-27):

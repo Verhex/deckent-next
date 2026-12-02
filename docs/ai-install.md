@@ -70,7 +70,8 @@ Ask the person to open `deckent` in that folder and complete the setup screens. 
 - Confirm uninstall, its tier, `--force`, `--disable-unit` and the backup passphrase themselves. Knowing the installation name
   grants no authority, and `--yes` does not replace the person at their terminal.
 
-After their steps, run `deckent doctor --json` again and report the exact remaining failures and warnings. Report the scope,
+After their steps, run `deckent doctor --json` again and report the exact remaining failures and warnings. Read the installation
+verdict and the first-worker check in `summary.checks` separately. Report the scope,
 package version supplied by the artifact, completed steps, person-only steps still pending and the next action. Doctor green
 is installation evidence; it is not acceptance of a later ERP/CRM operation or a worker's output.
 
@@ -81,6 +82,15 @@ A witness or policy refusal means the person must decide through the offered car
 unavailable sandbox or unverified check means stop the dependent action and report the reason. Never paste raw secret-bearing
 logs. After an interruption inspect the recorded result; an unknown effect is unresolved, not permission to retry it blindly.
 Use the known limits page when the current build cannot provide the requested path.
+
+## beta.2.1 upgrade: AI execution permission (119)
+
+An AI-approved start card grants no missing execution permission. A person uses their own plain terminal to preview
+`deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview`, reviews the broad permission,
+then applies it with `--apply` in place of `--preview`. An AI-marked terminal is refused.
+Use `/runs`, Run details or `deckent run inspect` for the real missing cell and recovery command. A proposal approved
+but not started before a service restart is proposed again; cancel its recorded Run first under the person's permissions.
+[Recovery and upgrade details](known-limits.md#ai-work-after-the-beta21-upgrade-119).
 
 ## Uninstall
 

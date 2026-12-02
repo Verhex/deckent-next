@@ -1,8 +1,9 @@
 import { mintAttendedWorkerDecision } from '#capabilities/index.js';
 import { approvalCommandSchema, bindRuntimeApplicationMethods, executeRuntimeApplicationOperation, type RuntimeServiceDelivery, type RuntimeServiceRequest, type TurnDecisionCapabilities } from '#engine/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
-import { attestLocalInteractiveTerminal, type LocalPeerIdentity } from '#adapters/index.js';
+import type { LocalPeerIdentity } from '#adapters/index.js';
 import { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
+import { personWitness } from '#composition/core/scoped-request/index.js';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import { executeConfiguredTask, withNativeCliWorkerOptions } from '#composition/core/execution/index.js';
 import { inspectConfiguredInventory } from '#composition/core/inventory/index.js';
@@ -34,7 +35,6 @@ export async function attendedWorkerApprovalInput(root: string, input: unknown, 
   if (command.decision !== 'allow' || command.decisionCapability) return input;
   const record = await configuredApproval(root, 'inspect', { schemaVersion: 1, scopeId: command.scopeId, approvalId: command.approvalId }, options, peer);
   const context = await loadPeerInvocationContext(root, command.scopeId, options, peer, 'write');
-  const capability = mintAttendedWorkerDecision(record as import('#domain/index.js').ApprovalRecord | null, context.principal, peer.pid,
-    await attestLocalInteractiveTerminal(peer.pid, peer.uid), decisions, Date.now());
+  const capability = mintAttendedWorkerDecision(record as import('#domain/index.js').ApprovalRecord | null, context.principal, peer.pid, await personWitness(root, options, peer).attest(), decisions, Date.now());
   return capability ? { ...command, decisionCapability: capability } : input;
 }

@@ -103,6 +103,67 @@ it('unset removes the authored key and reports the remaining effective value and
   await writeFile(path, JSON.stringify({ language: 'en' })); clearConfigCache(); output.length = 0;
   await configCommand(['config', 'unset', 'language', '--scope', 'scope-a', '--lang', 'en'], { ...ctx, env: { ...env, DECKENT_LANGUAGE: 'tr' } });
   expect(output.join('')).toContain('Effective value: tr (source: env)');
+  // K3: the floored marker list shows unindexed; an index a person reads is the written layer's index they edit; a project never overrides it.
+  await writeFile(join(global, 'config.json'), JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT'] } }));
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: ['MY_AGENT'] } })); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'get', 'cli.agentEnvironment', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('AI_AGENT, MY_AGENT'); expect(output.join('')).not.toContain('cli.agentEnvironment.1');
+  output.length = 0; await configCommand(['config', 'get', 'cli.agentEnvironment.0', '--lang', 'en'], ctx); expect(output.join('')).toContain('MY_AGENT');
+  output.length = 0; await configCommand(['config', 'set', 'cli.agentEnvironment', '["AI_AGENT"]', '--global', '--scope', 'scope-a', '--lang', 'en'], ctx);
+  expect(output.join('')).not.toMatch(/overridden/u);
+  output.length = 0; await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'en'], ctx);
+  expect(JSON.parse(await readFile(path, 'utf8')).cli.agentEnvironment).toEqual([]);
+  output.length = 0; await configCommand(['config', 'explain', 'cli.agentEnvironment', '--lang', 'en'], ctx); expect(output.join('')).toContain('Source: global');
+  // K3: an index is the written layer's own element on every surface: absent is "not defined" (never a default), masked element by element.
+  output.length = 0; await configCommand(['config', 'get', 'cli.agentEnvironment.0', '--lang', 'en'], ctx); expect(output.join('').trim()).toBe('not defined');
+  await writeFile(join(global, 'config.json'), JSON.stringify({ cli: { agentEnvironment: [] } })); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'get', 'cli.agentEnvironment.0', '--global', '--lang', 'en'], ctx); expect(output.join('').trim()).toBe('not defined');
+  await writeFile(join(global, 'config.json'), JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT'] } }));
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: ['MY_AGENT', 'AKIAABCDEFGHIJKLMNOP'] } })); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'explain', 'cli.agentEnvironment.0', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('Value: MY_AGENT'); expect(output.join('')).toContain('Source: project');
+  output.length = 0; await configCommand(['config', 'get', 'cli.agentEnvironment.0', '--lang', 'en'], ctx); expect(output.join('').trim()).toBe('MY_AGENT');
+  output.length = 0; await configCommand(['config', 'get', 'cli.agentEnvironment.1', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('[REDACTED]'); expect(output.join('')).not.toContain('AKIAABCDEFGHIJKLMNOP');
+  output.length = 0; await configCommand(['config', '--lang', 'en'], ctx); expect(output.join('')).not.toContain('cli.agentEnvironment.0');
+  // K3: an index unset reports the layer that was written; an element absent there is "not defined" in that layer, never a default source.
+  await writeFile(join(global, 'config.json'), JSON.stringify({ cli: { agentEnvironment: ['AI_AGENT', 'B_AGENT'] } }));
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: ['P_AGENT'] } })); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--global', '--scope', 'scope-a', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('Removed cli.agentEnvironment.0 from global. Value in this layer: B_AGENT. Apply:');
+  expect((await ctx.configApplication(root, { env }).inspect({ keyPath: 'cli.agentEnvironment.0', layer: 'global' })).fields[0]).toMatchObject({ value: 'B_AGENT', source: 'global' });
+  output.length = 0; await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'tr'], ctx);
+  expect(output.join('')).toContain('cli.agentEnvironment.0, proje katmanından kaldırıldı. Bu katmandaki değer: tanımlı değil. Uygulama:');
+  output.length = 0; await configCommand(['config', 'explain', 'cli.agentEnvironment.0', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('Source: project'); expect(output.join('')).not.toContain('Source: default');
+  // A reader that returns the replaced bytes' digest but no row for the index proves neither way: the notice claims nothing, and never borrows a
+  // value from another view.
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: ['P_AGENT'] } })); clearConfigCache(); output.length = 0;
+  const rowless = { ...ctx, configApplication: (at: string, options: ConfigLoadOptions) => { const app = ctx.configApplication(at, options), inspect = app.inspect.bind(app);
+    return Object.assign(app, { inspect: async (input: Parameters<typeof inspect>[0]) => ({ ...await inspect(input), fields: [] }) }); } };
+  await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'en'], rowless);
+  expect(output.join('')).toContain('Unset of cli.agentEnvironment.0 written to project; whether a list entry was removed is not confirmed. Value in this layer now: -. Apply:');
+  // Another writer compacts the layer between the read and the write lock: the read no longer describes the replaced bytes, so no removal is claimed.
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: ['P_AGENT'] } })); clearConfigCache(); output.length = 0; let raced = false;
+  const racing = { ...ctx, configApplication: (at: string, options: ConfigLoadOptions) => { const app = ctx.configApplication(at, options), inspect = app.inspect.bind(app);
+    return Object.assign(app, { inspect: async (input: Parameters<typeof inspect>[0]) => { const read = await inspect(input); if (!raced) { raced = true; await writeFile(path, '{}'); clearConfigCache(); } return read; } }); } };
+  await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'tr'], racing);
+  expect(output.join('')).toContain('cli.agentEnvironment.0 kaldırma işlemi proje katmanına yazıldı; bir liste öğesinin kaldırıldığı doğrulanmadı. Bu katmandaki değer şimdi: tanımlı değil. Uygulama:');
+  // A layer without the list (a hand-written file, so its bytes still change on the rewrite) removes nothing, and the notice says so in EN/TR;
+  // an existing JSON `null` element is a real entry that goes.
+  await writeFile(path, JSON.stringify({})); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('No list entry removed: cli.agentEnvironment.0 was not in project; the setting stays unchanged. Backup:');
+  await writeFile(path, JSON.stringify({})); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'tr'], ctx);
+  expect(output.join('')).toContain('Liste öğesi kaldırılmadı: cli.agentEnvironment.0 proje katmanında yoktu; ayar değişmeden kalır. Yedek:');
+  // The file is now in the writer's own form, so the unset writes the same bytes: equal digests alone do not stand in for the missing row.
+  clearConfigCache(); output.length = 0; await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--scope', 'scope-a', '--lang', 'en'], rowless);
+  expect(output.join('')).toContain('Unset of cli.agentEnvironment.0 written to project; whether a list entry was removed is not confirmed. Value in this layer now: -. Apply:');
+  await writeFile(join(global, 'config.json'), JSON.stringify({ cli: { agentEnvironment: [null] } }));
+  await writeFile(path, JSON.stringify({ cli: { agentEnvironment: [] } })); clearConfigCache(); output.length = 0;
+  await configCommand(['config', 'unset', 'cli.agentEnvironment.0', '--global', '--scope', 'scope-a', '--lang', 'en'], ctx);
+  expect(output.join('')).toContain('Removed cli.agentEnvironment.0 from global. Value in this layer: not defined. Apply:');
 });
 
 it('explain uses the requested locale and the nested key’s own catalog description', async () => {
@@ -115,6 +176,13 @@ it('explain uses the requested locale and the nested key’s own catalog descrip
     expect(text).not.toMatch(/retirement|emeklilik/u);
     expect(text).toContain('stop-at-limit'); expect(text).toContain('continue'); expect(text).toContain('config unset');
     expect(text).toContain(locale === 'en' ? 'keeps the key in the file' : 'anahtarı dosyada tutar');
+  }
+  // K3: the marker list's per-layer limit is in that field's own description, not in its sibling `cli` fields'.
+  const [markers, sibling] = await app.explainMany({ keys: ['cli.agentEnvironment', 'cli.graphInputMaxBytes'] }), flat = (text: string) => text.replace(/\s+/gu, ' ');
+  for (const locale of ['en', 'tr'] as const) {
+    expect(flat(renderConfigExplanation(markers!, locale))).toContain(locale === 'en' ? 'Each layer lists at most 64 names' : 'Her katman en çok 64 ad listeler');
+    expect(flat(renderConfigExplanation(markers!, locale))).toContain(locale === 'en' ? 'cannot remove the installation' : 'kurulumun listesini');
+    expect(flat(renderConfigExplanation(sibling!, locale))).not.toMatch(/64 names|64 ad/u);
   }
 });
 it('human explain preserves schema literal alternatives as allowed values', () => {

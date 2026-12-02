@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { personMarkersUnset } from '../support/person-env.js';
 import { inPty, type Step } from '../support/pty-steps.js';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
 import { createEncryptedFileSecretStore, installationSecretRoot, registerProviderConfig } from '#adapters/index.js';
@@ -43,7 +44,7 @@ const OPEN: readonly Step[] = [['OpenRouter', '\r'], ['Connect a model', '\u001b
 
 it('solo: listing the models asks the first-use card; y records the sealed grant and the list loads from the main key', async () => {
   const where = await installation(null);
-  const out = words((await inPty(fixture, join(where.root, 'project'), { PRE8_E2E_ROOT: where.root, TERM: 'xterm-256color', NO_COLOR: '1', ...where.env }, 'en',
+  const out = words((await inPty(fixture, join(where.root, 'project'), { PRE8_E2E_ROOT: where.root, TERM: 'xterm-256color', NO_COLOR: '1', ...where.env, ...personMarkersUnset() }, 'en', // Q1: the person
     [...OPEN, ['Use the main key DECKENT_FIXTURE_KEY in this project?', ''], ['y yes, grant', 'y', 'next'], ['FIXTURE-MODEL-AFTER-GRANT', '\u0003', 'fresh']])).output);
   expect(out).toContain(`FIXTURE-MODEL-AFTER-GRANT len=${MAIN_VALUE.length}`); expect(out).not.toContain(MAIN_VALUE);
   expect(await grants(where.env)).toEqual([expect.objectContaining({ name: 'DECKENT_FIXTURE_KEY', source: 'card' })]);
@@ -59,7 +60,7 @@ it('solo: listing the models asks the first-use card; y records the sealed grant
     const keys = locale === 'en' ? '↑/↓ select · Enter continue · Esc cancel' : '↑/↓ seç · Enter devam · Esc vazgeç';
     const noApi = locale === 'en' ? 'Sign in with ChatGPT (keep automatic API continuation off)' : 'ChatGPT ile giriş yap (otomatik API geçişi kapalı kalsın)';
     const failure = locale === 'en' ? 'session credentials must stay on' : 'oturum bilgileri bu bilgisayarın';
-    const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), XDG_CONFIG_HOME: join(home, '.config'), TERM: 'xterm-256color', NO_COLOR: '1' };
+    const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), XDG_CONFIG_HOME: join(home, '.config'), TERM: 'xterm-256color', NO_COLOR: '1', ...personMarkersUnset() }; // Q1: the person signs in
     const sign = words((await inPty(loginFixture, home, env, `chatgpt-${locale}`, [
       ['K13-HIDDEN-SIWC-BETA: fixture-only', ''], [keys, '\r', 'next'], [noApi, '\r', 'next'],
       ['FIXTURE-OAUTH-CONNECT-REACHED', ''], [failure, '\r'],
@@ -72,6 +73,15 @@ it('solo: listing the models asks the first-use card; y records the sealed grant
     // The beta custody denial remains exercised, while the public ChatGPT row is now the person's Codex CLI.
     expect(sign).toContain('K13-HIDDEN-SIWC-BETA: fixture-only');
     expect(sign).toContain(locale === 'en' ? 'Sign in with ChatGPT (Codex CLI)' : 'ChatGPT ile giriş (Codex CLI)');
+    const message = locale === 'en'
+      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record.'
+      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin.';
+    const binding = words((await inPty(loginFixture, home, env, `chatgpt-binding-${locale}`, [
+      [keys, '\r', 'next'], [noApi, '\r', 'next'], ['FIXTURE-OAUTH-CONNECT-REACHED', ''],
+      [locale === 'en' ? 'record.' : 'isteyin.', '\u0003', 'next'],
+    ])).output);
+    expect(binding).toContain(message);
+    expect(binding).not.toMatch(/Disconnect the connection|Bağlantıyı kesin|deckent (?:models|init|secret|recovery)\b|`/u);
     const claude = words((await inPty(loginFixture, home, env, `claude-${locale}`, [
       [signIn, 'Claude'], [`${locale === 'en' ? 'filter' : 'filtre'}: Claude`, '\r', 'fresh'], [locale === 'en' ? 'Sign in with its CLI and connect…' : "CLI'ıyla giriş yap ve bağla…", '\r', 'next'],
       [locale === 'en' ? 'Login directory' : 'Giriş dizini', '\r', 'next'],
@@ -96,7 +106,7 @@ it('team: no card; the refusal names the admin command and nothing is recorded',
 });
 it('solo: a key just stored from /provider is offered to this project with the same card; y records the grant before the result', async () => {
   const where = await installation(null);
-  const out = words((await inPty(fixture, join(where.root, 'project'), { PRE8_E2E_ROOT: where.root, TERM: 'xterm-256color', NO_COLOR: '1', ...where.env }, 'en',
+  const out = words((await inPty(fixture, join(where.root, 'project'), { PRE8_E2E_ROOT: where.root, TERM: 'xterm-256color', NO_COLOR: '1', ...where.env, ...personMarkersUnset() }, 'en', // Q1: the person
     [['OpenRouter', '\r'], ['Replace the key', '\r', 'next'], ['Masked; it is never shown again', 'synthetic-typed-key\r', 'next'], ['Use the main key DECKENT_FIXTURE_KEY in this project?', ''],
       ['y yes, grant', 'y', 'next'], ['Connected: OpenRouter', '\u0003', 'fresh']])).output);
   expect(out).not.toContain('synthetic-typed-key');

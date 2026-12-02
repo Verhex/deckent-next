@@ -10,6 +10,7 @@ import * as adapters from '#adapters/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { auditCheckpointFixture } from '../support/audit-checkpoint.js';
+import { unsetRunnerMarkers } from '../support/person-env.js';
 import { verifyAudit, type AuditVerifyQuery } from '../../../src/index.js';
 import { checkpointConfiguredAudit, listConfiguredAudit, rebaselineConfiguredAudit } from '#composition/core/audit/index.js';
 import { mcpApplications } from '#composition/core/mcp/index.js';
@@ -18,6 +19,8 @@ import { main, runKernelCommand } from '#surfaces/core/cli/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 import { homeEnv } from '../support/host-platform.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { executeRuntimeApproval } from '#composition/core/runtime-service/index.js';
+import { createTurnDecisionCapabilities, runtimeServiceRequestSchema, RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 
 // C-ADMIN: the rebaseline confirmation is the terminal's CLI card (Ink, PTY-proven); here the person's answer is injected at the card launcher.
 const cliCard = vi.hoisted(() => ({ answer: null as string | null, requests: [] as unknown[] }));
@@ -28,7 +31,9 @@ vi.mock('#surfaces/core/cli-human/index.js', async importOriginal => {
     cliCard.requests.push(args[0]); return cliCard.answer; } };
 });
 const roots: string[] = [];
-afterEach(async () => { cliCard.answer = null; cliCard.requests = []; vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+/** The first-use admission pins (`scope_registry`): the fixture's declared scope `s` is unpinned until a write context admits it. */
+const scopePins = (ledger: string) => { const db = new DatabaseSync(ledger, { readOnly: true }); try { return db.prepare('SELECT scope_id FROM scope_registry').all(); } finally { db.close(); } };
+afterEach(async () => { cliCard.answer = null; cliCard.requests = []; vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 it.skipIf(process.platform === 'win32')('separates existing-key audit writes from read-only observation and refuses a missing key', async () => {
   const f = await auditCheckpointFixture(); roots.push(f.root);
@@ -91,7 +96,7 @@ it.skipIf(process.platform === 'win32')('real SDK, CLI, MCP and doctor share rea
     expect(JSON.parse(json)).toMatchObject({ status: 'degraded', auditIntegrity: { status: 'policy-changed' } });
     for (const locale of ['en', 'tr'] as const) {
       let human = ''; await runKernelCommand(['doctor', '--lang', locale], { root: f.root, env: f.options.env, verifyAudit: inspect, stdout: { write: value => { human += value; } } });
-      expect(human.split('\n')[0]).toContain(locale === 'en' ? 'Status: needs attention' : 'Durum: ilgi bekliyor');
+      expect(human.split('\n')[0]).toContain(locale === 'en' ? 'Installation health: needs attention' : 'Kurulum sağlığı: ilgi bekliyor');
       expect(human).toContain(locale === 'en' ? 'policy changed' : 'politika değişmiş');
     }
     expect((await checkpointConfiguredAudit(f.root, f.installationId, f.options))[0]?.status).toBe('policy-changed');
@@ -170,13 +175,24 @@ it('a throwing verifier, an unverified scope and an unavailable result are never
     expect(JSON.parse(json), name).toMatchObject({ status: 'degraded', auditIntegrity: { status: 'unknown', reason: name === 'unverified' ? 'no-checkpoint-yet' : 'unavailable' } });
     for (const locale of ['en', 'tr'] as const) {
       let human = ''; await runKernelCommand(['doctor', '--lang', locale], { root, env, verifyAudit, stdout: { write: value => { human += value; } }, stderr: quiet });
-      expect(human.split('\n')[0], `${name}/${locale}`).toContain(locale === 'en' ? 'Status: needs attention' : 'Durum: ilgi bekliyor');
+      expect(human.split('\n')[0], `${name}/${locale}`).toContain(locale === 'en' ? 'Installation health: needs attention' : 'Kurulum sağlığı: ilgi bekliyor');
       expect(human, `${name}/${locale}`).toContain(t(name === 'unverified' ? 'doctor.check.audit.noCheckpoint' : 'cli.audit.reason.unavailable', {}, locale));
     }
   }
 });
 
-it.skipIf(process.platform !== 'linux')('deckent audit rebaseline: AI and unwitnessed callers are refused, a declined card writes nothing, an accepted one is audited and verify matches', async () => {
+it.skipIf(process.platform !== 'linux')('deckent audit rebaseline: AI and unwitnessed callers are refused, a declined card writes nothing, an accepted one is audited and verify matches; a runtime decision from a peer without person evidence is refused while the mint step\'s write context still pins a first-use scope (a known limit)', async () => {
+  // A service-free project whose declared scope is still unpinned, where a first-use write is observable.
+  const g = await auditCheckpointFixture(); roots.push(g.root);
+  // This test process as the deciding socket peer: its real credentials and start time, no controlling terminal. The attended-worker step
+  // reads the card, loads its write context (which pins the declared scope before the decision's own checks) and mints nothing for it; the
+  // decision is refused (APPROVAL_INTERACTIVE_REQUIRED).
+  const stat = await readFile('/proc/self/stat', 'utf8'), processStart = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[19]!;
+  const peer = { pid: process.pid, uid: process.getuid!(), gid: process.getgid!(), assurance: 'linux-so-peercred' as const, connection: new AbortController().signal, isConnectionActive: () => true, processStart };
+  const request = runtimeServiceRequestSchema.parse({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'decide', operation: 'decideApproval', delivery: { maxResultBytes: 65_536 },
+    input: { schemaVersion: 1, scopeId: 's', approvalId: 'pending-card', commandId: 'peer-allow', expectedRevision: 0, decision: 'allow', reason: 'Reviewed' } });
+  await expect(executeRuntimeApproval(g.root, request, peer, 1_048_576, g.options, createTurnDecisionCapabilities())).rejects.toMatchObject({ code: 'APPROVAL_INTERACTIVE_REQUIRED' });
+  expect(scopePins(g.ledger)).toEqual([{ scope_id: 's' }]);
   const f = await auditCheckpointFixture(); roots.push(f.root); const query: AuditVerifyQuery = { schemaVersion: 1, scopeId: 's' };
   const decide = { id: 'rebaseline', effect: 'allow', actions: ['decide'], scopes: ['s'], principals: f.document.grants[0]!.principals, resource: { kind: 'approval', ids: ['audit-rebaseline'] } };
   await writeFile(f.policyPath, JSON.stringify({ ...f.document, grants: [...f.document.grants, decide] }));
@@ -191,7 +207,9 @@ it.skipIf(process.platform !== 'linux')('deckent audit rebaseline: AI and unwitn
   // No witnessed interactive terminal (this test process): refused before any card.
   await expect(rebaselineConfiguredAudit(f.root, command, f.options, confirm)).rejects.toMatchObject({ code: 'AUDIT_REBASELINE_INTERACTIVE_REQUIRED' });
   expect(asked).toBe(0); expect(events()).toHaveLength(before);
+  expect(scopePins(ledger)).toEqual([]); // Q1: both refusals ran on a read-only context: no first-use scope pin
   vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  unsetRunnerMarkers(); // Q1: the person's own process carries no AI-agent or CI marker
   expect(await rebaselineConfiguredAudit(f.root, command, f.options, confirm)).toBeNull();
   expect(asked).toBe(1); expect(events()).toHaveLength(before); expect((await verifyAudit(f.root, query, f.options)).status).toBe('policy-changed');
   // The CLI card: Apply re-baselines (exit 0), the marker carries the person's reason and principal, and verify matches again.

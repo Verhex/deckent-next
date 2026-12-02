@@ -2,7 +2,7 @@ import { openReadOnlySqlite } from '#adapters/core/sqlite-read-view/index.js';
 import { lstatSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { AttemptStoreError } from '#engine/index.js';
-import { openSqliteLedger } from './connection.js';
+import { openLedgerDatabase, openSqliteLedger, sidecarFreeLedgerPath } from './connection.js';
 import { CURRENT_LEDGER_VERSION } from './schema.js';
 import { sqliteFailure, assertSqliteEngineSupported, type SqliteLedgerOptions } from './options.js';
 
@@ -15,13 +15,14 @@ const COMPANY = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /**
  * Read-only lookup of durable scope → company pins. It never creates, migrates or writes: a missing ledger (or one not yet
- * initialized, `user_version` 0) has no pins; an older or newer schema is `ATTEMPT_STORE_VERSION`, never folded into "unknown".
+ * initialized, `user_version` 0) has no pins; an older or newer schema is `ATTEMPT_STORE_VERSION`, never folded into "unknown". `sidecarFree`
+ * (a repair-free pre-check): no SQLite sidecar file is created either.
  */
-export function readScopeCompanies(path: string, busyTimeoutMs: number, scopeIds: readonly string[]): ReadonlyMap<string, string> {
+export function readScopeCompanies(path: string, busyTimeoutMs: number, scopeIds: readonly string[], sidecarFree = false): ReadonlyMap<string, string> {
   try { if (!lstatSync(path).isFile()) return new Map(); } catch { return new Map(); }
   assertSqliteEngineSupported(process.versions.sqlite);
   let db: DatabaseSync;
-  try { db = openReadOnlySqlite(path, busyTimeoutMs); } catch (error) { throw sqliteFailure(error); }
+  try { db = sidecarFree ? openLedgerDatabase(sidecarFreeLedgerPath(path), { readOnly: true, timeout: busyTimeoutMs }) : openReadOnlySqlite(path, busyTimeoutMs); } catch (error) { throw sqliteFailure(error); }
   try {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (version === 0) return new Map();

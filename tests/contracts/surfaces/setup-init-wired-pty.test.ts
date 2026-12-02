@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION } from '#domain/index.js';
+import { FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION } from '#domain/index.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
 
 /**
@@ -107,12 +107,24 @@ async function fixture(name = 'erp-demo') {
 }
 const screen = (output: string) => terminalBuffers(output, COLUMNS, ROWS).text;
 
+it.skipIf(process.platform !== 'linux')('owner 155: declining to narrow the folder permissions leaves init unfinished', async () => {
+  await access(cli);
+  const f = await fixture();
+  await chmod(f.root, 0o775);
+  const run = await f.pty('declined-folder', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'],
+    ['> 5. Who uses', '1\r'], ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['narrow the permission?', 'n'], ['Setup did not continue.', '\u001b']]);
+  expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
+  expect(run.output).toContain('Setup did not continue.');
+  expect(run.output).toContain('Nothing was applied.');
+  expect(run.status).toBe(1);
+}, 240_000);
+
 describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (compiled CLI)', () => {
   it('sets up only installation stages; answers language and profile before permissions; re-observes every write and a re-run reads done', async () => {
     await access(cli);
     const f = await fixture();
     const run = await f.pty('full-init', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
+      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
       // U4E G2: a person's interactive install ends in the profile's starting mode (core:solo: full auto) through the previewed carrier card.
       ['Confirm the previewed permissions', '1\r'], ['Starting permissions: applied', '\u001b']], { DOCKER_HOST: 'unix:///nonexistent/docker.sock' });
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
@@ -146,7 +158,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     const repeat = await f.deckent(['init', '--yes', '--scope', 'erp-demo', '--json']);
     expect(repeat.code, repeat.stderr).toBe(0);
     expect(JSON.parse(repeat.stdout).apply.results).toEqual([]);
-    const rerun = await f.pty('rerun', [process.execPath, cli, 'init'], [['deckent setup', '\u001b']]);
+    const rerun = await f.pty('rerun', [process.execPath, cli, 'init'], [['Let AI carry out work?', 'n'], ['deckent setup', '\u001b']]);
     expect(rerun.timeout, rerun.output?.slice(-3000)).toBeUndefined();
     expect(rerun.status).toBe(0);
     expect(rerun.output).toContain("5. Who uses this installation · done · The identity profile Solo is already saved in your user's configuration.");
@@ -154,13 +166,25 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     // The carrier's full-auto grant rewrote the policy revision (PRE-9 chain); the first-run anchor keeps it installed (above: policyCurrent).
     const path = join(f.root, '.deckent', 'policy.json'), chained = JSON.parse(await readFile(path, 'utf8')) as { revision: string; grants: { id: string }[] };
     expect(chained.revision).toMatch(/^a-/u);
+    expect(chained.grants.some(rule => FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.includes(rule.id))).toBe(false); // missing optional execution is not a baseline upgrade
     // A newer template's rule missing from that policy is still offered through the same add-only upgrade, never as hand-written.
-    const delta: readonly string[] = FIRST_RUN_CURRENT_UPGRADE_RULE_IDS;
+    const delta: readonly string[] = FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS;
     await writeFile(path, JSON.stringify({ ...chained, grants: chained.grants.filter(rule => !delta.includes(rule.id)) }), { mode: 0o600 });
     expect(await f.plan()).toMatchObject({ 'core:policy': 'needs-answer:setup.reason.policyUpgrade' });
     // NEGATIVE: without the first-run anchor the document is hand-written and setup leaves it unchanged.
     await writeFile(path, JSON.stringify({ ...chained, grants: chained.grants.filter(rule => rule.id !== 'first-run-read-tools') }), { mode: 0o600 });
     expect(await f.plan()).toMatchObject({ 'core:policy': 'skipped:setup.reason.policyHandBuilt' });
+    // A new project under the same HOME (language and profile already saved): granting AI execution rewrites the policy just before the
+    // starting-permissions stage, which then applies on a fresh observation instead of being refused as a concurrent change.
+    const next = await fixture('second-project');
+    const granted = await next.pty('grant-then-start', [process.execPath, cli, 'init'], [['> 3. Folder', '1\r'], ['> 6. Permissions', '1\r'], ['Apply now', '1\r'],
+      ['Let AI carry out work?', 'y'], ['Confirm the previewed permissions', '1\r'], ['Starting permissions:', '\u001b']],
+    { HOME: f.home, XDG_CONFIG_HOME: join(f.home, '.config'), DOCKER_HOST: 'unix:///nonexistent/docker.sock' });
+    expect(granted.timeout, granted.output?.slice(-3000)).toBeUndefined();
+    expect(granted.output).toContain('Execution permissions added: second-project.');
+    expect(granted.output).not.toContain('PERMISSION_MODE_CONFLICT');
+    expect(screen(granted.output)).toContain('Starting permissions are settled');
+    expect(granted.status, granted.output.slice(-2000)).toBe(0);
   }, 240_000);
 
   it('interrupted after the permissions (Esc): the next run shows them done and asks the unsaved selections again', async () => {
@@ -168,10 +192,10 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     const f = await fixture();
     // BeUser walk16: the yes/no cards of the same flow take the letter they show, (y) on the question and (y) on its apply step.
     const run = await f.pty('interrupt', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['No (n)', 'y'], ['Apply now (y)', 'y'], ['Permissions: applied', '\u001b']]);
+      ['No (n)', 'y'], ['Apply now (y)', 'y'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.output).toContain('Yes (y)'); expect(run.output).toContain('Not now (n)');
-    expect(run.status).toBe(0);
+    expect(run.status).toBe(1);
     expect(await f.plan()).toMatchObject({ 'core:policy': 'done:setup.reason.policyCurrent', 'core:folder': 'done:setup.reason.scopeConfigured',
       'core:language': 'needs-answer:setup.reason.languageDetected' });
     expect(await readFile(join(f.home, '.deckent', 'config.json'), 'utf8').catch(() => '')).not.toContain('core:solo');
@@ -196,9 +220,9 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     expect(pending.stages.find((stage: { id: string }) => stage.id === 'core:policy')).toMatchObject({ state: 'needs-answer', reason: { code: 'setup.reason.policyPending' } });
     expect(await readFile(join(f.root, '.deckent', 'installation', 'journal.json'), 'utf8')).toBe(journal);
     const run = await f.pty('resume-pending', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Permissions: applied', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
-    expect(run.status).toBe(0);
+    expect(run.status).toBe(1);
     expect(run.output).toContain('An earlier install stopped midway; what it wrote is unknown');
     expect(await f.plan()).toMatchObject({ 'core:policy': 'done:setup.reason.policyCurrent', 'core:folder': 'done:setup.reason.scopeConfigured' });
     expect(await readFile(join(f.root, '.deckent', 'installation', 'journal.json'), 'utf8').catch(() => '')).not.toContain('"pending"');
@@ -208,7 +232,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     await access(cli);
     const f = await fixture();
     const run = await f.pty('team-profile', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '2\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
+      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
       ['Who uses this installation: applied', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.status).toBe(0);
@@ -222,19 +246,20 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     const f = await fixture('erp');
     expect((await f.deckent(['init', '--yes', '--scope', 'erp'])).code).toBe(0);
     const path = join(f.root, '.deckent', 'policy.json'), current = JSON.parse(await readFile(path, 'utf8')) as { grants: { id: string }[] };
-    const delta: readonly string[] = FIRST_RUN_CURRENT_UPGRADE_RULE_IDS;
+    const delta: readonly string[] = FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS;
     await writeFile(path, JSON.stringify({ ...current, revision: `first-run-template-v${FIRST_RUN_POLICY_TEMPLATE_VERSION - 1}`, grants: current.grants.filter(rule => !delta.includes(rule.id)) }), { mode: 0o600 });
     expect(await f.plan()).toMatchObject({ 'core:policy': 'needs-answer:setup.reason.policyUpgrade' });
     const run = await f.pty('policy-upgrade', [process.execPath, cli, 'init'], [['> 5. Who uses', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Add these rules', 'y'], ['Permissions: applied', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Add these rules', 'y'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
-    expect(run.status).toBe(0);
+    expect(run.status).toBe(1);
     const card = run.output.indexOf('Upgrade the permissions'), reopened = run.output.indexOf('Permissions: applied', card);
     expect(card).toBeGreaterThan(0); expect(reopened).toBeGreaterThan(card);
     for (const id of delta) expect(run.output.slice(card, reopened)).toContain(id);
     expect(await f.plan()).toMatchObject({ 'core:policy': 'done:setup.reason.policyCurrent' });
     const upgraded = JSON.parse(await readFile(path, 'utf8')) as { grants: { id: string }[] };
     expect(delta.every(id => upgraded.grants.some(rule => rule.id === id))).toBe(true);
+    expect(upgraded.grants.some(rule => FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.includes(rule.id))).toBe(false); // the wizard baseline card never adds the optional family
   }, 240_000);
 
   // U4 onboarding + U6-S3/S4 own this handoff; init no longer offers execution stages. Keep the sudo/witness assertions for migration.

@@ -1,4 +1,4 @@
-import { persistedString, toInputJsonSchema, persistedInteger, INPUT_VALIDATION_LIMITS, graphInputValidationLimit, inputWithinValidationLimit, PACKAGE_NAME, PACKAGE_VERSION, DeckentError, ErrorRegistry, queryErrorClientParams, redactSensitive, DeckentJsonSchemaValidator, t, type Locale } from '#platform/index.js';
+import { persistedString, toInputJsonSchema, persistedInteger, INPUT_VALIDATION_LIMITS, graphInputValidationLimit, inputWithinValidationLimit, PACKAGE_NAME, PACKAGE_VERSION, DeckentError, ErrorRegistry, headlessGovernedUseText, queryErrorClientParams, redactSensitive, DeckentJsonSchemaValidator, t, type Locale } from '#platform/index.js';
 import { hubToolDefinitions } from './hub-tools.js';
 import type { HubOperationHandler } from '#engine/index.js';
 import { queueQuerySchema, queueListSchema, type QueueQuery, type QueueList, runProposalQuerySchema, type RunProposalQuery, approvalListSchema, approvalQuerySchema, approvalRenewalSchema, checkModelIngressArguments, projectModelIngressSchema, type ModelIngressProjection, quotaReleaseCommandSchema, type QuotaReleaseCommand, type QuotaReleaseReceipt, poolCapacityCommandSchema, type PoolCapacityCommand, type PoolCapacityReceipt, type PoolCapacityView, poolHoldCommandSchema, poolHoldQuerySchema, type PoolHoldCommand, type PoolHoldQuery, type PoolHoldReceipt, type PoolHoldView, decisionQuerySchema, type DecisionQuery, type DecisionInspection, memoryListQuerySchema, memorySearchQuerySchema, memoryInspectQuerySchema, type MemoryListQuery, type MemoryListing, type MemorySearchQuery, type MemorySearchResult, type MemoryInspectQuery, type MemoryInspection, policyAdministrationQuerySchema, type PolicyAdministrationQuery, type PolicyAdministrationStatus, modelRoleQuerySchema, type ModelRoleInspection, type ModelRoleQuery } from '#engine/index.js';
@@ -240,7 +240,10 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
   const inspectActivation = applications.inspectModelActivation;
   if (inspectActivation) definitions.push({ readOnly: true, destructive: false, idempotent: true, name: 'inspect_model_activation',
     description: t('mcp.tool.inspectModelActivation', {}, locale), schema: modelActivationQuerySchema,
-    invoke: input => inspectActivation.call(applications, modelActivationQuerySchema.parse(input)) });
+    invoke: async input => {
+      const view = await inspectActivation.call(applications, modelActivationQuerySchema.parse(input));
+      return view.governedUse ? { ...view, readiness: headlessGovernedUseText(locale, view.reference.providerId) } : view;
+    } });
   const admitActivation = applications.admitModelActivation;
   // Destructive but idempotent: engine/core/model-activation/internal/application.ts:28-32 returns the commandId-keyed receipt before the catalog/binding admission effect runs again.
   if (admitActivation) definitions.push({ readOnly: false, destructive: true, idempotent: true, name: 'admit_model_activation',
@@ -250,7 +253,12 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
   const inspectCatalog = applications.inspectModelCatalog;
   if (inspectCatalog) definitions.push({ readOnly: true, destructive: false, idempotent: true, name: 'inspect_model_catalog',
     description: t('mcp.tool.inspectModelCatalog', {}, locale), schema: modelCatalogQuerySchema,
-    invoke: input => inspectCatalog.call(applications, modelCatalogQuerySchema.parse(input)) });
+    invoke: async input => {
+      const view = await inspectCatalog.call(applications, modelCatalogQuerySchema.parse(input));
+      const readiness = view.channels.flatMap(channel => channel.access === 'allowed' && channel.models.some(model => model.governedUse)
+        ? [{ channel: channel.channelId, ...headlessGovernedUseText(locale, channel.channelId) }] : []);
+      return readiness.length ? { ...view, readiness } : view;
+    } });
   // M2 parity: the same read view as CLI `models roles` and doctor; there is no MCP write (a tier/role change needs the person's terminal).
   const inspectRoles = applications.inspectModelRoles;
   if (inspectRoles) definitions.push({ readOnly: true, destructive: false, idempotent: true, name: 'inspect_model_roles',
@@ -335,10 +343,15 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
   const coded = (body: Record<string, unknown>): CallToolResult => completeToolResult({ isError: true, content: [{ type: 'text', text: JSON.stringify({ schemaVersion: 1, ...body }) }] });
   // Ek A: the localized catalog message rides with the code, like the CLI (installation language; DeckentError text through its own localizer,
   // redacted; a zod or unexpected failure gets catalog text only, never its own message). An answer that would not fit drops back to the code.
-  const failure = (id: RequestId, code: string, extra: { note?: string; error?: DeckentError; message?: string } = {}): CallToolResult => {
+  const failure = (id: RequestId, code: string, extra: { note?: string; error?: DeckentError; message?: string; narrowCode?: string } = {}): CallToolResult => {
     const message = extra.message ?? (extra.error ? extra.error.localize?.(locale).message ?? extra.error.message : ErrorRegistry.get(code, locale)?.message);
     const full = coded({ code, ...(extra.note ? { note: extra.note } : {}), ...(message ? { message: redactSensitive(message) } : {}) });
-    return toolResultFits(id, full, limits.responseMaxBytes) ? full : coded({ code });
+    if (toolResultFits(id, full, limits.responseMaxBytes)) return full;
+    if (extra.narrowCode) {
+      const narrow = coded({ code: extra.narrowCode });
+      if (toolResultFits(id, narrow, limits.responseMaxBytes)) return narrow;
+    }
+    return coded({ code });
   };
   const invocationLimit = (code: string): CallToolResult => completeToolResult({ isError: true, content: [{ type: 'text',
     text: JSON.stringify({ schemaVersion: 1, code, message: t('mcp.error.modelInvocationResultLimit', {}, locale) }) }] });
@@ -369,6 +382,16 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
         delivery = bounded;
       }
       const result = jsonToolResult(await tool.invoke(args, delivery, context.mcpReq.signal));
+      if (tool.name === 'plan_run' || tool.name === 'propose_run' || tool.name === 'inspect_run_proposal') {
+        const { structuredContent } = result;
+        const proposal = typeof structuredContent === 'object' && structuredContent && 'proposal' in structuredContent
+          ? structuredContent.proposal as { reason?: unknown } | null : null;
+        if (proposal?.reason === 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT') {
+          const message = ErrorRegistry.createError(proposal.reason, { locale }).message;
+          const withMessage = { ...result, content: [...result.content, { type: 'text' as const, text: message }] };
+          return toolResultFits(id, withMessage, limits.responseMaxBytes) ? withMessage : failure(id, proposal.reason, { message });
+        }
+      }
       if (!toolResultFits(context.mcpReq.id, result, limits.responseMaxBytes)) return tool.name === 'invoke_model' || tool.name === 'inspect_model_invocation'
         ? invocationLimit('MCP_RESPONSE_LIMIT') : failure(id, 'MCP_RESPONSE_LIMIT');
       return result;
@@ -376,11 +399,15 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
       if (error instanceof DeckentError && error.code === 'MODEL_INVOCATION_RESULT_LIMIT') return invocationLimit(error.code);
       if (tool.boundedDelivery && error instanceof DeckentError && error.code === 'RUNTIME_SERVICE_RESPONSE_LIMIT') return failure(id, 'MCP_RESPONSE_LIMIT');
       if (tool.name === 'audit_provider_spending' && error instanceof DeckentError && error.code === 'PROVIDER_SPEND_RESULT_LIMIT') return failure(id, error.code, { error });
+      if (tool.name === 'control_run' && error instanceof DeckentError && error.code === 'CONFIG_WRITE_LOCKED')
+        return failure(id, error.code, { message: t('mcp.error.configWriteLocked', { ageSeconds: error.params?.['ageSeconds'] ?? 0 }, locale) });
       if (error instanceof DeckentError && error.code === 'QUERY_UNEXPECTED_FAILURE') {
         const params = queryErrorClientParams(error), message = redactSensitive(error.localize?.(locale).message ?? error.message);
         const result = coded({ code: error.code, ...(params ? { params } : {}), message });
         return toolResultFits(id, result, limits.responseMaxBytes) ? result : failure(id, 'MCP_RESPONSE_LIMIT');
       }
+      if (tool.name === 'create_run' && error instanceof DeckentError && error.code === 'NATIVE_WORKER_DEPENDENCIES_REFUSED' && error.params?.['preview'] === 'over-limit')
+        return failure(id, error.code, { error, narrowCode: 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT' });
       return error instanceof DeckentError ? failure(id, error.code, { error }) : failure(id, error instanceof z.ZodError ? 'MCP_INPUT_INVALID' : 'MCP_TOOL_FAILED');
     }
     finally { active--; }

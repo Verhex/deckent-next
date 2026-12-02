@@ -6,7 +6,7 @@ import { workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, typ
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
 import type { InventoryQueryHandler } from '#surfaces/core/monitor/index.js';
-import { queueConfigRefusal, type DeliveryAnswer, type DeliveryFileDiff, type DeliveryFileStat, type TerminalDeliveryPort, type VerificationCandidate } from './contract.js';
+import { queueConfigRefusal, type CommandRecord, type DeliveryAnswer, type QueueSend, type DeliveryFileDiff, type DeliveryFileStat, type TerminalDeliveryPort, type VerificationCandidate } from './contract.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
 /** The handlers the delivery port reads (KG9 F3: one Ink-free delivery-port unit): the terminal's launch context and the `task` command's context both satisfy it. */
@@ -86,15 +86,27 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const execution = (await loadConfig(root, options)).execution;
       return execution?.workTargets?.targets[0] ? queueConfigRefusal(execution) : ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
     },
-    async prepareCurrent(target: Parameters<TerminalDeliveryPort['preview']>[0], commandId: string) {
-      const refusal = queueConfigRefusal((await loadConfig(root, options)).execution);
-      if (refusal) throw refusal; // named before anything is queued
-      const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options), config = await loadConfig(root, options);
-      const ref = config.execution?.workTargets?.targets[0]?.baseRef;
-      if (!ref) throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
-      // Owner 2026-10-18 (A): this window always asks for the one bounded service re-attempt, unless the installation disables it (0).
-      return context.deliveryQueue!.enqueueTargetQueue({ schemaVersion: 1, commandId, identity, target: { kind: 'git-ref', id: ref },
-        ...(config.targetQueue.reattempts > 0 ? { deliveryIntent: 'service-reattempt' as const } : {}) });
+    async prepareCurrent(target: Parameters<TerminalDeliveryPort['preview']>[0], commandId: string, send?: QueueSend) {
+      let request = send?.request;
+      if (!request) {
+        const refusal = queueConfigRefusal((await loadConfig(root, options)).execution);
+        if (refusal) throw refusal; // named before anything is queued
+        const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options), config = await loadConfig(root, options);
+        const ref = config.execution?.workTargets?.targets[0]?.baseRef;
+        if (!ref) throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
+        // Owner 2026-10-18 (A): this window always asks for the one bounded service re-attempt, unless the installation disables it (0).
+        request = Object.freeze({ identity, target: ref, reattempt: config.targetQueue.reattempts > 0 });
+      }
+      send?.sent?.(request);
+      try {
+        return await context.deliveryQueue!.enqueueTargetQueue({ schemaVersion: 1, commandId, identity: request.identity, target: { kind: 'git-ref', id: request.target },
+          ...(request.reattempt ? { deliveryIntent: 'service-reattempt' as const } : {}) });
+      } catch (error) {
+        // DW (owner 11-30): BUSY is refused at the service's admission before the operation starts (service-lifecycle.ts admitBounded, runtime-service
+        // server.ts), and the client retries only BUSY, so a final BUSY means no attempt of this request was accepted (runtime client.ts busyRetrying).
+        if (isCodedError(error, 'RUNTIME_SERVICE_BUSY')) send?.unaccepted?.();
+        throw error;
+      }
     },
     async inspect(scopeId: string, commandId: string) { return (await context.deliveryQueue!.inspectTargetQueue({ schemaVersion: 1, scopeId, commandId })).record; },
     confirm(scopeId: string, commandId: string, ask: Parameters<NonNullable<TerminalDeliveryPort['queue']>['confirm']>[2]) {
@@ -109,7 +121,15 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options);
     await change(root, { scopeId: target.scopeId, runId: target.runId, taskId: target.taskId, attemptId: identity.attemptId, action }, options);
   } : undefined;
-  return { ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}),
+  // DW (owner 11-30): what the Run view lists for one command of the task's bound Attempt, only as applied under exactly this kind, command id and Attempt.
+  // The view is filtered (permission, revision, another bound Attempt), so it is shown to the person and never settles or releases a command.
+  const record = inspectRun ? async (identity: AttemptIdentity, kind: 'delivery' | 'adoption', commandId: string): Promise<CommandRecord | null> => {
+    const brief = (await inspectRun(root, { schemaVersion: 1, scopeId: identity.scopeId, runId: identity.runId }, options)).run?.tasks.find(task => task.id === identity.taskId)?.resultBrief;
+    const delivery = brief?.attemptId === identity.attemptId ? brief.runDelivery : null, state = kind === 'delivery' ? 'delivered' : 'adopted';
+    const receipt = delivery ? [delivery, ...delivery.receipts ?? []].find(value => value.commandId === commandId && value.state === state) : undefined;
+    return receipt?.commit && receipt.targetRef ? Object.freeze({ ref: receipt.targetRef, commit: receipt.commit }) : null;
+  } : undefined;
+  return { ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
     async preview(target) {
       const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options);
       const preview = await previewWorkspacePatch(root, identity, options);
@@ -139,6 +159,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const stat = patchStat(patch.changes, renderUnifiedDiff), files = workingTreeSource(patch.source);
       return Object.freeze({ target, identity, ...stat, source: '', base: '', proposal: '', outOfScope: [], adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
         verification: bar ? Object.freeze({ kind: bar.kind, required: bar.required }) : null, ...(files ? { workingTree: true as const } : {}) }); },
+    async assertAvailable() { await interactiveDelivery(async () => false).assertAvailable(); },
     async deliver(preview, ids, answer, permission) {
       const handlers = interactiveDelivery(answer);
       // A session that is not a verified human terminal is refused before any candidate is prepared.
@@ -150,11 +171,13 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       }, context, root, options, permission);
       return Object.freeze({ ref: delivered.plan.ref, commit: delivered.plan.commit, commandId: ids.delivery, setAside: delivered.setAside });
     },
-    async adopt(preview, delivery, targetRef, commandId, answer, verificationRunId) {
-      // `task integration-adopt --verification-run`: the verifying kind is the installation's (config, read now); the adoption application
-      // re-checks the Run, its kind, its commit and the bar against the same configuration.
-      const verificationKind = verificationRunId === undefined ? undefined : (await loadConfig(root, options)).execution?.adoption.verification?.kind;
+    async adopt(preview, delivery, targetRef, commandId, answer, verificationRunId, send) {
+      // `task integration-adopt --verification-run`: the verifying kind is the installation's (config, read now; DW: a repeat sends its first send's kind
+      // unchanged, the same whole command); the adoption application compares a repeat with its recorded command, and checks a command with no record yet
+      // (its Run, kind, commit and bar) against today's configuration.
+      const verificationKind = verificationRunId === undefined ? undefined : send?.kind ?? (await loadConfig(root, options)).execution?.adoption.verification?.kind;
       if (verificationRunId !== undefined && verificationKind === undefined) throw ErrorRegistry.createError('ADOPTION_VERIFICATION_NOT_CONFIGURED');
+      send?.sent?.(verificationKind);
       const handlers = interactiveDelivery(answer);
       await handlers.assertAvailable();
       const adopted = await handlers.adopt(root, { schemaVersion: 2, commandId, identity: preview.identity, deliveryCommandId: delivery.commandId, targetRef,

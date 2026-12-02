@@ -2,21 +2,21 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { createElement } from 'react';
-import { render } from 'ink';
+import { createElement, Fragment } from 'react';
+import { Box, render } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { shortId, clearConfigCache } from '#platform/index.js';
+import { shortId, clearConfigCache, t } from '#platform/index.js';
 import { readLocalOsIdentity } from '#adapters/index.js';
 import { ensureConfiguredTerminalIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { main } from '../../../src/surfaces/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { immediateSlashAction, liveWindowClosedText, liveWindowLines, liveWindowStatus, LIVE_WINDOW_MAX_ROWS, type LiveWindowRenderLabels } from '#surfaces/core/terminal-work/index.js';
-import { WorklinePaletteProvider, resolveWorklinePalette, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal/index.js';
+import { WorklinePaletteProvider, resolveWorklinePalette, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal/index.js';
 import { LiveWatchWindow } from '#surfaces/core/terminal-work/index.js';
-import { WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
-import { plainText, resolveRenderGlyphs, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
+import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
+import { Window, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { plainText, resolveRenderGlyphs, RenderGlyphsContext, span } from '#surfaces/core/terminal-render-ink/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
-import { WORKER_LINE_EN } from '../support/worker-line-labels.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
 import { fullSnapshot } from '../../fixtures/monitor/snapshots.js';
@@ -24,11 +24,11 @@ import { fullSnapshot } from '../../fixtures/monitor/snapshots.js';
 /** T3 L5: `/monitor` and `/tasks` as bounded modal windows. */
 const ESC = '\u001B';
 const EN = workSurfaceLabels('en'), TR = workSurfaceLabels('tr');
-const labelsOf = (work: typeof EN): LiveWindowRenderLabels => ({ live: work.live!, panel: work.panel, workerLine: WORKER_LINE_EN });
+const labelsOf = (work: typeof EN): LiveWindowRenderLabels => ({ live: work.live!, panel: work.panel, workerLine: work.workerLine, jobs: work.jobs });
 const worker = (index: number): WorkLedgerWorkerEntry => ({ schemaVersion: 1, kind: 'worker', id: `w-${index}`, scopeId: 'scope-a', taskId: `task-${index}`, process: 'running',
   provider: 'docker', authority: 'next-ledger', ordinal: index + 1 });
 const run = (index: number, extra: Partial<WorkLedgerRunEntry> = {}): WorkLedgerRunEntry => ({ schemaVersion: 1, kind: 'run', id: `r-${index}`, runId: `run-${index}`, scopeId: 'scope-a',
-  revision: index + 1, cancellationRequested: false, taskPhases: 'active:1', ...extra });
+  revision: index + 1, cancellationRequested: false, runState: { kind: 'running' }, taskPhases: 'active:1', ...extra });
 
 describe('live window content (pure)', () => {
   it('words the workers list and the combined tasks window in the session language, with an empty line before the first read', () => {
@@ -36,14 +36,15 @@ describe('live window content (pure)', () => {
       const labels = labelsOf(work);
       const rows = (kind: 'workers' | 'tasks', data: { workers: WorkLedgerWorkerEntry[]; runs: WorkLedgerRunEntry[] }) => liveWindowLines(kind, data, labels).map(line => plainText(line.spans));
       expect(rows('workers', { workers: [], runs: [] }), locale).toEqual([work.live!.empty]);
-      expect(rows('workers', { workers: [worker(0)], runs: [] })[0]).toContain('Task 1');
+      expect(rows('workers', { workers: [worker(0)], runs: [] })[0]).toContain(locale === 'en' ? 'Task 1' : 'Görev 1');
       const tasks = rows('tasks', { workers: [worker(0)], runs: [run(0, { cancellationRequested: true })] });
       expect(tasks[0]).toBe(work.panel.title); expect(tasks).toContain(work.live!.runsTitle); expect(tasks).toContain('');
       expect(tasks.at(-1)).toContain(shortId('run-0'));
       // F2-3: a generated 64-hex Run id shows its 8-character head; a human id stays whole (F2-6 `notlar-s`).
       expect([shortId('0ab01bb5'.padEnd(64, 'c')), shortId('notlar-satiri-ekle')]).toEqual(['0ab01bb5', 'notlar-satiri-ekle']);
       expect(rows('tasks', { workers: [], runs: [] }), locale).toEqual([work.panel.title, work.live!.empty, '', work.live!.runsTitle, work.live!.empty]);
-      expect(liveWindowStatus({ workers: [worker(0)], runs: [run(0), run(1)] }, labels)).toBe(locale === 'en' ? '1 workers · 2 runs' : '1 işçi · 2 iş');
+      expect.soft(liveWindowStatus({ workers: [worker(0)], runs: [run(0), run(1)] }, labels)).toBe(locale === 'en' ? '1 observed worker(s) · 2 listed Run(s)' : '1 gözlemlenen işçi · 2 listelenen iş');
+      expect.soft(liveWindowStatus({ workers: [], runs: [run(0)] }, labels)).toBe(locale === 'en' ? '0 observed worker(s) · 1 listed Run(s)' : '0 gözlemlenen işçi · 1 listelenen iş');
       expect(liveWindowClosedText({ workers: [worker(0)], runs: [run(0)] }, work.live!)).toContain('1');
     }
   });
@@ -84,21 +85,35 @@ describe('live windows in the workline', () => {
   const occurrences = (text: string, needle: string) => text.split(needle).length - 1;
 
   it('/tasks shows workers and runs together, updates in place, and Esc closes it, stops the feed and leaves the summary', async () => {
-    let count = 1, calls = 0;
-    const inspected = vi.fn(async (runId: string) => ({ runId, scopeId: 'scope-a', revision: 3, cancellationRequested: false, tasks: [{ phase: 'active' }] }) as never);
-    const view = mountWorkline({ pollMs: 20, ledger: { scopeId: 'scope-a', async listWorkers() { calls++; return report(count); }, async listRunIds() { return ['run-a']; }, inspectRun: inspected } }); mounted.push(view.instance);
-    await settle(20); view.stdin.write('/tasks\r');
-    await until(() => view.stdout.frame.includes(EN.live!.tasksTitle) && view.stdout.frame.includes('Task 1') && view.stdout.frame.includes('rev 3'), 'both lists in one window');
-    expect(view.stdout.frame).toContain(EN.live!.runsTitle); expect(view.stdout.frame).toContain('1 workers · 1 runs');
-    count = 2; await until(() => view.stdout.frame.includes('Task 2 · docker'), 'the second worker appears in the open window');
-    // In place: one row each, no card appended to the scrollback.
-    expect(occurrences(view.stdout.frame, 'Task 1 · docker')).toBe(1); expect(occurrences(view.stdout.frame, 'Task 2 · docker')).toBe(1);
-    view.stdin.write(ESC);
-    await until(() => !view.stdout.frame.includes(EN.live!.tasksHints!) && view.stdout.frame.includes('2 workers and 1 runs at the last read'), 'closed with the summary');
-    const after = calls; await settle(120); expect(calls - after).toBeLessThanOrEqual(1);
+    for (const [locale, work] of [['en', EN], ['tr', TR]] as const) {
+      let count = 0, calls = 0;
+      const inspected = vi.fn(async (runId: string) => ({ runId, scopeId: 'scope-a', revision: 3, cancellationRequested: false,
+        state: { kind: 'parked', reason: 'environment-not-ready', since: 1, failureCode: 'NOT_READY' }, tasks: [{ phase: 'active' }] }) as never);
+      const labels = { ...WORKLINE_TEST_LABELS, work: { ...WORKLINE_TEST_LABELS.work!, live: work.live, jobs: work.jobs, workerLine: work.workerLine } };
+      const view = mountWorkline({ labels, pollMs: 20, ledger: { scopeId: 'scope-a', async listWorkers() { calls++; return report(count); }, async listRunIds() { return ['run-a']; }, inspectRun: inspected } }); mounted.push(view.instance);
+      const task = locale === 'en' ? 'Task' : 'Görev';
+      await settle(20); view.stdin.write('/tasks\r');
+      await until(() => view.stdout.frame.includes(work.live!.tasksTitle) && view.stdout.frame.includes('run-a'), 'parked Run in the tasks window');
+      expect(view.stdout.frame).toContain(work.live!.runsTitle);
+      expect(view.stdout.frame).toContain(locale === 'en' ? '[parked]' : '[bekletildi]');
+      expect(view.stdout.frame).not.toContain(`${task} 1 · docker`);
+      expect.soft(view.stdout.frame).toContain(locale === 'en' ? '0 observed worker(s) · 1 listed Run(s)' : '0 gözlemlenen işçi · 1 listelenen iş');
+      expect.soft(view.stdout.frame).toContain(locale === 'en' ? 'Recorded task phases: 1 active in the Run record.' : 'Kayıtlı görev durumları: iş kaydında 1 etkin görev.');
+      expect.soft(view.stdout.frame).not.toContain(locale === 'en' ? '1 running' : '1 çalışıyor');
+      count = 1; await until(() => view.stdout.frame.includes(`${task} 1 · docker`), 'the first observed worker appears');
+      expect.soft(view.stdout.frame).toContain(locale === 'en' ? '1 observed worker(s) · 1 listed Run(s)' : '1 gözlemlenen işçi · 1 listelenen iş');
+      count = 2; await until(() => view.stdout.frame.includes(`${task} 2 · docker`), 'the second worker appears in the open window');
+      // In place: one row each, no card appended to the scrollback.
+      expect(occurrences(view.stdout.frame, `${task} 1 · docker`)).toBe(1); expect(occurrences(view.stdout.frame, `${task} 2 · docker`)).toBe(1);
+      view.stdin.write(ESC);
+      const summary = locale === 'en' ? '2 workers and 1 runs at the last read' : 'son okumada 2 işçi ve 1 iş';
+      await until(() => !view.stdout.frame.includes(work.live!.tasksHints!) && view.stdout.frame.includes(summary), 'closed with the summary');
+      const after = calls; await settle(120); expect(calls - after).toBeLessThanOrEqual(1);
+      mounted.pop()!.unmount();
+    }
   });
 
-  it('/tasks Enter opens the selected transcript and x uses the refreshed run cancellation approval; opening a card never cancels', async () => {
+  it('/tasks opens the selected transcript and confirms refreshed Run cancellation within the selected project', async () => {
     const attempt = { scopeId: 'scope-a', runId: 'run-a', taskId: 'task-0', attemptId: 'attempt-a' };
     const cancelled: unknown[][] = [], transcripts: unknown[] = [];
     let revision = 3, ready!: () => void;
@@ -121,12 +136,259 @@ describe('live windows in the workline', () => {
     await until(() => view.stdout.frame.includes(EN.live!.tasksHints!), 'tasks after denial');
     view.stdin.write('x'); await until(() => view.stdout.frame.includes('C-PROMPT'), 'cancel approval again'); view.stdin.write('y');
     await until(() => cancelled.length === 1, 'approved cancellation'); expect(cancelled).toEqual([['run-a', 9]]);
+
+    for (const instance of mounted.splice(0)) instance.unmount();
+
+    // A foreign row must retain its project identity even when its Attempt matches a local one.
+    {
+      const attempt = { scopeId: 'scope-a', runId: 'run-a', taskId: 'task-0', attemptId: 'attempt-a', generation: 1, layoutRevision: 'layout-a' };
+      const inspectTranscript = vi.fn(async () => 'ACTIVE-PROJECT-TRANSCRIPT'), cancelRun = vi.fn(async () => 'CANCELLED');
+      const source = (id: string, path: string, provider: string) => ({
+        id, path, kind: 'next-project' as const, status: 'available' as const, truncated: false, nextAfter: null,
+        workers: [{ taskId: attempt.taskId, identity: attempt, process: 'running' as const, provider, authority: 'next-ledger' as const,
+          workspace: null, handle: null, terminal: null, outputRecorded: false, patchRecorded: false, files: null, diagnostics: [] }],
+      });
+      const active = source('current', '/project-a', 'local-worker'), other = source('project-b', '/project-b', 'observed-worker');
+      let sources = [{ ...active, workers: [] }, other];
+      const ledger: WorklineLedgerPorts = { scopeId: attempt.scopeId,
+        listWorkers: async () => ({ schemaVersion: 1, observedAt: 1, scopeId: attempt.scopeId, sources, control: 'observe-only' }),
+        listRunIds: async () => [attempt.runId], inspectRun: async () => ({ runId: attempt.runId, scopeId: attempt.scopeId,
+          revision: 3, cancellationRequested: false, tasks: [{ id: attempt.taskId, phase: 'active' }], state: { kind: 'running' } }) as never,
+        inspectTranscript, cancelRun,
+      };
+      const view = mountWorkline({ pollMs: 20, ledger, labels: { ...WORKLINE_TEST_LABELS, work: { ...WORKLINE_TEST_LABELS.work!, unavailable: EN.unavailable } } });
+      mounted.push(view.instance);
+      await until(() => view.stdout.frame.includes(WORKLINE_TEST_LABELS.statusReady) && view.stdin.listenerCount('readable') > 0, 'English composer ready for input');
+      view.stdin.write('/tasks\r');
+      await until(() => view.stdout.frame.includes('1 observed worker(s) · 1 listed Run(s)'), 'observed worker and the active Run');
+      view.stdin.write('\u001b[B');
+      await until(() => />[^\n]*run-a/u.test(view.stdout.frame), 'active Run highlighted');
+      for (const workers of [1, 0]) {
+        if (workers === 0) sources = [{ ...active, workers: [] }];
+        await until(() => view.stdout.frame.includes(`${workers} observed worker(s) · 1 listed Run(s)`), 'Run without a local worker');
+        view.stdin.write('\r');
+        await until(() => view.stdout.frame.includes(EN.jobs!.transcriptTitle), 'Run transcript window without a local worker');
+        expect.soft(view.stdout.frame).toContain('No local worker record for this Run. If the work runs in another project, open that project.');
+        expect.soft(view.stdout.frame).not.toContain(EN.unavailable);
+        expect(inspectTranscript).not.toHaveBeenCalled();
+        view.stdin.write(ESC);
+        await until(() => view.stdout.frame.includes(EN.live!.tasksHints!), 'back to tasks after the unavailable transcript');
+      }
+      sources = [{ ...active, workers: [] }, other];
+      await until(() => view.stdout.frame.includes('1 observed worker(s) · 1 listed Run(s)'), 'other project worker returns');
+      view.stdin.write('\u001b[A');
+      await until(() => />[^\n]*Task 1 · observed-worker/u.test(view.stdout.frame), 'other project worker explicitly selected');
+
+      const cancelRefusal = "Cancellation can't start from this worker row. Select the Run's row.";
+      view.stdin.write('x');
+      await until(() => view.stdout.text.includes(cancelRefusal) || view.stdout.frame.includes('C-PROMPT'), 'foreign worker cancellation response');
+      expect.soft(view.stdout.text).toContain(cancelRefusal);
+      expect(t('terminal.live.workerCancelUnavailable', {}, 'tr')).toBe('Bu işçi satırından iptal başlatılamaz. İşin kendi satırını seçin.');
+      expect.soft(view.stdout.frame).not.toContain('C-PROMPT');
+      expect(view.stdout.text).not.toContain('C-PROMPT');
+      expect(cancelRun).not.toHaveBeenCalled();
+
+      const beforeForeignEnter = view.stdout.text.length;
+      const transcriptRefusal = "This worker belongs to another project. Its transcript can't be opened here.";
+      view.stdin.write('\r');
+      await until(() => view.stdout.text.slice(beforeForeignEnter).includes(transcriptRefusal) || view.stdout.frame.includes(EN.jobs!.transcriptTitle), 'foreign worker transcript response');
+      expect.soft(inspectTranscript).not.toHaveBeenCalled();
+      expect.soft(view.stdout.text).toContain(transcriptRefusal);
+      expect(t('terminal.live.workerTranscriptUnavailable', {}, 'tr')).toBe('Bu işçi başka bir projeye ait. İşçi kaydı burada açılamaz.');
+      expect(view.stdout.frame).toContain(EN.live!.tasksHints!);
+      expect.soft(view.stdout.frame).not.toContain(EN.jobs!.transcriptTitle);
+      expect(view.stdout.text.slice(beforeForeignEnter)).not.toContain(EN.jobs!.transcriptTitle);
+      inspectTranscript.mockClear();
+
+      sources = [active, other];
+      await until(() => view.stdout.frame.includes('2 observed worker(s) · 1 listed Run(s)'), 'the same Attempt from both projects');
+      expect.soft(view.stdout.frame).toMatch(/>[^\n]*Task 2 · observed-worker/u);
+      sources = [active];
+      await until(() => view.stdout.frame.includes('1 observed worker(s) · 1 listed Run(s)'), 'the observed project disappears');
+      expect.soft(view.stdout.frame).toContain('Selected item is no longer in the task list.');
+      const beforeLostInput = view.stdout.text.length;
+      view.stdin.write('\r');
+      await until(() => view.stdin.readableLength === 0, 'Enter consumed with no selection');
+      view.stdin.write('x');
+      await until(() => view.stdin.readableLength === 0, 'x consumed with no selection');
+      // The next selection proves the same key flow progressed past both lost-target actions.
+      view.stdin.write('\u001b[B');
+      await until(() => />[^\n]*local-worker/u.test(view.stdout.frame)
+        || view.stdout.frame.includes(EN.jobs!.transcriptTitle) || view.stdout.frame.includes('C-PROMPT'), 'selection after lost-target input');
+      const lostInputOutput = view.stdout.text.slice(beforeLostInput);
+      expect.soft(inspectTranscript).not.toHaveBeenCalled();
+      expect.soft(lostInputOutput).not.toContain(EN.jobs!.transcriptTitle);
+      expect.soft(lostInputOutput).not.toContain('C-PROMPT');
+      expect.soft(view.stdout.frame).not.toContain('C-PROMPT');
+      expect(cancelRun).not.toHaveBeenCalled();
+
+      inspectTranscript.mockClear();
+      expect(view.stdout.frame).toMatch(/>[^\n]*local-worker/u);
+      view.stdin.write('\r');
+      await until(() => view.stdout.frame.includes('ACTIVE-PROJECT-TRANSCRIPT'), 'active worker transcript');
+      expect(inspectTranscript).toHaveBeenCalledExactlyOnceWith(attempt);
+      view.stdin.write(ESC);
+      await until(() => view.stdout.frame.includes(EN.live!.tasksHints!), 'back to tasks after the active transcript');
+      view.stdin.write('x');
+      await until(() => view.stdout.frame.includes('C-PROMPT'), 'active Run cancellation confirmation');
+      expect(cancelRun).not.toHaveBeenCalled();
+      view.stdin.write('y');
+      await until(() => cancelRun.mock.calls.length === 1, 'active Run cancelled after confirmation');
+      expect(cancelRun).toHaveBeenCalledExactlyOnceWith(attempt.runId, 3);
+
+      sources = [active, other];
+      await until(() => view.stdout.frame.includes('2 observed worker(s) · 1 listed Run(s)') && view.stdout.frame.includes(EN.live!.tasksHints!), 'both projects after the local confirmation');
+      inspectTranscript.mockClear();
+      view.stdin.write('\u001b[A');
+      await until(() => />[^\n]*run-a/u.test(view.stdout.frame), 'active Run row explicitly selected');
+      view.stdin.write('\r');
+      await until(() => view.stdout.frame.includes('ACTIVE-PROJECT-TRANSCRIPT'), 'Run transcript uses its own worker with both sources present');
+      expect(inspectTranscript).toHaveBeenCalledExactlyOnceWith(attempt);
+      expect(cancelRun).toHaveBeenCalledExactlyOnceWith(attempt.runId, 3);
+      inspectTranscript.mockClear();
+      for (const instance of mounted.splice(0)) instance.unmount();
+
+      // The visible Run may outlast its local worker between a snapshot read and Enter.
+      const snapshot = withSurfaceSnapshot({ ...ledger, async *followEvents(signal) {
+        yield { control: 'start', scopeId: attempt.scopeId, cursors: { approval: 0, run: 0, worker: 0 } };
+        await new Promise<void>(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', () => resolve(), { once: true }); });
+      } }, async () => ({ binding: 'test-session', kinds: ['approval', 'run', 'worker'] }));
+      const tr = mountWorkline({ pollMs: 20, ledger: snapshot, labels: { ...WORKLINE_TEST_LABELS, work: { ...WORKLINE_TEST_LABELS.work!, jobs: TR.jobs, live: TR.live, unavailable: TR.unavailable } } });
+      mounted.push(tr.instance);
+      await until(() => tr.stdout.frame.includes(WORKLINE_TEST_LABELS.statusReady) && tr.stdin.listenerCount('readable') > 0, 'Turkish composer ready for input');
+      tr.stdin.write('/tasks\r');
+      await until(() => tr.stdout.frame.includes('2 gözlemlenen işçi · 1 listelenen iş'), 'both project sources through the Turkish snapshot');
+      tr.stdin.write('\u001b[B');
+      await until(() => />[^\n]*observed-worker/u.test(tr.stdout.frame), 'other project worker selected in Turkish');
+      tr.stdin.write('\u001b[B');
+      await until(() => />[^\n]*run-a/u.test(tr.stdout.frame), 'active Run highlighted in Turkish');
+      expect(inspectTranscript).not.toHaveBeenCalled();
+      sources = [{ ...active, workers: [] }, other];
+      tr.stdin.write('\r');
+      await until(() => /^│\s*İşçi kaydı(?:\s|│)/mu.test(tr.stdout.frame), 'Turkish Run transcript window after the local worker disappears');
+      expect.soft(tr.stdout.frame).toContain('Bu iş için bu projede işçi kaydı yok. İş başka bir projede çalışıyorsa o projeyi açın.');
+      expect.soft(tr.stdout.frame).not.toContain(TR.unavailable);
+      expect(inspectTranscript).not.toHaveBeenCalled();
+    }
   });
 
   it('refuses /tasks without a ledger and opens no window', async () => {
     const view = mountWorkline({}); mounted.push(view.instance);
     await settle(20); view.stdin.write('/tasks\r'); await until(() => view.stdout.text.includes('NO-LEDGER') || view.stdout.text.includes('UNWIRED'), 'refused');
     expect(view.stdout.frame).not.toContain(EN.live!.tasksTitle);
+  });
+
+  it('/tasks leaves Enter and x without a target when the selected worker disappears', async () => {
+    const attempts = ['a', 'b', 'c'].map(id => ({ scopeId: 'scope-a', runId: `run-${id}`, taskId: `task-${id}`, attemptId: `attempt-${id}` }));
+    let visible = attempts, legacy = false, legacySources = ['legacy-a'];
+    const inspectTranscript = vi.fn(async () => 'NEIGHBOUR-TRANSCRIPT'), cancelRun = vi.fn(async () => 'CANCELLED');
+    const ledger: WorklineLedgerPorts = { scopeId: 'scope-a',
+      listWorkers: async () => ({ scopeId: 'scope-a', sources: (legacy ? legacySources : ['current']).map(id => ({ id, workers: visible.map(identity =>
+        ({ taskId: identity.taskId, process: id === 'legacy-b' ? 'present-unverified' : 'running',
+          provider: legacy ? 'unknown' : 'docker', authority: legacy ? 'legacy-activity' : 'next-ledger', identity: legacy ? null : identity })) })) }) as never,
+      listRunIds: async () => attempts.map(item => item.runId), inspectRun: async runId =>
+        ({ runId, scopeId: 'scope-a', revision: 3, cancellationRequested: false, tasks: [{ id: 'task-c', phase: 'active' }], state: { kind: 'running' } }) as never,
+      inspectTranscript, cancelRun,
+    };
+    const view = mountWorkline({ pollMs: 20, ledger }); mounted.push(view.instance);
+    await settle(20); view.stdin.write('/tasks\r');
+    await until(() => view.stdout.frame.includes('3 observed worker(s) · 3 listed Run(s)'), 'initial live list');
+    view.stdin.write('\r');
+    await until(() => view.stdout.frame.includes('NEIGHBOUR-TRANSCRIPT'), 'transcript of the initial selection');
+    expect(inspectTranscript).toHaveBeenCalledExactlyOnceWith(attempts[0]);
+    view.stdin.write(ESC);
+    await until(() => view.stdout.frame.includes(EN.live!.tasksHints!), 'return to the live list');
+    visible = [attempts[1]!, attempts[2]!];
+    await until(() => view.stdout.frame.includes('2 observed worker(s) · 3 listed Run(s)'), 'initially acted-on worker leaves');
+    expect.soft(view.stdout.frame).toContain('Selected item is no longer in the task list.');
+    visible = attempts;
+    await until(() => view.stdout.frame.includes('3 observed worker(s) · 3 listed Run(s)'), 'initial worker returns');
+    view.stdin.write('\u001b[A');
+    await until(() => />[^\n]*run-c/u.test(view.stdout.frame), 'cursor wraps to last Run');
+    view.stdin.write('\u001b[B');
+    await until(() => />[^\n]*Task 1/u.test(view.stdout.frame), 'first worker explicitly reselected');
+    inspectTranscript.mockClear();
+    view.stdin.write('\u001b[B');
+    await until(() => />[^\n]*Task 2/u.test(view.stdout.frame), 'middle worker selected');
+    visible = [attempts[0]!, attempts[2]!];
+    await until(() => view.stdout.frame.includes('2 observed worker(s) · 3 listed Run(s)'), 'selected worker leaves');
+    view.stdin.write('\r'); await settle(80);
+    expect.soft(inspectTranscript).not.toHaveBeenCalled();
+    if (view.stdout.frame.includes('NEIGHBOUR-TRANSCRIPT')) {
+      view.stdin.write(ESC);
+      await until(() => view.stdout.frame.includes(EN.live!.tasksHints!), 'tasks window after unexpected transcript');
+    }
+    view.stdin.write('x'); await settle(80);
+    expect.soft(view.stdout.frame).not.toContain('C-PROMPT');
+    expect(cancelRun).not.toHaveBeenCalled();
+    expect(view.stdout.frame).toContain('Selected item is no longer in the task list.');
+    view.stdin.write('\u001b[B');
+    await until(() => />[^\n]*Task 1/u.test(view.stdout.frame), 'explicit new worker selection');
+    view.stdin.write('\r');
+    await until(() => view.stdout.frame.includes('NEIGHBOUR-TRANSCRIPT'), 'newly selected transcript');
+    expect(inspectTranscript).toHaveBeenCalledExactlyOnceWith(attempts[0]);
+    view.stdin.write(ESC);
+    await until(() => view.stdout.frame.includes(EN.live!.tasksHints!), 'return to the live list again');
+    legacy = true; visible = [attempts[2]!];
+    legacySources = ['legacy-a', 'legacy-b'];
+    const legacyView = mountWorkline({ pollMs: 20, ledger }); mounted.push(legacyView.instance);
+    await settle(20); legacyView.stdin.write('/tasks\r');
+    await until(() => legacyView.stdout.frame.includes('2 observed worker(s) · 3 listed Run(s)') && />[^\n]*Task 1 · unknown/u.test(legacyView.stdout.frame), 'first of two legacy observations selected');
+    legacyView.stdin.write('\u001b[B'); await settle(80);
+    expect.soft(legacyView.stdout.frame).toMatch(/>[^\n]*Task 2 · unknown · present-unverified/u);
+    legacySources = ['legacy-b', 'legacy-a'];
+    await until(() => /Task 1 · unknown · present-unverified/u.test(legacyView.stdout.frame), 'legacy sources reordered');
+    expect.soft(legacyView.stdout.frame).toMatch(/>[^\n]*Task 1 · unknown · present-unverified/u);
+    legacySources = ['legacy-a'];
+    await until(() => legacyView.stdout.frame.includes('1 observed worker(s) · 3 listed Run(s)'), 'selected legacy source disappears');
+    expect.soft(legacyView.stdout.frame).toContain('Selected item is no longer in the task list.');
+    inspectTranscript.mockClear();
+    legacyView.stdin.write('x'); await settle(80);
+    expect.soft(legacyView.stdout.text).not.toContain("Cancellation can't start from this worker row.");
+    expect.soft(legacyView.stdout.frame).not.toContain('C-PROMPT');
+    expect.soft(inspectTranscript).not.toHaveBeenCalled();
+    expect.soft(cancelRun).not.toHaveBeenCalled();
+    legacyView.stdin.write('\r'); await settle(80);
+    expect.soft(legacyView.stdout.frame).not.toContain(EN.jobs!.transcriptTitle);
+    expect.soft(inspectTranscript).not.toHaveBeenCalled();
+    if (legacyView.stdout.frame.includes(EN.jobs!.transcriptTitle)) {
+      legacyView.stdin.write(ESC);
+      await until(() => legacyView.stdout.frame.includes(EN.live!.tasksHints!), 'return from unexpected unavailable window');
+    }
+    legacySources = ['legacy-a', 'legacy-b'];
+    await until(() => legacyView.stdout.frame.includes('2 observed worker(s) · 3 listed Run(s)'), 'both observation sources are back');
+    expect.soft(legacyView.stdout.frame).toContain('Selected item is no longer in the task list.');
+    legacyView.stdin.write('\u001b[B');
+    await until(() => />[^\n]*Task 1 · unknown/u.test(legacyView.stdout.frame), 'legacy worker explicitly selected');
+    const tr = mountWorkline({ pollMs: 20, ledger, labels: { ...WORKLINE_TEST_LABELS, work: { ...WORKLINE_TEST_LABELS.work!, jobs: TR.jobs, live: TR.live } } });
+    mounted.push(tr.instance);
+    await settle(20); tr.stdin.write('/tasks\r');
+    await until(() => />[^\n]*Task 1/u.test(tr.stdout.frame), 'Turkish session shows the worker');
+    for (const [screen, work, feedback] of [
+      [legacyView, EN, "Cancellation can't start from this worker row. Select the Run's row."],
+      [tr, TR, 'Bu işçi satırından iptal başlatılamaz. İşin kendi satırını seçin.'],
+    ] as const) {
+      screen.stdin.write('\r');
+      await until(() => screen.stdout.frame.includes(WORKLINE_TEST_LABELS.work!.unavailable) && screen.stdout.frame.includes(work.jobs!.transcriptTitle), 'transcript unavailable for a worker without an Attempt');
+      expect(inspectTranscript).not.toHaveBeenCalled();
+      screen.stdin.write(ESC);
+      await until(() => screen.stdout.frame.includes(work.live!.tasksHints!), 'return from unavailable transcript');
+      screen.stdin.write('x');
+      await settle(100);
+      expect.soft(screen.stdout.text).toContain(feedback);
+      expect(screen.stdout.frame).toContain(work.live!.tasksHints!);
+      expect(screen.stdout.frame).not.toContain('C-PROMPT');
+      expect(cancelRun).not.toHaveBeenCalled();
+      screen.stdin.write('\u001b[B');
+      await until(() => />[^\n]*Task 2 · unknown/u.test(screen.stdout.frame), 'second legacy source selected explicitly');
+      screen.stdin.write('\u001b[B');
+      await until(() => />[^\n]*run-a/u.test(screen.stdout.frame), 'Run row selected explicitly');
+      screen.stdin.write('x');
+      await until(() => screen.stdout.frame.includes('C-PROMPT'), 'Run cancellation approval still opens');
+      expect(cancelRun).not.toHaveBeenCalled();
+      screen.stdin.write('n');
+      await until(() => screen.stdout.text.includes('C-KEPT run-a'), 'Run kept after denial');
+    }
   });
 });
 
@@ -203,16 +465,27 @@ describe('/monitor window', () => {
     view.stdin.write(ESC); await until(() => view.stdout.frame.includes('◆ deckent system · Monitor closed'), 'summary');
   });
 
-  it('an inactive monitor body ignores keys (a window below the top layer must not react)', async () => {
+  it('an inactive or covered monitor body ignores keys and retains the selected Run', async () => {
     const surface = await loadMonitorSurface(), closed = vi.fn();
     const stdout = new Screen(100, 30), stdin = keyboard();
-    const body = (active: boolean) => createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(surface.MonitorBody, {
-      load: async () => fullSnapshot, initial: fullSnapshot, intervalMs: 60_000, locale: 'en', ascii: false, palette: resolveWorklinePalette('none'), errorText: String,
-      active, onClose: closed, escapeCloses: true, minRows: 6, size: { columns: 96, rows: 12 } }) });
+    const body = (active: boolean, covered = false) => createElement(Fragment, null,
+      createElement(Box, { display: covered ? 'none' : 'flex' }, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(surface.MonitorBody, {
+        load: async () => fullSnapshot, initial: fullSnapshot, intervalMs: 60_000, locale: 'en', ascii: false, palette: resolveWorklinePalette('none'), errorText: String,
+        active, covered, onClose: closed, escapeCloses: true, minRows: 6, size: { columns: 96, rows: 24 } }) })),
+      covered ? createElement(Window, { title: [span('COVERING-WINDOW')], hints: '', position: '', onInput: () => true }) : null);
     const instance = render(body(false), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
     mountedStandalone.push(instance);
     await settle(60); stdin.write('q'); stdin.write(ESC); await settle(80); expect(closed).not.toHaveBeenCalled();
-    instance.rerender(body(true)); await settle(60); closed.mockClear(); stdin.write('q'); await settle(60); expect(closed).toHaveBeenCalled();
+    instance.rerender(body(true)); await settle(60); closed.mockClear();
+    stdin.write('2'); await until(() => stdout.frame.includes('[2 Runs]'), 'Runs tab');
+    stdin.write('\u001b[B]'); await until(() => /›[ +*]│ run-broken-quiet\s/u.test(stdout.frame), 'second Run selected');
+    instance.rerender(body(true, true));
+    await until(() => stdout.frame.includes('COVERING-WINDOW'), 'cover visible');
+    expect(stdout.frame).not.toContain('[2 Runs]');
+    stdin.write('1'); stdin.write('q'); await settle(60); expect(closed).not.toHaveBeenCalled();
+    instance.rerender(body(true));
+    await until(() => /›[ +*]│ run-broken-quiet\s/u.test(stdout.frame), 'selection survives the cover');
+    stdin.write('q'); await settle(60); expect(closed).toHaveBeenCalled();
   });
 
   it('fits a short terminal: the window never exceeds the rows it was given', async () => {
