@@ -309,7 +309,7 @@ the owner's first billed smoke call (Opus 5.5 `effort`, Sonnet 5.5 `between_tool
 
 ## Native worker tool bridge
 
-On main (unreleased, PRs #155 and #158), the common worker instruction `deckent-worker-core@6` names
+Since beta.2.1 (PRs #155 and #158), the common worker instruction `deckent-worker-core@6` names
 `edit_file`, `write_file` and `run_shell` as deckent tools for the admitted work area. The CLI runtime’s
 read-only or shell-disabled notice describes its own tools. The worker reports the actual refusal or waiting
 result from deckent’s tool, whose call still goes through the existing policy and approval checks. Frozen

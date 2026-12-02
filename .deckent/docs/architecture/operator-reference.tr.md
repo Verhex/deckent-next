@@ -146,7 +146,7 @@ bir bölümü vardır; diğer bölümler ona bağlantı verir.
   imajıyla profil ekleme önizlemesinde sunar; mevcut profiller, türler ve değerlendiriciler korunur. Değişmiş önizleme veya
   reddedilen yazım uygulanmaz. İlk kayıt mevcut registry'nin üzerine yazmaz. Etkin ayarlar `deckent config explain execution`
   ve `deckent config explain admission` ile görülür.
-- **Main’de ilk işçi denetimi (yayımlanmadı):** Kurulum ve doctor, ayarlı ilk iş türünün küçük işçi atamasını
+- **İlk işçi denetimi (beta.2.1):** Kurulum ve doctor, ayarlı ilk iş türünün küçük işçi atamasını
   ve bağlı modelini okur. Eksik gereksinim, izlenecek adımla gösterilir. Havuz hazır görünürken atama reddedilirse
   veya sınanamazsa doctor “ilgi bekliyor” bildirir.
 - **Açık CLI kurulumu:** `deckent init registry --scope <id> --provider <id> --kind <kind> --pool <id>
@@ -232,7 +232,7 @@ yolu olmadığı için reddedilir. Ayar değişikliği mevcut Run'ların değil,
 
 ### Terminalde teslim penceresi
 
-Main’de (yayımlanmadı), yazılabilir Git muhafaza klasörü reddi kişiye nedenini ve varsa izin onarım kartını
+beta.2.1’den beri yazılabilir Git muhafaza klasörü reddi kişiye nedenini ve varsa izin onarım kartını
 gösterir. Kart yalnız o klasörün yazma iznini daraltır. Her yeni karar taze yanıt bekler. Doğrulama listesinin
 sırası ve içeriği aynıysa seçiminiz korunur. Liste değişirse yeniden sorulur.
 

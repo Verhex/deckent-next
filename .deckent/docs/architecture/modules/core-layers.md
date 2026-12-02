@@ -111,20 +111,22 @@ verified events after a sequence and reports gaps; it has no runtime operation y
 `<issuer>/auditor` identity may only inspect, list and verify. A hold now carries its source: an operator hold, or a Nervous or Auditor
 safety hold that only a person at an interactive terminal lifts (`RUN_HOLD_PERSON_REQUIRED`); every resume is a sealed decision.
 
-### Access refusal reader (beta.2; writers in beta.2.1)
+### Access refusal summaries (reader beta.2, writer beta.2.1)
 
 The shared strict audit subject union reads `access-refusal-summary` v1 through store decode, seal verification, list/show/export,
-AuditFollow and Nervous re-parsing. This release has no producer, feature flag or backfill; both the audit application writer and the
-seal producer reject this subject. Existing subjects retain their schema and canonical bytes. Refusals remain best effort; this reader
-adds no seal-before-response or stop behaviour.
-Beta.2 reads `installation-rebind` v1 (four bases, fresh class, keyed opaque bindings, per-scope copies); beta.2.1 writes it.
+AuditFollow and Nervous re-parsing. Since beta.2.1 the audit application writer and the seal producer accept this subject only for a
+refusal deckent itself decided (`deckent-decision`) on a local basis at a chat or worker tool call (`canWriteAuditSubject`); CLI- and
+adapter-reported refusals are not written, and nothing is backfilled. Existing subjects retain their schema and canonical bytes.
+Refusals remain best effort and add no seal-before-response or stop behaviour.
+Beta.2 reads `installation-rebind` v1 (four bases, fresh class, keyed opaque bindings, per-scope copies); no release writes it yet, beta.2.1 included.
 
 The subject carries `operationClass` (read/write/execute/invoke/connect/authority), optional registered `operation {id, version}` and
 `tool {name, version}`, `decisionSource` (deckent-decision/cli-reported/adapter-reported), open pattern-bounded `reasonCode` and
 `evidenceBasis`, and `target {role, identity: {keyId, digest} | null}`. Codes and role/key references accept ASCII catalog tokens
 (`[A-Za-z0-9][A-Za-z0-9_.:-]*`, length from the audit limits registry); they are not names, paths or diagnostic text. The digest is
 64 lowercase hex characters, a scope/domain-separated keyed identity, never a plain target hash. Key ownership and authorised
-resolution belong to beta.2.1; null identity renders “Target not resolvable.” No target resolution is attempted by this reader.
+resolution arrive with beta.2.1: the writer keys the target with the installation's local integrity key, and an OS-user reader in the
+same installation, company and scope can match one stored invocation against it; anything else, and a null identity, renders “Target not resolvable.”
 
 `firstObservedAtMs`/`lastObservedAtMs` are observation times, distinct from the envelope's flush time; `count` is positive and
 `countBasis` exact/at-least distinguishes a total from a lower bound. `samples` holds at most the audit registry's refused-call limit
