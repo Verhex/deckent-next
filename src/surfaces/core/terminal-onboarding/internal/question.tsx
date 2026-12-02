@@ -3,7 +3,7 @@ import { Box, Text, render, useInput, usePaste } from 'ink';
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
 import { cardCopyLabels, cliCardGate, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import presentation from './presentation.json' with { type: 'json' };
-import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
+import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize, TerminalSizeProvider } from '#surfaces/core/terminal-render-ink/index.js';
 import { cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 export type OnboardingQuestion = Readonly<{ title: string; body: readonly string[]; choices: readonly Readonly<{ id: string; label: string; disabled?: boolean; detail?: readonly string[] }>[];
@@ -96,8 +96,8 @@ export async function askOnboardingQuestion(question: OnboardingQuestion, io: Cl
     return true;
   };
   let openedAt = Infinity;
-  const view = render(<OnboardingQuestionView question={question} locale={io.locale} finish={finish} work={work} known={io.known} welcome={welcome} guard={{ guardMs: presentation.cardInputGuardMs, openedAt: () => openedAt }}
-    copy={streamCardCopy((io.stdout ?? process.stdout) as NodeJS.WriteStream, cardCopyLabels(io.locale), io.env ?? process.env)} />,
+  const view = render(<TerminalSizeProvider><OnboardingQuestionView question={question} locale={io.locale} finish={finish} work={work} known={io.known} welcome={welcome} guard={{ guardMs: presentation.cardInputGuardMs, openedAt: () => openedAt }}
+    copy={streamCardCopy((io.stdout ?? process.stdout) as NodeJS.WriteStream, cardCopyLabels(io.locale), io.env ?? process.env)} /></TerminalSizeProvider>,
     { stdin: (io.stdin ?? process.stdin) as NodeJS.ReadStream, stdout: (io.stdout ?? process.stdout) as NodeJS.WriteStream,
       interactive: true, patchConsole: false, exitOnCtrlC: false });
   void view.waitUntilRenderFlush().then(() => { openedAt = performance.now(); });
