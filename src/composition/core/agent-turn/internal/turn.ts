@@ -218,11 +218,12 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const mcpTools = agentMcpToolScope(mcp, !!profile && isolatesAsSubscription(profile));
     mcpNotices = [...mcpNotices, ...mcpTools.notices];
     // LANG-CRASH (prompt v5): the reply language is the person's locale — the session's language (v32), else the service's environment, then the
-    // configured language. `propose_work`'s plan is asked in it too (the /do way: the planner reads DECKENT_LANGUAGE).
+    // configured language. Both plan paths of `propose_work` (the service's plan call and the same-turn Brain) are asked in it and seal their card's
+    // summary in it: their shared planning input carries it the /do way (the planner and the proposal admission read DECKENT_LANGUAGE).
     const language = resolveLocale(command.language, options.env ?? process.env, context.config.language);
     const planOptions = { ...options, env: { ...(options.env ?? process.env), DECKENT_LANGUAGE: language } };
     const sameTurn = native && runtime && host.planSameTurn && host.proposalViews
-      ? createChatSameTurnPlanning({ root: projectRoot, options, actor: context, witness: loaded.witness, peer, profile: native.profile,
+      ? createChatSameTurnPlanning({ root: projectRoot, options: planOptions, actor: context, witness: loaded.witness, peer, profile: native.profile,
         signal, locale: language, turnId: command.turnId, bridgeMaxBytes: runtime.limits.replayMaxBytes, create: host.planSameTurn, recheck: recheckNative,
         observe(receipt, policyRevision) {
           const role = 'stored-invocation-response', { installationId } = context, signer = host.signRefusalTarget;

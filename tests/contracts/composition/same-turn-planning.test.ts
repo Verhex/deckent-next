@@ -59,7 +59,7 @@ function snapshot(path: string, observe: (db: DatabaseSync) => void) {
   try { observe(db); } finally { db.close(); }
 }
 
-async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind' | 'sign-failure' | 'append-failure') {
+async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind' | 'sign-failure' | 'append-failure', language?: 'en' | 'tr') {
   const family = cli === 'codex' ? CODEX_FAMILY : FAMILY;
   const { meta, wire, call, draft: recordedDraft } = await recording(cli);
   const rawMask = '200.000000';
@@ -270,7 +270,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     });
   }
   const host = createHost();
-  const turnId = 'same-turn', command = { schemaVersion: 1 as const, scopeId: 's', turnId, messages: [{ role: 'user' as const, content: 'prepare a purchase' }] };
+  const turnId = 'same-turn', command = { schemaVersion: 1 as const, scopeId: 's', turnId, messages: [{ role: 'user' as const, content: 'prepare a purchase' }], ...(language ? { language } : {}) };
   const proofDir = process.env['DECKENT_K3C_PROOF_DIR'];
   async function retain(phase: string, event: Card) {
     if (!proofDir) return;
@@ -372,8 +372,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
       expect(proposal.graph).toEqual(JSON.parse(draft).graph);
       expect(proposal.source).toMatchObject({ kind: 'model', receipt: { reference: f.reference },
         contribution: { schemaVersion: 2, billingAxis: 'subscription' } });
-      expect(cards[0]?.preview).toContain(chosenBrain ? 'bu sohbetin abonelik girişiyle' : 'the subscription sign-in for this chat');
-      if (chosenBrain) expect(cards[0]?.preview).toContain('Seçtiğiniz Brain modeli chosen-brain aynı girişi paylaştığı için kullanılmadı.');
+      // The claude fixture's installation is Turkish; a session language (v32) wins for the Brain request, the card and its sealed summary.
+      const turkish = !!chosenBrain && language !== 'en';
+      expect(cards[0]?.preview).toContain(turkish ? 'bu sohbetin abonelik girişiyle' : 'the subscription sign-in for this chat');
+      if (chosenBrain) expect(cards[0]?.preview).toContain(turkish ? 'Seçtiğiniz Brain modeli chosen-brain aynı girişi paylaştığı için kullanılmadı.' : 'Your selected Brain model chosen-brain was not used');
+      if (language) { expect(preparation).toContain(`\\"language\\":\\"${language}\\"`); expect(cards[0]?.summary).toContain(language === 'en' ? 'Plan · tasks: 1' : 'Plan · görevler: 1'); }
     }
     expect(db.prepare('SELECT record FROM model_invocation_plan_usage').all()).toHaveLength(1);
     expect(db.prepare('SELECT record FROM model_invocation_spend_reservations').all()).toHaveLength(0);
@@ -567,6 +570,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   return result;
 }
 
+// v32: the session language differs from the Turkish installation; the same-turn Brain and the work card follow the session (one claude case).
+it.skipIf(process.platform !== 'linux')('claude: an English session on a Turkish installation gets an English same-turn Brain request and card', async () => {
+  await run('claude', 'deny', undefined, 'en');
+}, 45_000);
 for (const [cli, decision] of [['codex', 'allow'], ['claude', 'deny']] as const) {
   it.skipIf(process.platform !== 'linux')(`${cli}: one native subscription call produces one verified plan and person card (${decision})`, async () => {
     await run(cli, decision);
