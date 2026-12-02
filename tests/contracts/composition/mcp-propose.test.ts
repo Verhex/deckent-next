@@ -741,3 +741,20 @@ it.skipIf(process.platform !== 'linux')('119-C1 configured company boundary: sta
   await expect(f.restart()).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_SCOPE_FOREIGN' });
   expect(f.rows('SELECT * FROM attempts')).toEqual([]); expect(f.rows('SELECT * FROM dispatches')).toEqual([]); expect(f.launched).toEqual([]);
 }, 30000);
+
+describe.skipIf(process.platform !== 'linux')('the deciding rule on a plan card is read through the sealed record only (v32)', () => {
+  it('a decision record whose seal no longer verifies shows no rule; the card stays usable and its text is unchanged', async () => {
+    const { graph, budgetCeiling, requiredPermissions } = proposalFixture('business');
+    const w = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, AI_INVOKE, ...V20], mode: null, planWork: planServiceRun, brain: JSON.stringify({ graph, budgetCeiling, requiredPermissions }) });
+    personTerminal(w.env);
+    // Once the plan's approval is stored (its decision record already appended and verified), the decision row is rewritten with another rule id:
+    // its seal no longer verifies, while a plain row decode would still show the forged rule. (A writer of the ledger file can lift the append-only guard.)
+    w.exec(`DROP TRIGGER audit_events_no_update; CREATE TRIGGER forge_decision AFTER INSERT ON approvals WHEN NEW.subject_kind = 'run-create'
+      BEGIN UPDATE audit_events SET record = replace(record, 'first-run-mcp-propose-work', 'forged-rule') WHERE kind = 'authority-decision'; END;`);
+    const declined = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny');
+    expect(declined, w.evidence(declined)).toMatchObject({ card: true, status: 'error' }); expect(declined.text).toContain('the person declined');
+    expect(w.rows("SELECT COUNT(*) AS n FROM audit_events WHERE kind = 'authority-decision' AND record LIKE '%forged-rule%'")).toEqual([{ n: 1 }]);
+    const card = cardOf(declined.events)!;
+    expect(card).not.toHaveProperty('rule'); expect(card.summary).toContain('Plan · tasks: 1'); expect(JSON.stringify(declined.events)).not.toContain('forged-rule');
+  }, 180_000);
+});

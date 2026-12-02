@@ -2216,6 +2216,7 @@
         "src/engine/core/agent-turn",
         "src/engine/core/approval",
         "src/engine/core/run-proposal",
+        "src/engine/core/audit",
         "src/adapters/core/local-keyring",
         "src/adapters/core/approval-store",
         "src/adapters/core/audit-store",
