@@ -39,13 +39,13 @@ deckent doctor --json
 
 JSON'un tamamını ve süreç çıkışını okuyun. Kurulumun bitmesi başlangıç adımlarının bitmesinden ayrıdır.
 Başsız kurulum yetkiyi beklemede bırakır; kişinin tanıklı ilk terminal açılışı profil ve izin varsayılanlarını önizler.
-Main’deki yayımlanmamış sürümde kayıtlı iş türü ve havuz, küçük işçinin kabul edilebildiğini kanıtlamaz. Kurulum ve doctor, ayarlı
+beta.2.1’den beri kayıtlı iş türü ve havuz, küçük işçinin kabul edilebildiğini kanıtlamaz. Kurulum ve doctor, ayarlı
 varsayılanlardan gelen ilk iş türü için aynı model kabulünü ve bağlı giriş bilgilerini denetler. Başka iş türünün hazır
 olması bu türün hazır olduğunu kanıtlamaz. Eksik adımı söyler veya gözlemin okunamadığını bildirirler; diğer
 bağdaştırıcılar için burada ölçülmüş yerel çalışan kabulü yoktur. Hiçbiri modeli etkinleştirmez. `<tier>/<roles>` içeren
 rol komutu bir şablondur: kişi, eksik çalışan rolü de dahil olmak üzere değerleri listelenen kayıt seçeneklerinden
 doldurur.
-Komut başarıyla çıksa bile bildirilen durumu okuyun. Main’de havuz hazır görünürken ilk işçi atanamıyorsa ya da
+Komut başarıyla çıksa bile bildirilen durumu okuyun. beta.2.1’den beri havuz hazır görünürken ilk işçi atanamıyorsa ya da
 hazırlığı okunamadıysa doctor JSON’da `degraded`, CLI ve `/doctor` ekranında “Durum: ilgi bekliyor” gösterir.
 Terminal penceresi sınanmayan denetimlerin sayısını da gösterir. Eksik veya yapılandırılmamış havuz İş bölümünde
 bildirilir. Doctor, Docker kurmadan veya başlatmadan hazırlığı denetler.
@@ -82,14 +82,14 @@ kullanılamayan yalıtım alanı veya sınanmamış kontrol varsa bağımlı eyl
 paylaşmayın. Kesinti sonrası kayıtlı sonucu inceleyin; belirsiz etki çözülmemiştir, kör tekrar izni değildir.
 Mevcut derleme istenen yolu sunamıyorsa bilinen sınırlar sayfasını kullanın.
 
-## beta.2.1 yükseltmesi: yapay zekâ yürütme izni (119)
+## beta.2.1 yükseltmesi: yapay zekâ yürütme izni
 
 Yapay zekânın başlangıç kartını onaylamak eksik yürütme izni vermez. Kişi kendi sade terminalinde
 `deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview` önizlemesini açar, geniş izni
 inceler ve `--preview` yerine `--apply` kullanarak uygular. Yapay zekâ işaretli
 terminal reddedilir. Gerçek eksik hücreyi ve kurtarma komutunu `/runs`, iş ayrıntısı veya `deckent run inspect` ile okuyun.
 Servis yeniden başlamadan önce onaylanmış ama başlamamış öneri yeniden önerilir; kayıtlı iş varsa önce kişinin kendi
-izinleriyle iptal edilir. [Kurtarma ve yükseltme ayrıntıları](known-limits.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi-119).
+izinleriyle iptal edilir. [Kurtarma ve yükseltme ayrıntıları](known-limits.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi).
 
 ## Kaldırma
 

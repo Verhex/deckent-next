@@ -64,7 +64,7 @@ Alpha.62 birleşim doğrulaması geçerli config 4–6 sürümlerini dosya baytl
 
 Beta.1 bir adaydır. Sekiz kabul kapısı beta serisinde açık kalır; beta kabulü ayrıca duyurulur.
 
-Claude yerleşik eklentilerine adlarıyla değil, sınıf olarak güvenilir (owner 2026-11-11): iki guard da `path: builtin` VE tam olarak `<name>@builtin` kaynağını zorunlu tutar. Kullanıcı eklentileri, yinelenen adlar, bozuk kayıtlar ve eklenti hataları reddedilir. Bu sürümde yeni bir yerleşik ad yalnız terminaldeki araçlı tur tamamlandığında hem kaydedilir hem gösterilir. Tur iptal, zaman aşımı veya hatayla biterse ad kaydedilmez. Planlayıcı (Brain/generic) çağrıları başarıda kaydeder ama göstermez; işçi koşuları ne kaydeder ne gösterir. Yerleşik eklentiler bütün bu yollarda kabul edilmeye, kullanıcı eklentileri bütün bu yollarda reddedilmeye devam eder. Owner bu yazıcı sınırlarını beta.1.2 ve beta.2 için kabul etti; tam kapsam beta.2.1 için planlandı. beta.2, beta.2.1’in başarısız bitişler dahil plan-usage v2 gözlemlerini ve saklanmış işçi `cli.observation` satırlarını okur; plan-usage v1 yazmayı sürdürür ve yeni işçi gözlemi üretmez. Çağrı incelemesi v2 gözlemlerini, doctor ise bunları ve seçili kapsamdaki başarılı `native.headless` kayıtlarını okur. Adları yalnız her kayıt için içerik okuma izni olan çağıran görür; diğerleri sayıyı görür. İşçinin insan dökümü ve monitor kesiti yalnız sayı ile ücretli kullanım sözlerini gösterir; JSON dökümü de adları gizler. beta.2’de işçi adlarını okuma yüzeyi yoktur, doctor işçi loglarını toplamaz. Tarama tavanı veya içerik silinmesi halinde doctor geçmişin tam olmadığını söyler. Bunlar kabul edilmiş eklentilerin kayıtlı gözlemleridir; inceleme veya başarılı sonuç değildir. Makine çağrı sırasında, kayıt kesinleşmeden çökerse o çağrının eklenti veya ücretli kullanım bilgileri deckent kaydına girmez; ücret sağlayıcının faturasında görünür.
+Claude yerleşik eklentilerine adlarıyla değil, sınıf olarak güvenilir (owner 2026-11-11): iki guard da `path: builtin` VE tam olarak `<name>@builtin` kaynağını zorunlu tutar. Kullanıcı eklentileri, yinelenen adlar, bozuk kayıtlar ve eklenti hataları reddedilir. Bu sürümde yeni bir yerleşik ad yalnız terminaldeki araçlı tur tamamlandığında hem kaydedilir hem gösterilir. Tur iptal, zaman aşımı veya hatayla biterse ad kaydedilmez. Planlayıcı (Brain/generic) çağrıları başarıda kaydeder ama göstermez; işçi koşuları ne kaydeder ne gösterir. Yerleşik eklentiler bütün bu yollarda kabul edilmeye, kullanıcı eklentileri bütün bu yollarda reddedilmeye devam eder. Owner bu yazıcı sınırlarını beta.1.2 ve beta.2 için kabul etti; beta.2.1 yukarıda anlatılan işçi sayısını ve bildirimini ekler, model çağrıları ise plan-usage v1 yazmayı sürdürür. beta.2, beta.2.1’in başarısız bitişler dahil plan-usage v2 gözlemlerini ve saklanmış işçi `cli.observation` satırlarını okur; plan-usage v1 yazmayı sürdürür ve yeni işçi gözlemi üretmez. Çağrı incelemesi v2 gözlemlerini, doctor ise bunları ve seçili kapsamdaki başarılı `native.headless` kayıtlarını okur. Adları yalnız her kayıt için içerik okuma izni olan çağıran görür; diğerleri sayıyı görür. İşçinin insan dökümü ve monitor kesiti yalnız sayı ile ücretli kullanım sözlerini gösterir; JSON dökümü de adları gizler. beta.2’de işçi adlarını okuma yüzeyi yoktur, doctor işçi loglarını toplamaz. Tarama tavanı veya içerik silinmesi halinde doctor geçmişin tam olmadığını söyler. Bunlar kabul edilmiş eklentilerin kayıtlı gözlemleridir; inceleme veya başarılı sonuç değildir. Makine çağrı sırasında, kayıt kesinleşmeden çökerse o çağrının eklenti veya ücretli kullanım bilgileri deckent kaydına girmez; ücret sağlayıcının faturasında görünür.
 
 Terminal mevcut tur notunu ve bildirim yolunu kullanır. Gösterilen her ad tek satırda en fazla 128 Unicode karakterdir (CLI sürümü: 64); kesilen metin `…` ile belirtilir. Bir bildirim en fazla dört adı listeler, kalanlar için `+N tane daha` der. Birleşik tur notu mevcut 4096 karakter bütçesinde kalır, kapanış açıklamaları önce korunur; tam kimlikler başarılı çağrının özel kanıtında kalır. Bildirim tekrarı terminal süreci, kapsam, CLI sürümü ve özgün ad başına yalnız bellekte, servis host yeniden başlayana kadar önlenir; tekrar önleme ancak bildirim callback'i başarıyla dönünce başlar. Bu, ekrana tam bir kez teslim garantisi değildir. Kalıcı tekrar önleme durumu eklenmez; yeniden başlatmadan sonra ad tekrar gösterilebilir. beta.2.1 plan-usage v2 yazdıktan sonra beta.1.2’ye dönülürse bu çağrılar okunurken katı doğrulama `MODEL_INVOCATION_CORRUPT` verir. `cli.observation` içeren saklanmış işçi dökümünün tamamı beta.1.2’de okunamaz; beta.2 iki biçimi de okur.
 
@@ -539,7 +539,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **İlk kurulum ve yeni klasörler (A62):** kişinin tanığıyla tamamlanan sıfır kurulum, global kayıt yoksa kaynak olur. Eski kurulum otomatik
   kaydedilmez. Kurulu klasörde `deckent terminal attach --register --apply` çalıştırıp kaynağı onaylayın; sonra yeni klasörde `deckent` açın.
   Var olan kaynak kaydı korunur.
-- **Sağlayıcı giriş menüsü (güncel aday):** **Claude ile giriş** ve **ChatGPT ile giriş (Codex CLI)** kişinin CLI akışını
+- **Sağlayıcı giriş menüsü:** **Claude ile giriş** ve **ChatGPT ile giriş (Codex CLI)** kişinin CLI akışını
   kullanır. Ayrı tarayıcı SIWC yolu Codex CLI bağlantısı değildir. İlk abonelik onayı varsayılan olarak size ve AI aktörlerine
   açıktır; bağlı MCP istemcileri aynı AI kimliğini kullanır. Yalnız kendinize daraltabilirsiniz; arka plan/system ayrı onay ister.
   **API anahtarıyla bağlan** gizli giriş, depo, izin ve ücretli çağrı bütçesini korur. Gerçek hesap girişi ve Windows Terminal
@@ -1129,9 +1129,9 @@ Kaynak proje yeniden çalışır; ancak onu yeniden kaydetmek ve başka klasörl
 
 Kaynağın **bağlı projeleri varsa** ilk komut, her biri ayrılana kadar (`deckent terminal attach --detach <projeKimliği> --apply`)
 `PROJECT_ATTACHMENT_SOURCE_REGISTERED` ile reddedilir. Bu yol taşınmış kurulumda doğrulanmadı; bu betada orada yedekten
-geri yüklemek dışında çıkış olmayabilir. Koruma olduğu gibi kalır; bağ düzeltmesi beta.2.1 için planlanıyor. beta.2 okuyucu sürümüdür; kayıtlı kaynağı kurtarmayı düzeltmez.
+geri yüklemek dışında çıkış olmayabilir. Koruma olduğu gibi kalır. beta.2.1’de gerçek bir taşıma, aşağıdaki tanıklı taşıma komutuyla kaynağı korur; beta.2 kayıtlı kaynağı kurtarmayı düzeltmez.
 
-### Beta.2.1 kurulum bağı yazıcı adayı
+### Beta.2.1 kurulum bağı yazıcısı
 
 Makine ve doğrulanmış dosya sistemi kimliği birlikte varsa, yetkili kapsam yazısı saklanan uyumlu bağı aynı kurulum kimliğiyle yükseltebilir. Reddedilen yazı kimlik baytlarını korur ve ilk kopyayı oluşturmaz. İlk uyumlu kayıt, `identity.json` yanında `identity.pre-v3.json` olarak aynen saklanır. Olağan yedekleme ve geri yükleme iki dosyayı da taşır. Daha eski bir okuyucuya dönüş için yazıcı sürümü, durdurulmuş bağımsız bir kurulum, mevcut ve ilk kopya özetlerinin doğrulanması ve seçilen eski okuyucunun bu kaydı kabul ettiğine dair kanıt gerekir. Yönetilen geri yüklemede iki dosyanın kurulum kimliği aynı olmalıdır. `--new` ile oluşturulan kopya önceki kurulum kimliğini geri yükleyemez.
 
@@ -1148,8 +1148,8 @@ beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94)
 - `moved` kuralı politika dosyasıyla taşınır: bu kuralı içeren kopya kendisini kabul eder; aynı hesapta çalışan bir süreç
   kuralı yazabilir.
 - AI olarak işaretlenmemiş, aynı hesapta kendi terminaliyle çalışan bir ajan kişi tanığını geçer. Ajan da kişi de
-  kalıcı kayıtta aynı işletim sistemi hesabıyla ve işlem zamanıyla kaydedilir. Sınıf, dayanak ve kural kimliği ancak beta.2.1'den
-  itibaren kalıcı kayda girer.
+  kalıcı kayıtta aynı işletim sistemi hesabıyla ve işlem zamanıyla kaydedilir. Sınıf, dayanak ve kural kimliği yeniden bağlama denetim
+  kaydına aittir; bu kaydı henüz hiçbir sürüm yazmaz (beta.2.1 dahil).
 - Terminal tanığı üreticisi bulunmayan macOS'ta yalnız sade bir proje, AI çağıranlar dahil, taşınmış kurulumu tanıksız
   yeniden bağlayabilir. Sade proje; proje bağlantı referansı, `sharedRegistrationId` ve bu kurulumu veya klasörü
   (kaynak ya da kayıtlı proje olarak) adlandıran kullanıcıya ait hiçbir kayıt bulunmaması demektir; kaydı kaldırılmış
@@ -1352,7 +1352,7 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   başlığı farklı); alpha.52'nin denetim doğrulaması gölge deposunu görmez (zincirin dışındadır). Cursor kataloğu alpha.53 profilleri
   için kaydedildiyse yedeği geri yükleyin. Defter v59 ve çalışma protokolü v29 değişmedi.
 
-### beta.2.1 yükseltmesinden sonra yapay zekâ işi (119)
+### beta.2.1 yükseltmesinden sonra yapay zekâ işi
 
 İlk politika yapay zekâ yürütme izni vermez. Servisin iş tanısı bu iznin eksik olduğunu söylüyorsa,
 kişi kendi sade terminalinde (bir yapay zekâ aracının terminali dışında) önizlemeyi açmalıdır:

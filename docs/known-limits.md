@@ -64,7 +64,7 @@ Alpha.62 integration verification covers valid config versions 4–6 without rew
 
 Beta.1 is a candidate. The eight acceptance gates remain open during the beta line; beta acceptance is announced separately.
 
-Claude built-in plugins are trusted as a class, not by name (owner 2026-11-11): both guards require `path: builtin` AND source exactly `<name>@builtin`. User plugins, duplicate names, malformed entries and plugin errors still refuse. In this release a new built-in name is recorded and shown only when a terminal tool turn completes. When the turn ends by cancellation, timeout or an error, the name is not recorded. Planner (Brain/generic) calls record it on success but do not show it; worker runs neither record nor show it. Built-in plugins still pass on all these paths, and user plugins are still refused on all of them. The owner accepted these producer limits for beta.1.2 and beta.2; full coverage is planned for beta.2.1. beta.2 inspection reads plan-usage v2 observations and doctor reads those records plus successful `native.headless` metadata in the selected scope. Only callers with content-read permission for each record see names; other callers see a count. Worker human transcripts and monitor excerpts show only the count and paid-usage words; JSON transcripts hide names too. Worker names have no reading surface in beta.2, and doctor does not aggregate worker logs. Doctor is bounded and reports incomplete history after the scan ceiling or content purge. These are recorded observations of accepted plugins, not a review or a successful outcome.
+Claude built-in plugins are trusted as a class, not by name (owner 2026-11-11): both guards require `path: builtin` AND source exactly `<name>@builtin`. User plugins, duplicate names, malformed entries and plugin errors still refuse. In this release a new built-in name is recorded and shown only when a terminal tool turn completes. When the turn ends by cancellation, timeout or an error, the name is not recorded. Planner (Brain/generic) calls record it on success but do not show it; worker runs neither record nor show it. Built-in plugins still pass on all these paths, and user plugins are still refused on all of them. The owner accepted these producer limits for beta.1.2 and beta.2; beta.2.1 adds the worker count and notice described above, while model calls still write plan-usage v1. beta.2 inspection reads plan-usage v2 observations and doctor reads those records plus successful `native.headless` metadata in the selected scope. Only callers with content-read permission for each record see names; other callers see a count. Worker human transcripts and monitor excerpts show only the count and paid-usage words; JSON transcripts hide names too. Worker names have no reading surface in beta.2, and doctor does not aggregate worker logs. Doctor is bounded and reports incomplete history after the scan ceiling or content purge. These are recorded observations of accepted plugins, not a review or a successful outcome.
 
 The terminal uses its existing turn note and notice path. Each displayed name is one line of at most 128 Unicode characters (the CLI version: 64), with `…` marking a cut; a notice lists at most four names and says `+N more`. The joined turn note stays within its existing 4096-character budget, preserving closure diagnostics first; full identities remain in successful private invocation evidence. Notice suppression is in memory per terminal process, scope, CLI version and original name until the runtime host restarts, and starts only after the notice callback succeeds. It is not an exactly-once screen-delivery guarantee. No persistent deduplication state is added; names may be shown again after a restart. After beta.2.1 has written plan-usage v2, rolling back to beta.1.2 makes those invocations fail strict verification with `MODEL_INVOCATION_CORRUPT` on read. A retained worker transcript containing `cli.observation` fails as a whole on beta.1.2; beta.2 can read both formats.
 
@@ -542,7 +542,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **First installation and new folders (A62):** a fresh installation completed with the person's witness becomes the source when no global
   source is registered. Existing installations are not registered automatically. From the installed folder, run
   `deckent terminal attach --register --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
-- **Provider sign-in menu (current candidate):** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
+- **Provider sign-in menu:** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
   person's CLI flow. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
   to you and AI actors; connected MCP clients use that same AI identity. You may restrict use to yourself; background/system
   use needs separate consent. **Connect with an API key** keeps masked entry, custody, grants and priced-call budgets.
@@ -1130,11 +1130,11 @@ The source project then works again, but registering it again and attaching othe
 
 When the source **has attached projects**, the first command is refused with `PROJECT_ATTACHMENT_SOURCE_REGISTERED` until
 each one is detached (`deckent terminal attach --detach <projectId> --apply`). That path has not been confirmed for a moved
-installation; this beta may offer no way out there short of restoring a backup. The guard stays as it is; the binding fix
-is planned for beta.2.1. beta.2 is the reader release; it does not repair registered-source recovery.
+installation; this beta may offer no way out there short of restoring a backup. The guard stays as it is. In beta.2.1
+a genuine move can keep the source through the witnessed relocation below; beta.2 does not repair registered-source recovery.
 
 
-### Beta.2.1 binding writer candidate
+### Beta.2.1 binding writer
 
 An authorized scoped write can upgrade a matching retained binding when the capture includes both machine and verified filesystem identity. The installation ID is preserved. A refused scoped write keeps the identity bytes and creates no first copy. The first compatible record is retained as `identity.pre-v3.json` beside `identity.json`. Ordinary backup and restore carry both files. Deeper rollback requires the writer-capable release, a stopped plain installation, verified current and first-copy digests, and evidence that the selected older reader accepts the retained record. Managed replacement requires the same installation ID in both files. A `--new` copy cannot restore its predecessor's ID.
 
@@ -1149,7 +1149,7 @@ Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
   mount point with a constant root inode. A same-machine snapshot rollback also restores revoked policy grants.
 - The moved rule travels in the policy file: a copy carrying it accepts itself; a same-account process can write it.
 - An unmarked same-account agent with its own terminal passes the person witness. Both that agent and a person are
-  durably recorded as the same OS account plus time. Class, basis and rule id are durable only from beta.2.1.
+  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 included).
 - On macOS without a witness producer only a plain project has witness-less moved rebinding, including AI callers.
   Plain means no attachment reference, no sharedRegistrationId, and no per-user registration naming this installation
   or folder (source or entry), including unregistered history. An unrelated source for the same user does not block it.
@@ -1349,7 +1349,7 @@ in the policy file, as in every other audit record; do not put private text in r
   are titled differently); the alpha.52 audit verify does not see the shadow store (it is outside the chain). If the Cursor catalog was
   registered for alpha.53 profiles, restore the backup. Ledger v59 and runtime protocol v29 did not change.
 
-### AI work after the beta.2.1 upgrade (119)
+### AI work after the beta.2.1 upgrade
 
 The first policy does not grant AI execution permission. When a service Run diagnosis says that permission is missing,
 a person should preview it at their own plain terminal (outside an AI tool's terminal):

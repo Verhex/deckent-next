@@ -39,12 +39,12 @@ For Turkish from the first screen, pass `--lang tr` to `deckent init` and `decke
 
 Read the complete JSON and the process exit status. Installation completion is separate from onboarding completion.
 Headless setup leaves authority pending; the first witnessed terminal open previews the profile and permission defaults for
-the person. On main (unreleased), a recorded registry and pool do not prove that a small worker can be admitted. Setup and doctor check the same
+the person. Since beta.2.1, a recorded registry and pool do not prove that a small worker can be admitted. Setup and doctor check the same
 worker model admission and connected-login facts for the first-job kind from the configured defaults. Another kind being
 ready does not prove this one is ready. They name the missing step or say the observation could not be read; other
 adapters have no measured native admission here. Neither activates a model. A role command with `<tier>/<roles>` is a
 template: the person fills it from the listed registry options, including the missing worker role.
-Read the reported status even when the command exits successfully. On main, if the pool reports ready but the first
+Read the reported status even when the command exits successfully. Since beta.2.1, if the pool reports ready but the first
 worker cannot be assigned or its readiness could not be read, doctor reports `degraded` in JSON and “Status: needs
 attention” in the CLI and `/doctor`. The terminal window also shows the untested count. A missing or unconfigured
 pool is still reported in Work. Doctor checks readiness without installing or starting Docker.
@@ -83,14 +83,14 @@ unavailable sandbox or unverified check means stop the dependent action and repo
 logs. After an interruption inspect the recorded result; an unknown effect is unresolved, not permission to retry it blindly.
 Use the known limits page when the current build cannot provide the requested path.
 
-## beta.2.1 upgrade: AI execution permission (119)
+## beta.2.1 upgrade: AI execution permission
 
 An AI-approved start card grants no missing execution permission. A person uses their own plain terminal to preview
 `deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview`, reviews the broad permission,
 then applies it with `--apply` in place of `--preview`. An AI-marked terminal is refused.
 Use `/runs`, Run details or `deckent run inspect` for the real missing cell and recovery command. A proposal approved
 but not started before a service restart is proposed again; cancel its recorded Run first under the person's permissions.
-[Recovery and upgrade details](known-limits.md#ai-work-after-the-beta21-upgrade-119).
+[Recovery and upgrade details](known-limits.md#ai-work-after-the-beta21-upgrade).
 
 ## Uninstall
 
