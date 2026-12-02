@@ -1404,3 +1404,131 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
   184'te kullanım kaydı kapanışta doğrulanamazsa iki sonuç beta.2.1'in açıklanmış sınırıdır. O denemenin mühürlü olağan dökümü olmaz. Durdurulmuş kabı ve çalışma kopyası mühürsüz günlük gerekçesiyle diskte kalır; bu sürümde sonradan mühürleyen bir yol ve temizleme komutu yoktur. Kayıtlı işçi çıkışı, doğrulanmış yama, oturum açma kapasitesi ve doğrulama hakkı etkilenmez. Sonradan mühürleme ve serbest bırakma yolu ile olağan günlüğü mühürleyip gözlem hatasını ayrı bildirmek seçilmedi. 184 gereği yetkili kişi olağan Run görünümünde bu denemenin günlüğünün doğrulanamadığını görebilmelidir; bu gösterim henüz sağlanmadı. Mevcut kayıtla gösterilemezse hatayı kimin göremeyeceği belirtilerek commit öncesinde owner'a dönülür.
 
   Tanı paketinde iki satır açıklanmış sınırdır. Hazırlık kaydı okunamadığında dosya hatasının türü kaybolur. Yalnız kod kaldığında kesin neden ve iptalle çakışma doğrulanamaz. İncelemenin üçüncü koşulu için tek bir okuyucu turu daha yapılır. Birleşik sürümde kayıt yeniden okunduğunda ev dizini çok dolu reddi adı, güvenli sayıları ve uygulanabilir önerisiyle Doctor'ın JSON ve terminal çıktısında ve ilgili sağlayıcı panelinde görünmelidir. Eksik ya da tanınmayan eski bir kayıttan ayrıntı türetilmez. Koşul aynıdır: yeni ret ve yeni saklanan alan yoktur. Turu açmamak ve nedenler için yeni kalıcı kayıt eklemek seçilmedi. 200'de kabul edilen sınırlar yeniden sorulmadı. 153'ün durma tablosu commit öncesinde ayrıca owner'a gelir. Hedef tarih bu kararla belirlenmedi.
+
+<a id="owner-kararlari-2026-11-27-28"></a>
+
+## Owner kararları — 2026-11-27…2026-11-28: model açma, kullanım kaydı, kişiye ayrılmış işlemler ve tek dosyalı ayar
+
+- **beta.2.1 kapsamı, model açma, kullanım kaydı ve kalan küçük kalemler (202, 2026-11-27)**
+
+  169 olduğu gibi kalır: geçiş, kararlaştırılmış beta.2.1 işlerinin tamamı bitince yapılır ve o zamana kadar çalışan terminalde sohbetten iş başlatılamaz. Toplam süre ölçülmedi ve bu turda hiçbir hedef tarih kararlaştırılmadı. Geçişi bekletecek kalemleri tek tek işaretleyip kalanları sonraya bırakmak seçilmedi.
+
+  Model açmada bağlantı tarafına eklenen denetimlerin daraltılmasından vazgeçildi; bu, 199'daki daraltma kararının yerine geçer. İki daraltma turu da commit öncesi bağımsız okumada güvenlik bulgusuyla dönmüştü. Daraltmadan önceki geniş hâl incelemeye gider. Kabul edilen bedel: ilgisiz bir ayar ya da politika değişikliği de komutu durdurur, abonelik bağlı kalırken modelin açıldığı doğrulanamayabilir ve kişi komutu yineler. Üçüncü bir daraltma turu seçilmedi.
+
+  Kullanım kaydındaki mevcut bir kusur bu sürümde düzeltilir. Hiç başlamamış bir işçi çağrısı (kapasite, doğrulama ya da ortam beklerken) yine doğrulanmadı satırı mühürlüyor, sürdürmeden sonra gerçek günlük reddediliyor, değerlendirme erken satırda kalıyor ve çalışma alanı gerçek mühürden önce bırakılabiliyordu. Düzeltme küçüktür ama sonuçları değiştirir: değerlendirme kabul edebilir, çalışma alanı gerçek mührü bekler ve bu denemeler artık yalnız hüküm içeren bir günlük göstermez. Kusuru açıklanmış sınır olarak bırakmak seçilmedi. Düzeltmenin o gün söylenmemiş iki bedeli 204'te karara bağlandı.
+
+  201'de açık kalan gösterim için, kullanım kaydı kapanışta doğrulanamadığında yetkili kişi hatayı olağan Run yolunda saklanan bir hata satırıyla görür. Önce okuyucu, sonra yazıcı gelir. Satır monitörde ve dökümde kalır; beta.2 bu satırı reddeder. Erken satır düzeltmesi seçildiği için erken satırın bu satırın yazılmasını engellediği durum ortadan kalkar. Saklanmayan bir servis çıktısı satırı ve açıklanmış sınır seçilmedi. Satırın daha geniş bedeli 203'te onaylandı.
+
+  Run bekletme ve sürdürme seti birleşik dala girince, taşınmış ve bağ onarımı gereken bir projede yerel `deckent run hold|resume` önceki gibi önce onarmak yerine çıkış 78 ile reddediyordu. Komut yine önce onarır, sonra bekletir ya da sürdürür. Yazma kabulü başa gelir; bağ, bekletme ya da sürdürme gerçekleşmeden onarılmış olabilir. Reddi koruyup kişiden bağı önizlemesini, onarmasını ve komutu yinelemesini istemek seçilmedi.
+
+  200'de ikinci hazırlık okumasını geri getirmek için izin verilen tek deneme sonuçsuz kaldı. Okuma, hiçbir kabul sonucunun değişmemesi koşuluyla yapılamadı: tam erişimli turda yeni yol yapay zekâ yerine terminal tanığını denetliyordu ve bugün reddedilen bir tur kabul edilecekti. Kod önceki adaydaki tek hazırlık gözlemiyle kalır. Kabul edilen bedel: yeni bir engel o turda gözden kaçabilir ve izinli bir araç işlemi gerçekleşebilir; mühür, politika, onay ve iptal denetimleri sürer. Bu geçişte kimin izninin geçerli olacağını yeni bir tasarımla belirlemek seçilmedi.
+
+  Test tanımı tavanı 9.600'de kalır. Birleşik dalda 9.584 tanım vardı; model açma setiyle sayım amaçlı birleşimde sayı 9.592'ye çıkıyor ve 8 yer kalıyordu. Tavan dolunca kanıt mevcut bir testte korunur ya da iş durur. Yeni bir tavan sayısı seçilmedi.
+
+  175'teki tek yolculuk denemesi geçiş için şarttır. Geçiş bu yürüyüşü bekler ve deneme abonelik kotası harcar. Süre ve tüketim ölçülmedi. Tekrar yeni onay gerektirir. Denemeyi isteğe bağlı saymak seçilmedi.
+
+  İki küçük kalem bu sürümde olduğu gibi kalır ve açıklanmış sınırdır: `/mcp`, abonelik sohbetinin kullanmayacağı bir sunucuyu da bağlı gösterir ve sohbet bir reddi denetimin adıyla (`mcp-item-reservation`) değil genel bir cümleyle bildirir. Yalnız birini ya da ikisini düzeltmek seçilmedi.
+
+  Sohbet talimatı düzeltmesi şu etkiyle commit edilebilir: eski derlemenin kaydettiği bir sohbet turu, güncelleme ya da geri dönüşten sonra aynı kimlikle yeniden istenirse kayıtlı cevap yerine çakışma hatası alır. Yeni saklanan alan eklenmez.
+
+  Deneme ortamındaki bir sağlayıcı girişinin neden çalışmadığını araştırmak için o girişin klasöründe yalnız dosya adlarını, boyutlarını ve zamanlarını bir kez listelemeye izin verildi; içerik okunmadı ve izin kullanılarak bitti. Ardından deneme ortamında deckent'in kendi giriş klasörüne cihaz koduyla yeni giriş yapılmasına izin verildi. Söylenen bedel: eski girişi deckent bozduysa yeni giriş de düşebilir; giriş yalnız son adayın yürüyüşünde kullanılır ve yürüyüşler abonelik kotası harcar. Girişin düşme nedeni gösterilemedi. Hedef tarih, koruma durmasında süreci sonlandırma tasarımı ve giriş hatasının yeniden giriş çağrısı olarak gösterilip gösterilmeyeceği açık kaldı.
+
+- **Model açmada iki ret, tanı iletilerinin son turu ve hata satırının geniş bedeli (203, 2026-11-27)**
+
+  Model açma setinde daha önce hiçbir kararın adlandırmadığı iki ret kalır. Kesilmiş bir model kapatma işlemi, alt kayıtları görünür biçimde bitmemişken yeniden çalıştırılırsa katalog sürümü çakışmasıyla reddedilir; önceki hâl saklanan sonucu çıkış 0 ile döndürüyordu. Kişi hatayı görür ve güncel duruma göre yeni bir komut verir. İkinci ret, işçi katalog kaydı kullanımdan kalkmış bir modelin bağlanmasıdır. Önceki hâl de bu modeli reddediyordu: sohbet etkinleştirmesi yazılacaksa katalog, bildirim ve profil yazımlarından sonra, yalnız katalogdan oluşan türde ise işçi adımında. Yeni olan, sohbet etkinleştirmesi zaten güncel olan yeniden bağlanmanın da reddedilmesi ve diğer durumların planlama sırasında, ilk açma yazımından önce reddedilmesidir. Soru bu farkı ilk başta daha geniş anlatmıştı; düzeltilmiş hâl aynı gün bildirildi ve karar değişmedi. Bağlantı durur, abonelik girişi önceden yapılmış olabilir ve kişi başka bir model seçer. Doğrudan SDK'ya verilen geçersiz girdinin hata kodu değişir. Bağımsız okuma ya da inceleme bu iki retten birini kusur sayarsa düzeltilir ve owner'a bildirilir. İkisini eski davranışa döndürmek ve önce incelemeyi beklemek seçilmedi. Set commit edilip incelemeye gidebilir.
+
+  200'deki üç ret iletisine sonraki adımı eklemek için tek bir düzeltme turu yapılır. Adım yalnız tam eşleşmede ve geçici bir görünümde gösterilir; terminal geçmişine yazılmaz ve çıkışta yeniden basılmaz. Üç satırın kalan boşlukları açıklanmış sınırdır: kilidi tutan adlandırılmaz, dosya hatasının nedeni eksik kalır ve geride kalan yalnız ağ geçidi soket klasörü için adlandırılır. Okuma yine bir sorun bulursa sohbetteki adım çıkarılır; giriş panelindeki kısım kalır. Sohbetteki adımı hemen çıkarmak ve iletileri olduğu gibi göndermek seçilmedi.
+
+  202'de seçilen saklanan hata satırı daha geniş bedeliyle onaylandı. Böyle bir satır varken beta.2.1'den beta.2'ye dönülürse beta.2'nin monitörü o Run'ın tamamını göstermez, o görevin değerlendirmesi hata verir, aynı Run'daki kardeş görevler gecikebilir ve Run kenara alınabilir. Saklanmayan bir servis satırı ve açıklanmış sınır seçilmedi. Deneme ortamında cihaz koduyla bir giriş daha yapılmasına izin verildi.
+
+- **Model açmada uzlaşmayan alt kayıt, yarım kalan bağlantı ve geri gelen model (204, 2026-11-27)**
+
+  Doğrudan etkinleştirmede, adı verilen işçide ve bağlantının işçi adımında alt kayıt makbuzu çakışmasıyla verilen ret önce inceleyene gönderildi. İnceleyen eski makbuz ile güncel satır arasındaki çelişkiyi bir turda inceledi; bu sürede ret kaldı, ek kod yazılmadı ve karar owner'a döndü. Son karar inceleyenin önerisidir. Ret yalnız aynı kurulum bağlamında eşleşen bir makbuzla uzlaştırılamayan satırda kalır (çıkış 1). Aynı komut eşzamanlı bir teslimle başarıyla tamamlanmışsa, yani satır istenen durumu gösteriyor ve başka bir iş kalmamışsa, komut hiçbir şey yazmadan başarı döndürür. Sonradan yetkiyle kapatılmış bir model eski açma komutuyla yeniden açılmaz. Bir düzeltme turu yapılır; inceleyenin ikinci bulgusu aynı iştir. Yeni saklanan veri eklenmez. Kalan: uzlaştırılamayan bir satırın nedeni adlandırılamaz. Ret bu daraltılmış hâliyle owner onaylı bir rettir.
+
+  Yarım kalan bir taşıma ya da son denetim yazımından sonra bağlantıyı yeniden çalıştırmak bağlı diyebiliyordu. Bu sürümde yeniden çalıştırma bitmemiş işi tamamlamaz. Eski katalog sürümünde kalan modeli ve `deckent models activate` adımını adlandırır; kesintinin nedenini belirleyemediği için bu bir tahmindir. 183 uygulandığında bu modele gelen yapay zekâ ya da MCP isteği kişi satırı güncelleyene kadar reddedilir. Eksik denetim kaydı eksik kalır. Kalıcı bir plan kaydı, yani yeni bir saklanan anlam, seçilmedi.
+
+  Bir katalog kaydı kullanımdan kalkmış bir modeli yeniden güncel yapabiliyordu; açık etkinleştirme satırları varken işçi kabulü tanık olmadan geçiyordu ve beta.2'de de durum aynıydı. Kullanımdan kalkma geri alındığında kapsamlar taranır ve açık bir etkinleştirme varsa terminal tanığı istenir. Kabul edilen yeni ret: böyle bir kayıtta yapay zekâ araçları, MCP ve betikler reddedilir. Bağlantının ve izin taşımanın da durup durmayacağı bilinmiyor. Kalan: aynı hesaptaki bir süreç terminali taklit edebilir.
+
+- **Kullanım kaydında erken satır düzeltmesinin iki bedeli ve hata satırının genişlemesi (204, 2026-11-27)**
+
+  202'deki erken satır düzeltmesi kalır ve o gün söylenmemiş iki bedeli açıklanmış sınırdır. Birincisi: önceki bir derleme okunabilir bir erken satır bıraktıysa ve gerçek çalışma son durumuna ulaşıp okunabilir bir mühür bırakmadıysa, denemenin çalışma alanı kopyası tutulu kalır ve kişi işçi günlüğünün doğrulanamadığını görür. Bu durum yalnız bekleyip sonra çalışan denemede değil, iki teslimin yarıştığı durumda da ortaya çıkar. Bu sürümde serbest bırakma komutu yoktur; kopya yalnız kurulum kaldırılınca gider. Saklanan yama yine teslim edilebilir ya da benimsenebilir. İkincisi: yükseltmeden önce beta.2 altında bekleyen denemeler bir kez etkilenir; gerçek günlükleri bugünkü gibi reddedilir. Serbest bırakma komutu ve düzeltmeyi geri çekmek seçilmedi.
+
+  İnceleme sonrası verilen ek kararla, işi gönderen çağrı son durumuna ulaşıp okunabilir günlük bırakmadığında da (kapanış temizliği mühürden önce başarısız olduysa ya da olağan günlük yazılamadıysa) aynı saklanan hata satırı yazılır. Kişi dökümde ve monitörde işçi günlüğünün doğrulanamadığını görür. Yeni alan eklenmez. Kabul edilen bedel: satır daha çok durumda yazılır, bu yüzden yayımlanmış beta.2'ye dönüşteki etki (Run'ın eski monitörde ve sonuç özetlerinin görünmemesi) daha sık olur. Kalan: hata satırının kendisi yazılamazsa bildirim yine görünmez. Aynı akşam bir düzeltme de bildirildi: hiç başlamamış bir deneme için ilk düzeltmenin tutma ekleyebileceği söylenmişti; kaynak orada tutma olmadığını ve üç ağaçta da sonucun aynı, yalnız hüküm içeren mühür olduğunu gösterdi.
+
+- **Bağlı klasör, yapay zekâ işaret listesi ve Run bekletme seçicisi (204, 2026-11-27)**
+
+  Bir proje ayar dosyası yapay zekâ işaret listesini kısaltabiliyor ya da boşaltabiliyordu. Kurulumun listesi alt sınırdır (kurulumda liste yoksa varsayılan liste); proje dosyası yalnız işaret ekleyebilir. Kabul edilen yeni ret: projenin kaldırdığı bir işaretle çalışan süreç reddedilir. Bir işareti projede bilerek kaldırmış kişi bunu kurulum ayarında yapmalıdır. İş ayrı bir settir. Kalan: kurulum ayarı tanık olmadan kısaltılabilir ve her seçenekte aynı hesaptaki bir süreç işareti düşürebilir ya da terminali taklit edebilir.
+
+  Bağlı bir klasörde ilk yayının tanığı, sağlıklı bağlı klasörde iki bayt biçimi için de verilir: hiç taşınmamış ya da aygıt numarası onarılmış. İnceleyenin ek kontrolleri de yapılır. Kalan risk: onarımın yazacağıyla bayt bayt aynı, elle yazılmış bir dosya gerçek bir onarımdan ayırt edilemez.
+
+  Bağlı klasörde politika kurucusunu yeniden çalıştırmak için planlanan yeniden oynatma bu sürümde yapılmaz. Komut reddedilmeye devam eder (çıkış 78). Bağlı klasör iletisi `deckent terminal attach` komutunu adlandırır; bu komut aygıt numarası onarılmış bir hedefte de reddedilir. Yanlış belge düzeltilir.
+
+  Bağ onarımı gereken bir kurulumda `--id` verilmeden çalışan `deckent run hold|resume` da önce onarır, sonra listeler. Mevcut kayıtlar liste açılmadan değişir ve kişi vazgeçse de onarım kalır. Söylenen bedel: yarıda kesilen bir onarım beta.2'nin kurulumu kullanamamasına yol açabilir ve kurtarma için beta.2.1 gerekebilir. Yeni ret eklenmez.
+
+- **İşçi araç sürümünün kendiliğinden kaydı ve taklit edilebilen ret kaydı (204, 2026-11-27)**
+
+  Bu karar 114'ü daraltır: bağlı bir işçi türünün komut satırı aracı sürümünün kendiliğinden yeniden kaydı beta.2.1'de yer almaz ve yazılmış kod atılır. Açıklanmış sınır: bağlı türün kayıtlı sürümü kendiliğinden güncellenmez. Elle bağlama bugünkü gibi çalışır; aynı kayıt dosyasını okuyabilir, yazmak için kişinin terminalde olması gerekir. Eski bir kayıt bir modeli listeden düşürebilir ya da bir Run'ı reddedebilir.
+
+  Aynı işletim sistemi kullanıcısı, Doctor'ın ve sağlayıcı panelinin okuduğu sandbox ret kaydını taklit edebilir. Bu açıklanmış sınırdır; kod değişmez ve bilinen sınırlara yazılır.
+
+- **Kişiye ayrılmış işlemler ve işaretli terminal (205, 2026-11-28)**
+
+  Önceki kararlar gereği kapalı bir izin modunu açmak Workline'da da işaretsiz bir terminal ister; işaretli `--full-access` reddi `AUTHORITY_WITNESS_REQUIRED` olur. Yeni teslim, benimseme ve geri alma da işaretsiz bir terminalde `y` ister: doğrudan, kuyrukta ve Workline'ın teslim penceresinde. Önizleme ve kuyruk bileti kalır. Sınır: kuyrukta işareti istemci denetler; servis bağlanan tarafın işaret sınıfını göremez. Bu bölüm soru olarak değil, bilgi olarak iletildi.
+
+  Kapalı kipi açma ve teslim dışında 21 kişiye ayrılmış işlem ailesi incelendi. Kontrollü otonomi için Workline işaretli bir terminalde de açılır; kişiye ayrılmış işlemler ise işaretli süreci kendileri reddeder. Sohbet, izleme, devredilmiş onaylar ve politikanın izin verdiği iş sürer; kendi yetkisini genişletme, politika, gizli bilgiler ve bütçeler işaretsiz terminal ister. Bu, 10 Kasım'daki yapay zekâ yetkisi tabanıyla uyumludur. Kişiye ayrılmış aileler işaretli bir süreci ortak yazıcılarında hem Workline'da hem düz komutlarda reddeder. Beş servis işlemi bağlanan tarafın işaret sınıfını ister; bu yeni bir girdidir. Boyut ve takvim etkisi iş başlamadan önce ölçülüp owner'a bildirilir. Workline'ı işaretli terminalde hiç açmamak ve bu sürüm için iki kurala istisna vermek seçilmedi.
+
+  Tek istisna `deckent policy revoke`'tur. Politika yönetiminde açık bir istisna olarak kişi kendi kalıcı iznini işaretli bir terminalden geri alabilir ve aynı hesaptaki işaretli bir araç bu geri almayı onun adına onaylayabilir. İşlem yalnız daraltır. Bu komutu işaretli terminalde kapatmak seçilmedi.
+
+- **Model kullanım izni taşımasında komut makbuzu (206, 2026-11-28)**
+
+  Model kullanım izninin taşıdığı katalog kaydı önce mevcut komut makbuzunu okur. Tamamlanmış bir komut aynı kapsam ve komut kimliği, aynı çağıran kimliği ve aynı istekle yeniden çalıştırılırsa kayıtlı sonuç yeniden oynatılır; çağıran ya da istek değişmişse komut çakışması döner. 204'teki geri gelen model için tanık kuralı değişmez. Core'da birleştirme katmanındaki model kullanım izninden motor katmanındaki model etkinleştirmesine bağımlılığın mimari bağımlılık haritasında tek satırla bildirilmesi, bağlantısı ve bir doğrulama turuyla birlikte onaylandı.
+
+- **Kurulum ve proje ayarının tek dosya olduğu düzen (207, 2026-11-28)**
+
+  Proje ev dizininde çalıştığında kurulum ve proje ayarı tek dosyadır. Bu düzende önceden var olan kusurlar vardı: yazma anındaki ön koşul (bellek açma aşaması) projenin eski kopyasını görebilir, planlayıcı ortak dosyayı proje katmanı olarak da doğrulayıp yanlış ret verebilir (ör. `terminal.defaultModel`), yazıcının ezilme bildirimi yanlış olabilir ve bağlantılı bir üst klasör iki yol adının tek dosyayı göstermesine yol açar. Bu kusurlar beta.2.1'de, işaret listesi alt sınırı setinden sonra ayrı bir kartla düzeltilecekti; o set bunu beklemeden ilerler. Açıklanmış sınır yazıp beta.2.2'de düzeltmek o gün seçilmedi. 211 bu kararı değiştirdi.
+
+<a id="owner-kararlari-2026-11-29-12-02"></a>
+
+## Owner kararları — 2026-11-29…2026-12-02: hız, kart çıkışları, beta.2.1'in kapanışı ve yayımı
+
+- **beta.2.1'i hızlandırma seçenekleri (208, 2026-11-29)**
+
+  beta.2.1'in çok daha hızlı çıkabileceği değerlendirildi ve iki hızlandırma sunuldu; ikisi de seçilmedi. Kişiye ayrılmış işlemler kartı beta.2.1'de kalır. İnceleme turları bugünkü gibi sürer ve her bulgu kapanır. Kartı beta.2.2'ye almak ve turlarda yalnız ciddi bulguları kapatmak seçilmedi. 212 ve 213 bu kuralı beta.2.1 için sonradan daralttı.
+
+- **Tek dosyalı düzende projeye yönelik yazma ve teslim penceresi bulguları (209, 2026-11-29)**
+
+  Kurulum ve proje ayarının tek dosya olduğu düzende projeye yönelik bir yazma kurulum yetkisi ister. Yazma kurulum dosyasına düştüğü için genel kurulum yazma yetkisi değerlendirilir ve kurulum katmanının kuralları doğrular. Kurulumu yapan kişi bu yetkiye zaten sahiptir. Yalnız proje yetkisi olan bir kişi ya da bir yapay zekâ önerisi orada reddedilir. Proje yetkisini koruyup kural başına proje sınırları eklemek seçilmedi; bu yol sonu belirsiz turlar gerektiriyordu.
+
+  205'te bildirilen işaretsiz terminal kuralını uygulayan kart kendi kapsamıyla commit edilir. Teslim penceresindeki sonuç uzlaştırma bulguları beta.2.1'de ayrı bir karta gider. 211 bu kararın teslim zamanını değiştirdi.
+
+- **Kartların yaratmadığı bulgular (210, 2026-11-30)**
+
+  Tek dosyalı ayar kartının ve kişiye ayrılmış işlemler kartının bağımsız okumaları, kartların yaratmadığı ve ana dalda zaten bulunan bulgular da gösterdi. Tek dosyalı ayarda iki bulgu: yapay zekâ dosya düzenleyicisi ve açık Bubblewrap görünümü kurulum köküne ya da projenin ayar klasörüne ikinci bir yol adıyla ulaşabiliyor. Kişiye ayrılmış işlemlerde dört bulgu: kaldırma seçicisi gösterilenden geniş, aynı revizyon etiketi değişmiş içerikle kalabiliyor, servisin ilk `/proc` okumasından önce süreç kimliği yeniden kullanılabiliyor ve karar belirteci olmayan bir soket izni onarıma ulaşamıyor. Her biri beta.2.1'de tam ön koşuluyla İngilizce ve Türkçe bilinen sınırlara yazılır; düzeltmeleri beta.2.2'de ayrı bir karttır. Kartların yarattığı ya da genişlettiği bulgular eskisi gibi beta.2.1'de düzeltilir.
+
+- **Tek dosyalı ayar kartı beta.2.2'ye (211, 2026-12-01)**
+
+  Kartın çıkış kuralı devreye girdi: son okuma üç yüksek bulgu gösterdi, bunlardan ikisini son tur getirmiş, birini kötüleştirmişti; son dört okumanın her birinde kartın getirdiği ya da kötüleştirdiği bulgu sayısı 9 ile 13 arasındaydı. Kart beta.2.2'ye ertelenir ve açıklanır. Dalı ve yedeği saklanır. Ana daldaki dört tek dosya kusuru, 209'daki kurulum yetkisi boşluğu ve 210'daki iki tek dosya bulgusu beta.2.1 birleşiminde tam ön koşullarıyla İngilizce ve Türkçe bilinen sınırlara yazılır. Bu, 207'yi ve 209'un teslim zamanını değiştirir. Kartı yol adı eşitliğine daraltmak ve bir tur daha yapmak seçilmedi. Birleşim ve yayım yine owner onayı ister.
+
+- **Kişiye ayrılmış işlemler kartının ikinci çıkışı (212, 2026-12-01)**
+
+  Kartın çıkış kuralı ikinci kez devreye girdi. Son okuma, son turun getirdiği bir yüksek ve bir orta bulgu ile on birinci turdan beri süren bir orta bulgu gösterdi. Kart beta.2.1'de kalır ve dört bulgu kartta düzeltilir. Birincisi: izin açıkken tam erişimli başlangıç, servisin elindeki başlatma kanıtı yerine başlatan sürecin o anki ortamına bakıyordu; servis bu kanıtı yeni bir kayıt yazmadan doğrulamalıdır. İkincisi: kapanmış bir kartta daha eski sonuç süresi doldu sonucunu ezip ekranda kaydedildi gösterebiliyordu. Üçüncüsü: kartın eklediği salt okunur defter açılışı bazı koşullarda SQLite'ın yardımcı dosyasını oluşturabiliyordu. Dördüncüsü: üç zamanlama sabitlenmemişti. Yardımcı dosya bulgusu düzeltilemezse owner'a döner.
+
+  Yalnız aynı kişinin birebir aynı ikinci cevabı açıklanmış sınırdır; bu, 208 ve 210'a yalnız bu satır için açık bir istisnadır. Açık kartta kartı açan kişi aynı süreç kimliğiyle, kart kapandıktan sonra aynı kişinin yetkili başka bir süreci aynı komut kimliği ve içerikle ikinci bir cevap gönderebilir. Bu istek kartın eklediği okumalar sürerken kartı kaçırırsa geçmiş kayda düşer ve kişi oturum izninin doğrulanamadığını görür. Aynı sonuç ana dalda da vardı; ek okumalar olasılığını artırır ve gerçek sıklığı ölçülmedi. İkinci cevap izni değiştirmez. Önceden var olan iki bulgu 210'a göre bilinen sınırlara yazılır: kartı ilk yanıtlayan süreç sonuç iletilmeden önce son yetki kontrolünden geçmez ve daha önce kaydedilmiş tam erişim tercihiyle yapılan başlangıçta kişi doğrulaması yoktur. Bu satır dahil her şeyi düzeltmek ve kartı beta.2.2'ye almak seçilmedi.
+
+- **beta.2.1'in kapanışı ve sonraki yön (213, 2026-12-02)**
+
+  beta.2.1 hızla toplanıp yayımlanır; ona daha fazla zaman ayrılmaz. Yön: deckent, paralel ajanları denetim altında çalıştırmak için kolay ve sağlayıcıdan bağımsız bir katmandır. Sıradaki iş Windows ve Mac için masaüstü uygulaması, iyi bir arayüz, akış ve kullanıcı deneyimidir. Hatalar ve geri bildirimler yayımdan sonra düzeltilir.
+
+  Kişiye ayrılmış işlemler kartı ve teslim penceresi kartı için yeni bağımsız okuma turu açılmaz; süren turları biter. Kalan bulguları İngilizce ve Türkçe bilinen sınırlara yazılır. Bu, beta.2.1 için 208'deki her bulgunun kapanması kuralının yerine geçer. Birleşime hemen şunlar alınır: model açma düzeltmelerini, geri gelen model tanığını ve yarım kalan bağlantının doğru iletisini taşıyan dal, işaretsiz terminal kuralı, kişiye ayrılmış işlemler, teslim penceresi, 211'deki tek dosya sınır metni ve süre sınırına yakın bir test satırının ele alınışı. Ardından bir tam test paketi, birleşim commit'inde inceleme, ikinci sağlayıcı yürüyüşü, PR ve hosted CI gelir. Birleştirme yine owner onayı ister.
+
+- **Son yürüyüş, mod geçişi sınırı, kurulum düzeltmesi, yayım ve temizlik (214–218, 2026-12-02)**
+
+  214: 175'teki ikinci sağlayıcı yolculuğunun ikinci yürüyüşüne aynı sınırlarla izin verildi: en çok beş sohbet isteği ve bir işçi işi. Yürüyüş, mevcut abonelik girişini kullanan `deckent models connect` bağlantı yoluyla yapılır. Terminaldeki sağlayıcı menüsü mevcut bir girişi yeniden kullanamıyor; bu beta.2.2'nin ilk işidir.
+
+  215: Birleşimde verilen karar beta.2.1'de açıklanmış sınır olarak kalır: işaretli bir süreç, daha sıkı olan da dahil her mod geçişinde reddedilir. Daha sıkı geçişe izin vermek beta.2.2 için planlandı.
+
+  216: Etkileşimli kurulumdaki `PERMISSION_MODE_CONFLICT` hatası yayımdan önce düzeltilir; sınır olarak açıklanmaz.
+
+  217: PR #184'ün birleştirilmesine ve bakım ekibinin kurulumlarının beta.2.1'e geçirilmesine izin verildi. beta.2.1, 2 Aralık'ta yayımlandı (PR #184, birleştirme `81fc02f89`).
+
+  218: Ardından bir temizlik turu yapılır: tüm belgeler güncellenir, eski uzak dallar silinir ve gereksiz PR'lar kapatılır. Yeni iş bundan sonra belirlenir.
