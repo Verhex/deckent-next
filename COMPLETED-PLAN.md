@@ -32,6 +32,8 @@ Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kayde
 
 PLAN'dan taşınan beta.2.1 planı (2026-12-02, sürümden önceki metin):
 
+3. **Masaüstü + ajan organizasyonu:** owner 2026-10-18 masaüstünün 17 dilimini beta kapsamına aldı; 2026-10-23 masaüstü tasarım şeridini iptal edip önce yedi çekirdek katmanı istedi. Masaüstü geliştirmesi orkestrasyon katmanları kapandıktan sonra başlar; tanıtım owner'ın kabul ettiği masaüstünü bekler. On yedi dilim [yol haritasının masaüstü bölümündedir](.deckent/docs/plan/roadmap-2026-10-15.md#masaustu): önce karne, havuz ve olay akışı, dilim 4'ten sonrası bağımlılıkla. Altı AJAN-ORG sorusu owner 2026-10-16'da cevaplandı ([karar](.deckent/docs/decisions/owner-decisions.md#karar-2026-10-16)).
+
 **Beta.2.1 sırası (2026-11-20):** Owner'ın hedefi kendi işini yalnız deckent terminalinde yürütmek: sohbet → plan kartı → işçi → teslim. İlk kapalı teknik davet, kurulu adayda tek Codex aboneliğiyle bu uçtan uca yolculuğa bağlı (165a). Tek sürümün geçiş onayları tüm işlerin bitmesini bekler. Her geçiş ayrı, açık owner onayına bağlıdır (169). Adayın geniş kanıtı iki Node sürümünde hosted CI. Yerel tam test paketi koşmaz (170). [Kararlar](.deckent/docs/decisions/owner-decisions.md#owner-kararlari-2026-11-17-20-beta21)
 
 | beta.2.1 | Kapı 5; kurulum bağının kalıcı düzeltmesi | beta.2 yayımlandı (2026-11-15); kanıt [COMPLETED-PLAN](COMPLETED-PLAN.md)'da | beta.2.1: bağ yazıcıları, bağlı klasörlü kaynağın kişisiz onarımı, ek kullanım kaydı, kendiliğinden açılan listeler (112), imaj yenileme kapsamı ve Docker onarım yolu (114), sohbet önerisinin ilerlememesi (119; C4 geçici servis tanısı ve kişi kurtarma yüzeyleri adayda, kurulu yürüyüş/kabul açık), yürüyüş düzeltmeleri (123), abonelik işçisi kartları (124; iki N1 denemesi geçişten sonra, 151); defter sürümü yükselmez |
@@ -108,6 +110,7 @@ PLAN'dan taşınan durum notu (2026-12-02):
 
 **Durum (2026-10-30):** 1–5 alpha.58 ile yayımlandı (main `0ba89deab`; 1–2 PR #122, 3–4 ve yan oturum paket 1 F1/F3/F4/F6 PR #123; Node 26.13.0 bu sürümle). 3 evet/hayır harfleri ortak soru sözleşmesinden, tek seçimli kartta gösterilen rakam o satırı cevaplar, RESTART-HUNT yarışı taze describe ile; 4 BeUser başlangıç durumu portu (`beuser-arrange-2`) ve walker düzeltmeleri; şablondan geniş sağlanan profil kişi tanığı ister (`1404a78f8`). 6 açık.
 Alpha.58 ile yürütülen BeUser denemesi üç yolculukta hatalı persona-stuck RED verdi; harness düzeltmesi alpha.59 paket 1'de, yolculuk kabulü yok.
+**Tarihsel alpha.59–alpha.61 (owner 2026-10-30…11-02; PR #124, #125–#131, #132):** ayrıntılı kayıt, ölçümler ve açık takipler [COMPLETED-PLAN](COMPLETED-PLAN.md)'da; ürün ayrıntıları [CHANGELOG-alpha.md](CHANGELOG-alpha.md)'da. alpha.60 kapsamı 2026-11-01'de donduruldu; o tarihte dört yolculuk ve owner terminal testi betadan önceye alınmıştı. Owner 2026-11-11 ile bu kabul kapıları beta sürecindedir; kapanış kanıtı yok.
 
 ## alpha.57 — 2026-10-29 (PR #120 + #121, merge `7c624d18d`; defter v73, runtime protocol v29)
 
