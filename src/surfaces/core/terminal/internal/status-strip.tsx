@@ -22,6 +22,8 @@ interface StatusStripProps {
   readonly mode?: PermissionMode | undefined;
   /** T2: the session's cycle stop (`ask-edits` is standart with the preference); the row shows its mark and word. */
   readonly stop?: PermissionModeStop | undefined;
+  /** The last mode read failed (the row names that instead of a mode). */
+  readonly modeUnread?: boolean | undefined;
   readonly selfSource?: boolean | undefined;
   /** A chat turn runs and Esc cancels it now (TL-A D5). */
   readonly cancellable?: boolean | undefined;
@@ -32,7 +34,7 @@ interface StatusStripProps {
 }
 
 /** One inline text node measured against live terminal width; no wrapping or stale lines on resize (legacy f18d53fb8, row 7143). */
-export function StatusStrip({ target, model, provider, state, busy, queued, notice, labels, mode, stop, selfSource, cancellable, reasoning, context }: StatusStripProps) {
+export function StatusStrip({ target, model, provider, state, busy, queued, notice, labels, mode, stop, modeUnread, selfSource, cancellable, reasoning, context }: StatusStripProps) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs();
   const known = useHumanTextSecrets(), identity = model ? provider ? `${model} (${provider})` : model : '';
   // Mask the complete identity before splitting or dropping it; a known secret can span both names.
@@ -43,7 +45,7 @@ export function StatusStrip({ target, model, provider, state, busy, queued, noti
   const [since, setSince] = useState<number | null>(null);
   useEffect(() => { setSince(busy ? Date.now() : null); }, [busy]);
   const segments = worklineStatusSegments({ scope: target, model: unchanged ? model : projected, provider: unchanged ? provider : undefined, state, busy, spinner: glyphs.spinner[frame % glyphs.spinner.length],
-    elapsedMs: since === null ? undefined : Date.now() - since, queued, notice, labels, mode, selfSource, cancellable, stop, modeMark: stop ? glyphs.mode[stop] : undefined });
+    elapsedMs: since === null ? undefined : Date.now() - since, queued, notice, labels, mode, selfSource, cancellable, stop, modeUnread, modeMark: stop ? glyphs.mode[stop] : undefined });
   const separator = ` ${glyphs.separator} `;
   const reasoningSegment: StatusSegment | null = reasoning ? Object.freeze({ id: 'reasoning', text: reasoning, role: 'muted' as const, priority: 48, droppable: true, shrink: false }) : null;
   const contextSegment: StatusSegment | null = context ? Object.freeze({ id: 'context', text: context, role: 'muted' as const, priority: 47, droppable: true, shrink: false }) : null;

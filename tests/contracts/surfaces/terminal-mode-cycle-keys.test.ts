@@ -7,6 +7,7 @@ import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/
 import { span } from '#surfaces/core/terminal-render/index.js';
 import { Window, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 
 // T2 T-MODE-CYCLE on the real interactive workline (in-memory TTY): Shift+Tab and Alt+M step the mode through the port only while the composer
 // owns the keyboard and no turn runs; a running turn keeps its mode (as a queued `/mode` does), so the status row never disagrees with it.
@@ -55,6 +56,17 @@ describe('Shift+Tab / Alt+M ownership (T2 T-MODE-CYCLE)', () => {
     mountedView.stdin.write('abc');
     await settle(120);
     expect(reads).toBe(1);
+    // A first mode read the service refuses is said on the same row (never an unread mode, never stuck on "starting"); /mode reads it again.
+    let refuse = true; const unread = worklineLabels('en', '').mode!.unread!, failedRows: string[] = [];
+    const refused = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, statusStarting: 'STARTING', mode: worklineLabels('en', '').mode },
+      permissionMode: { ...permissionMode, inspect: async () => { if (refuse) throw new Error('MODE-READ-REFUSED'); return permissionMode.inspect(); } } },
+      200, { onFrame: frame => { failedRows.push(...rows(frame)); } });
+    mounted.push(refused.instance);
+    await until(() => failedRows.length > 0 && failedRows.at(-1)!.includes(unread), 'ready row naming the unread mode');
+    expect(failedRows.every(row => row.includes(unread) && !row.includes('standard'))).toBe(true);
+    refuse = false; refused.stdin.write('/mode\r');
+    await until(() => (failedRows.at(-1) ?? '').includes('standard'), 'mode read again');
+    expect(failedRows.at(-1)).not.toContain(unread);
   });
 
   it('does nothing while a turn runs; the mode changes only after the turn', async () => {
