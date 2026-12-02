@@ -69,7 +69,8 @@ Kişinin bu klasörde `deckent` açıp başlangıç ekranlarını tamamlamasın�
 - Kaldırmayı, kademesini, `--force`, `--disable-unit` ve yedek parolasını kendisi onaylamak. Kurulum adını bilmek yetki
   vermez; `--yes` terminalindeki kişinin yerini almaz.
 
-Kişi adımları tamamlayınca `deckent doctor --json` çalıştırıp kalan hata ve uyarıları aynen bildirin. Kapsamı,
+Kişi adımları tamamlayınca `deckent doctor --json` çalıştırıp kalan hata ve uyarıları aynen bildirin. Kurulum durumunu ve
+`summary.checks` içindeki ilk işçi denetimini ayrı okuyun. Kapsamı,
 paket dosyasının sürümünü, biten adımları, kişiyi bekleyen adımları ve sıradaki eylemi söyleyin. Doctor yeşili kurulum
 kanıtıdır; sonraki ERP/CRM operasyonunun veya işçi çıktısının kabulü değildir.
 
@@ -80,6 +81,15 @@ Tanık ya da politika reddi, kişinin sunulan karttan karar vermesini gerektirir
 kullanılamayan yalıtım alanı veya sınanmamış kontrol varsa bağımlı eylemi durdurup nedeni bildirin. Sır taşıyan ham günlükleri
 paylaşmayın. Kesinti sonrası kayıtlı sonucu inceleyin; belirsiz etki çözülmemiştir, kör tekrar izni değildir.
 Mevcut derleme istenen yolu sunamıyorsa bilinen sınırlar sayfasını kullanın.
+
+## beta.2.1 yükseltmesi: yapay zekâ yürütme izni (119)
+
+Yapay zekânın başlangıç kartını onaylamak eksik yürütme izni vermez. Kişi kendi sade terminalinde
+`deckent policy upgrade --template current --only ai-execution --scope SCOPE_ID --preview` önizlemesini açar, geniş izni
+inceler ve `--preview` yerine `--apply` kullanarak uygular. Yapay zekâ işaretli
+terminal reddedilir. Gerçek eksik hücreyi ve kurtarma komutunu `/runs`, iş ayrıntısı veya `deckent run inspect` ile okuyun.
+Servis yeniden başlamadan önce onaylanmış ama başlamamış öneri yeniden önerilir; kayıtlı iş varsa önce kişinin kendi
+izinleriyle iptal edilir. [Kurtarma ve yükseltme ayrıntıları](known-limits.tr.md#beta21-yükseltmesinden-sonra-yapay-zekâ-işi-119).
 
 ## Kaldırma
 

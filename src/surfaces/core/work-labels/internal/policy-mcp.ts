@@ -1,6 +1,7 @@
 import type { PanelLine } from '#surfaces/core/terminal-panels/index.js';
+import { modelActivateCommand } from '#surfaces/core/cli-human/index.js';
 import type { ModelConnectResult, McpCapabilityPreview, McpCapabilityRequest, McpCapabilityView } from '#domain/index.js';
-import { t, type ConfigLoadOptions, type Locale, messageText } from '#platform/index.js';
+import { headlessGovernedUseText, t, type ConfigLoadOptions, type Locale, messageText } from '#platform/index.js';
 
 export interface McpCapabilityHandlers {
   listMcpCapabilityScopes(root: string, options: ConfigLoadOptions): Promise<readonly string[]>;
@@ -40,10 +41,15 @@ function modelConnectPullWords(locale: Locale, subscription = false) {
     notInCatalog: subscription ? t('models.connect.pull.notInCatalogSubscription', { model: '{model}' }, locale) : t('models.connect.pull.notInCatalog', { model: '{model}' }, locale) };
 }
 
+/** K4: another model of this channel still on at an older catalog revision (the connect did not carry it), with the exact step that updates it. */
+export const staleActivationLines = (result: ModelConnectResult, locale: Locale): PanelLine[] => (result.staleActivations ?? []).flatMap(({ reference, ...row }) => [
+  { label: t('tui.provider.model.field.notCarried', {}, locale), tone: 'warning' as const, text: `${reference.modelId}: ${t('model.invocable.stale', {}, locale)}` },
+  { label: '', tone: 'muted' as const, text: modelActivateCommand(reference, { scope: result.scopeId, revision: row.activationRevision, digest: row.bindingDigest, catalog: row.catalogRevision }, locale) }]);
 /** The connection's result as the window's rows: the model, what each governed step did, the key's name, spending and the service.
  * PV 2d: `billing` (the registry class of the connection) words a subscription as its CLI login and usage quota, never as a local server. */
 export function modelConnectLines(result: ModelConnectResult, label: string, locale: Locale, billing?: 'subscription' | 'local' | 'metered'): PanelLine[] {
   const subscription = billing === 'subscription';
+  const limit = result.cli?.governedUse ? headlessGovernedUseText(locale, result.connection) : null;
   const step = (state: string) => state === 'written' ? t('models.connect.step.written', {}, locale) : state === 'present' ? t('models.connect.step.present', {}, locale)
     : t('models.connect.step.skipped', {}, locale);
   return [...(result.models ?? []).map(model => ({ label: '', text: modelConnectPullWords(locale, subscription)[model.state].replace('{model}', model.nativeId) })), { label: t('tui.provider.model.field.model', {}, locale), text: label },
@@ -57,9 +63,11 @@ export function modelConnectLines(result: ModelConnectResult, label: string, loc
       text: result.carriedModels.map(reference => reference.modelId).join(', ') }] : []),
     ...(result.notCarried.length ? [{ label: t('tui.provider.model.field.notCarried', {}, locale), tone: 'warning' as const, text: t('models.connect.notCarried', {
       models: result.notCarried.map(item => `${item.reference.modelId} (${item.code})`).join(', ') }, locale) }] : []),
+    ...staleActivationLines(result, locale),
     ...(result.tariff === 'unmetered' ? [{ label: t('tui.provider.model.field.spend', {}, locale), text: subscription ? t('models.connect.subscription', {}, locale) : t('models.connect.unmetered', {}, locale),
       tone: subscription ? 'muted' as const : 'warning' as const }] : []),
     ...(result.service === 'stale' ? [{ label: t('tui.provider.model.field.service', {}, locale), text: t('models.connect.restart', {}, locale), tone: 'warning' as const }] : []),
     ...(result.worker === 'image-required' ? [{ label: t('tui.provider.model.field.steps', {}, locale), text: t('models.connect.workerImageRequired', {}, locale), tone: 'warning' as const }] : []),
+    ...(limit ? [{ label: '', text: t('headless.connect.oneShot', {}, locale) }, { label: '', text: limit.text, tone: 'warning' as const }, { label: '', text: limit.next }] : []),
 ];
 }

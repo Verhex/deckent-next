@@ -12,9 +12,10 @@ export function decisionArmLabels(locale: Locale): DecisionArmLabels {
 /** One answer of a CLI card (the terminal's question option): a yes/no answer declares `role` (the card shows and takes (y)/(n)); others may show a `key`. */
 export type CliCardOption = QuestionOption;
 /** A card: title, body lines (untrusted text is redacted and made terminal-safe), answers; `initial` preselects one (none: Enter alone answers nothing). */
-export type CliCardRequest = Readonly<{ title: string; body?: readonly string[]; options: readonly CliCardOption[]; initial?: string }>;
+export type CliCardRequest = Readonly<{ title: string; body?: readonly string[]; exactBody?: boolean; markHiddenBody?: boolean; notice?: string; options: readonly CliCardOption[]; initial?: string; hints?: string }>;
 export type CliCardIo = Readonly<{ locale: Locale; stdin?: Readable & { isTTY?: boolean; setRawMode?: unknown }; stdout?: unknown; env?: NodeJS.ProcessEnv;
-  agentEnvironment?: readonly string[]; signal?: AbortSignal; known?: KnownSecretSnapshot }>;
+  /** K3: required, so no card can drop the host's effective list (undefined: the host read none, so the default). */
+  agentEnvironment: readonly string[] | undefined; signal?: AbortSignal; known?: KnownSecretSnapshot }>;
 
 /**
  * Who may be asked: both streams a real terminal with raw mode and a person at it (never an agent, CI, pipe or dumb terminal), and a card
@@ -29,6 +30,14 @@ export function cliCardGate(request: CliCardRequest, io: CliCardIo): Readonly<{ 
   const roles = (role: 'yes' | 'no') => request.options.filter(option => option.role === role).length;
   if ((roles('yes') || roles('no')) && (roles('yes') !== 1 || roles('no') !== 1)) throw ErrorRegistry.createError('CLI_USAGE');
   return { stdin, stdout, env };
+}
+
+/** Setup and the governed CLI preselect from the same verified installation history. */
+export function executionGrantDecision(history: 'never' | 'withdrawn' | 'unknown' | undefined, locale: Locale, mixed = false) {
+  const initial = history === 'never' ? 'grant' : 'not-now';
+  const reason = history === 'withdrawn' ? t('setup.aiExecution.withdrawn', {}, locale) : history === 'never' ? null
+    : mixed ? t('policy.aiExecution.mixedHistoryUnknown', {}, locale) : t('setup.aiExecution.historyUnknown', {}, locale);
+  return { initial, reason };
 }
 
 /** The words of a card's Ctrl+Y copy (`tuicopy.card.*`) for a card drawn on its own stream (a CLI card, an onboarding step). */
@@ -61,7 +70,7 @@ export async function askCliCard(request: CliCardRequest, io: CliCardIo): Promis
   const giveBack = lendHeldInput(stdin);
   try {
     return await view.mountCliCard(request, { stdin: stdin as NodeJS.ReadStream, stdout: stdout as NodeJS.WriteStream, env, locale: io.locale,
-      ...(io.signal ? { signal: io.signal } : {}), ...(io.known ? { known: io.known } : {}), hints: t('cli.human.card.hints', {}, io.locale) });
+      ...(io.signal ? { signal: io.signal } : {}), ...(io.known ? { known: io.known } : {}), hints: request.hints === undefined ? t('cli.human.card.hints', {}, io.locale) : request.hints });
   } finally { giveBack(); }
 }
 // Scope picker for resolveCommandScope: `pick: request => askCliCard(request, io)`.

@@ -99,9 +99,13 @@ export async function loadMcpRegistry(context: McpRegistryContext): Promise<McpR
 const resolveFiles = (context: McpRegistryContext, paths: ReturnType<typeof mcpRegistryPaths>, project: ReturnType<typeof parseMcpRegistryFile>, personal: ReturnType<typeof parseMcpRegistryFile>) =>
   resolveMcpRegistry([{ scope: 'local', file: paths.personal, servers: personal.ok ? personal.local : {} }, { scope: 'project', file: paths.project, servers: project.ok ? project.user : {} },
     { scope: 'user', file: paths.personal, servers: personal.ok ? personal.user : {} }], context.managed ?? null, context.environment, context.knownSecrets);
-/** The one status rule (`expanded`: the entry's launch values expand), and what each status means for a send: only `trusted` admits, then the pin decides. */
+/** The status rule shared by the registry view and send admission (`expanded`: the entry's launch values expand). */
 const statusOf = (trustOk: boolean, record: McpTrustRecord | null, digest: string, expanded: boolean): McpServerStatus => !trustOk ? 'trust-store-unavailable' : !record ? 'pending-approval' : record.definitionDigest !== digest ? 'changed' : record.decision === 'declined' ? 'declined' : expanded ? 'trusted' : 'invalid-launch';
 const sendRefusalOf = (status: McpServerStatus): McpSendRefusal | null => status === 'trusted' ? null : status === 'trust-store-unavailable' ? 'trust-unavailable' : status === 'pending-approval' || status === 'declined' ? 'trust-revoked' : 'definition-changed';
+type McpSelection = { readonly scope: string; readonly definitionDigest: string };
+const matchesSelection = (server: McpSelection | undefined, selected: McpSelection) =>
+  server?.scope === selected.scope && server.definitionDigest === selected.definitionDigest;
+type VerifiedSendRefusal = Exclude<McpSendRefusal, 'trust-unavailable'>;
 /**
  * The send authority of the turn's MCP calls (MCP-REVOKE, Astra 2174–2176): a one-shot approval of a call is not the server's trust. Right before a call is handed to the SDK — after its approval wait — both registry files and the bound scope's trust record are read again
  * (user trust in the global root, project and local trust in that root's project directory) and the call is admitted only while the server is still trusted as exactly the scope and definition the turn offered it under, its entry still expands and the tool's pin is still that digest. The check runs under the
@@ -110,29 +114,44 @@ const sendRefusalOf = (status: McpServerStatus): McpSendRefusal | null => status
  */
 export function mcpSendAuthority(registry: McpRegistryContext) {
   let memo: { readonly key: string; readonly project: ReturnType<typeof parseMcpRegistryFile>; readonly personal: ReturnType<typeof parseMcpRegistryFile>; readonly trust: ReturnType<typeof parseMcpTrust> } | null = null;
-  return async (call: { readonly server: string; readonly tool: string; readonly digest: string; readonly binding: McpTrustBinding | null }): Promise<McpSendRefusal | null> => {
+  return async (call: { readonly server: string; readonly tool: string; readonly digest: string; readonly binding: McpTrustBinding | null },
+    observe?: (reason: VerifiedSendRefusal) => void): Promise<McpSendRefusal | null> => {
     const { binding } = call;
     if (!binding) return 'trust-revoked';
     const directory = await mcpTrustDirectory(binding.scope, registry).catch(() => null);
     if (directory === null) return 'trust-unavailable';
-    // No trust directory: nothing is trusted in this scope (and the lock does not create one).
+    // An absent or inaccessible trust directory keeps the existing send refusal.
     if (!(await lstat(directory).then(info => info.isDirectory(), () => false))) return 'trust-revoked';
+    let observed: VerifiedSendRefusal | undefined;
     const check = async (): Promise<McpSendRefusal | null> => {
-      const projectKey = await realpath(registry.projectRoot).catch(() => registry.projectRoot), paths = mcpRegistryPaths(projectKey, mcpGlobalRoot(registry.environment));
+      const resolvedProject = await realpath(registry.projectRoot).catch(() => null);
+      // The fallback keeps the send result, but an empty registry at that path cannot prove a revocation.
+      const projectKey = resolvedProject ?? registry.projectRoot, paths = mcpRegistryPaths(projectKey, mcpGlobalRoot(registry.environment));
       const read = await Promise.all([readMcpRegistryText(paths.project, 'project'), readMcpRegistryText(paths.personal, 'personal'), storeTextOf(mcpTrustDirectory(binding.scope, registry))] as const);
       const key = createHash('sha256').update(JSON.stringify([projectKey, read])).digest('hex');
       if (memo?.key !== key) memo = { key, trust: parseMcpTrust(read[2]), project: parseMcpRegistryFile(read[0], 'project'), personal: parseMcpRegistryFile(read[1], 'personal', projectKey) };
-      const server = resolveFiles(registry, paths, memo.project, memo.personal).servers.find(entry => entry.name === call.server);
-      if (!server) return 'trust-revoked';
-      const trust = (server.scope === 'user') === (binding.scope === 'user') ? memo.trust : await storeOf(mcpTrustDirectory(server.scope, registry));
+      const { project, personal, trust: boundTrust } = memo;
+      const resolved = resolveFiles(registry, paths, project, personal);
+      const server = resolved.servers.find(entry => entry.name === call.server);
+      const verified = (reason: VerifiedSendRefusal) => {
+        if (resolvedProject !== null && project.ok && personal.ok) observed = reason;
+        return reason;
+      };
+      if (!server) return !boundTrust.ok || resolved.problems.some(problem => problem.name === call.server) ? 'trust-revoked' : verified('trust-revoked');
+      const trust = (server.scope === 'user') === (binding.scope === 'user') ? boundTrust : await storeOf(mcpTrustDirectory(server.scope, registry));
       if (!trust.ok) return 'trust-unavailable';
-      if (server.scope !== binding.scope || server.definitionDigest !== binding.definitionDigest) return 'definition-changed';
-      const record = findMcpTrust(trust.state, server.scope, server.name), status = statusOf(true, record, server.definitionDigest, true);
-      const refusal = sendRefusalOf(status !== 'trusted' || (await expandMcpEntry(server.entry, server.scope, registry.environment, registry.secret, registry.knownSecrets)).ok ? status : 'invalid-launch');
-      return refusal ?? (record!.tools.some(pin => pin.name === call.tool && pin.digest === call.digest) ? null : 'pin-revoked');
+      if (!matchesSelection(server, binding)) return verified('definition-changed');
+      const record = findMcpTrust(trust.state, server.scope, server.name);
+      const refusal = sendRefusalOf(statusOf(true, record, server.definitionDigest, true));
+      if (refusal) return refusal === 'trust-unavailable' ? refusal : verified(refusal);
+      if (!(await expandMcpEntry(server.entry, server.scope, registry.environment, registry.secret, registry.knownSecrets)).ok) return 'definition-changed';
+      return record!.tools.some(pin => pin.name === call.tool && pin.digest === call.digest) ? null : verified('pin-revoked');
     };
-    try { return await withConfigWriteLock(join(directory, MCP_TRUST_FILE), check, MCP_STATE_LOCK_MS); }
+    let reason;
+    try { reason = await withConfigWriteLock(join(directory, MCP_TRUST_FILE), check, MCP_STATE_LOCK_MS); }
     catch { return 'trust-unavailable'; }
+    if (observed) observe?.(observed);
+    return reason;
   };
 }
 export function mcpClientSettings(view: McpRegistryView, limits: { readonly resultMaxBytes?: number; readonly inputMaxBytes?: number }): McpClientSettings | null {
@@ -144,10 +163,11 @@ export function mcpClientSettings(view: McpRegistryView, limits: { readonly resu
 /** One registry command (`deckent mcp …`, `/mcp`). Trust decisions show their cards through `ask` and write only product state, audited. */
 export type McpCommandRequest = { readonly verb: 'list'; readonly health?: boolean } | { readonly verb: 'get'; readonly name: string }
   | { readonly verb: 'add'; readonly scope: Exclude<McpScope, 'managed'>; readonly name: string; readonly entry: unknown; readonly approve?: boolean }
-  | { readonly verb: 'remove'; readonly name: string; readonly scope?: Exclude<McpScope, 'managed'> }
+  | { readonly verb: 'remove'; readonly name: string; readonly scope?: Exclude<McpScope, 'managed'>; readonly selected?: McpSelection }
   /** `unattended`: approved without a card (`--yes`); refused for a record waiting for its re-approval (D6: by card only). */
   | { readonly verb: 'approve'; readonly name: string; readonly alwaysAsk?: readonly string[] | undefined; readonly unattended?: boolean }
-  | { readonly verb: 'reset' | 'reconnect' | 'revoke'; readonly name: string };
+  | { readonly verb: 'reset' | 'reconnect'; readonly name: string }
+  | { readonly verb: 'revoke'; readonly name: string; readonly selected?: McpSelection };
 export interface McpCommandContext extends McpRegistryContext {
   readonly sandboxes: McpLaunchContext['sandboxes'];
   readonly principal: { readonly issuer: string; readonly subject: string };
@@ -173,10 +193,20 @@ const mcpServerHomes = (layout: ProductLayout) => join(productResourcePath(layou
 }
 const fail = (code: string, params: Record<string, string> = {}) => ErrorRegistry.createError(code, { params });
 
-async function mutateRegistry<T>(path: string, mode: number, change: (raw: Record<string, unknown>) => T): Promise<T> {
+function verifyRevokeSelection(server: McpSelection | null, selected: McpSelection, projectFailed: boolean, personalFailed: boolean): void {
+  // A failed read only prevents verification when that file holds the selected scope.
+  if ((selected.scope === 'project' && projectFailed) ||
+      ((selected.scope === 'local' || selected.scope === 'user') && personalFailed))
+    throw fail('MCP_SERVER_UNVERIFIED');
+  if (!matchesSelection(server ?? undefined, selected)) throw fail('MCP_SERVER_CHANGED');
+}
+
+async function mutateRegistry<T>(path: string, mode: number, change: (raw: Record<string, unknown>) => T | Promise<T>, selectedKind?: 'project' | 'personal'): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   return withConfigWriteLock(path, async () => {
-    const raw = await rawFile(path), result = change(raw);
+    const current = selectedKind && await readMcpRegistryFile(path, selectedKind);
+    if (current && !current.ok) throw fail('MCP_SERVER_UNVERIFIED');
+    const raw = current ? current.raw ?? {} : await rawFile(path), result = await change(raw);
     const temporary = join(dirname(path), `.mcp.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
     const handle = await open(temporary, 'wx', mode);
     try { await handle.writeFile(`${JSON.stringify(raw, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
@@ -265,7 +295,7 @@ export async function runMcpCommand(request: McpCommandRequest, context: McpComm
     let decided: Awaited<ReturnType<typeof decideMcpTrust>> | null = null;
     if (request.scope !== 'project' && request.approve !== false && !outranked)
       decided = await decideMcpTrust({ ...target, file: path, entry: entry.data, trust: null }, trustContext, context.ask);
-    if (!decided || decided.decision === 'unanswered') await recordMcpTrust(target, trustContext, 'reset', () => null);
+    const resetGrant = !decided || decided.decision === 'unanswered' ? await recordMcpTrust(target, trustContext, 'reset', () => null) : null;
     try {
       await mutateRegistry(path, mode, raw => {
         const servers = serversOf(raw, request.scope, view.projectKey, true)!;
@@ -278,11 +308,14 @@ export async function runMcpCommand(request: McpCommandRequest, context: McpComm
     }
     const added = { name: request.name, scope: request.scope, file: path };
     if (!decided) return { schemaVersion: 1, added, trust: outranked ? 'shadowed' : 'pending' };
-    return { schemaVersion: 1, added, trust: decided.decision, pinnedTools: decided.pinned, ...(decided.grant ? { grant: decided.grant } : {}) };
+    const grant = decided.grant ?? resetGrant;
+    return { schemaVersion: 1, added, trust: decided.decision, pinnedTools: decided.pinned, ...(grant ? { grant } : {}) };
   }
   if (request.verb === 'remove') {
+    const { selected, name } = request;
     const holders: Exclude<McpScope, 'managed'>[] = [];
     for (const scope of ['local', 'project', 'user'] as const) {
+      if (selected) { if (selected.scope === scope) holders.push(scope); continue; }
       if (request.scope && request.scope !== scope) continue;
       const servers = serversOf(await rawFile(fileOf(view, scope)), scope, view.projectKey, false);
       if (servers && Object.hasOwn(servers, request.name)) holders.push(scope);
@@ -292,17 +325,39 @@ export async function runMcpCommand(request: McpCommandRequest, context: McpComm
     const scope = holders[0]!, path = fileOf(view, scope), held = view.servers.find(server => server.name === request.name && server.scope === scope);
     // MCP-REGISTRY-AUDIT: the audited revoke first, the registry file after it; a failed audit changes nothing, a failed registry write leaves the
     // server untrusted (it asks again), never trusted without its audit.
-    const grant = await recordMcpTrust({ name: request.name, scope, definitionDigest: held?.definitionDigest ?? '0'.repeat(64) }, trustContext, 'revoke', () => null);
-    await mutateRegistry(path, scope === 'project' ? 0o644 : 0o600, raw => { delete serversOf(raw, scope, view.projectKey, false)![request.name]; });
-    await forgetFailure(scope, request.name);
-    return { schemaVersion: 1, removed: { name: request.name, scope, file: path }, ...(grant && grant.status !== 'none' ? { grant } : {}) };
+    const withdraw = (definitionDigest: string) => recordMcpTrust({ name, scope, definitionDigest }, trustContext, 'revoke', () => null);
+    const namedGrant = selected ? null : await withdraw(held?.definitionDigest ?? '0'.repeat(64));
+    const grant = await mutateRegistry(path, scope === 'project' ? 0o644 : 0o600, async raw => {
+      const servers = serversOf(raw, scope, view.projectKey, false);
+      let result = namedGrant;
+      if (selected) {
+        const entry = mcpServerEntrySchema.safeParse(servers && Object.hasOwn(servers, name) ? servers[name] : undefined);
+        if (!entry.success || mcpScopedDigest(name, scope, entry.data, context.environment, context.knownSecrets) !== selected.definitionDigest)
+          throw fail('MCP_SERVER_CHANGED');
+        result = await withdraw(selected.definitionDigest);
+      }
+      delete servers![name];
+      return result;
+    }, selected ? scope === 'project' ? 'project' : 'personal' : undefined);
+    await forgetFailure(scope, name);
+    return { schemaVersion: 1, removed: { name, scope, file: path }, ...(grant && grant.status !== 'none' ? { grant } : {}) };
   }
   const server = find(request.name);
+  const selected = request.verb === 'revoke' ? request.selected : undefined;
+  if (selected) {
+    const fileFailed = (path: string) => view.problems.some(problem => problem.name === null && problem.file === path);
+    verifyRevokeSelection(server, selected, fileFailed(view.paths.project), fileFailed(view.paths.personal));
+  }
   if (!server) throw fail('MCP_SERVER_UNKNOWN', { name: request.name });
+  // Decision 14 (b): both forget this server's trust and withdraw the approver's tool grant. The next use asks again.
   if (request.verb === 'reset' || request.verb === 'revoke') {
-    // Decision 14 (b): both forget this server's decision and take the approver's tool grant with it (K1); the entry stays and its next use asks
-    // again with the cards (`/mcp approve` resets first: a decline is not final). Only the audit action and the answer key differ.
-    const grant = await recordMcpTrust(server, trustContext, request.verb, () => null);
+    const grant = await recordMcpTrust(server, trustContext, request.verb, () => null, selected && (async current => {
+      const { paths, projectKey } = view;
+      const [project, personal] = await Promise.all([readMcpRegistryFile(paths.project, 'project'), readMcpRegistryFile(paths.personal, 'personal', projectKey)]);
+      const effective = resolveFiles(context, paths, project, personal).servers.find(entry => entry.name === request.name) ?? null;
+      verifyRevokeSelection(effective, selected, !project.ok, !personal.ok);
+      if (current && !matchesSelection(current, selected)) throw fail('MCP_SERVER_CHANGED');
+    }));
     await forgetFailure(server.scope, server.name);
     return { schemaVersion: 1, [request.verb === 'reset' ? 'reset' : 'revoked']: { name: server.name, scope: server.scope }, ...(grant && grant.status !== 'none' ? { grant } : {}) };
   }
@@ -389,8 +444,10 @@ export async function openTurnMcp(input: { readonly registry: McpRegistryContext
       if (known?.phase === 'launch') { await remember(server, known, mcpStartFailedNotice(server.name, known)); continue; }
       try {
         const decided = await decideMcpTrust(server, trust, ask, { pool, moved: server.reason === 'trust-moved' });
-        if (decided.grant?.status === 'refused') notices.push({ kind: 'grant-refused', name: server.name, reason: decided.grant.reason });
-        if (decided.decision === 'trusted' && failures.some(failure => failure.scope === server.scope && failure.name === server.name)) await remember(server, null);
+        if (decided.decision === 'trusted') {
+          if (decided.grant?.status === 'refused') notices.push({ kind: 'grant-refused', name: server.name, reason: decided.grant.reason });
+          if (failures.some(failure => failure.scope === server.scope && failure.name === server.name)) await remember(server, null);
+        }
       } catch (error) {
         const failure = mcpStartFailureOf(error);
         if (!failure) { const code = modelTextPrefix(String((error as { code?: unknown })?.code ?? 'failed'), 64), reason = (error as { params?: { reason?: unknown } })?.params?.reason;

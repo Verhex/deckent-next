@@ -10,7 +10,7 @@ type Offer = { readonly record: ApprovalRecord; readonly principal: VerifiedPrin
   readonly signal: AbortSignal; readonly clock: TrustedClock; readonly started: { readonly wallMs: number; readonly monotonicMs: number };
   readonly remember: (valid: () => boolean, refused: (reason: Refusal) => void) => Promise<boolean> };
 type Card = { readonly offer: Offer; valid(): boolean; reason(): Refusal; invalidate(): void; close(): void;
-  readonly ended: Promise<void>; claim?: { readonly fingerprint: string; readonly result: Promise<SessionApprovalResult> }; closed: boolean };
+  readonly ended: Promise<void>; closed: boolean; claim?: { readonly fingerprint: string; readonly result: Promise<SessionApprovalResult>; readonly sampled: Promise<SessionApprovalResult>; done?: SessionApprovalResult } };
 const address = (scope: string, approval: string) => `${scope}\0${approval}`;
 const unknown = (): SessionStandingResult => ({ scope: 'session', status: 'unconfirmed', reason: 'result-unavailable' });
 const refused = (reason: Refusal): SessionStandingResult => ({ scope: 'session', status: 'not-saved', reason });
@@ -50,20 +50,24 @@ export class SessionApprovalAnswers {
   }
   clear(session: string) { for (const card of this.cards.values()) if (card.offer.session === session) card.invalidate(); this.memory.forget(session); }
   stop() { this.stopped = true; for (const card of this.cards.values()) card.close(); this.memory.clear(); }
-  async answer(command: ApprovalCommand, principal: VerifiedPrincipal, peerPid: number | null, app: ApprovalApplication): Promise<SessionApprovalResult> {
-    const card = this.cards.get(address(command.scopeId, command.approvalId));
-    const fingerprint = approvalCommandFingerprint('approval-command:1', command, principal);
-    // With no custody, only the application's exact historical replay can succeed; fresh session commands require the guard.
-    if (!card) return { record: (await app.decideWithSettlement(command)).record, standing: unknown() };
-    const sameActor = principal.issuer === card.offer.principal.issuer && principal.subject === card.offer.principal.subject;
-    if (!sameActor || peerPid !== card.offer.peerPid) throw new ApprovalError('APPROVAL_DENIED');
-    if (card.claim) {
-      if (card.claim.fingerprint !== fingerprint) throw new ApprovalError('APPROVAL_CONFLICT');
-      return this.sample(card, await card.claim.result);
-    }
-    // Install before any application await; exact duplicates share the whole decision + audit barrier.
+  /** The current card and its claim (a pending claim's one shared settle-time sample, a settled one sampled now): a request's hint for `answer`. */
+  enter(command: { readonly scopeId: string; readonly approvalId: string }) { const card = this.cards.get(address(command.scopeId, command.approvalId)), claim = card?.claim; return { card, claim, joined: claim && (claim.done ? Promise.resolve(this.sample(card!, claim.done)) : claim.sampled) }; }
+  async answer(command: ApprovalCommand, principal: VerifiedPrincipal, peerPid: number | null, app: ApprovalApplication, seen?: ReturnType<SessionApprovalAnswers['enter']>): Promise<SessionApprovalResult> {
+    const now = this.enter(command), fingerprint = approvalCommandFingerprint('approval-command:1', command, principal), offerOf = (offer: Offer) => principal.issuer === offer.principal.issuer && principal.subject === offer.principal.subject && peerPid === offer.peerPid;
+    // Answer 205: nothing is decided for or disclosed to a "this session" caller before its own current person evidence.
+    const person = async () => { if ('standing' in command && !await app.personEvidence(principal)) throw new ApprovalError('AI_AUTHORITY_NON_DELEGABLE'); };
+    const held = (card: Card, before: SessionApprovalResult) => before.standing.status !== 'saved' || this.memory.has(card.offer.session, card.offer.key) ? before : card.closed ? { record: before.record, standing: unknown() } : this.sample(card, before); // "saved" while memory holds it
+    // No current card: the exact historical replay answers (its checks and errors); only for the observed offer's caller, same command, exact verified result, its claim adds the sample the request observed (a claim installed since: its settle-time one).
+    if (!now.card) { const old = seen?.card, claim = old?.claim; await person(); const { record } = await app.decideWithSettlement(command);
+      const before = old && claim?.fingerprint === fingerprint && offerOf(old.offer) ? await (seen?.claim === claim && seen.joined || claim.sampled).catch(() => null) : null;
+      return !old || !before || JSON.stringify(before.record) !== JSON.stringify(record) ? { record, standing: unknown() } : (await app.assertDecidable(command), held(old, before)); }
+    const card = now.card, { claim, joined } = seen?.joined && seen.card === card && seen.claim === now.claim ? seen : now; // the current card decides
+    if (!offerOf(card.offer)) throw new ApprovalError('APPROVAL_DENIED');
+    if (claim && joined) { if (claim.fingerprint !== fingerprint) throw new ApprovalError('APPROVAL_CONFLICT');
+      await person(); const before = await joined; await app.assertDecidable(command); return held(card, before); } // the read-only final check precedes any disclosure
+    // Install before any application await; exact duplicates share the whole decision + audit barrier, whose first step is the person evidence.
     const result = Promise.resolve().then(async (): Promise<SessionApprovalResult> => {
-      const settled = await app.decideWithSettlement(command, undefined, (record, actor) => {
+      await person(); const settled = await app.decideWithSettlement(command, undefined, (record, actor) => {
         if (!card.valid() || actor.issuer !== card.offer.principal.issuer || actor.subject !== card.offer.principal.subject
           || record.revision !== card.offer.record.revision || approvalRequestDigest(record.request) !== approvalRequestDigest(card.offer.record.request)) throw new ApprovalError('APPROVAL_INVALID');
       });
@@ -72,9 +76,9 @@ export class SessionApprovalAnswers {
       const saved = await Promise.race([card.offer.remember(card.valid, reason => { failure = reason; }), card.ended.then(() => false)]);
       return { record: settled.record, standing: saved ? { scope: 'session', status: 'saved' } : refused(card.valid() ? failure : card.reason()) };
     });
-    card.claim = { fingerprint, result };
+    const mine: NonNullable<Card['claim']> = card.claim = { fingerprint, result, sampled: result.then(shared => this.sample(card, mine.done = shared)) }; mine.sampled.catch(() => undefined);
     try { return this.sample(card, await result); }
-    catch (error) { if (card.claim?.result === result) delete card.claim; throw error; }
+    catch (error) { if (card.claim === mine) delete card.claim; throw error; }
   }
   private sample(card: Card, result: SessionApprovalResult): SessionApprovalResult {
     if (card.closed) return { record: result.record, standing: unknown() };

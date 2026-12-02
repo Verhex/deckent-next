@@ -7,6 +7,7 @@ import { composeModelRolePolicy, configuredInvocationProfiles, modelInvocability
 import type { ModelPanelChoice, ModelPanelSource, ModelPanelView } from '#surfaces/core/terminal-panels/index.js';
 import type { ConfigCommandContext } from '#surfaces/core/config/index.js';
 import type { TerminalLaunchContext } from './context.js';
+import { modelActivateCommand } from '#surfaces/core/cli-human/index.js';
 import { subscriptionModelView, subscriptionReadinessPort, providerDisplayName } from '#surfaces/core/terminal-provider/index.js';
 
 // The config surface reaches the terminal renderer; load it only when a default-model write happens (startup graph stays light).
@@ -63,7 +64,7 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
   const defaultBlocked = () => host.configApplication && host.resolveConfigPrincipal ? null : t('tui.model.defaultReadOnly', {}, locale);
   /** BeUser AYSE-16: the exact model's declared protocol family and all its capabilities, or null when it is not declared. */
   const protocolOf = async (reference: ModelReference | null) => {
-    const declared = await host.inspectDeclaredModels?.(root, options), exact = reference ?? (await host.describeTerminalChatPlan?.(root, options))?.reference;
+    const declared = await host.inspectDeclaredModels?.(root, options), exact = reference ?? (await host.describeTerminalChatPlan?.(root, options, scopeId))?.reference;
     const model = declared?.status === 'declared' && exact ? declared.catalog.providers.find(row => row.id === exact.providerId && row.version === exact.providerVersion)?.models.find(row => row.id === exact.modelId && row.version === exact.modelVersion) : undefined;
     return model?.protocols.length ? { family: model.protocols[0]!.family, capabilities: model.protocols.flatMap(protocol => protocol.capabilities) } : null;
   };
@@ -111,7 +112,7 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
         const subscription = { subscriptionReadiness: subscriptionReadinessPort(root, scopeId, reads, options) };
         const reading = await reads.inspectInvocableModels?.(root, scopeId, options);
         if (reading?.models.some(model => model.availability.reason?.code === 'PROVIDER_SPEND_UNAVAILABLE')) notes.push(t('tui.budget.missing', { scope: scopeId }, locale));
-        const plan = reads.describeTerminalChatPlan ? await reads.describeTerminalChatPlan(root, options).catch(() => null) : null;
+        const plan = reads.describeTerminalChatPlan ? await reads.describeTerminalChatPlan(root, options, scopeId).catch(() => null) : null;
         // Display names from the ledger catalog when it knows the model (best effort; the exact reference is always shown).
         const display = new Map<string, string>(), priority = new Map<string, number>(), workers = new Map<string, boolean>(), workerTokens = new Map<string, readonly unknown[]>();
         if (reads.inspectModelCatalog) {
@@ -165,8 +166,8 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
           const personalPlan = planKind?.catalogProviderId === provider.id;
           if (!state.invocable && state.reason.code === 'PROVIDER_SPEND_EXHAUSTED') reservationBlocked.add(exact);
           const command = entry && !state.invocable && (state.reason.kind === 'not-carried' || state.reason.kind === 'stale-activation')
-            ? t('tui.model.command.activate', { scope: scopeId, provider: provider.id, providerVersion: provider.version, model: model.id, modelVersion: model.version,
-              revision: state.reason.activationRevision ?? 0, digest: entry.bindingDigest, catalog: entry.catalogRevision }, locale) : null;
+            ? modelActivateCommand({ providerId: provider.id, providerVersion: provider.version, modelId: model.id, modelVersion: model.version },
+              { scope: scopeId, revision: state.reason.activationRevision ?? 0, digest: entry.bindingDigest, catalog: entry.catalogRevision }, locale) : null;
           const tools = cliPlan?.terminalTextChat ? t('terminal.admin.model.toolsUnsupported', {}, locale) : model.protocols.some(protocol => protocol.capabilities.some(row => row.id === OPENAI_CHAT_TOOL_CALLS_CAPABILITY && row.version === 1 && row.state === 'supported')) ? t('terminal.admin.model.toolsSupported', {}, locale) : model.protocols.some(protocol => protocol.capabilities.some(row => row.id === OPENAI_CHAT_TOOL_CALLS_CAPABILITY && row.version === 1 && row.state === 'unsupported')) ? t('terminal.admin.model.toolsUnsupported', {}, locale) : t('terminal.admin.model.toolsUnknown', {}, locale);
           const choice: ModelPanelChoice = { ...billing, reference, label: display.get(exact) ?? model.nativeId, stateToken: JSON.stringify([chat?.activation?.revision ?? 0, ...(workerTokens.get(exact) ?? [null, null]), binding?.status === 'declared' ? binding.catalogRevision : null, binding?.status === 'declared' ? binding.binding.digest : null]), fixes, detail: `${(on ? t('tui.model.state.on', {}, locale) : t('tui.model.state.off', {}, locale))} · ${conflict ? t('tui.model.reconcile.title', {}, locale) : workersMissing ? t('tui.model.workers.notSetUp', {}, locale) : readiness}${personalPlan ? ` · ${t('siwc.preview', {}, locale)}${state.invocable ? ` · ${t('siwc.status.usingPlan', {}, locale)}` : ''}` : ''} · ${tools}${cliPlan?.terminalTextChat ? ` · ${t('tui.model.textChatSubscription', {}, locale)}` : ''}${!isBrain && brain ? ` · ${t('tui.model.brain.eligible', {}, locale)}` : ''}${off ? ` · ${t('tui.model.brain.off', {}, locale)}` : ''}`, ...(isBrain ? { brain: true } : {}),
             providerLabel: providerDisplayName(provider.id, host.providerConnect, locale),
@@ -200,7 +201,7 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
     // layer — policy-checked, approval-aware, audited; the file is created when the person has none yet. Never the project file.
     ...(host.configApplication && host.resolveConfigPrincipal ? { async makeDefault(choice: { reference: ModelReference }) {
       const outcome = await terminalConfigWrite(root, { action: 'set', keyPath: 'terminal.defaultModel', value: { ...choice.reference }, layer: 'global' }, host, options, locale);
-      const plan = host.describeTerminalChatPlan ? await host.describeTerminalChatPlan(root, options).catch(() => null) : null;
+      const plan = host.describeTerminalChatPlan ? await host.describeTerminalChatPlan(root, options, scopeId).catch(() => null) : null;
       // A project that names its own model keeps winning: the window then offers the two governed answers (owner 2026-10-08, Jev 77898686).
       const shadowed = outcome.status === 'applied' && plan?.source === 'project' && plan.reference;
       return { ...outcome, lines: [...outcome.lines, ...(shadowed ? [t('tui.model.defaultShadowed', {}, locale)] : [])],

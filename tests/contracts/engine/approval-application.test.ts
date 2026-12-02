@@ -77,6 +77,26 @@ it.skipIf(process.platform !== 'linux')('PROPFIX2: AI proposal decisions require
       round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: 'project', argsDigest: 'e'.repeat(64) }, policyRevision: 'policy',
       summary: 'Ordinary delegated call', createdAt: 1000, expiresAt: 1100, facts: agentToolApprovalFacts(policy, 'scope', 'shell-read-low') });
     expect((await app.decide({ ...f.command, approvalId: ordinary.request.approvalId })).decision).toMatchObject({ deciderClass: 'ai-policy', decision: 'allow' });
+    // Q1 (Answer 205): the local OS person without person evidence (a marked terminal) never answers "this session"; its explicitly delegated
+    // one-shot allow of an ordinary card still settles, as an AI policy decision.
+    actor = person;
+    const delegated = requestAgentToolApproval(f.journal.store, f.integrity, { scopeId: 'scope', requester, subject: { kind: 'agent-tool-call', turnId: 'marked-person',
+      round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: 'project', argsDigest: 'a'.repeat(64) }, policyRevision: 'policy',
+      summary: 'Ordinary delegated call', createdAt: 1000, expiresAt: 1100, facts: agentToolApprovalFacts(policy, 'scope', 'shell-read-low') });
+    await expect(app.decide({ ...f.command, approvalId: delegated.request.approvalId, commandId: 'marked-session', standing: 'session' })).rejects.toMatchObject({ code: 'AI_AUTHORITY_NON_DELEGABLE' });
+    expect(f.journal.store.load('scope', delegated.request.approvalId)).toEqual(delegated);
+    expect((await app.decide({ ...f.command, approvalId: delegated.request.approvalId, commandId: 'marked-once' })).decision).toMatchObject({ deciderClass: 'ai-policy', decision: 'allow' });
+    // Q1 stage 4: a "this session" answer the witnessed person made is not handed back to the same OS actor without person evidence (replay).
+    const standingCard = requestAgentToolApproval(f.journal.store, f.integrity, { scopeId: 'scope', requester, subject: { kind: 'agent-tool-call', turnId: 'person-session',
+      round: 1, index: 0, tool: 'run_shell', toolVersion: 1, resource: 'project', argsDigest: 'b'.repeat(64) }, policyRevision: 'policy',
+      summary: 'Ordinary delegated call', createdAt: 1000, expiresAt: 1100, facts: agentToolApprovalFacts(policy, 'scope', 'shell-read-low') });
+    const sessionCommand = { ...f.command, approvalId: standingCard.request.approvalId, commandId: 'person-session', standing: 'session' as const };
+    witnessed = true;
+    expect((await app.decideWithSettlement(sessionCommand, undefined, () => {})).record.decision).toMatchObject({ deciderClass: 'human-tty' });
+    witnessed = false;
+    await expect(app.decideWithSettlement(sessionCommand, undefined, () => {})).rejects.toMatchObject({ code: 'AI_AUTHORITY_NON_DELEGABLE' });
+    await expect(app.assertDecidable(sessionCommand)).rejects.toMatchObject({ code: 'AI_AUTHORITY_NON_DELEGABLE' }); // Q1 stage 8: the pre-check refuses it too
+    actor = ai;
     for (const decision of ['allow', 'deny'] as const) {
       // An older API turn recorded the person as requester, although the proposal came from its AI actor.
       const card = requestAgentToolApproval(f.journal.store, f.integrity, { scopeId: 'scope', requester: { id: person.id, issuer: person.issuer, subject: person.subject }, subject: { kind: 'agent-tool-call', turnId: `old-api-${decision}`,

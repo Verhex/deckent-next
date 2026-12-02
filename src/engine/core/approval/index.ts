@@ -1,8 +1,9 @@
+import standingListBounds from './internal/standing-list.json' with { type: 'json' };
 export { agentToolUndo } from './internal/assurance.js';
 export { approvalActionDigest, approvalRequestDigest, sealApproval, verifyApproval, expireApproval } from './internal/integrity.js';
-export { admitDecided, agentToolApprovalLeft, expireDue } from './internal/integrity.js';
+export { decidedRefusal, admitDecided, agentToolApprovalLeft, expireDue } from './internal/integrity.js';
 export type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettlement } from './internal/store.js';
-export { ApprovalApplication, authorizeApproval, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
+export { ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
 export type { ApprovalCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalDecisionRestriction } from './internal/application.js';
 export { TaskApprovalAdmission, assertApprovalPolicyCurrent } from './internal/admission.js';
 export { agentToolApprovalNote, agentToolCallActionDigest, agentToolCallApprovalGate, awaitAgentToolApproval, expireOrphanedToolCallApprovals, requestAgentToolApproval, settleAgentToolApproval, type AgentToolApprovalOutcome,
@@ -17,7 +18,7 @@ export { McpToolGrants, type McpToolGrantOutcome, type McpToolGrantTarget } from
 export { PolicyTemplateUpgrade, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type TemplateUpgradeMissing, type TemplateUpgradeResult } from './internal/template-upgrade.js';
 export { administerOwnPolicyChange, isAuditedStanding, PersistentStanding, SessionStanding, StandingApprovalError, standingApprovalAuditEvent, standingCallKey, rememberSessionStanding } from './internal/standing.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SessionStandingBinding } from './internal/standing.js';
-export { STANDING_GRANTS_LIST, StandingGrantsInspection, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ standingGrantsQuerySchema, type AuthorityChangeHistory, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type StandingGrantEntry, type StandingGrantsPage } from './internal/standing-inspection.js';
+export const standingGrantListBounds = Object.freeze({ ...standingListBounds });
 export type { PersistentStandingDependencies, StandingGrantView, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ StandingOffer } from './internal/standing.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ StandingCellName } from './internal/standing.js';
 export { HARD_FLOOR_APPROVAL_CELLS, agentToolApprovalFacts, approvalAssuranceRegistry, createTurnDecisionCapabilities, minimumApprovalAssurance, operationApprovalFacts,
@@ -32,6 +33,7 @@ export type { SessionStandingResult, SessionApprovalResult, ClearSessionStanding
 export { SessionApprovalAnswers } from './internal/session-answers.js';
 export { RunCreateApprovalBroker, RUN_CREATE_SUBJECT_PROTOCOL_VERSION } from './internal/run-create.js';
 export type { RunCreateApprovalInput } from './internal/run-create.js';
-export { ApprovalAssuranceProducerRegistry, approvalAssuranceProducerRegistry, registerApprovalAssuranceProducer, approvalAssuranceRegistrationEvent, resolveAuditedApprovalAssurance, approvalAssuranceProducerInventory } from './internal/producer-registry.js';
+export { ApprovalAssuranceProducerRegistry, approvalAssuranceProducerRegistry, registerApprovalAssuranceProducer, approvalAssuranceRegistrationEvent, resolveAuditedApprovalAssurance, assertApprovalAssuranceSelection, approvalAssuranceProducerInventory } from './internal/producer-registry.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalAssuranceAttester, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalAssuranceProducerManifest, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalAssuranceProducerRegistration } from './internal/producer-registry.js';
 export { mcpCapabilityScopeCandidates } from '#engine/core/policy/index.js';
+export { executionPermissionCoverage, policyGrantDescription, policyExecutionLines, policyExecutionScopeList } from './internal/policy-execution.js';

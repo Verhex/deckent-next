@@ -1,10 +1,11 @@
-import { optionalField, DeckentError, ErrorRegistry, formatHumanError, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { planSetup, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
 import { observeSetup } from './observe.js';
-import { renderSetupLines, setupDocument } from './render.js';
+import { renderSetupLines, setupDocument, setupMessage } from './render.js';
+import { offerExecutionPermission } from './execution-permission.js';
 import registry from './modes.json' with { type: 'json' };
 
 export type SetupFormat = 'json' | 'plain' | 'interactive';
@@ -56,7 +57,7 @@ export const planFor = (observed: Readonly<{ observation: SetupObservation; regi
  * composition/core/setup) calls each stage's existing owner; a refused stage stops the call with SETUP_STAGE_REFUSED naming it, and a build
  * without that port says so with SETUP_APPLY_UNAVAILABLE. A person on a real terminal gets the window instead.
  */
-export async function setupInitCommand(argv: readonly string[], context: SetupCommandContext): Promise<void> {
+export async function setupInitCommand(argv: readonly string[], context: SetupCommandContext): Promise<void | ExitCode> {
   let flags = parseSetupFlags(argv); const locale: Locale = commandLocale(context, flags.lang);
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, format = setupFormat(context, flags.json);
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
@@ -75,7 +76,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   if (permission) {
     emit(ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...permission, reason: 'git-directory-write' }, locale }).message, { ...sinks, level: 'warning' });
     if (person) {
-      try { await context.gitDeliveryPermission!(root, { env }, async (path, before, after, command) => await askCliCard(directoryPermissionCard(path, before, after, locale, command), { ...context, locale, env }) === 'yes'); }
+      try { await context.gitDeliveryPermission!(root, { env }, async (path, before, after, command) => await askCliCard(directoryPermissionCard(path, before, after, locale, command), { ...context, locale, env, agentEnvironment: context.agentEnvironment }) === 'yes'); }
       catch (error) { emit(formatHumanError(error instanceof DeckentError ? error : ErrorRegistry.createError('PATCH_UNSAFE'), { locale, noColor: true }), { ...sinks, level: 'warning' }); }
     }
   }
@@ -91,14 +92,19 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     // cards the terminal is held (raw, typed keys discarded: no `^[[B` echo, no stray answer); each view borrows it, a child gets it plain.
     const release = holdTerminalInput(stdin);
     try {
-      do {
+      await controller.offerExecution();
+      if (!controller.interrupted()) do {
         const giveBack = lendHeldInput(stdin);
         try { await mountSetupWindow(controller.model(), controller.step, { stdin, stdout, env, root }); } finally { giveBack(); }
       } while (await controller.runPending());
     } finally { release(); stdin.pause(); }
     const outcome = controller.outcome();
-    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }), sinks);
-    return;
+    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, outcome), sinks);
+    const finalCheck = outcome.plan.stages.find(stage => stage.id === 'core:final-check');
+    if (outcome.results.some(result => result.status === 'refused' || result.status === 'not-wired') || (finalCheck && finalCheck.state !== 'done')) {
+      return EXIT_CODES.error;
+    }
+    return EXIT_CODES.success;
   }
   let plan = planFor(observed, unattendedAnswers(observed.observation, flags, false, observed.registry), flags.phase);
   const results: SetupApplyResult[] = [], apply = context.applySetupStage ?? notWiredApply;
@@ -113,8 +119,13 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     plan = planFor(observed, unattendedAnswers(observed.observation, flags, false, observed.registry), flags.phase);
   }
   const outcome = { requested: flags.yes, results };
-  if (format === 'json') emit(setupDocument(plan, outcome), { ...sinks, json: true });
-  else emit(renderSetupLines(plan, locale, outcome), sinks);
+  const executionScope = flags.scope ?? observed.observation.folder.configuredScope;
+  const executionPermission = executionScope && context.upgradePolicyTemplate && plan.stages.some(stage => stage.id === 'core:policy' && ['done', 'skipped'].includes(stage.state))
+    ? await offerExecutionPermission(context, root, executionScope, locale, false) : undefined;
+  if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}) }, { ...sinks, json: true });
+  else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}),
+    model: observed.observation.model }),
+    ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n'), sinks);
   if (results.some(result => result.status === 'not-wired')) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');
   // A refused stage (no terminal, no witness, no grant): typed, naming the stage; nothing after it was attempted.
   const refused = results.find(result => result.status === 'refused');

@@ -1,10 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import { hostname, userInfo } from 'node:os';
 import { type Policy, AuditError, auditListQuerySchema, auditRebaselineCommandSchema, auditVerifyQuerySchema, type AuditListView, type AuditVerification } from '#domain/index.js';
-import { AuditApplication, relatedAuditRecords, AuditCheckpointCycleError, AuditCheckpointApplication, approvalAssuranceProducerInventory, auditScopeRecorded, auditPolicyDigest, auditProducersDigest, authorizeApproval, coreApprovalAssuranceInventory } from '#engine/index.js';
-import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, openReadOnlyAuditStore, openSqliteAuditStore, openLocalIntegrityAuthority, LOCAL_AUTHENTICATOR_INVENTORY } from '#adapters/index.js';
-import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { AuditApplication, relatedAuditRecords, AuditCheckpointCycleError, AuditCheckpointApplication, approvalAssuranceProducerInventory, auditScopeRecorded, auditPolicyDigest, auditProducersDigest, authorizeApproval, assertApprovalLocation, coreApprovalAssuranceInventory } from '#engine/index.js';
+import { localPrincipalChannel, localPrincipalPeer, openReadOnlyAuditStore, openSqliteAuditStore, openLocalIntegrityAuthority, LOCAL_AUTHENTICATOR_INVENTORY } from '#adapters/index.js';
+import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
+import { verifyRefusalTarget, type RefusalCandidate, type VerifiedRefusalCandidate } from './refusal-target.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { ErrorRegistry, inspectProductFile, type ConfigLoadOptions } from '#platform/index.js';
 const unavailable = (scopeId: string, reason: AuditVerification['reason'] = 'unavailable'): AuditVerification => Object.freeze({ schemaVersion: 1, scopeId, status: 'unknown', reason, head: null, checkpoint: null });
@@ -39,6 +41,42 @@ export async function listConfiguredAudit(root: string, input: unknown, options:
         next: records.length === limit ? records.at(-1)!.sequence : null, ...(audit ? relatedAuditRecords(audit, records, context.config.audit) : {}) });
     } finally { store.close(); }
   } catch (error) { throw queryFailure(error); } }
+/** The Model Invocation owner supplies this port using the same bound person and snapshot and both inspect permissions. */
+export type InspectRefusalCandidate = (context: Awaited<ReturnType<typeof loadConfiguredScopeContext>>, scopeId: string, candidate: RefusalCandidate)
+  => Promise<VerifiedRefusalCandidate | null>;
+
+export async function showConfiguredAuditCandidate(root: string, input: { readonly sequence: number; readonly scopeId: string; readonly candidate: RefusalCandidate },
+  options: ConfigLoadOptions, inspect: InspectRefusalCandidate) {
+  try {
+    const { scopeId } = auditListQuerySchema.parse({ schemaVersion: 1, scopeId: input.scopeId });
+    if (!Number.isSafeInteger(input.sequence) || input.sequence <= 0) throw new AuditError('AUDIT_INVALID');
+    const context = await loadConfiguredScopeContext(root, scopeId, options, 'read');
+    authorizeApproval(context.document, 'inspect', scopeId, scopeId, context.principal);
+    const path = await context.path(), store = await openReadOnlyAuditStore(path, context.config.storage.sqlite);
+    try {
+      if (!auditScopeRecorded(store, scopeId)) return null;
+      const key = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile);
+      const audit = new AuditApplication(store, key), row = audit.atSequence(scopeId, input.sequence);
+      if (row?.sequence !== input.sequence) return null;
+      const { subject } = row.event;
+      const result = { sequence: row.sequence, event: row.event, ...relatedAuditRecords(audit, [row], context.config.audit),
+        targetResolution: 'not-resolvable' as 'verified-match' | 'not-resolvable' };
+      if (subject.kind !== 'access-refusal-summary' || !subject.target.identity || subject.invocationId !== input.candidate.invocationId
+        || !context.installationId || context.principal.assurance !== 'os-user') return result;
+      try {
+        const candidate = await inspect(context, scopeId, input.candidate);
+        if (!candidate || candidate.scopeId !== scopeId || candidate.installationId !== context.installationId
+          || candidate.companyId !== context.config.company.id || !isDeepStrictEqual(candidate.reference, input.candidate.reference)
+          || !verifyRefusalTarget(subject, candidate, key)) return result;
+        const current = await loadConfiguredScopeContext(root, scopeId, { ...options, force: true }, 'read');
+        if (current.installationId === context.installationId && current.config.company.id === context.config.company.id
+          && isDeepStrictEqual(current.layout, context.layout) && isDeepStrictEqual(current.principal, context.principal)
+          && isDeepStrictEqual(current.document, context.document) && await current.path() === path) result.targetResolution = 'verified-match';
+        return result;
+      } catch { return result; }
+    } finally { store.close(); }
+  } catch (error) { throw queryFailure(error); }
+}
 /** Trusted service-only writer. This function is not an SDK/MCP mutation and never invents scope identities. */
 export async function checkpointConfiguredAudit(root: string, installationId: string | null, options: ConfigLoadOptions = {}): Promise<readonly AuditVerification[]> {
   let store: Awaited<ReturnType<typeof openSqliteAuditStore>> | undefined;
@@ -65,13 +103,14 @@ type AuditRebaselineView = AuditVerification & { readonly policyDigest: string; 
 export async function rebaselineConfiguredAudit(root: string, input: unknown, options: ConfigLoadOptions,
   confirm: (current: AuditRebaselineView) => Promise<boolean>, attempts = 3): Promise<AuditVerification | null> {
   try {
-    const command = auditRebaselineCommandSchema.parse(input), context = await loadConfiguredScopeContext(root, command.scopeId, options, 'write');
-    authorizeApproval(context.document, 'decide', command.scopeId, 'audit-rebaseline', context.principal);
-    if (localPrincipalChannel() === 'mcp' || localPrincipalPeer() || !await attestLocalInteractiveTerminal()) throw ErrorRegistry.createError('AUDIT_REBASELINE_INTERACTIVE_REQUIRED');
+    // Authority and the unmarked person (fresh K3 floor) first on inputs that need no repair, then again on the write context (its conditional repair), which must resolve to the first one's location before the audit store opens.
+    const command = auditRebaselineCommandSchema.parse(input), first = await loadConfiguredScopeAuthority(root, command.scopeId, options), admit = async ({ document, principal }: Pick<typeof first, 'document' | 'principal'>) => {
+      authorizeApproval(document, 'decide', command.scopeId, 'audit-rebaseline', principal); if (localPrincipalChannel() === 'mcp' || localPrincipalPeer() || !await personWitness(root, options).attest()) throw ErrorRegistry.createError('AUDIT_REBASELINE_INTERACTIVE_REQUIRED'); };
+    await admit(first); const context = await loadConfiguredScopeContext(root, command.scopeId, options, 'write'); await admit(context);
     if (!context.installationId) throw new AuditError('AUDIT_UNAVAILABLE');
     const installationId = context.installationId, policy = contextPolicySource(context);
     const scoped = async () => { const document = await policy.load(); return { document, value: { installationId, policyDigest: auditPolicyDigest(document), producersDigest: producersDigest(context.config) } }; };
-    const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile), store = await openSqliteAuditStore(await context.path(), context.config.storage.sqlite, 'forbid');
+    const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile); await assertApprovalLocation(first, await context.location()); const store = await openSqliteAuditStore(await context.path(), context.config.storage.sqlite, 'forbid');
     try {
       const app = new AuditCheckpointApplication(store, integrity, context.config.audit);
       for (let left = attempts; ; ) {

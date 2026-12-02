@@ -14,11 +14,14 @@ import { inspectConfiguredInventory } from '#composition/core/inventory/index.js
 import { createConfiguredDeliveryRun, inspectConfiguredRun, reserveConfiguredRunTasks, evaluateConfiguredTask } from '#composition/core/runs/index.js';
 import { executeConfiguredTask } from '#composition/core/execution/index.js';
 import { unifiedDiff } from '#adapters/core/workspace-write/index.js';
+import { personWitness } from '#composition/core/scoped-request/index.js';
 
 const mode = process.argv[2] ?? 'window', root = process.cwd(), options = { env: process.env };
 const real = terminalDeliveryPort(root, { inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
   checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration, renderUnifiedDiff: unifiedDiff,
-  interactiveDelivery: interactiveDeliveryHandlers, ...(mode === 'verify' ? { inspectRun: inspectConfiguredRun } : {}) }, options);
+  // As the CLI host binds it: the person's witness, a controlling terminal and no AI-agent or CI marker of the list valid at each check.
+  // The Run reader as the CLI host binds it (Y1 verification candidates; a held command's durable record).
+  interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)), inspectRun: inspectConfiguredRun }, options);
 const verifyGraph = { schemaVersion: 2, revision: 1, tasks: [{ id: 'check', kind: 'verify', dependencies: [], acceptanceCriteria: ['exit'] }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accepted exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
 const port = mode !== 'verify' ? real : { ...real, async deliver(...args) {

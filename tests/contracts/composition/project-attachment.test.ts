@@ -1,9 +1,13 @@
+import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
-import { FilePolicySource } from '#adapters/index.js';
+import { FilePolicySource, readProviderConnectSeed } from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
 import { executeConfiguredBackup } from '#composition/core/backup/index.js';
+import { applyConfiguredRunLifecycle, inspectConfiguredRun } from '#composition/core/runs/index.js';
+import * as adapterIndex from '#adapters/index.js';
+import * as monitorIndex from '#composition/core/monitor/index.js';
 import { verifyBackupSet, openSqliteLedger } from '#adapters/index.js';
 import { applyConfiguredProviderSpendTemplate, inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import * as localPrincipal from '#adapters/core/local-principal/index.js';
@@ -14,36 +18,38 @@ import * as cliHuman from '#surfaces/core/cli-human/index.js';
 import { main as surfaceCli } from '#surfaces/core/cli/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
 import { runtime } from '../support/chat-turn-harness.js';
-import { carryConfiguredModelActivation, inspectConfiguredModelActivation } from '#composition/core/model-activation/index.js';
+import { carryConfiguredModelActivation, inspectConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
-import { ModelBindingApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
+import { ModelActivationApplication, ModelBindingApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall } from '#composition/core/installation/index.js';
-import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext, loadConfiguredInstallationIdentity, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
+import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, verifiedFirstPublicationPolicy } from '#composition/core/installation/index.js';
+import { configuredAttachmentStore, ensureConfiguredTerminalIdentity, inspectConfiguredInstallationSource, loadConfiguredScopeContext, loadConfiguredInstallationIdentity, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { FileProjectAttachmentStore, localProjectAttachmentPorts, readAttachmentBootstrapConfig, withInstallationJournal, attachmentLifecycle, captureAttachmentLocation, prepareAttachmentDirectory } from '#adapters/index.js';
-import { ProjectAttachmentApplication } from '#engine/index.js';
+import { ApprovalApplication, ProjectAttachmentApplication, requestTaskApproval } from '#engine/index.js';
 import { clearConfigCache, productResourcePath, DeckentError } from '#platform/index.js';
 import { assessAttachmentLocation, readableInstallationRegistrationSchema, installationRegistrationSchema,
   normalizeAttachmentRegistration, attachmentRegistrationAllowance,
-  countMismatchedAttachments, installationIdentitySchema, type AttachmentRevocation, type ReadableInstallationRegistration } from '#domain/index.js';
-import { resolveInstallationProjectContext, settleRemovedAttachment, verifySharedAttachmentRestore, ProjectAttachmentRelocationApplication,
-  type InstallationContextPorts, type AttachmentRegistryPort } from '#engine/index.js';
+  countMismatchedAttachments, installationIdentitySchema, type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
+import { resolveInstallationProjectContext, firstPublicationReferenceDigests,
+  assessInstallationBinding, planSourceRepair, type RegisteredInstallationBinding, type InstallationContextPorts } from '#engine/index.js';
 import registrationV3Fixture from '../../fixtures/attachment-registration-v3.json' with { type: 'json' };
+const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
 
 const personEffectWitness = vi.hoisted(() => ({ allowed: false }));
 // Synthetic disposable-person fixture only. The effect still uses the real session, broker and removal owners.
 vi.mock('#adapters/core/local-principal/internal/interactive.js', () => ({ attestLocalInteractiveTerminal: async () => personEffectWitness.allowed }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, lstat: vi.fn(actual.lstat) };
+  return { ...actual, lstat: vi.fn(actual.lstat), rename: vi.fn(actual.rename), stat: vi.fn(actual.stat) };
 });
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -56,7 +62,10 @@ vi.mock('#surfaces/index.js', async importOriginal => {
   return { ...actual, askCliCard: vi.fn(async () => 'no') };
 });
 const roots: string[] = [];
-afterEach(async () => { personEffectWitness.allowed = false; vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => {
+  resetCaseMocks();
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
 async function snapshotBytes(root: string, prefix = ''): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
@@ -65,6 +74,25 @@ async function snapshotBytes(root: string, prefix = ''): Promise<Record<string, 
     else if (entry.isFile()) result[path] = createHash('sha256').update(await readFile(join(root, path))).digest('hex');
   }
   return result;
+}
+/** A3-K1: the witness leaves every file of the tree and the journal generation as they were; so does the wizard's real preview entry (host.ts:300)
+ * after it, except SQLite -wal/-shm that its own HEAD scoped reads create for a closed ledger (measured; outside the witness path). */
+async function wizardWitness(root: string, tree: string, options: { env: Record<string, string> }) {
+  const observe = async () => [await snapshotBytes(tree), (await platform.observeBootstrapState(root)).generation] as const, before = await observe();
+  const witness = await verifiedFirstPublicationPolicy(root, 'target', options), { createCliHost } = await import('#composition/core/cli/internal/host.js');
+  expect(await observe()).toEqual(before);
+  const history = await createCliHost({ root, locale: 'en', signal: new AbortController().signal }).previewSetupExecutionPermission(root, 'target', options).then(preview => preview.executionHistory, (error: { code?: string }) => error.code);
+  const after = await observe(); for (const path of Object.keys(after[0])) if (!(path in before[0]) && /\.db-(wal|shm)$/.test(path)) delete after[0][path];
+  expect(after).toEqual(before);
+  return { witness, history };
+}
+/** A3-K2: the real CLI in `root` (in-process, as ATTACH F3) at a person's terminal: exit code and everything printed. */
+async function cliIn(root: string, args: readonly string[], env: Record<string, string>) {
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  for (const key of [...(await loadComposedConfig(root, { env })).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root), writes = [vi.spyOn(process.stdout, 'write'), vi.spyOn(process.stderr, 'write')]; let output = '';
+  writes.forEach(write => write.mockImplementation(((text: string) => { output += text; return true; }) as typeof process.stdout.write));
+  try { return { exit: await cliMain([...args]), output }; } finally { writes.forEach(write => write.mockRestore()); cwd.mockRestore(); vi.unstubAllEnvs(); }
 }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-attachment-')); roots.push(root);
@@ -86,6 +114,44 @@ async function fixture() {
   return { root, a, b, options, make, selected };
 }
 type AttachmentFixture = Awaited<ReturnType<typeof fixture>>;
+/** A3 (owner K1/K2) on the never-moved attached folder: the CLI refusal names the attach route; form (a) and its no-witness neighbours. */
+async function exerciseA3AttachedFolder(f: AttachmentFixture, target: Awaited<ReturnType<AttachmentFixture['make']>>, document: unknown) {
+  const plain = join(f.root, 'C'); await mkdir(join(plain, '.deckent'), { recursive: true, mode: 0o700 }); await writeFile(join(plain, '.deckent/policy.json'), '{}', { mode: 0o600 }); // A3-K2: re-running the policy installer here stays refused (exit 78, same code, nothing written) and names the attach route; a plain folder keeps its text.
+  const conflict = { en: 'Installation conflicts with existing resources or another recorded transaction.', tr: 'Kurulum mevcut kaynaklarla veya başka bir kayıtlı işlemle çelişiyor.' };
+  const attachRoute = { en: 'This folder is configured to use a shared installation. The first-run policy was not applied again. Use `deckent terminal attach` instead; applying the attachment can also be refused, for example after the disk number changed and was repaired.',
+    tr: 'Bu klasör ortak bir kurulum kullanacak şekilde yapılandırılmış. İlk kurulum politikası yeniden uygulanmadı. Bunun yerine `deckent terminal attach` kullanın; bağlantıyı uygulamak da reddedilebilir, örneğin disk numarası değişip onarıldıktan sonra.' };
+  for (const [where, scope, text] of [[f.b, 'target', attachRoute], [plain, 'plain', conflict]] as const) {
+    const run = (...extra: string[]) => cliIn(where, ['init', 'policy', '--scope', scope, '--apply', ...extra], f.options.env), tree = await snapshotBytes(f.root);
+    expect(await run('--json')).toEqual({ exit: 78, output: `${JSON.stringify({ code: 'INSTALLATION_PUBLICATION_CONFLICT', message: text.en })}\n` });
+    expect(await run('--lang', 'en')).toEqual({ exit: 78, output: `Error: ${text.en} [INSTALLATION_PUBLICATION_CONFLICT]\n` });
+    expect(await run('--lang', 'tr')).toEqual({ exit: 78, output: `Hata: ${text.tr} [INSTALLATION_PUBLICATION_CONFLICT]\n` });
+    if (where === f.b) expect(await snapshotBytes(f.root)).toEqual(tree);
+  }
+  expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: document, history: 'never' }); // A3-K1 form (a): X = R0 with its original bytes gives the full first root; other accepted bytes after the first observation, or a copy, give none.
+  const refPath = join(f.b, '.deckent/project-attachment.json'), originalRef = await readFile(refPath), written = platform.serializeJsonDocument(await target.store.attachment());
+  const registration = FileProjectAttachmentStore.prototype.registration; let reads = 0;
+  const between = vi.spyOn(FileProjectAttachmentStore.prototype, 'registration').mockImplementation(async function (this: FileProjectAttachmentStore) {
+    if (++reads === 2) await writeFile(refPath, written); return registration.call(this); });
+  try { expect(await verifiedFirstPublicationPolicy(f.b, 'target', f.options)).toBeNull(); } finally { between.mockRestore(); }
+  expect(reads).toBe(2); expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: document, history: 'never' }); // writer's bytes for X = R0
+  await writeFile(refPath, originalRef);
+  const copy = join(f.root, 'B-copy'); await cp(f.b, copy, { recursive: true });
+  expect(await wizardWitness(copy, f.root, f.options)).toEqual({ witness: null, history: 'PROJECT_ATTACHMENT_CHANGED' }); await rm(copy, { recursive: true });
+  const ledger = join(f.a, '.deckent/state/ledger.db'), source = await loadComposedConfig(f.a, f.options), sidecars = async () => (await readdir(join(f.a, '.deckent/state'))).filter(name => /-(wal|shm)$/.test(name)); // Round b, point 1: both passes read the source ledger through the side-effect-free view (view.ts:10): a closed ledger gains no sidecar, a live WAL's committed pin is seen.
+  openSqliteLedger(ledger, source.storage.sqlite, 'forbid').close(); expect(await sidecars()).toEqual([]); expect(await verifiedFirstPublicationPolicy(f.b, 'target', f.options)).toEqual(document); expect(await sidecars()).toEqual([]);
+  const db = openSqliteLedger(ledger, source.storage.sqlite, 'forbid'), pin = (company: string) => { db.prepare('INSERT OR IGNORE INTO companies(company_id) VALUES(?)').run(company); db.prepare('INSERT INTO scope_registry(scope_id,company_id,origin) VALUES(?,?,?) ON CONFLICT(scope_id) DO UPDATE SET company_id=excluded.company_id').run('source', company, 'admission'); };
+  try { for (const [company, root] of [['foreign', null], [source.company.id, document]] as const) { pin(company); const live = await snapshotBytes(f.a); expect(await verifiedFirstPublicationPolicy(f.b, 'target', f.options)).toEqual(root); expect(await snapshotBytes(f.a)).toEqual(live); } } finally { db.close(); }
+  const journal = productResourcePath(platform.resolveProductLayout({ projectRoot: f.b }), 'installationJournal'), attachedJournal = await readFile(journal), held = join(f.root, 'B-attached'); // Point 2: a standalone journal written at this same path, under the attached state, is no history (R0 is required): the preview says Not now.
+  await rename(f.b, held); await mkdir(f.b, { mode: 0o700 }); await applyPolicyTemplateInstallation(f.b, 'target', f.options); const standalone = await readFile(journal); await rm(f.b, { recursive: true }); await rename(held, f.b);
+  const { checksum: ignored, ...payload } = (await platform.observeBootstrapState(f.b)).record!; void ignored; // attached journal edits: foreign transaction and plan, adopted preimage
+  for (const bytes of [standalone, ...[{ ...payload, transactionId: randomUUID() }, { ...payload, planDigest: 'f'.repeat(64) }, { ...payload, resources: payload.resources.map(item => item.resource === 'bindings' ? { ...item, preimageDigest: item.targetDigest } : item) }].map(record => platform.encodeBootstrapJournal(record))]) {
+    await writeFile(journal, bytes, { mode: 0o600 }); expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'unknown' }); }
+  await writeFile(journal, attachedJournal, { mode: 0o600 }); const observed = await platform.observeBootstrapState(f.b), drift = vi.spyOn(platform, 'observeBootstrapState').mockResolvedValue({ ...observed, generation: 'changed' }).mockResolvedValueOnce(observed);
+  try { expect(await verifiedFirstPublicationPolicy(f.b, 'target', f.options)).toBeNull(); } finally { drift.mockRestore(); } expect(await verifiedFirstPublicationPolicy(f.b, 'target', f.options)).toEqual(document);
+  const configPath = join(f.b, '.deckent/config.json'), config = await readFile(configPath), parsed = JSON.parse(config.toString('utf8')); // R0 present, resolver legacy
+  await writeFile(configPath, JSON.stringify({ ...parsed, installation: { ...parsed.installation, sharedRegistrationId: undefined } })); await rename(refPath, `${refPath}.held`); clearConfigCache();
+  expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'unknown' }); await writeFile(configPath, config); await rename(`${refPath}.held`, refPath); clearConfigCache();
+}
 /** Same existing journey case: keep its real backup/removal/recovery sequence together without adding test declarations. */
 async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: Awaited<ReturnType<AttachmentFixture['make']>>;
   attached: Awaited<ReturnType<ProjectAttachmentApplication['apply']>>; original: Awaited<ReturnType<typeof loadConfiguredInstallationIdentity>>;
@@ -106,6 +172,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   expect((await loadComposedConfig(f.b, f.options)).layout.root).toBeNull();
   const restoredMove = join(f.root, 'restored-B-moved'); await rename(f.b, restoredMove);
   await relocateConfiguredProjectAttachment(restoredMove, 'target', f.options); f.b = restoredMove;
+  expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'unknown' }); // A3-K1: a person move rewrote the journal, R0 is gone
   expect(await (await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).path()).toBe(join(f.b, '.deckent/state/ledger.db'));
   await executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'restore', scopeId: 'target', set: backupSet, target: f.b, confirmTarget: f.b }, passphrase, f.options);
   expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
@@ -396,15 +463,22 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect(attached.status).toBe('attached');
     expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
     const context = await loadConfiguredScopeContext(f.b, 'target', f.options, 'write');
-    expect(context.projectId).not.toBe((await loadConfiguredScopeContext(f.a, 'source', f.options, 'read')).projectId);
+    const source = await loadConfiguredScopeContext(f.a, 'source', f.options, 'read');
+    expect(context.projectId).not.toBe(source.projectId);
     expect(context.layout.root).toBe(join(f.b, '.deckent'));
+    const firstPolicy = JSON.parse(await fs.readFile(join(context.layout.root, 'policy.json'), 'utf8'));
+    expect(firstPolicy.grants.filter((rule: { id: string }) => rule.id.startsWith('first-run-mcp-propose-'))).toHaveLength(4);
+    expect(firstPolicy.grants.some((rule: { id: string }) => rule.id.startsWith('first-run-mcp-progress-'))).toBe(false);
+    expect(context.installationLayout).toEqual(source.layout);
     expect(await target.app.apply('target', preview.planDigest, commandId)).toMatchObject({ status: 'attached', attachment: attached.attachment });
+    await exerciseA3AttachedFolder(f, target, context.document);
     // Retained crash prefix: earlier resources published, the last attachment publication and journal commit unfinished.
     await withInstallationJournal(f.b, { timeoutMs: 2000 }, async journal => {
       const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
       await journal.write(observed, { ...record, phase: 'pending', blockers: ['POLICY_TEMPLATE_NOT_APPLIED'],
         resources: record.resources.map(resource => ({ ...resource, state: resource.resource === 'projectAttachment' ? 'pending' : 'published' })) });
     });
+    expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'BOOTSTRAP_INSTALLATION_INCOMPLETE' }); // A3-K1: a pending transaction is no history
     await rm(join(f.b, '.deckent/project-attachment.json'));
     const active = await target.store.registration();
     await target.store.hold(() => target.store.write(active, { ...active!, entries: active!.entries.map(entry => ({ ...entry, state: 'pending' })) }));
@@ -423,13 +497,59 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     const sourceProfile = configuredModelProfiles(sourceContext.config)[0]!;
     const binding = await new ModelBindingApplication({ read: async () => sourceContext.config['provider_catalog'] }).inspect(sourceProfile.reference);
     if (binding.status !== 'declared') throw new Error('fixture binding missing');
-    await carryConfiguredModelActivation(f.a, { schemaVersion: 1, scopeId: 'source', commandId: 'source-active', action: 'activate',
-      reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 0 }, f.options);
+    await witnessedModelActivation('carryConfiguredModelActivation', f.a, f.options, { schemaVersion: 1, scopeId: 'source', commandId: 'source-active', action: 'activate',
+      reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 0 });
     // Synthetic person, inside this test's own disposable install only.
     for (const key of [...sourceContext.config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined); // a person's terminal: no agent or CI marker
     vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+    // K5: the source's catalog carries the model (channel and model on), and the target's ledger holds it retired while its activation row
+    // is on. The grant has no witness port, so its carried register stops; the pending lease and the project keys written before it stay
+    // (its existing failure at that point).
+    const channelId = sourceProfile.reference.providerId;
+    const on = async (root: string, scopeId: string, modelId: string) => { for (const [index, id] of [null, modelId].entries())
+      await applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId: `k5-on-${index}`, scopeId, action: 'activate', channelId, modelId: id, expectedRevision: 0 }, f.options); };
+    // The fixture's model as a ledger catalog row: a shipped seed's channel and model facts under the fixture's own identities.
+    const seed = await readProviderConnectSeed('openai-api'), template = seed.providers[0]!;
+    await applyConfiguredModelCatalog(f.a, { schemaVersion: 1, commandId: 'k5-source', scopeId: 'source', action: 'register', catalog: { ...seed, revision: 'k5-source',
+      providers: [{ ...template, id: channelId, version: sourceProfile.reference.providerVersion, models: [{ ...template.models[0]!, id: sourceProfile.reference.modelId,
+        version: sourceProfile.reference.modelVersion, nativeId: 'native-chat', channelModelId: 'native-chat' }] }] } }, f.options);
+    const view = (await inspectConfiguredModelCatalog(f.a, { schemaVersion: 1, scopeId: 'source', channelId }, f.options)).channels[0]!;
+    if (view.access !== 'allowed') throw new Error('fixture catalog missing');
+    const carried = view.models.find(row => row.model.id === sourceProfile.reference.modelId && row.model.version === sourceProfile.reference.modelVersion)!;
+    await on(f.a, 'source', carried.modelId);
+    const catalogAt = (root: string, scopeId: string) => (commandId: string, model: typeof carried.model) => applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId, scopeId, action: 'register',
+      catalog: { schemaVersion: 'client' in view.channel ? 3 : 2, revision: commandId, providers: [{ id: channelId, version: view.providerVersion, channel: view.channel, models: [model] }] } }, f.options);
+    const targetCatalog = catalogAt(f.b, 'target'), sourceCatalog = catalogAt(f.a, 'source');
+    await targetCatalog('k5-current', carried.model);
+    await on(f.b, 'target', carried.modelId);
+    const retired: typeof carried.model = { ...carried.model, lifecycle: { ...carried.model.lifecycle, state: 'retired', retiredOn: '2026-01-01', retireNotBefore: '2026-01-01' } };
+    await targetCatalog('k5-retired', retired);
+    await expect.soft(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    const half = JSON.parse(await readFile(join(f.b, '.deckent/config.json'), 'utf8')) as Record<string, unknown> & { provider_invocation_profiles?: { profiles: { scopeId: string }[] } };
+    expect.soft((await target.store.registration())?.entries.map(entry => entry.modelLease?.state)).toContain('pending');
+    expect.soft([half['schema_version'], half['provider_catalog'], half['provider_invocation_profiles']?.profiles.some((row: { scopeId: string }) => row.scopeId === 'target')])
+      .toEqual([6, authored['provider_catalog'], true]);
+    // The person registers the model current at a terminal (witnessed); the same grant then continues and completes.
+    await targetCatalog('k5-current-again', carried.model);
+    // 206: the grant is interrupted after its carried register completed (its activation step fails once), and the target then retires the
+    // model again with its row on. The re-run reads that register's receipt first: a changed source row under the same command id is a
+    // command conflict (lease stays pending, target catalog rows and receipts unchanged); the unchanged row replays (no new receipt) and the
+    // later retirement stays.
+    const interrupted = vi.spyOn(ModelActivationApplication.prototype, 'admit').mockRejectedValueOnce(new Error('interrupted'));
+    try { await expect.soft(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toThrow('interrupted'); } finally { interrupted.mockRestore(); }
+    await targetCatalog('k5-retired-again', retired);
+    const targetView = async () => { const db = openSqliteLedger(join(f.b, '.deckent/state/ledger.db'), (await loadComposedConfig(f.b, f.options)).storage.sqlite, 'forbid');
+      try { return ['model_catalog_models', 'model_catalog_receipts'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY 1,2`).all()); } finally { db.close(); } };
+    const reRetired = await targetView();
+    await sourceCatalog('k5-source-changed', { ...carried.model, displayName: 'Changed name' });
+    await expect.soft(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'MODEL_CATALOG_COMMAND_CONFLICT' });
+    expect.soft((await target.store.registration())?.entries.map(entry => entry.modelLease?.state)).toContain('pending');
+    expect.soft(await targetView()).toEqual(reRetired);
+    await sourceCatalog('k5-source-restored', carried.model);
     const granted = await grantConfiguredModelUse(f.b, 'target', f.options);
     expect(granted.state).toBe('active');
+    expect.soft(await targetView()).toEqual(reRetired);
+    await targetCatalog('k5-current-last', carried.model); // the person registers it current again for the lifecycle steps below (a new lease)
     const leasedContext = await loadConfiguredScopeContext(f.b, 'target', f.options, 'read');
     const leased = configuredModelProfiles(leasedContext.config).find(profile => profile.scopeId === 'target')!;
     expect(leased.schemaVersion).toBe(3);
@@ -450,8 +570,8 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await expect(resolveConfiguredModelUse(f.b, leased, leasedContext.principal, f.options)).rejects.toMatchObject({ code: 'MODEL_USE_NOT_ACTIVE' });
     await expect(resolveConfiguredModelUse(f.b, leased, leasedContext.principal, f.options, opening)).rejects.toMatchObject({ code: 'MODEL_USE_NOT_ACTIVE' });
     opening.dispose();
-    await carryConfiguredModelActivation(f.a, { schemaVersion: 1, scopeId: 'source', commandId: 'source-reactivate', action: 'activate',
-      reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 2 }, f.options);
+    await witnessedModelActivation('carryConfiguredModelActivation', f.a, f.options, { schemaVersion: 1, scopeId: 'source', commandId: 'source-reactivate', action: 'activate',
+      reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 2 });
     await expect(resolveConfiguredModelUse(f.b, leased, { ...leasedContext.principal, issuer: 'foreign-person' }, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_PERSON_MISMATCH' });
     const sourceBytes = await readFile(sourcePath);
     expect((await applyConfiguredProviderSpendTemplate(f.b, 'target', { root: f.a, scopeId: 'source' }, f.options)).status).toBe('created');
@@ -497,6 +617,21 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect(await snapshotBytes(f.b)).toEqual(targetBefore);
     await writeFile(sourcePolicy, policyBytes); clearConfigCache();
     await expect(loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).resolves.toBeDefined();
+    // Q1 stage 10: the person's decision on the target re-reads its full context at the final authority check: the same withdrawal, made after the
+    // verified context's first engine check (at its receipt read), refuses there and leaves the approval pending.
+    const tc = await loadComposedConfig(f.b, f.options), me = adapterIndex.readLocalOsIdentity(), now = Date.now(), ledger = await platform.inspectProductFile(tc.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
+    const integrity = await adapterIndex.openLocalIntegrityAuthority(tc.productLayout, tc.approvals.keyFile, true), journal = adapterIndex.openSqliteApprovalStore(ledger, tc.storage.sqlite);
+    const pending = (() => { try { return requestTaskApproval(journal.store, integrity, { scopeId: 'target', runId: 'run', taskId: 'task', requester: { id: me.id, issuer: me.issuer, subject: me.subject },
+      actionDigest: 'a'.repeat(64), policyRevision: 'p', summary: 'task', createdAt: now, expiresAt: now + 600_000 }); } finally { journal.close(); } })();
+    const { configuredApproval } = await import('#composition/core/approvals/index.js'), scoped = await import('#composition/core/scoped-request/index.js'), verified = scoped.loadConfiguredScopeContext, replayed = Reflect.get(ApprovalApplication.prototype, 'replayed') as (...args: unknown[]) => Promise<unknown>;
+    let armed = false; personEffectWitness.allowed = true; for (const name of [...tc.cli.agentEnvironment, 'CI']) vi.stubEnv(name, '');
+    vi.spyOn(scoped, 'loadConfiguredScopeContext').mockImplementationOnce(async (...args) => { const verifiedContext = await verified(...args); armed = true; return verifiedContext; });
+    vi.spyOn(ApprovalApplication.prototype as never, 'replayed').mockImplementation(async function (this: unknown, ...args: unknown[]) { const result = await replayed.apply(this, args);
+      if (armed) { armed = false; await writeFile(sourcePolicy, policyBytes.toString('utf8').replaceAll('"source"', '"source-withdrawn"')); clearConfigCache(); } return result; });
+    await expect(configuredApproval(f.b, 'decide', { schemaVersion: 1, scopeId: 'target', approvalId: pending.request.approvalId, commandId: 'source-withdrawn', expectedRevision: 0,
+      decision: 'allow', reason: 'Reviewed' }, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_UNAVAILABLE' });
+    const after = adapterIndex.openSqliteApprovalStore(ledger, tc.storage.sqlite); try { expect(after.store.load('target', pending.request.approvalId)?.revision).toBe(0); } finally { after.close(); }
+    await writeFile(sourcePolicy, policyBytes); clearConfigCache(); resetCaseMocks();
     const third = join(f.root, 'C'); await mkdir(third, { mode: 0o700 });
     const next = await f.make(third), plan = await next.app.preview('third');
     const results = await Promise.allSettled([next.app.apply('third', plan.planDigest, randomUUID()), next.app.apply('third', plan.planDigest, randomUUID())]);
@@ -549,11 +684,740 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
 function readerFixture() { return readableInstallationRegistrationSchema.parse(structuredClone(registrationV3Fixture)); }
 const jsonSize = (value: unknown) => Buffer.byteLength(platform.serializeJsonDocument(value));
 
+it.skipIf(process.platform !== 'linux')('holds registration before identity on a witnessed v3 source move, then completes public attach', async () => {
+  vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
+    identity: registrationV3Fixture.source.location.filesystemIdentity });
+  const f = await fixture(), attached = await f.make(f.b), initial = await attached.app.preview('target');
+  await attached.app.apply('target', initial.planDigest, randomUUID());
+  const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
+  const original = await readFile(registrationPath), existing = (await f.selected.store.registration())!;
+  const config = await loadComposedConfig(f.a, f.options);
+  const initialIdentity = join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.json');
+  const v3 = await readFile(initialIdentity), raw = JSON.parse(v3.toString());
+  const { canonicalRoot, device, inode, machineDigest } = raw.binding;
+  const legacy = Buffer.from(JSON.stringify({ ...raw, binding: { schemaVersion: 1, machineDigest, canonicalRoot, device, inode } }));
+  await writeFile(initialIdentity, legacy);
+  expect(await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
+  expect(await readFile(initialIdentity)).toEqual(legacy);
+  expect(await readFile(registrationPath)).toEqual(original);
+  await writeFile(initialIdentity, v3);
+  for (const key of [...config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  personEffectWitness.allowed = true;
+  const moved = join(f.root, 'A-moved');
+  await rename(f.a, moved);
+  const identity = join(moved, '.deckent/installation-identity/identity.json'), before = await readFile(identity);
+  expect(JSON.parse(before.toString()).binding.schemaVersion).toBe(3);
+  const renameFile = fs.rename;
+  const actual = await vi.importActual<typeof fs>('node:fs/promises');
+  const injected = vi.mocked(renameFile).mockImplementation(async (from, to) => {
+    if (to === registrationPath) {
+      expect((await fs.lstat(registrationPath + '.write-lock')).isDirectory()).toBe(true);
+      expect((await fs.lstat(join(moved, '.deckent/installation-identity.write-lock'))).isDirectory()).toBe(true);
+      expect(await readFile(identity)).toEqual(before);
+      throw Object.assign(new Error('injected registration publication failure'), { code: 'EIO' });
+    }
+    return actual.rename(from, to);
+  });
+  await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).rejects.toBeDefined();
+  expect(injected.mock.calls.some(([, to]) => to === registrationPath)).toBe(true);
+  expect(await readFile(registrationPath)).toEqual(original);
+  expect(await readFile(identity)).toEqual(before);
+  injected.mockReset().mockImplementation(actual.rename);
+  injected.mockImplementation(async (from, to) => {
+    if (to === identity) throw Object.assign(new Error('injected after registration publication'), { code: 'EIO' });
+    return actual.rename(from, to);
+  });
+  await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).rejects.toBeDefined();
+  expect(await readFile(identity)).toEqual(before);
+  expect(await f.selected.store.registration()).toMatchObject({ schemaVersion: 3, source: { projectRoot: moved } });
+  await expect(loadConfiguredInstallationIdentity(f.b, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_UNAVAILABLE' });
+  injected.mockReset().mockImplementation(actual.rename);
+  await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).resolves.toMatchObject({ installationId: existing.source.installationId });
+  expect(await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
+  const third = join(f.root, 'C');
+  await mkdir(third, { mode: 0o700 });
+  const preview = await (await configuredProjectAttachment(third, f.options)).preview('third');
+  await expect(executeConfiguredProjectAttachment(third, { action: 'apply', scopeId: 'third', expect: preview.planDigest, commandId: randomUUID() }, f.options))
+    .resolves.toMatchObject({ status: 'attached', installationId: existing.source.installationId });
+  expect(await loadConfiguredScopeContext(third, 'third', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
+});
+
+it.skipIf(process.platform !== 'linux')('a governed source write finishes a device-only half write using fresh lineage evidence; A2 reconciles the source first, a scoped terminal write reopens the exact L2 pair and a policy withdrawn after source publication stops before local publication', async () => {
+  vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
+    identity: registrationV3Fixture.source.location.filesystemIdentity });
+  const f = await fixture(), config = await loadComposedConfig(f.a, f.options);
+  const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
+  const identity = join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.json');
+  const record = JSON.parse(await readFile(identity, 'utf8'));
+  const { machineDigest, canonicalRoot, inode } = record.binding;
+  const legacy = Buffer.from(JSON.stringify({ ...record, binding: { schemaVersion: 1, machineDigest, canonicalRoot, inode, device: '0' } }));
+  await writeFile(identity, legacy);
+  const registration = (await f.selected.store.registration())!;
+  await f.selected.store.hold(() => f.selected.store.write(registration, { ...registration, source: {
+    ...registration.source, location: { ...registration.source.location, device: '0' },
+  } }));
+  const actual = await vi.importActual<typeof fs>('node:fs/promises');
+  vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+    if (to === identity) throw Object.assign(new Error('injected identity publication failure'), { code: 'EIO' });
+    return actual.rename(from, to);
+  });
+  await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).rejects.toBeDefined();
+  expect(await readFile(identity)).toEqual(legacy);
+  const ahead = readableInstallationRegistrationSchema.parse(JSON.parse(await readFile(registrationPath, 'utf8')));
+  expect(ahead).toMatchObject({ schemaVersion: 3, lineage: { headDevice: registration.source.location.device } });
+  expect(ahead.schemaVersion === 3 && ahead.lineage!.fromBinding).not.toBe(ahead.schemaVersion === 3 && ahead.lineage!.toBinding);
+  vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
+  const configPath = config.productLayout.bootstrapConfigPath;
+  const authored = JSON.parse(await readFile(configPath, 'utf8'));
+  await writeFile(configPath, JSON.stringify({ ...authored, terminal: { ...authored.terminal, autostartService: false } }));
+  clearConfigCache();
+  vi.spyOn(process, 'cwd').mockReturnValue(f.a);
+  for (const [key, value] of Object.entries(f.options.env)) vi.stubEnv(key, value);
+  vi.stubEnv('TERM', 'xterm');
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  input.write('/status\n/exit\n');
+  let output = '';
+  const screen = Object.assign(new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } }), { isTTY: true });
+  vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as NodeJS.ReadStream);
+  vi.spyOn(process, 'stdout', 'get').mockReturnValue(screen as NodeJS.WriteStream);
+  vi.spyOn(process, 'stderr', 'get').mockReturnValue(screen as NodeJS.WriteStream);
+  expect(await cliMain(['terminal', 'status', '--json'])).toBe(78);
+  expect(output).toContain('INSTALLATION_IDENTITY_RELOCATED');
+  expect(await readFile(identity)).toEqual(legacy);
+  output = '';
+  const code = await cliMain(['terminal', 'session', '--scope', 'source']);
+  input.destroy();
+  expect(code, output).toBe(0);
+  expect(output).toContain(registration.source.installationId);
+  const repaired = JSON.parse(await readFile(identity, 'utf8'));
+  expect(repaired.binding).toMatchObject({ schemaVersion: 3, device: registration.source.location.device });
+  expect(await readFile(join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.pre-v3.json'))).toEqual(legacy);
+  await exerciseA2TerminalReopen();
+  await exerciseA2PolicyWithdrawnAfterSource();
+});
+
+it.skipIf(process.platform !== 'linux')('preserves source bytes when revoke or detach wins before source repair takes the registration lock; A2 refuses unproved provenance and authority and serializes competing writes, rejecting 104 or byte drift before local publication', async () => {
+  vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
+    identity: registrationV3Fixture.source.location.filesystemIdentity });
+  const hold = FileProjectAttachmentStore.prototype.hold;
+  for (const action of ['revoke', 'detach'] as const) {
+    const f = await fixture(), target = await f.make(f.b), preview = await target.app.preview('target');
+    const { attachment } = await target.app.apply('target', preview.planDigest, randomUUID());
+    const config = await loadComposedConfig(f.a, f.options), store = f.selected.store;
+    const registrationPath = productResourcePath(store.global, 'installationRegistration');
+    const directory = productResourcePath(config.productLayout, 'installationIdentity'), identity = join(directory, 'identity.json');
+    const record = JSON.parse(await readFile(identity, 'utf8'));
+    const { machineDigest, canonicalRoot, inode } = record.binding;
+    const legacy = Buffer.from(JSON.stringify({ ...record, binding: { schemaVersion: 1, machineDigest, canonicalRoot, inode, device: '0' } }));
+    await writeFile(identity, legacy);
+    const registration = (await store.registration())!;
+    await store.hold(() => store.writeJoined(registration, { ...registration, schemaVersion: 3, source: {
+      ...registration.source, location: { ...registration.source.location, device: '0' },
+    } }));
+    let bytesAfterRemoval: Buffer | undefined;
+    const beforeRepairLock = vi.spyOn(FileProjectAttachmentStore.prototype, 'hold').mockImplementationOnce(async function (
+      this: FileProjectAttachmentStore, work: () => Promise<unknown>,
+    ) {
+      await store.hold(async () => {
+        await store.writeRevocation((await store.registration())!, { action, projectId: attachment.projectId });
+        bytesAfterRemoval = await readFile(registrationPath);
+      });
+      return hold.call(this, work);
+    });
+    try {
+      await expect(loadConfiguredScopeContext(f.b, 'target', f.options, 'write')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+      expect(bytesAfterRemoval, action).toBeDefined();
+      expect.soft(await readFile(registrationPath), action).toEqual(bytesAfterRemoval);
+      expect.soft(await readFile(identity), action).toEqual(legacy);
+      await expect.soft(readFile(join(directory, 'identity.pre-v3.json')), action).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally { beforeRepairLock.mockRestore(); }
+  }
+  await exerciseA2RefusalsAndRaces();
+});
+
+it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output after another renumber only with the same filesystem evidence; A2 reuses the durable L1 output at 30, rederives a literal interrupted 20/30 pair at 40 and uses the head alone without filesystem identity', async () => {
+  const filesystemIdentity = registrationV3Fixture.source.location.filesystemIdentity;
+  const observe = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: filesystemIdentity });
+  const f = await fixture(), { productLayout } = await loadComposedConfig(f.a, f.options);
+  const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
+  const directory = productResourcePath(productLayout, 'installationIdentity'), identity = join(directory, 'identity.json');
+  const firstCopy = join(directory, 'identity.pre-v3.json'), record = JSON.parse(await readFile(identity, 'utf8'));
+  const { canonicalRoot, machineDigest, device, inode } = record.binding;
+  const legacy = Buffer.from(JSON.stringify({ ...record, binding: { schemaVersion: 1, machineDigest, canonicalRoot, device, inode } }));
+  await writeFile(identity, legacy);
+  const actual = await vi.importActual<typeof fs>('node:fs/promises');
+  let observedDevice = BigInt(device) + 1n;
+  vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+    const info = await actual.lstat(...args);
+    return args[0] === productLayout.root && typeof info.dev === 'bigint' ? Object.assign(info, { dev: observedDevice }) : info;
+  });
+  vi.mocked(fs.stat).mockImplementation(async (...args) => {
+    const info = await actual.stat(...args);
+    return args[0] === productLayout.root && typeof info.dev === 'bigint' ? Object.assign(info, { dev: observedDevice }) : info;
+  });
+  vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+    if (to === identity) throw Object.assign(new Error('injected identity publication failure'), { code: 'EIO' });
+    return actual.rename(from, to);
+  });
+  await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).rejects.toBeDefined();
+  expect(await readFile(identity)).toEqual(legacy);
+  expect(await readFile(firstCopy)).toEqual(legacy);
+  vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
+  observedDevice = BigInt(device);
+  await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).resolves.toMatchObject({ installationId: record.installationId });
+  const backward = await readFile(registrationPath);
+  const result = JSON.parse(backward.toString('utf8'));
+  expect(result).toMatchObject({ source: { location: { device, filesystemIdentity } }, lineage: { headDevice: device, filesystemIdentity } });
+  expect(result.lineage.fromBinding).toBe(result.lineage.toBinding);
+  expect(await readFile(identity)).toEqual(legacy);
+
+  observedDevice = BigInt(device) + 2n;
+  observe.mockResolvedValue({ status: 'available', identity: { ...filesystemIdentity, value: 'f'.repeat(64) } });
+  await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_RELOCATED' });
+  expect(await readFile(registrationPath)).toEqual(backward);
+  expect(await readFile(identity)).toEqual(legacy);
+  expect(await readFile(firstCopy)).toEqual(legacy);
+
+  observe.mockResolvedValue({ status: 'available', identity: filesystemIdentity });
+  await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).resolves.toMatchObject({ installationId: record.installationId });
+  expect(JSON.parse(await readFile(identity, 'utf8'))).toMatchObject({ installationId: record.installationId,
+    binding: { schemaVersion: 3, device: String(observedDevice), filesystemIdentity } });
+  expect(JSON.parse(await readFile(registrationPath, 'utf8'))).toMatchObject({
+    source: { location: { device: String(observedDevice), filesystemIdentity } },
+  });
+  expect(await readFile(firstCopy)).toEqual(legacy);
+  await exerciseA2DurableL1();
+  await exerciseA2HeadWithoutFilesystemIdentity();
+});
+
+async function renumberingTarget() {
+  const fsid = registrationV3Fixture.source.location.filesystemIdentity;
+  const filesystemAt = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: fsid });
+  const f = await fixture(), target = await f.make(f.b), preview = await target.app.preview('target');
+  const { attachment } = await target.app.apply('target', preview.planDigest, randomUUID());
+  const sourceConfig = await loadComposedConfig(f.a, f.options), targetConfig = await loadComposedConfig(f.b, f.options);
+  const configPath = targetConfig.productLayout.bootstrapConfigPath;
+  const projectIdentityPath = join(productResourcePath(targetConfig.productLayout, 'projectIdentity'), 'identity.json');
+  const sourceRoot = sourceConfig.productLayout.root;
+  const refPath = productResourcePath(targetConfig.productLayout, 'projectAttachment');
+  const registryPath = productResourcePath(target.store.global, 'installationRegistration');
+  const identityPath = join(productResourcePath(sourceConfig.productLayout, 'installationIdentity'), 'identity.json');
+  const store = target.store, original = (await store.registration())!;
+  const identity = JSON.parse(await readFile(identityPath, 'utf8'));
+  const { machineDigest, canonicalRoot, inode } = identity.binding;
+  await writeFile(identityPath, JSON.stringify({ ...identity, binding: { schemaVersion: 1, machineDigest, canonicalRoot, device: '10', inode } }));
+  const ref = { ...attachment, location: { ...attachment.location, device: '20' } };
+  await writeFile(refPath, platform.serializeJsonDocument(ref));
+  await store.hold(() => store.write(original, installationRegistrationSchema.parse({ ...original, schemaVersion: 2,
+    source: { ...original.source, location: { ...original.source.location, device: '10' } },
+    entries: [{ ...original.entries[0], attachment: ref,
+      modelLease: { schemaVersion: 1, leaseId: randomUUID(), state: 'active', profiles: [] } }],
+  })));
+  const actual = await vi.importActual<typeof fs>('node:fs/promises');
+  const devices = { source: 20n, target: 20n };
+  const observeDevice = (path: unknown) => path === sourceRoot ? devices.source : path === f.b ? devices.target : null;
+  vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+    const info = await actual.lstat(...args), device = observeDevice(args[0]);
+    return device !== null && typeof info.dev === 'bigint' ? Object.assign(info, { dev: device }) : info;
+  });
+  vi.mocked(fs.stat).mockImplementation(async (...args) => {
+    const info = await actual.stat(...args), device = observeDevice(args[0]);
+    return device !== null && typeof info.dev === 'bigint' ? Object.assign(info, { dev: device }) : info;
+  });
+  const write = () => loadConfiguredScopeContext(f.b, 'target', f.options, 'write');
+  const read = () => loadConfiguredScopeContext(f.b, 'target', f.options, 'read');
+  const source = () => loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
+  const bytes = async () => ({ local: await readFile(refPath, 'utf8'), registry: await readFile(registryPath, 'utf8'), identity: await readFile(identityPath, 'utf8') });
+  const failRename = (path: string) => vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+    if (to === path) throw Object.assign(new Error('fixture publication interruption'), { code: 'EIO' });
+    await actual.rename(from, to);
+  });
+  const restoreRename = () => vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
+  const localAt = (device: string) => ({ ...ref, location: { ...ref.location, device } });
+  const useL1Cap = async () => {
+    const reconciled = (await store.registration())!;
+    const cap = jsonSize(normalizeAttachmentRegistration(reconciled));
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    await writeFile(configPath, JSON.stringify({ ...config, installation: { ...config.installation, profileMaxBytes: cap } }));
+    clearConfigCache();
+    return cap;
+  };
+  return { f, store, fsid, filesystemAt, devices, ref, refPath, registryPath, configPath, projectIdentityPath,
+    write, read, source, bytes, failRename, restoreRename, localAt, useL1Cap };
+}
+
+/** The afterEach reset, also run where an A2 group below joins an existing declaration (each group builds only the fixture it needs). */
+function resetCaseMocks() {
+  personEffectWitness.allowed = false;
+  vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache();
+  vi.mocked(fs.lstat).mockReset(); vi.mocked(fs.rename).mockReset(); vi.mocked(fs.stat).mockReset();
+}
+
+/** A2: a renumbered target reconciles the source first and a scoped terminal write reopens the exact L2 pair (an unrepaired source). */
+async function exerciseA2TerminalReopen() {
+  resetCaseMocks();
+  const r = await renumberingTarget();
+  r.devices.target = 30n;
+  const before = await r.bytes();
+  await expect(r.read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+  expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: null, history: 'PROJECT_ATTACHMENT_CHANGED' }); // A3-K1: renumbered, not yet repaired
+  expect(await r.bytes()).toEqual(before);
+  r.filesystemAt.mockImplementation(async path => ({ status: 'available', identity: path === r.f.b ? { ...r.fsid, value: 'foreign' } : r.fsid }));
+  await expect(r.write()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+  expect(await r.bytes()).toEqual(before);
+  r.filesystemAt.mockResolvedValue({ status: 'available', identity: r.fsid });
+  const config = JSON.parse(await readFile(r.configPath, 'utf8'));
+  await writeFile(r.configPath, JSON.stringify({ ...config, terminal: { ...config.terminal, autostartService: false } }));
+  clearConfigCache();
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(r.f.b);
+  for (const [key, value] of Object.entries(r.f.options.env)) vi.stubEnv(key, value);
+  vi.stubEnv('TERM', 'xterm');
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  input.write('/status\n/exit\n');
+  let output = '';
+  const screen = Object.assign(new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } }), { isTTY: true });
+  const stdio = [vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as NodeJS.ReadStream),
+    vi.spyOn(process, 'stdout', 'get').mockReturnValue(screen as NodeJS.WriteStream),
+    vi.spyOn(process, 'stderr', 'get').mockReturnValue(screen as NodeJS.WriteStream)];
+  try {
+    expect(await cliMain(['terminal', 'status', '--json'])).toBe(78);
+    expect(output).toContain('PROJECT_ATTACHMENT_CHANGED');
+    expect(await r.bytes()).toEqual(before);
+    output = '';
+    expect(await cliMain(['terminal', 'session', '--scope', 'target']), output).toBe(0);
+    expect(output).toContain(JSON.parse(before.identity).installationId);
+  } finally {
+    input.destroy(); cwd.mockRestore(); stdio.forEach(spy => spy.mockRestore()); vi.unstubAllEnvs();
+  }
+  const done = await r.bytes(), expected = { ...r.localAt('30'), schemaVersion: 2,
+    location: { ...r.localAt('30').location, filesystemIdentity: r.fsid } };
+  expect(done.local).toBe(JSON.stringify(expected, null, 2) + '\n');
+  expect(JSON.parse(done.registry)).toMatchObject({ source: { location: { device: '20', filesystemIdentity: r.fsid } },
+    entries: [{ attachment: expected }], lineage: { headDevice: '20', pastDevices: [] } });
+  expect(JSON.parse(done.identity).binding).toMatchObject({ schemaVersion: 3, device: '20' });
+  expect(await r.read()).toMatchObject({ projectId: r.ref.projectId });
+  expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: (await r.read()).document, history: 'never' }); // A3-K1 form (b): the real A2 L2 repair (v1 -> v2) output gives the full first root through the wizard entry.
+  await writeFile(r.refPath, before.local);
+  r.devices.target = 40n;
+  await expect(r.read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+  await expect(r.write()).resolves.toMatchObject({ projectId: r.ref.projectId });
+  expect(await r.bytes()).toEqual(done);
+}
+
+/** A2: one L1 fixture (a second reference, the L1 cap); the interrupted pass ends on the start records, so the other pass reuses it. */
+async function exerciseA2DurableL1() {
+  resetCaseMocks();
+  const r = await renumberingTarget();
+  await r.source();
+  const withOtherReference = (await r.store.registration())!;
+  const entry = withOtherReference.entries[0]!;
+  await r.store.hold(async () => {
+    const current = (await r.store.registration())!;
+    await r.store.writeJoined(current, { ...current, entries: [...current.entries, {
+      ...entry, state: 'revoked', attachment: { ...r.localAt('30'), projectId: randomUUID(), commandId: randomUUID(),
+        location: { ...r.localAt('30').location, canonicalRoot: join(r.f.root, 'unreachable') } },
+    }] });
+  });
+  const cap = await r.useL1Cap(), start = await r.bytes();
+  const expected = (device: string, pastDevices: string[]) => {
+    const record = JSON.parse(start.registry);
+    record.entries[0].attachment = r.localAt(device);
+    record.lineage.pastDevices = pastDevices;
+    return { ...start, local: JSON.stringify(r.localAt(device), null, 2) + '\n', registry: JSON.stringify(record, null, 2) + '\n' };
+  };
+  for (const interruption of [true, false]) {
+    expect(await r.bytes(), `L1 pass (interruption: ${interruption}) starts from the start records`).toEqual(start);
+    r.devices.source = r.devices.target = 30n;
+    r.failRename(r.refPath);
+    await expect(r.write()).rejects.toBeDefined();
+    expect(await r.bytes()).toEqual(start);
+    if (interruption) {
+      r.failRename(r.registryPath);
+      await expect(r.write()).rejects.toBeDefined();
+      expect(await r.bytes()).toEqual({ ...start, local: expected('30', []).local });
+      // Keep the literal intermediate L1/30 and E=L1/20 for the next call.
+      expect(JSON.parse((await r.bytes()).registry).entries[0].attachment.location.device).toBe('20');
+    } else {
+      r.restoreRename();
+      const publish = FileProjectAttachmentStore.prototype.writeJoined;
+      const interrupt = vi.spyOn(FileProjectAttachmentStore.prototype, 'writeJoined').mockImplementationOnce(async function (
+        this: FileProjectAttachmentStore, ...args: Parameters<typeof publish>
+      ) {
+        await publish.call(this, ...args);
+        throw new Error('fixture interruption after verified registration commit');
+      });
+      try { await expect(r.write()).rejects.toBeDefined(); } finally { interrupt.mockRestore(); }
+      expect(await r.bytes()).toEqual(expected('30', ['30']));
+    }
+    r.restoreRename();
+    clearConfigCache();
+    r.devices.source = r.devices.target = 40n;
+    await expect(r.read()).rejects.toMatchObject({ code: interruption ? 'PROJECT_ATTACHMENT_DENIED' : 'PROJECT_ATTACHMENT_CHANGED' });
+    await expect(r.write()).resolves.toMatchObject({ projectId: r.ref.projectId });
+    expect(await r.bytes()).toEqual(expected('40', interruption ? ['40'] : ['30', '40']));
+    const end = (await r.store.registration())!;
+    expect(jsonSize(normalizeAttachmentRegistration(end))).toBe(cap);
+    expect(jsonSize(end)).toBeLessThanOrEqual(cap + attachmentRegistrationAllowance(cap));
+    // Cycling back to the head drops the last reference to 40 and never inserts the head in pastDevices.
+    r.devices.source = r.devices.target = 20n;
+    await expect(r.write()).resolves.toMatchObject({ projectId: r.ref.projectId });
+    expect(await r.bytes()).toEqual(expected('20', interruption ? [] : ['30']));
+  }
+}
+
+/**
+ * A2 on ONE repaired source: every refusal must leave the three records byte-identical, so the same fixture then carries the 104 and
+ * byte-drift races at 30, each from the asserted start records; the competing write publishes, so it runs last.
+ */
+async function exerciseA2RefusalsAndRaces() {
+  resetCaseMocks();
+  const r = await renumberingTarget();
+  await r.source();
+  const start = await r.bytes();
+  const state = async (edit: (record: ReturnType<typeof JSON.parse>) => void, local = r.localAt('30')) => {
+    const record = JSON.parse(start.registry);
+    edit(record);
+    await writeFile(r.registryPath, JSON.stringify(record, null, 2) + '\n');
+    await writeFile(r.refPath, JSON.stringify(local, null, 2) + '\n');
+  };
+  const refuse = async (code: string) => {
+    const before = await r.bytes();
+    await expect(r.write()).rejects.toMatchObject({ code });
+    expect(await r.bytes()).toEqual(before);
+  };
+  r.devices.target = 40n;
+  await state(record => { record.entries[0].state = 'pending'; }, r.ref);
+  await refuse('PROJECT_ATTACHMENT_INCOMPLETE');
+  await state(record => { record.entries[0].state = 'revoked'; }, r.ref);
+  await refuse('PROJECT_ATTACHMENT_REVOKED');
+  await state(record => { record.unregistered = true; });
+  await refuse('PROJECT_ATTACHMENT_UNAVAILABLE');
+  await state(() => {}, { ...r.ref, commandId: randomUUID() });
+  await refuse('PROJECT_ATTACHMENT_DENIED');
+  await state(() => {}, { ...r.ref, actor: { ...r.ref.actor, subject: 'different' } });
+  await refuse('PROJECT_ATTACHMENT_PERSON_MISMATCH');
+  await state(() => {}, { ...r.ref, projectId: randomUUID() });
+  await refuse('PROJECT_ATTACHMENT_DENIED');
+  await state(() => {}, { ...r.ref, schemaVersion: 3 });
+  await refuse('PROJECT_ATTACHMENT_NEWER_RECORD');
+  await state(() => {}, r.ref);
+  const project = await readFile(r.projectIdentityPath, 'utf8');
+  await writeFile(r.projectIdentityPath, JSON.stringify({ ...JSON.parse(project), projectId: randomUUID() }));
+  await refuse('PROJECT_ATTACHMENT_CHANGED');
+  await writeFile(r.projectIdentityPath, project);
+  await state(record => { record.lineage.toBinding = 'f'.repeat(64); }, r.ref);
+  await refuse('PROJECT_ATTACHMENT_CHANGED');
+  await state(record => {
+    delete record.source.location.filesystemIdentity;
+    record.lineage.toBinding = 'f'.repeat(64);
+  }, r.ref);
+  r.devices.source = 40n;
+  await refuse('PROJECT_ATTACHMENT_CHANGED');
+  r.devices.source = 20n;
+  for (const device of ['30', '1'.repeat(21)]) {
+    await state(record => { record.entries[0].attachment.location.device = device; }, r.localAt(device));
+    await refuse('PROJECT_ATTACHMENT_CHANGED');
+  }
+  await state(() => {}, r.ref);
+  expect(await r.bytes()).toEqual(start);
+
+  r.devices.target = 30n;
+  await state(record => { record.entries[0].attachment.location.device = '30'; }, r.ref);
+  const localOnlyBefore = await r.bytes();
+  expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: null, history: 'PROJECT_ATTACHMENT_DENIED' }); // A3-K1: local and inventory differ
+  expect(JSON.parse(localOnlyBefore.registry).lineage).toMatchObject({ headDevice: '20', filesystemIdentity: r.fsid, pastDevices: [] });
+  expect(JSON.parse(localOnlyBefore.identity).binding.device).toBe('20');
+  await expect(r.write().catch((error: unknown) => {
+    const failure = queryFailure(error);
+    throw new Error(`${failure.code} / ${platform.exitCodeFor(failure)}`, { cause: error });
+  })).resolves.toMatchObject({ projectId: r.ref.projectId });
+  const localOnlyAfter = await r.bytes();
+  expect(localOnlyAfter.local).not.toBe(localOnlyBefore.local);
+  expect(localOnlyAfter).toEqual({ ...localOnlyBefore, local: platform.serializeJsonDocument(r.localAt('30')) });
+  expect(JSON.parse(localOnlyAfter.registry).lineage.pastDevices).not.toContain('30');
+  expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: (await r.read()).document, history: 'never' }); await writeFile(r.refPath, `${JSON.stringify(r.localAt('30'))}\n`); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: null, history: 'unknown' }); // A3-K1 form (b): the A2 writer's output for X gives the full first root; other bytes, or a revocation after the first observation, give none.
+  await writeFile(r.refPath, localOnlyAfter.local); const journalOf = platform.observeBootstrapState, across = async (change: () => Promise<unknown>) => { let calls = 0; const spy = vi.spyOn(platform, 'observeBootstrapState').mockImplementation(async root => { if (++calls === 2) await change(); return journalOf(root); }); // change between the passes (prepare's journal read)
+    try { return await verifiedFirstPublicationPolicy(r.f.b, 'target', r.f.options); } finally { spy.mockRestore(); } };
+  expect(await across(() => r.store.hold(async () => r.store.writeRevocation((await r.store.registration())!, { action: 'revoke', projectId: r.ref.projectId })))).toBeNull(); expect(JSON.parse((await r.bytes()).registry).entries[0].state).toBe('revoked');
+  r.devices.target = 20n; await state(() => {}, r.ref); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: (await r.read()).document, history: 'never' }); // A3-K1: at the fixture start (hand-written writer bytes: the stated risk) only R0's authority decides once local and inventory agree.
+  expect(await across(async () => { await writeFile(r.registryPath, localOnlyAfter.registry); await writeFile(r.refPath, localOnlyAfter.local); r.devices.target = 30n; })).toBeNull(); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: (await r.read()).document, history: 'never' }); r.devices.target = 20n; // a valid X changes between the passes; the changed X alone is valid
+  const commandId = randomUUID(); await state(record => { record.entries[0].attachment.commandId = commandId; }, { ...r.ref, commandId }); await expect(r.read()).resolves.toMatchObject({ projectId: r.ref.projectId }); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: null, history: 'unknown' });
+  const rows: [Parameters<typeof state>[0], Parameters<typeof state>[1], string][] = [[record => { record.entries[0].state = 'pending'; }, r.ref, 'INCOMPLETE'], [record => { record.entries[0].state = 'revoked'; }, r.ref, 'REVOKED'], [record => { record.unregistered = true; }, r.ref, 'UNAVAILABLE'], [() => {}, { ...r.ref, commandId: randomUUID() }, 'DENIED'], [() => {}, { ...r.ref, actor: { ...r.ref.actor, subject: 'different' } }, 'PERSON_MISMATCH'], [() => {}, { ...r.ref, projectId: randomUUID() }, 'DENIED'], [record => { record.entries[0].attachment.location.device = '30'; }, r.localAt('30'), 'CHANGED'], [() => {}, { ...r.ref, schemaVersion: 3 } as Parameters<typeof state>[1], 'NEWER_RECORD'], [() => { r.filesystemAt.mockImplementation(async path => ({ status: 'available', identity: path === r.f.b ? r.fsid : { ...r.fsid, value: 'foreign' } })); }, r.ref, 'UNAVAILABLE']]; // A3-K1: each refusal through the real wizard preview at the healthy device 20, so the row's own cause decides (the preview names it).
+  for (const [edit, local, code] of rows) { await state(edit, local); expect(await wizardWitness(r.f.b, r.f.root, r.f.options), code).toEqual({ witness: null, history: `PROJECT_ATTACHMENT_${code}` }); } r.filesystemAt.mockResolvedValue({ status: 'available', identity: r.fsid });
+  await writeFile(r.refPath, '{invalid'); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: null, history: 'PROJECT_ATTACHMENT_INVALID' }); await state(() => {}, r.ref); await writeFile(r.projectIdentityPath, JSON.stringify({ ...JSON.parse(project), projectId: randomUUID() })); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: null, history: 'PROJECT_ATTACHMENT_CHANGED' });
+  await writeFile(r.projectIdentityPath, project); await state(record => { record.lineage.toBinding = 'f'.repeat(64); }, r.ref); expect(await wizardWitness(r.f.b, r.f.root, r.f.options)).toEqual({ witness: (await r.read()).document, history: 'never' }); for (const [device, root] of [['1'.repeat(21), null], ['030', null], ['30', (await r.read()).document]] as const) { const v2 = { ...r.ref, schemaVersion: 2, location: { ...r.ref.location, device, filesystemIdentity: r.fsid } } as Parameters<typeof state>[1]; await state(record => { record.entries[0].attachment = v2; }, v2); expect(await wizardWitness(r.f.b, r.f.root, r.f.options), device).toEqual({ witness: root, history: root ? 'never' : 'unknown' }); } // lineage gates only A2 repair, never the read; P1: a v2 no repair can write (21 digits, or the leading-zero twin of 30) is no witness, a producible v2 keeps the root
+
+  r.devices.target = 40n;
+  await state(() => {}, r.ref);
+  expect(await r.bytes()).toEqual(start);
+  await writeFile(r.refPath, '{invalid');
+  await refuse('PROJECT_ATTACHMENT_INVALID');
+  await state(() => {}, r.ref);
+  r.filesystemAt.mockImplementation(async path => ({ status: 'available', identity: path === r.f.b ? { ...r.fsid, value: 'foreign' } : r.fsid }));
+  await refuse('PROJECT_ATTACHMENT_CHANGED');
+  await state(() => {});
+  r.devices.target = 20n;
+  await refuse('PROJECT_ATTACHMENT_DENIED');
+
+  r.filesystemAt.mockResolvedValue({ status: 'available', identity: r.fsid });
+  r.devices.target = 30n;
+  const hold = FileProjectAttachmentStore.prototype.hold;
+  for (const race of ['revoke', 'detach', 'unregister', 'local', 'inventory', 'competing'] as const) {
+    await state(() => {}, r.ref);
+    const before = await r.bytes();
+    expect(before, `${race} starts from the start records`).toEqual(start);
+    if (race === 'competing') {
+      let enter!: () => void;
+      const bothReady = new Promise<void>(resolve => { enter = resolve; });
+      let arrivals = 0;
+      const gate = vi.spyOn(FileProjectAttachmentStore.prototype, 'hold').mockImplementation(async function (
+        this: FileProjectAttachmentStore, work: () => Promise<unknown>,
+      ) {
+        if (++arrivals === 2) enter();
+        await bothReady;
+        return hold.call(this, work);
+      });
+      try {
+        const results = await Promise.allSettled([r.write(), r.write()]);
+        expect(results.filter(item => item.status === 'fulfilled')).toHaveLength(1);
+        expect(results.find(item => item.status === 'rejected')).toMatchObject({ reason: { code: 'PROJECT_ATTACHMENT_CHANGED' } });
+        expect((await r.bytes()).identity).toBe(before.identity);
+        await expect(r.read()).resolves.toMatchObject({ projectId: r.ref.projectId });
+      } finally { gate.mockRestore(); }
+      continue;
+    }
+    let raced = before;
+    const gate = vi.spyOn(FileProjectAttachmentStore.prototype, 'hold').mockImplementationOnce(async function (
+      this: FileProjectAttachmentStore, work: () => Promise<unknown>,
+    ) {
+      if (race === 'revoke' || race === 'detach' || race === 'unregister') {
+        await hold.call(r.store, async () => {
+          await r.store.writeRevocation((await r.store.registration())!,
+            { action: race === 'revoke' ? 'revoke' : 'detach', projectId: r.ref.projectId });
+          if (race === 'unregister') await r.store.writeRevocation((await r.store.registration())!, { action: 'unregister' });
+        });
+        raced = await r.bytes();
+      } else if (race === 'local') {
+        await writeFile(r.refPath, before.local + ' ');
+        raced = await r.bytes();
+      } else {
+        const readRegistration = FileProjectAttachmentStore.prototype.registration;
+        const drift = vi.spyOn(FileProjectAttachmentStore.prototype, 'registration').mockImplementation(async function (this: FileProjectAttachmentStore) {
+          const record = await readRegistration.call(this);
+          if (productResourcePath(this.layout, 'projectAttachment') === r.refPath) {
+            await writeFile(r.registryPath, before.registry + ' ');
+            raced = await r.bytes();
+          }
+          return record;
+        });
+        try { return await hold.call(this, work); } finally { drift.mockRestore(); }
+      }
+      return hold.call(this, work);
+    });
+    try {
+      await expect(r.write(), race).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+      expect(gate).toHaveBeenCalled();
+      expect(raced).not.toEqual(before);
+      expect(await r.bytes()).toEqual(raced);
+    } finally { gate.mockRestore(); }
+  }
+}
+
+/** A2 with no filesystem identity: the head alone settles a renumbered target (a source repaired without filesystem evidence). */
+async function exerciseA2HeadWithoutFilesystemIdentity() {
+  resetCaseMocks();
+  const head = await renumberingTarget();
+  head.filesystemAt.mockResolvedValue({ status: 'unavailable', reason: 'mount-unavailable' });
+  await head.source();
+  const retained = await head.bytes(), record = JSON.parse(retained.registry);
+  expect(record.lineage).toMatchObject({ headDevice: '20', filesystemIdentity: null });
+  expect(record.source.location).toMatchObject({ device: '20' });
+  expect(record.source.location.filesystemIdentity).toBeUndefined();
+  const intermediate = JSON.stringify(head.localAt('30'), null, 2) + '\n';
+  await writeFile(head.refPath, intermediate);
+  head.devices.target = 40n;
+  await expect(head.write()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+  expect(await head.bytes()).toEqual({ ...retained, local: intermediate });
+  head.devices.target = 20n;
+  const repaired = await head.write();
+  expect(repaired).toMatchObject({ projectId: head.ref.projectId });
+  expect(await head.bytes()).toEqual(retained);
+  // The call that repaired the target and the next ordinary read select the same, known source-installation layout (the package partition
+  // lock directory); the repairing call keeps the target's own known project layout.
+  const ordinary = await head.read(), sourceLayout = (await loadConfiguredScopeContext(head.f.a, 'source', head.f.options, 'read')).layout;
+  expect(sourceLayout.root).toBe(join(head.f.a, '.deckent'));
+  expect(ordinary.installationLayout).toEqual(sourceLayout);
+  expect(repaired.installationLayout).toEqual(sourceLayout);
+  expect(repaired.layout.root).toBe(join(head.f.b, '.deckent'));
+  expect(repaired.layout).toEqual(ordinary.layout);
+  record.lineage.pastDevices = ['10'];
+  record.entries[0].attachment = head.localAt('10');
+  await writeFile(head.registryPath, JSON.stringify(record, null, 2) + '\n');
+  await writeFile(head.refPath, JSON.stringify(head.localAt('10'), null, 2) + '\n');
+  await expect(head.write()).resolves.toMatchObject({ projectId: head.ref.projectId });
+  expect(await head.bytes()).toEqual(retained);
+  // The real CLI (owner 2026-11-27): a local `run hold` on a proven move repairs first and goes on to look its Run up (none exists here);
+  // a move that cannot be proven still stops at the entry with exit 78 and nothing is written or looked up. Typed and `--id` card forms.
+  // The answer forms of `run resume` keep the entry's refusal byte for byte, as an untouched `run cancel` shows it; the picker repairs, then lists.
+  const openReader = adapterIndex.openSqliteInventoryReader, lookups: unknown[][] = [];
+  vi.spyOn(adapterIndex, 'openSqliteInventoryReader').mockImplementation(async (...args) => {
+    const reader = await openReader(...args), loadRun = reader.loadRun.bind(reader);
+    reader.loadRun = async (...query) => { lookups.push(query); return loadRun(...query); };
+    return reader;
+  });
+  vi.spyOn(process, 'cwd').mockReturnValue(head.f.b);
+  for (const [key, value] of Object.entries(head.f.options.env)) vi.stubEnv(key, value);
+  let output = ''; const capture = (stream: NodeJS.WriteStream) => vi.spyOn(stream, 'write').mockImplementation(((text: string) => { output += text; return true; }) as typeof stream.write);
+  const writes = [capture(process.stdout), capture(process.stderr)];
+  const typed = ['run', 'hold', '--scope', 'target', '--id', 'no-such-run', '--command-id', 'hold-after-move', '--expected-revision', '0', '--reason', 'moved', '--lang', 'en'];
+  try {
+    await writeFile(head.refPath, intermediate);
+    head.devices.target = 40n;
+    expect(await cliMain(typed)).toBe(78); expect(output).toContain('PROJECT_ATTACHMENT_DENIED');
+    expect(lookups).toEqual([]); expect(await head.bytes()).toEqual({ ...retained, local: intermediate });
+    head.devices.target = 20n; output = '';
+    const repairedHere = async () => { expect(output).not.toContain('PROJECT_ATTACHMENT'); expect(await head.bytes()).toEqual(retained); };
+    // The SDK never repairs (the owner decision names the CLI command): its hold and the card's control read keep the read-only refusal.
+    const query = { schemaVersion: 1 as const, scopeId: 'target', runId: 'no-such-run' };
+    await expect(applyConfiguredRunLifecycle(head.f.b, { ...query, commandId: 'hold-proven-move', action: 'hold', holdReason: 'moved', expectedRevision: 0 }, head.f.options))
+      .rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    await expect(inspectConfiguredRun(head.f.b, query, head.f.options, true)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    expect(lookups).toEqual([]); expect(await head.bytes()).toEqual({ ...retained, local: intermediate });
+    const refused = async (argv: string[]) => {
+      const seen = [...lookups]; output = '';
+      expect(await cliMain([...argv, '--lang', 'en'])).toBe(78);
+      expect(lookups).toEqual(seen); expect(await head.bytes()).toEqual({ ...retained, local: intermediate });
+      return output;
+    };
+    const change = ['--scope', 'target', '--id', 'no-such-run', '--command-id', 'answer-after-move', '--expected-revision', '0'];
+    const untouched = await refused(['run', 'cancel', ...change]); expect(untouched).toContain('PROJECT_ATTACHMENT_DENIED');
+    for (const argv of [['run', 'resume', ...change, '--task', 't', '--answer', 'yes'], ['run', 'resume', ...change, '--quota', 'wait']])
+      expect(await refused(argv)).toBe(untouched);
+    // Incomplete or malformed forms, a form without `--scope` and the card form off a terminal are no repairing control either.
+    const run = ['--id', 'no-such-run', '--command-id', 'answer-after-move'];
+    for (const argv of [['run', 'hold', '--scope', 'target', ...run, '--reason', 'moved'], ['run', 'hold', '--scope', 'target', ...run, '--expected-revision', '01', '--reason', 'moved'],
+      ['run', 'hold', ...change], ['run', 'resume', ...change, '--reason', 'moved'], ['run', 'hold', ...run, '--expected-revision', '0', '--reason', 'moved'],
+      ['run', 'hold', '--scope', 'target', '--id', 'no-such-run']]) expect(await refused(argv)).toBe(untouched);
+    // A value the control schema refuses (a reserved command id, an over-long reason) never starts a repair either.
+    const values = ['--scope', 'target', '--id', 'no-such-run', '--expected-revision', '0'];
+    for (const argv of [['run', 'hold', ...values, '--command-id', 'dispatch-fence-moved', '--reason', 'moved'], ['run', 'hold', ...values, '--command-id', 'answer-after-move', '--reason', 'x'.repeat(100_000)],
+      ['run', 'hold', '--scope', 'target', '--id', 'no ', '--command-id', 'answer-after-move', '--expected-revision', '0', '--reason', 'moved']]) expect(await refused(argv)).toBe(untouched);
+    output = '';
+    expect(await cliMain(typed)).not.toBe(78);
+    expect(lookups).toEqual([['target', 'no-such-run']]); await repairedHere();
+    // A valid short selection that is no full id (a trailing space) reaches the repair as well; the control schema judges the id it resolves to.
+    await writeFile(head.refPath, intermediate); output = '';
+    expect(await cliMain(['run', 'hold', '--scope', 'target', '--id', 'no-such ', '--command-id', 'hold-short', '--expected-revision', '0', '--reason', 'moved', '--lang', 'en'])).not.toBe(78);
+    await repairedHere();
+    await writeFile(head.refPath, intermediate); output = '';
+    // The `--id` card form, as a person at a terminal (no agent or CI marker).
+    for (const key of [...(await loadComposedConfig(head.f.b, head.f.options)).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+    const screen = Object.assign(new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } }), { isTTY: true });
+    const stdio = [vi.spyOn(process, 'stdin', 'get').mockReturnValue(Object.assign(new PassThrough(), { isTTY: true }) as unknown as NodeJS.ReadStream),
+      vi.spyOn(process, 'stdout', 'get').mockReturnValue(screen as NodeJS.WriteStream), vi.spyOn(process, 'stderr', 'get').mockReturnValue(screen as NodeJS.WriteStream)];
+    try {
+      const screened = await refused(['run', 'cancel', '--scope', 'target', '--id', 'no-such-run']);
+      expect(await refused(['run', 'resume', '--scope', 'target', '--id', 'no-such-run', '--task', 't', '--answer', 'yes'])).toBe(screened);
+      // The picker without `--id` (owner decision): a move that cannot be proven keeps the entry's refusal; a proven one is repaired, the scope's
+      // Runs are listed under the repaired binding only, and an empty list then says truthfully that no Run here can take the control.
+      head.devices.target = 40n;
+      expect(await refused(['run', 'hold', '--scope', 'target'])).toBe(await refused(['run', 'cancel', '--scope', 'target', '--id', 'no-such-run']));
+      head.devices.target = 20n; const listed = vi.spyOn(monitorIndex, 'inspectSurfaceRunIds');
+      for (const action of ['hold', 'resume']) {
+        await writeFile(head.refPath, intermediate); output = ''; listed.mockClear();
+        expect(await cliMain(['run', action, '--scope', 'target', '--lang', 'en'])).toBe(1);
+        expect(output).toContain(platform.t('cli.run.control.none', { scope: 'target', action }, 'en'));
+        expect(listed.mock.calls.map(call => typeof call[3])).toEqual(['string']); await repairedHere();
+      }
+      listed.mockRestore(); await writeFile(head.refPath, intermediate);
+      const card = ['--scope', 'target', '--id', 'no-such-run', '--json'];
+      expect(await refused(['run', 'hold', ...card])).toBe(await refused(['run', 'cancel', ...card]));
+      output = '';
+      expect(await cliMain(['run', 'hold', '--scope', 'target', '--id', 'no-such-run', '--lang', 'en'])).not.toBe(78);
+    } finally { stdio.forEach(spy => spy.mockRestore()); }
+    expect(output).toContain('no-such-run'); await repairedHere();
+  } finally { writes.forEach(write => write.mockRestore()); }
+}
+
+/** A2: a target policy withdrawn after the source publication fails before local publication (an unrepaired source). */
+async function exerciseA2PolicyWithdrawnAfterSource() {
+  resetCaseMocks();
+  const r = await renumberingTarget();
+  r.devices.target = 30n;
+  const target = await loadComposedConfig(r.f.b, r.f.options);
+  const policy = productResourcePath(target.productLayout, 'policy'), granted = await readFile(policy, 'utf8');
+  const before = await r.bytes(), publish = FileProjectAttachmentStore.prototype.writeJoined;
+  const sourcePublished = vi.spyOn(FileProjectAttachmentStore.prototype, 'writeJoined');
+  const withdrawAfterSourcePublication = async function (
+    this: FileProjectAttachmentStore, ...args: Parameters<typeof publish>
+  ) {
+    await publish.call(this, ...args);
+    await writeFile(policy, JSON.stringify({ ...JSON.parse(granted), revision: 'target-withdrawn', grants: [] }));
+  };
+  const completed = vi.fn();
+  const open = () => ensureConfiguredTerminalIdentity(r.f.b, 'target', r.f.options, completed);
+  sourcePublished.mockImplementationOnce(withdrawAfterSourcePublication);
+  try { await expect(open()).rejects.toMatchObject({ code: 'POLICY_DENIED' }); } finally { sourcePublished.mockRestore(); }
+  const after = await r.bytes();
+  expect(after.local).toBe(before.local);
+  expect(JSON.parse(after.registry)).toMatchObject({ source: { location: { device: '20' } }, entries: JSON.parse(before.registry).entries });
+  expect(JSON.parse(after.identity).binding.device).toBe('20');
+  expect.soft(completed.mock.calls).toEqual([['device-only']]);
+
+  // Model registration publication ahead of the binding. H-back settles only the recorded source location.
+  const ahead = JSON.parse(after.registry);
+  [ahead.lineage.fromBinding, ahead.lineage.toBinding] = [ahead.lineage.toBinding, ahead.lineage.fromBinding];
+  ahead.source.location.device = '10';
+  await writeFile(r.registryPath, platform.serializeJsonDocument(ahead));
+  await writeFile(policy, granted);
+  const registrationPublished = vi.spyOn(FileProjectAttachmentStore.prototype, 'writeJoined').mockImplementationOnce(withdrawAfterSourcePublication);
+  try { await expect(open()).rejects.toMatchObject({ code: 'POLICY_DENIED' }); } finally { registrationPublished.mockRestore(); }
+  expect(completed.mock.calls).toEqual([['device-only'], ['registration-only']]);
+  const registrationOnly = await r.bytes();
+  expect(registrationOnly.identity).toBe(after.identity);
+  expect(registrationOnly.local).toBe(before.local);
+  expect(JSON.parse(registrationOnly.registry)).toMatchObject({ source: { location: { device: '20' } }, entries: JSON.parse(before.registry).entries });
+
+  await writeFile(policy, granted);
+  await expect(r.write()).resolves.toMatchObject({ projectId: r.ref.projectId });
+  await expect(r.read()).resolves.toMatchObject({ projectId: r.ref.projectId });
+}
+
+it('uses the retained binding and the fresh observation for H-back, H-fwd and S2 without carrying dead or long device lineage', () => {
+  const record = readerFixture(), { filesystemIdentity, ...location } = registrationV3Fixture.source.location;
+  const { lineage: ignored, ...base } = { lineage: undefined, ...record }; void ignored;
+  const legacy = readableInstallationRegistrationSchema.parse({ ...base, schemaVersion: 3, source: { ...base.source, location } });
+  const identity = installationIdentitySchema.parse({ schemaVersion: 1, installationId: record.source.installationId });
+  const binding = { ...location, schemaVersion: 1, machineDigest: 'a'.repeat(64) } as const;
+  const sample = (current: RegisteredInstallationBinding['binding'], device: string): RegisteredInstallationBinding => {
+    const capture = { ...binding, schemaVersion: 2, strength: 'machine', source: 'platform', device, filesystemIdentity } as const;
+    return { identity, capture, binding: current, candidate: { ...capture, schemaVersion: 3 }, outcome: assessInstallationBinding(current!, capture),
+      commit: async () => { throw new Error('planning is observational'); } };
+  };
+  const plans = (registry: ReadableInstallationRegistration, locked: RegisteredInstallationBinding, fits = false) => {
+    const { canonicalRoot, device, inode } = locked.capture;
+    return planSourceRepair(registry, locked, { ...legacy.source, location: { canonicalRoot, device, inode } }, () => fits);
+  };
+  const renumbered = sample(binding, '21'), first = plans(legacy, renumbered)!;
+  expect(first).toMatchObject({ repair: 'S1', kind: 'device-only', next: { source: { location: { device: '21' } } } });
+  expect(first.next.source.location).not.toHaveProperty('filesystemIdentity');
+  const backward = plans(first.next, sample(binding, binding.device), true);
+  expect(backward).toMatchObject({ repair: 'H-back', kind: 'registration-only', next: { source: { location: { device: binding.device, filesystemIdentity } } } });
+  expect(plans(first.next, sample(binding, '22'))).toMatchObject({ repair: 'H-fwd', kind: 'device-only', next: { lineage: { headDevice: '22' } } });
+  expect(plans(first.next, sample(renumbered.candidate, '22'))).toMatchObject({ repair: 'S2', kind: 'registration-only', next: { lineage: { headDevice: '22' } } });
+  const moved = { ...renumbered, capture: { ...renumbered.capture, canonicalRoot: '/another-checkout' } };
+  expect(plans(first.next, moved)).toBeNull();
+});
+
 it('attachment reader: L2 assessment, frozen lineage rules, exact admission and the pure doctor count', async () => {
   const record = readerFixture(), entry = record.entries[0]!, reference = entry.attachment, location = reference.location;
   const identity = 'filesystemIdentity' in location ? location.filesystemIdentity : null;
   const observed = { ...location, device: '20' };
   expect(assessAttachmentLocation(location, observed)).toBe(true);
+  const digests = { original: 'original', written: 'written' }, first = { ...reference, schemaVersion: 1 as const, location: { canonicalRoot: location.canonicalRoot, device: location.device, inode: location.inode } }; // A3-K1: the witness rule shares the repair's production contract
+  const pairs: [ReadableProjectAttachment, ReadableProjectAttachment][] = [[reference, reference], [reference, { ...reference, location: observed }], [first, first], [first, { ...reference, location: observed }], [first, { ...reference, location: { ...observed, device: '020' } }], [first, { ...reference, location: { ...observed, device: '1'.repeat(21) } }],
+    ...[{ canonicalRoot: '/different' }, { inode: '3' }].map(patch => [first, { ...reference, location: { ...location, ...patch } }] as [ReadableProjectAttachment, ReadableProjectAttachment])];
+  expect(pairs.map(([a, b]) => firstPublicationReferenceDigests(a, b, digests))).toEqual([['original', 'written'], [], ['original', 'written'], ['written'], [], [], [], []]);
   for (const patch of [{ filesystemIdentity: null }, { filesystemIdentity: { kind: 'other', value: identity!.value } },
     { filesystemIdentity: { ...identity!, value: 'other' } }, { canonicalRoot: '/different' }, { inode: '3' }]) {
     expect(assessAttachmentLocation(location, { ...observed, ...patch })).toBe(false);
@@ -597,149 +1461,6 @@ it('attachment reader: L2 assessment, frozen lineage rules, exact admission and 
   expect(countMismatchedAttachments(legacyRecord, source.projectRoot, [null])).toBe(0);
   expect(platform.ErrorRegistry.get('PROJECT_ATTACHMENT_NEWER_RECORD', 'en')?.message).toBe('This attachment record was written by a newer deckent. This version will not change it; use the newer version for this step.');
   expect(platform.ErrorRegistry.get('PROJECT_ATTACHMENT_NEWER_RECORD', 'tr')?.message).toBe('Bu bağlantı kaydı daha yeni bir deckent sürümüyle yazıldı. Bu sürüm kaydı değiştirmez; bu adım için daha yeni sürümü kullanın.');
-});
-
-it('attachment reader: r7 cap admits the first legacy repair and all 104 transitions preserve retained bytes', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-attachment-reader-')); roots.push(root);
-  const layout = platform.resolveProductLayout({ projectRoot: root });
-  const store = new FileProjectAttachmentStore(layout, { env: { DECKENT_GLOBAL_HOME: join(root, 'global') } }, 4096, 1000);
-  const path = await platform.prepareProductFile(store.global, 'installationRegistration');
-  expect(attachmentRegistrationAllowance(4096)).toBe(1190);
-  // Retained Astra 3115 witness; the first L1 repair must still fit without shrinking the input.
-  for (const [name, rawSize] of [['legacy-before', 4096], ['legacy-v3-candidate', 4530]] as const) {
-    const text = await readFile(new URL(`../../fixtures/attachment-r7/${name}.json`, import.meta.url), 'utf8');
-    const record = readableInstallationRegistrationSchema.parse(JSON.parse(text));
-    expect(platform.serializeJsonDocument(record)).toBe(text);
-    expect(Buffer.byteLength(text)).toBe(rawSize);
-    expect(jsonSize(normalizeAttachmentRegistration(record))).toBe(4096);
-    await writeFile(path, text);
-    expect(await store.registration()).toEqual(record);
-  }
-  for (const operation of ['revoke', 'detach', 'unregister-absent', 'unregister-false'] as const) {
-    const before = await readFile(new URL(`../../fixtures/attachment-r7/${operation}-before.json`, import.meta.url), 'utf8');
-    const record = readableInstallationRegistrationSchema.parse(JSON.parse(before));
-    const original = record.entries[0]!;
-    const leased = operation === 'detach';
-    const normalizedSize = operation === 'unregister-absent' ? 4095 : operation === 'unregister-false' ? 4070 : 4096;
-    expect(platform.serializeJsonDocument(record)).toBe(before);
-    expect(Buffer.byteLength(before)).toBe(4518);
-    expect(jsonSize(normalizeAttachmentRegistration(record))).toBe(normalizedSize);
-    await writeFile(path, before, { mode: 0o600 });
-    const change: AttachmentRevocation = operation.startsWith('unregister') ? { action: 'unregister' } : { action: leased ? 'detach' : 'revoke', projectId: original.attachment.projectId };
-    const expected = operation === 'unregister-absent' ? before.replace(`  "registrationId": "${record.registrationId}",\n`, `  "registrationId": "${record.registrationId}",\n  "unregistered": true,\n`)
-      : operation === 'unregister-false' ? before.replace('"unregistered": false', '"unregistered": true') : before.replaceAll('"state": "active"', '"state": "revoked"');
-    const app = new ProjectAttachmentApplication({ store, actor: record.source.owner, authorize: async () => {},
-      observeFilesystemIdentity: async () => registrationV3Fixture.source.location.filesystemIdentity,
-      source: async () => ({ source: { ...record.source, location: { ...record.source.location, device: '20' } }, identity: {
-        status: 'available', value: installationIdentitySchema.parse({ schemaVersion: 1, installationId: record.source.installationId }), bindingCapability: 'not-observed' } }),
-      target: async () => { throw new Error('104 must not inspect a target'); }, ensureProject: async () => { throw new Error('104 must not create a project'); },
-      install: async () => { throw new Error('104 must not install'); } });
-    if (change.action === 'unregister') await app.unregister();
-    else if (change.action === 'detach') await app.detach(change.projectId);
-    else await app.revoke(change.projectId);
-    expect(await readFile(path, 'utf8')).toBe(expected);
-    const after = (await store.registration())!;
-    expect(normalizeAttachmentRegistration(after)).toEqual(normalizeAttachmentRegistration(record));
-    expect(jsonSize(normalizeAttachmentRegistration(after))).toBe(normalizedSize);
-    expect(jsonSize(after)).toBe(operation === 'revoke' ? 4519 : leased ? 4520 : operation === 'unregister-false' ? 4517 : 4542);
-    expect(jsonSize(after)).toBeLessThanOrEqual(5286);
-    const oversized = { ...after, source: { ...after.source, bootstrapConfigPath: after.source.bootstrapConfigPath + 'x'.repeat(4097 - normalizedSize) } };
-    await writeFile(path, platform.serializeJsonDocument(oversized));
-    await expect(store.registration()).rejects.toMatchObject({ code: 'INSTALLATION_FILE_UNSAFE', params: { reason: 'size' } });
-  }
-  const small = readerFixture(), canonical = platform.serializeJsonDocument(small);
-  await writeFile(path, canonical + ' '.repeat(5286 - Buffer.byteLength(canonical)));
-  expect((await store.registration())?.schemaVersion).toBe(3);
-  await writeFile(path, canonical + ' '.repeat(5287 - Buffer.byteLength(canonical)));
-  await expect(store.registration()).rejects.toMatchObject({ code: 'INSTALLATION_FILE_UNSAFE', params: { reason: 'size' } });
-  const base = readerFixture(), item = base.entries[0]!;
-  const { filesystemIdentity: ignored, ...legacy } = registrationV3Fixture.entries[0]!.attachment.location; void ignored;
-  const long = readableInstallationRegistrationSchema.parse({ ...base, entries: [{ ...item, attachment: { ...item.attachment, schemaVersion: 1,
-    location: { ...legacy, device: '1'.repeat(25) } } }] });
-  await writeFile(path, platform.serializeJsonDocument(long));
-  await store.hold(() => store.writeRevocation(long, { action: 'revoke', projectId: item.attachment.projectId }));
-  expect(await readFile(path, 'utf8')).toBe(platform.serializeJsonDocument(long).replace('"state": "active"', '"state": "revoked"'));
-  const before = await readFile(path, 'utf8');
-  await expect(store.hold(() => store.write(long, long))).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  expect(await readFile(path, 'utf8')).toBe(before);
-  await writeFile(path, platform.serializeJsonDocument({ ...base, schemaVersion: 4 }));
-  await expect(store.registration()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  await writeFile(path, '{"schemaVersion":3}');
-  await expect(store.registration()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_INVALID' });
-  const { lineage: ignoredLineage, ...legacyBase } = registrationV3Fixture; void ignoredLineage;
-  const legacyRecord = installationRegistrationSchema.parse({ ...legacyBase, schemaVersion: 2, source: { ...base.source, location: legacy },
-    entries: [{ ...item, attachment: { ...item.attachment, schemaVersion: 1, location: legacy } }] });
-  const oldText = platform.serializeJsonDocument(legacyRecord);
-  const oldStore = new FileProjectAttachmentStore(layout, store.options, Buffer.byteLength(oldText) - 1, 1000);
-  await writeFile(path, oldText);
-  await expect(oldStore.registration()).rejects.toMatchObject({ code: 'INSTALLATION_FILE_UNSAFE', params: { reason: 'size' } });
-  const refPath = await platform.prepareProductFile(layout, 'projectAttachment');
-  await writeFile(path, platform.serializeJsonDocument(base));
-  await writeFile(refPath, platform.serializeJsonDocument(base.entries[0]!.attachment));
-  await fs.chmod(root, 0o775);
-  const confirm = vi.fn(async () => true);
-  const { prepareConfiguredAttachmentDirectory } = await import('#composition/core/installation/internal/attachment.js');
-  await expect(prepareConfiguredAttachmentDirectory(root, store.options, confirm)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
-  expect(confirm).not.toHaveBeenCalled(); expect((await fs.lstat(root)).mode & 0o777).toBe(0o775);
-  await fs.chmod(root, 0o700);
-  await writeFile(refPath, platform.serializeJsonDocument({ ...base.entries[0]!.attachment, schemaVersion: 3 }));
-  await expect(store.attachment()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-});
-
-it('attachment reader: mutation prechecks fence both relocation branches, grants, restores and settlement before effects', async () => {
-  let record: ReadableInstallationRegistration = readerFixture();
-  const reference = record.entries[0]!.attachment, effect = vi.fn(async () => { throw new Error('fenced effect ran'); });
-  const port: AttachmentRegistryPort = { registration: async () => record, attachment: async () => reference, hold: async work => work(),
-    write: effect, writeRevocation: effect };
-  const identity = { status: 'available' as const, value: installationIdentitySchema.parse({ schemaVersion: 1, installationId: record.source.installationId }), bindingCapability: 'not-observed' as const };
-  const app = new ProjectAttachmentApplication({ store: port, actor: record.source.owner, authorize: async () => {},
-    observeFilesystemIdentity: async () => registrationV3Fixture.source.location.filesystemIdentity,
-    source: async () => ({ source: record.source, identity }), target: async () => ({ location: reference.location, projectId: reference.projectId,
-      companyId: reference.companyId, configDigest: 'a'.repeat(64) }), install: effect, ensureProject: effect });
-  const preview = await app.preview(reference.scopeId);
-  for (const command of [() => app.apply(reference.scopeId, preview.planDigest, randomUUID()),
-    () => app.apply(reference.scopeId, record.entries[0]!.planDigest, reference.commandId),
-    () => app.restore(reference.projectId, preview.planDigest),
-    () => settleRemovedAttachment(port, record.registrationId, record.source.installationId, reference.location.canonicalRoot)]) {
-    await expect(command()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  }
-  await expect(app.unregister()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' });
-  record = { ...record, unregistered: true };
-  const registrationPreview = await app.registrationPreview(record.source.projectRoot, record.source.scopeId);
-  await expect(app.register(record.source.projectRoot, record.source.scopeId, registrationPreview.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  const config = await loadComposedConfig(await mkdtemp(join(tmpdir(), 'deckent-attachment-fence-')).then(root => { roots.push(root); return root; }),
-    { globalOnly: true, heal: false });
-  const { firstSessionTargets } = await import('#adapters/core/installation-files/index.js');
-  const content = platform.serializeJsonDocument(reference), refTarget = { resource: 'projectAttachment' as const,
-    path: productResourcePath(config.productLayout, 'projectAttachment'), content, digest: platform.digestText(content) };
-  expect(await firstSessionTargets(config.productLayout, reference.scopeId, config.installation.profileMaxBytes, [refTarget], null, reference)).toEqual([refTarget]);
-  const { relocateProjectAttachment } = await import('#adapters/core/project-attachment/index.js');
-  await expect(relocateProjectAttachment(config, reference, reference, effect)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  for (const attachment of [reference, null]) {
-    const relocate = new ProjectAttachmentRelocationApplication({ config, store: { ...port, attachment: async () => attachment }, actor: record.source.owner,
-      authorize: async () => {}, location: effect, projectId: effect, exists: effect, keepIdentity: effect, source: effect, publish: effect });
-    await expect(relocate.apply(record.source.scopeId, true)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  }
-  const { grantModelUse, revokeModelUse } = await import('#engine/core/model-use/index.js');
-  const modelPorts = { config: async () => config, store: () => port, authorize: async () => record.source.owner };
-  await expect(grantModelUse(modelPorts as Parameters<typeof grantModelUse>[0], config.projectRoot, reference.scopeId)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  await expect(revokeModelUse(modelPorts as Parameters<typeof revokeModelUse>[0], config.projectRoot, reference.projectId)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  const state = { schemaVersion: 3, installationId: record.source.installationId, sharedRegistrationId: record.registrationId,
-    entries: [{ resource: 'projectAttachment', path: '', content: Buffer.from(platform.serializeJsonDocument(reference)).toString('base64') }] };
-  await expect(verifySharedAttachmentRestore(config, state, config.projectRoot, reference.scopeId, { actor: reference.actor,
-    registration: async () => record, exists: effect, projectId: effect })).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  const { filesystemIdentity: ignored, ...l1 } = registrationV3Fixture.entries[0]!.attachment.location; void ignored;
-  const { lineage: ignoredLineage, ...legacyBase } = registrationV3Fixture; void ignoredLineage;
-  const legacy = installationRegistrationSchema.parse({ ...legacyBase, schemaVersion: 2, source: { ...legacyBase.source, location: l1 },
-    entries: [{ ...legacyBase.entries[0], attachment: { ...reference, schemaVersion: 1, location: l1 } }] });
-  const legacyState = { ...state, entries: [{ ...state.entries[0]!, content: Buffer.from(platform.serializeJsonDocument(legacy.entries[0]!.attachment)).toString('base64') }] };
-  await expect(verifySharedAttachmentRestore(config, legacyState, config.projectRoot, reference.scopeId, { actor: reference.actor,
-    registration: async () => record, exists: effect, projectId: effect })).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  await expect(verifySharedAttachmentRestore(config, state, config.projectRoot, reference.scopeId, { actor: reference.actor,
-    registration: async () => legacy, exists: effect, projectId: effect })).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
-  expect(await verifySharedAttachmentRestore({ company: { id: reference.companyId } }, legacyState, reference.location.canonicalRoot, reference.scopeId,
-    { actor: reference.actor, registration: async () => legacy, exists: effect, projectId: async () => null })).toBe(true);
-  expect(effect).not.toHaveBeenCalled();
 });
 
 it('first-session composition fences incoming and retained v2 references before effects and at the real publication dispatch', async () => {

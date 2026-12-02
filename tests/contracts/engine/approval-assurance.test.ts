@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,19 @@ import { LocalOsSessionAuthority } from '../../../src/adapters/core/local-princi
 import { ApprovalApplication, HARD_FLOOR_APPROVAL_CELLS, agentToolApprovalFacts, createTurnDecisionCapabilities, requestAgentToolApproval, requestTaskApproval,
   minimumApprovalAssurance, requiredApprovalAssurance, sealApproval, verifyApproval, OperationApprovalBroker } from '../../../src/engine/core/approval/index.js';
 import { SQLITE_STORAGE_OPTIONS } from '../../../src/platform/core/config-fields/index.js';
+import { MCP_TRUST_CARD_TOOL, mcpCardApprovalAsker } from '../../../src/adapters/core/mcp-client/index.js';
+// Q1 stage 6: a journal opened while armed returns a forged copy (its seal no longer matches) of a decided record after its first read of it.
+const forging = vi.hoisted(() => ({ armed: false }));
+vi.mock('../../../src/adapters/core/approval-store/index.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../../../src/adapters/core/approval-store/index.js')>();
+  return { ...real, openSqliteApprovalStore: (...args: Parameters<typeof real.openSqliteApprovalStore>) => {
+    const opened = real.openSqliteApprovalStore(...args), load = opened.store.load.bind(opened.store);
+    let reads = 0;
+    if (forging.armed) opened.store.load = (scopeId, approvalId) => { const record = load(scopeId, approvalId);
+      return record?.decision && reads++ > 0 ? { ...record, decision: { ...record.decision, deciderClass: 'human-tty' } } as typeof record : record; };
+    return opened;
+  } };
+});
 
 // B1 APPROVAL-ASSURANCE (owner 2026-10-01 attested_assurance): every decision carries a service-derived assurance the client cannot claim;
 // hard-floor tool-call cards need `turn-bound` (a one-time capability the turn minted for the connection that started it); everything a solo
@@ -22,14 +35,15 @@ const linux = process.platform !== 'linux';
 
 async function fixture(policy: unknown = policyWith(), wallMs = 1000) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-assurance-'));
-  const journal = openSqliteApprovalStore(join(root, 'ledger.db'), SQLITE_STORAGE_OPTIONS.parse({ busyTimeoutMs: 2000, journalMode: 'wal', durability: 'full' }), 'allow');
+  const sqlite = SQLITE_STORAGE_OPTIONS.parse({ busyTimeoutMs: 2000, journalMode: 'wal', durability: 'full' }), ledger = join(root, 'ledger.db');
+  const journal = openSqliteApprovalStore(ledger, sqlite, 'allow');
   const clock = { now: wallMs, sample() { return { wallMs: this.now, monotonicMs: 100 }; } };
   const session = await LocalOsSessionAuthority.create(['scope'], 10_000_000, clock);
   const evidence = await session.verifySession(undefined);
   const integrity = createHmacIntegrity('key', randomBytes(32));
   const ring = createTurnDecisionCapabilities();
-  const app = (peerPid: number | null = process.pid) => new ApprovalApplication(journal.store, { verify: async () => evidence.principal }, session, { load: async () => policy },
-    integrity, clock, 'local-sdk', 20, () => undefined, undefined, { ...({ producers: [ring], channels: CHANNELS, peerPid }), interactive: async () => true });
+  const app = (peerPid: number | null = process.pid, interactive = true, decisionPolicy: unknown = policy) => new ApprovalApplication(journal.store, { verify: async () => evidence.principal }, session,
+    { load: async () => decisionPolicy }, integrity, clock, 'local-sdk', 20, () => undefined, undefined, { ...({ producers: [ring], channels: CHANNELS, peerPid }), interactive: async () => interactive });
   const self = evidence.session.principalRef;
   let calls = 0;
   const toolCall = (cell: string | null, tool = 'write_file') => requestAgentToolApproval(journal.store, integrity, { scopeId: 'scope',
@@ -42,7 +56,7 @@ async function fixture(policy: unknown = policyWith(), wallMs = 1000) {
   const command = (record: ApprovalRecord, commandId: string, decision: 'allow' | 'deny', extra: Record<string, unknown> = {}) =>
     ({ schemaVersion: 1, scopeId: 'scope', approvalId: record.request.approvalId, commandId, expectedRevision: 0, decision, reason: 'Reviewed', ...extra });
   const status = (record: ApprovalRecord) => journal.store.load('scope', record.request.approvalId)?.status;
-  return { app, ring, clock, self, toolCall, mint, command, status, journal, integrity,
+  return { app, ring, clock, self, toolCall, mint, command, status, journal, integrity, ledger, sqlite,
     close: async () => { journal.close(); await rm(root, { recursive: true, force: true }); } };
 }
 
@@ -179,6 +193,33 @@ describe('B1 attested assurance on the one approval decision path', () => {
         actionDigest: 'b'.repeat(64), policyRevision: 'policy', summary: 'edit_file · src/a.ts', createdAt: 1000, expiresAt: 900_000 }), revision: 0, status: 'pending', decision: null }, f.integrity);
       expect(approvalFacts(v2.request)).toBeNull();
       expect(requiredApprovalAssurance(policyWith(), v2.request)).toBe('turn-bound');
+      // Q1 (Answer 205): the turn's trust card binds trust, pins and grant (decideMcpTrust) to a person's answer. A delegated answer (no person
+      // evidence, an explicit decide grant) settles the card, but the asker reports it unanswered (null) on deny and allow alike.
+      const delegate = resolvePolicyBindings({ schemaVersion: 2, revision: 'policy', roles: [], restrictions: [], separationOfDuties: [], grants: [approver,
+        { ...approver, id: 'delegate', actions: ['inspect', 'decide'], principals: [{ issuer: f.self.issuer, subject: f.self.subject }] }] }, { schemaVersion: 1, revision: 'b', bindings: [] });
+      let turns = 0;
+      const ask = async (cell: string | null, answer: (approvalId: string) => Promise<unknown>) => {
+        const controller = new AbortController(); let answered: Promise<unknown> = Promise.resolve(), approvalId = '';
+        const asked = await mcpCardApprovalAsker({ ledgerPath: async () => f.ledger, sqlite: f.sqlite, integrity: async () => f.integrity, clock: f.clock, scopeId: 'scope',
+          turnId: `trust-turn-${turns++}`, requester: f.self, policyRevision: 'policy', ttlMs: 60_000, facts: agentToolApprovalFacts(delegate, 'scope', cell),
+          signal: controller.signal, emit: event => { if (event.kind === 'approval.requested') { approvalId = event.approvalId;
+            answered = answer(event.approvalId).catch(error => { controller.abort(); throw error; }); } } }, 0)({ tool: MCP_TRUST_CARD_TOOL, name: 'fx', phase: 'launch', text: 'start fx?' });
+        await answered;
+        return { asked, decision: f.journal.store.load('scope', approvalId)?.decision };
+      };
+      const by = (interactive: boolean, decision: 'allow' | 'deny', extra: (approvalId: string) => Record<string, unknown> = () => ({})) => (approvalId: string) =>
+        f.app(process.pid, interactive, delegate).decide({ schemaVersion: 1, scopeId: 'scope', approvalId, commandId: `${approvalId}-${decision}`, expectedRevision: 0, decision, reason: 'Reviewed', ...extra(approvalId) });
+      // The trust card's own facts (risk unknown): a delegated deny is sealed as an AI policy decision and changes nothing.
+      expect(await ask(null, by(false, 'deny'))).toMatchObject({ asked: null, decision: { decision: 'deny', deciderClass: 'ai-policy' } });
+      // Those facts already refuse a delegated allow in the engine; an AI-answerable cell shows the asker's own bar.
+      expect(await ask('shell-read-low', by(false, 'allow'))).toMatchObject({ asked: null, decision: { decision: 'allow', deciderClass: 'ai-policy' } });
+      // Q1 stage 6: the direction and the person class come from the one verified record; a later forged read cannot make a delegated deny a person's.
+      forging.armed = true;
+      try { expect(await ask(null, by(false, 'deny'))).toMatchObject({ asked: null, decision: { decision: 'deny', deciderClass: 'ai-policy' } }); } finally { forging.armed = false; }
+      // The person's answers (turn-bound for an allow) still decide trust both ways.
+      expect(await ask(null, by(true, 'deny'))).toMatchObject({ asked: false, decision: { decision: 'deny', deciderClass: 'human-tty' } });
+      expect(await ask(null, by(true, 'allow', approvalId => ({ decisionCapability: f.ring.mint({ scopeId: 'scope', approvalId, principal: { issuer: f.self.issuer, subject: f.self.subject },
+        peerPid: process.pid, expiresAt: 61_000 }, f.clock.now) })))).toMatchObject({ asked: true, decision: { decision: 'allow', deciderClass: 'human-tty', assurance: 'turn-bound' } });
     } finally { await f.close(); }
   });
 

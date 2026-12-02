@@ -29,6 +29,7 @@ export interface FakeAgentScenario {
   readonly preamble?: string;
   readonly pluginMismatch?: boolean;
   readonly init?: Record<string, unknown>;
+  readonly failedTool?: boolean;
   readonly nativeItem?: boolean | 'collab_tool_call';
   readonly echoToken?: boolean;
   readonly loginCanary?: string;
@@ -41,6 +42,10 @@ export interface FakeAgentScenario {
   readonly thinkingTokens?: boolean;
   /** Claude stream lines emitted right after init. */
   readonly events?: readonly Record<string, unknown>[];
+  /** Claude stream lines emitted after the MCP calls return and before the final result. */
+  readonly eventsAfterCalls?: readonly Record<string, unknown>[];
+  /** Fields merged into the Claude agent call's final result line (an error result with its provider status). */
+  readonly result?: Record<string, unknown>;
 }
 export async function writeFakeAgentCli(dir: string, family: string, scenario: FakeAgentScenario = {}) {
   const entry = nativeCliAgent(family)!;
@@ -90,12 +95,13 @@ async function main() {
   const pending=rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:claude?{'claudecode/toolUseId':id}:{callId:'call-'+n,itemId:'fc-'+n}});
   if (claude && x.heartbeat) { const parent=x.heartbeat==='known'?id:'use-unknown'; await line({type:'tool_progress',tool_use_id:parent+'-heartbeat-0',tool_name:e.bridge.toolPrefix+call.name,parent_tool_use_id:parent,elapsed_time_seconds:30,heartbeat:true,session_id:'s-1',uuid:'u-hb'}); }
   const result=await pending;
-  if (!claude) await line({type:'item.completed',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:'completed',result,error:null}});
+  if (!claude) await line({type:'item.completed',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:x.failedTool && result.isError?'failed':'completed',result,error:null}});
   else await line({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:result.content}]},parent_tool_use_id:null});
  }
+ for (const event of x.eventsAfterCalls ?? []) await line({...event,session_id:'s-1',uuid:'u-after-calls'});
  const text=(x.answer ?? 'agent completed')+(x.echoToken?' '+token:'')+(x.loginCanary?' '+x.loginCanary:'');
  if (x.loginCanary) console.error(x.loginCanary); if(x.echoToken) console.error(token);
- if (claude) { const half=Math.floor(text.length/2); await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:text.slice(0,half)},{type:'text',text:text.slice(half)}]}}); await line({...s.result,result:text,modelUsage:{[model]:{inputTokens:2,outputTokens:9}}}); }
+ if (claude) { const half=Math.floor(text.length/2); await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:text.slice(0,half)},{type:'text',text:text.slice(half)}]}}); await line({...s.result,result:text,modelUsage:{[model]:{inputTokens:2,outputTokens:9}},...x.result}); }
  else { await line({type:'item.completed',item:{id:'answer',type:'agent_message',text}}); await line(s.codex.at(-1)); }
 }
 `, { mode: 0o700 });

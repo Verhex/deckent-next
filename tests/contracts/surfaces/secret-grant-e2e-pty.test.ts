@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { personMarkersUnset } from '../support/person-env.js';
 import { DRIVER, inPty } from '../support/pty-steps.js';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
 import { createEncryptedFileSecretStore, installationSecretRoot, openSqliteAuditStore, registerProviderConfig } from '#adapters/index.js';
@@ -42,7 +43,7 @@ const words = (text: string) => stripVTControlCharacters(text).replace(/[│╭�
 
 it('legacy main key, no .deck: refused, one card, y → sealed grant → the same turn is answered from the main vault; nothing echoes the value', async () => {
   const where = await installation();
-  const raw = await inPty(fixture, where.project, { PRE8_E2E_ROOT: where.root, TERM: 'xterm-256color', NO_COLOR: '1', ...where.env }, 'en',
+  const raw = await inPty(fixture, where.project, { PRE8_E2E_ROOT: where.root, TERM: 'xterm-256color', NO_COLOR: '1', ...where.env, ...personMarkersUnset() }, 'en', // Q1: the person
     [['READY', 'hello\r'], ['Use the main key DECKENT_ANTHROPIC_KEY in this project?', ''], ['y yes, grant', 'y', 'next'], ['ANSWER-AFTER-GRANT', '\u0003\u0003', 'fresh']]);
   const out = words(raw.output);
   expect(out).toContain(`ANSWER-AFTER-GRANT len=${MAIN_VALUE.length}`); expect(out).not.toContain(MAIN_VALUE);

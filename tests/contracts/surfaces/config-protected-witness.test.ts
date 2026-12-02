@@ -6,6 +6,8 @@ import { ConfigApplication } from '#engine/index.js';
 import { createConfigFileDocuments } from '#adapters/index.js';
 import { composeCore } from '#composition/core/root/index.js';
 import { configCommand, configPanelPort, configSlash, type ConfigCommandContext } from '#surfaces/core/config/index.js';
+import { main } from '#surfaces/core/cli/index.js';
+import * as cards from '#surfaces/core/cli-human/index.js';
 import { ErrorRegistry, t } from '#platform/index.js';
 
 /**
@@ -142,5 +144,60 @@ describe('alpha.56 recovery cards: the blind review and a recovery policy change
     expect(calls).toEqual([]);
     await policyRecoveryCommand(['policy', 'recovery', '--scope', 's'], ctx(person.env, PIPE));
     expect(calls).toEqual(['inspect']); // a pipe reads the card; it never changes a row
+  });
+
+  it('preserves completed recovery actions and returns 1 for a selected write left unresolved', async () => {
+    const { root } = await terminalRoot();
+    const row = { id: 'hold-run', kind: 'action', managed: 'none', available: true, effective: 'denied', exits: null };
+    const view = { scopeId: 's', revision: 'r', rows: [row] };
+    const cases = ['case-one', 'case-two'].map(caseId => ({ caseId, gate: { result: 'settled', settled: 0, intents: 0 }, runId: 'r', taskId: 't' }));
+    const changePolicy = vi.fn(async () => ({ status: 'current', view }));
+    const reviewAnswer = vi.fn(async () => ({ status: 'recorded', model: { action: 'escalate-human' }, agreed: true }));
+    const reviewPending = vi.fn(async () => cases), inspectPolicy = vi.fn(async () => view);
+    const output: string[] = [], errors: string[] = [];
+    const context = { root, env: { HOME: root, TERM: person.env.TERM }, stdin: TTY,
+      stdout: { ...TTY, write: (value: string) => { output.push(value); } }, stderr: { write: (value: string) => { errors.push(value); } },
+      configChoiceSources: () => ({ list: async () => [{ value: 's' }, { value: 'other' }] }),
+      recovery: { inspectPolicy, changePolicy, reviewPending, reviewAnswer } } as never;
+    const policy = ['policy', 'recovery', '--scope', 's', '--lang', 'en'], review = ['recovery', 'review', '--scope', 's', '--lang', 'en'];
+    const ask = vi.spyOn(cards, 'askCliCard');
+    try {
+      ask.mockResolvedValueOnce('-leave');
+      expect(await main(policy, context)).toBe(0);
+      ask.mockResolvedValueOnce('action:hold-run').mockResolvedValueOnce(null);
+      expect.soft(await main(policy, context), 'selected policy change cancelled').toBe(1);
+      expect(changePolicy).not.toHaveBeenCalled();
+      ask.mockResolvedValueOnce('action:hold-run').mockResolvedValueOnce('apply');
+      expect(await main(policy, context)).toBe(0);
+      expect(changePolicy).toHaveBeenCalledTimes(1);
+      reviewPending.mockResolvedValueOnce([]);
+      expect(await main(review, context)).toBe(0);
+      ask.mockResolvedValueOnce('escalate').mockResolvedValueOnce('stop');
+      expect.soft(await main(review, context), 'second case stopped').toBe(1);
+      expect(reviewAnswer).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({ caseId: 'case-one' }), expect.anything());
+      reviewAnswer.mockClear();
+      ask.mockResolvedValueOnce('skip').mockResolvedValueOnce('escalate');
+      expect.soft(await main(review, context), 'first case skipped').toBe(1);
+      expect(reviewAnswer).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({ caseId: 'case-two' }), expect.anything());
+      ask.mockResolvedValueOnce(null);
+      expect.soft(await main(review, context), 'first case cancelled').toBe(1);
+      // Without a scope the review first asks for one; a cancelled pick has read no case and answered none.
+      await writeFile(join(root, '.deckent/config.json'), '{}');
+      for (const [lang, sentence, unshown] of [['en', 'Review cancelled. No case was answered.', 'Cancelled. No scope was chosen, so nothing was shown.'],
+        ['tr', 'İnceleme iptal edildi. Hiçbir vaka yanıtlanmadı.', 'Vazgeçildi. Kapsam seçilmediği için hiçbir şey gösterilmedi.']] as const) {
+        ask.mockClear(); reviewPending.mockClear(); reviewAnswer.mockClear(); errors.length = 0;
+        ask.mockResolvedValueOnce(null);
+        expect.soft(await main(['recovery', 'review', '--lang', lang], context), `scope pick cancelled (${lang})`).toBe(1);
+        expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ options: [expect.objectContaining({ id: 's' }), expect.objectContaining({ id: 'other' })] }), expect.anything());
+        expect(reviewPending).not.toHaveBeenCalled(); expect(reviewAnswer).not.toHaveBeenCalled();
+        expect(errors.join('').trim()).toBe(sentence);
+        // The policy table was never shown: the requested result did not happen.
+        ask.mockClear(); inspectPolicy.mockClear(); errors.length = 0;
+        ask.mockResolvedValueOnce(null);
+        expect.soft(await main(['policy', 'recovery', '--lang', lang], context), `policy recovery scope pick cancelled (${lang})`).toBe(1);
+        expect(ask).toHaveBeenCalledOnce(); expect(inspectPolicy).not.toHaveBeenCalled();
+        expect(errors.join('').trim()).toBe(unshown);
+      }
+    } finally { ask.mockRestore(); }
   });
 });

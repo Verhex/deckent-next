@@ -1,16 +1,17 @@
 import { resolve } from 'node:path';
 import { ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { GitIntegrationDelivery, resolveGitWorkTarget, attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import type { EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
+import { GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { workspacePatchContext } from './configured.js';
 import { inspectConfiguredWorkspaceIntegration } from './integration.js';
 /** Only the trusted CLI/Terminal composition calls this. The answer function is local surface I/O,
- * never a command field. Neither the exported SDK producers nor MCP install this capability. */
-export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationView) => Promise<boolean>): EffectConfirmation {
+ * never a command field. Neither the exported SDK producers nor MCP install this capability.
+ * `person` (M1, owner 618/691): the host's witness — a controlling terminal and none of the installation's AI-agent or CI markers. */
+export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness): EffectConfirmation {
   const assertAvailable = async () => {
-    if (localPrincipalChannel() === 'mcp' || localPrincipalPeer() || !await attestLocalInteractiveTerminal()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
+    if (localPrincipalChannel() === 'mcp' || localPrincipalPeer() || !await person.attest()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
   };
   return { assertAvailable, async confirm(view) {
     await assertAvailable();
@@ -18,8 +19,8 @@ export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationVi
     await assertAvailable(); return assertAvailable;
   } };
 }
-export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>) {
-  const witness = verifiedDeliveryConfirmation(answer);
+export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness) {
+  const witness = verifiedDeliveryConfirmation(answer, person);
   const port = (root: string, input: IntegrationDeliveryCommand | IntegrationAdoptionCommand | IntegrationRollbackCommand | WorkingTreeRollbackCommand, options: ConfigLoadOptions): EffectConfirmation => ({
     assertAvailable: witness.assertAvailable,
     async confirm(view) {

@@ -1,3 +1,4 @@
+import { personMarkersUnset } from '../support/person-env.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -5,10 +6,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as observe from '#surfaces/core/cli-observe/index.js';
 import * as cards from '#surfaces/core/cli-human/index.js';
-import { SetupStageRegistry, type SetupObservation, type SetupStage } from '#engine/index.js';
+import { executionSetupFamily, type RuntimeFacts } from '#adapters/core/setup-detect-execution/index.js';
+import { planSetup, SETUP_PERMISSIONS_FAMILY, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupObservation, type SetupStage } from '#engine/index.js';
 import { ErrorRegistry, MESSAGE_REGISTRY, clearConfigCache } from '#platform/index.js';
 import { PROJECT_INSTRUCTION_SETUP_FAMILY } from '#surfaces/core/project-instructions/index.js';
-import { runForegroundStage, createSetupController, renderSetupLines, setupInitCommand, parseSetupFlags, stageChoices, type SetupApplyResult, type SetupCommandContext } from '#surfaces/core/setup/index.js';
+import { runForegroundStage, createSetupController, renderSetupLines, setupInitCommand, setupMessage, parseSetupFlags, stageChoices, type SetupApplyResult, type SetupCommandContext } from '#surfaces/core/setup/index.js';
+import { loadOnboardingScreens, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
 import { offerTarget } from '#surfaces/core/cli-kit/index.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
 
@@ -91,6 +94,36 @@ describe('I-S4 bare deckent init', () => {
 
 });
 
+it('projects the approved policy change in localized setup output and preserves setup JSON v2', async () => {
+  const externalResult = { stage: 'core:policy', operation: 'installation.policy-template', status: 'refused',
+    code: 'INSTALLATION_PUBLICATION_CHANGED' } as const;
+  const result = { ...externalResult, reason: 'governed-policy-advanced' } as const;
+  const messages = [
+    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope <id>` to inspect the current policy.'],
+    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope <id>` komutunu kullanın.'],
+  ] as const;
+  for (const [locale, message] of messages) {
+    const plain = harness(), args = ['init', '--yes', '--scope', 'my-erp', '--lang', locale];
+    expect(await failure(setupInitCommand(args, { ...plain.context, applySetupStage: async () => result }))).toBe('SETUP_STAGE_REFUSED');
+    expect(plain.out()).toContain(message);
+    const jsonArgs = [...args, '--json'], previous = harness(), json = harness();
+    expect(await failure(setupInitCommand(jsonArgs, { ...previous.context, applySetupStage: async () => externalResult }))).toBe('SETUP_STAGE_REFUSED');
+    expect(await failure(setupInitCommand(jsonArgs, { ...json.context, applySetupStage: async () => result }))).toBe('SETUP_STAGE_REFUSED');
+    expect(JSON.parse(previous.out()).apply).toEqual({ requested: true, results: [externalResult] });
+    expect(json.out()).toBe(previous.out());
+
+    const window = createSetupController({ context: { ...plain.context, applySetupStage: async () => result }, root: '/x', locale,
+      observed: { observation: base, registry }, flags: { json: false, yes: false, scope: 'my-erp' } });
+    await window.step(locale); await window.step('core:solo'); await window.step('yes');
+    expect(await window.step('apply')).toBeNull();
+    expect(await window.runPending()).toBe(true);
+    expect(window.model().rows.at(-1)).toContain(message);
+    expect(window.model().wrapNotice).toBe(true);
+    const outcome = window.outcome();
+    expect(renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome)).toContain(message);
+  }
+});
+
 describe('I-S4 setup outcomes', () => {
   it('U3-2: language switches immediately, declined foreground stays unapplied, warnings do not enter a repeated --yes loop', async () => {
     const fresh = harness(), first = createSetupController({ context: fresh.context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
@@ -109,6 +142,7 @@ describe('I-S4 setup outcomes', () => {
       expect(await controller.step('apply')).toBeNull();
       expect(await controller.runPending()).toBe(true);
       expect(controller.model().rows.join('\n')).toContain('not applied');
+      expect(controller.model().rows.join('\n')).toContain('Permissions: not applied. The confirmation step ended without approval.');
       expect(controller.model().rows.join('\n')).not.toContain('applied; observed again');
       await controller.step('later'); // defer the read-only check
       expect(controller.model().rows.join('\n')).toContain('step(s) put off');
@@ -236,6 +270,126 @@ describe('I-S4 setup outcomes', () => {
   });
 });
 
+it('N2: name the postponed permission step and keep each earlier apply outcome separate', async () => {
+  const registry = new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, SETUP_PERMISSIONS_FAMILY]);
+  const saved: SetupObservation = { ...base, language: { configured: 'en', requested: null, system: null },
+    folder: { ...base.folder, configuredScope: 'my-erp' }, profile: { ...base.profile, selected: { id: 'core:solo', version: 1 } },
+    sandbox: { ...base.sandbox, selfTest: 'not-run' }, families: { ...base.families, permissions: null } };
+  const installed: SetupObservation = { ...saved, folder: { ...saved.folder, installation: 'present' }, policy: { state: 'current' },
+    families: { ...saved.families, permissions: { state: 'needs-confirmation', digest: 'preview', profile: 'core:solo', principal: 'person',
+      mode: 'full-auto', effectiveMode: 'standart', selectedProfile: { id: 'core:solo', version: 1 } } } };
+  const run = harness({ apply: () => 'applied' });
+  const create = () => createSetupController({ context: { ...run.context, observeSetup: async () => ({ observation: installed, registry }) },
+    root: '/x', locale: 'en', observed: { observation: saved, registry }, flags: { json: false, yes: false } });
+  const earlier = create(), policy = await earlier.step('yes');
+  expect(policy?.rows.find(row => row.startsWith('>'))).toContain('Permissions · ready to apply');
+  await earlier.step('later');
+  const beforeApply = earlier.outcome();
+  expect(beforeApply.results).toEqual([]);
+  expect(run.applied).toEqual([]);
+  const controller = create();
+  await controller.step('yes');
+  expect(await controller.step('apply')).toBeNull();
+  await controller.runPending();
+  expect(controller.model().rows.find(row => row.startsWith('>'))).toContain('Starting permissions · ready to apply');
+  const sandbox = await controller.step('later');
+  expect(sandbox?.rows.find(row => row.startsWith('>'))).toContain('Command sandbox · ready to apply');
+  await controller.step('later');
+  const outcome = controller.outcome();
+  expect(run.applied.map(stage => stage.id)).toEqual(['core:policy']);
+  for (const [locale, applied, starting, sandboxPostponed, installing] of [
+    ['en', 'Permissions: applied; observed again.', 'You postponed “Starting permissions”. Run deckent init in this folder to continue.',
+      'You postponed “Command sandbox”.', 'You postponed “Permissions”. Run deckent init in this folder to continue.'],
+    ['tr', 'İzinler: uygulandı; yeniden gözlendi.', '“Başlangıç izinleri” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.',
+      '“Komut korumalı alanı” adımını ertelediniz.', '“İzinler” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.'],
+  ] as const) {
+    const summary = renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome);
+    expect(summary).toContain(applied);
+    expect(summary).toContain(starting);
+    expect(summary).toContain(sandboxPostponed);
+    expect(summary).not.toMatch(/you said no|vazgeçtiniz|Authority pending|Yetki onayı bekliyor/u);
+    const earlierSummary = renderSetupLines(beforeApply.plan, locale, { requested: false, results: beforeApply.results }, beforeApply);
+    expect(earlierSummary).toContain(installing);
+    expect(earlierSummary).not.toContain(starting);
+    expect(earlierSummary).not.toMatch(/you said no|vazgeçtiniz|Authority pending|Yetki onayı bekliyor/u);
+  }
+});
+
+it('N2: the open model and coding-work cards name their own next choices in EN and TR', async () => {
+  const question = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
+  const { runOnboardingSession } = await loadOnboardingScreens();
+  const docker: RuntimeFacts = { id: 'docker', label: 'Docker', support: 'supported', cli: 'found', path: '/usr/bin/docker', version: null,
+    daemon: 'reachable', serverVersion: null, kind: 'engine', endpoint: 'system', group: null };
+  const worker = { configured: null, receipt: null, image: 'not-run', git: '/usr/bin/git' };
+  const workFacts = { execution: false, registry: false, pool: false, poolMissing: true };
+  const observation: SetupObservation = { ...base, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' },
+    policy: { state: 'current' }, families: { execution: { schemaVersion: 1, runtimes: [docker], worker }, work: workFacts } };
+  const setupRegistry = new SetupStageRegistry([executionSetupFamily({ person: true }), WORK_SETUP_FAMILY]);
+  const makePlan = (facts: SetupObservation, values: Readonly<Record<string, unknown>> = {}) =>
+    planSetup(facts, { schemaVersion: 2, values }, setupRegistry, { phase: 'onboarding' });
+  const plan = makePlan(observation);
+  const snapshot: OnboardingSnapshot = { observation, plan, configBasis: { projectDigest: 'a'.repeat(64), globalDigest: 'b'.repeat(64) },
+    answers: {}, deferred: ['onboarding:first-task:done'], modelUsable: false, folder: '/fixture', folderFacts: { kind: 'coding', entries: [] }, scopeId: 'my-erp',
+    hosts: [{ id: 'codex', cli: 'found', login: 'found' }], budget: { needed: false, presetUsd: 10, presetsUsd: [], currentUsd: null },
+    permissions: { state: 'applied', reason: '' }, pending: [] };
+  const image = { provider: 'codex', image: 'present', receipt: { imageId: `sha256:${'a'.repeat(64)}`, imageVersion: 'r5-20261023' } };
+  const chosenCli: SetupObservation = { ...observation, families: { ...observation.families,
+    execution: { schemaVersion: 1, runtimes: [docker], worker: { ...worker, ...image } } } };
+  const connection = { id: 'codex-subscription', provider: 'codex' };
+  const port = { assertPerson: async () => {}, defer: async () => {} };
+  const ask = vi.spyOn(question, 'askOnboardingQuestion');
+  try {
+    for (const [locale, model, work, outside, readyTitle, subscription] of [
+      ['en', 'Choose “Enter · Continue” here to connect a chat model.', 'Choose “Enter · Continue” to use codex for the first work kind.',
+        'The first worker cannot start because no worker pool is set up. Choose the first work kind in /setup, then set up its pool.',
+        'Execution settings', 'Choose a subscription here to confirm the first work kind and set up its worker pool.'],
+      ['tr', 'Sohbet modeli bağlamak için bu kartta “Enter · Devam”ı seçin.', 'İlk iş türünde codex kullanmak için “Enter · Devam”ı seçin.',
+        'İşçi havuzu kurulmadığı için ilk işçi başlatılamıyor. /setup içinde ilk iş türünü seçin, ardından havuzunu kurun.',
+        'Çalıştırma ayarları', 'İlk iş türünü onaylamak ve işçi havuzunu kurmak için bu kartta bir abonelik seçin.'],
+    ] as const) {
+      const pool = plan.stages.find(stage => stage.id === 'work:pool')!;
+      expect(setupMessage(pool.reason.code, pool.reason.params, locale)).toBe(outside);
+      ask.mockReset().mockResolvedValue({ id: 'exit' }).mockResolvedValueOnce({ id: 'later' }).mockResolvedValueOnce({ id: 'change' })
+        .mockResolvedValueOnce({ id: 'codex' }).mockResolvedValueOnce({ id: 'codex' });
+      await runOnboardingSession({ ...port, observe: async answers => answers['work:kind']
+        ? { ...snapshot, answers, observation: chosenCli, plan: makePlan(chosenCli, answers) } : snapshot } as OnboardingPort, { locale } as never, { locale });
+      const [modelCard, workCard, picker, confirmation, destination] = ask.mock.calls.map(([card]) => card);
+      expect(modelCard?.title).toBe(locale === 'en' ? 'Model connection' : 'Model bağlantısı');
+      expect(workCard?.title).toBe(locale === 'en' ? 'Use codex for coding work?' : 'Kodlama işlerini codex yapsın mı?');
+      expect(destination?.title).toBe(readyTitle);
+      const poolStep = locale === 'en' ? `Set up its pool at “${destination?.title}”.` : `Havuzu “${destination?.title}” adımında kurun.`;
+      const modelPoolStep = locale === 'en' ? `If you choose a coding CLI, set up its pool at “${destination?.title}”.`
+        : `Kodlama CLI seçerseniz havuzu “${destination?.title}” adımında kurun.`;
+      expect(modelCard?.body?.join(' ')).toContain(model);
+      expect(modelCard?.body).toContain(modelPoolStep);
+      expect(workCard?.body?.join(' ')).toContain(work);
+      expect(workCard?.body?.join(' ')).toContain(poolStep);
+      expect(picker?.choices.map(choice => choice.id)).toContain('codex');
+      expect(picker?.body?.join(' ')).toContain(poolStep);
+      expect(confirmation?.body?.join(' ')).toContain(work);
+      expect(confirmation?.body?.join(' ')).toContain(poolStep);
+      expect([...(modelCard?.body ?? []), ...(workCard?.body ?? [])].join(' ')).not.toContain('/setup');
+
+      const applied: string[] = [];
+      const offered = { ...snapshot, connections: [connection] };
+      ask.mockReset().mockResolvedValue({ id: 'exit' }).mockResolvedValueOnce({ id: 'later' }).mockResolvedValueOnce({ id: `connection:${connection.id}` });
+      await runOnboardingSession({ ...port, apply: async stage => { applied.push(stage.id); return { status: 'applied' }; }, observe: async answers => {
+        if (!answers['work:kind']) return offered;
+        const execution = applied.includes('execution:worker-settings'), registry = applied.includes('work:kind'), pool = applied.includes('work:pool');
+        const facts = { ...observation, families: { execution: { schemaVersion: 1, runtimes: [docker], worker: { ...worker, connection: execution ? 'configured' : 'pending' } },
+          work: { ...workFacts, execution, registry, pool, connection } } };
+        return { ...offered, answers, observation: facts, plan: makePlan(facts, answers) };
+      } } as OnboardingPort, { locale } as never, { locale });
+      const [subscriptionModel, subscriptionWork] = ask.mock.calls.map(([card]) => card);
+      expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']);
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(subscriptionModel?.body?.join(' ')).toContain(model);
+      expect(subscriptionModel?.body?.join(' ')).not.toMatch(/set up its pool at|havuzu .* adımında kurun/iu);
+      expect(subscriptionWork?.body?.join(' ')).toContain(subscription);
+    }
+  } finally { ask.mockRestore(); }
+});
+
 describe('I-S4 setup window controller (no Ink)', () => {
   it('U3 lead round 1: language and profile answers precede permissions; only the installation permits saving them', async () => {
     let observed = base;
@@ -338,14 +492,14 @@ it('N3 + walk19R: a long reason wraps whole at 72 columns; an answer being appli
 });
 /** Mounts the real guided window on a fake TTY with one controller model; returns the drawn text and the answers the window sent. */
 async function setupWindowAt(model: import('#surfaces/core/project-instructions/index.js').SetupWindowModel,
-  options: { early?: boolean; step?: import('#surfaces/core/project-instructions/index.js').SetupWindowStep } = {}) {
+  options: { columns?: number; rows?: number; early?: boolean; step?: import('#surfaces/core/project-instructions/index.js').SetupWindowStep } = {}) {
   const { PassThrough, Writable } = await import('node:stream'), { mountSetupWindow } = await import('#surfaces/core/project-instructions/index.js');
   let frame = '', finished = false;
   const sent: string[] = [];
-  const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 100, rows: 40 });
+  const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: options.columns ?? 100, rows: options.rows ?? 40 });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   const closed = mountSetupWindow(model, async id => { sent.push(id); const next = options.step ? await options.step(id) : null; finished = next === null; return next; }, { stdin: stdin as never, stdout: stdout as never, env: { NO_COLOR: '1' } });
-  const text = () => terminalBuffers(frame, 100, 40).text.replace(/[│╭╮╰╯─]/gu, ' ').replace(/\s+/gu, ' ');
+  const text = () => terminalBuffers(frame, stdout.columns, stdout.rows).text.replace(/[│╭╮╰╯─]/gu, ' ').replace(/\s+/gu, ' ');
   const wait = async (predicate: () => boolean) => {
     const deadline = Date.now() + 5_000;
     while (!predicate() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
@@ -354,7 +508,7 @@ async function setupWindowAt(model: import('#surfaces/core/project-instructions/
   await wait(() => text().includes(model.title));
   const armed = async () => { await new Promise(resolve => setTimeout(resolve, 30)); await wait(() => text().includes(model.hints) || text().includes(model.decisionArm.typedText) || text().includes(model.decisionArm.ignored)); };
   if (!options.early) await wait(() => text().includes(model.hints));
-  return { text, sent, armed, wait, press: async (keys: string) => { stdin.write(keys); await new Promise(resolve => setTimeout(resolve, 100)); },
+  return { text, screen: () => terminalBuffers(frame, stdout.columns, stdout.rows).text, sent, armed, wait, press: async (keys: string) => { stdin.write(keys); await new Promise(resolve => setTimeout(resolve, 100)); },
     close: async () => { if (!finished) { await armed(); stdin.write('\u001b'); } await closed; } };
 }
 it('walk16: every yes/no stage of the guided window shows and takes (y)/(n), "Not now" beside a real No stays letterless; language has no letters, Enter still sends', async () => {
@@ -495,6 +649,64 @@ it('B27a: the foreground final check passes the invocation language explicitly t
     expect(await runForegroundStage(harness().context, '/x', stage, null, 'en')).toMatchObject({ status: 'applied' });
     expect(doctor).toHaveBeenCalledWith(['doctor', '--lang', 'en'], expect.objectContaining({ locale: 'en' }));
   } finally { doctor.mockRestore(); }
+});
+
+it('119-F1b: one fresh execution preview feeds the witnessed apply and safe history defaults; cancellation and refusals never apply', async () => {
+  const saved: SetupObservation = { ...base, language: { configured: 'en', requested: null, system: null },
+    folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' }, policy: { state: 'current' } };
+  const run = harness({ stdin: tty, stdout: tty, env: { TERM: 'xterm-256color', ...personMarkersUnset() }, observation: () => saved });
+  const requests: unknown[] = [];
+  let history: 'never' | 'withdrawn' | 'unknown' = 'never', status = 'preview', conflicts: string[] = [], missing: string[] = [], applyStatus = 'upgraded';
+  const preview = () => ({ status, revision: 'a-preview', summary: '+ run/reserve,cancel; attempt/execute,evaluate,read-output,recover-output', missing, reason: null, conflicts,
+    executionHistory: history, executionScopes: ['my-erp', 'other'], rules: [{ id: 'first-run-mcp-progress-reserve', principals: [{ issuer: 'os-user/mcp', subject: 'person' }] }] });
+  run.context.upgradePolicyTemplate = async (_root, _scope, input) => { requests.push(input);
+    return input.mode === 'apply' ? { ...preview(), status: applyStatus } : requests.some(value => (value as { mode: string }).mode === 'apply') && applyStatus === 'upgraded' ? { ...preview(), status: 'current' } : preview(); };
+  const controller = () => createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: saved, registry }, flags: { json: false, yes: false } });
+  const card = vi.spyOn(cards, 'askCliCard');
+  try {
+    card.mockResolvedValue('grant');
+    const first = controller(); await first.offerExecution(); await first.offerExecution();
+    expect(card).toHaveBeenCalledTimes(1);
+    expect(card.mock.calls[0]![0]).toMatchObject({ initial: 'grant', options: [{ id: 'grant', label: 'Grant permission and continue', role: 'yes' }, { id: 'not-now', label: 'Not now', role: 'no' }] });
+    expect(card.mock.calls[0]![0].body!.join('\n')).toContain('Chat and every MCP client');
+    expect(card.mock.calls[0]![0].body!.join('\n')).toContain('my-erp, other');
+    expect(requests).toEqual([{ mode: 'preview', only: 'ai-execution', reason: expect.any(String) }, { mode: 'apply', expect: 'a-preview', only: 'ai-execution', reason: expect.any(String) }, { mode: 'preview', only: 'ai-execution', reason: expect.any(String) }]);
+    for (const prior of ['withdrawn', 'unknown'] as const) {
+      history = prior; requests.length = 0; card.mockClear().mockResolvedValue('not-now');
+      await controller().offerExecution();
+      expect(card.mock.calls[0]![0].initial).toBe('not-now');
+      expect(card.mock.calls[0]![0].body!.join('\n')).toContain(prior === 'withdrawn' ? 'withdrawn on this installation earlier' : 'could not be verified');
+      expect(requests).toHaveLength(1);
+    }
+    requests.length = 0; card.mockClear().mockResolvedValue(null); await controller().offerExecution(); expect(requests).toHaveLength(1);
+    conflicts = ['custom-deny']; requests.length = 0; card.mockClear(); await controller().offerExecution(); expect(card).not.toHaveBeenCalled(); expect(requests).toHaveLength(1);
+    conflicts = []; missing = ['delegation']; await controller().offerExecution(); expect(card).not.toHaveBeenCalled();
+    missing = []; status = 'current'; await controller().offerExecution(); expect(card).not.toHaveBeenCalled();
+    const sources = ['mcp-cap-ab053653ee0e8f24a74b-run', 'mcp-cap-ab053653ee0e8f24a74b-attempt'];
+    run.context.previewSetupExecutionPermission = async () => ({ ...preview(), covered: [sources[0]!, ...sources].map((heldBy, i) => ({ ruleId: String(i), heldBy })) });
+    const covered = controller(); await covered.offerExecution();
+    const frame = await setupWindowAt(covered.model(), { columns: 60, rows: 24 });
+    try {
+      expect(frame.text()).toContain('PageUp/PageDown scroll');
+      await frame.press('\u001b[F');
+      const transcripts = process.env['DECKENT_I_S3_TRANSCRIPTS'];
+      if (transcripts) await writeFile(join(transcripts, '119-coverage-frame.txt'), frame.screen());
+      for (const id of sources) expect(frame.text().split(id)).toHaveLength(2);
+      await frame.close(); expect(frame.text()).not.toMatch(/[›>] [12]\./u);
+    } finally { await frame.close(); }
+    const outcome = covered.outcome();
+    for (const [locale, prefix] of [['en', 'Execution permissions are already covered:'], ['tr', 'Yürütme izinleri zaten karşılanıyor:']] as const) {
+      const summary = renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome);
+      expect(summary).toContain(`${prefix} ${sources.join(', ')}.`);
+      for (const id of sources) expect(summary.split(id)).toHaveLength(2);
+    }
+    const tall = await setupWindowAt(covered.model(), { columns: 100, rows: 40 });
+    try { expect(tall.text()).not.toContain('PageUp/PageDown'); } finally { await tall.close(); }
+    delete run.context.previewSetupExecutionPermission;
+    status = 'preview'; history = 'never'; requests.length = 0; applyStatus = 'conflict'; card.mockResolvedValue('grant'); await controller().offerExecution(); expect(run.out()).toContain('Policy changed; preview again'); expect(requests).toHaveLength(2);
+    requests.length = 0; applyStatus = 'unavailable'; await controller().offerExecution(); expect(run.out()).toContain('Outcome could not be verified'); expect(requests).toHaveLength(2);
+    requests.length = 0; run.context.env = { TERM: 'xterm', CODEX_THREAD_ID: 'synthetic-marker' }; card.mockClear(); await controller().offerExecution(); expect(card).not.toHaveBeenCalled(); expect(requests).toHaveLength(1);
+  } finally { card.mockRestore(); }
 });
 
 it('D1 init warns with the shared Git refusal, while --json and --yes never ask a permission card', async () => {

@@ -91,7 +91,8 @@
         "src/domain/core/approval",
         "src/domain/core/principal",
         "src/platform/core/integrity",
-        "src/domain/core/worker-event"
+        "src/domain/core/worker-event",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "PROVIDERS"
     },
@@ -141,7 +142,8 @@
         "src/adapters/core/run-store",
         "src/engine/core/workspace-adoption",
         "src/engine/core/workspace-patch-contract",
-        "src/adapters/core/sqlite-effect-store"
+        "src/adapters/core/sqlite-effect-store",
+        "src/domain/core/approval"
       ],
       "plan": "STORE"
     },
@@ -453,7 +455,9 @@
         "src/composition/core/agent-turn",
         "src/composition/core/root",
         "src/engine/core/model-invocation",
-        "src/composition/core/model-invocation"
+        "src/composition/core/model-invocation",
+        "src/composition/core/workspace-patch",
+        "src/engine/core/worker-packages"
       ],
       "plan": "EXECUTION"
     },
@@ -601,8 +605,10 @@
       "dependencies": [
         "src/adapters/core/contract",
         "src/adapters/core/local-principal",
+        "src/adapters/core/native-cli-headless",
         "src/adapters/core/native-cli-registry",
         "src/adapters/core/provider-openai-chat",
+        "src/adapters/core/provider-siwc",
         "src/composition/core/config",
         "src/composition/core/provider-catalog",
         "src/composition/core/root",
@@ -615,6 +621,7 @@
         "src/engine/core/model-invocation",
         "src/platform/core/config",
         "src/platform/core/errors",
+        "src/platform/core/i18n",
         "src/capabilities/core/native-agent-execution",
         "src/composition/core/subscription-readiness",
         "src/engine/core/provider-catalog",
@@ -710,7 +717,10 @@
         "src/composition/core/model-use",
         "src/capabilities/core/native-agent-execution",
         "src/adapters/core/native-cli-registry",
-        "src/engine/core/workspace-adoption"
+        "src/engine/core/workspace-adoption",
+        "src/domain/core/approval",
+        "src/engine/core/run-progression",
+        "src/engine/core/worker-packages"
       ],
       "plan": "EXECUTION"
     },
@@ -744,6 +754,7 @@
         "src/adapters/core/sqlite-ledger",
         "src/adapters/core/workspace-read",
         "src/composition/core/agent-turn",
+        "src/composition/core/same-turn-planning",
         "src/composition/core/approvals",
         "src/composition/core/execution",
         "src/composition/core/inventory",
@@ -799,7 +810,8 @@
         "src/capabilities/core/native-agent-execution",
         "src/engine/core/proposal-upgrade",
         "src/adapters/core/native-cli-worker",
-        "src/engine/core/authentication"
+        "src/engine/core/authentication",
+        "src/engine/core/run-progression"
       ],
       "plan": "EXECUTION"
     },
@@ -1157,6 +1169,7 @@
     },
     "src/platform/core/utils": {
       "dependencies": [
+        "src/platform/core/common",
         "src/platform/core/errors",
         "src/platform/core/integrity"
       ],
@@ -1354,7 +1367,9 @@
         "src/engine/core/runs",
         "src/engine/core/worker-observation",
         "src/engine/core/monitor",
-        "src/platform/core/common"
+        "src/platform/core/common",
+        "src/surfaces/core/recovery-text",
+        "src/domain/core/run"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -1504,6 +1519,7 @@
     },
     "src/surfaces/core/cli-installation": {
       "dependencies": [
+        "src/engine/core/approval",
         "src/engine/core/config",
         "src/domain/core/primitives",
         "src/engine/core/installation",
@@ -1627,7 +1643,8 @@
         "src/surfaces/core/mcp-presentation",
         "src/engine/core/provider-catalog",
         "src/platform/core/utils",
-        "src/capabilities/core/native-agent-execution"
+        "src/capabilities/core/native-agent-execution",
+        "src/surfaces/core/recovery-text"
       ],
       "plan": "SURFACES",
       "ink": true
@@ -1834,7 +1851,9 @@
         "src/platform/core/common",
         "src/domain/core/project-attachment",
         "src/platform/core/integrity",
-        "src/domain/core/policy"
+        "src/domain/core/policy",
+        "src/engine/core/policy",
+        "src/engine/core/project-attachment"
       ],
       "plan": "INSTALLATION"
     },
@@ -1918,6 +1937,7 @@
         "src/domain/core/model-activation",
         "src/domain/core/primitives",
         "src/domain/core/principal",
+        "src/domain/core/policy",
         "src/domain/core/provider-catalog",
         "src/engine/core/authentication",
         "src/engine/core/provider-catalog",
@@ -1980,6 +2000,9 @@
         "src/composition/core/scoped-request",
         "src/composition/core/query-errors",
         "src/domain/core/model-activation",
+        "src/domain/core/audit",
+        "src/domain/core/policy",
+        "src/adapters/core/audit-store",
         "src/engine/core/model-activation",
         "src/engine/core/policy",
         "src/engine/core/provider-catalog",
@@ -2026,6 +2049,7 @@
         "src/platform/core/config",
         "src/platform/core/errors",
         "src/platform/core/host",
+        "src/platform/core/i18n",
         "src/platform/core/managed-files",
         "src/composition/core/provider-spend",
         "src/composition/core/siwc",
@@ -2067,7 +2091,9 @@
         "src/domain/core/agent-tool",
         "src/platform/core/errors",
         "src/platform/core/i18n",
-        "src/platform/core/state-root"
+        "src/platform/core/state-root",
+        "src/capabilities/core/native-agent-execution",
+        "src/platform/core/output"
       ],
       "plan": "PROVIDERS"
     },
@@ -2125,6 +2151,7 @@
         "src/composition/core/model-invocation",
         "src/composition/core/provider-catalog",
         "src/domain/core/agent-tool",
+        "src/domain/core/approval",
         "src/domain/core/effect",
         "src/engine/core/effect",
         "src/platform/core/clock",
@@ -2158,7 +2185,6 @@
         "src/engine/core/workspaces",
         "src/platform/core/integrity",
         "src/engine/core/runtime",
-        "src/adapters/core/provider-siwc",
         "src/composition/core/secrets",
         "src/composition/core/scoped-request",
         "src/adapters/core/mcp-start-diagnosis",
@@ -2173,17 +2199,45 @@
         "src/engine/core/authentication",
         "src/domain/core/run",
         "src/engine/core/run-proposal",
-        "src/composition/core/config",
+        "src/composition/core/same-turn-planning",
         "src/engine/core/provider-spend",
         "src/engine/core/provider-catalog",
-        "src/platform/core/utils"
+        "src/platform/core/utils",
+        "src/capabilities/core/agent-tool-result"
+      ],
+      "plan": "SURFACES"
+    },
+    "src/composition/core/same-turn-planning": {
+      "dependencies": [
+        "src/capabilities/core/agent-tool-result",
+        "src/domain/core/agent-tool",
+        "src/domain/core/agent-turn",
+        "src/domain/core/run",
+        "src/engine/core/agent-turn",
+        "src/engine/core/approval",
+        "src/engine/core/run-proposal",
+        "src/adapters/core/local-keyring",
+        "src/adapters/core/approval-store",
+        "src/adapters/core/local-principal",
+        "src/adapters/core/local-runtime-socket",
+        "src/platform/core/errors",
+        "src/platform/core/integrity",
+        "src/platform/core/clock",
+        "src/platform/core/i18n",
+        "src/platform/core/config",
+        "src/composition/core/config",
+        "src/composition/core/model-invocation",
+        "src/domain/core/model-invocation",
+        "src/engine/core/policy",
+        "src/engine/core/model-invocation",
+        "src/adapters/core/native-cli-registry",
+        "src/capabilities/core/native-agent-execution"
       ],
       "plan": "SURFACES"
     },
     "src/composition/core/model-invocation": {
       "dependencies": [
         "src/capabilities/core/native-agent-execution",
-        "src/platform/core/output",
         "src/adapters/core/provider-connect",
         "src/adapters/core/local-keyring",
         "src/adapters/core/contract",
@@ -2335,13 +2389,20 @@
     },
     "src/engine/core/run-progression": {
       "dependencies": [
+        "src/engine/core/dispatch",
         "src/platform/core/errors",
         "src/platform/core/config-fields",
         "src/domain/core/attempt",
         "src/domain/core/run",
         "src/engine/core/runs",
         "src/engine/core/task-evaluation",
-        "src/domain/core/primitives"
+        "src/domain/core/primitives",
+        "src/domain/core/approval",
+        "src/domain/core/command",
+        "src/domain/core/principal",
+        "src/platform/core/integrity",
+        "src/engine/core/approval",
+        "src/domain/core/policy"
       ],
       "plan": "EXECUTION"
     },
@@ -2359,7 +2420,10 @@
         "src/platform/core/config",
         "src/adapters/core/local-principal",
         "src/platform/core/managed-files",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/platform/core/integrity",
+        "src/adapters/core/local-keyring",
+        "src/engine/core/approval"
       ],
       "plan": "EXECUTION"
     },
@@ -2493,6 +2557,7 @@
     },
     "src/composition/core/workspace-patch": {
       "dependencies": [
+        "src/adapters/core/contract",
         "src/platform/core/host",
         "src/platform/core/config-fields",
         "src/adapters/core/setup-detect-coding",
@@ -2524,7 +2589,16 @@
         "src/adapters/core/native-cli-worker",
         "src/engine/core/working-tree-rollback",
         "src/engine/core/workspace-adoption",
-        "src/engine/core/workspace-patch-contract"
+        "src/engine/core/workspace-patch-contract",
+        "src/domain/core/worker-event",
+        "src/adapters/core/approval-store",
+        "src/adapters/core/local-keyring",
+        "src/adapters/core/config-file",
+        "src/adapters/core/worker-tree-gate",
+        "src/platform/core/utils",
+        "src/composition/core/config",
+        "src/composition/core/approvals",
+        "src/engine/core/worker-packages"
       ],
       "plan": "ISOLATION"
     },
@@ -2597,7 +2671,8 @@
         "src/platform/core/common",
         "src/platform/core/validate",
         "src/platform/core/errors",
-        "src/platform/core/utils"
+        "src/platform/core/utils",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "SURFACES"
     },
@@ -2607,7 +2682,8 @@
         "src/domain/core/agent-tool",
         "src/platform/core/common",
         "src/engine/core/workspaces",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "SURFACES"
     },
@@ -2618,7 +2694,13 @@
         "src/platform/core/common",
         "src/platform/core/redaction",
         "src/platform/core/utils",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/engine/core/worker-packages",
+        "src/domain/core/worker-event",
+        "src/adapters/core/git-workspace",
+        "src/platform/core/host",
+        "src/platform/core/integrity",
+        "src/platform/core/config"
       ],
       "plan": "ISOLATION"
     },
@@ -2699,8 +2781,49 @@
       ],
       "plan": "SECURITY"
     },
+    "src/engine/core/worker-packages": {
+      "dependencies": [
+        "src/domain/core/attempt",
+        "src/domain/core/worker-event",
+        "src/domain/core/run",
+        "src/engine/core/config",
+        "src/engine/core/policy",
+        "src/engine/core/runs",
+        "src/platform/core/errors",
+        "src/platform/core/config",
+        "src/domain/core/audit",
+        "src/platform/core/config-fields",
+        "src/engine/core/approval",
+        "src/engine/core/audit",
+        "src/domain/core/primitives",
+        "src/platform/core/utils",
+        "src/platform/core/redaction",
+        "src/platform/core/clock",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
+        "src/engine/core/secret-store",
+        "src/domain/core/principal",
+        "src/platform/core/integrity",
+        "src/platform/core/host"
+      ],
+      "plan": "ISOLATION"
+    },
+    "src/engine/core/standing-grants": {
+      "dependencies": [
+        "src/domain/core/policy",
+        "src/domain/core/primitives",
+        "src/domain/core/principal",
+        "src/platform/core/redaction",
+        "src/engine/core/policy",
+        "src/engine/core/effect",
+        "src/engine/core/approval"
+      ],
+      "plan": "SECURITY"
+    },
     "src/engine/core/approval": {
       "dependencies": [
+        "src/platform/core/i18n",
+        "src/platform/core/output",
         "src/platform/core/config-fields",
         "src/domain/core/approval",
         "src/domain/core/command",
@@ -2751,11 +2874,13 @@
     },
     "src/composition/core/approvals": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/engine/core/policy",
         "src/platform/core/errors",
         "src/engine/core/installation",
         "src/platform/core/clock",
         "src/platform/core/config",
+        "src/platform/core/managed-files",
         "src/adapters/core/approval-store",
         "src/adapters/core/local-keyring",
         "src/adapters/core/local-principal",
@@ -2775,7 +2900,10 @@
         "src/composition/core/operations",
         "src/engine/core/effect",
         "src/domain/core/effect",
-        "src/engine/core/authentication"
+        "src/engine/core/authentication",
+        "src/platform/core/integrity",
+        "src/engine/core/run-progression",
+        "src/engine/core/standing-grants"
       ],
       "plan": "SECURITY"
     },
@@ -2856,7 +2984,8 @@
         "src/domain/core/run",
         "src/domain/core/worker-event",
         "src/capabilities/core/native-agent-execution",
-        "src/adapters/core/native-coding"
+        "src/adapters/core/native-coding",
+        "src/adapters/core/native-connection"
       ],
       "plan": "PROVIDERS"
     },
@@ -2889,6 +3018,7 @@
       "dependencies": [
         "src/capabilities/core/native-agent-execution",
         "src/domain/core/agent-tool",
+        "src/domain/core/approval",
         "src/domain/core/agent-turn",
         "src/domain/core/policy",
         "src/domain/core/principal",
@@ -2898,7 +3028,8 @@
         "src/platform/core/common",
         "src/platform/core/validate",
         "src/platform/core/errors",
-        "src/platform/core/utils"
+        "src/platform/core/utils",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "SURFACES"
     },
@@ -3034,7 +3165,8 @@
         "src/domain/core/effect",
         "src/engine/core/effect",
         "src/domain/core/agent-turn",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "SURFACES"
     },
@@ -3045,12 +3177,14 @@
         "src/engine/core/effect",
         "src/platform/core/validate",
         "src/platform/core/redaction",
-        "src/platform/core/integrity"
+        "src/platform/core/integrity",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "SURFACES"
     },
     "src/adapters/core/shell-sandbox-bwrap": {
       "dependencies": [
+        "src/platform/core/errors",
         "src/platform/core/host",
         "src/adapters/core/host-shell",
         "src/adapters/core/workspace-read",
@@ -3090,7 +3224,8 @@
         "src/adapters/core/mcp-trust",
         "src/platform/core/redaction",
         "src/adapters/core/mcp-start-diagnosis",
-        "src/platform/core/integrity"
+        "src/platform/core/integrity",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "SURFACES"
     },
@@ -3223,7 +3358,6 @@
         "src/domain/core/recovery",
         "src/platform/core/validate",
         "src/engine/core/workspace-patch-contract",
-        "src/capabilities/core/native-agent-execution",
         "src/platform/core/i18n"
       ],
       "plan": "MONITOR"
@@ -3277,8 +3411,7 @@
         "src/domain/core/work-cost",
         "src/surfaces/core/recovery-text",
         "src/surfaces/core/terminal-host",
-        "src/surfaces/core/terminal-kit-ink",
-        "src/capabilities/core/native-agent-execution"
+        "src/surfaces/core/terminal-kit-ink"
       ],
       "plan": "MONITOR",
       "ink": false
@@ -3771,7 +3904,8 @@
         "src/engine/core/run-proposal",
         "src/domain/core/provider-catalog",
         "src/engine/core/model-activation",
-        "src/platform/core/state-root"
+        "src/platform/core/state-root",
+        "src/capabilities/core/native-agent-execution"
       ],
       "plan": "M5-D5 Brain ve Auditor"
     },
@@ -4032,6 +4166,7 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
+        "src/platform/core/redaction",
         "src/platform/core/errors",
         "src/platform/core/output",
         "src/platform/core/config",
@@ -4048,7 +4183,8 @@
         "src/domain/core/recovery",
         "src/engine/core/recovery",
         "src/platform/core/utils",
-        "src/domain/core/policy-template"
+        "src/domain/core/policy-template",
+        "src/engine/core/standing-grants"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -4089,6 +4225,9 @@
     },
     "src/surfaces/core/cli-observe": {
       "dependencies": [
+        "src/domain/core/run",
+        "src/domain/core/worker-event",
+        "src/engine/core/scheduling",
         "src/platform/core/config",
         "src/engine/core/model-invocation",
         "src/surfaces/core/cli-kit",
@@ -4114,7 +4253,8 @@
         "src/engine/core/recovery",
         "src/engine/core/provider-catalog",
         "src/platform/core/utils",
-        "src/platform/core/state-root"
+        "src/platform/core/state-root",
+        "src/surfaces/core/cli-run"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -4211,7 +4351,13 @@
         "src/engine/core/effect",
         "src/platform/core/integrity",
         "src/platform/core/host",
-        "src/platform/core/validate"
+        "src/platform/core/validate",
+        "src/domain/core/principal",
+        "src/adapters/core/git-workspace",
+        "src/engine/core/policy",
+        "src/engine/core/worker-packages",
+        "src/platform/core/config",
+        "src/platform/core/managed-files"
       ],
       "plan": "INSTALLATION"
     },
@@ -4665,7 +4811,15 @@
         "src/platform/core/redaction",
         "src/adapters/core/file-lock",
         "src/platform/core/utils",
-        "src/platform/core/state-root"
+        "src/platform/core/state-root",
+        "src/adapters/core/native-cli-claude-agent"
+      ],
+      "plan": "PROVIDERS"
+    },
+    "src/adapters/core/native-cli-claude-agent": {
+      "dependencies": [
+        "src/capabilities/core/native-agent-execution",
+        "src/adapters/core/native-cli-registry"
       ],
       "plan": "PROVIDERS"
     },
@@ -4673,7 +4827,10 @@
       "dependencies": [
         "src/platform/core/i18n",
         "src/domain/core/recovery",
-        "src/engine/core/recovery"
+        "src/engine/core/recovery",
+        "src/domain/core/run",
+        "src/engine/core/runs",
+        "src/platform/core/output"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -5269,6 +5426,7 @@
     },
     "src/adapters/core/mcp-start-diagnosis": {
       "dependencies": [
+        "src/adapters/core/shell-sandbox-bwrap",
         "src/platform/core/config",
         "src/adapters/core/mcp-trust",
         "src/domain/core/agent-tool",
@@ -5341,6 +5499,7 @@
     },
     "src/engine/core/project-attachment": {
       "dependencies": [
+        "src/domain/core/command",
         "src/domain/core/primitives",
         "src/domain/core/model-invocation",
         "src/domain/core/project-attachment",
@@ -5413,6 +5572,7 @@
       "dependencies": [
         "src/engine/core/project-attachment",
         "src/engine/core/model-use",
+        "src/engine/core/model-activation",
         "src/adapters/core/project-attachment",
         "src/adapters/core/sqlite-model-activation",
         "src/platform/core/config",
@@ -5462,7 +5622,8 @@
         "src/platform/core/common",
         "src/platform/core/redaction",
         "src/platform/core/validate",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/capabilities/core/agent-tool-result"
       ],
       "plan": "PROVIDERS"
     },
@@ -5693,6 +5854,10 @@
         "src/engine/core/policy"
       ],
       "plan": "PROVIDERS"
+    },
+    "src/capabilities/core/agent-tool-result": {
+      "dependencies": [],
+      "plan": "PROVIDERS"
     }
   },
   "composition": {
@@ -5729,10 +5894,10 @@
       "engine": 60000,
       "adapters": 46400,
       "surfaces": 45000,
-      "composition": 15000
+      "composition": 18000
     },
     "totalSrcLines": 200000,
-    "testCases": 9450,
+    "testCases": 9600,
     "designTargetLines": 800,
     "fileRoots": [
       "src",
@@ -6071,6 +6236,30 @@
     ],
     "invariants": [
       {
+        "file": "src/adapters/core/native-cli-headless/internal/executable.ts",
+        "symbol": "ELF_TABLE_MAX_BYTES",
+        "values": [
+          4096
+        ],
+        "reason": "158/G3 evidence invariant. Either ELF64 table may consume at most 4096 bytes of the fixed executable-kind read budget. Larger tables provide no ELF proof."
+      },
+      {
+        "file": "src/adapters/core/native-cli-headless/internal/executable.ts",
+        "symbol": "BIN_MAX_TARGETS",
+        "values": [
+          64
+        ],
+        "reason": "158/G3 evidence invariant. An identity proof resolves at most 64 declared command targets, bounding filesystem work for an untrusted manifest."
+      },
+      {
+        "file": "src/adapters/core/native-cli-headless/internal/executable.ts",
+        "symbol": "BIN_MAX_DEPTH",
+        "values": [
+          32
+        ],
+        "reason": "158/G3 evidence invariant. A declared command path may have at most 32 components, bounding the no-follow descriptor walk per target."
+      },
+      {
         "file": "src/domain/core/agent-turn/internal/contract.ts",
         "symbol": "CHAT_TURN_RESULT_NOTICES/CHAT_TURN_STEER_LINES",
         "values": [
@@ -6106,6 +6295,14 @@
       },
       {
         "file": "src/adapters/core/shell-sandbox-bwrap/internal/arguments.ts",
+        "symbol": "BUBBLEWRAP_ARGUMENT_MAX_COUNT",
+        "values": [
+          9000
+        ],
+        "reason": "Argument-count compatibility bound verified against the bubblewrap v0.13.0 parser pinned in packaging/bwrap/bwrap.lock.json."
+      },
+      {
+        "file": "src/adapters/core/shell-sandbox-bwrap/internal/arguments.ts",
         "symbol": "BUBBLEWRAP_ARGUMENT_MAX_BYTES",
         "values": [
           1048576
@@ -6134,7 +6331,15 @@
         "values": [
           32768
         ],
-        "reason": "Format-derived bound of worker event schema v1 (WORKER_EVENT_SCHEMA_VERSION 1): the largest host model.verification verdict (admitted text(256), observed/unexpected 2x(MAX_MODELS+1) text(128), 6-byte JSON escapes) plus byte-cap/event-cap markers fits 32768 bytes (worker-event-log-seal.test.ts schema-maximal case). Changes only with that schema version; not an operator policy (2026-10-03, batch-27 integration)."
+        "reason": "Format-derived bound of worker event schema v1 (WORKER_EVENT_SCHEMA_VERSION 1): the largest host model.verification verdict (admitted text(256), observed/unexpected 2x(MAX_MODELS+1) text(128), 6-byte JSON escapes) plus byte-cap/event-cap markers and the one protected cli.observation row (WORKER_OBSERVATION_ROW_MAX_BYTES; full-width suffix 28,911 bytes with the cited case's v1 verdict, 28,963 with the widest verdict variant measured by the N0 prototype) fits 32768 bytes (worker-event-log-seal.test.ts schema-maximal case). Changes only with that schema version; not an operator policy (2026-10-03, batch-27 integration)."
+      },
+      {
+        "file": "src/domain/core/worker-event/internal/contract.ts",
+        "symbol": "WORKER_OBSERVATION_ROW_MAX_BYTES",
+        "values": [
+          727
+        ],
+        "reason": "Format-derived bound of worker event schema v1 and observation schema v1: the widest serialized cli.observation row with count-only plugins (64-unit version at 6-byte escapes, full-width counters, the longest fact kind credits-required), newline included, proven by the widest-row case of worker-event-log-seal.test.ts ('counts encoded bytes...'). Changes only with those schema versions; not an operator policy (N0-LOCAL, beta.2.1)."
       },
       {
         "file": "src/platform/core/config/internal/validate/version.ts",

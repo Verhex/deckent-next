@@ -8,6 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import * as modelInvocation from '#composition/core/model-invocation/index.js';
+import * as scopedRequest from '#composition/core/scoped-request/index.js';
+import * as approvals from '#composition/core/approvals/index.js';
 import * as catalog from '#composition/core/provider-catalog/index.js';
 import { createRuntimeChatTurnHost, runPeerConfiguredChatTurn } from '#composition/core/agent-turn/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
@@ -78,7 +80,7 @@ async function fixture(locale: Locale, settings: { fullAccess?: boolean; path?: 
   const witness = await terminalRuntimePeer(createTerminalRuntimeClient(project, { env }));
   const peer = { ...witness, connection: controller.signal, isConnectionActive: () => !controller.signal.aborted && witness.isConnectionActive!() };
   const events: AgentTurnStreamEvent[] = [], requests: RuntimeServiceRequest[] = [];
-  const faults = { dropDecision: false, failAudit: false, holdAudit: null as Promise<void> | null, enteredAudit: () => undefined as void };
+  const faults = { dropDecision: false, failAudit: false, holdAudit: null as Promise<void> | null, enteredAudit: () => undefined as void, holdDelivery: null as Promise<void> | null, enteredDelivery: () => undefined as void };
   const openAudit = adapters.openSqliteAuditStore;
   // Faults target the remembered (standing) audit only; ONAY-URETICI D1's producer-inventory audit opened by the decision itself is not the subject here.
   vi.spyOn(adapters, 'openSqliteAuditStore').mockImplementation(async (...args) => {
@@ -89,6 +91,7 @@ async function fixture(locale: Locale, settings: { fullAccess?: boolean; path?: 
   vi.spyOn(adapters, 'requestLocalRuntime').mockImplementation(async (_options, input) => {
     const request = runtimeServiceRequestSchema.parse(input); requests.push(request);
     const result = await executeRuntimeApproval(project, request, peer, 1048576, { env }, host.decisions, host.answers);
+    if (request.operation === 'decideApproval' && faults.holdDelivery) { faults.enteredDelivery(); await faults.holdDelivery; } // the computed answer, not yet delivered
     if (request.operation === 'decideApproval' && faults.dropDecision) throw new Error('injected-response-loss');
     return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result };
   });
@@ -199,7 +202,7 @@ it('a lost session answer is visibly unconfirmed, never not-saved; its sealed al
 }, 20000);
 
 it('own-peer clear while the real remembered audit waits releases the producer barrier and prevents a late audit from resurrecting memory', async () => {
-  const f = await fixture('en'); let release!: () => void, entered!: () => void;
+  const f = await fixture('en'); let release!: () => void, entered!: () => void, deliver = (): void => undefined;
   const auditing = new Promise<void>(resolve => { entered = resolve; });
   f.faults.holdAudit = new Promise<void>(resolve => { release = resolve; }); f.faults.enteredAudit = entered;
   try {
@@ -212,7 +215,21 @@ it('own-peer clear while the real remembered audit waits releases the producer b
     await f.type('after clear\r'); await until(() => f.events.filter(e => e.kind === 'approval.requested').length === 2, 'late audit cannot remember');
     await settle(100); await f.decide('N'); await until(() => f.view.stdout.text.includes('Done 2.'), 'race test finish');
     expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).toBe('value-1\n');
-  } finally { release(); }
+    // A clear after the service selected the answer and before the transport delivers it: the selected "saved" arrives as it was; the clear
+    // withdraws the remembered permission, so the next call asks again.
+    // The window shows its keys only once it is armed (arming.ts), so its key hint without the arming words is the signal to answer.
+    const armed = (label: string) => until(() => f.view.stdout.frame.includes(t('terminal.approval.window.keys.deny', {}, 'en')) && !f.view.stdout.frame.includes(t('terminal.decision.arming', {}, 'en')), label);
+    let computed!: () => void; const selected = new Promise<void>(resolve => { computed = resolve; });
+    f.faults.holdDelivery = new Promise<void>(resolve => { deliver = resolve; }); f.faults.enteredDelivery = computed;
+    await f.type('deliver\r'); await until(() => f.events.filter(e => e.kind === 'approval.requested').length === 3, 'delivery card');
+    await armed('delivery card armed'); await f.decide('s'); await selected;
+    expect(await f.client.clearSessionStanding({ schemaVersion: 1, scopeId: 'scope', sessionId: turn.sessionId })).toMatchObject({ cleared: true });
+    deliver(); f.faults.holdDelivery = null;
+    await until(() => f.shown().includes('permission saved for this conversation'), 'the selected answer delivered');
+    await until(() => f.view.stdout.text.includes('Done 3.'), 'delivered turn finish');
+    await f.type('after delivery\r'); await until(() => f.events.filter(e => e.kind === 'approval.requested').length === 4, 'asks again after the clear');
+    await armed('second card armed'); await f.decide('N'); await until(() => f.view.stdout.text.includes('Done 4.'), 'delivery row finish');
+  } finally { release(); deliver(); }
 }, 20000);
 
 
@@ -270,8 +287,8 @@ it('company-required approval that standing cannot lower never offers a session 
 
 
 it('two authenticated runtime callers join the actual pending remembered audit with one decision, audit and memory write', async () => {
-  const f = await fixture('en'); let release!: () => void, entered!: () => void;
-  const auditing = new Promise<void>(resolve => { entered = resolve; });
+  const f = await fixture('en'); let release!: () => void, entered!: () => void, open!: () => void, reached!: () => void, unblock = () => undefined as void;
+  const auditing = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { open = resolve; }), holding = new Promise<void>(resolve => { reached = resolve; });
   f.faults.holdAudit = new Promise<void>(resolve => { release = resolve; }); f.faults.enteredAudit = entered;
   try {
     await settle(100); await f.type('duplicate\r'); await until(() => f.events.some(e => e.kind === 'approval.requested'), 'duplicate card');
@@ -281,6 +298,17 @@ it('two authenticated runtime callers join the actual pending remembered audit w
     const duplicate = f.client.decideApproval(command).then(result => { completed = true; return result; });
     await expect(f.client.decideApproval({ ...command, reason: 'different' })).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });
     await settle(50); expect(completed).toBe(false);
+    // A later caller with the same command is held in its first repair-free read while the producer settles and its turn closes the card: it keeps the claim it found on arrival.
+    const authority = scopedRequest.loadConfiguredScopeAuthority;
+    vi.spyOn(scopedRequest, 'loadConfiguredScopeAuthority').mockImplementationOnce(async (...args) => { reached(); await gate; return authority(...args); });
+    const late = f.client.decideApproval(command); await holding;
+    // The same command without the turn's decision capability (as a background card's) first runs the service's socket step; held at its inner
+    // inspect, before the approval request itself starts, it observes nothing, so a card closed meanwhile leaves it the historical replay.
+    const configured = approvals.configuredApproval; let blocked: (() => void) | null = null;
+    const outside = new Promise<void>(resolve => { unblock = resolve; }), stalled = new Promise<void>(resolve => { blocked = resolve; });
+    vi.spyOn(approvals, 'configuredApproval').mockImplementation(async (...args) => {
+      const step = blocked && args[1] === 'inspect' ? blocked : null; if (step) { blocked = null; step(); await outside; } return configured(...args); });
+    const { decisionCapability: carried, ...uncarried } = command; void carried; const early = f.client.decideApproval(uncarried); await stalled;
     expect(f.rows('SELECT command_id FROM approval_receipts')).toHaveLength(1);
     // D1 records the producer inventory before each composed decision (documented); no standing audit exists while the remembered one is held.
     expect(f.rows('SELECT record FROM audit_events').filter(row => JSON.parse(String(row.record)).event.subject.kind !== 'approval-assurance-registration')).toHaveLength(0);
@@ -288,10 +316,13 @@ it('two authenticated runtime callers join the actual pending remembered audit w
     expect(await duplicate).toMatchObject({ standing: { scope: 'session', status: 'saved' } });
     await until(() => f.shown().includes('permission saved for this conversation'), 'duplicate saved');
     await until(() => f.view.stdout.text.includes('Done 1.'), 'barrier releases effect');
+    open(); expect(await late).toMatchObject({ standing: { scope: 'session', status: 'saved' } });
+    await until(() => !f.host.answers.enter({ scopeId: 'scope', approvalId: String(command.approvalId) }).card, 'the turn closed the card');
+    unblock(); expect(await early).toMatchObject({ standing: { scope: 'session', status: 'unconfirmed', reason: 'result-unavailable' } });
     const subjects = f.rows('SELECT record FROM audit_events').map(row => JSON.parse(String(row.record)).event.subject);
     expect(subjects.filter(s => s.kind === 'standing-approval' && s.phase === 'remembered')).toHaveLength(1);
     expect(f.rows('SELECT command_id FROM approval_receipts')).toHaveLength(1);
-  } finally { release(); }
+  } finally { release(); open(); unblock(); }
 }, 20000);
 
 it('a real remembered-audit failure reports not-saved while preserving only the once decision; next call asks again', async () => {
@@ -302,5 +333,18 @@ it('a real remembered-audit failure reports not-saved while preserving only the 
   expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).toBe('value-1\n');
   f.faults.failAudit = false;
   await f.type('try again\r'); await until(() => f.events.filter(e => e.kind === 'approval.requested').length === 2, 'no memory after audit failure');
-  await settle(100); await f.decide('N'); await until(() => f.view.stdout.text.includes('Done 2.'), 'audit test complete');
+  // The person's "this session" answer reaches the service first and is held in its first repair-free read; the same command from a second client
+  // claims, saves, and the turn closes the card meanwhile. The held answer observed the card on arrival, so it keeps that claim: "saved".
+  const authority = scopedRequest.loadConfiguredScopeAuthority; let open!: () => void, reached!: () => void;
+  const gate = new Promise<void>(resolve => { open = resolve; }), holding = new Promise<void>(resolve => { reached = resolve; });
+  vi.spyOn(scopedRequest, 'loadConfiguredScopeAuthority').mockImplementationOnce(async (...args) => { reached(); await gate; return authority(...args); });
+  try {
+    await settle(100); await f.decide('s'); await holding;
+    const command = f.requests.filter(r => r.operation === 'decideApproval').at(-1)!.input as Record<string, unknown>;
+    expect(await f.client.decideApproval(command)).toMatchObject({ standing: { scope: 'session', status: 'saved' } });
+    await until(() => f.view.stdout.text.includes('Done 2.'), 'audit test complete');
+    await until(() => !f.host.answers.enter({ scopeId: 'scope', approvalId: String(command.approvalId) }).card, 'the turn closed the card');
+  } finally { open(); }
+  await until(() => /permission saved for this conversation|session permission could not be confirmed/u.test(f.shown()), 'the held answer');
+  expect(f.shown()).toContain('permission saved for this conversation');
 }, 20000);

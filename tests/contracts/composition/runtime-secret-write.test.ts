@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createConnection } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { unsetRunnerMarkers } from '../support/person-env.js';
 import { clearConfigCache, formatHumanError, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
 import { createFileSecretStore, encodeServiceFrame, registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
@@ -27,6 +28,7 @@ const colleague = { issuer: 'idp.example', subject: 'colleague' };
 const roots: string[] = [];
 const services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const service of services.splice(0)) { await service.stop().catch(() => undefined); await service.done.catch(() => undefined); }
   clearConfigCache();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
@@ -206,6 +208,7 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
   // set and at most `false` for a delete), so a delivery budget it cannot fit is refused before any decision, audit or write.
   // The exact frame from a real PTY peer (SEC-1: the witness comes first; these cases test the budget after it).
   const raw = async (endpoint: string, operation: 'setSecret' | 'deleteSecret', maxResultBytes: number, input: Record<string, unknown>) => {
+    unsetRunnerMarkers(); // Q1: the person's own PTY peer (it inherits this process's environment) carries no runner AI/CI marker
     const answer = await terminalRawFrame(endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: `budget-${maxResultBytes}`, operation,
       delivery: { maxResultBytes }, input: { schemaVersion: 1, scopeId: 'installation', ...input } }, 262144));
     return JSON.parse(answer!.subarray(4).toString('utf8')) as { ok: boolean; result?: unknown; error?: { code: string } };

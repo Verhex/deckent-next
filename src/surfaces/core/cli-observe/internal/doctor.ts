@@ -1,12 +1,15 @@
+import { lstat } from 'node:fs/promises';
 import {
-  ErrorRegistry, loadConfig, resolveGlobalScopePaths, normalizeGlobalScopePlatform, getSystemProfile, describeWorkerRecommendation,
+  DeckentError, ErrorRegistry, isHeadlessDiagnosticIdentifier, isSandboxViewDiagnostic, loadConfig, productResourcePath, resolveGlobalScopePaths, normalizeGlobalScopePlatform, getSystemProfile, describeWorkerRecommendation, getConfigMetadata,
   detectHostMemory, detectEnvironment, resolveLocalOsPrincipal, assertActorAssurance, principalToActor, resolveLocale, assessNodeSupport, NODE_ENGINE_RANGE, t, terminalSafeText,
   type ConfigLoadOptions,
 } from '#platform/index.js';
-import { configuredInvocationProfiles, configServiceState } from '#engine/index.js';
-import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
+import { executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID } from '#domain/index.js';
+import { configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
+import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorReadinessChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 import { assessPoolReadiness, poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
 import { modelRetirementWarnings, scopeHasMeteredModel, spendPeriodLines } from '#surfaces/core/cli-models/index.js';
+import { cliMode } from '#surfaces/core/cli-human/index.js';
 import type { KernelCommandContext } from './context.js';
 import type { KernelCall } from './kernel.js';
 import { offerDoctorFixes } from './doctor-fix.js';
@@ -15,7 +18,7 @@ type DoctorConfig = Awaited<ReturnType<typeof loadConfig>>;
 
 /** Facts only the grouped view needs: each is read-soft (a failed read is "not tested"), secret names only, never a value. */
 async function checkFacts(root: string, config: DoctorConfig, context: KernelCommandContext, options: ConfigLoadOptions, toolchainsRequested: boolean,
-  poolStatus: DoctorCheckFacts['poolStatus'], locale: import('#platform/index.js').Locale): Promise<DoctorCheckFacts> {
+  poolReadiness: Awaited<ReturnType<typeof assessPoolReadiness>>, locale: import('#platform/index.js').Locale): Promise<DoctorCheckFacts> {
   const scopeId = (config.terminal as { scopeId?: string } | undefined)?.scopeId ?? null;
   const providerSpending = context.inspectProviderSpendAccount && scopeId ? await context.inspectProviderSpendAccount(root,
     { schemaVersion: 1, scopeId, current: true }, options).catch(() => null) : null;
@@ -39,7 +42,39 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
   const mcpUsers = (name: string) => inventory?.rows.find(row => row.name === name && row.vault === 'main')?.usedBy.filter(user => user.startsWith('mcp:')).map(user => user.slice(4)) ?? [];
   const secretUse = inventory === null ? null : [...inventory.findings.map(finding => ({ kind: finding.kind, name: finding.name, ...finding.kind === 'grant-required' && mcpUsers(finding.name).length ? { servers: mcpUsers(finding.name).join(', ') } : {} })),
     ...inventory.rows.filter(row => row.vault === 'main' && row.usedBy.length > 0 && row.presence === 'missing' && row.grant.state === 'granted').map(row => ({ kind: 'not-stored' as const, name: row.name }))];
+  let progressionRuns: DoctorCheckFacts['progressionRuns'] = null;
+  if (scopeId && context.inspectSurfaceRunIds && context.inspectRun) {
+    const ids = await context.inspectSurfaceRunIds(root, scopeId, options).catch(() => null);
+    if (ids) {
+      progressionRuns = [];
+      for (const runId of ids.slice(0, ((config.terminal ?? getConfigMetadata().find(row => row.key === 'terminal')?.defaultValue) as { maxTrackedRuns?: number } | undefined)?.maxTrackedRuns)) {
+        const data = await context.inspectRun(root, { schemaVersion: 1, scopeId, runId }, options).catch(() => null);
+        progressionRuns.push({ run: data?.run ?? { scopeId, runId, revision: 0 }, ...(data?.progression ? { progression: data.progression } : {}) });
+      }
+    }
+  }
+  const monitor = await context.inspectMonitor?.(root, options, { schemaVersion: 1, install: 'current' }).catch(() => null);
+  const pool = 'pool' in poolReadiness ? poolReadiness.pool : undefined;
+  const observedPool = monitor?.installs.find(install => install.id === 'current' && install.status === 'available')?.pools.find(row => row.poolId === pool?.poolId);
+  const registry = executionRegistrySchema.safeParse(config.admission?.registry).data;
+  const selected = registry?.kinds.find(row => row.kind === firstJobKind)?.profile;
+  const profile = registry?.profiles.find(row => row.id === selected?.id && row.version === selected.version);
+  const templateDocker = profile?.adapter.id === NATIVE_CODING_TEMPLATE_ADAPTER_ID && !profile.parameters['worker'];
+  const parameters = profile?.parameters as { imageId?: unknown; docker?: { imageId?: unknown } } | undefined;
+  const selectedImage = templateDocker ? parameters?.docker?.imageId : parameters?.imageId;
+  const firstWorkerImage = typeof selectedImage !== 'string' ? templateDocker ? 'unmeasured' : null
+    : selectedImage === docker?.imageId ? 'configured' : templateDocker ? 'kind' : 'unmeasured';
   return {
+    progressionRuns,
+    poolHeld: observedPool?.held,
+    poolHasRoom: observedPool?.capacity != null && observedPool.executionCapacity != null && observedPool.executing !== undefined
+      ? hasCapacityRoom({ executionSlots: observedPool.executionCapacity, inFlightSlots: observedPool.capacity },
+        { execution: observedPool.executing, inFlight: observedPool.inFlight })
+      : undefined,
+    firstWorkerImage,
+    policyFileAbsent: !scopeId && await lstat(productResourcePath(config.productLayout, 'policy'))
+      .then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT'),
+    executionPermission: scopeId ? await context.inspectExecutionPermission?.(root, scopeId, options).catch(() => null) ?? null : null,
     workerReadiness: context.inspectWorkerReadiness && scopeId ? await context.inspectWorkerReadiness(root, scopeId, options, firstJobKind).catch(() => null) : null,
     workerKinds: context.inspectWorkerKinds ? await context.inspectWorkerKinds(root, options).catch(() => null) : null,
     codingRepository: context.inspectCodingRepository ? await context.inspectCodingRepository(root, options).catch(() => null) : null,
@@ -53,7 +88,7 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
           stale: binding != null && (binding.status !== 'declared' || binding.binding.digest !== profile.bindingDigest) };
       })),
     catalogDiagnostics: context.inspectCatalogMonitor && scopeId ? await context.inspectCatalogMonitor(root, scopeId, options).catch(() => null) : null,
-    scopeId, toolchainsRequested, poolStatus, toolchainUpdateEnabled: config.toolchains.update.mode !== 'off',
+    scopeId, toolchainsRequested, poolStatus: poolReadiness.status, toolchainUpdateEnabled: config.toolchains.update.mode !== 'off',
     firstJob: { execution: !!docker && workerImage !== 'missing', registry: !!config.admission?.registry, connection: !!config.execution && !docker }, // I-S7: the first-job steps doctor names
     imageId: docker?.imageId ?? null, executionEnvironment, workerImage,
     identityProfile: typeof identity?.profile?.id === 'string' ? { state: 'selected', id: identity.profile.id } : { state: 'missing' },
@@ -65,8 +100,11 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     pendingRoleModels: roles === null ? null : roles.models.filter(entry => entry.state === 'pending').map(entry => ({ modelId: entry.modelId, channelId: entry.channelId })),
     siwcConnections: context.inspectSiwcConnections && scopeId ? await context.inspectSiwcConnections(root, scopeId, options).catch(() => null) : null,
     // BeUser D-05: Runs parked with a typed failure code (progression failures, the crash-loop breaker), read from the ledger without the service.
-    stuckRuns: context.inspectMonitor ? await context.inspectMonitor(root, options, { schemaVersion: 1, install: 'current' }).then(snapshot => snapshot.installs.flatMap(install => install.runs)
-      .flatMap(run => run.blocker?.code === 'parked' && /^[A-Z][A-Z0-9_]+$/u.test(run.blocker.detail ?? '') ? [{ runId: run.runId, code: run.blocker.detail! }] : []), () => null) : null,
+    stuckRuns: monitor?.installs.flatMap(install => install.runs)
+      .flatMap(run => {
+        const code = run.blocker?.code === 'parked' ? run.blocker.detail : null;
+        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code }] : [];
+      }) ?? null,
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,
   };
 }
@@ -139,8 +177,9 @@ async function measure(call: KernelCall, context: KernelCommandContext) {
     paths: resolveGlobalScopePaths(platform, env), principal,
     company: { companyId: config.company.id }, node, auditIntegrity, startability, poolReadiness, ownerBaseline, policyTemplate, policyAdministration, modelInvocationDelivery, secretStore, shellRealm, imageRefresh, installationBinding, serviceConfig, recoveryFiles,
     ...(toolchains ? { toolchains } : {}), ...(imageBuilding ? { imageBuilding } : {}) };
-  const facts = await checkFacts(root, config, context, options, args.toolchains, poolReadiness.status, locale);
-  const checks = [...doctorChecks(data, facts, locale)];
+  const facts = await checkFacts(root, config, context, options, args.toolchains, poolReadiness, locale);
+  const toolchainImagePins = toolchains && context.inspectToolchainImagePins ? await context.inspectToolchainImagePins(root, options).catch(() => null) : null;
+  const checks = [...doctorChecks(data, { ...facts, toolchainImagePins, showLocalHeadlessPaths: cliMode(context, args.json).mode === 'interactive' }, locale)];
   const permission = await context.gitDeliveryPermission?.(root, options).catch(() => null);
   if (permission) checks.push({ group: 'work', id: 'work.gitPermission', state: 'warning', text: ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...permission, reason: 'git-directory-write' }, locale }).message, next: permission.command });
   if (await context.inspectLegacyProjectInstructions?.(root).catch(() => false)) checks.push({ group: 'setup', id: 'instructions.legacy', state: 'warning',
@@ -149,8 +188,14 @@ async function measure(call: KernelCall, context: KernelCommandContext) {
   if (ownerBaseline && ['plan', 'current'].includes(ownerBaseline.status)) checks.push(ownerBaseline.missing ? { group: 'security', id: 'owner-baseline', state: 'warning',
     text: t('doctor.check.ownerBaseline.missing', { count: ownerBaseline.missing }, locale), next: t('doctor.check.ownerBaseline.next', { scope: policyScope! }, locale) }
     : { group: 'security', id: 'owner-baseline', state: 'ok', text: t('cli.init.ownerBaseline.doctor', { count: 0 }, locale) });
+  // Optional, additive: a Brain login's re-read sandbox argument-count refusal (code, safe counts and the row's own sentence); absent otherwise.
+  // The connection is a registry kind id; the profile id (any identity string, possibly path-shaped) is not carried.
+  const headlessLoginRefusals = (facts.headlessLogins ?? []).flatMap(login => login.diagnostic instanceof DeckentError && isSandboxViewDiagnostic(login.diagnostic)
+    ? [{ ...(login.connection ? { connection: login.connection } : {}), code: login.diagnostic.code,
+      params: login.diagnostic.params, message: login.diagnostic.localize?.(locale).message ?? login.diagnostic.message }] : []);
   return { data: { ...data, status: doctorNeedsAttention(checks) ? 'degraded' as const : 'ready' as const,
-    summary: doctorCounts(checks), providerSpending: facts.providerSpending ?? null, codingRepository: facts.codingRepository ?? null, workerKinds: facts.workerKinds ?? null }, checks, config, options };
+    summary: { ...doctorCounts(checks), checks: doctorReadinessChecks(facts, checks, locale) }, providerSpending: facts.providerSpending ?? null, codingRepository: facts.codingRepository ?? null, workerKinds: facts.workerKinds ?? null,
+    ...(headlessLoginRefusals.length ? { headlessLoginRefusals } : {}) }, checks, config, options };
 }
 
 /** I-S3: `deckent init`'s final check reads the same measurement as the grouped view (read-only, heal:false), never printing or offering a fix:
@@ -173,7 +218,8 @@ export async function doctorCommand(call: KernelCall, context: KernelCommandCont
   const [command] = args.positionals;
   if (command !== 'doctor' || args.positionals.length !== 1 || args.global || args.dryRun) throw ErrorRegistry.createError('CLI_USAGE');
   const show = (measured: Awaited<ReturnType<typeof measure>>) => output(measured.data, result => {
-    const grouped = renderDoctorChecks(measured.checks, call.locale);
+    const pool = measured.data.poolReadiness.status;
+    const grouped = renderDoctorChecks(measured.checks, call.locale, measured.data.summary.checks, pool === 'unconfigured' || pool === 'missing');
     return args.verbose ? [grouped, '', t('doctor.details', {}, call.locale),
       renderDoctorReport(result, result.poolReadiness ? poolReadinessLines(result.poolReadiness, call.locale) : [], call.locale,
         { status: false, imageId: measured.config.execution?.docker?.imageId ?? null })].join('\n') : grouped;

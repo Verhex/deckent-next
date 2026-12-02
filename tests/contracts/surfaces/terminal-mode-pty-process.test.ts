@@ -11,11 +11,12 @@ import { encodeModelBindingDefinition } from '#domain/core/provider-catalog/inde
 import { openSqliteModelActivationStore, readLocalOsIdentity } from '#adapters/index.js';
 import { ModelActivationApplication, modelInvocationTargetId } from '#engine/index.js';
 import { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
-import { clearConfigCache, prepareProductFile, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
+import { clearConfigCache, getConfigFieldDefault, prepareProductFile, resolveGlobalConfigPaths, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
 import { fixtureBudget } from '../../fixtures/priced-provider.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
 import { terminalScreen } from '../../fixtures/terminal-screen.js';
 import { settleOnboarding } from '../../fixtures/onboarding-settled.js';
+import { LATE_MARKER, lateMarkerConfig } from '../support/person-env.js';
 
 // T-L4 slice 4c (MODES-3: v17, three modes) at the real boundary: compiled CLI in a real pseudo-terminal, a real runtime service process,
 // the company policy (v2) and the person's bindings as real layout files. `/mode` shows the mode, `/mode full-auto` changes it through the
@@ -23,6 +24,8 @@ import { settleOnboarding } from '../../fixtures/onboarding-settled.js';
 // mode segment from the status row. Full access opens at launch on the company grant, with a standing warning; T2 (owner 2026-10-07,
 // corrected) also lets Shift+Tab or `/mode full-access` switch into it inside a session through the same service set and grant.
 const execute = promisify(execFile);
+/** M1: the first words of the AUTHORITY_WITNESS_REQUIRED message a marked terminal sees when it tries to open a closed mode. */
+const MARKED_REFUSAL = 'Changing authority';
 const measured = await measureTestShellHost();
 const bwrapReady = measured.bubblewrap.status === 'available';
 const cli = resolve('dist/composition/core/cli/internal/entry.js');
@@ -73,6 +76,11 @@ for step in steps:
         if time.time() > deadline or not read_for(0.1):
             sys.stdout.write(json.dumps({'timeout': wait, 'output': out.decode('utf8', 'replace')})); sys.exit(3)
     matched_at = out.index(wait.encode(), since) + len(wait.encode())
+    # A fourth element [path, text] replaces that file once the text is shown, before the keys (a change made while the Workline is open).
+    if len(step) > 3:
+        path, text = step[3]
+        with open(os.open(path + '.next', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as handle: handle.write(text)
+        os.replace(path + '.next', path)
     read_for(0.5)
     marks.append(len(out.decode('utf8', 'replace')))
     # One write per key: an escape sequence (an arrow) stays whole, so the terminal reads it as one key (T3 L4 windows).
@@ -91,7 +99,8 @@ if status is None:
 read_for(0.2)
 sys.stdout.write(json.dumps({'status': status, 'output': out.decode('utf8', 'replace'), 'marks': marks}))
 `;
-type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next'];
+type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next']
+  | readonly [wait: string, keys: string, fresh: 'fresh' | 'next', write: readonly [path: string, text: string]];
 async function inPty(cwd: string, env: NodeJS.ProcessEnv, args: readonly string[], steps: readonly Step[], columns = 120) {
   const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, cli, ...args]), JSON.stringify(steps), String(columns)],
     { cwd, env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }).catch(error => ({ stdout: String(error.stdout ?? '') }));
@@ -280,6 +289,13 @@ describe.skipIf(process.platform !== 'linux')('/mode explains itself in a real p
   it('U5-S5: a closed mode selected in the window opens one owner card, then saves full auto through the existing service', async () => {
     const f = await modeProject('no-set-grant');
     await startRuntime(f.projectRoot, f.env);
+    // M1 (owner 618/691; reviewer 3859): the installation's marker list changes while the Workline is open and now names a variable this
+    // terminal carries. The mode list still opens; the closed choice is refused before the card, by the list valid now; nothing changes.
+    const installation = resolveGlobalConfigPaths(f.env).platformPath;
+    const marked = await inPty(f.projectRoot, { ...f.env, [LATE_MARKER]: '1' }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/mode\r', 'fresh',
+      [installation, await lateMarkerConfig(installation)]],
+      ['standard · now', '\u001b[B\u001b[B\r'], [MARKED_REFUSAL, '\u001b'], ['deckent workline', '/exit\r']]);
+    expect([marked.timeout, marked.status, modeLines(marked.output).includes('Open full auto'), f.audit().length], marked.output).toEqual([undefined, 0, false, 0]);
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/mode\r'],
       ['standard · now', '\u001b[B\u001b[B\r'], ['Open full auto', 'y'], ['Mode: standard → full auto', '/exit\r']]);
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
@@ -313,6 +329,14 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
     const f = await modeProject();
     await startRuntime(f.projectRoot, f.env);
     const before = await readFile(join(f.data, 'bindings.json'), 'utf8');
+    // On the open grant the launch is checked, not recorded: a launch carrying an AI-agent marker of the floor is refused; nothing is written or audited.
+    const marker = getConfigFieldDefault('cli').agentEnvironment[0]!, marked = await inPty(f.projectRoot, { ...f.env, [marker]: '1' }, ['terminal', '--full-access'], []);
+    expect(marked.status, marked.output).not.toBe(0); expect(plain(marked.output)).toContain('needs a person at an interactive terminal');
+    // The check reads the launch environment: a process launched with the marker that removes it from its own environment before deckent runs is refused too.
+    const scrub = resolve(f.projectRoot, '..', 'scrub-marker.cjs'); await writeFile(scrub, `delete process.env[${JSON.stringify(marker)}];\n`);
+    const scrubbed = await inPty(f.projectRoot, { ...f.env, [marker]: '1', NODE_OPTIONS: `--require=${scrub}` }, ['terminal', '--full-access'], [['deckent workline', '/exit\r']]);
+    expect(scrubbed.status, scrubbed.output).not.toBe(0); expect(plain(scrubbed.output)).toContain('needs a person at an interactive terminal');
+    expect(kinds(f)).toEqual([]); expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(before);
     const run = await inPty(f.projectRoot, f.env, ['terminal', '--full-access'], [['deckent workline', 'go\r'], ['Mode turn done.', '/exit\r']]);
     expect(run.timeout, run.output).toBeUndefined();
     expect(run.status, run.output).toBe(0);
@@ -332,6 +356,11 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
   it('U5-S5: --full-access on a closed mode asks the owner, then opens the banner without running a tool', async () => {
     const f = await modeProject('no-set-grant');
     await startRuntime(f.projectRoot, f.env);
+    // M1: started from a terminal marked as an AI agent, the closed mode is refused with AUTHORITY_WITNESS_REQUIRED (was TERMINAL_TTY_REQUIRED); no session starts.
+    // No step: the command prints its refusal and exits, and the driver keeps reading until the exit.
+    const marked = await inPty(f.projectRoot, { ...f.env, CLAUDECODE: '1' }, ['--full-access'], []);
+    expect([marked.timeout, marked.status, plain(marked.output).includes('[AUTHORITY_WITNESS_REQUIRED]'), plain(marked.output).includes('Open full access'), kinds(f)], marked.output)
+      .toEqual([undefined, 1, true, false, []]);
     const run = await inPty(f.projectRoot, f.env, ['--full-access'], [['Open full access', 'y'], ['deckent workline', '/exit\r', 'fresh']]);
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
     expect(plain(run.output)).toContain('W3-SANDBOX');
@@ -411,6 +440,13 @@ describe.skipIf(process.platform !== 'linux')('Shift+Tab mode cycle in a real ps
   }, 180_000);
 
   it('U5-S5: Shift+Tab visits a closed mode, y opens it once, then the service changes the mode', async () => {
+    // In a terminal marked as an AI agent, the service refuses even a switch between open modes (it reads the peer's launch environment): the
+    // first step does not advance, no card opens and nothing is audited.
+    const g = await modeProject('no-set-grant');
+    await startRuntime(g.projectRoot, g.env);
+    const marked = await inPty(g.projectRoot, { ...g.env, CLAUDECODE: '1' }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],
+      [MARKED_REFUSAL, '/exit\r', 'fresh']]);
+    expect([marked.timeout, marked.status, plain(marked.output).includes('Mode: standard → careful'), plain(marked.output).includes('Open full auto'), subjects(g).map(subject => subject['kind'])], marked.output).toEqual([undefined, 0, false, false, []]);
     const f = await modeProject('no-set-grant');
     await startRuntime(f.projectRoot, f.env);
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],

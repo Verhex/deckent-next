@@ -1,3 +1,4 @@
+import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { expectEmptyCostObservation } from '../support/run-cost-observation.js';
 import { runRefusalEvidence, expectOnlyUnappliedRunDecisions } from '../support/run-refusal-evidence.js';
 import { createHash } from 'node:crypto';
@@ -87,7 +88,10 @@ async function fixture(catalogScopes: 'all' | readonly string[] | null = 'all', 
     ...(catalogScopes ? [{ id: 'catalog', effect: 'allow', actions: ['activate', 'deactivate'], scopes: catalogScopes, principals, resource: { kind: 'model-activation', ids: 'all' } }] : []),
   ] }), { mode: 0o600 });
   let sequence = 0;
-  const catalog = (command: Record<string, unknown>) => applyModelCatalog(project, { schemaVersion: 1, commandId: `catalog-${++sequence}`, scopeId: 's', ...command }, options);
+  const command = (fields: Record<string, unknown>) => ({ schemaVersion: 1, commandId: `catalog-${++sequence}`, scopeId: 's', ...fields });
+  const catalog = (fields: Record<string, unknown>) => fields['action'] === 'activate'
+    ? witnessedModelActivation('applyModelCatalog', project, options, command(fields))
+    : applyModelCatalog(project, command(fields), options);
   const activation = (modelId: string | null, action = 'activate', expectedRevision = 0, scopeId = 's', channelId = SEED_CHANNEL) => catalog({ action, channelId, modelId, expectedRevision, scopeId });
   const count = (table: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n; } finally { db.close(); } };
   const runs = () => count('runs');
@@ -156,15 +160,17 @@ describe.skipIf(process.platform === 'win32')('new worker Run admission against 
     await expect(createRun(f.project, run('codex-deprecated', 'codex-other'), f.options)).rejects.toMatchObject({ code: 'WORKER_MODEL_NOT_CURRENT' });
     await expect(createRun(f.project, run('codex-retired', 'codex-helper-model'), f.options)).rejects.toMatchObject({ code: 'WORKER_MODEL_RETIRED' });
     await expect(createRun(f.project, run('codex-helper-retired', 'codex'), f.options)).rejects.toMatchObject({ code: 'WORKER_MODEL_RETIRED' });
-    // A retirement day that has passed retires an entry even while its recorded state still says active.
-    const past = structuredClone(catalog); (past.providers[0].models as { nativeId: string; lifecycle: Record<string, unknown> }[])
+    // A retirement day that has passed retires an entry even while its recorded state still says active. Built on the lifecycle update, so the
+    // models it retired stay retired (turning an active one current again would need the person, K5).
+    const past = structuredClone(edited); (past.providers[0].models as { nativeId: string; lifecycle: Record<string, unknown> }[])
       .find(entry => entry.nativeId === 'claude-sonnet-5-5')!.lifecycle.retiredOn = '2026-01-01';
     await f.catalog({ action: 'register', catalog: { ...past, revision: 'announced-retirement-passed' } });
     await expect(createRun(f.project, run('sonnet-past-day', 'sonnet'), f.options)).rejects.toMatchObject({ code: CLOSED });
-    const codexPast = structuredClone(codex); (codexPast.providers[0].models as { nativeId: string; lifecycle: Record<string, unknown> }[])
+    const codexPast = structuredClone(codexEdited); (codexPast.providers[0].models as { nativeId: string; lifecycle: Record<string, unknown> }[])
       .find(entry => entry.nativeId === CODEX)!.lifecycle.retiredOn = '2026-01-01';
     await f.catalog({ action: 'register', catalog: { ...codexPast, revision: 'codex-announced-retirement-passed' } });
-    await expect(createRun(f.project, run('codex-past-day', 'codex'), f.options)).rejects.toMatchObject({ code: 'WORKER_MODEL_RETIRED' });
+    // Its helper is still retired: the refusal must name the main model, whose passed day retires it.
+    await expect(createRun(f.project, run('codex-past-day', 'codex'), f.options)).rejects.toMatchObject({ code: 'WORKER_MODEL_RETIRED', message: expect.stringContaining(`model ${CODEX} on channel`) });
     const unnamed = structuredClone(catalog); (unnamed.providers[0].models as { nativeId: string; lifecycle: Record<string, unknown> }[])
       .find(entry => entry.nativeId === 'claude-sonnet-5-5')!.lifecycle.state = 'retired';
     await expect(f.catalog({ action: 'register', catalog: { ...unnamed, revision: 'retired-without-day' } })).rejects.toMatchObject({ code: 'MODEL_CATALOG_INVALID' });

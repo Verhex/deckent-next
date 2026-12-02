@@ -1,18 +1,19 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, openOwnPermissionMode, openPermissionModesInstallation } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { readLocalOsIdentity, withLocalPrincipalChannel } from '#adapters/index.js';
 import { FIRST_RUN_POLICY_TEMPLATE_VERSION, INSTALLER_PERMISSION_MODES_COMMAND_PREFIX, delegationWithin, evaluatePolicy, firstRunPolicyTemplate, fullAccessGrant, installerPermissionModeRuleId,
   mcpPrincipalRef, permissionModeView, planInstallerPermissionModes, policySchema, resolvePolicyBindings, type AuditEvent, type PolicyGrant, type VerifiedPrincipal } from '#domain/index.js';
 import { FIRST_RUN_TOOL_NAMES, PermissionModeApplication, admitFullAccessTurn, decideAgentToolCall } from '#engine/index.js';
-import { getConfigFieldDefault, productResourcePath, resolveProductLayout, t } from '#platform/index.js';
+import { getConfigFieldDefault, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, t } from '#platform/index.js';
 import { main } from '#surfaces/index.js';
 import { permissionModeStop, runModeCommand } from '#surfaces/core/terminal/index.js';
+import { personMarkersUnset, unsetRunnerMarkers } from '../support/person-env.js';
 
 // PRE-9 SOLO-MOD-IZNI (owner 2026-10-21; law audit AUDIT-PRE9-LAW R1–R8): on a fresh solo installation the installation owner opens full-auto and
 // full-access with `deckent init policy --scope <id> --modes <set>` confirmed at the terminal; an AI (MCP) or a pipe cannot; the hard floor stays
@@ -23,9 +24,11 @@ const RULE_IDS = { 'full-auto': installerPermissionModeRuleId('full-auto'), 'ful
 const COMMAND_HINT = 'deckent init policy';
 const attested = { attest: async () => true };
 const uid = () => process.getuid?.();
+// M1 (owner 618/691, answer 205): the person's own terminal carries no AI-agent or CI marker; a marked process carries one.
+const PERSON = { env: { ...process.env, ...personMarkersUnset() } }, MARKED = { env: { ...PERSON.env, AI_AGENT: '1' } };
 type Modes = readonly string[];
 const open = (root: string, modes: Modes, apply = false, expect?: string, witness = attested) =>
-  openPermissionModesInstallation(root, SCOPE, { modes, apply, ...(expect === undefined ? {} : { expect }) }, {}, uid(), witness);
+  openPermissionModesInstallation(root, SCOPE, { modes, apply, ...(expect === undefined ? {} : { expect }) }, PERSON, uid(), witness);
 /** Preview, then apply exactly the previewed revision as an attested person (the CLI card's path). */
 async function openWitnessed(root: string, modes: Modes) {
   const planned = await open(root, modes);
@@ -33,7 +36,9 @@ async function openWitnessed(root: string, modes: Modes) {
 }
 
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+const MARKERS = getConfigFieldDefault('cli').agentEnvironment;
+beforeEach(unsetRunnerMarkers); // M1: the writer also reads this process's own markers
+afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function snapshot(root: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
@@ -83,6 +88,21 @@ describe.skipIf(process.platform !== 'linux')('PRE-9: the installation owner ope
     expect(JSON.parse(preview.out.join(''))).toMatchObject({ status: 'preview', basis: 'first-run', added: [{ id: RULE_IDS['full-auto'] }, { id: RULE_IDS['full-access'] }],
       modes: [{ mode: 'full-auto', before: 'deny', after: 'allow', managed: 'added', others: [] }, { mode: 'full-access', before: 'deny', after: 'allow', managed: 'added', others: [] }] });
     expect(await snapshot(f.root)).toEqual(before);
+    // M1: a marked process cannot apply, even with a positive terminal witness: nothing is written.
+    expect([await openPermissionModesInstallation(f.root, SCOPE, { modes: ['full-auto', 'full-access'], apply: true, expect: (await open(f.root, ['full-auto', 'full-access'])).revision! }, MARKED, uid(), attested)
+      .then(() => 'applied', (error: { code?: string }) => error.code), await snapshot(f.root)]).toEqual(['AUTHORITY_WITNESS_REQUIRED', before]);
+    // M1 round 2: a marked process passing a clean env and a positive terminal witness is refused too: the writer reads the real process environment.
+    vi.stubEnv(MARKERS[0]!, '1');
+    expect([await open(f.root, ['full-auto', 'full-access'], true, (await open(f.root, ['full-auto', 'full-access'])).revision!).then(() => 'applied', (error: { code?: string }) => error.code),
+      await snapshot(f.root)]).toEqual(['AUTHORITY_WITNESS_REQUIRED', before]);
+    vi.stubEnv(MARKERS[0]!, '');
+    // M1 round 12 (reviewer 3866): the installation file of this caller exists but does not parse (its own root, not the run's shared one): the
+    // writer takes no default marker list, a positive terminal witness is refused, nothing is written.
+    const installation = await mkdtemp(join(tmpdir(), 'deckent-pre9-installation-')); roots.push(installation);
+    const unreadable = { env: { ...PERSON.env, DECKENT_GLOBAL_HOME: installation } };
+    await mkdir(dirname(resolveGlobalConfigPaths(unreadable.env).platformPath), { recursive: true }); await writeFile(resolveGlobalConfigPaths(unreadable.env).platformPath, '{', { mode: 0o600 });
+    expect([await openPermissionModesInstallation(f.root, SCOPE, { modes: ['full-auto', 'full-access'], apply: true, expect: (await open(f.root, ['full-auto', 'full-access'])).revision! }, unreadable, uid(), attested)
+      .then(() => 'applied', (error: { code?: string }) => error.code), await snapshot(f.root)]).toEqual(['AUTHORITY_WITNESS_REQUIRED', before]);
 
     // A witnessed apply writes exactly the two managed rules, naming this person alone, in this scope only, audited as an installer authority change.
     expect(await openWitnessed(f.root, ['full-auto', 'full-access'])).toMatchObject({ status: 'applied' });
@@ -105,32 +125,35 @@ describe.skipIf(process.platform !== 'linux')('PRE-9: the installation owner ope
   it('U5-S5: own-mode card refuses AI, no witness and foreign owner; decline is inert, yes uses one audited PRE-9 write and retains another open mode', async () => {
     const f = await freshInstallation(), before = await snapshot(f.root); let asks = 0;
     const input = { scopeId: SCOPE, mode: 'full-access' as const, confirm: async () => { asks++; return true; } };
-    await expect(withLocalPrincipalChannel('mcp', () => openOwnPermissionMode(f.root, input, {}, uid(), attested))).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-    await expect(openOwnPermissionMode(f.root, input, {}, uid(), { attest: async () => false })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-    await expect(openOwnPermissionMode(f.root, input, {}, uid()! + 1, attested)).rejects.toMatchObject({ code: 'PERMISSION_MODE_DENIED' });
+    await expect(withLocalPrincipalChannel('mcp', () => openOwnPermissionMode(f.root, input, PERSON, uid(), attested))).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    await expect(openOwnPermissionMode(f.root, input, PERSON, uid(), { attest: async () => false })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    await expect(openOwnPermissionMode(f.root, input, PERSON, uid()! + 1, attested)).rejects.toMatchObject({ code: 'PERMISSION_MODE_DENIED' });
+    // M1: the CLI host's opener (the open Workline and `--full-access`) refuses a marked process before the question.
+    const { createCliHost } = await import('#composition/core/cli/internal/host.js'); // as acceptance-surfaces: the real host, loaded like the CLI entry loads it
+    await expect(createCliHost({ root: f.root, locale: 'en', signal: new AbortController().signal }).openOwnPermissionMode!(f.root, input, MARKED)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     expect(asks).toBe(0); expect(await snapshot(f.root)).toEqual(before);
-    expect(await openOwnPermissionMode(f.root, { ...input, confirm: async () => false }, {}, uid(), attested)).toBe(false);
+    expect(await openOwnPermissionMode(f.root, { ...input, confirm: async () => false }, PERSON, uid(), attested)).toBe(false);
     expect(await snapshot(f.root)).toEqual(before);
     const cancel = new AbortController();
-    expect(await openOwnPermissionMode(f.root, { ...input, signal: cancel.signal, confirm: async () => { cancel.abort(); return true; } }, {}, uid(), attested)).toBe(false);
+    expect(await openOwnPermissionMode(f.root, { ...input, signal: cancel.signal, confirm: async () => { cancel.abort(); return true; } }, PERSON, uid(), attested)).toBe(false);
     expect(await snapshot(f.root)).toEqual(before);
     await openWitnessed(f.root, ['full-auto']);
     const prior = f.audit().filter(event => event.subject.kind === 'authority-change').length;
     let openedRevision: string | null = null;
     const grantPreview = await open(f.root, [], false);
-    expect(await openOwnPermissionMode(f.root, { ...input, expect: grantPreview.revision!, onOpened: receipt => { openedRevision = receipt.revision; } }, {}, uid(), attested)).toBe(true); expect(asks).toBe(1);
+    expect(await openOwnPermissionMode(f.root, { ...input, expect: grantPreview.revision!, onOpened: receipt => { openedRevision = receipt.revision; } }, PERSON, uid(), attested)).toBe(true); expect(asks).toBe(1);
     expect(openedRevision).toBe((await open(f.root, [], false)).revision);
     // Even an already-open mode refuses a stale carrier preview before taking the current fast path.
-    await expect(openOwnPermissionMode(f.root, { ...input, expect: grantPreview.revision! }, {}, uid(), attested)).rejects.toMatchObject({ code: 'PERMISSION_MODE_CONFLICT' });
+    await expect(openOwnPermissionMode(f.root, { ...input, expect: grantPreview.revision! }, PERSON, uid(), attested)).rejects.toMatchObject({ code: 'PERMISSION_MODE_CONFLICT' });
     expect((await f.permissionRules()).map(rule => rule.id)).toEqual([RULE_IDS['full-auto'], RULE_IDS['full-access']]);
     expect(f.audit().filter(event => event.subject.kind === 'authority-change')).toHaveLength(prior + 1);
     // Review an old revision, then move it with another authorized writer. The accepted old card must never apply.
     await openWitnessed(f.root, []);
-    await expect(openOwnPermissionMode(f.root, { ...input, confirm: async () => { await openWitnessed(f.root, ['full-auto']); return true; } }, {}, uid(), attested))
+    await expect(openOwnPermissionMode(f.root, { ...input, confirm: async () => { await openWitnessed(f.root, ['full-auto']); return true; } }, PERSON, uid(), attested))
       .rejects.toMatchObject({ code: 'PERMISSION_MODE_CONFLICT' });
     expect((await f.permissionRules()).map(rule => rule.id)).toEqual([RULE_IDS['full-auto']]);
     const custom = await freshInstallation(policy => ({ ...policy, grants: policy.grants.filter(rule => (rule as PolicyGrant).id !== 'first-run-read-tools') }));
-    expect(await openOwnPermissionMode(custom.root, input, {}, uid(), attested)).toBe(true);
+    expect(await openOwnPermissionMode(custom.root, input, PERSON, uid(), attested)).toBe(true);
     expect((await custom.permissionRules()).map(rule => rule.id)).toEqual([RULE_IDS['full-access']]);
   });
 

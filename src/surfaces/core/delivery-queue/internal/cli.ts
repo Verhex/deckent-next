@@ -2,12 +2,12 @@ import { resolve } from 'node:path';
 import { emit, ErrorRegistry, loadConfig, resolveLocale, t, type Locale } from '#platform/index.js';
 import { type QueueSubmitClient, type QueueQuery, type QueueConsent, type TargetBatchExecution, type TargetQueueView, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema } from '#engine/index.js';
 import { consentSummaryLines, queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type AutonomyShadowReader, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
-import { askQueueConfirmation } from '#surfaces/core/effect-confirmation/index.js';
+import { askQueueConfirmation, renderQueueExecution } from '#surfaces/core/effect-confirmation/index.js';
 import { readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { renderQueueList } from './list-table.js';
-import { renderQueueExecution, renderQueueTicket } from './ticket-view.js';
+import { renderQueueTicket } from './ticket-view.js';
 const FLAG_OF: Readonly<Record<string, string>> = { scopeId: '--scope', commandId: '--command-id', sourceCommandId: '--source-command-id', limit: '--limit', after: '--after' };
 /** A typed usage error naming the flag a value was refused for; a schema refusal never reaches the person as a raw validation array. */
 function parseFlags<T>(command: string, locale: Locale, parse: () => T): T {
@@ -58,7 +58,7 @@ export async function queueCommand(argv: readonly string[], context: QueueComman
     const resolved = await resolveCommandScope({ command, locale, explicit: values.get('--scope'), configured: typeof configured === 'string' ? configured : undefined,
       mutating, interactive, listScopes: () => scopeLister(context, root, { env })().catch(() => []),
       pick: request => askCliCard(request, { locale, env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
-        ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.agentEnvironment ? { agentEnvironment: context.agentEnvironment } : {}) }) });
+        ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}), agentEnvironment: context.agentEnvironment }) });
     if (!resolved) return;
     scopeId = resolved.scopeId; if (resolved.source !== 'flag' && !json) emit(scopeNotice(resolved, locale), sinks);
   }

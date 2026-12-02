@@ -1,11 +1,11 @@
 import { createTargetQueueHost } from './queue-host.js';
-import { checkpointConfiguredAudit } from '#composition/core/audit/index.js';
-import { AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
-import { attestLocalInteractiveTerminal, withLocalPrincipalChannel, acquireLocalRuntimeSocketGuard, openSqliteLedgerAnchor, LocalRuntimeSocketError, prepareRuntimeSocket, upgradeExistingProductLedger, validateExecutionSupervisorProfile, type LedgerUpgrade, type LocalRuntimeSocketGuard, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, createScratchActivity, readTerminalScratchConfig, resolveGitWorkTarget, startScratchSweeper, sweepScratch, createRuntimeWorkspaceFileHost, sweepFullPreviews, type HttpFetchTransport, type ScratchSweepResult, type ShellSandboxFactory } from '#adapters/index.js';
+import { checkpointConfiguredAudit, signRefusalTarget } from '#composition/core/audit/index.js';
+import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
+import { withLocalPrincipalChannel, acquireLocalRuntimeSocketGuard, openSqliteLedgerAnchor, LocalRuntimeSocketError, prepareRuntimeSocket, upgradeExistingProductLedger, validateExecutionSupervisorProfile, type LedgerUpgrade, type LocalRuntimeSocketGuard, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, createScratchActivity, readTerminalScratchConfig, resolveGitWorkTarget, startScratchSweeper, sweepScratch, createRuntimeWorkspaceFileHost, sweepFullPreviews, type HttpFetchTransport, type ScratchSweepResult, type ShellSandboxFactory } from '#adapters/index.js';
 import { prepareScheduledBackup, startBackupSchedule, type BackupScheduleObserver } from '#composition/core/backup/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { executeRuntimeApproval } from './approvals.js';
-import { prepareConfiguredRunRuntime, type RunProgressionObserver } from '#composition/core/run-progression/index.js';
+import { prepareConfiguredRunRuntime, createConfiguredRunSession, type RunProgressionObserver } from '#composition/core/run-progression/index.js';
 import { socketOptions } from './socket-options.js';
 import { configuredServiceShutdown } from './shutdown.js';
 import { randomUUID } from 'node:crypto';
@@ -14,7 +14,7 @@ import { ErrorRegistry, reportQueryError, getConfigKnownSecrets, resolveLocale, 
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
-import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, registerConfiguredScopesAtStart } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, personWitness, registerConfiguredScopesAtStart } from '#composition/core/scoped-request/index.js';
 import { sweepConfiguredAttemptCustody, sweepConfiguredRunBases } from '#composition/core/runs/index.js';
 import { releaseConfiguredPreflightProbes } from '#composition/core/execution/index.js';
 import { startToolchainRefresh, type ToolchainRefreshDependencies, type ToolchainRefreshObserver } from '#composition/core/toolchains/index.js';
@@ -22,7 +22,7 @@ import { executeConfiguredRuntimeOperation } from './operations.js';
 import { executeConfiguredRuntimeModelOperation } from './model-invocation.js';
 import { executeConfiguredRuntimeProviderSpendOperation } from './provider-spend.js';
 import { executeConfiguredRuntimeChatTurnOperation } from './chat-turn.js';
-import { createConfiguredNativeChatRuntime, createRuntimeChatTurnHost, scratchResource, type AgentProposalViews, type PlanServiceRun } from '#composition/core/agent-turn/index.js';
+import { createConfiguredNativeChatRuntime, createRuntimeChatTurnHost, scratchResource, type AgentProposalViews, type CreateServiceSameTurnPlanning, type PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { executeConfiguredRuntimeWorkspaceFileOperation } from './workspace-files.js';
 import { executeConfiguredRuntimeEffectOperation } from './effect-operations.js';
 import { executeConfiguredRuntimePermissionModeOperation } from './permission-mode.js';
@@ -105,6 +105,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const scratchActivity = createScratchActivity();
   const swept = scratchRoot ? await sweepScratch(scratchRoot, scratchLimits, Date.now(), scratchActivity) : null;
   if (swept && (swept.removedSessions || swept.unreadable)) await observer.onScratchSwept?.(swept);
+  const runSession = createConfiguredRunSession(projectRoot, options);
   const preparedRecovery = await prepareConfiguredCancellationRuntime(projectRoot, observer, options);
   const preparedReconciliation = await prepareConfiguredReconciliationRuntime(projectRoot, { onPage: (command, result) => observer.onReconciliationPage?.(command, result), onError: (command, error) => observer.onReconciliationError?.(command, error), }, options, scopes?.policyScopeIds ?? []);
   const instanceId = randomUUID();
@@ -113,7 +114,9 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     ...(ports.modelInvocationClock ? { clock: ports.modelInvocationClock } : {}) };
   /* Service stop cancels running turns (they close as cancelled, not interrupted). */ const turnStop = new AbortController();
   const chatTurnHost = createRuntimeChatTurnHost(modelHost, turnStop.signal, scratchActivity, ports.fetchTransport, ports.shellSandboxes, config.mcp.maxServers,
-    createConfiguredNativeChatRuntime(projectRoot, options), ports.planWork, ports.proposalViews);
+    createConfiguredNativeChatRuntime(projectRoot, options),
+    ports.planWork ? (...args) => withRunProgressionSession(runSession, () => ports.planWork!(...args)) : undefined,
+    ports.proposalViews, ports.planSameTurn, signRefusalTarget);
   const workspaceFiles = createRuntimeWorkspaceFileHost();
   const preparedModelCancellation = await prepareConfiguredModelCancellationRuntime(projectRoot, modelHost.controllers, { onPage: (command, result) => observer.onModelCancellationPage?.(command, result), onError: (command, error) => observer.onModelCancellationError?.(command, error), }, options);
   const build = readBuildIdentity();
@@ -142,8 +145,8 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     ...(observer.onRunProgression ? { onRun: observer.onRunProgression } : {}),
     onError: async (query, failure) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure); },
     onScopeSkipped: (note: DeckentError) => observer.onRunProgressionError?.(null, note),
-  }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options);
-  const server = await guard.start((request, peer, stream, turn) => withLocalPrincipalChannel(request.channel, () => idle.track(async () => {
+  }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession);
+  const server = await guard.start((request, peer, stream, turn) => withLocalPrincipalChannel(request.channel, () => withRunProgressionSession(runSession, () => withRunProgressionObservation(preparedRunRuntime, () => idle.track(async () => {
     try {
       if (request.operation === 'describeService') {
         const result = await lifecycle.admitBounded(() => { runtimeServiceDescriptionInputSchema.parse(request.input); return descriptor; });
@@ -155,7 +158,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
         return { response: { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result },
           afterResponseOrDisconnect: () => finishRemoteShutdown(result.admission) };
       }
-      /* SEC-1 (A48-D5): an authority write needs the service-held terminal witness of the peer process, and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ await requireAuthorityWitness(request.operation, request.channel, { attest: () => attestLocalInteractiveTerminal(peer.pid, peer.uid) }); const result = await lifecycle.admitBounded(() => request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
+      /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ await requireAuthorityWitness(request.operation, request.channel, personWitness(projectRoot, options, peer)); const result = await lifecycle.admitBounded(() => request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
         ? executeRuntimeApproval(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost.decisions, chatTurnHost.answers)
         : request.operation === 'inspectProviderSpendAccount' || request.operation === 'auditProviderSpendAccount' || request.operation === 'manageProviderSpend'
         ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
@@ -180,7 +183,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: false,
         error: { code: failure.code, category: failure.category, ...(params ? { params } : {}) } };
     }
-  }), peer));
+  }))), peer));
   /* Started once the listener is up: a start that fails before leaves no sweep running after its custody is released. */ startScratchSweeper({ root: () => scratchResource(config.productLayout), limits: scratchLimits, active: scratchActivity, signal: turnStop.signal,
     onSweep: result => { void observer.onScratchSwept?.(result); } });
   /* WORKER-AUTO-REFRESH: never awaited by readiness; the controller's signal ends its interval timer and a running build when the service stops, and the stop waits for what is left (above). */ auditSchedule = auditMonitor.run(config.audit.checkpointIntervalMs, controller.signal,
@@ -246,7 +249,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
 }
 /** Code-only ports of an in-process service (never configuration or environment): `fetchTransport` defaults to the system transport, `shellSandboxes` to the shipped sandbox providers (S9 bubblewrap). */ interface RuntimeServicePorts { readonly fetchTransport?: HttpFetchTransport; readonly shellSandboxes?: ShellSandboxFactory; readonly toolchainRefresh?: ToolchainRefreshDependencies;
   /** One trusted clock for model tariff freshness, quote/send validation and durable invocation times (default: SystemTrustedClock). */ readonly modelInvocationClock?: TrustedClock;
-  /** Clock and wait of the idle stop (default: monotonic clock and timer). */ readonly idleClock?: Pick<RuntimeServiceIdleOptions, 'now' | 'wait'>; /** alpha.64 B: the plan a chat turn's `propose_work` runs (absent: not offered). */ readonly planWork?: PlanServiceRun;
+  /** Clock and wait of the idle stop (default: monotonic clock and timer). */ readonly idleClock?: Pick<RuntimeServiceIdleOptions, 'now' | 'wait'>; /** alpha.64 B: the plan a chat turn's `propose_work` runs (absent: not offered). */ readonly planWork?: PlanServiceRun; readonly planSameTurn?: CreateServiceSameTurnPlanning;
   /** alpha.64 B/C: the proposal card and choice views (the CLI host lends them; composition never imports surfaces). */ readonly proposalViews?: () => Promise<AgentProposalViews> }
 export async function startConfiguredRuntimeService(projectRoot: string, observer: ConfiguredRuntimeServiceObserver,
   options: ConfigLoadOptions = {}, ports: RuntimeServicePorts = {}) {

@@ -1,9 +1,11 @@
 import { createRequire } from 'node:module';
-import { closeSync, readlinkSync } from 'node:fs';
+import { closeSync, readFileSync, readlinkSync } from 'node:fs';
 import { Socket } from 'node:net';
 import { LocalRuntimeSocketError } from './endpoint.js';
 
-export type LocalPeerIdentity = Readonly<{ pid: number; uid: number; gid: number; assurance: 'linux-so-peercred'; connection?: AbortSignal; isConnectionActive?: () => boolean }>;
+export type LocalPeerIdentity = Readonly<{ pid: number; uid: number; gid: number; assurance: 'linux-so-peercred'; connection?: AbortSignal; isConnectionActive?: () => boolean;
+  /** The connecting process's start time read at accept (in memory only), so a later reuse of its pid is not read as this peer. */
+  processStart?: string }>;
 interface PeerHandoff { peer: { pid: number; uid: number; gid: number }; takeFd(): number }
 export type PeerClosure = Readonly<{ state: 'closed'; reason: 'requested' | 'poll-failed' | 'accept-failed' }>;
 interface PeerAcceptor { close(): void; removeEndpoint(): void }
@@ -15,6 +17,7 @@ const PEER_NAMESPACES = ['pid', 'mnt', 'user'] as const;
 function namespaces(pid: number | 'self'): string | null {
   try { return PEER_NAMESPACES.map(kind => readlinkSync(`/proc/${pid}/ns/${kind}`)).join('\0'); } catch { return null; }
 }
+const startTime = (pid: number) => { try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[19]; } catch { return undefined; } };
 
 /** The native adapter owns accept and SO_PEERCRED; no private Node Socket fields are accessed. */
 export function listenWithPeerIdentity(endpoint: string, maxConnections: number,
@@ -34,8 +37,9 @@ export function listenWithPeerIdentity(endpoint: string, maxConnections: number,
       || ![pid, uid, gid].every(value => Number.isSafeInteger(value) && value >= 0) || pid === 0) return;
     const fd = handoff.takeFd();
     // Same namespaces as the service, read after accept and confirmed against the still-connected peer (a reused pid fails the witness).
-    let admitted = false;
-    try { admitted = service !== null && namespaces(pid) === service && native.isConnectionActive(fd, pid, uid, gid); } catch { /* refused below */ }
+    let admitted = false, processStart: string | undefined;
+    // The start time on both sides of the live-connection check; a change means the pid moved (residual: a reuse before the first read).
+    try { processStart = startTime(pid); admitted = service !== null && namespaces(pid) === service && native.isConnectionActive(fd, pid, uid, gid); if (startTime(pid) !== processStart) processStart = undefined; } catch { /* refused below */ }
     if (!admitted) { closeSync(fd); return; }
     let socket: Socket;
     try { socket = new Socket({ fd, readable: true, writable: true, allowHalfOpen: true }); }
@@ -47,7 +51,7 @@ export function listenWithPeerIdentity(endpoint: string, maxConnections: number,
     socket.once('close', () => { clients.delete(socket); if (stopped && !clients.size) finish?.(); });
     socket.on('error', () => undefined);
     try {
-      const identity = Object.defineProperties({ pid, uid, gid, assurance: 'linux-so-peercred' as const }, {
+      const identity = Object.defineProperties({ pid, uid, gid, assurance: 'linux-so-peercred' as const, ...(processStart ? { processStart } : {}) }, {
         connection: { value: connection.signal },
         isConnectionActive: { value: () => !socket.destroyed && !connection.signal.aborted && native.isConnectionActive(fd, pid, uid, gid) },
       });

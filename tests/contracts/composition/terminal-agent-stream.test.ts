@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnResult } from '#domain/index.js';
 import { streamTerminalAgentTurn, type TerminalAgentTurnPorts } from '#surfaces/core/terminal-turn/index.js';
 import type { TurnDelta } from '#surfaces/index.js';
+import { streamLineTurn } from '#surfaces/core/terminal-kit/index.js';
 import { renderAssistantStream, startAssistantStream, type ToolUnit } from '#surfaces/core/terminal-render/index.js';
 import { builtinAgentToolClass } from '#composition/core/agent-turn/index.js';
 
@@ -168,6 +169,18 @@ describe('terminal agent turn stream', () => {
     const divergent = await collect(streamTerminalAgentTurn(input, ports(async (command, onEvent) => { onEvent({ kind: 'text', text: 'Hello' });
       return result({ turnId: command.turnId }); }).value));
     expect(divergent).toEqual([{ kind: 'text', text: 'Hello' }, { kind: 'done', finish: 'stop', note: null }]);
+    // G3 (owner 2026-11-27): no chat next step for the cleanup or sign-in lock closure, even after a policy-record warning; line mode prints
+    // the parent's bytes: the answer alone when one came, else the closing note alone.
+    const warned = 'The turn’s policy audit record could not be saved (policy-turn). Decisions and completed effects are unchanged; inspect the service audit store with deckent doctor. The model round ended without an answer. Temporary files from the agent turn could not be cleared. No tool call ran.';
+    const failed = (text?: string, replayed = false) => collect(streamTerminalAgentTurn(input, ports(async (command, onEvent) => { if (text) onEvent({ kind: 'text', text });
+      return result({ turnId: command.turnId, finish: 'error', note: warned, answer: null, toolCalls: 0, replayed }); }).value));
+    const closing = await failed(), partial = await failed('Part');
+    expect.soft(closing).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
+    expect.soft(await failed(undefined, true)).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
+    const lineOf = async (deltas: readonly TurnDelta[]) => { let drawn = ''; const line = await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: text => { drawn += text; } },
+      err: { write: () => {} }, cancel: () => {}, project: text => text, toolLine: () => '', approvalLine: () => '' }); return { drawn, line }; };
+    expect(await Promise.all([lineOf(closing), lineOf(partial)])).toMatchObject([{ drawn: `${warned}\n`, line: { finish: 'error', answer: warned } },
+      { drawn: 'Part\n', line: { finish: 'error', answer: 'Part' } }]);
   });
 
   it('cancels this exact turn at once on abort and when the consumer stops early; a service error surfaces as is', async () => {

@@ -1,15 +1,19 @@
+import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
-import { afterEach, expect, it } from 'vitest';
+import { PassThrough, Readable, Writable } from 'node:stream';
+import { setImmediate as yieldToInput } from 'node:timers/promises';
+import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, t } from '#platform/index.js';
 import { getDecisionSteps, type DecisionDelegationView, type ApprovalRecord } from '#domain/index.js';
 import { mcpCapabilityRegistry } from '#engine/index.js';
-import { answerOnCard, approvalPickLabel, toggleDelegations, toggleMcp, type CardAsk } from '#surfaces/core/cli-approval/index.js';
+import { answerOnCard, approvalPickLabel, cardIo, toggleDelegations, toggleMcp, type CardAsk } from '#surfaces/core/cli-approval/index.js';
 import { decisionCommand } from '#surfaces/core/cli-decision/index.js';
+import * as cards from '#surfaces/core/cli-human/index.js';
+import { until } from '../support/workline-harness.js';
 import type { CliCardRequest } from '#surfaces/core/cli-human/index.js';
 
 /**
@@ -114,7 +118,7 @@ it('decide without --input: off a terminal (pipe, AI agent) nothing is asked or 
   expect(seen).toEqual([]);
 });
 
-it('the approval card: once / no only (a hard floor never "always"), system ids, default or own reason; cancel decides nothing', async () => {
+it('the approval card: once / no only (a hard floor never "always"), system ids, default or own reason; cancel decides nothing; stored reviews govern whether Yes is available', async () => {
   const sent: Record<string, unknown>[] = [], requests: CliCardRequest[] = [];
   const context = { decideApproval: async (input: Record<string, unknown>) => { sent.push(input); return { ...approval('wait-4', { status: 'decided' }) }; } };
   const ask = (answer: string | null): CardAsk => async request => { requests.push(request); return answer; };
@@ -137,6 +141,195 @@ it('the approval card: once / no only (a hard floor never "always"), system ids,
   const label = approvalPickLabel(approval('secret-1', { summary: `curl -H "x-api-key: ${token}" https://api.example` }), 'en');
   expect(label).not.toContain('sk-ant-api03-AAAA'); expect(label).toContain('curl');
   expect(requests[0]!.body!.join('\n')).not.toContain('sk-ant');
+
+  const pending = approval('packages'), heading = 'Review worker inputs';
+  const firstRow = `pkg/first.js · pattern:url-userinfo · SHA-256 ${digest}`;
+  const text = `${heading}\r${firstRow}\r\npkg/last\uFE0F.js\npkg/${token}.js`;
+  if (pending.request.schemaVersion !== 3) throw new Error('Expected a v3 approval');
+  const subject = { kind: 'run-create', runId: 'run-1', commandId: 'create', inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' } as const;
+  const cut = { shown: 1, total: 4, bytes: Buffer.byteLength(heading), totalBytes: Buffer.byteLength(text), digest, kept: '/fixture/package-review.txt' };
+  const truncated = { ...pending, request: { ...pending.request, subject,
+    preview: { schemaVersion: 1 as const, argsDigest: digest, text: heading, cut } } };
+  const complete = { ...truncated, request: { ...truncated.request, preview: { ...truncated.request.preview, text, cut: null } } };
+
+  // The application also refuses a Yes supplied by the prompt adapter itself.
+  await answerOnCard(truncated, undefined, 'live', context as never, ask('once'), 'tr');
+  const card = requests.at(-1)!;
+  expect(card.options.map(option => option.id)).toEqual(['once', 'no']);
+  expect(card.options[0]).toMatchObject({ disabled: true });
+  expect(card.body).toContain('Tam metin: /fixture/package-review.txt');
+  expect(sent).toHaveLength(3);
+
+  // Exercise the numbered and lettered options with a fresh TTY for each stored review.
+  {
+    const reasons = {
+      en: 'This approval cannot be granted because its stored package review is incomplete. If the package is too large, you can use deckent coding template --allow-dependencies --kind <kind> --scope <id> to approve reuse before requesting the work again.',
+      tr: 'Saklanan paket incelemesi eksik olduğu için bu kayıt onaylanamaz. Paket çok büyükse işi yeniden istemeden önce deckent coding template --allow-dependencies --kind <kind> --scope <id> ile yeniden kullanıma izin verebilirsiniz.',
+    };
+    for (const locale of ['en', 'tr'] as const) {
+      expect(t('terminal.approval.window.reviewIncomplete', {}, locale)).toBe(reasons[locale]);
+      expect(t('terminal.approval.window.choice.unavailable', {}, locale)).toBe(locale === 'en' ? 'Yes unavailable' : 'Evet kullanılamıyor');
+    }
+    for (const [kind, locale, record] of [['complete', 'tr', complete], ['cut', 'en', truncated]] as const) {
+      const decisions: unknown[] = [], controller = new AbortController();
+      let rendered = '';
+      const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+      const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { rendered += String(chunk); done(); } }), { isTTY: true, columns: 280, rows: 40 });
+      const context = { stdin, stdout, env: { TERM: 'xterm-256color', NO_COLOR: '1' }, signal: controller.signal,
+        decideApproval: async (input: unknown) => { decisions.push(input); return null; } };
+      const { ask } = cardIo(context, locale, 10_000);
+      const answer = answerOnCard(record, undefined, 'live', context as never, (request, expiresAt) => {
+        expect.soft(request.options.map(option => option.id)).toEqual(['once', 'no']);
+        return ask(request, expiresAt);
+      }, locale);
+      try {
+        const ready = locale === 'en' ? 'Enter confirm' : 'Enter onayla';
+        await until(() => rendered.includes(ready), 'armed CLI approval', 120);
+        if (process.env.DECKENT_L1_FRAME_PROOF) await writeFile(`${process.env.DECKENT_L1_FRAME_PROOF}-cli-${locale}-${kind}.txt`, rendered);
+        if (kind === 'cut') {
+          expect.soft(rendered).not.toContain(locale === 'en' ? 'Yes, once' : 'Evet, bu sefer');
+          expect.soft(rendered).toContain(locale === 'en' ? '1. Yes unavailable (y)' : '1. Evet kullanılamıyor (y)');
+          expect.soft(rendered).toContain(locale === 'en' ? '2. No (n)' : '2. Hayır (n)');
+          expect.soft(rendered).toContain(reasons[locale]);
+          for (const [key, move, selected] of [['1', '\u001b[A', '› 1.'], ['y', '\u001b[B', '› 2.']] as const) {
+            const start = rendered.length;
+            // Keep the shortcut and the navigation in separate reads so Ink cannot discard them as a burst.
+            const read = once(stdin, 'readable');
+            stdin.write(key);
+            await read;
+            await yieldToInput();
+            stdin.write(move);
+            await until(() => rendered.includes(selected, start), 'cut CLI approval highlight');
+            expect.soft(decisions).toEqual([]);
+            expect.soft(rendered.slice(start)).toContain(reasons[locale]);
+          }
+          stdin.write('2'); await answer;
+          expect.soft(decisions).toEqual([expect.objectContaining({ decision: 'deny' })]);
+        } else {
+          expect(rendered).toContain('1. Evet, bu sefer (y)');
+          expect.soft(rendered).not.toContain(reasons[locale]);
+          expect.soft(rendered).toContain('pkg/last<U+FE0F>.js');
+          expect.soft(rendered).toContain('1 gizli karakter');
+          expect.soft(rendered).toContain(firstRow);
+          expect.soft(rendered.split('\n').find(line => line.includes(firstRow)) ?? '').not.toContain('pkg/last<U+FE0F>.js');
+          expect.soft(rendered).not.toContain(token);
+          expect.soft(rendered).toContain('[REDACTED]');
+          stdin.write('1'); await answer;
+          expect.soft(decisions).toEqual([expect.objectContaining({ decision: 'allow' })]);
+        }
+      } finally { controller.abort(); await answer; }
+    }
+  }
+});
+
+it('an approval card closes at the earlier deadline and sends nothing for an answer at expiry', async () => {
+  const record = approval('short-lived', { created: now - 1_000, ttl: 2_000 });
+  const decideApproval = vi.fn(async () => null), context = { env: {}, decideApproval };
+  const clock = vi.spyOn(Date, 'now'), timeout = vi.spyOn(AbortSignal, 'timeout'), card = vi.spyOn(cards, 'askCliCard');
+  try {
+    for (const [ttl, elapsed, answer, bound, locale, message] of [
+      [5_000, 1_000, null, 1_000, 'en', 'This approval expired. No decision was recorded.'],
+      [5_000, 1_000, 'once', 1_000, 'en', 'This approval expired. No decision was recorded.'],
+      [5_000, 1_000, 'no', 1_000, 'tr', 'Bu onayın süresi doldu. Karar kaydedilmedi.'],
+      [5_000, 999, null, 1_000, 'en', 'No answer; nothing was decided.'],
+      [500, 500, null, 500, 'en', 'No answer; nothing was decided.'],
+    ] as const) {
+      clock.mockReturnValue(now);
+      card.mockImplementationOnce(async () => { clock.mockReturnValue(now + elapsed); return answer; });
+      const result = await answerOnCard(record, undefined, 'live', context, cardIo(context, locale, ttl).ask, locale);
+      expect(timeout).toHaveBeenLastCalledWith(bound);
+      expect(decideApproval).not.toHaveBeenCalled();
+      expect(result).toBe(message);
+    }
+  } finally { card.mockRestore(); timeout.mockRestore(); clock.mockRestore(); }
+});
+
+it('approval decide and decisions started from list require a matching recorded decision, including Deny', async () => {
+  const root = await project(), record = approval('pending-1'), tty = Object.assign(Readable.from([]), { isTTY: true });
+  const listApprovals = vi.fn(async (): Promise<ApprovalRecord[]> => [record]);
+  const decided = approval('pending-1', { status: 'decided' });
+  const decideApproval = vi.fn(async (input: { commandId: string }): Promise<unknown> => ({ ...decided, decision: { ...decided.decision!, commandId: input.commandId, decision: 'deny' as const } }));
+  const out: string[] = [];
+  const handlers = { listApprovals, decideApproval, configChoiceSources: () => ({ list: async () => [{ value: 'live' }] }),
+    stdout: { isTTY: true, write: (value: string) => { out.push(value); } } };
+  const invoke = (cmd: string, ...args: string[]) => run(['approval', cmd, '--lang', 'en', ...args], handlers, root, { TERM: 'xterm' }, tty);
+  const card = vi.spyOn(cards, 'askCliCard'), clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    card.mockResolvedValueOnce(null);
+    expect.soft((await invoke('decide')).code, 'scope picker cancelled').toBe(1);
+    expect(listApprovals).not.toHaveBeenCalled();
+    listApprovals.mockResolvedValueOnce([]);
+    expect.soft((await invoke('decide', '--scope', 'live')).code, 'no eligible record').toBe(1);
+    card.mockResolvedValueOnce(null);
+    expect.soft((await invoke('decide', '--scope', 'live')).code, 'approval picker cancelled').toBe(1);
+    card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce(null).mockResolvedValueOnce('-leave');
+    expect.soft((await invoke('decide', '--scope', 'live')).code, 'card unanswered').toBe(1);
+    expect(out.join('')).toContain('No answer; nothing was decided.');
+    card.mockResolvedValueOnce(record.request.approvalId).mockImplementationOnce(async () => {
+      clock.mockReturnValue(record.request.expiresAt);
+      return 'once';
+    });
+    expect.soft((await invoke('decide', '--scope', 'live')).code, 'card expired').toBe(1);
+    expect(out.join('')).toContain('This approval expired. No decision was recorded.');
+    expect(decideApproval).not.toHaveBeenCalled();
+    clock.mockReturnValue(now);
+    card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no');
+    listApprovals.mockResolvedValueOnce([record]).mockResolvedValueOnce([]);
+    expect((await invoke('decide', '--scope', 'live')).code).toBe(0);
+    expect(decideApproval).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ approvalId: record.request.approvalId, decision: 'deny' }));
+    card.mockResolvedValueOnce('-leave');
+    expect((await invoke('list', '--scope', 'live')).code).toBe(0);
+    card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce(null).mockResolvedValueOnce('-leave');
+    expect.soft((await invoke('list', '--scope', 'live')).code, 'list decision unanswered').toBe(1);
+    for (const [command, result, label] of [
+      ['decide', () => null, 'null receipt from decide'],
+      ['list', () => null, 'null receipt from list'],
+      ['list', (input: { commandId: string }) => ({ ...decided, request: approval('another').request, decision: { ...decided.decision, commandId: input.commandId, decision: 'deny' } }), 'different approval id'],
+      ['decide', () => record, 'old pending revision'],
+      ['decide', () => ({ ...decided, decision: { ...decided.decision, decision: 'deny' } }), 'different command id'],
+    ] as const) {
+      out.length = 0;
+      card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no').mockResolvedValueOnce('-leave');
+      decideApproval.mockImplementationOnce(async input => result(input));
+      expect.soft((await invoke(command, '--scope', 'live')).code, label).toBe(1);
+      expect(out.join('')).toContain(label.startsWith('null') ? 'No such approval in this scope.' : 'The service did not confirm this decision.');
+    }
+    out.length = 0;
+    card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no');
+    listApprovals.mockResolvedValueOnce([record]).mockResolvedValueOnce([]);
+    expect((await invoke('list', '--scope', 'live')).code).toBe(0);
+    const later = approval('pending-2');
+    for (const command of ['list', 'decide']) {
+      // Leave on the first pick: the list was shown (0); a decision was asked for and none was made (1).
+      card.mockResolvedValueOnce('-leave');
+      expect.soft((await invoke(command, '--scope', 'live')).code, `${command}: leave without selecting`).toBe(command === 'decide' ? 1 : 0);
+      // Leaving after a recorded decision keeps what the session did.
+      listApprovals.mockResolvedValueOnce([record, later]).mockResolvedValueOnce([later]);
+      card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no').mockResolvedValueOnce('-leave');
+      expect.soft((await invoke(command, '--scope', 'live')).code, `${command}: leave after a recorded Deny`).toBe(0);
+      for (const answer of ['no', null]) {
+        out.length = 0;
+        decideApproval.mockClear();
+        listApprovals.mockResolvedValueOnce([record, later]).mockResolvedValueOnce([later]).mockResolvedValueOnce([later]);
+        card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no')
+          .mockResolvedValueOnce(later.request.approvalId).mockResolvedValueOnce(answer).mockResolvedValueOnce('-leave');
+        const tr = await run(['approval', command, '--scope', 'live', '--lang', 'tr'], handlers, root, { TERM: 'xterm' }, tty);
+        expect.soft(tr.code, `${command}: ${answer === null ? 'unanswered' : 'mismatched receipt'} after recorded Deny`).toBe(1);
+        expect(decideApproval).toHaveBeenNthCalledWith(1, expect.objectContaining({ approvalId: record.request.approvalId, decision: 'deny' }));
+        expect(out.join('')).toContain('Karar: reddedildi');
+        expect(out.join('')).toContain(answer === null ? 'Yanıt verilmedi; hiçbir karar kaydedilmedi.' : 'Hizmet bu kararı doğrulamadı.');
+      }
+    }
+    // Without a default scope the list first asks for one; a cancelled pick shows no list.
+    const bare = await project({});
+    for (const [lang, sentence] of [['en', 'Cancelled. No scope was chosen, so nothing was shown.'], ['tr', 'Vazgeçildi. Kapsam seçilmediği için hiçbir şey gösterilmedi.']] as const) {
+      listApprovals.mockClear(); card.mockClear(); card.mockResolvedValueOnce(null);
+      const cancelled = await run(['approval', 'list', '--lang', lang], handlers, bare, { TERM: 'xterm' }, tty);
+      expect.soft(cancelled.code, `list scope pick cancelled (${lang})`).toBe(1);
+      expect(card).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ options: [expect.objectContaining({ id: 'live' })] }), expect.anything());
+      expect(listApprovals).not.toHaveBeenCalled(); expect(cancelled.err.trim()).toBe(sentence);
+    }
+  } finally { card.mockRestore(); clock.mockRestore(); }
 });
 
 it('decide: `{}` names the missing field (no "model call" text), --schema prints the contract, bare decide lists recent decisions', async () => {
@@ -206,14 +399,14 @@ it('TTY toggles: declined or cancelled → no governed change; yes → the exist
   const answers = (...ids: (string | null)[]): CardAsk => async request => { cards.push(request); return ids.shift() ?? null; };
   const context = { root, env: { HOME: join(root, 'h'), NO_COLOR: '1' }, stdout: { write() {} }, delegations } as never;
   const step = getDecisionSteps()[0]!.id;
-  await toggleDelegations(context, 'en', 'live', 1000, answers(step, 'no'));
-  await toggleDelegations(context, 'en', 'live', 1000, answers(step, null));
-  await toggleDelegations(context, 'en', 'live', 1000, answers('-leave'));
+  expect.soft(await toggleDelegations(context, 'en', 'live', 1000, answers(step, 'no'))).toBe(1);
+  expect.soft(await toggleDelegations(context, 'en', 'live', 1000, answers(step, null))).toBe(1);
+  expect((await toggleDelegations(context, 'en', 'live', 1000, answers('-leave'))) ?? 0).toBe(0);
   expect(confirmed).toEqual([false, false]);
   // The preview card speaks plain words (off → on), never the policy revision hash.
   expect(cards[1]!.body!.join('\n')).toContain('off → on'); expect(cards[1]!.body!.join('\n')).not.toContain('rev-1');
   expect(cards[0]!.options.map(option => option.label).join(' ')).toContain('· off');
-  await toggleDelegations(context, 'en', 'live', 1000, answers(step, 'apply'));
+  expect((await toggleDelegations(context, 'en', 'live', 1000, answers(step, 'apply'))) ?? 0).toBe(0);
   expect(confirmed).toEqual([false, false, true]);
   expect(changes.at(-1)).toMatchObject({ scopeId: 'live', step, action: 'grant', actor: 'mcp', expectedRevision: 'rev-1' });
   const group = mcpCapabilityRegistry.list()[0]!, mcpCalls: Record<string, unknown>[] = [];
@@ -221,12 +414,29 @@ it('TTY toggles: declined or cancelled → no governed change; yes → the exist
     action: 'grant', scopeId: 'live', groupId: group.id };
   const mcpCapabilities = { listMcpCapabilityScopes: async () => ['live'],
     inspectMcpCapabilities: async () => ({ schemaVersion: 1, scopeId: 'live', revision: 'r', principal: preview.principal, groups: [{ group, managed: 'none', effective: 'denied' }] }),
-    changeMcpCapabilities: async (_root: string, input: Record<string, unknown>) => { mcpCalls.push(input); return { ...preview, status: input['mode'] === 'apply' ? 'applied' : 'preview' }; } };
+    changeMcpCapabilities: vi.fn(async (_root: string, input: Record<string, unknown>) => {
+      mcpCalls.push(input); return { ...preview, status: input['mode'] === 'apply' ? 'applied' : 'preview' };
+    }) };
   const mcpContext = { root, env: { HOME: join(root, 'h'), NO_COLOR: '1' }, stdout: { write() {} }, mcpCapabilities } as never;
-  await toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id, 'no'));
+  expect.soft(await toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id, 'no'))).toBe(1);
   expect(mcpCalls.map(call => call['mode'])).toEqual(['preview']);
-  await toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id, 'apply'));
+  expect((await toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id, 'apply'))) ?? 0).toBe(0);
   expect(mcpCalls.at(-1)).toMatchObject({ mode: 'apply', expect: 'preview-digest', action: 'grant', groupId: group.id, scopeId: 'live' });
+  mcpCapabilities.changeMcpCapabilities.mockResolvedValueOnce({ ...preview, missing: ['delegation'] });
+  expect.soft(await toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id))).toBe(1);
+  mcpCapabilities.changeMcpCapabilities.mockResolvedValueOnce({ ...preview, status: 'current' });
+  expect((await toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id))) ?? 0).toBe(0);
+  mcpCapabilities.changeMcpCapabilities.mockResolvedValueOnce(preview).mockResolvedValueOnce({ ...preview, status: 'conflict' });
+  await expect(toggleMcp(mcpContext, 'tr', 'live', 1000, answers(group.id, 'apply'))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  // Without a default scope each menu first asks for one; a cancelled pick shows no table and changes nothing.
+  const bare = await project({}), err: string[] = [], seen = { cards: cards.length, changes: changes.length, mcp: mcpCalls.length };
+  const picking = (port: object) => ({ root: bare, env: { HOME: join(bare, 'h'), NO_COLOR: '1' }, stdout: { write() {} }, stderr: { write: (value: string) => { err.push(value); } },
+    configChoiceSources: () => ({ list: async () => [{ value: 'live' }, { value: 'other' }] }), ...port }) as never;
+  expect.soft(await toggleDelegations(picking({ delegations }), 'en', undefined, 1000, answers(null))).toBe(1);
+  expect.soft(await toggleMcp(picking({ mcpCapabilities }), 'tr', undefined, 1000, answers(null))).toBe(1);
+  expect(cards.slice(seen.cards).map(card => card.options.map(option => option.id))).toEqual([['live', 'other'], ['live', 'other']]);
+  expect([changes.length, mcpCalls.length]).toEqual([seen.changes, seen.mcp]);
+  expect(err.map(line => line.trim())).toEqual(['Cancelled. No scope was chosen, so nothing was shown.', 'Vazgeçildi. Kapsam seçilmediği için hiçbir şey gösterilmedi.']);
 });
 
 it('MCP-NO-DECIDE kept: the MCP surface has no approval or decision decide tool', async () => {

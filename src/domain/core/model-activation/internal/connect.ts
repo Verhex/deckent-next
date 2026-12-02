@@ -53,13 +53,17 @@ export type ModelConnectResult = Readonly<{
   notCarried: readonly Readonly<{ reference: z.infer<typeof modelReferenceSchema>; code: string }>[];
   /** K5 (owner 2026-10-08, Jev e3dcf2eb): the models whose activation was carried (`steps.carried` of them), shown in the result window. */
   carriedModels: readonly z.infer<typeof modelReferenceSchema>[];
+  /** K4 (owner 2026-11-27), a completed connect only (additive, never stored): other models of the connected channel still active in this scope at an older
+   * catalog revision (e.g. an earlier connect stopped before carrying them; the cause is not known), with the values `deckent models activate` takes. This
+   * run did not plan them, so they are never in `notCarried`, and it does not carry them. Absent when there is none. */
+  staleActivations?: readonly Readonly<{ reference: z.infer<typeof modelReferenceSchema>; activationRevision: number; bindingDigest: string; catalogRevision: string }>[];
   /** `published`: the profile carries the vendor's published tariff; `unmetered`: the adapter takes only a zero-rate tariff, spend is not metered. */
   tariff: 'published' | 'unmetered';
   /** İ-12 (owner 2026-10-25), a connected `published` model only (additive): whether the scope has a budget for its priced turns — `present`, `missing`
    * (Budget: 0 USD; priced turns stay refused until the person sets one) or `unknown` (not readable for this caller, with the typed code). */
   budget?: Readonly<{ state: 'present' | 'missing' | 'unknown'; code?: string }>;
   /** S3-3, a CLI kind only: the connected login directory (s3c `owned`: the Brain's own) and who besides the person may spend it (empty: nobody). */
-  cli?: Readonly<{ configDir: string; owned?: boolean; delegate: readonly ('ai' | 'system')[] }>;
+  cli?: Readonly<{ configDir: string; owned?: boolean; delegate: readonly ('ai' | 'system')[]; governedUse?: 'outside-installation' }>;
   /** Owner 2026-10-31, a headless worker kind only (additive): the worker model activation; `image-required` = no admitted worker image for at least one
    * connected model, so it was connected for one-shot model calls only. */
   worker?: 'written' | 'present' | 'image-required';

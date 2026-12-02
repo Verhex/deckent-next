@@ -16,6 +16,7 @@ import type { AttemptIdentity } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
 import { exec, git, TARGET, SCOPE, graph, cliInPty, queueProject } from '../support/delivery-queue-fixture.js';
 import type { Step } from '../support/pty-steps.js';
+import { LATE_MARKER, lateMarkerConfig } from '../support/person-env.js';
 import { DOWNGRADE_TO_V57_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { startTestRuntimeService, stopTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
 
@@ -186,6 +187,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect((await readFile(join(productResourcePath(f.layout, 'autonomyShadow'), 'autonomy-shadow.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(3);
     console.log('autonomy-shadow e2e', JSON.stringify(shadows.map(row => [row?.verdict, row?.reasons])));
 
+    // M1 (owner 618/691): a client whose process carries an AI-agent marker is refused before any card; the tickets wait and the same
+    // ticket is confirmed below from the person's unmarked terminal.
+    const marked = await cliInPty(f.project, { ...f.options.env, CLAUDECODE: '1' }, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', 'q1', '--lang', 'en'],
+      [['unmarked interactive terminal', '']]);
+    expect([marked.status !== 0, marked.output.includes('y/N'), await written(), ...await Promise.all(tickets.map(async ticket => (await view(ticket))?.state))])
+      .toEqual([true, false, quiet, 'awaiting-confirmation', 'awaiting-confirmation', 'awaiting-confirmation']);
+    // M1 round 10 (reviewer 3859): while the publication card waits, the marker list changes (this project's layer; the installation layer is the
+    // run's shared test home) and now names a variable this client carries. Its yes is refused by the list valid at the answer: no consent, no
+    // write, the tickets wait; the same client can still read a ticket.
+    const projectConfig = join(f.project, '.deckent/config.json'), late = { ...f.options.env, [LATE_MARKER]: '1' };
+    const lateAnswer = await cliInPty(f.project, late, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', 'q1', '--lang', 'en'],
+      [['y/N: ', 'y\r', 'fresh', [projectConfig, await lateMarkerConfig(projectConfig)]], ['unmarked interactive terminal', '']]);
+    const lateRead = await cliInPty(f.project, late, ['task', 'integration-queue-inspect', '--scope', SCOPE, '--command-id', 'q1', '--json'], []);
+    expect([lateAnswer.status !== 0, lateAnswer.output.includes('Write this reference? y/N'), await written(), ...await Promise.all(tickets.map(async ticket => (await view(ticket))?.state)),
+      lateRead.status, lateRead.output.includes('"awaiting-confirmation"')]).toEqual([true, true, quiet, 'awaiting-confirmation', 'awaiting-confirmation', 'awaiting-confirmation', 0, true]);
     // The human declines the publication card on the real terminal: no consent, no write, the tickets keep waiting for a fresh card.
     const declined = await cliInPty(f.project, f.options.env, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', 'q1'],
       [['y/N: ', 'n\r'], ['No valid consent covers this exact batch', '']]);

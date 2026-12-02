@@ -14,6 +14,8 @@ import * as sdk from '../../../src/index.js';
 const result: ModelConnectResult = { schemaVersion: 1, operation: 'models.connect', commandId: 'c-1', scopeId: 'scope', connection: 'openai-api', status: 'connected',
   reference: { providerId: 'openai-api', providerVersion: 1, modelId: 'gpt-6-luna', modelVersion: 1 }, credentialRef: 'DECKENT_OPENAI_KEY', keyStored: true,
   steps: { catalog: 'written', declaration: 'written', profile: 'written', activation: 'written', carried: 0 }, notCarried: [], carriedModels: [], tariff: 'unmetered', approval: null, service: 'current' };
+/** K4: a model of this channel still on at an older catalog revision after the connect, with the values `deckent models activate` takes. */
+const stale = { reference: { providerId: 'openai-api', providerVersion: 1, modelId: 'gpt-6-astra', modelVersion: 1 }, activationRevision: 3, bindingDigest: 'b'.repeat(64), catalogRevision: 'connect-new' };
 const command: ModelConnectCommand = { schemaVersion: 1, commandId: 'c-1', scopeId: 'scope', connection: 'openai-api', endpoint: null, model: { nativeId: 'gpt-6-luna' } };
 
 describe('models.connect surface parity', () => {
@@ -54,8 +56,12 @@ describe('models.connect surface parity', () => {
     await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'openai-api', '--model', 'gpt-6-luna'], context);
     const printed = /(deckent models connect .*--command-id \S+)/u.exec(out.join(''))?.[1];
     expect(printed).toContain(`--command-id ${seen[0]!.commandId}`); expect(out.join('')).toContain('ap-1');
-    await modelsCommand(printed!.split(' ').slice(1), context);
+    const textExit = await cliMain(printed!.split(' ').slice(1), context);
     expect(seen).toHaveLength(2); expect(seen[1]).toEqual(seen[0]);
+    out.length = 0;
+    const jsonExit = await cliMain([...printed!.split(' ').slice(1), '--json'], context);
+    expect(JSON.parse(out.join(''))).toEqual(pending);
+    expect([textExit, jsonExit]).toEqual([1, 1]);
     // F4: a Turkish environment still prints a runnable resume command (argv tokens, never the in-sentence "… komutu" phrase).
     vi.stubEnv('DECKENT_LANGUAGE', 'tr');
     try {
@@ -74,10 +80,14 @@ describe('models.connect surface parity', () => {
   it('BeUser alpha.56.1 (Ayşe): the person\'s text leads with the model and its state; the reference, key and bookkeeping steps follow', async () => {
     const out: string[] = [];
     await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'local-openai', '--command-id', 'c-3', '--lang', 'tr'], { root: '/project', env: {},
-      stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async () => ({ ...result, models: [{ nativeId: 'Qwen3.8', state: 'connected' }] }) as never });
+      stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async () => ({ ...result, models: [{ nativeId: 'Qwen3.8', state: 'connected' }], staleActivations: [stale] }) as never });
     const lines = out.join('').trim().split('\n');
     expect(lines[0]).toBe('Qwen3.8: bağlandı ve açık'); expect(lines[1]).toContain('scope kapsamına bağlandı');
     expect(lines.findIndex(line => line.startsWith('Katalog:'))).toBeGreaterThan(1);
+    // K4: the model left at an older catalog revision is named with the exact step (the connect itself succeeded).
+    const named = lines.findIndex(line => line.startsWith('openai-api@1/gpt-6-astra@1:'));
+    expect(lines.slice(named, named + 2)).toEqual(['openai-api@1/gpt-6-astra@1: Etkinlik eski katalog revizyonuna ait. Bu kapsamda yeniden etkinleştirin.',
+      `deckent models activate --scope scope --provider openai-api --provider-version 1 --model gpt-6-astra --model-version 1 --command-id <yeni kimlik> --expected-revision 3 --binding-digest ${'b'.repeat(64)} --catalog-revision connect-new`]);
   });
 
   it('S3-3: the CLI kind takes the executable, the login dir and the consent choice into the same command; the result names the login and the consent', async () => {
@@ -98,7 +108,7 @@ describe('models.connect surface parity', () => {
 
   it('MCP connect_model takes the same command schema and returns the same result', async () => {
     const seen: unknown[] = [];
-    const server = createMcpServer({ connectModel: async (input: ModelConnectCommand) => { seen.push(input); return result; } } as McpApplications,
+    const server = createMcpServer({ connectModel: async (input: ModelConnectCommand) => { seen.push(input); return { ...result, staleActivations: [stale] }; } } as McpApplications,
       { maxConcurrentCalls: 1, responseMaxBytes: 1_000_000 }, 'en');
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
@@ -109,8 +119,25 @@ describe('models.connect surface parity', () => {
       expect(tool?.inputSchema.required).toEqual(expect.arrayContaining(['schemaVersion', 'commandId', 'scopeId', 'connection', 'model']));
       const called = await client.callTool({ name: 'connect_model', arguments: command });
       expect(seen).toEqual([command]);
-      expect(called.structuredContent ?? JSON.parse((called.content as { text: string }[])[0]!.text)).toEqual(result);
+      expect(called.structuredContent ?? JSON.parse((called.content as { text: string }[])[0]!.text)).toEqual({ ...result, staleActivations: [stale] });
     } finally { await client.close(); await server.close(); }
+  });
+
+  it('156 connects outside state and names the governed-use limit and recovery in EN/TR', async () => {
+    const folder = '/tmp/fixture-outside-sign-in';
+    for (const locale of ['en', 'tr'] as const) {
+      let out = '';
+      await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'claude-cli-subscription', '--model', 'fixture-model',
+        '--config-dir', folder, '--lang', locale], { root: '/project', env: { HOME: '/tmp/fixture-home' }, stdout: { write: text => { out += text; return true; } },
+        connectModel: async () => ({ ...result, connection: 'claude-cli-subscription', credentialRef: null, keyStored: null,
+          cli: { configDir: folder, delegate: [], governedUse: 'outside-installation' } }) });
+      expect(out).toContain(locale === 'en' ? 'Connected' : 'bağlandı');
+      expect(out).toContain(locale === 'en' ? 'Isolated one-shot model calls can use this connection.' : 'Yalıtılmış tek seferlik model çağrıları bu bağlantıyı kullanabilir.');
+      expect(out).toContain(locale === 'en' ? 'Governed chat and workers are not ready because the sign-in folder is outside deckent’s state.'
+        : 'Giriş klasörü deckent durum dizininin dışında olduğu için yönetilen sohbet ve işçiler hazır değil.');
+      expect(out).toContain('deckent models login --connection claude-cli-subscription');
+      expect(out).toContain('--config-dir');
+    }
   });
 
   it('the SDK exports the same application function', () => {

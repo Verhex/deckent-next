@@ -23,7 +23,7 @@ export function activeWorkModelNote(input: { readonly active: ActiveDo | null; r
   readonly nowMs: number }): string {
   const rows = [
     ...(input.active ? [`- /do ${title(input.active.title)}: ${input.active.phase === 'planning' ? 'planning' : 'waiting for the person\'s approval'}, ${elapsed(input.nowMs - input.active.sinceMs)}`] : []),
-    ...(input.deliveries ?? []).map(delivery => `- delivery ${title(delivery.title)}: waiting for the person's delivery decision (/deliver), ${elapsed(input.nowMs - delivery.sinceMs)}`),
+    ...(input.deliveries ?? []).map(delivery => `- delivery ${title(delivery.title)}: ${delivery.unknown ? 'the outcome of its sent command is not known yet' : 'waiting for the person\'s delivery decision'} (/deliver), ${elapsed(input.nowMs - delivery.sinceMs)}`),
     ...input.runs.map(({ run, sinceMs }) => `- Run ${run.runId} ${title(run.tasks.find(task => task.taskBrief?.task)?.taskBrief?.task ?? 'untitled')}: ${runState(run)}, ${elapsed(input.nowMs - sinceMs)}`),
   ];
   if (!rows.length) return '';

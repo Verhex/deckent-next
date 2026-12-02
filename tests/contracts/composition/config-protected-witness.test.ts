@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openSqliteLedger, withMcpPrincipal } from '#adapters/index.js';
@@ -19,9 +20,11 @@ async function setup() {
   const root = await mkdtemp(join(tmpdir(), 'config-witness-')); roots.push(root);
   const options = { env: { DECKENT_GLOBAL_HOME: join(root, 'global') } };
   await applyPolicyTemplateInstallation(root, 'installation');
-  openSqliteLedger(await prepareProductFile(resolveProductLayout({ projectRoot: root }), 'ledger', ['-wal', '-shm', '-journal']), getConfigFieldDefault('storage').sqlite).close();
+  const ledger = await prepareProductFile(resolveProductLayout({ projectRoot: root }), 'ledger', ['-wal', '-shm', '-journal']);
+  openSqliteLedger(ledger, getConfigFieldDefault('storage').sqlite).close();
   const principal = await resolveConfiguredConfigPrincipal(root, 'installation', options);
-  return { root, options, path: join(root, '.deckent/config.json'), command: { principal, scopeId: 'installation', layer: 'project' as const } };
+  const pins = () => { const db = new DatabaseSync(ledger, { readOnly: true }); try { return db.prepare('SELECT scope_id FROM scope_registry').all(); } finally { db.close(); } };
+  return { root, options, pins, path: join(root, '.deckent/config.json'), command: { principal, scopeId: 'installation', layer: 'project' as const } };
 }
 const refusal = (promise: Promise<unknown>) => promise.then(() => null, (error: { code?: string; params?: Record<string, unknown> }) => error);
 const witness = (value: boolean) => ({ attest: async () => value });
@@ -35,6 +38,8 @@ describe('configured config: protected roots need the person terminal witness', 
     }
     expect(await refusal(app.submit('unset', { ...f.command, keyPath: 'models.headless', commandId: 'u1' }))).toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     expect(await readFile(f.path, 'utf8')).toBe(before);
+    // Q1: the principal resolves on a read-only context, so the refused writer left no first-use scope pin (the applied write below adds it).
+    expect(f.pins()).toEqual([]);
     expect(await app.submit('set', { ...f.command, keyPath: 'max_workers', value: 2, commandId: 'n1' })).toMatchObject({ status: 'applied' });
   });
   it('with the witness the person writes a protected switch; the MCP actor is refused even when the process holds a terminal', async () => {

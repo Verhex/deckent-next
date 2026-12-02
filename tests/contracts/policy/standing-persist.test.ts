@@ -126,6 +126,24 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
     const test = shell('npm test');
     const view = await f.standing.persist({ scopeId: 's', principal: f.principal, pattern: test, sourceApprovalId: 'card' });
     await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: 'owned', reason: 'x' })).rejects.toMatchObject({ code: 'STANDING_NOT_FOUND' });
+    // Q1 stage 4 (Q2 revision): ownership is proved on one view; the grant is handed to someone else before the delete → refused, nothing removed.
+    const deps = (f.standing as unknown as { deps: ConstructorParameters<typeof PersistentStanding>[0] }).deps;
+    let raced = false;
+    const racing = new PersistentStanding({ ...deps, policy: { load: async () => { const document = await f.source.load(); if (!raced) { raced = true;
+      const file = await f.files(); await writeFile(f.policyPath, JSON.stringify({ ...file, revision: 'raced', grants: file.grants.map((grant: { id: string }) =>
+        grant.id === view.id ? { ...grant, principals: [{ issuer: 'another-host', subject: '4242' }] } : grant) }), { mode: 0o600 }); }
+      return document; } } });
+    await expect(racing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'raced' })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    expect((await f.files()).grants.find((grant: { id: string }) => grant.id === view.id)).toMatchObject({ principals: [{ issuer: 'another-host', subject: '4242' }] });
+    const restored = await f.files(); await writeFile(f.policyPath, JSON.stringify({ ...restored, grants: restored.grants.map((grant: { id: string }) =>
+      grant.id === view.id ? { ...grant, principals: [f.me] } : grant) }), { mode: 0o600 });
+    // Q1 stage 6 (Q2 scope): the person confirmed the grant on one view; it moves to another scope before the delete → refused on that view, kept.
+    const shown = (await f.source.load()).revision, moved = await f.files();
+    await writeFile(f.policyPath, JSON.stringify({ ...moved, revision: 'moved', grants: moved.grants.map((grant: { id: string }) => grant.id === view.id ? { ...grant, scopes: ['elsewhere'] } : grant) }), { mode: 0o600 });
+    await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'moved', revision: shown } as Parameters<PersistentStanding['revoke']>[0]))
+      .rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    expect((await f.files()).grants.find((grant: { id: string }) => grant.id === view.id)).toMatchObject({ scopes: ['elsewhere'] });
+    await writeFile(f.policyPath, JSON.stringify({ ...moved, revision: 'moved-back' }), { mode: 0o600 });
     await f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'Revoked at the CLI' });
     expect(await f.standing.list('s', f.me)).toEqual([]);
     expect((await f.decide('shell-narrow-mutating', test.key)).decision).toBe('require-approval');

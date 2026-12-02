@@ -1,3 +1,4 @@
+import { runProgressionLines, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
@@ -10,7 +11,7 @@ import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#s
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { liveWindowLines } from './live-windows.js';
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
-import type { WorkSurfaceLabels } from './workline-actions.js';
+import { pinWorkerOrdinal, showWorkerNumbering, workerDisplayOrdinal, type WorkSurfaceLabels } from './workline-actions.js';
 
 export interface JobWindowLabels {
   readonly locale: Locale; readonly completed: string; readonly deliveryCounts: string; readonly deliveryPatch: string; readonly deliveryNext: string; readonly detailsUnavailable: string; readonly acceptanceEvidence: string; readonly trackingFull: string;
@@ -27,7 +28,8 @@ export interface JobWindowLabels {
   readonly heldOver?: string;
 }
 export type JobWindowPresentation = Readonly<{ kind: 'job-window'; title: string; lines: readonly WindowLine[] }>
-  | Readonly<{ kind: 'job-picker'; title: string; rows: readonly (readonly Span[])[] }>;
+  | Readonly<{ kind: 'job-picker'; title: string; rows: readonly (readonly Span[])[];
+    projectDrawnRow?: (index: number) => { readonly spans: readonly Span[]; readonly onDrawn: (visibleText: string) => void } }>;
 
 /** Only projections, not hashes or command text, provide a run's human title. A generated id shows its head; a human task id stays whole (F2-6). */
 export function displayId(value: string): string { return shortId(value); }
@@ -70,7 +72,7 @@ export async function queueRowSummaries(run: RunView, read: WorklineLedgerPorts[
   const views = run.targetQueue?.records ?? [];
   return read && views.length ? read(views).catch(() => views.map(() => [])) : undefined;
 }
-export function runDetailLines(run: RunView, work: WorkSurfaceLabels, summaries?: readonly (readonly string[])[]): WindowLine[] {
+export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summaries?: readonly (readonly string[])[]): WindowLine[] {
   const labels = work.jobs!;
   const section = (title: string): WindowLine => ({ spans: [span(title, { bold: true, role: 'accent' })] });
   const field = (label: string, text: string, muted = false): WindowLine => ({ label: [span(label, { bold: true })], spans: [span(text, muted ? { role: 'muted' } : {})] });
@@ -80,6 +82,7 @@ export function runDetailLines(run: RunView, work: WorkSurfaceLabels, summaries?
   return [section(labels.state), { spans: [span(`[${runStateText(run, labels)}]`, { role: run.cancellationRequested ? 'warning' : 'accent' }), span(` · ${displayId(run.runId)}`, { role: 'muted' })] },
     ...(parked ? [{ spans: [span(reason ?? parked.reason, { role: 'warning' }), ...(parked.failureCode && labels.parkCode ? [span(` · ${fillTemplate(labels.parkCode, { code: parked.failureCode })}`, { role: 'muted' })] : []),
       ...(note && labels.parkNote ? [span(` · ${fillTemplate(labels.parkNote, { note })}`)] : [])] }] : []),
+    ...runProgressionLines(run, run.progression, labels.locale).map(text => ({ spans: [span(text)] })),
     section(labels.tasks), ...run.tasks.map((task, index) => ({ label: [span(taskLabel(index), { bold: true })], spans: [span(`[${fillTemplate(work.workerLine.card?.runPhases[task.phase] ?? task.phase, { count: 1 })}]`, { role: 'accent' }), span(` · ${displayId(task.id)}`, { role: 'muted' })] })),
     section(labels.attempts), ...run.tasks.map((task, index) => field(taskLabel(index), task.resultBrief?.attemptId ? displayId(task.resultBrief.attemptId) : labels.unknown, true)),
     section(labels.delivery), ...run.tasks.map((task, index) => ({ label: [span(taskLabel(index), { bold: true })], spans: task.resultBrief?.runDelivery
@@ -98,10 +101,14 @@ export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindow
   const projectSpans = (spans: readonly Span[]) => spans.flatMap(item => project(item.text).spans.map(part => ({ ...item, ...part })));
   const title = project(value.title).spans;
   if (value.kind === 'job-picker') {
-    const rows = value.rows.map(projectSpans);
+    const rows = value.rows.map(projectSpans), projectDrawnRow = value.projectDrawnRow;
     return <Window title={title} hints={work.window.pick} position={work.window.position} footerRows={ARROW_PICKER_ROWS + 2}
-      footer={active => <ArrowPicker rows={rows.map(row => row.map(item => item.text).join(''))} styledRows={rows} active={active}
-        onSelect={index => onAnswer(String(index))} onCancel={() => onAnswer(null)} />} />;
+      footer={(active, width) => <ArrowPicker rows={rows.map(row => row.map(item => item.text).join(''))} styledRows={rows} active={active}
+        {...(projectDrawnRow ? { maxColumns: width + 1 } : {})}
+        projectDrawnRow={projectDrawnRow && (index => {
+          const row = projectDrawnRow(index);
+          return { ...row, spans: projectSpans(row.spans) };
+        })} onSelect={index => onAnswer(String(index))} onCancel={() => onAnswer(null)} />} />;
   }
   return <Window title={title} body={value.lines.map(line => ({ ...line, spans: projectSpans(line.spans), ...(line.label ? { label: projectSpans(line.label) } : {}) }))}
     hints={work.jobs?.hints ?? work.window.pick} position={work.window.position} onClose={() => onAnswer(null)} />;
@@ -114,10 +121,10 @@ export async function pickRun(panel: WorklinePanel, execution: LocalExecution, l
     await panel.pick(execution, { kind: 'job-window', title: work.jobs!.runTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']); return null;
   }
   const choice = await panel.pick(execution, { kind: 'job-picker', title: cancellable ? work.jobs!.cancelPickerTitle : work.live!.runsTitle,
-    rows: runs.map(run => [span(runTitle(run, work.jobs!), { bold: true }), span(` [${runListStateText(run, work.jobs!)}]`, { role: 'accent' }), span(` · ${displayId(run.runId)}`, { role: 'muted' })]) }, runs.map((_, index) => String(index)));
+    rows: runs.map(run => [span(runTitle(run, work.jobs!), { bold: true }), span(` [${runListStateText(run, work.jobs!)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, work.jobs!.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })]) }, runs.map((_, index) => String(index)));
   if (choice === null || execution.signal.aborted) return null;
   // Refresh revision and cancellation eligibility after the choice; the service remains the authority at mutation time.
-  const selected = await ledger.inspectRun(runs[Number(choice)]!.runId);
+  const selected = await (ledger.inspectRunObservation ?? ledger.inspectRun)(runs[Number(choice)]!.runId);
   return selected && (!cancellable || (selected.state?.kind !== 'terminal' && !selected.cancellationRequested)) ? selected : null;
 }
 
@@ -127,8 +134,9 @@ const listWindow: JobWindowOpen = async (command, panel, execution, ledger, work
   const labels = work.jobs!, workers = command === 'workers' ? (await ledgerEntriesForWorkers(ledger, 'list')).filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker') : [];
   const runs = command === 'runs' ? await loadRunViewsForWatch(ledger) : [];
   const lines = command === 'workers' ? liveWindowLines('workers', { workers, runs: [] }, { live: work.live!, panel: work.panel, workerLine: work.workerLine }, Number.POSITIVE_INFINITY)
-    : runs.length ? runs.map(run => ({ spans: [span(runTitle(run, labels), { bold: true }), span(` [${runListStateText(run, labels)}]`, { role: 'accent' }), span(` · ${displayId(run.runId)}`, { role: 'muted' })] })) : [{ spans: [span(work.live!.empty, { role: 'muted' })] }];
+    : runs.length ? runs.map(run => ({ spans: [span(runTitle(run, labels), { bold: true }), span(` [${runListStateText(run, labels)}]`, { role: 'accent' }), ...runProgressionLines(run, run.progression, labels.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${displayId(run.runId)}`, { role: 'muted' })] })) : [{ spans: [span(work.live!.empty, { role: 'muted' })] }];
   const title = command === 'workers' ? work.panel.title : work.live!.runsTitle;
+  if (command === 'workers' && !execution.signal.aborted) showWorkerNumbering(ledger, workers);
   await panel.pick(execution, { kind: 'job-window', title, lines }, ['close']);
   if (command === 'runs') onSeen?.();
   return `${title}: ${command === 'workers' ? workers.length : runs.length}`;
@@ -139,18 +147,58 @@ const runWindow: JobWindowOpen = async (_command, panel, execution, ledger, work
   return run ? `${labels.runTitle}: ${runTitle(run, labels)} [${runStateText(run, labels)}]` : fillTemplate(labels.closed, { title: labels.runTitle });
 };
 const transcriptWindow: JobWindowOpen = async (_command, panel, execution, ledger, work) => {
-  const labels = work.jobs!, workers = (await ledgerEntriesForWorkers(ledger, 'transcript')).filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
-  if (!workers.length) {
+  const labels = work.jobs!, observed = await ledgerEntriesForWorkers(ledger, 'transcript');
+  const workers = observed.filter((row): row is WorkLedgerWorkerEntry => row.kind === 'worker' && Boolean(row.attempt));
+  if (!workers.length || execution.signal.aborted) {
     await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']);
     return fillTemplate(labels.closed, { title: labels.transcriptTitle });
   }
-  const choice = await panel.pick(execution, { kind: 'job-picker', title: labels.transcriptTitle, rows: workers.map(worker => [span(fillTemplate(work.workerLine.ordinal, { n: worker.ordinal ?? 1 }), { bold: true }),
-    span(` · ${worker.live?.model ?? worker.provider}`), span(` · ${displayId(worker.attempt!.attemptId)}`, { role: 'muted' })]) }, workers.map((_, index) => String(index)));
+  const ordinals = workers.map(worker => workerDisplayOrdinal(ledger, worker.attempt!, worker.ordinal));
+  const ordinalPrefix = work.workerLine.ordinal.split('{n}', 1)[0]!;
+  const rowSpans = (worker: WorkLedgerWorkerEntry, ordinal: number | undefined) => [
+    span(fillTemplate(work.workerLine.ordinal, { n: ordinal ?? worker.attempt!.attemptId }), { bold: true }),
+    span(` · ${worker.live?.model ?? worker.provider}`), span(` · ${displayId(worker.attempt!.attemptId)}`, { role: 'muted' })];
+  // A read may show a number after this picker opens and before this row is drawn.
+  const safeOrdinal = (index: number) => {
+    const planned = ordinals[index];
+    return workerDisplayOrdinal(ledger, workers[index]!.attempt!, planned) === planned ? planned : undefined;
+  };
+  const choice = await panel.pick(execution, { kind: 'job-picker', title: labels.transcriptTitle,
+    rows: workers.map((worker, index) => rowSpans(worker, ordinals[index])),
+    projectDrawnRow: index => {
+      const worker = workers[index]!, ordinal = safeOrdinal(index);
+      return { spans: rowSpans(worker, ordinal), onDrawn: visibleText => {
+        ordinals[index] = ordinal;
+        if (ordinal !== undefined && visibleText.startsWith(`${ordinalPrefix}${ordinal}`)) pinWorkerOrdinal(ledger, worker.attempt!, ordinal);
+      } };
+    },
+  }, workers.map((_, index) => String(index)));
   if (choice === null || execution.signal.aborted) return fillTemplate(labels.closed, { title: labels.transcriptTitle });
-  const worker = workers[Number(choice)]!, text = await ledger.inspectTranscript!(worker.attempt!);
-  await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [{ spans: [span(fillTemplate(work.transcriptHeader, { n: worker.ordinal ?? 1, attempt: displayId(worker.attempt!.attemptId), task: displayId(worker.taskId) }), { role: 'muted' })] },
+  const index = Number(choice), worker = workers[index]!, text = await ledger.inspectTranscript!(worker.attempt!);
+  const ordinal = safeOrdinal(index);
+  const ref = ordinal ?? worker.attempt!.attemptId;
+  const values = { n: ref, attempt: displayId(worker.attempt!.attemptId), task: displayId(worker.taskId) };
+  const headingPrefix = fillTemplate(work.transcriptHeader.split('{n}', 1)[0]!, values).replace(/\s/gu, '');
+  const heading: WindowLine = {
+    spans: [span(fillTemplate(work.transcriptHeader, values), { role: 'muted' })],
+    onDrawn: ordinal === undefined ? undefined : rows => {
+      if (execution.signal.aborted || safeOrdinal(index) !== ordinal) return;
+      const digits = String(ordinal), start = headingPrefix.length;
+      let next = start;
+      for (const row of rows) {
+        const before = row.precedingText.replace(/\s/gu, ''), visible = row.text.replace(/\s/gu, '');
+        if (!(before + visible).startsWith(headingPrefix)) continue;
+        const offset = before.length;
+        const end = Math.min(offset + visible.length, start + digits.length);
+        if (offset > next || end <= next || visible.slice(next - offset, end - offset) !== digits.slice(next - start, end - start)) continue;
+        next = end;
+      }
+      if (next === start + digits.length) pinWorkerOrdinal(ledger, worker.attempt!, ordinal);
+    },
+  };
+  await panel.pick(execution, { kind: 'job-window', title: labels.transcriptTitle, lines: [heading,
     ...text.split(/\r?\n/u).map(line => ({ spans: [span(line)], exact: true }))] }, ['close']);
-  return `${labels.transcriptTitle}: ${fillTemplate(work.workerLine.ordinal, { n: worker.ordinal ?? 1 })}`;
+  return `${labels.transcriptTitle}: ${fillTemplate(work.workerLine.ordinal, { n: ref })}`;
 };
 /** `onSeen`: the person opened a Run window (its id) or the Run list (no id); the session's active-work strip drops finished Runs then. */
 export const runJobWindow = (command: JobWindowCommand, panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels,

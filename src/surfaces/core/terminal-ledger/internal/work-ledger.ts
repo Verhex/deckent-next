@@ -1,4 +1,5 @@
-import type { RunView, WorkerObservation, WorkerObservationReport, WorkerSidecars } from '#engine/index.js';
+import type { ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import type { RunProgressionDiagnostic, RunView, WorkerObservation, WorkerObservationReport, WorkerSidecars } from '#engine/index.js';
 import type { AssistantUnit, ModelProviderLabel } from '#surfaces/core/terminal-render/index.js';
 
 export const WORK_LEDGER_SCHEMA_VERSION = 1;
@@ -45,7 +46,9 @@ export type WorkLedgerRunEntry = Readonly<{
   readonly scopeId: string;
   readonly revision: number;
   readonly cancellationRequested: boolean;
+  readonly runState: RunView['state'];
   readonly taskPhases: string;
+  readonly progression?: RunProgressionDiagnostic | undefined;
   readonly observedAtMs?: number;
 }>;
 
@@ -58,6 +61,8 @@ export type WorkLedgerWorkerEntry = Readonly<{
   readonly process: string;
   readonly provider: string;
   readonly authority: string;
+  /** Local selection provenance from the worker observation report. */
+  readonly sourceId?: string;
   readonly observedAtMs?: number;
   /** 1-based position in the observation report; `/transcript <n>` resolves against the same numbering. */
   readonly ordinal?: number;
@@ -87,7 +92,7 @@ function phaseSummary(run: RunView): string {
   return [...counts.entries()].map(([phase, count]) => `${phase}:${count}`).join(' ') || '—';
 }
 
-export function runViewToLedgerEntry(run: RunView, entryId: string): WorkLedgerRunEntry {
+export function runViewToLedgerEntry(run: ObservedRun, entryId: string): WorkLedgerRunEntry {
   return Object.freeze({
     schemaVersion: WORK_LEDGER_SCHEMA_VERSION,
     kind: 'run',
@@ -96,7 +101,9 @@ export function runViewToLedgerEntry(run: RunView, entryId: string): WorkLedgerR
     scopeId: run.scopeId,
     revision: run.revision,
     cancellationRequested: run.cancellationRequested,
+    runState: run.state,
     taskPhases: phaseSummary(run),
+    ...(run.progression ? { progression: run.progression } : {}),
   });
 }
 
@@ -112,7 +119,7 @@ function workerLive(files: WorkerSidecars | null): WorkerLiveActivity | null {
 }
 
 function workerToLedgerEntry(scopeId: string, worker: WorkerObservation, entryId: string,
-  context: { readonly ordinal?: number; readonly observedAtMs?: number } = {}): WorkLedgerWorkerEntry {
+  context: { readonly sourceId: string; readonly ordinal: number; readonly observedAtMs?: number }): WorkLedgerWorkerEntry {
   const live = workerLive(worker.files);
   return Object.freeze({
     schemaVersion: WORK_LEDGER_SCHEMA_VERSION,
@@ -123,8 +130,9 @@ function workerToLedgerEntry(scopeId: string, worker: WorkerObservation, entryId
     process: worker.process,
     provider: worker.provider,
     authority: worker.authority,
+    ...(context.sourceId === undefined ? {} : { sourceId: context.sourceId }),
     ...(context.observedAtMs === undefined ? {} : { observedAtMs: context.observedAtMs }),
-    ...(context.ordinal === undefined ? {} : { ordinal: context.ordinal }),
+    ordinal: context.ordinal,
     ...(worker.identity === undefined ? {} : { attempt: worker.identity }),
     ...(live ? { live } : {}),
   });
@@ -137,7 +145,7 @@ export function workerReportToLedgerEntries(report: WorkerObservationReport, idP
     for (const worker of source.workers) {
       const ordinal = index + 1;
       entries.push(workerToLedgerEntry(report.scopeId, worker, `${idPrefix}-w-${index++}`,
-        { ordinal, ...(Number.isSafeInteger(report.observedAt) ? { observedAtMs: report.observedAt } : {}) }));
+        { sourceId: source.id, ordinal, ...(Number.isSafeInteger(report.observedAt) ? { observedAtMs: report.observedAt } : {}) }));
     }
   }
   return entries;

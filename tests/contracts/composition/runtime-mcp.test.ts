@@ -1,3 +1,4 @@
+import { failEffectRecordWrite, observeToolOutcomes } from '../support/tool-producer.js';
 import { largeMcpTools } from '../../fixtures/mcp-large-tools.js';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -26,6 +27,10 @@ afterEach(async () => { await closeModeRuntimes(); await Promise.all(roots.splic
 const echo: McpLiveTool = { name: 'echo', description: 'Echo the arguments', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } };
 const slow = { name: 'slow', description: 'Never answers in time', inputSchema: { type: 'object', properties: {} }, behavior: 'slow' };
 const extra = { name: 'extra', description: 'Not pinned', inputSchema: { type: 'object', properties: {} } };
+const unresolvedKeyNotice = {
+  en: 'the key SERVICE_API_TOKEN could not be resolved. Check the selected vault and the project’s access to the key. Add the key to that vault only if you confirm it is absent.',
+  tr: 'SERVICE_API_TOKEN anahtarı çözümlenemedi. Seçilen kasayı ve projenin anahtara erişimini kontrol edin. Anahtarı o kasaya yalnızca orada olmadığını doğrularsanız ekleyin.',
+};
 function mcpFixture(mode: 'legacy' | 'dual' = 'dual', tools: unknown[] = [echo, slow]) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-mcp-turn-')); roots.push(root);
   const toolsFile = join(root, 'tools.json'), logFile = join(root, 'log.jsonl');
@@ -72,6 +77,22 @@ async function answered(f: Harness, turnId: string, decision: 'allow' | 'deny' |
   return { result, events };
 }
 
+it.skipIf(process.platform !== 'linux')('MCP producer requires a recorded outcome after a single send', async () => {
+  const m = mcpFixture('dual', [echo, { ...echo, name: 'lost', behavior: 'crash' }]), observed = observeToolOutcomes();
+  const f = await runtime({ extraGrants: mcpGrants() }); await f.start();
+  registry(f.project, { fx: m.entry() }); await approve(f.project, f.env);
+  for (const failWrite of [false, true]) {
+    if (failWrite) failEffectRecordWrite(f.ledger);
+    for (const tool of ['lost', 'echo']) {
+      f.state.script.push(call(`mcp__fx__${tool}`, { text: 'same' }), { content: 'Done.' });
+      await answered(f, `mcp-record-${tool}-${failWrite}`, 'allow');
+    }
+  }
+  expect(m.calls().map(call => call.name)).toEqual(['lost', 'echo', 'lost', 'echo']);
+  expect(f.rows('SELECT state FROM effect_intents ORDER BY rowid')).toEqual(['unknown', 'settled', 'claimed', 'claimed'].map(state => ({ state })));
+  expect(observed).toEqual(['ordinary', 'ok', 'uncertain', 'uncertain']);
+}, 60_000);
+
 describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime service (MCP-CLIENT)', () => {
   it('an approved server\'s pinned tool asks even under a policy allow; allow sends that call once, redacted; a tool added later is not offered', async () => {
     const m = mcpFixture();
@@ -114,7 +135,7 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     const expected = { kind: 'not-decided', name: 'missing', code: 'secret-unresolved', detail: 'SERVICE_API_TOKEN' };
     expect(missing.result.notices).toEqual([expected]); expect(requested(missing.events)).toEqual([]);
     expect(mcpStartNoticeSchema.parse(expected)).toEqual(expected);
-    for (const locale of ['en', 'tr'] as const) expect(renderMcpStartNotice(missing.result.notices[0]!, locale)).toContain('deckent secret set SERVICE_API_TOKEN --main');
+    for (const locale of ['en', 'tr'] as const) expect.soft(renderMcpStartNotice(missing.result.notices[0]!, locale)).toContain(unresolvedKeyNotice[locale]);
     const counts = [missing.result.notices.length];
     for (const [sessionId, suffix, expectedNotices] of [[sessionA, 'a2', []], [sessionB, 'b1', [expected]], [sessionB, 'b2', []]] as const) {
       f.state.script = [{ content: 'Same missing key.' }];
@@ -123,7 +144,7 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
       counts.push(next.result.notices.length);
       for (const locale of ['en', 'tr'] as const) {
         const lines = await mcpSlash(f.project, 'list', { runMcpCommand: runConfiguredMcpCommand } as unknown as CommandContext, { env: f.env }, locale);
-        expect(lines.join('\n')).toContain('deckent secret set SERVICE_API_TOKEN --main');
+        expect.soft(lines.join('\n')).toContain(unresolvedKeyNotice[locale]);
       }
     }
     expect(counts).toEqual([1, 0, 1, 0]);
@@ -555,10 +576,9 @@ describe('the MCP start notices and the sandbox refusal come from the catalog (p
       .toBe('MCP server fx did not start: docker needs its daemon socket, which is outside its sandbox; re-add the server with --realm host (it then runs unsandboxed). '
         + 'Its first-use card is not asked again until you run /mcp approve fx.');
     expect(renderMcpStartNotice(notice(null, 'trusted', { code: 'start-failed', detail: 'spawn ENOENT' }), 'en'))
-      .toBe('MCP server fx did not start: start-failed: spawn ENOENT. Its tools are not offered; /mcp reconnect fx tries it again.');
-    expect(renderMcpStartNotice(notice(null, 'launch', { code: 'start-failed' }), 'tr')).toBe('MCP sunucusu fx başlamadı: start-failed. İlk kullanım kartı /mcp approve fx çalıştırılana kadar yeniden sorulmaz.');
+      .toBe('MCP server fx could not start or make its tools available. Check its configuration in /mcp. Details: start-failed: spawn ENOENT. Its tools are not offered; /mcp reconnect fx tries it again.');
+    expect(renderMcpStartNotice(notice(null, 'launch', { code: 'start-failed' }), 'tr')).toBe('MCP sunucusu fx başlatılamadı veya araçlarını sunamadı. /mcp üzerinden yapılandırmasını kontrol edin. Ayrıntı: start-failed. İlk kullanım kartı /mcp approve fx çalıştırılana kadar yeniden sorulmaz.');
     expect(renderMcpStartNotice({ kind: 'not-recorded', name: 'fx' }, 'tr')).toBe('MCP sunucusu fx: bu hata kaydedilemedi; kartı yeniden sorulabilir.');
-    expect(renderMcpStartNotice({ kind: 'not-decided', name: 'fx', code: 'MCP_TRUST_STORE_UNAVAILABLE' }, 'en')).toBe('MCP server fx was not decided: MCP_TRUST_STORE_UNAVAILABLE.');
     const missing = { kind: 'not-decided' as const, name: 'fx', code: 'secret-unresolved', detail: 'SERVICE_API_TOKEN' };
     expect(mcpStartNoticeSchema.parse(missing)).toEqual(missing);
     expect(mcpStartNoticeSchema.safeParse({ ...missing, detail: 'SERVICE_API_TOKEN; injected command' }).success).toBe(false);
@@ -566,7 +586,62 @@ describe('the MCP start notices and the sandbox refusal come from the catalog (p
     expect(mcpStartNoticeSchema.safeParse({ ...missing, code: 'A'.repeat(65) }).success).toBe(false);
     expect(mcpStartNoticeSchema.safeParse({ ...missing, command: 'anything' }).success).toBe(false);
     expect(mcpStartNoticeSchema.safeParse(notice(null, 'trusted', { phase: 'decision' })).success).toBe(true);
-    for (const locale of ['en', 'tr'] as const) expect(renderMcpStartNotice(missing, locale)).toContain('deckent secret set SERVICE_API_TOKEN --main');
+    expect([renderMcpStartNotice(missing, 'en'), renderMcpStartNotice(missing, 'tr')]).toEqual([
+      `MCP server fx could not start because ${unresolvedKeyNotice.en}`,
+      `fx adlı MCP sunucusu başlatılamadı çünkü ${unresolvedKeyNotice.tr}`,
+    ]);
+  });
+  it.each([
+    ['SUBSCRIPTION_HOST_MCP_REFUSED',
+      'The tools from MCP server fx were withheld because this subscription chat requires a sandbox that enforces read-only access to the project. If a local stdio version and a usable sandbox are available, add it as a separate local entry with a different name in /mcp, choose “sandbox only”, and follow the usual trust approval steps. Tools from remote HTTP servers stay withheld in subscription chat.',
+      'Bu abonelik sohbeti, projeye yalnızca okuma erişimi sağlayan bir yalıtım alanı gerektirdiği için fx adlı MCP sunucusunun araçları sohbete sunulmadı. Sunucunun yerel bir stdio sürümü ve kullanılabilir bir yalıtım alanı varsa /mcp üzerinden farklı bir adla ayrı bir yerel kayıt ekleyin, “yalnız yalıtım alanı” seçeneğini seçin ve olağan güven onayı adımlarını izleyin. Uzak HTTP sunucularının araçları abonelik sohbetinde sunulmaz.'],
+    ['MCP_TRUST_STORE_UNAVAILABLE',
+      'Trust for MCP server fx could not be decided because its trust record could not be used. Ask the installation administrator to investigate. Details: MCP_TRUST_STORE_UNAVAILABLE.',
+      'Güven kaydı kullanılamadığı için fx adlı MCP sunucusu hakkında güven kararı verilemedi. Kurulum yöneticisinden sorunu incelemesini isteyin. Ayrıntı: MCP_TRUST_STORE_UNAVAILABLE.'],
+    ['MCP_SERVER_ENTRY_INVALID',
+      'The entry for MCP server fx is invalid. Review it in /mcp and correct its configuration. Details: MCP_SERVER_ENTRY_INVALID.',
+      'fx adlı MCP sunucusunun kaydı geçersiz. /mcp üzerinden kaydı inceleyin ve yapılandırmasını düzeltin. Ayrıntı: MCP_SERVER_ENTRY_INVALID.'],
+    ['secret-reference-in-project-file',
+      'MCP server fx could not start because shared project entries cannot reference secrets. Remove the reference from the shared entry and use a personal entry if the server needs a secret.',
+      'Paylaşılan proje kayıtları kasa anahtarlarına başvuramadığı için fx adlı MCP sunucusu başlatılamadı. Başvuruyu paylaşılan kayıttan kaldırın. Sunucunun kasa anahtarına ihtiyacı varsa kişisel bir kayıt kullanın.'],
+    ['secret-refused',
+      'MCP server fx could not start because a required secret was unavailable to this project. Check the selected vault and the project’s access to the key.',
+      'Gerekli bir kasa anahtarı bu proje için kullanılamadığından fx adlı MCP sunucusu başlatılamadı. Seçilen kasayı ve projenin anahtara erişimini kontrol edin.'],
+    ['secret-unresolved',
+      'MCP server fx could not start because a required key could not be resolved. Find the key in its /mcp entry, then check the selected vault and the project’s access to the key. Add the key to that vault only if you confirm it is absent.',
+      'Gerekli bir kasa anahtarı çözümlenemediği için fx adlı MCP sunucusu başlatılamadı. Anahtarı sunucunun /mcp kaydında bulun, ardından seçilen kasayı ve projenin anahtara erişimini kontrol edin. Anahtarı o kasaya yalnızca orada olmadığını doğrularsanız ekleyin.'],
+    ['failed',
+      'Trust for MCP server fx could not be decided. Review its entry in /mcp. If the problem persists, ask the installation administrator to check the cause. Details: failed.',
+      'fx adlı MCP sunucusu hakkında güven kararı tamamlanamadı. /mcp üzerinden kaydını inceleyin. Sorun sürerse kurulum yöneticisinden nedenini kontrol etmesini isteyin. Ayrıntı: failed.'],
+  ] as const)('explains the decision notice %s in both languages', (code, en, tr) => {
+    const notice = { kind: 'not-decided' as const, name: 'fx', code };
+    expect([renderMcpStartNotice(notice, 'en'), renderMcpStartNotice(notice, 'tr')]).toEqual([en, tr]);
+  });
+  it.each([
+    ['POLICY_CHANGE_TOO_LARGE', 'The policy change exceeds the size deckent can check. Ask an administrator to review the tool permissions.',
+      'Politika değişikliği deckent’ın denetleyebileceği boyutu aşıyor. Bir yöneticiden araç izinlerini incelemesini isteyin.'],
+    ['failed', 'The automatic tool grant could not be completed. Ask an administrator to review the policy.',
+      'Araçlara otomatik izin verilemedi. Bir yöneticiden politikayı incelemesini isteyin.'],
+  ] as const)('explains a refused automatic grant with reason %s', (reason, en, tr) => {
+    const notice = { kind: 'grant-refused' as const, name: 'fx', reason };
+    expect(renderMcpStartNotice(notice, 'en')).toBe(`MCP server fx is trusted, but its tools were not allowed: ${reason}. ${en} Calls to them are denied by policy.`);
+    expect(renderMcpStartNotice(notice, 'tr')).toBe(`MCP sunucusu fx güvenilir, ama araçlarına izin verilmedi: ${reason}. ${tr} Bu araçlara yapılan çağrılar politika tarafından reddedilir.`);
+  });
+  it.each([
+    ['sandbox-unavailable', 'MCP server fx could not start inside its sandbox. Check its sandbox configuration in /mcp.',
+      'MCP sunucusu fx yalıtım alanında başlatılamadı. /mcp üzerinden yalıtım ayarlarını kontrol edin.'],
+    ['MCP_SANDBOX_UNAVAILABLE', 'MCP server fx could not start inside its sandbox. Check its sandbox configuration in /mcp.',
+      'MCP sunucusu fx yalıtım alanında başlatılamadı. /mcp üzerinden yalıtım ayarlarını kontrol edin.'],
+    ['list-failed', 'deckent could not read the tool list from MCP server fx. Check that the server is responding in /mcp.',
+      'deckent, fx adlı MCP sunucusunun araç listesini okuyamadı. Sunucunun yanıt verip vermediğini /mcp üzerinden kontrol edin.'],
+    ['too-many-tools', 'The tool list for MCP server fx exceeded the limit deckent can read. Check the number of tools and how the server lists them before retrying.',
+      'fx adlı MCP sunucusunun araç listesi, deckent’ın okuyabileceği sınırı aştı. Yeniden denemeden önce araç sayısını ve sunucunun araçları nasıl listelediğini kontrol edin.'],
+    ['restart-limit', 'MCP server fx reached its restart limit. Check why it stops before retrying.',
+      'MCP sunucusu fx yeniden başlatma sınırına ulaştı. Yeniden denemeden önce neden durduğunu kontrol edin.'],
+  ] as const)('explains the undiagnosed start failure %s in both languages', (code, en, tr) => {
+    const notice = { kind: 'start-failed' as const, name: 'fx', failure: { phase: 'trusted' as const, code } };
+    expect(renderMcpStartNotice(notice, 'en')).toBe(`${en} Details: ${code}. Its tools are not offered; /mcp reconnect fx tries it again.`);
+    expect(renderMcpStartNotice(notice, 'tr')).toBe(`${tr} Ayrıntı: ${code}. Araçları sunulmuyor; /mcp reconnect fx yeniden dener.`);
   });
   it('MCP_SANDBOX_COMMAND_UNREACHABLE picks its sentence by diagnosis kind (role label and link target included)', () => {
     const message = (params: Record<string, string>, locale: Locale) => ErrorRegistry.get('MCP_SANDBOX_COMMAND_UNREACHABLE', locale, { name: 'fx', ...params })!.message;

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { immutableJsonObjectSchema, type RunExecutionSnapshot, type VerifiedPrincipal } from '#domain/index.js';
 import { modelInvocationProfileDigest, configuredInvocationProfiles, pinCurrentModelUse, sameModelUseOwner, connectedModelProfile, ModelBindingApplication, RunStoreError, RunReservationApplication } from '#engine/index.js';
-import { isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, createNativeCliWorkerProfile, withMcpPrincipal,
+import { isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, createNativeCliWorkerProfile, withMcpPrincipal, withLocalPrincipalChannel,
   headlessCapacityBinding, openSqliteInventoryReader, type SqliteAttemptStore, type NativeCliWorkerBinding } from '#adapters/index.js';
 import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
@@ -45,6 +45,9 @@ export function nativeWorkerAdmission(root: string, scopeId: string, options: Co
   };
   return {
     modelUse: {
+      async person() {
+        return (await withLocalPrincipalChannel(undefined, () => loadConfiguredScopeContext(root, scopeId, options, 'read'))).principal;
+      },
       async pin(execution: RunExecutionSnapshot, principal: VerifiedPrincipal, workerMode?: RunExecutionSnapshot['workerMode']): Promise<RunExecutionSnapshot> {
         if (!execution.tasks.some(row => isNativeCliWorkerProfile(row.profile))) return execution;
         await owner(principal);
@@ -55,7 +58,7 @@ export function nativeWorkerAdmission(root: string, scopeId: string, options: Co
           const sibling = await connectedModelProfile((await loadConfiguredScopeContext(root, scopeId, options, 'read')).config, scopeId, resolved.binding, model);
           const binding = sibling ? { ...resolved.binding, ...sibling } : resolved.binding, current = await nativeWorkerResource(root, scopeId, binding, options);
           if (current.profile.reference.providerId !== model.channelId || current.nativeId !== model.modelId) throw ErrorRegistry.createError('WORKER_MODEL_BINDING_MISMATCH');
-          const profile = createNativeCliWorkerProfile(resolved.base, { ...binding, modelUsePin: immutableJsonObjectSchema.parse(current.pin) });
+          const profile = createNativeCliWorkerProfile(resolved.base, { ...binding, modelUsePin: immutableJsonObjectSchema.parse(current.pin) }, resolved.dependencies);
           tasks.push({ ...task, profile: { ...profile, id: task.profile.id, version: task.profile.version } });
         }
         return { ...execution, tasks, ...(workerMode ? { workerMode } : {}) };

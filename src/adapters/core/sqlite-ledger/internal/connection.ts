@@ -1,5 +1,8 @@
 import type { DatabaseSync, DatabaseSyncOptions } from 'node:sqlite';
 import { createRequire } from 'node:module';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/index.js';
 import { CURRENT_LEDGER_VERSION, migrateLedger } from './schema.js';
 import { sqliteLedgerOptionsSchema, sqliteFailure, assertSqliteEngineSupported, type SqliteLedgerOptions } from './options.js';
@@ -49,3 +52,13 @@ export const openSqliteLedger = (path: string, options: SqliteLedgerOptions, mig
   companyId?: string) => openLedgerStore(path, options, 'write', migration, profiles, companyId);
 export const openSqliteLedgerReadOnly = (path: string, options: SqliteLedgerOptions) => openLedgerStore(path, options, 'read');
 export const openSqliteLedgerAnchor = (path: string, options: SqliteLedgerOptions) => openLedgerStore(path, options, 'anchor');
+/** The identity (`dev:ino`) of the file at the ledger path when read, so two reads can tell whether the path named the same file each time; null
+ * when the path cannot be read. */
+export const ledgerFileIdentity = (path: string) => lstat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, () => null);
+/** What a read that must leave no file behind opens: a WAL ledger (header byte 18 = 2) without both `-wal` and `-shm` as an `immutable` URI, so
+ * SQLite reads the file as it stands and creates neither (a read-only open would create both); any other ledger by its own path. */
+export function sidecarFreeLedgerPath(path: string): string {
+  const header = Buffer.alloc(1); // an unreadable file is left to the open's own error
+  try { const fd = openSync(path, 'r'); try { if (readSync(fd, header, 0, 1, 18) !== 1 || header[0] !== 2) return path; } finally { closeSync(fd); } } catch { return path; }
+  return existsSync(`${path}-wal`) && existsSync(`${path}-shm`) ? path : `${pathToFileURL(path).href}?immutable=1`;
+}
