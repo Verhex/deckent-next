@@ -64,6 +64,9 @@ describe('Shift+Tab / Alt+M ownership (T2 T-MODE-CYCLE)', () => {
     mounted.push(refused.instance);
     await until(() => failedRows.length > 0 && failedRows.at(-1)!.includes(unread), 'ready row naming the unread mode');
     expect(failedRows.every(row => row.includes(unread) && !row.includes('standard'))).toBe(true);
+    // A usage error reads nothing: the refused state stays.
+    refused.stdin.write('/mode bogus\r'); await until(() => refused.stdout.text.includes(worklineLabels('en', '').mode!.usage.slice(0, 40)), 'usage answer');
+    await settle(40); expect(failedRows.at(-1)).toContain(unread);
     refuse = false; refused.stdin.write('/mode\r');
     await until(() => (failedRows.at(-1) ?? '').includes('standard'), 'mode read again');
     expect(failedRows.at(-1)).not.toContain(unread);

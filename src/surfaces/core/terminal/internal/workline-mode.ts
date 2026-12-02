@@ -184,10 +184,16 @@ export function useWorklineMode(port: WorklinePermissionModePort | undefined, pu
     try {
       const result = await work();
       push(result.entries);
-      setView(result.view); setUnread(false);
+      // Only a real read clears a refused one: a usage answer reads nothing and hands back the null view it was given.
+      setView(result.view); if (result.view) setUnread(false);
       current.current = result.fullAccess; setFullAccess(result.fullAccess);
     } catch (error) { push([notice('error', errorText(error))]); await refresh(); }
   }, [errorText, push, refresh]);
+  // The /mode window reads through here, so the bottom row and the window share the same read (and a refused one).
+  const inspect = useCallback(async (): Promise<PermissionModeView> => {
+    if (!port) throw new Error(unavailable);
+    try { const next = await port.inspect(); setView(next); setUnread(false); return next; } catch (error) { setView(null); setUnread(true); throw error; }
+  }, [port, unavailable]);
   const run = useCallback(async (args: string) => {
     if (!port) { push([notice('error', unavailable)]); return; }
     await apply(() => runModeCommand(args, port, view, labels, current.current, { sessionId: sessionId() }));
@@ -205,7 +211,7 @@ export function useWorklineMode(port: WorklinePermissionModePort | undefined, pu
     try { await apply(() => selectPermissionModeStop(port, stop, labels, current.current, { sessionId: sessionId() })); } finally { stepping.current = false; }
   }, [apply, labels, port, push, sessionId, unavailable]);
   const stop = fullAccess ? 'full-access' as const : view?.supported ? permissionModeStop(view, false) : undefined;
-  return { mode: fullAccess ? 'full-access' as const : view?.supported ? sessionMode(view, false) : undefined, stop, unread: unread && !fullAccess, fullAccess: current, refresh, run, cycle, select, read };
+  return { mode: fullAccess ? 'full-access' as const : view?.supported ? sessionMode(view, false) : undefined, stop, unread: unread && !fullAccess, fullAccess: current, refresh, inspect, run, cycle, select, read };
 }
 /**
  * T2 T-MODE-CYCLE + TS-WINDOW: Shift+Tab (Alt+M where the console cannot report Shift+Tab) steps the mode only while the base layer owns the
