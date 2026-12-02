@@ -62,6 +62,8 @@ export type TurnDelta =
     readonly undo?: AgentToolUndo; readonly posture?: AgentShellPosture;
     /** v21 (Astra 2431): the card's fields as data and the preview cut's facts (the window never parses the preview). */
     readonly call?: AgentToolCardCall; readonly previewCut?: ApprovalPreviewCutFacts;
+    /** v32: the policy rule that asked (absent: the producer did not hold it). */
+    readonly rule?: string;
     /** T-APPROVAL-WINDOW: the call's tool name and engine target, taken by the client from the same call's `tool.started` (never a wire field). */
     readonly tool?: string; readonly target?: string | null }
   | { readonly kind: 'approval'; readonly phase: 'settled'; readonly callId: string; readonly approvalId: string;

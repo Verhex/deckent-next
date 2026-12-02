@@ -72,6 +72,8 @@ type ApprovalWindowInput = Readonly<{
   packagePreview?: ApprovalDecisionProjection | null; previewNotice?: string;
   /** T3 L4: a config-change approval's facts; its window speaks of the setting (scope, rule, undo) instead of a tool call. */
   config?: Readonly<{ action: 'set' | 'unset'; layer: 'project' | 'global'; keyPath: string; ruleId: string }> | undefined;
+  /** v32: the policy rule that asked (producer data); named under "why asked" before any tool-rule wording. */
+  rule?: string | undefined;
 }>;
 
 /** A server follows the registry rule: 1–32 lower-case chars, starts with a letter, single inner hyphens. Accept both the literal name
@@ -226,8 +228,10 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   } else {
     rows.push(lineOf(approvalTemplateLine(labels.scope, { project: p(input.project ?? '') }).spans, [], f.scope));
     // BeUser D-10: a catalog operation (no tool call, an effect-class risk) asks because of its catalog entry or the policy, not a tool rule.
-    const rule = (!call && cell && labels.risk[`effect-${cell.split(' · ')[0]}`] !== undefined && labels.rule['effect-operation']) || (cell && labels.rule[cell]) || labels.rule['unknown']!, mode = (input.mode && labels.mode[input.mode]) || labels.mode['unknown']!;
-    if (call || cell) rows.push(lineOf(approvalTemplateLine(labels.why, { rule, mode }).spans, [], f.why));
+    // The producer's deciding rule (a proposal's decision record) is named as it is; otherwise the tool rule in words, or "not named".
+    const rule = input.rule ? p(input.rule) : (!call && cell && labels.risk[`effect-${cell.split(' · ')[0]}`] !== undefined && labels.rule['effect-operation']) || (cell && labels.rule[cell]) || labels.rule['unknown']!,
+      mode = (input.mode && labels.mode[input.mode]) || labels.mode['unknown']!;
+    if (call || cell) { const why = approvalTemplateLine(labels.why, { rule, mode }); rows.push(lineOf(why.spans, why.fields, f.why)); }
   }
   // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
   // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.

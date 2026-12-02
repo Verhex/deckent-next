@@ -102,6 +102,10 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
       }
       const unknown = approvalCardLines(base({ tool: 'fixture_tool', risk: null }), work, '', null, {}, NOW);
       expect(unknown.find(line => line.startsWith(w.field.why))).toContain(w.rule['unknown']);
+      // v32: a chat proposal card whose producer names the deciding rule shows it on the first page, not the unknown wording.
+      const proposal = approvalCardLines(base({ tool: 'propose_work', risk: null, rule: 'first-run-mcp-propose-work' }), work, '', null, {}, NOW);
+      const named = proposal.find(line => line.startsWith(w.field.why))!;
+      expect(named).toContain('first-run-mcp-propose-work'); expect(named).not.toContain(w.rule['unknown']);
       // R9e: a plan's Run-create card (no call, cell or setting) leaves out the tool rule, risk and undo rows; its summary is the what.
       const plan = approvalCardLines(base({ runId: 'r', risk: null, summary: 'Tasks: 1\nDeclared budget ceiling: $2.00' }), work, '', null, { project: '/home/u/acme', mode: 'standart' }, NOW).join('\n');
       for (const field of ['why', 'risk', 'undo'] as const) expect(plan).not.toContain(w.field[field]);

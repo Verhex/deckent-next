@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ToolErrorClass } from '#capabilities/index.js';
 import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
 import { AI_PROPOSAL_TOOL_SPECS, agentToolResult, aiProposalToolDecision, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
-import { openLocalIntegrityAuthority, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
+import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
 import { CodedError, ErrorRegistry, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
@@ -64,6 +64,15 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       preview(result: RunPlanningResult) { return checked ?? render(result); },
     };
   }
+  /** The deciding rule of a run-create decision record; none when the record is absent or names no rule (a registry gate). Display only:
+   * an unreadable audit store leaves the card without it rather than withholding the card. */
+  async function decidingRule(path: string, sqlite: Parameters<typeof openReadOnlyAuditStore>[1], scope: string, eventId: string): Promise<string | undefined> {
+    try {
+      const store = await openReadOnlyAuditStore(path, sqlite);
+      try { const subject = store.load?.(scope, eventId)?.event.subject; return subject?.kind === 'authority-decision' ? subject.verdict.ruleId ?? undefined : undefined; }
+      finally { store.close(); }
+    } catch { return undefined; }
+  }
   /** One pending approval the AI's request opened: on this turn's stream, awaited, always settled once requested. */
   async function card(callId: string, approvalId: string, preview: string) {
     const context = await ai(), integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true);
@@ -75,8 +84,12 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       const record = verifyApproval(loaded, integrity);
       const { request } = record;
       const packages = request.schemaVersion === 3 && request.subject.kind === 'run-create' ? request.preview : undefined;
+      // The card names the rule that asked: a setting's own rule, or a plan's sealed run-create decision record (read only, by the verified subject's id).
+      const subject = request.schemaVersion === 1 ? null : request.subject;
+      const rule = subject?.kind === 'config-change' ? subject.ruleId
+        : subject?.kind === 'run-create' ? await decidingRule(await context.path(), context.config.storage.sqlite, scopeId, subject.decisionRecordId) : undefined;
       const event = { kind: 'approval.requested' as const, callId, approvalId, revision: record.revision, summary: request.summary,
-        preview: packages ? `${preview}\n${packages.text}` : preview, expiresAt: request.expiresAt };
+        preview: packages ? `${preview}\n${packages.text}` : preview, expiresAt: request.expiresAt, ...(rule ? { rule } : {}) };
       // A previously stored record still needs verification before the person's decision capability is minted.
       if (packages?.cut) throw refusal('NATIVE_WORKER_DEPENDENCIES_REFUSED');
       if (packages) assertPackageCard(event);

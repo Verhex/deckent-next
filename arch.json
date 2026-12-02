@@ -2218,6 +2218,7 @@
         "src/engine/core/run-proposal",
         "src/adapters/core/local-keyring",
         "src/adapters/core/approval-store",
+        "src/adapters/core/audit-store",
         "src/adapters/core/local-principal",
         "src/adapters/core/local-runtime-socket",
         "src/platform/core/errors",

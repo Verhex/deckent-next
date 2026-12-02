@@ -212,7 +212,7 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     expect(listed, s.evidence(listed)).toMatchObject({ card: false, status: 'ok' }); expect(JSON.parse(listed.text)).toMatchObject({ keyPath: 'language', choices: expect.arrayContaining(['en', 'tr']) });
     const no = await s.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny');
     expect(no, s.evidence(no)).toMatchObject({ card: true, status: 'error' }); expect(no.text).toContain('the person declined'); expect(config(s)['language']).toBeUndefined();
-    expect(cardOf(no.events)).toMatchObject({ summary: expect.stringContaining('language'), preview: 'Proposed by the AI in this conversation; you decide.' });
+    expect(cardOf(no.events)).toMatchObject({ summary: expect.stringContaining('language'), preview: 'Proposed by the AI in this conversation; you decide.', rule: 'ai-setting' });
     const yes = await s.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'allow');
     expect(yes, s.evidence(yes)).toMatchObject({ card: true, status: 'ok' }); expect(config(s)['language']).toBe('tr');
     expect(s.audit().filter(entry => entry.event.subject['kind'] === 'config-change').map(entry => [entry.event.principal, typeof entry.event.subject['approvalId']])).toEqual([[AI, 'string']]);
@@ -235,7 +235,7 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     const declinedWork = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny');
     expect(declinedWork, w.evidence(declinedWork)).toMatchObject({ card: true, status: 'error' }); expect(declinedWork.text).toContain('the person declined');
     expect(declinedWork.events.filter(event => event.kind === 'approval.requested')).toHaveLength(1);
-    expect(cardOf(declinedWork.events)).toMatchObject({ summary: expect.stringContaining('Plan · tasks: 1'), preview: expect.stringContaining('Proposed by the AI in this conversation; you decide.') });
+    expect(cardOf(declinedWork.events)).toMatchObject({ summary: expect.stringContaining('Plan · tasks: 1'), preview: expect.stringContaining('Proposed by the AI in this conversation; you decide.'), rule: 'first-run-mcp-propose-work' }); // v32: the rule as data
     expect(runsOf(w)).toEqual([]);
     expect(separateCalls()).toBe(1);
     expect(cardOf(declinedWork.events)?.preview).not.toContain('in the current conversation using your');
