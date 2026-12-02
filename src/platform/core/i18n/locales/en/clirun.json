@@ -41,6 +41,7 @@
   "cli.run.list.col.title": "Title",
   "cli.run.list.empty": "No Runs in scope {scope}. Start one with: deckent do --request <text>",
   "cli.run.list.footer": "{shown} of {total} Runs shown (waiting first, then newest). Details: deckent run inspect --id <short id>",
+  "cli.run.list.serviceStopped": "The local runtime service is not running: the Runs are shown as last recorded and are not updated until it starts again (deckent runtime restart).",
   "cli.run.pick.row": "{id} · {state} · {done}/{total} tasks accepted · {title}",
   "cli.run.inspect.request": "Request: {title}",
   "cli.run.inspect.more": "Internal records, hashes and every secret-gate path: --verbose",
