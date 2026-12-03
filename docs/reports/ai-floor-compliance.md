@@ -2418,7 +2418,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-turn/index.ts`: `a1855b1e86d68766c3d98e99dfd2bfff76172da0d2d40249ea8fe937373d05db`
 - `src/domain/core/agent-turn/internal/card-facts.ts`: `e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979`
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
-- `src/domain/core/agent-turn/internal/contract.ts`: `6cb78d50d5dee9a273016b9a68f9f467786994c8a69d77aaa56582e185a55a9f`
+- `src/domain/core/agent-turn/internal/contract.ts`: `a9bd66ae523ff8e052596b9f94854e4483625ebaf8171ccd645046e209f01451`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
 - `src/domain/core/approval/index.ts`: `5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b`
