@@ -30,7 +30,8 @@ async function delegationBlocked(root: string, scopeId: string, host: ProviderPa
 export function subscriptionPort(input: Readonly<{ root: string; policy: ProviderPanelHost; scopeId: string; options: ConfigLoadOptions; locale: Locale; errorText: (error: unknown) => string;
   connect: ProviderConnectHost & Required<Pick<ProviderConnectHost, 'login' | 'loginDir'>>; kindLabel: (id: string) => string; refusal: () => unknown; connectModel: Connect }>): ProviderSubscriptionPort {
   const { scopeId, options, locale, errorText, connect } = input, owned = new Map<string, string>();
-  const words: ProviderSubscriptionPort['words'] = { action: t('tui.provider.login.action', {}, locale), dirTitle: t('tui.provider.login.dirTitle', {}, locale),
+  const words: ProviderSubscriptionPort['words'] = { action: t('tui.provider.login.action', {}, locale), existingAction: t('tui.provider.login.existingAction', {}, locale),
+    existingQuestion: t('tui.provider.login.existingQuestion', {}, locale), existingKeys: t('tui.provider.login.existingKeys', {}, locale), dirTitle: t('tui.provider.login.dirTitle', {}, locale),
     dirOwned: t('tui.provider.login.dirOwned', {}, locale), dirOther: t('tui.provider.login.dirOther', {}, locale), otherTitle: t('tui.provider.login.otherTitle', {}, locale),
     otherHint: t('tui.provider.login.otherHint', {}, locale), otherAbsolute: t('tui.provider.login.otherAbsolute', {}, locale), banner: t('tui.provider.login.banner', {}, locale),
     retryKeys: t('tui.provider.login.retryKeys', {}, locale), consentTitle: t('tui.provider.login.consentTitle', {}, locale), consentNow: t('tui.provider.login.consentNow', {}, locale),
@@ -55,12 +56,14 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         { label: t('tui.provider.isolation.usableLabel', {}, locale), text: usable.length ? usable.join(', ') : t('tui.provider.isolation.noneUsable', {}, locale) },
         { label: t('tui.provider.field.next', {}, locale), text: t('tui.provider.isolation.next', {}, locale), tone: 'muted' }] };
     },
-    async prepare(kind) {
+    async prepare(kind, existing = false) {
       const dir = await connect.loginDir(kind, options).catch((error: unknown) => error as Error);
       if (dir instanceof Error) return { owned: null, title: t('tui.provider.login.refusedTitle', { kind: input.kindLabel(kind) }, locale), lines: [{ label: '', text: errorText(dir), tone: 'warning' }] };
       owned.set(kind, dir.owned);
-      return { owned: dir.owned, lines: [{ label: '', text: t('tui.provider.login.what', { kind: input.kindLabel(kind) }, locale) },
-        { label: t('tui.provider.login.twinLabel', {}, locale), text: `${twin(kind, null)} && deckent models connect --connection ${quoted(kind)} --scope ${quoted(scopeId)}`, tone: 'muted' }] };
+      // The shell twin is what the chosen action really runs: an existing sign-in is only connected (no `models login`, no browser).
+      const connectTwin = `deckent models connect --connection ${quoted(kind)} --scope ${quoted(scopeId)}`;
+      return { owned: dir.owned, lines: [{ label: '', text: existing ? t('tui.provider.login.existingWhat', { kind: input.kindLabel(kind) }, locale) : t('tui.provider.login.what', { kind: input.kindLabel(kind) }, locale) },
+        { label: t('tui.provider.login.twinLabel', {}, locale), text: existing ? connectTwin : `${twin(kind, null)} && ${connectTwin}`, tone: 'muted' }] };
     },
     async login(kind, configDir, method) {
       const label = input.kindLabel(kind);
