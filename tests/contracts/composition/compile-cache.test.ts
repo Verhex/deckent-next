@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -111,7 +111,9 @@ it('the CLI bootstrap reaches only the state-root and common units, the CLI and 
     await checked.release(); await checked.ended; expect({ said: checked.said(), names: (await readdir(cache)).filter(name => !name.startsWith('v')).sort() }).toEqual({ said: 'held unavailable', names: ['removing', expect.stringMatching(/^writers\.[0-9a-f]{16}$/u)] });
     // A `writers` that reappears during the removal (here a crashed late writer's, its process ended) is never a member: the removal completes and leaves it.
     const ended = execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }), crashed = join(cache, 'writers', `${ended}-1-late`);
-    await mkdir(dirname(crashed), { mode: 0o700 }); await writeFile(crashed, JSON.stringify({ schemaVersion: 1, pid: Number(ended), startedAtMs: 1 }), { mode: 0o600 });
+    // The waiting removal polls the records meanwhile: the record appears whole (renamed in), never as the empty file a plain write first creates.
+    const staged = join(home, 'late-record'); await writeFile(staged, JSON.stringify({ schemaVersion: 1, pid: Number(ended), startedAtMs: 1 }), { mode: 0o600 });
+    await mkdir(dirname(crashed), { mode: 0o700 }); await rename(staged, crashed);
     await stalled.release(); await stalled.ended; expect(stalled.said()).toBe('held unavailable');
     expect(await removal).toBe('removed'); expect([await readdir(cache), await readdir(dirname(crashed))]).toEqual([['writers'], [`${ended}-1-late`]]);
     // Astra 2876 R1: that leftover is coordination, never a member: the removed cache observes as absent, so a resumed effect proves `applied`.
