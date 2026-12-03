@@ -39,8 +39,10 @@ export function refreshedLock(lock, resolved) {
   return result;
 }
 export function assertResolved(expected, build, arches = BWRAP_ARCHES) {
-  for (const key of ['host', ...arches.map(arch => `sysroot-${arch}`)]) {
-    const path = key === 'host' ? 'host-packages.txt' : `${key.slice(8)}/sysroot-packages.txt`;
+  // Host build tools float (only sysroots are pinned), as in build-bwrap's check mode: the image's base packages the build does not
+  // upgrade may lag the resolved host closure, so only the sysroot closures must match.
+  for (const key of arches.map(arch => `sysroot-${arch}`)) {
+    const path = `${key.slice(8)}/sysroot-packages.txt`;
     const actual = readFileSync(join(build, 'out', path), 'utf8').trim().split('\n').filter(Boolean);
     if (JSON.stringify(actual) !== JSON.stringify(expected[key])) throw new Error(`BWRAP_REFRESH_CLOSURE_DRIFT: ${key}`);
   }
@@ -93,6 +95,11 @@ export function refresh({ root = ROOT, out, execute = run }) {
   };
   build('build-record', true); build('build-check', false);
   const checked = json(join(scratch, REFRESH_PATHS[0]));
+  // The recording build writes back the host closure it installed; when that equals the base lock nothing is published (the generated
+  // runtime identity is derived from the lock alone).
+  if (JSON.stringify(checked) === JSON.stringify(lock)) {
+    writeFileSync(join(out, 'result.json'), JSON.stringify({ changed: false }) + '\n'); return { changed: false };
+  }
   const evidenceUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
     ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : 'local retained refresh directory';
   writeFileSync(join(out, 'PR-BODY.md'), refreshBody(lock, checked, evidenceUrl));

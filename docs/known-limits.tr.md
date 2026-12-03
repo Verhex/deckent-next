@@ -302,8 +302,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   deposunu değiştirmek veya (alpha.55.1) `deckent config set|unset`, terminalin `/config` penceresi, `init registry --apply` ya da
   `coding template --apply` ile korumalı bir ayarı değiştirmek, isteği yapan sürecin girişi ve çıkışı etkileşimli bir terminalde değilse ya da süreç bir yapay zekâ ajanı işareti
   taşıyorsa `AUTHORITY_WITNESS_REQUIRED` ile reddedilir; MCP aktörü her zaman reddedilir ve hiçbir şey karara bağlanmaz, denetime
-  yazılmaz ya da değişmez. Zaten açık modlar arasında geçiş runtime servisinden geçer; servis, başlatma ortamı yapay zekâ ajanı işareti
-  taşıyan bir istek sahibi süreci de reddeder; daha sıkı bir moda geçişi de (beta.2.2'de izin verilmesi planlanıyor). *Etki:* `echo ANAHTAR | deckent secret set AD`, bir betikten, boru hattından ya da `--json` ile
+  yazılmaz ya da değişmez. Zaten açık modlar arasında geçiş runtime servisinden geçer; servis, başlatma ortamı yapay zekâ ajanı ya da CI
+  işareti taşıyan bir istek sahibi sürecin daha geniş bir moda geçişini reddeder. beta.2.2'den beri böyle işaretli bir süreç gerçek bir terminalde
+  kendi modunu yine de daha sıkı yapabilir (mevcut moddan geniş olmayan bir mod, kayıtlı tam erişim başlangıç modundan yalnız
+  standart, "düzenlemeleri de sor" kapatılmadan, oturumluk tam erişime geçiş hiçbir zaman); bu geçiş her geçiş gibi denetime yazılır. *Etki:* `echo ANAHTAR | deckent secret set AD`, bir betikten, boru hattından ya da `--json` ile
   `deckent config set <korumalı anahtar>`, bir betikten çağrılan SDK ve yapay zekâ araçları bu değişiklikleri artık yapamaz; bunlar
   için henüz bir onay isteği yolu yok. *Geçici çözüm:* `deckent secret set AD --main` (ya da `--project`; gizli istem),
   `deckent secret store`, `deckent config set <anahtar> <değer>` ya da terminalin `/provider`, `/config` ve mod değiştirmesini kendi
@@ -572,7 +574,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   da yalıtılmış `claude-cli-subscription` bağlantısıyla kendi Claude aboneliğinizle planlayabilir. Brain kendi, deckent'e ait giriş
   dizinine (`headless/logins/claude`, yedeğe girmez) `deckent models login --connection claude-cli-subscription` ile giriş yapar,
   sizin `~/.claude` dizininiz kullanılmaz; `--config-dir` başka bir dizin seçer. Terminalin `/provider` penceresi de aynısını yapar
-  (alpha.60): önce giriş dizinini gösterir, terminali CLI'ın kendi girişine devreder (Ctrl+C durdurur; kayıttaki süre sınırı bitirir),
+  (alpha.60): önce giriş dizinini gösterir, terminali CLI'ın kendi girişine devreder (Ctrl+C durdurur; kayıttaki süre sınırı bitirir; beta.2.2'den
+  itibaren kendi menü eylemi "Mevcut girişi bağla (yeni giriş yok)" deckent dizinindeki mevcut girişi, gösterdiği kabuk satırı `deckent models connect --connection claude-cli-subscription` gibi yeni giriş olmadan bağlar;
+  sizin belirttiğiniz dizin yine giriş yapar, CLI yolu `--config-dir`),
   bağlar, sonra sizden başka kimin bu girişi kullanabileceğini sorar (ilk bağlantı varsayılanı siz + AI; bağlı MCP istemcileri
   aynı AI aktörüdür; yalnız kişiye daraltabilirsiniz, system ayrı onay ister). Yalnız deckent'in bubblewrap
   korumalı alanının çalıştığı yerde (Linux ve WSL) çalışır, bkz. [çekirdek katmanlar](#çekirdek-katmanlar); yoksa `/provider` Claude
@@ -1544,7 +1548,7 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   `params.found` olarak taşır; dal ve havuz listeleri `inspection.maxPageSize`'da hâlâ sessizce kesilir; ikinci
   kimlik okumasında yoğun bir daemon hiç imaj önermez. *Yol:* listenin ulaşmadığı imaj için
   `deckent config set execution.docker.imageId '"sha256:…"'`; `deckent config explain execution` şemayı gösterir.
-- **Kurulum teklifi yalnız çıplak `deckent` içindir.** Kurulumsuz bir klasörde `deckent --full-access` ve `deckent terminal`
+- **Kurulum teklifi yalnız çıplak `deckent` içindir** (`--lang` ile ya da onsuz; rehberli kurulum bu dili korur). Kurulumsuz bir klasörde `deckent --full-access` ve `deckent terminal`
   `TERMINAL_SCOPE_REQUIRED` vermeye devam eder. *Yol:* çıplak `deckent` ya da `deckent init` çalıştırın.
 - **Monitor okuyamadığı kapsamın adını yalnız `monitor inspect-scope-diagnostics` iznine sahip izleyiciye gösterir.** Bu izleyici
   (v13: kurucu yönetici; yeni kurulumda ya da `deckent init policy --upgrade` sonrası) reddedilen ya da okunamayan her kapsamı adı ve

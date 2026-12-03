@@ -440,13 +440,13 @@ describe.skipIf(process.platform !== 'linux')('Shift+Tab mode cycle in a real ps
   }, 180_000);
 
   it('U5-S5: Shift+Tab visits a closed mode, y opens it once, then the service changes the mode', async () => {
-    // In a terminal marked as an AI agent, the service refuses even a switch between open modes (it reads the peer's launch environment): the
-    // first step does not advance, no card opens and nothing is audited.
+    // In a terminal marked as an AI agent (the service reads the peer's launch environment) the stricter step standard → careful is applied and
+    // audited (#191); the next step towards the closed full auto is refused: no card opens and nothing more is audited.
     const g = await modeProject('no-set-grant');
     await startRuntime(g.projectRoot, g.env);
     const marked = await inPty(g.projectRoot, { ...g.env, CLAUDECODE: '1' }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],
-      [MARKED_REFUSAL, '/exit\r', 'fresh']]);
-    expect([marked.timeout, marked.status, plain(marked.output).includes('Mode: standard → careful'), plain(marked.output).includes('Open full auto'), subjects(g).map(subject => subject['kind'])], marked.output).toEqual([undefined, 0, false, false, []]);
+      ['Mode: standard → careful', SHIFT_TAB], [MARKED_REFUSAL, '/exit\r', 'fresh']]);
+    expect([marked.timeout, marked.status, plain(marked.output).includes('Mode: standard → careful'), plain(marked.output).includes('Open full auto'), subjects(g).map(subject => subject['kind'])], marked.output).toEqual([undefined, 0, true, false, ['permission-mode-change']]);
     const f = await modeProject('no-set-grant');
     await startRuntime(f.projectRoot, f.env);
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', SHIFT_TAB],

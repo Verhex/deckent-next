@@ -65,9 +65,10 @@ type WorkerPlanMode = { readonly mode: 'standart' | 'full-auto'; readonly askEdi
 
 // Card presentation reads the same policy-owned mode; composition never evaluates bindings itself.
 export function agentCallPermissionMode(policy: unknown, principal: VerifiedPrincipal, scopeId: string): PermissionMode {
-  const mode = effectivePermissionMode(policy, principal, scopeId).mode;
-  return mode === 'full-access' ? 'standart' : mode ?? 'standart';
+  return turnPermissionMode(effectivePermissionMode(policy, principal, scopeId).mode ?? 'standart');
 }
+/** How a turn reads a stored mode: a stored full-access is only the next launch's start mode, so a turn not launched in full access runs standart. */
+export const turnPermissionMode = (mode: PermissionMode): PermissionMode => mode === 'full-access' ? 'standart' : mode;
 
 export interface AgentToolCallRequest {
   readonly principal: VerifiedPrincipal;

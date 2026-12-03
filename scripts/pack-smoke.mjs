@@ -3,7 +3,8 @@
 //   version  `deckent --version` (bin link, shebang, build identity next to the bundle)
 //   mcp      `deckent-mcp` stdio: initialize + tools/list
 //   client   `deckent mcp add --realm host` against the installed `deckent-mcp`: refused off a terminal (--yes too), trusted and pinned after its
-//            two cards on a terminal (lazy MCP client SDK, cross-spawn, pinning)
+//            two cards on a terminal (lazy MCP client SDK, cross-spawn, pinning); the fixture has no policy, so the optional tool grant is
+//            refused POLICY_UNAVAILABLE and the command truthfully exits 1
 //   runtime  `deckent runtime serve` → ready → `runtime describe` (N-API peer_credentials.node next to the bundle, SO_PEERCRED) → SIGTERM
 //   extensions separate public overlay distribution: service + MCP execute, detached restart, replay, policy deny and unregistered refusal
 //   terminal start contract: TTY `deckent` workline (lazy ink/react/yoga render: banner, Ready, composer placeholder, no line prompt; Ctrl+C
@@ -112,15 +113,19 @@ if (want('version') && report.checks.install?.ok !== false) {
 
 const mcpInput = [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'pack-smoke', version: '1' } } },
   { jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }].map(line => JSON.stringify(line)).join('\n') + '\n';
-let toolCount = null;
-if (want('mcp') && report.checks.install?.ok !== false) {
+// One initialize + tools/list read of the installed `deckent-mcp`, shared by the mcp check and the client check's pin count.
+let mcpListing = null;
+const listMcpTools = () => mcpListing ??= (() => {
   const project = fixture('mcp-project');
   const result = run([bin('deckent-mcp'), '--project', project], { cwd: project, input: mcpInput, timeout: 30_000 });
   const lines = result.stdout.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return {}; } });
   const init = lines.find(line => line.id === 1), list = lines.find(line => line.id === 2);
-  toolCount = Array.isArray(list?.result?.tools) ? list.result.tools.length : null;
+  return { init, toolCount: Array.isArray(list?.result?.tools) ? list.result.tools.length : null, stderr: result.stderr.trim().slice(-600) };
+})();
+if (want('mcp') && report.checks.install?.ok !== false) {
+  const { init, toolCount, stderr } = listMcpTools();
   record('mcp', init?.result?.serverInfo?.name === 'deckent' && init.result.serverInfo.version === manifest.version && toolCount > 0,
-    { serverInfo: init?.result?.serverInfo ?? null, tools: toolCount, stderr: result.stderr.trim().slice(-600) });
+    { serverInfo: init?.result?.serverInfo ?? null, tools: toolCount, stderr });
 }
 
 
@@ -212,9 +217,10 @@ if (want('terminal') && report.checks.install?.ok !== false) await terminalCheck
 
 /** MCP client trust (owner A48-D5/D6, alpha.48): a personal `mcp add` is its trust decision, made on a person's terminal. Off a terminal it is
  * refused, `--yes` included, before anything is written; on a terminal the two trust cards (start it to read its tools, then pin them) answered
- * yes make the installed `deckent-mcp` a trusted server with every tool pinned (lazy MCP client SDK, cross-spawn, pinning). */
+ * yes make the installed `deckent-mcp` a trusted server with every tool pinned (lazy MCP client SDK, cross-spawn, pinning). The fixture has no
+ * installed policy, so the grant that follows trust is refused POLICY_UNAVAILABLE and the command exits 1 with the server still trusted. */
 async function clientCheck() {
-  const project = fixture('client-project'), server = realpathSync(bin('deckent-mcp'));
+  const project = fixture('client-project'), server = realpathSync(bin('deckent-mcp')), { toolCount } = listMcpTools();
   const argv = ['mcp', 'add', '--json', '--realm', 'host', 'self', '--', node, server, '--project', project];
   const piped = run([bin('deckent'), 'mcp', 'add', '--yes', ...argv.slice(2)], { cwd: project, timeout: 60_000 });
   const refused = piped.status === 2 && `${piped.stdout}${piped.stderr}`.includes('MCP_APPROVAL_NEEDS_TERMINAL') && !existsSync(join(home, '.deckent', 'mcp.json'));
@@ -235,9 +241,9 @@ async function clientCheck() {
   for (let at = answered.text.lastIndexOf('{'); at >= 0 && value === null; at = at > 0 ? answered.text.lastIndexOf('{', at - 1) : -1) {
     try { value = JSON.parse(answered.text.slice(at).trim()); } catch { /* an inner brace: keep looking back */ }
   }
-  const trusted = answered.status === 0 && !answered.timedOut && answered.cards === cards.length && value?.trust === 'trusted' && value.pinnedTools > 0
-    && (toolCount === null || value.pinnedTools === toolCount);
-  record('client', refused && trusted, { piped: { status: piped.status, refused, stderr: piped.stderr.trim().slice(-300) },
+  const trusted = answered.status === 1 && value?.grant?.status === 'refused' && value.grant.reason === 'POLICY_UNAVAILABLE' && !answered.timedOut && answered.cards === cards.length && value?.trust === 'trusted' && value.pinnedTools > 0
+    && toolCount > 0 && value.pinnedTools === toolCount;
+  record('client', refused && trusted, { tools: toolCount, piped: { status: piped.status, refused, stderr: piped.stderr.trim().slice(-300) },
     terminal: { status: answered.status, timedOut: answered.timedOut, cards: answered.cards, result: value, tail: answered.text.slice(-400) } });
 }
 if (want('client') && report.checks.install?.ok !== false) await clientCheck();

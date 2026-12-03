@@ -303,7 +303,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `init registry --apply` or `coding template --apply` is refused
   with `AUTHORITY_WITNESS_REQUIRED` unless the requesting process has its input and output on an interactive terminal and carries no
   AI-agent marker; the MCP actor is always refused, and nothing is decided, audited or written. Switching between modes that are already
-  open goes through the runtime service, which also refuses a requesting process whose launch environment carries an AI-agent marker, even a switch to a stricter mode (planned to be allowed in beta.2.2). *Impact:*
+  open goes through the runtime service, which refuses a wider switch from a requesting process whose launch environment carries an AI-agent or CI marker. Since beta.2.2 such a
+  marked process at a real terminal may still make its own mode stricter (a mode no wider than the current one, from a stored full-access start
+  mode only standart, "ask for edits too" not turned off, never a session full-access switch); that switch is audited like any other. *Impact:*
   `echo KEY | deckent secret set NAME`, `deckent config set <protected key>` from a script, a pipe or with `--json`, the SDK called from a
   script and AI tools can no longer make these changes, and there is no approval-request path for them yet. *Workaround:* run
   `deckent secret set NAME --main` (or `--project`; hidden prompt), `deckent secret store`, `deckent config set <key> <value>` or the
@@ -575,7 +577,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   deckent-owned login directory (`headless/logins/claude`, never backed up) with `deckent models login --connection
   claude-cli-subscription`, not your `~/.claude`; `--config-dir` names another directory. The terminal's `/provider` does the same
   (alpha.60): it shows the login directory first, hands the terminal to the CLI's own sign-in (Ctrl+C stops it; the registry time
-  bound ends it), connects, then asks who besides you may use the login (first connect defaults to you + AI; connected MCP
+  bound ends it), connects (or, from beta.2.2, its own menu action "Connect the existing sign-in (no new sign-in)" connects the sign-in already in
+  deckent's directory, as `deckent models connect --connection claude-cli-subscription` does, the shell line it shows; a directory you name still signs in, `--config-dir` is the CLI route), then asks who besides you may use the login (first connect defaults to you + AI; connected MCP
   clients share that AI actor; you may narrow to person-only, and system needs its own consent). It runs only where
   deckent's bubblewrap sandbox works (Linux and WSL), see [core layers](#core-layers); without it `/provider` shows the Claude
   sign-in row disabled with that reason and lists the providers usable instead. Alpha.62 added text chat; since alpha.63
@@ -1543,7 +1546,7 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   and `params.found`; branch and pool lists are still cut at `inspection.maxPageSize` without saying so; a busy
   daemon at the second identity read offers none. *Workaround:* `deckent config set execution.docker.imageId '"sha256:…"'` sets an
   image the list did not reach; `deckent config explain execution` shows the schema.
-- **The setup offer is made only for bare `deckent`.** In a folder with no installation, `deckent --full-access` and `deckent terminal`
+- **The setup offer is made only for bare `deckent`** (with or without `--lang`, which the guided setup keeps). In a folder with no installation, `deckent --full-access` and `deckent terminal`
   keep `TERMINAL_SCOPE_REQUIRED`. *Workaround:* run bare `deckent` or `deckent init`.
 - **The monitor names a scope it could not read only to a viewer holding `monitor inspect-scope-diagnostics`.** That viewer (v13:
   the founding administrator, fresh or after `deckent init policy --upgrade`) sees each refused or failed scope by id and reason (in the text and the window the first five, then one "…and K more" line

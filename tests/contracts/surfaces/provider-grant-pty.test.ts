@@ -83,7 +83,7 @@ it('solo: listing the models asks the first-use card; y records the sealed grant
     expect(binding).toContain(message);
     expect(binding).not.toMatch(/Disconnect the connection|Bağlantıyı kesin|deckent (?:models|init|secret|recovery)\b|`/u);
     const claude = words((await inPty(loginFixture, home, env, `claude-${locale}`, [
-      [signIn, 'Claude'], [`${locale === 'en' ? 'filter' : 'filtre'}: Claude`, '\r', 'fresh'], [locale === 'en' ? 'Sign in with its CLI and connect…' : "CLI'ıyla giriş yap ve bağla…", '\r', 'next'],
+      [signIn, 'Claude'], [`${locale === 'en' ? 'filter' : 'filtre'}: Claude`, '\r', 'fresh'], [locale === 'en' ? 'Sign in with its CLI (new sign-in), then connect…' : "CLI'ıyla yeni giriş yap ve bağla…", '\r', 'next'],
       [locale === 'en' ? 'Login directory' : 'Giriş dizini', '\r', 'next'],
       ['FIXTURE-CLI-LOGIN: completed', ''], [locale === 'en' ? 'Who may use this login now:' : 'Bu girişi şu an kim kullanabilir:', '\u0003']])).output);
     expect(claude).toContain('FIXTURE-CLI-LOGIN: completed');

@@ -62,6 +62,18 @@ describe.skipIf(process.platform === 'win32')('conditional two-file authority wr
     }
   });
 
+  it('bounds the exact bytes before the audit hook: a change too large to publish runs no beforePublish and leaves files and archive as they were', async () => {
+    const f = await fixture();
+    const preimage = [await readFile(join(f.root, 'policy.json'), 'utf8'), await readFile(join(f.root, 'bindings.json'), 'utf8')];
+    const many = Array.from({ length: 200 }, (_, index) => ({ ...binding, id: `b-${index}` }));
+    let audited = 0;
+    await expect(f.source.updateAuthority(() => ({ write: { policy: null, bindings: bindings('b2', many), order: 'policy-first', beforePublish: () => { audited += 1; } },
+      result: null }), 'k'.repeat(64))).rejects.toMatchObject({ code: 'POLICY_FILE_TOO_LARGE' });
+    expect(audited).toBe(0); expect(await f.entries()).toEqual([]);
+    expect([await readFile(join(f.root, 'policy.json'), 'utf8'), await readFile(join(f.root, 'bindings.json'), 'utf8')]).toEqual(preimage);
+    expect((await readdir(f.root)).sort()).toEqual(['bindings.json', 'policy.json']);
+  });
+
   it('writes only the file that changes, keeps the legacy bindings-only update and its conflict code, and archives a keyless write too', async () => {
     const f = await fixture();
     await f.source.updateAuthority(() => ({ write: { policy: policy('p2', [grant]), bindings: null, order: 'policy-first' }, result: null }));

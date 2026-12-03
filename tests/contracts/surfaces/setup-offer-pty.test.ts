@@ -226,10 +226,11 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await f.empty()).toEqual({ root: [], home: [] });
   }, 120_000);
 
-  it('Yes opens guided setup. Leaving it unfinished keeps the setup explanation and exits 1, even with a readable scope', async () => {
+  it('Yes opens guided setup (also for `deckent --lang en`, which the setup keeps). Leaving it unfinished keeps the setup explanation and exits 1, even with a readable scope', async () => {
     await access(cli);
     const f = await fixture(true);
-    const run = await f.pty('yes-close', [[CARD, 'y'], ['Continue in English?', '\u001b']]);
+    // A Turkish system with `--lang en`: the global option still offers setup, in English, and the guided setup asks in English too.
+    const run = await f.pty('yes-close', [[CARD, 'y'], ['Continue in English?', '\u001b']], { LANG: 'tr_TR.UTF-8' }, ['--lang', 'en']);
     expect(run.timeout, run.output.slice(-2000)).toBeUndefined();
     expect(run.output).toContain(`Folder: ${f.root}`);
     // One Ink owner at a time: the card closed before the setup window drew its title.

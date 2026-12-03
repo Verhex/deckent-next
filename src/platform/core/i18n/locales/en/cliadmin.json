@@ -37,6 +37,7 @@
   "error.BACKUP_SET_UNREADABLE": "This user cannot read the recovery set {path} (permission denied); nothing was changed. As the owner of the set, allow reading (chmod 700 on the folder, chmod 600 on its files), then rerun the same command.",
   "error.BACKUP_PASSPHRASE_REQUIRED": "No passphrase was given, so the set was not opened. Type it at the hidden prompt in a terminal or pipe it on standard input (never as an argument), then rerun the same command.",
   "error.BACKUP_MANIFEST_INVALID": "The recovery set was modified: its files no longer match its manifest, so it is not used. Nothing was restored or changed; use another set.",
+  "cli.admin.card.hintsUnselected": "↑↓ choose, then Enter confirms · Esc cancel",
   "cli.admin.card.apply": "Apply",
   "cli.admin.card.cancel": "Cancel",
   "cli.admin.card.cancelled": "Cancelled; nothing was changed.",
