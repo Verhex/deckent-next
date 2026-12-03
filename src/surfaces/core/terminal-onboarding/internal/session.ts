@@ -54,13 +54,16 @@ const awaitedImage = (snapshot: OnboardingSnapshot, steps: readonly OnboardingSt
 export const firstSignedInHost = (snapshot: OnboardingSnapshot): string | null => snapshot.hosts.find(row => row.cli === 'found' && row.login === 'found')?.id ?? null;
 /** One answer/apply at a time. Reobserve changes applicability, while the answered prefix remains counted. */
 export function createOnboardingSession(port: OnboardingPort, initial: OnboardingSnapshot, revisit = false, focus?: OnboardingFocus, signal?: AbortSignal) {
-  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [];
+  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0;
   const deferred = new Set<string>();
   const model = (): OnboardingPresentation => {
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
       .filter(row => !completed.includes(row.id) && !deferred.has(row.id) && (focus === 'model' ? row.id === 'core:model'
         : focus !== 'workers' || row.kind === 'work' || row.kind === 'ready' || /^(work|execution):/u.test(row.id)));
-    return { schemaVersion: 1, steps, completed: completed.length, total: completed.length + steps.length + awaitedImage(snapshot, steps), snapshot };
+    // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done: the total never shrinks.
+    const remaining = steps.length + awaitedImage(snapshot, steps), total = Math.max(shown, completed.length + remaining);
+    shown = total;
+    return { schemaVersion: 1, steps, completed: total - remaining, total, snapshot };
   };
   // Settling forgets settled deferrals and reconciles parked intents on the current snapshot (no second observation at open).
   const settle = async () => {

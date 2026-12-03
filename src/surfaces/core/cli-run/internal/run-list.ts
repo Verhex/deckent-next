@@ -1,4 +1,4 @@
-import { emit, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { emit, isCodedError, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { formatAgo } from '#surfaces/core/cli-human/index.js';
 import { cliMode, cliTableStyle, renderCliTable } from '#surfaces/core/cli-human/index.js';
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
@@ -27,10 +27,19 @@ export async function runList(values: ReadonlyMap<string, string>, json: boolean
   if (!scope) return;
   const limit = Number(values.get('--limit') ?? REGISTRY.list.runsShown);
   const observations = new Map<string, RunProgressionDiagnostic>();
-  const all = await readScopeRuns(context, scope.scopeId, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); }), runs = all.slice(0, limit);
+  // For a person a stopped service (no endpoint: LOCAL_RUNTIME_UNAVAILABLE) does not hide the record: each Run is read in this process through the
+  // control read, the same reader the pickers use. `--json` keeps the typed refusal (as `runtime status` does), and any other failure still refuses.
+  let stopped = false;
+  const { inspectRun, inspectRunControl } = context;
+  const reader: RunCommandContext = !json && inspectRun && inspectRunControl ? { ...context, inspectRun: (root, query, options, answerTaskId) =>
+    inspectRun(root, query, options, answerTaskId).catch(error => {
+      if (!isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE')) throw error;
+      stopped = true; return inspectRunControl(root, query, options, answerTaskId);
+    }) } : context;
+  const all = await readScopeRuns(reader, scope.scopeId, data => { if (data.run && data.progression) observations.set(data.run.runId, data.progression); }), runs = all.slice(0, limit);
   const refused = await refusedRequests(context, scope.scopeId);
   emit({ schemaVersion: 1 as const, scopeId: scope.scopeId, runs, refused, progression: runs.flatMap(run => observations.get(run.runId) ?? []) }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => terminalSafeText([
-    ...scopeLine(scope, locale),
+    ...scopeLine(scope, locale), ...(stopped ? [t('cli.run.list.serviceStopped', {}, locale)] : []),
     ...(data.runs.length ? [renderRunTable(data.runs, context, locale, observations), t('cli.run.list.footer', { shown: data.runs.length, total: all.length }, locale)]
       : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]),
     ...data.runs.flatMap(run => runProgressionLines(run, observations.get(run.runId), locale, shownId(run.runId, data.runs.map(row => row.runId)))),
