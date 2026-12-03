@@ -1537,7 +1537,7 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   and `params.found`; branch and pool lists are still cut at `inspection.maxPageSize` without saying so; a busy
   daemon at the second identity read offers none. *Workaround:* `deckent config set execution.docker.imageId '"sha256:…"'` sets an
   image the list did not reach; `deckent config explain execution` shows the schema.
-- **The setup offer is made only for bare `deckent`.** In a folder with no installation, `deckent --full-access` and `deckent terminal`
+- **The setup offer is made only for bare `deckent`** (with or without `--lang`, which the guided setup keeps). In a folder with no installation, `deckent --full-access` and `deckent terminal`
   keep `TERMINAL_SCOPE_REQUIRED`. *Workaround:* run bare `deckent` or `deckent init`.
 - **The monitor names a scope it could not read only to a viewer holding `monitor inspect-scope-diagnostics`.** That viewer (v13:
   the founding administrator, fresh or after `deckent init policy --upgrade`) sees each refused or failed scope by id and reason (in the text and the window the first five, then one "…and K more" line
