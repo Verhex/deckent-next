@@ -11,7 +11,7 @@ pid, terminal = pty.fork()
 if pid == 0:
     os.chdir(spec['cwd'])
     os.execve(spec['argv'][0], spec['argv'], spec['env'])
-seen, answers, deadline, mark, sent = b'', list(spec['answers']), time.time() + 30, 0, []
+seen, answers, deadline, mark, sent = b'', list(spec['answers']), time.time() + spec['deadline'], 0, []
 while time.time() < deadline:
     ready, _, _ = select.select([terminal], [], [], 0.05)
     if ready:
@@ -33,10 +33,11 @@ sys.stdout.write(json.dumps({ 'code': os.waitstatus_to_exitcode(status), 'output
 `;
 
 export interface TerminalAnswer { readonly when: string; readonly send: string; readonly ready?: string }
-/** Runs `argv` (argv[0] an absolute executable) on its own PTY; output is stdout and stderr as the terminal showed them, CR LF normalized. */
-export function runInTerminal(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv, answers: readonly TerminalAnswer[] = []): Promise<{ code: number; output: string; answered: readonly string[] }> {
+/** Runs `argv` (argv[0] an absolute executable) on its own PTY; output is stdout and stderr as the terminal showed them, CR LF normalized.
+ * `deadlineSeconds`: the hang guard after which the command is killed (exit -9). */
+export function runInTerminal(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv, answers: readonly TerminalAnswer[] = [], deadlineSeconds = 30): Promise<{ code: number; output: string; answered: readonly string[] }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', ['-c', DRIVER, JSON.stringify({ argv, cwd, env, answers })], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('python3', ['-c', DRIVER, JSON.stringify({ argv, cwd, env, answers, deadline: deadlineSeconds })], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     child.stdout.on('data', chunk => { out += String(chunk); }); child.stderr.on('data', chunk => { err += String(chunk); });
     child.once('error', reject);
