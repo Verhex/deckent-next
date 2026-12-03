@@ -164,13 +164,15 @@ export class FilePolicySource implements PolicySource, PermissionModeBindingsSto
     const before = side(policy.data, bindings);
     const after = side(files.find(file => file.resource === 'policy')!.next ?? policy.data, files.find(file => file.resource === 'bindings')!.next ?? bindings);
     const entryName = key !== undefined ? archiveKeyName(key) : `r-${createHash('sha256').update(`${before.revision}\0${after.revision}`).digest('hex').slice(0, 32)}.json`;
+    // The exact bytes are bounded before `beforePublish`: a change too large to publish records no audit event and no first key.
+    const encoded = files.map(file => file.next === null ? null : Buffer.from(`${JSON.stringify(file.next, null, 2)}\n`, 'utf8'));
+    for (const [index, file] of files.entries()) if ((encoded[index]?.length ?? 0) > this.options.maxBytes) throw new PolicyFileError('POLICY_FILE_TOO_LARGE', file.resource);
     await write.beforePublish?.();
     const temporaries = new Map<string, string>();
     try {
-      for (const file of files) {
-        if (file.next === null) continue;
-        const bytes = Buffer.from(`${JSON.stringify(file.next, null, 2)}\n`, 'utf8');
-        if (bytes.length > this.options.maxBytes) throw new PolicyFileError('POLICY_FILE_TOO_LARGE', file.resource);
+      for (const [index, file] of files.entries()) {
+        const bytes = encoded[index];
+        if (bytes === null || bytes === undefined) continue;
         const temporary = join(dirname(file.path), `.${basename(file.path)}.${randomUUID()}.tmp`);
         const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
         temporaries.set(file.path, temporary);
