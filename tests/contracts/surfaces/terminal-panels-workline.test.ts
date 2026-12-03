@@ -98,6 +98,17 @@ describe('settings windows in the workline', () => {
     expect(calls).toEqual([['full-auto', 'r0', false]]);
     await until(() => !frameOf(view).includes('Permission mode'), 'window closed');
     expect(view.stdout.text).toContain('CYCLED std->auto');
+    // After a refused first read the row says so; a successful read in the /mode window, closed with Esc (nothing changed), reaches the row.
+    let refuse = true; const second = modePort(false);
+    const refused = mountWorkline({ labels: { ...labels, mode: { ...MODE_LABELS, unread: 'MODE-UNREAD' } }, panels: { ports: {}, labels: terminalPanelLabels('en') },
+      permissionMode: { ...second.port, inspect: async () => { if (refuse) throw new Error('MODE-READ-REFUSED'); return second.port.inspect(); } } });
+    mounted.push(refused.instance);
+    await until(() => frameOf(refused).includes('MODE-UNREAD'), 'unread mode on the row');
+    refuse = false; refused.stdin.write(`/mode${ENTER}`);
+    await until(() => frameOf(refused).includes('Permission mode'), 'mode window read'); await settle(60);
+    refused.stdin.write(ESC); await until(() => !frameOf(refused).includes('Permission mode'), 'mode window closed');
+    await until(() => !frameOf(refused).includes('MODE-UNREAD'), 'the window read reaches the row');
+    expect(frameOf(refused).split('\n').find(row => row.startsWith('scope ·'))).toContain('std'); expect(second.calls).toEqual([]);
   });
   it('rich terminal (I-1): a typed /config argument opens the config window with the one-time note and never shows the typed text', async () => {
     const texts: string[] = [], modelInputs: unknown[] = [];

@@ -1,6 +1,6 @@
 import { openingGate } from '#surfaces/core/terminal-kit/index.js';
 import { stripVTControlCharacters } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CLEAR_VISIBLE_SCREEN, clearVisibleScreen, resolveWorklinePalette, startupFrame, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, writeStartup, type WorklineStartup } from '#surfaces/core/terminal/index.js';
 import { terminalStartupLabels } from '#surfaces/core/terminal-labels/index.js';
 import { terminalConfigSchema, TERMINAL_BANNERS, TERMINAL_THEMES } from '#adapters/index.js';
@@ -10,7 +10,7 @@ import { createElement } from 'react';
 import { Box, measureElement, Text, type DOMElement } from 'ink';
 import { openTerminalHost, openTerminalShell } from '#surfaces/core/terminal-host/index.js';
 import { displayWidth } from '#surfaces/core/terminal-composer/index.js';
-import { useTerminalHandover } from '#surfaces/core/terminal-render-ink/index.js';
+import { useTerminalHandover, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { runTerminalWorkline } from '#surfaces/core/terminal/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { settle, until } from '../support/workline-harness.js';
@@ -24,28 +24,50 @@ const startup = (locale: 'en' | 'tr', options: Partial<WorklineStartup> = {}, as
   ({ clear: true, banner: 'full', ...terminalStartupLabels(locale, facts, ascii), ...options });
 const plain = resolveWorklinePalette('none');
 
-it('opening and closing a slash window repeatedly releases resize listeners and stays within the stream limit', async () => {
-  let text = '';
+it('opening and closing a slash window repeatedly adds no resize listener to the stream and releases all of them', async () => {
+  let text = '', offset = 0;
   const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { text += String(chunk); done(); } }), { isTTY: true, columns: 100, rows: 30 });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+  const screen = new BeuserScreenRenderer({ columns: 100, rows: 30, scrollback: 100 }, 1_000_000);
   const baseline = stdout.listenerCount('resize'); let peak = baseline;
   stdout.on('newListener', event => { if (event === 'resize') peak = Math.max(peak, stdout.listenerCount('resize') + 1); });
-  const labels = { ...worklineLabels('en', ''), windows: SLASH_WINDOW_TEST_LABELS }, controller = new AbortController();
+  const labels = { ...worklineLabels('en', ''), windows: SLASH_WINDOW_TEST_LABELS }, controller = new AbortController(), title = labels.windows.reasoning.title;
+  // The listener count no longer moves with a window, so the drawn screen says when the window is open or closed.
+  const windowShown = async (shown: boolean, label: string) => {
+    for (let attempt = 0; attempt < 500; attempt++) {
+      await screen.write(Buffer.from(text.slice(offset).replaceAll('\n', '\r\n'))); offset = text.length;
+      if (screen.snapshot().text.includes(title) === shown) return;
+      await settle(10);
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  };
   const host = await openTerminalHost({ palette: plain, stdout: stdout as never, stdin: stdin as never, view: () => createElement(Text, null, 'ready') });
   const running = runTerminalWorkline({ labels, shell: { host, take: () => ({ draft: null, queued: [], armedAt: null }) }, palette: plain, signal: controller.signal,
     context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 'scope', systemPrompt: 'system', historyMessages: 40,
     completeTurn: async () => 'unused', errorText: String, decisionArmMs: 0 });
   try {
     await host.flushed(); await settle(80);
-    const closed = stdout.listenerCount('resize');
+    const closed = stdout.listenerCount('resize'); peak = closed;
+    // The root's own: Ink's, the root's one size measurement and the resize frame's; no view adds one.
+    expect(closed - baseline).toBeLessThanOrEqual(3);
     for (let index = 0; index < 12; index++) {
-      text = ''; stdin.write('/reasoning\r'); await until(() => text.includes(labels.windows!.reasoning.title), 'reasoning window'); await host.flushed();
-      stdin.write('\u001b'); await until(() => stdout.listenerCount('resize') === closed, 'closed window listeners released'); await host.flushed();
+      stdin.write('/reasoning\r'); await windowShown(true, 'reasoning window'); await host.flushed();
+      stdin.write('\u001b'); await windowShown(false, 'reasoning window closed'); await host.flushed();
       expect(stdout.listenerCount('resize')).toBe(closed);
     }
-    expect(peak).toBeLessThanOrEqual(stdout.getMaxListeners());
+    // Every view that follows the size shares one stream listener, so an open window never brings the stream nearer its limit.
+    expect(peak).toBe(closed);
   } finally { controller.abort(); await host.close(); await running; }
   expect(stdout.listenerCount('resize')).toBe(baseline);
+  // A stream that reports no size is measured as Ink measures it (its terminal-size fallback, here the environment), never as a fixed 80×24.
+  vi.stubEnv('COLUMNS', '120'); vi.stubEnv('LINES', '40');
+  let drawn = '';
+  const bare = Object.assign(new Writable({ write(chunk, _encoding, done) { drawn += String(chunk); done(); } }), { isTTY: true });
+  const keys = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return keys; }, ref() { return keys; }, unref() { return keys; } });
+  const Probe = () => { const size = useTerminalSize(); return createElement(Text, null, `SIZE ${size.columns}x${size.rows}`); };
+  const sized = await openTerminalHost({ palette: plain, stdout: bare as never, stdin: keys as never, view: () => createElement(Probe) });
+  try { await until(() => drawn.includes('SIZE '), 'size probe'); expect(drawn).toContain('SIZE 120x40'); }
+  finally { await sized.close(); vi.unstubAllEnvs(); }
 });
 // Owner-approved mark-art.json, pasted here as an independent art oracle (B11-MARK).
 const smallMark = [

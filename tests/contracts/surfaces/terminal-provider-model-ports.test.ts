@@ -970,7 +970,9 @@ it('K13: text invocability never mints agent readiness; the model and provider s
     expect((await port.inspect()).notes.join('\n')).toContain(unknown.choices[0]!.detail);
     state = { state: 'unknown', reason: 'NATIVE_AGENT_CLI_UNAVAILABLE' };
     const unchecked = await subscriptionModelView(plain, port, locale);
-    expect(unchecked.choices[0]!.detail).toContain(t('headless.agent.unknown.cli', {}, locale));
+    // Owner (beta.2.2): a connection not yet verified for this scope and model says it is verified on first use, not "unknown".
+    expect(unchecked.choices[0]!.detail).toBe(t('headless.agent.readiness.firstUse', {}, locale));
+    expect(unchecked.choices[0]!.detail).not.toContain(t('headless.agent.unknown.cli', {}, locale));
     expect(unchecked.choices[0]!.detail).not.toContain(t('headless.agent.reason.NATIVE_AGENT_CLI_UNAVAILABLE', {}, locale)); expect(unchecked.choices[0]!.blocked).toBeNull();
     state = { state: 'unavailable', reason: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' };
     expect((await subscriptionModelView(plain, port, locale)).choices[0]!.blocked).toContain(t('headless.agent.reason.NATIVE_AGENT_PLUGIN_UNEXPECTED', {}, locale));
