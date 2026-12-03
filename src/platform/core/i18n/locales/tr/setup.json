@@ -76,6 +76,7 @@
   "setup.reason.environmentReady": "Ortam destekleniyor ({platform}).",
   "setup.reason.nodeBelowFloor": "Ortam destekleniyor ({platform}), ancak Node.js desteklenen sürümden eski; güncelleyin.",
   "setup.reason.languageConfigured": "Dil zaten ayarlı ({language}).",
+  "setup.reason.languageConfiguredSession": "Kayıtlı dil {language}; bu oturumda {session} kullanılıyor.",
   "setup.reason.languageDetected": "Algılanan dil: {language}.",
   "setup.reason.languageChosen": "{language} dili kaydedilecek.",
   "setup.reason.scopeConfigured": "Bu klasör zaten \"{scope}\" kapsamını kullanıyor.",
