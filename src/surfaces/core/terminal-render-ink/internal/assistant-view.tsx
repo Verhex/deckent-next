@@ -1,6 +1,7 @@
-import { Box, Text, useAnimation, useWindowSize } from 'ink';
+import { Box, Text, useAnimation } from 'ink';
 import { SystemTrustedClock, type TrustedClock } from '#platform/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
+import { useTerminalSize } from './window-size.js';
 import type { ToolResultSummary } from '#surfaces/core/terminal-kit/index.js';
 import type { ActiveTool, AssistantUnit, FooterUnit, Narration, ToolGroupStep, ToolUnit, TurnStage, WaitingView } from '#surfaces/core/terminal-render/index.js';
 import { useRenderGlyphs } from './glyphs.js';
@@ -123,7 +124,7 @@ function toolGroupSummary(steps: readonly ToolGroupStep[], labels: AssistantRend
 }
 
 function useBodyWidth(): number {
-  const { columns } = useWindowSize();
+  const { columns } = useTerminalSize();
   return Math.max(12, (columns || 80) - INDENT);
 }
 

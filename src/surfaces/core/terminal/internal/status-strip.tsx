@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Text, useAnimation, useWindowSize } from 'ink';
+import { Text, useAnimation } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
-import { projectHumanPickerText, useRenderGlyphs, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
+import { projectHumanPickerText, useRenderGlyphs, useHumanTextSecrets, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { spanStyle } from '#surfaces/core/terminal-render-ink/index.js';
 import { fitStatusRow, worklineStatusSegments, type StatusSegment, type WorklineStatusLabels } from '#surfaces/core/terminal-render/index.js';
 import type { PermissionMode } from '#domain/index.js';
@@ -38,7 +38,7 @@ export function StatusStrip({ target, model, provider, state, busy, queued, noti
   // Mask the complete identity before splitting or dropping it; a known secret can span both names.
   const projected = projectHumanPickerText(identity, known).label;
   const unchanged = projected === identity;
-  const { columns } = useWindowSize();
+  const { columns } = useTerminalSize();
   const { frame } = useAnimation({ interval: 120, isActive: busy });
   const [since, setSince] = useState<number | null>(null);
   useEffect(() => { setSince(busy ? Date.now() : null); }, [busy]);

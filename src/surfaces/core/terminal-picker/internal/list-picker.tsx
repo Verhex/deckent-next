@@ -5,10 +5,10 @@
  * fixed height at every level, with or without a filter and a blocked row's reason (`LIST_PICKER_EMBEDDED_CHROME_ROWS` + its page).
  */
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { Box, Text, useInput, useWindowSize, type Key } from 'ink';
+import { Box, Text, useInput, type Key } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { useCardCopyOptions, useWindowLayer, useWindowReserve, useWindowInputGuard, WINDOW_PRIORITY } from '#surfaces/core/terminal-window/index.js';
-import { cells, fillTemplate, truncateEnd, wrapCells, modelProviderSpans, useRenderGlyphs, spanStyle } from '#surfaces/core/terminal-render-ink/index.js';
+import { cells, fillTemplate, truncateEnd, wrapCells, modelProviderSpans, useRenderGlyphs, spanStyle, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { ARROW_PICKER_ROWS } from './arrow-picker.js';
 import { PICKER_INITIAL, pickerActionOf, pickerFirstRow, pickerReduce, pickerView, type PickerOutcome, type PickerResult, type PickerState, type PickerTree, type PickerView } from './picker-core.js';
 
@@ -91,7 +91,7 @@ export function ListPicker(props: {
   readonly guarded?: (state: PickerState) => boolean;
   readonly keys?: { current: ((input: string, key: Key) => boolean) | null };
 }): ReactNode {
-  const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useWindowSize();
+  const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = size.columns || FALLBACK_COLUMNS, terminalRows = size.rows || FALLBACK_ROWS;
   const reserved = useWindowReserve() ?? 8;
   const embedded = props.embedded ?? false;
