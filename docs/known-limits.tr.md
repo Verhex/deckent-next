@@ -302,8 +302,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   deposunu değiştirmek veya (alpha.55.1) `deckent config set|unset`, terminalin `/config` penceresi, `init registry --apply` ya da
   `coding template --apply` ile korumalı bir ayarı değiştirmek, isteği yapan sürecin girişi ve çıkışı etkileşimli bir terminalde değilse ya da süreç bir yapay zekâ ajanı işareti
   taşıyorsa `AUTHORITY_WITNESS_REQUIRED` ile reddedilir; MCP aktörü her zaman reddedilir ve hiçbir şey karara bağlanmaz, denetime
-  yazılmaz ya da değişmez. Zaten açık modlar arasında geçiş runtime servisinden geçer; servis, başlatma ortamı yapay zekâ ajanı işareti
-  taşıyan bir istek sahibi süreci de reddeder; daha sıkı bir moda geçişi de (beta.2.2'de izin verilmesi planlanıyor). *Etki:* `echo ANAHTAR | deckent secret set AD`, bir betikten, boru hattından ya da `--json` ile
+  yazılmaz ya da değişmez. Zaten açık modlar arasında geçiş runtime servisinden geçer; servis, başlatma ortamı yapay zekâ ajanı ya da CI
+  işareti taşıyan bir istek sahibi sürecin daha geniş bir moda geçişini reddeder. beta.2.2'den beri böyle işaretli bir süreç gerçek bir terminalde
+  kendi modunu yine de daha sıkı yapabilir (mevcut moddan geniş olmayan bir mod, kayıtlı tam erişim başlangıç modundan yalnız
+  standart, "düzenlemeleri de sor" kapatılmadan, oturumluk tam erişime geçiş hiçbir zaman); bu geçiş her geçiş gibi denetime yazılır. *Etki:* `echo ANAHTAR | deckent secret set AD`, bir betikten, boru hattından ya da `--json` ile
   `deckent config set <korumalı anahtar>`, bir betikten çağrılan SDK ve yapay zekâ araçları bu değişiklikleri artık yapamaz; bunlar
   için henüz bir onay isteği yolu yok. *Geçici çözüm:* `deckent secret set AD --main` (ya da `--project`; gizli istem),
   `deckent secret store`, `deckent config set <anahtar> <değer>` ya da terminalin `/provider`, `/config` ve mod değiştirmesini kendi

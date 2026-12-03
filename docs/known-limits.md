@@ -303,7 +303,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `init registry --apply` or `coding template --apply` is refused
   with `AUTHORITY_WITNESS_REQUIRED` unless the requesting process has its input and output on an interactive terminal and carries no
   AI-agent marker; the MCP actor is always refused, and nothing is decided, audited or written. Switching between modes that are already
-  open goes through the runtime service, which also refuses a requesting process whose launch environment carries an AI-agent marker, even a switch to a stricter mode (planned to be allowed in beta.2.2). *Impact:*
+  open goes through the runtime service, which refuses a wider switch from a requesting process whose launch environment carries an AI-agent or CI marker. Since beta.2.2 such a
+  marked process at a real terminal may still make its own mode stricter (a mode no wider than the current one, from a stored full-access start
+  mode only standart, "ask for edits too" not turned off, never a session full-access switch); that switch is audited like any other. *Impact:*
   `echo KEY | deckent secret set NAME`, `deckent config set <protected key>` from a script, a pipe or with `--json`, the SDK called from a
   script and AI tools can no longer make these changes, and there is no approval-request path for them yet. *Workaround:* run
   `deckent secret set NAME --main` (or `--project`; hidden prompt), `deckent secret store`, `deckent config set <key> <value>` or the
