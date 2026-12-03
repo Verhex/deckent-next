@@ -4,11 +4,11 @@
  * commits is `pickerChoice(selected)` — passing the first row instead fails the Down-then-Enter tests.
  */
 import { useRef, useState, type ReactNode } from 'react';
-import { Box, Text, useInput, useWindowSize } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { pickerChoice, pickerFirstRow, movePicker } from './picker-core.js';
 import { DrawnText, useCardCopyOptions, useWindowInputGuard } from '#surfaces/core/terminal-window/index.js';
-import { truncateEnd, plainText, sliceSpans, span, type Span, useRenderGlyphs, SpanText } from '#surfaces/core/terminal-render-ink/index.js';
+import { truncateEnd, plainText, sliceSpans, span, type Span, useRenderGlyphs, SpanText, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 
 export const ARROW_PICKER_ROWS = 6;
 const FALLBACK_COLUMNS = 80;
@@ -42,7 +42,7 @@ export function ArrowPicker(props: {
   const palette = useWorklinePalette();
   const acceptsInput = useWindowInputGuard();
   const glyphs = useRenderGlyphs();
-  const { columns } = useWindowSize();
+  const { columns } = useTerminalSize();
   const selectedRef = useRef(0), filterRef = useRef('');
   const closed = useRef(false);
   const latest = useRef(props);

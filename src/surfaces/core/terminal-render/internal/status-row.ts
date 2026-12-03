@@ -58,7 +58,9 @@ export function fillTemplate(template: string, values: Readonly<Record<string, s
 /** `cancelHint` (TL-A D5) is optional until the catalog carries `terminal.render.cancelHint` (`i18n-delta.json`); neutral text meanwhile. */
 export type WorklineStatusLabels = Readonly<{ queued: string; elapsed: string; cancelHint?: string; selfSourceFloor?: string | undefined;
   /** T2 T-MODE-CYCLE: the word of each permission-mode stop; without it the segment is the bare catalog mode (the MODES-3 row). */
-  modeStops?: Readonly<Record<PermissionModeStop, string>> | undefined }>;
+  modeStops?: Readonly<Record<PermissionModeStop, string>> | undefined;
+  /** The words for a mode the service did not let the row read (said in the mode's place, never a guessed mode). */
+  modeUnread?: string | undefined }>;
 /** The stops the status row can show (`ask-edits` is standart with the person's "ask for edits too" preference). */
 export type PermissionModeStop = PermissionMode | 'ask-edits';
 const NEUTRAL_CANCEL_HINT = 'Esc cancels';
@@ -74,6 +76,8 @@ export type WorklineStatusInput = Readonly<{
   /** T2: the session's stop (with `labels.modeStops`) and its mark; the text is `mark word`, the word carrying the meaning without colour. */
   stop?: PermissionModeStop | undefined;
   modeMark?: string | undefined;
+  /** The last mode read failed: with `labels.modeUnread` the row says so where the mode stands. */
+  modeUnread?: boolean | undefined;
 }>;
 
 /** `mark word` of the session's stop when the labels carry the words; otherwise the catalog mode itself (MODES-3). */
@@ -99,7 +103,8 @@ export function worklineStatusSegments(input: WorklineStatusInput): StatusSegmen
     // Full access stays visible (T3 L4: mark, word and the warning tone together, bold); owner 2026-10-18: a calm mark, not an alarm — full-auto
     // has its own colour. A derived source marker also keeps its mode, which names the full-access exception.
     ...(mode ? [mode === 'full-access' ? Object.freeze({ ...segment('mode', modeText(input, mode), 'warning', 95, false), bold: true })
-      : segment('mode', modeText(input, mode), mode === 'standart' ? 'muted' : 'modeIndicator', 55, !input.selfSource)] : []),
+      : segment('mode', modeText(input, mode), mode === 'standart' ? 'muted' : 'modeIndicator', 55, !input.selfSource)]
+      : input.modeUnread && input.labels.modeUnread ? [segment('mode', input.labels.modeUnread, 'warning', 55, !input.selfSource)] : []),
     ...(input.selfSource && input.labels.selfSourceFloor ? [segment('self-source', input.labels.selfSourceFloor, 'warning', 96, false)] : []),
     ...(input.busy && input.elapsedMs !== undefined ? [segment('elapsed', fillTemplate(input.labels.elapsed, { seconds: Math.floor(input.elapsedMs / 1000) }), 'muted', 50)] : []),
     ...(input.queued ? [segment('queue', fillTemplate(input.labels.queued, { count: input.queued }), 'warning', 70)] : []),

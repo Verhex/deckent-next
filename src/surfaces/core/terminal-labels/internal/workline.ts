@@ -28,7 +28,7 @@ export function worklineLabels(locale: Locale, statusLine: string): WorklineLabe
     work: workSurfaceLabels(locale),
     banner: t('terminal.workline.banner', {}, locale), prompt: '', // workline input has no visible prompt prefix (placeholder instead); line mode keeps terminal.session.prompt
     statusReady: t('terminal.workline.statusReady', {}, locale), statusBusy: t('terminal.workline.statusBusy', {}, locale),
-    statusCancelling: t('terminal.workline.statusCancelling', {}, locale), hint: t('terminal.workline.hint', {}, locale),
+    statusCancelling: t('terminal.workline.statusCancelling', {}, locale), statusStarting: t('terminal.workline.statusStarting', {}, locale), hint: t('terminal.workline.hint', {}, locale),
     focus: { composer: t('tui.focus.composer', {}, locale), window: t('tui.focus.window', {}, locale), decide: t('tui.focus.decide', {}, locale) },
     selfSourceFloor: t('terminal.mode.selfSourceFloor', {}, locale),
     roleUser: t('terminal.workline.roleUser', {}, locale), roleAssistant: t('terminal.workline.roleAssistant', {}, locale),
@@ -62,7 +62,7 @@ export function worklineLabels(locale: Locale, statusLine: string): WorklineLabe
       switch: t('terminal.mode.switch', {}, locale), fullAccessGrant: t('terminal.mode.fullAccessGrant', {}, locale), startSaved: t('terminal.mode.startSaved', {}, locale),
       stops: modeStopWords(locale), cycled: t('terminal.mode.cycled', {}, locale), cycledFullAccess: t('terminal.mode.cycledFullAccess', {}, locale),
       askEditsOn: t('terminal.mode.askEditsOn', {}, locale), askEditsOff: t('terminal.mode.askEditsOff', {}, locale), fullAccessLine: t('tui.panel.mode.fullAccessLine', {}, locale),
-      fullAutoRevoked: t('terminal.mode.fullAutoRevoked', {}, locale), startFullAccess: t('terminal.fullAccess.banner', {}, locale), startDenied: t('terminal.fullAccess.startDenied', {}, locale) },
+      fullAutoRevoked: t('terminal.mode.fullAutoRevoked', {}, locale), unread: t('terminal.mode.unread', {}, locale), startFullAccess: t('terminal.fullAccess.banner', {}, locale), startDenied: t('terminal.fullAccess.startDenied', {}, locale) },
     viewport: { below: t('terminal.viewport.below', {}, locale), newMessages: t('terminal.viewport.newMessages', {}, locale), search: t('terminal.viewport.search', {}, locale),
       searchNone: t('terminal.viewport.searchNone', {}, locale), copied: t('terminal.viewport.copied', {}, locale),
       copyTooLarge: t('terminal.viewport.copyTooLarge', {}, locale), copyUnavailable: t('terminal.viewport.copyUnavailable', {}, locale) },

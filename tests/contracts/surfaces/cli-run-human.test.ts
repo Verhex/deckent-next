@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
 import { summarizeWorkCosts, type AttemptIdentity } from '#domain/index.js';
 import { inventoryCommand, renderHumanReport, reportCommand, runControlFlow, runList } from '#surfaces/core/cli-run/index.js';
 
@@ -80,6 +80,17 @@ it('run list reads the /runs query, lists waiting Runs first with short ids and 
   const json = sinks();
   await runList(new Map([['--scope', 's']]), true, { ...s.context, root, stdout: json.stdout } as never, 'en');
   expect(JSON.parse(json.out.join(''))).toMatchObject({ schemaVersion: 1, scopeId: 's', runs: [{ runId: OTHER }, { runId: LONG }] });
+  // A stopped service refuses the service read with LOCAL_RUNTIME_UNAVAILABLE: the list reads the same Runs in this process (the control read)
+  // and says they are as last recorded; `--json` keeps the typed refusal and any other transport failure still refuses.
+  const stopped = (code: string) => ({ ...s.context, async inspectRun() { throw ErrorRegistry.createError(code); }, inspectRunControl: s.context.inspectRun });
+  for (const [locale, notice] of [['en', 'shown as last recorded'], ['tr', 'son kaydedildikleri hâliyle']] as const) {
+    const listed = await run(['run', 'list', '--scope', 's', '--lang', locale], stopped('LOCAL_RUNTIME_UNAVAILABLE'), root);
+    expect(listed.err).toBe(''); expect(listed.text).toContain('a1b2c3'); expect(listed.text).toContain('a1b2ff'); expect(listed.text).toContain(notice);
+  }
+  for (const [argv, code] of [[['--json'], 'LOCAL_RUNTIME_UNAVAILABLE'], [[], 'LOCAL_RUNTIME_TRANSPORT']] as const) {
+    const refused = await run(['run', 'list', '--scope', 's', ...argv], stopped(code), root);
+    expect(refused.code).toBe(1); expect(refused.err).toContain(code);
+  }
 });
 
 it('run list off a terminal without a scope or a configured default refuses with the valid scopes (CLI_SCOPE_REQUIRED, exit 2)', async () => {

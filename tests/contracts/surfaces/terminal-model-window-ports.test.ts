@@ -1,5 +1,6 @@
 import { modelPanelSource } from '#surfaces/core/cli-terminal/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
+import { t } from '#platform/index.js';
 import type { BudgetPanelPort, ConfigPanelOutcome, ModelPanelChoice, ModelPanelSource, ModelPanelView } from '#surfaces/core/terminal-panels/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
@@ -166,6 +167,20 @@ it('N2: a discovered model reads as its own name and its connection kind, never 
   const shown = (await source.inspect()).choices[0]!;
   expect(shown.label).toBe('fixture-small'); expect(shown.providerLabel).not.toMatch(/[0-9a-f]{32}/u); expect(shown.providerLabel).toBeTruthy();
   expect(shown.exact).toContain(model);
+  // A model connected by signing in names its connection, never the menu's action that made it ("Sign in with Claude").
+  for (const locale of ['en', 'tr'] as const) {
+    const claude = { providerId: 'claude-cli-subscription', providerVersion: 1, modelId: 'sonnet', modelVersion: 1 };
+    const signedIn = modelPanelSource('/fixture', 'scope', {
+      providerConnect: { kinds: [{ id: 'claude-cli-subscription', labelKey: 'tui.provider.kind.claudeCliSubscription', headlessLogin: true }] } as never,
+      inspectDeclaredModels: async () => ({ schemaVersion: 1, status: 'declared', availability: 'not-observed', catalog: { schemaVersion: 1, revision: 'catalog',
+        providers: [{ id: claude.providerId, version: 1, models: [{ id: 'sonnet', version: 1, nativeId: 'claude-sonnet', protocols: [{ family: 'chat', version: 'v1', capabilities: [] }] }] }] } }),
+      inspectInvocableModels: async () => ({ schemaVersion: 1, scopeId: 'scope', models: [{ reference: claude, label: 'sonnet', nativeId: 'claude-sonnet', catalogRevision: 'catalog',
+        bindingDigest: 'a'.repeat(64), availability: { invocable: true, reason: null } }] }),
+    }, {}, locale);
+    const row = (await signedIn.inspect()).choices[0]!;
+    expect(row.providerLabel).toBe(t('tui.provider.connection.claudeCliSubscription', {}, locale));
+    expect(row.providerLabel).not.toBe(t('tui.provider.kind.claudeCliSubscription', {}, locale));
+  }
 });
 
 // BeUser re-walk on the built binary (3t RED): the workline rebuilt the `/model` port without `provider`, so the empty list's "Connect a model…" row

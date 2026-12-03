@@ -3,7 +3,7 @@ import { render, type Instance } from 'ink';
 import { createElement, type ReactElement } from 'react';
 import { setImmediate as yieldToInput } from 'node:timers/promises';
 import { terminalPalette, type ColorTier, type TerminalThemeSetting, type WorklineInkPalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
-import { resolveRenderGlyphs, RenderGlyphsContext, TerminalHandoverContext } from '#surfaces/core/terminal-render-ink/index.js';
+import { resolveRenderGlyphs, RenderGlyphsContext, TerminalHandoverContext, TerminalSizeProvider } from '#surfaces/core/terminal-render-ink/index.js';
 import type { TerminalHandover } from './handoff.js';
 import { createResizeOwnership, ResizeFrame } from './resize-frame.js';
 import { createClipboardWriter, type ClipboardResult } from './clipboard.js';
@@ -130,8 +130,8 @@ export async function openTerminalHost(options: TerminalHostOptions): Promise<Te
   const tree = (view: TerminalHostOptions['view'], colors: WorklineInkPalette) => createElement(WorklinePaletteProvider, { palette: colors,
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii === true) },
       createElement(TerminalHandoverContext.Provider, { value: handover ?? null },
-        createElement(WindowDrawingContext.Provider, { value: drawing },
-          fullscreen ? createElement(ResizeFrame, { stdout: out, ownership: resizeOwnership }, view(context)) : view(context)))) });
+        createElement(WindowDrawingContext.Provider, { value: drawing }, createElement(TerminalSizeProvider, null,
+          fullscreen ? createElement(ResizeFrame, { stdout: out, ownership: resizeOwnership }, view(context)) : view(context))))) });
   // Ink 7 treats CI env as non-interactive even on a TTY (ink.js resolveInteractiveOption); the workline runs on a TTY, so force it there.
   // Full window: Ink's alternate screen (left on exit, as vim/htop/the Claude Code fullscreen renderer do) with incremental line updates.
   const instance: Instance = render(tree(view, palette),

@@ -41,6 +41,7 @@
   "cli.run.list.col.title": "Başlık",
   "cli.run.list.empty": "{scope} kapsamında iş yok. Başlatmak için: deckent do --request <metin>",
   "cli.run.list.footer": "{total} işten {shown} tanesi gösterildi (bekleyenler önce, sonra en yeni). Ayrıntı: deckent run inspect --id <kısa kimlik>",
+  "cli.run.list.serviceStopped": "Yerel deckent servisi çalışmıyor: işler son kaydedildikleri hâliyle gösteriliyor; servis yeniden başlayana kadar güncellenmez (deckent runtime restart).",
   "cli.run.pick.row": "{id} · {state} · {done}/{total} görev kabul · {title}",
   "cli.run.inspect.request": "İstek: {title}",
   "cli.run.inspect.more": "İç kayıtlar, özetler ve tüm gizli bilgi kapısı yolları: --verbose",
