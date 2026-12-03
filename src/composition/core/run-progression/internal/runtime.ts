@@ -65,7 +65,7 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     }, 'maintenance'),
     expire: query => asActor(query, async () => { await advanceConfiguredRunLifecycle(projectRoot, { schemaVersion: 1, ...query }, options); }, 'maintenance'),
     canResume: query => asActor(query, async (maintenance, channel) => channel === 'mcp' && !maintenance),
-    advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance)),
+    advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require')),
   }, { ...(observer.onRun ? { onRun: observer.onRun } : {}),
     onScopeSkipped: note => observer.onScopeSkipped?.(ErrorRegistry.createError('RUN_PROGRESSION_SCOPE_SKIPPED', { params: { scopeId: note.scopeId, reason: note.reason } })),
     onError: (query, error) => observer.onError?.(query, queryFailure(error)) }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });

@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { DockerCommandFailure, DockerSupervisor, FileArtifactStore, identifyDockerRequest, type DockerCommandRunner } from '#adapters/index.js';
 import { parseRetainedOutputEnvelope, type ReconciliationRecoveryPage } from '#engine/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { prepareConfiguredReconciliationRuntime } from '../../../src/composition/core/runtime/index.js';
 import { createConfiguredRun, reserveConfiguredRunTasks, inspectConfiguredRun, recoverConfiguredReconciliation } from '../../../src/composition/core/runs/index.js';
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
@@ -42,7 +42,7 @@ async function fixture(admit = true) {
     toolchains: { update: { atStartup: false, intervalMs: 0 } } };
   await writeFile(configPath, JSON.stringify(configuration));
   const options = { env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') } };
-  const opened = await openConfiguredAttemptStore(project, options); stores.push(opened.store);
+  const opened = await openConfiguredAttemptStore(project, options); stores.push(opened.store); await publishConfiguredIdentities(project, options);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: opened.layout.revision };
   const workspaceRoot = await prepareProductDirectory(opened.layout, 'workspaces'), workspace = join(workspaceRoot, 'worker');
   await mkdir(workspace, { mode: 0o700 }); await prepareProductDirectory(opened.layout, 'artifacts');

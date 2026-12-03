@@ -1096,6 +1096,16 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 
 ## Kurulumun konumu değiştiğinde
 
+Runtime service çalışırken taşınan bir proje klasörü bildirilir, eski yerinde yeniden oluşturulmaz (beta.2.2). Servisin
+arka plan turları (iptal, model çağrısı iptali, uzlaştırma ve onun turları, Run ilerletme ve teslim kuyruğu) eski yolda
+ne kimlik ne dosya oluşturur: servis yeni klasörden yeniden başlatılana kadar her tur tipli bir retle durur
+(taşıma bir turun içine denk gelirse `PROJECT_IDENTITY_UNAVAILABLE`). Servis çıktısı bu reddi iptal, uzlaştırma ve Run
+ilerletme için yazar; model çağrısı iptali ve teslim kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar bekleyen bir kurulum bağlama değişikliğini de artık
+yapmaz; bunu terminalden çalışan bir sonraki komut yapar. *Sınır:* bir turun önceden başlattığı adım (çalışan bir görev,
+bir teslim) klasör o adım sırasında taşınırsa eski yola hâlâ yazabilir. Günlük yedek ve araç zinciri yenilemesi her
+çalışmada projenin ayarlarını yeniden okur; klasör yoksa (genel yapılandırma onları açmadıkça) yapacak iş bulmaz, ama klasör taşınırken zaten çalışan biri
+oraya hâlâ yazabilir.
+
 Beta.2, attachment v2 ve lineage içerebilen registration v3 kayıtlarını onarmadan okur. L2 konumunda kök, inode ve dosya sistemi kimliği aynı olmalıdır; üretici yoksa aygıt numarasına geri düşülmez. Geri dönüşte v3 kayıtta revoke, detach ve unregister sürüm ve diğer alanlar korunarak çalışır. Yeni proje bağlama, konum uzlaştırma (`--relocate`), kayıt kaldırıldıktan sonra yeniden kaydetme, iptal edilmiş projeyi geri açma, model kirası değiştirme (yalnız kirayı iptal etme dahil), bağlı klasörde `all` katmanını kaldırma ve ortak yedeği geri yükleme `PROJECT_ATTACHMENT_NEWER_RECORD` ile reddedilir; bu adımlarda daha yeni sürümü kullanın. Yarım uzlaştırılmış yerel referans `PROJECT_ATTACHMENT_DENIED` ile reddedilmeye devam eder. Sürümü geri almadan önce daha yeni sürümün tüm süreçlerini durdurun. Beta.2'de bağlı klasörleri olan kaynakta aygıt numarası değişikliği hâlâ kişiyi gerektirir; beta.2.1’de yetkili bir yazma böyle bir kaynaktaki desteklenen yalnız aygıt değişikliğini uzlaştırır; tekrarlanan hedef onarımı ve uzlaştırılmış hedef üzerinden kurucunun yeniden çalıştırılması açık kalır. Eski v1/v2 boyut sınırı değişmez: tavana yakın kayıtta revoke/detach (active durum başına +1 bayt) veya unregister (alan yoksa +24 bayt) yine reddedilebilir.
 
 beta.2 okuyucu sürümüdür (R): mevcut aygıt numarası kuralı ve F1 kesintisi değişmez. beta.2.1 (R+1) için hazırlanan, makine gücündeki v3 bağı okuyabilir; kalıcı dosya sistemi kimliği yalnız üreticisi kanıtlanan yerde (Linux ext4) karşılaştırılır. beta.2 hiçbir v3 bağı yazmaz. R+1'den geri dönüşte eşleşen v3 yeniden yazılmadan okunur; `init identity --keep/--new`, `INSTALLATION_IDENTITY_NEWER_BINDING` ile durur. Yeni sürümü kullanın veya eski kimlik kaydını yedekten geri yükleyin. Doctor dosya sistemi kimliğinin kullanılabilirliğini gösterir; yeni yazarı açmaz.

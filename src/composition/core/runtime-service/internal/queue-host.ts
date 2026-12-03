@@ -22,7 +22,8 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
   return createTargetQueueService<QueueContext, LocalPeerIdentity>({ instanceId, config, snapshot, reattempts: () => read(queue => queue.reattemptable(Date.now() - config.targetQueue.reattemptWindowMs, config.targetQueue.capacity), []),
     intents: () => read(queue => queue.intentRuns(config.targetQueue.capacity), []), deliver: (c, ref) => queueRunDelivery(root, c, options, ref),
     withActor: (record, work) => withLocalPrincipalChannel(selectQueueActor(record, channel => withLocalPrincipalChannel(channel, readLocalOsIdentity)), work),
-    withScope: (scopeId, peer, readOnly, work) => withQueueContext(root, scopeId, options, peer, readOnly, work),
+    // A scope without a peer is the service's own queue pass: it creates no identity at a project path that moved away.
+    withScope: (scopeId, peer, readOnly, work) => withQueueContext(root, scopeId, options, peer, readOnly, work, peer ? 'create' : 'require'),
     effects: queueEffects, preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
     reattempt: (c, record, act) => queueReattempt(root, c, options, record, act),
     isMcp: () => localPrincipalChannel() === 'mcp',

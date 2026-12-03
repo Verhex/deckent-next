@@ -18,7 +18,7 @@ export async function prepareConfiguredCancellationRuntime(projectRoot: string, 
   if (!runtime) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', { params: { missing: 'cancellationRuntime' } });
   const clock = new SystemTrustedClock();
   const loop = new CancellationRuntimeLoop(async command => {
-    try { return (await recoverConfiguredCancellations(projectRoot, command, options)).recovery; }
+    try { return (await recoverConfiguredCancellations(projectRoot, command, options, 'require')).recovery; }
     catch (error) { throw queryFailure(error); }
   }, abortableRuntimeWait, { now: () => clock.sample().monotonicMs }, {
     onPage: observer.onPage,

@@ -1,16 +1,18 @@
 import { hostname, userInfo } from 'node:os';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runConfiguredCancellationRuntime } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { clearConfigCache } from '#platform/index.js';
 import * as platform from '#platform/index.js';
 import * as runs from '#composition/core/runs/index.js';
 import * as invocations from '#composition/core/model-invocation/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime } from '#composition/core/runtime/index.js';
 import { ModelInvocationControllers } from '#engine/index.js';
+import { FileProjectIdentityStore } from '#adapters/index.js';
 import { CONFIG_FIELDS } from '#platform/core/config-fields/index.js';
 
 const roots: string[] = [];
@@ -28,9 +30,10 @@ async function fixture(policy = true, pollIntervalMs = 1000) {
   await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'runtime', restrictions: [], grants }), { mode: 0o600 });
   return { project, env };
 }
+const established = (f: Awaited<ReturnType<typeof fixture>>) => publishConfiguredIdentities(f.project, { env: f.env });
 
 it.skipIf(process.platform === 'win32')('requires POSIX local principal — hosts only configured trusted scopes and awaits an observed empty recovery page', async () => {
-  const f = await fixture(); const controller = new AbortController(); const pages: unknown[] = [];
+  const f = await fixture(); await established(f); const controller = new AbortController(); const pages: unknown[] = [];
   await runConfiguredCancellationRuntime(f.project, { signal: controller.signal, observer: {
     async onPage(command, result) { pages.push({ command, result }); controller.abort(); }, async onError() { throw new Error('unexpected-error'); },
   } }, { env: f.env });
@@ -80,4 +83,21 @@ it.skipIf(process.platform === 'win32').each(['cancellation', 'reconciliation', 
   await prepared.run(controller.signal);
   // Failure at elapsed 0; no retry at 500; retry at the original 1000-ms boundary despite a 2-s wall step.
   expect(failures).toBe(2); expect(elapsed).toEqual([]);
+});
+
+it.skipIf(process.platform === 'win32').each(['cancellation', 'model-cancellation'] as const)('requires POSIX local principal — the %s loop creates nothing at a project path vacated mid-poll and reports it', async kind => {
+  const f = await fixture(); await established(f); const moved = `${f.project}-moved`; roots.push(moved);
+  let controller = new AbortController(); const errors: string[] = [], read = FileProjectIdentityStore.prototype.read;
+  // The folder moves after the poll admitted its scope and before it reads the project identity.
+  vi.spyOn(FileProjectIdentityStore.prototype, 'read').mockImplementation(async function (this: FileProjectIdentityStore) {
+    if (!existsSync(moved)) await rename(f.project, moved);
+    return read.call(this);
+  });
+  const observer = { onPage() { controller.abort(); }, onError(_command: unknown, error: { code: string }) { errors.push(error.code); controller.abort(); } };
+  const prepared = kind === 'cancellation' ? await prepareConfiguredCancellationRuntime(f.project, observer, { env: f.env })
+    : await prepareConfiguredModelCancellationRuntime(f.project, new ModelInvocationControllers(1), observer, { env: f.env });
+  await prepared.run(controller.signal);
+  controller = new AbortController(); await prepared.run(controller.signal);   // the next poll starts with the folder already gone
+  expect(existsSync(f.project)).toBe(false);
+  expect(errors).toEqual(['PROJECT_IDENTITY_UNAVAILABLE', 'POLICY_UNAVAILABLE']);
 });

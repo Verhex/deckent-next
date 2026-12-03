@@ -6,17 +6,17 @@ import { openLocalIntegrityAuthority, FileArtifactStore } from '#adapters/index.
 import { verifiedPrincipal, AuditApplication, LostDispatchApplication, dispatchFenceReceiptId, removeDispatchLaunchRecord, authenticate, DispatchApplication, DispatchPolicyAuthorization, DispatchError, type DispatchStore, type RunBoundDispatchStore, type DispatchAuthorization, type DispatchIdentityAuthorization } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 /** Reconcile a recorded attempt; callers cannot supply executable, workspace or supervisor options.
  * Observation may settle an exited process, never launch/retry it or accept a Task's business result.
  */
-export const reconcileConfiguredAttempt = (projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions = {}) => reconcileAttemptFor(projectRoot, input, options, null);
+export const reconcileConfiguredAttempt = (projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') => reconcileAttemptFor(projectRoot, input, options, null, firstUse);
 /** S6R-3 `step` (the Nervous broker's executors only; no public entry passes it): write the first fence (MARK-LOST-ATOMIC) after one fresh
  * observation that retains a running incarnation; `stop` then issues the authorized cancellation. A fenced exit settles nothing (stop issued, proof pending). */
-export async function reconcileAttemptFor(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions, step: 'fence' | 'stop' | null) {
+export async function reconcileAttemptFor(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions, step: 'fence' | 'stop' | null, firstUse: FirstUse = 'create') {
   try {
     const identity = attemptIdentitySchema.parse(input);
-    const { config, layout, document, principal, path } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write');
+    const { config, layout, document, principal, path } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write', undefined, undefined, firstUse);
     const verifier = verifiedPrincipal(principal);
     const authorization: DispatchAuthorization & DispatchIdentityAuthorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config }));
     const actor = await authenticate(verifier, undefined, identity.scopeId);

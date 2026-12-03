@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { clearConfigCache, prepareProductDirectory } from '#platform/index.js';
 import { DockerSupervisor, identifyDockerRequest, runNodeDockerCommand } from '#adapters/index.js';
 import { startConfiguredRuntimeService } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { custodyPrincipal } from '../support/custody.js';
 
@@ -26,7 +26,7 @@ it.skipIf(!imageId || process.platform !== 'linux')('kills an attempt worker con
     cancellationRuntime: { scopeIds: ['unused'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
     toolchains: { update: { atStartup: false, intervalMs: 0 } } }));
   const options = { env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') } };
-  const opened = await openConfiguredAttemptStore(project, options), os = userInfo();
+  const opened = await openConfiguredAttemptStore(project, options), os = userInfo(); await publishConfiguredIdentities(project, options);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: opened.layout.revision };
   const workspaceRoot = await prepareProductDirectory(opened.layout, 'workspaces'), workspace = join(workspaceRoot, 'worker');
   await mkdir(workspace, { mode: 0o700 }); await prepareProductDirectory(opened.layout, 'artifacts');
