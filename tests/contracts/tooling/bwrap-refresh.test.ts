@@ -33,10 +33,12 @@ describe('candidate pin resolution', () => {
     for (const key of Object.keys(changed)) changed[key] = changed[key]!.map(pin => pin.replace('musl-1.2.6-r3', 'musl-1.2.6-r4'));
     expect(() => refreshedLock(lock, changed)).toThrow('BWRAP_LICENSE_REFRESH_REQUIRED');
   });
-  it('rejects a build whose resolved closure differs from the proposed one for either architecture', () => {
+  it('rejects a build whose resolved sysroot closure differs from the proposed one for either architecture; the floating host closure is not compared', () => {
     const root = fixture(); mkdirSync(join(root, 'out/x86_64'), { recursive: true }); mkdirSync(join(root, 'out/aarch64'));
     writeFileSync(join(root, 'out/host-packages.txt'), lock.resolvedPackages.host.join('\n'));
     for (const arch of ['x86_64', 'aarch64']) writeFileSync(join(root, `out/${arch}/sysroot-packages.txt`), lock.resolvedPackages[`sysroot-${arch}`].join('\n'));
+    expect(() => assertResolved(lock.resolvedPackages, root)).not.toThrow();
+    writeFileSync(join(root, 'out/host-packages.txt'), 'busybox-1.0-r0\n');
     expect(() => assertResolved(lock.resolvedPackages, root)).not.toThrow();
     writeFileSync(join(root, 'out/aarch64/sysroot-packages.txt'), 'bad-1.0-r0\n');
     expect(() => assertResolved(lock.resolvedPackages, root)).toThrow('BWRAP_REFRESH_CLOSURE_DRIFT: sysroot-aarch64');
@@ -48,7 +50,7 @@ describe('candidate pin resolution', () => {
     expect(body).toContain('https://example.test/evidence'); expect(body).toContain('Astra independent review + hosted CI');
     expect(body).toContain('may need its CI run approved or dispatched by a person');
   });
-  it('the orchestration records then independently checks both architectures before modifying the checkout', () => {
+  it('the orchestration records then independently checks both architectures before modifying the checkout, and publishes nothing when the verified lock equals the base', () => {
     const root = fixture(), out = join(root, 'evidence'); mkdirSync(join(root, 'packaging/bwrap'), { recursive: true });
     mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'src/adapters/core/shell-sandbox-bwrap/internal'), { recursive: true });
     const repo = new URL('../../../', import.meta.url);
@@ -59,8 +61,8 @@ describe('candidate pin resolution', () => {
       writeFileSync(join(root, path), readFileSync(new URL(path, repo)));
     }
     writeFileSync(join(root, REFRESH_PATHS[0]), JSON.stringify(lock)); writeFileSync(join(root, REFRESH_PATHS[1]), 'unchanged identity');
-    const resolved = closure(); resolved.host = resolved.host!.map(pin => pin.replace('meson-1.11.1-r0', 'meson-1.11.1-r1'));
-    const calls: string[][] = [];
+    let resolved = closure(); resolved.host = resolved.host!.map(pin => pin.replace('meson-1.11.1-r0', 'meson-1.11.1-r1'));
+    const calls: string[][] = []; let checkFails = true;
     const execute = (_binary: string, args: string[]) => {
       if (args[0] === 'info') return JSON.stringify({ host: { security: { rootless: true } } });
       calls.push(args);
@@ -81,7 +83,12 @@ describe('candidate pin resolution', () => {
         writeFileSync(join(dest, 'out/host-packages.txt'), resolved.host!.join('\n'));
         for (const arch of ['x86_64', 'aarch64']) writeFileSync(join(dest, `out/${arch}/sysroot-packages.txt`), resolved[`sysroot-${arch}`]!.join('\n'));
         expect(readFileSync(join(root, REFRESH_PATHS[0]), 'utf8')).toBe(JSON.stringify(lock));
-        if (!args.includes('--record')) throw new Error('second build hash mismatch');
+        // The recording build writes back the host closure it installed: the image's base packages, i.e. the base lock's host list.
+        if (args.includes('--record')) {
+          const recorded = JSON.parse(readFileSync(join(scratch, REFRESH_PATHS[0]), 'utf8'));
+          recorded.resolvedPackages.host = lock.resolvedPackages.host; writeFileSync(join(scratch, REFRESH_PATHS[0]), JSON.stringify(recorded, null, 2));
+        }
+        if (!args.includes('--record') && checkFails) throw new Error('second build hash mismatch');
       }
       return 'mock executor log';
     };
@@ -89,6 +96,20 @@ describe('candidate pin resolution', () => {
     expect(calls).toHaveLength(3); expect(calls[1]).toContain('--record'); expect(calls[2]).not.toContain('--record');
     expect(readFileSync(join(root, REFRESH_PATHS[1]), 'utf8')).toBe('unchanged identity');
     roots.push(readFileSync(join(out, 'scratch.txt'), 'utf8').trim());
+    // Only the floating host closure moved: both builds pass, the verified lock equals the base, nothing is written or published.
+    checkFails = false; const same = join(root, 'evidence-same');
+    expect(refresh({ root, out: same, execute })).toEqual({ changed: false });
+    expect(readFileSync(join(same, 'result.json'), 'utf8')).toBe('{"changed":false}\n');
+    expect(readFileSync(join(root, REFRESH_PATHS[0]), 'utf8')).toBe(JSON.stringify(lock));
+    expect(readFileSync(join(root, REFRESH_PATHS[1]), 'utf8')).toBe('unchanged identity');
+    roots.push(readFileSync(join(same, 'scratch.txt'), 'utf8').trim());
+    // A real sysroot change still produces a candidate.
+    resolved = closure();
+    for (const arch of ['x86_64', 'aarch64']) resolved[`sysroot-${arch}`] = resolved[`sysroot-${arch}`]!.map(pin => pin.replace('mpfr4-4.2.2-r0', 'mpfr4-4.2.2-r1'));
+    const moved = join(root, 'evidence-moved');
+    expect(refresh({ root, out: moved, execute })).toMatchObject({ changed: true });
+    expect(JSON.parse(readFileSync(join(root, REFRESH_PATHS[0]), 'utf8')).resolvedPackages['sysroot-aarch64']).toContain('mpfr4-4.2.2-r1');
+    roots.push(readFileSync(join(moved, 'scratch.txt'), 'utf8').trim());
   });
 });
 describe('bounded PR publication (no live requests)', () => {
