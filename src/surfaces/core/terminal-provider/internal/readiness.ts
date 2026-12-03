@@ -13,6 +13,8 @@ export function subscriptionReadinessText(value: LocalReadiness, locale: Locale,
     const { text, next } = headlessGovernedUseText(locale, connection), diagnosis = value.diagnostic?.localize?.(locale).message;
     return diagnosis ? `${text} ${diagnosis} ${next}` : `${text} ${next}`;
   }
+  // Owner (beta.2.2): nothing is verified at connect; a connection not verified yet for this scope and model is verified on first use.
+  if (value.state === 'unknown' && !value.diagnostic && (presentation.firstUseReasons as readonly string[]).includes(value.reason)) return t('headless.agent.readiness.firstUse', {}, locale);
   const reason = value.diagnostic?.localize?.(locale).message ?? nativeAgentReasonText(value.reason, locale, value.state === 'unknown');
   return value.state === 'unknown' ? t('headless.agent.readiness.unknown', { reason }, locale) : t('headless.agent.readiness.unavailable', { reason }, locale);
 }

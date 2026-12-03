@@ -1211,8 +1211,9 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
     const later = t('onboarding.session.later', {}, locale);
     const ui = mount(createElement(ProviderPanel, { port: provider, labels: terminalPanelLabels(locale), laterLabel: later,
       push: notices => { calls.notices.push(...notices); }, onClose: () => { calls.closed++; }, onError: error => { calls.errors.push(error); } }));
-    await until(() => ui.frame().includes('Fixture ChatGPT'), 'provider choice');
-    await ui.press(ENTER); await ui.press(ENTER);
+    // Each Enter waits until its list is drawn and still (enterWhenStill): a second Enter sent as the kind's list first drew was lost on hosted CI.
+    await enterWhenStill(ui, 'Fixture ChatGPT', () => ui.frame().includes(t('siwc.card.title', {}, locale)), 'ChatGPT kind');
+    await enterWhenStill(ui, t('siwc.card.title', {}, locale), () => ui.frame().includes(t('siwc.card.keys', {}, locale)), 'ChatGPT sign-in card');
     await armed(ui.frame, t('siwc.card.keys', {}, locale)); await ui.press(ENTER, 80);
     await until(() => ui.frame().includes(t('siwc.custody.localDisk', {}, locale).slice(0, 25)), 'refusal with choices');
     expect(calls.closed).toBe(0); expect(calls.errors).toEqual([]);

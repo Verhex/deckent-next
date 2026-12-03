@@ -1,6 +1,7 @@
 import { currentTiming, type TimingTrace } from '#platform/index.js';
 import { createElement, useState } from 'react';
-import { Box, Text, useWindowSize } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { Composer, type ComposerHistoryEntry, type ComposerLabels } from '#surfaces/core/terminal-composer/index.js';
 import { FullscreenWorkline, fullscreenFrameRows, fullscreenInfoRows } from '#surfaces/core/terminal-window/index.js';
@@ -32,7 +33,7 @@ export async function openTerminalShell(options: TerminalShellOptions): Promise<
 }
 
 function ShellView({ options, kept, exit }: { readonly options: TerminalShellOptions; readonly kept: { draft: ComposerHistoryEntry | null; queued: ShellLine[]; armedAt: number | null }; readonly exit: () => void }) {
-  const palette = useWorklinePalette(), size = useWindowSize(), rows = fullscreenFrameRows(size.rows || 24), { labels } = options;
+  const palette = useWorklinePalette(), size = useTerminalSize(), rows = fullscreenFrameRows(size.rows || 24), { labels } = options;
   const [queued, setQueued] = useState(0), [dropped, setDropped] = useState(false);
   const submit = (text: string, mentions: readonly string[], entry: ComposerHistoryEntry) => {
     const timing = currentTiming();
