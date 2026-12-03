@@ -1,6 +1,6 @@
 import { useRef, useState, type Key as ReactKey } from 'react';
-import { Box, Text, useAnimation, useWindowSize, type Key } from 'ink';
-import { fillTemplate, span, wrapCells, type Span, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
+import { Box, Text, useAnimation, type Key } from 'ink';
+import { fillTemplate, span, wrapCells, type Span, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { ListPicker, LIST_PICKER_EMBEDDED_CHROME_ROWS, PICKER_INITIAL, embeddedPickerPageSize, pickerHints, pickerView, type PickerLabels, type PickerOutcome, type PickerResult,
   type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
 import { Window, layoutWindowLines, useWindowReserve, WINDOW_RESERVED_ROWS, type WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -66,7 +66,7 @@ export function PickerWindow(props: {
   /** A confirm list (apply / cancel rows): a decision window at every stage, with no filter. Default false. */
   readonly confirm?: boolean;
 }) {
-  const glyphs = useRenderGlyphs(), size = useWindowSize(), reserve = useWindowReserve();
+  const glyphs = useRenderGlyphs(), size = useTerminalSize(), reserve = useWindowReserve();
   const columns = size.columns || FALLBACK_COLUMNS, terminalRows = size.rows || FALLBACK_ROWS;
   const key = props.pickerKey ?? 0, initial = props.initial ?? PICKER_INITIAL;
   const [tracked, setTracked] = useState<Readonly<{ key: ReactKey; state: PickerState }>>({ key, state: initial });

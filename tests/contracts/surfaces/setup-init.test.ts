@@ -159,6 +159,11 @@ describe('I-S4 setup outcomes', () => {
       await setupInitCommand(['init', '--lang', locale], human.context);
       expect(human.out()).toContain(locale === 'en' ? 'Final check · check ran · The final check ran; 2 item(s) wait for you. Run deckent doctor for the results and next steps.' : 'Son kontrol · kontrol çalıştı · Son kontrol çalıştı; 2 madde sizi bekliyor. Sonuçlar ve sonraki adımlar için deckent doctor çalıştırın.');
       expect(human.out()).not.toContain(locale === 'en' ? 'Final check · done' : 'Son kontrol · tamam');
+      expect(human.out()).toContain(locale === 'en' ? 'The language is already set (English).' : 'Dil zaten ayarlı (Türkçe).');
+      // A session in another language than the saved one names both: the summary speaks the session's language.
+      const other = harness({ observation: () => ({ ...saved, language: { configured: locale === 'en' ? 'tr' : 'en', requested: locale, system: null }, policy: { state: 'current' } }) });
+      await setupInitCommand(['init', '--lang', locale], other.context);
+      expect(other.out()).toContain(locale === 'en' ? 'Language · done · The saved language is Turkish; this session uses English.' : 'Dil · tamam · Kayıtlı dil İngilizce; bu oturumda Türkçe kullanılıyor.');
     }
     const onboard = harness();
     await setupInitCommand(['init', '--json', '--phase', 'onboarding'], onboard.context);
