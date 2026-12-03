@@ -93,17 +93,19 @@ async function fixture(catalogScopes: 'all' | readonly string[] | null = 'all', 
     ? witnessedModelActivation('applyModelCatalog', project, options, command(fields))
     : applyModelCatalog(project, command(fields), options);
   const activation = (modelId: string | null, action = 'activate', expectedRevision = 0, scopeId = 's', channelId = SEED_CHANNEL) => catalog({ action, channelId, modelId, expectedRevision, scopeId });
+  // The same first activations, witnessed in one terminal process: each launch costs about a second, which hosted runners double.
+  const activations = (modelIds: readonly (string | null)[], scopeId = 's', channelId = SEED_CHANNEL) => witnessedModelActivation('applyModelCatalog', project, options,
+    modelIds.map(modelId => command({ action: 'activate', channelId, modelId, expectedRevision: 0, scopeId })));
   const count = (table: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n; } finally { db.close(); } };
   const runs = () => count('runs');
   const rows = (table: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(`SELECT * FROM ${table} ORDER BY 1,2`).all(); } finally { db.close(); } };
-  return { project, options, path, catalog, activation, runs, count, rows, policy: join(data, 'policy.json'), principals };
+  return { project, options, path, catalog, activation, activations, runs, count, rows, policy: join(data, 'policy.json'), principals };
 }
 async function seeded(extraProfiles: readonly Profile[] = []) {
   const f = await fixture('all', extraProfiles); await f.catalog({ action: 'register', catalog: await seedCatalog() });
-  await f.activation(null);
-  for (const model of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', HAIKU]) await f.activation(model);
+  await f.activations([null, 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', HAIKU]);
   await f.catalog({ action: 'register', catalog: codexCatalog() });
-  for (const model of [null, CODEX, CODEX_HELPER, CODEX_OTHER]) await f.activation(model ?? null, 'activate', 0, 's', CODEX_CHANNEL);
+  await f.activations([null, CODEX!, CODEX_HELPER!, CODEX_OTHER!], 's', CODEX_CHANNEL);
   return f;
 }
 
@@ -221,8 +223,7 @@ describe.skipIf(process.platform === 'win32')('new worker Run admission against 
 describe.skipIf(process.platform === 'win32')('WORKER-CURRENCY-1 review fixes (Astra 2197)', () => {
   it('WC-R1: a principal allowed only in scope s cannot change installation-wide facts that decide scope b; activation rows stay scope-owned', async () => {
     const admin = await seeded();
-    await admin.activation(null, 'activate', 0, 'b'); await admin.activation('claude-sonnet-5-5', 'activate', 0, 'b'); await admin.activation(HAIKU, 'activate', 0, 'b');
-    for (const model of [null, CODEX, CODEX_HELPER]) await admin.activation(model ?? null, 'activate', 0, 'b', CODEX_CHANNEL);
+    await admin.activations([null, 'claude-sonnet-5-5', HAIKU], 'b'); await admin.activations([null, CODEX!, CODEX_HELPER!], 'b', CODEX_CHANNEL);
     // Hand the same ledger to a scope-limited activator: only scope s may be administered.
     const policy = JSON.parse(await readFile(admin.policy, 'utf8'));
     policy.grants = policy.grants.map((grant: { id: string }) => grant.id === 'catalog' ? { ...grant, scopes: ['s'] } : grant); policy.revision = 'scoped';
