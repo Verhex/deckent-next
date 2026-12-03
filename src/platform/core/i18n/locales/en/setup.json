@@ -76,6 +76,7 @@
   "setup.reason.environmentReady": "The environment is supported ({platform}).",
   "setup.reason.nodeBelowFloor": "The environment is supported ({platform}), but Node.js is older than the supported version; update it.",
   "setup.reason.languageConfigured": "The language is already set ({language}).",
+  "setup.reason.languageConfiguredSession": "The saved language is {language}; this session uses {session}.",
   "setup.reason.languageDetected": "Detected language: {language}.",
   "setup.reason.languageChosen": "The language {language} will be saved.",
   "setup.reason.scopeConfigured": "This folder already uses the scope \"{scope}\".",

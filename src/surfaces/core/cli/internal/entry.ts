@@ -131,8 +131,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2), cont
         .terminalCommand(['terminal', ...argv], { ...selected, onLocale: value => { locale = value; context.onLocale?.(value); } });
       // I-S5 (owner D8): bare `deckent` with no scope in a folder with no installation offers the guided setup to a person on a terminal.
       const result = await launch().catch(async (error: unknown) => {
-        if (argv.length !== 0 || !isCodedError(error, 'TERMINAL_SCOPE_REQUIRED')) throw error;
-        return (await import('./setup-offer.js')).offerSetup(error, context, locale, launch);
+        if (words.length !== 0 || !isCodedError(error, 'TERMINAL_SCOPE_REQUIRED')) throw error;
+        return (await import('./setup-offer.js')).offerSetup(error, context, locale, launch, language);
       });
       await shell?.host.close(); // the Workline did not take the shell (it closed or the launch returned early)
       if (result === 'cancelled') return (await import('./setup-offer.js')).reportSetupCancellation(context, locale);

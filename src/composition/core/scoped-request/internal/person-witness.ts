@@ -12,12 +12,23 @@ export async function personMarkerFloor(root: string, options: ConfigLoadOptions
       onWarning: warning => { if (warning.code === 'CONFIG_GLOBAL_CORRUPT') throw new Error(warning.code); options.onWarning?.(warning); } })).cli.agentEnvironment;
   } catch { return null; }
 }
-const witness = (root: string, options: ConfigLoadOptions, peer: PeerProcess | undefined, terminal: boolean): AuthorityWitness => ({ attest: async () => {
-  const floor = await personMarkerFloor(root, options);
-  if (!floor) return false;
-  if (peer) return await classifyLocalPeerLaunch(peer, entry => automationMarker(entry, floor)) === 'unmarked';
-  return automationMarker(process.env, floor) === null && automationMarker(options.env ?? process.env, floor) === null && (!terminal || await attestLocalInteractiveTerminal());
-} });
+/** `person`: the witness holds; `marked-terminal`: a service peer at a real terminal whose launch carries an AI-agent or CI marker (it may only
+ * narrow its own mode); `none`: no person evidence. One classification answers both questions. */
+export type PersonWitnessGrade = 'person' | 'marked-terminal' | 'none';
+const witness = (root: string, options: ConfigLoadOptions, peer: PeerProcess | undefined, terminal: boolean): AuthorityWitness & { grade(): Promise<PersonWitnessGrade> } => {
+  const grade = async (): Promise<PersonWitnessGrade> => {
+    const floor = await personMarkerFloor(root, options);
+    if (!floor) return 'none';
+    if (peer) {
+      // `agent` and `ci` come only from a peer whose controlling terminal was observed before and after the read.
+      const launch = await classifyLocalPeerLaunch(peer, entry => automationMarker(entry, floor));
+      return launch === 'unmarked' ? 'person' : launch === 'agent' || launch === 'ci' ? 'marked-terminal' : 'none';
+    }
+    return automationMarker(process.env, floor) === null && automationMarker(options.env ?? process.env, floor) === null && (!terminal || await attestLocalInteractiveTerminal())
+      ? 'person' : 'none';
+  };
+  return { attest: async () => await grade() === 'person', grade };
+};
 /** The person witness of every person-reserved writer: a service peer (given, or the request-local one) must classify `unmarked` (its terminal
  * included); a caller in this process needs no agent or CI marker (its own or the supplied environment) and its controlling terminal. */
 export const personWitness = (root: string, options: ConfigLoadOptions, peer: PeerProcess | undefined = localPrincipalPeer()) => witness(root, options, peer, true);

@@ -327,7 +327,8 @@ Rolled back: <ref> moved from <to> to <from> (sequence 2). Checkout, index and w
   the service.
 - **Restart and stop.** `deckent runtime restart` (or `/service-restart` in the terminal) stops the service through the governed
   stop and starts the current build and configuration; `deckent runtime shutdown` only stops it (without service identities it
-  needs `--reason`). `deckent runtime describe` shows the running one. Restart and shutdown both need the service's identity
+  needs `--reason`). On a terminal the restart card preselects Apply, so Enter confirms once its opening guard ends; the stop card and
+  every other confirmation card (pool, quota release, toolchains, secrets, backup, trust) keep nothing selected and say to choose first. `deckent runtime describe` shows the running one. Restart and shutdown both need the service's identity
   (`deckent config explain service.identity`) and your `shutdown` rule on it, which the first-run policy gives the installing
   person only; by default the local MCP actor cannot stop the service (a policy that grants it the `service` MCP group can).
 - **A service systemd runs (Linux).** Restart, shutdown, the MCP tool `shutdown_runtime_service` and the SDK client refuse it

@@ -4,8 +4,8 @@ import { timingEnabled, startTiming, runWithTiming } from '#platform/index.js';
  * renders the draft and turns intents into the callbacks the workline owns (submit, cancel, exit).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Box, Text, useInput, usePaste, useWindowSize } from 'ink';
-import { slashCommandRow, useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
+import { Box, Text, useInput, usePaste, useStdout } from 'ink';
+import { slashCommandRow, useWorklinePalette, useStreamSize } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cleanText, mentionText, paletteCommand, type ComposerMentionPort, type PastePolicy } from './assist.js';
 import { composerKey } from './keys.js';
 import { COMPOSER_LIMITS, composerMenu, EMPTY_COMPOSER, exitArmed, reduceComposer, searchMatches, type ComposerHistoryEntry, type ComposerHistoryPort, type ComposerKey, type ComposerMenu } from './reducer.js';
@@ -108,7 +108,7 @@ function MenuRows({ menu, labels, limit = MENU_ROWS }: { readonly menu: Composer
 export function Composer(props: ComposerProps): ReactNode {
   const { prompt, labels } = props;
   const palette = useWorklinePalette();
-  const { columns } = useWindowSize();
+  const { columns } = useStreamSize(useStdout().stdout);
   // The state lives in a ref as well: several keys in one input chunk must each see the previous key's result.
   const [initial] = useState(() => props.armedAt ? { ...EMPTY_COMPOSER, armedAt: props.armedAt } : EMPTY_COMPOSER);
   const current = useRef(initial);

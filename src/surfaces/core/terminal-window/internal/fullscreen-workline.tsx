@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, Text, useBoxMetrics, useInput, useWindowSize, type DOMElement } from 'ink';
+import { Box, Text, useBoxMetrics, useInput, type DOMElement } from 'ink';
+import { useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
 import { WindowStackProvider, WINDOW_PRIORITY, useFocusOwner } from './window-stack.js';
@@ -26,7 +27,7 @@ export function fullscreenInfoRows(rows: number): number {
 }
 
 export function FullscreenWorkline({ viewport, above, bar, info }: { readonly viewport: ReactNode; readonly above: ReactNode; readonly bar: ReactNode; readonly info: ReactNode }) {
-  const size = useWindowSize(), rows = fullscreenFrameRows(size.rows || 24), columns = size.columns || 80;
+  const size = useTerminalSize(), rows = fullscreenFrameRows(size.rows || 24), columns = size.columns || 80;
   // A card or window takes at most half the frame (it scrolls inside); `reservedRows` is what Window subtracts from the terminal rows.
   const cap = Math.max(3, Math.floor(rows / 2));
   return <WindowStackProvider composerDefault reservedRows={Math.max(0, (size.rows || 24) - cap)}><MainScreenContext.Provider value={false}>
@@ -89,7 +90,7 @@ const WHEEL_LINES = 3;
  */
 export function ChatViewport({ blocks, live, active, labels, onSearch, onClick }: { readonly blocks: SearchableBlocks; readonly live?: ReactNode; readonly active: boolean;
   readonly labels: ChatViewportLabels; readonly onSearch?: (open: boolean) => void; readonly onClick?: (key: string) => void }) {
-  const palette = useWorklinePalette(), size = useWindowSize();
+  const palette = useWorklinePalette(), size = useTerminalSize();
   const ref = useRef<DOMElement | null>(null), metrics = useBoxMetrics(ref), innerRef = useRef<DOMElement | null>(null), inner = useBoxMetrics(innerRef);
   const height = Math.max(1, metrics.height || Math.floor((size.rows || 24) / 2));
   const [anchor, setAnchorState] = useState<ViewportAnchor>(null);

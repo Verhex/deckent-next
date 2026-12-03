@@ -5,7 +5,7 @@ import { EntryWindow, LinesWindow, PickerWindow, QuestionWindow, type PanelLabel
 import type { ProviderDelegateClass, ProviderSubscriptionOutcome, ProviderSubscriptionPort } from './context.js';
 import type { NativeAgentLoginMethod } from '#capabilities/index.js';
 
-type Step = Readonly<{ kind: 'busy' } | { kind: 'dir'; owned: string; lines: readonly PanelLine[] } | { kind: 'other'; problem: string | null }
+type Step = Readonly<{ kind: 'busy' } | { kind: 'dir'; owned: string; lines: readonly PanelLine[] } | { kind: 'existing'; lines: readonly PanelLine[] } | { kind: 'other'; problem: string | null }
   | { kind: 'method'; configDir: string | null }
   | { kind: 'ended'; title: string; lines: readonly PanelLine[]; retry: boolean }
   | { kind: 'consent'; outcome: ProviderSubscriptionOutcome; configDir: string | null; now: readonly ProviderDelegateClass[]; ticked: readonly ProviderDelegateClass[]; pos: number }
@@ -21,30 +21,35 @@ const DIR_BODY_ROWS = 4;
  * connect, and the person's delegated-use card: system and ai unticked on a first connect (S10), the consent in force ticked on a reconnect, MCP never
  * grantable; a widening asks once more on an armed card.
  */
-export function SubscriptionWindow({ port, kind, labels, onDone, onBack }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
-  readonly labels: PanelLabels; readonly onDone: (outcome: ProviderModelOutcome) => void; readonly onBack: () => void }) {
+export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existing = false }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
+  readonly labels: PanelLabels; readonly onDone: (outcome: ProviderModelOutcome) => void; readonly onBack: () => void;
+  /** The person chose to connect the sign-in already in deckent's own directory: no CLI sign-in, as `deckent models connect` does. */
+  readonly existing?: boolean }) {
   const words = port.words, handOver = useTerminalHandover();
   const [step, setStep] = useState<Step>({ kind: 'busy' });
   const live = useRef(true);
   const show = (next: Step) => { if (live.current) setStep(next); };
   const ended = (title: string, lines: readonly PanelLine[], retry: boolean) => show({ kind: 'ended', title, lines, retry });
   // A refusal before anything starts (an AI or CI environment, no person terminal, a kind without a sign-in) ends here with its typed reason.
-  const prepare = () => { show({ kind: 'busy' }); void port.prepare(kind.id).then(ready => ready.owned === null ? ended(ready.title, ready.lines, false) : show({ kind: 'dir', owned: ready.owned, lines: ready.lines })); };
+  const prepare = () => { show({ kind: 'busy' }); void port.prepare(kind.id, existing).then(ready => ready.owned === null ? ended(ready.title, ready.lines, false)
+    : show(existing ? { kind: 'existing', lines: ready.lines } : { kind: 'dir', owned: ready.owned, lines: ready.lines })); };
   const opened = useRef(prepare);
   useEffect(() => { opened.current(); return () => { live.current = false; }; }, []);
   const connect = (configDir: string | null, delegate?: readonly ProviderDelegateClass[]) => port.connect(kind.id, configDir, delegate);
   const methods = port.methods?.(kind.id) ?? [];
   const chooseMethod = (configDir: string | null) => methods.length > 1 ? show({ kind: 'method', configDir }) : signIn(configDir, methods[0]?.id);
+  // Lead 2026-10-31: the card opens with the consent in force ticked (none on a first connect, S10), so an unchanged Enter keeps it; revoking is an untick.
+  const connected = async (configDir: string | null, before: readonly PanelLine[]) => {
+    const outcome = await connect(configDir), shown = { ...outcome, lines: [...before, ...outcome.lines] };
+    if (outcome.state !== 'applied') { onDone(shown); return; }
+    show({ kind: 'consent', outcome: shown, configDir, now: outcome.delegate, ticked: outcome.delegate, pos: 0 });
+  };
   const signIn = (configDir: string | null, method?: NativeAgentLoginMethod) => {
     show({ kind: 'busy' });
     void (async () => {
       const done = await handOver(fillTemplate(words.banner, { kind: kind.label }), () => port.login(kind.id, configDir, method));
       if (!done || !done.signedIn) { ended(done?.title ?? kind.label, done?.lines ?? [], !done?.refused); return; }
-      const outcome = await connect(configDir);
-      const shown = { ...outcome, lines: [...done.lines, ...outcome.lines] };
-      if (outcome.state !== 'applied') { onDone(shown); return; }
-      // Lead 2026-10-31: the card opens with the consent in force ticked (none on a first connect, S10), so an unchanged Enter keeps it; revoking is an untick.
-      show({ kind: 'consent', outcome: shown, configDir, now: outcome.delegate, ticked: outcome.delegate, pos: 0 });
+      await connected(configDir, done.lines);
     })();
   };
   const who = (classes: readonly ProviderDelegateClass[]) => classes.length ? fillTemplate(words.youAnd, { classes: classes.join(', ') }) : words.onlyYou;
@@ -54,6 +59,8 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack }: { rea
   if (step.kind === 'ended') return step.retry
     ? <QuestionWindow title={step.title} lines={step.lines} hints={words.retryKeys} position={labels.position} onAnswer={answer => { if (answer) prepare(); else onBack(); }} />
     : <LinesWindow title={step.title} lines={step.lines} hints={labels.provider.resultHints} position={labels.position} onClose={onBack} />;
+  if (step.kind === 'existing') return <QuestionWindow title={fillTemplate(words.existingQuestion, { kind: kind.label })} lines={step.lines} hints={words.existingKeys}
+    position={labels.position} onAnswer={answer => { if (!answer) { onBack(); return; } show({ kind: 'busy' }); void connected(null, []); }} />;
   if (step.kind === 'other') return <EntryWindow key="login-dir" title={`${kind.label} · ${words.otherTitle}`} hints={words.otherHint} position={labels.position} problem={step.problem}
     onCancel={prepare} onSubmit={text => { if (!text.trim().startsWith('/')) return words.otherAbsolute; chooseMethod(text.trim()); return null; }} />;
   if (step.kind === 'method') return <PickerWindow title={title(`${kind.label} · ${words.methodTitle}`)} body={[{ spans: [span(words.methodHint ?? '')] }]} bodyRows={DIR_BODY_ROWS}

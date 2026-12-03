@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useApp, useInput, useWindowSize, type Key } from 'ink';
+import { Box, Text, useApp, useInput, type Key, useStdout } from 'ink';
 import { t, type Locale } from '#platform/index.js';
-import { type WorklineInkPalette, useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
+import { type WorklineInkPalette, useWorklinePalette, useStreamSize } from '#surfaces/core/terminal-kit-ink/index.js';
 import { MonitorSourceMemo, type MonitorSnapshot } from '#engine/index.js';
 import { clipLine, configMonitorBlocks, flattenBlocks, lineText, span, type ConfigMonitorInspection, type MonitorBlock, type MonitorFlatLine, type MonitorLine, type MonitorRow } from '#surfaces/core/monitor-view/index.js';
 import { clockText, durationText, MONITOR_TABS, tabLabel, type MonitorTab } from './labels.js';
@@ -27,7 +27,7 @@ export interface MonitorAppProps {
   /** A snapshot to show at once (frame dumps and tests); without it the view opens on a loading line and reads immediately. */
   readonly initial?: MonitorSnapshot;
   readonly now?: () => number;
-  /** A fixed screen size (frame dumps); the live view follows the terminal (`useWindowSize`, re-rendered on resize). */
+  /** A fixed screen size (frame dumps); the live view follows the terminal (`useStreamSize`, re-rendered on resize). */
   readonly size?: { readonly columns: number; readonly rows: number };
 }
 /** The body shared by the fullscreen monitor and the terminal's `/monitor` window (T3 L5): who owns the keyboard and what closes it come from the host. */
@@ -112,7 +112,7 @@ export function MonitorApp(props: MonitorAppProps & Partial<Pick<MonitorBodyProp
   const { exit } = useApp(), onClose = props.onClose ?? exit;
   const now = props.now ?? Date.now;
   const tabs = props.loadConfigView ? [...MONITOR_TABS, 'config' as const] : MONITOR_TABS;
-  const window = useWindowSize(), { columns, rows } = props.size ?? window;
+  const window = useStreamSize(useStdout().stdout), { columns, rows } = props.size ?? window;
   const width = Math.max(20, columns || 80), height = Math.max(props.minRows ?? 10, rows || 24), ellipsis = ascii ? '...' : '…';
   const project = useCallback((snapshot: MonitorSnapshot) => buildMonitorView(filterSnapshot(snapshot, filters ?? {}), locale, ascii, verbose), [ascii, filters, locale, verbose]);
   const [received, setReceived] = useState<Received | null>(() => props.initial ? receive(props.initial, project, now()) : null);
