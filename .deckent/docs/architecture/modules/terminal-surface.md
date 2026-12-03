@@ -39,7 +39,7 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   identity → service → session; the terminal awaits every started session open, read or write before it returns, so nothing is
   written after it reports done); the service watch is armed and the `@`
   index warmed when the start answers. **Send gate** (`openingGate`, `terminal-kit`): until the start answered and the first mode read
-  settled, a sent line waits behind one notice (`terminal.opening.wait`), in order (the controller runs one line at a time); Ctrl+C on it
+  settled, the status row says "Starting…" (`terminal.workline.statusStarting`), so its first "Ready" already names the mode (a mode read the service refuses is said in the mode's place, `terminal.mode.unread`, until `/mode` reads it), and a sent line waits behind one notice (`terminal.opening.wait`), in order (the controller runs one line at a time); Ctrl+C on it
   sends nothing; a failed start (deadline included) gives the waiting line its typed error and puts it back as the draft; `/exit`
   and `/quit`, plus local `/model`, `/provider`, `/help` and `/tasks` windows, never wait here. Their actions retain their own fresh admission checks. Slash-menu filtering already stays in the local composer. The first mode read (`useWorklineMode`) applies a stored full-access start mode with the launch rule (warning
   notice on the grant, error notice and standart without it) before any turn. **Setup after the frame:** onboarding is prepared once
@@ -338,6 +338,8 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   EN/TR catalog prompts and enter the ordinary chat queue; they propose configuration, with no new write authority. A model-less
   opening names `/provider` in one line. An unsent normal message remains a draft; no model card opens automatically. A historical
   first-task marker also suppresses the new welcome on later opens. A welcome alone is never counted as a pending `/setup` step.
+  **Step counter:** a session's "Step N/M" total never shrinks; a step that leaves the list unseen (the image card counted ahead for a
+  deferred work card) counts as done, so the last card always reads M/M.
   **Welcome input (owner 2026-11-02, A62-FIX3):** only this choice card yields to a printable key or paste: it closes as Later and
   returns the triggering input and subsequent keys to the composer in order. Its choices, prompts and seen-marker owner stay the same.
   **Card input (owner 2026-11-02, A62-FIX4):** every onboarding card ignores arrows and Enter for `presentation.json`

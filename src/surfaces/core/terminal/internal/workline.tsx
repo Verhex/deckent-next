@@ -48,6 +48,8 @@ export interface WorklineLabels extends WorklineActionLabels {
   readonly statusReady: string;
   readonly statusBusy: string;
   readonly statusCancelling: string;
+  /** Until the start answered and the first mode read settled, the state is not "ready" yet, so the first ready row already names the mode. */
+  readonly statusStarting?: string;
   readonly selfSourceFloor?: string;
   /** T3/T4 (Alt+Up, Ctrl+G): the words for a message taken back out of the queue and for an editor that left the draft as it was. */
   readonly handoff?: DraftHandoffLabels;
@@ -838,8 +840,8 @@ export function WorklineApp(props: WorklineProps) {
   const transcriptExit = props.transcriptExit;
   useLayoutEffect(() => { if (transcriptExit && fullscreenMode) transcriptExit.current = transcript.text; }, [transcriptExit, fullscreenMode, transcript]);
   const statusNode = <StatusStrip target={target} model={pinnedLabels.current.get(sessionId())?.model ?? (configuredLabels === null ? props.model : configuredLabels.model)} provider={pinnedLabels.current.get(sessionId())?.provider ?? (configuredLabels === null ? props.provider : configuredLabels.provider)}
-    state={cancelling ? labels.statusCancelling : busy && !choosing ? labels.statusBusy : [labels.statusReady, work.approvalStatus].filter(Boolean).join(' · ')} busy={busy && !choosing}
-    queued={state.queued.length} labels={{ ...labels.render, selfSourceFloor: labels.selfSourceFloor, modeStops: labels.mode?.stops }} mode={mode.mode} stop={mode.stop}
+    state={cancelling ? labels.statusCancelling : busy && !choosing ? labels.statusBusy : [serviceReady ? labels.statusReady : labels.statusStarting ?? labels.statusReady, work.approvalStatus].filter(Boolean).join(' · ')} busy={busy && !choosing}
+    queued={state.queued.length} labels={{ ...labels.render, selfSourceFloor: labels.selfSourceFloor, modeStops: labels.mode?.stops, modeUnread: labels.mode?.unread }} mode={mode.mode} stop={mode.stop} modeUnread={mode.unread}
     selfSource={props.selfSource} cancellable={(turnRunning || planning) && !cancelling} reasoning={reasoningStatus(labels.windows, reasoning)}
     context={contextStatus(session.measured, labels.render, labels.sessions?.locale)} />;
   // The real reason the queue waits now: the opening's send gate, the running turn, an open window, else the command still running.
