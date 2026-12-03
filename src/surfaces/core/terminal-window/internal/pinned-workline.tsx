@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Box, Text, useBoxMetrics, useStdout, useWindowSize, type DOMElement } from 'ink';
+import { Box, Text, useBoxMetrics, useStdout, type DOMElement } from 'ink';
+import { useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { WindowStackProvider, useFocusOwner } from './window-stack.js';
 
 /**
@@ -10,7 +11,7 @@ import { WindowStackProvider, useFocusOwner } from './window-stack.js';
  * The tree shape is the same in both modes, so a size change never remounts the composer or a window.
  */
 export function PinnedWorkline({ children, footer, enabled = true }: { readonly children: ReactNode; readonly footer: ReactNode; readonly enabled?: boolean }) {
-  const { stdout } = useStdout(), size = useWindowSize();
+  const { stdout } = useStdout(), size = useTerminalSize();
   const footerRef = useRef<DOMElement | null>(null), metrics = useBoxMetrics(footerRef);
   const [mode] = useState(() => enabled && stdout.isTTY === true);
   const bounded = mode && size.rows > 0 && size.columns > 0;

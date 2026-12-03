@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Text, useApp, useWindowSize } from 'ink';
+import { Text, useApp } from 'ink';
 import { colorCapability, loadConfigTerminalLaunch } from '#platform/index.js';
 import { DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, questionStep, type DecisionArmLabels, type QuestionOption, type QuestionState } from '#surfaces/core/terminal-window/index.js';
-import { prefersAsciiGlyphs, span, truncateEnd, wrapCells, useSpinnerGlyph } from '#surfaces/core/terminal-render-ink/index.js';
+import { prefersAsciiGlyphs, span, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { terminalPalette, TERMINAL_THEME_SETTINGS } from '#surfaces/core/terminal-kit/index.js';
 
 import { runTerminalHost } from '#surfaces/core/terminal-host/index.js';
@@ -36,7 +36,7 @@ function SetupWindow({ initial, step, failed }: Readonly<{ initial: SetupWindowM
       if (next === null) setClosing(true); else { setModel(next); setChoice({ at: next.initial, ticked: [] }); setTurn(value => value + 1); }
     }, error => { failed(error); exit(); });
   };
-  const padding = Math.max(0, model.optionRows - model.options.length), width = Math.max(8, (useWindowSize().columns || 80) - 4);
+  const padding = Math.max(0, model.optionRows - model.options.length), width = Math.max(8, (useTerminalSize().columns || 80) - 4);
   // A plain row is cut to the width; a text row fills its rows and wraps further only when the terminal is too narrow for the whole text.
   const lines = model.rows.flatMap((row, index) => model.wrapNotice && index === model.rows.length - 1 ? wrapCells(row, width) : fitRows(row, model.heights?.[index] ?? 1, width));
   // Re-arm each question without discarding text typed while its predecessor was being applied (owner 107/108).

@@ -47,12 +47,15 @@ export const stageStateLabel = (stage: SetupStage, locale: Locale) => stage.id =
   ? t('setup.state.answered', {}, locale) : stateLabel(stage.state, locale);
 export const languageName = (code: string, locale: Locale) => LANGUAGE_NAMES[code]?.(locale) ?? terminalSafeText(code);
 
-/** One stage message in the person's words: a `stage` parameter names that stage's title, a `language` parameter the language's name. */
+/** One stage message in the person's words: a `stage` parameter names that stage's title, a `language` parameter the language's name.
+ * A saved language other than the one this session speaks (`--lang`, environment) is named together with the session's language. */
 export function stageText(plan: SetupPlan, key: string, params: Readonly<Record<string, string | number>>, locale: Locale): string {
   const shown = Object.fromEntries(Object.entries(params).map(([name, value]) => {
     const stage = name === 'stage' ? plan.stages.find(item => item.id === value) : undefined;
     return [name, stage ? stageTitle(stage, locale) : name === 'language' ? languageName(String(value), locale) : name === 'profile' ? profileName(String(value), locale) : name === 'mode' || name === 'effective' ? terminalSafeText(setupMessage(`terminal.mode.stop.${value}`, {}, locale)) : terminalSafeText(String(value))];
   }));
+  if (key === 'setup.reason.languageConfigured' && params['language'] !== locale)
+    return setupMessage('setup.reason.languageConfiguredSession', { ...shown, session: languageName(locale, locale) }, locale);
   return setupMessage(key, shown, locale);
 }
 

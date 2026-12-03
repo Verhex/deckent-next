@@ -1,3 +1,4 @@
+import type { PermissionModeView } from '#domain/index.js';
 import { currentTiming, type TimingTrace } from '#platform/index.js';
 import { TimingFrameContext } from '#surfaces/core/terminal-kit-ink/index.js';
 import { useCallback, useMemo, useRef } from 'react';
@@ -17,7 +18,7 @@ export type WorklinePanels = Readonly<{ ports: Omit<PanelPorts, 'mode' | 'model'
 type WorklineSessionModel = Readonly<{ pinned: () => ModelPanelReference | null; pin: (choice: ModelPanelChoice, fresh?: boolean) => void;
   /** CACHE-SLICE1: the conversation's measured context at or above the registry threshold, else null. */
   largeContext?: () => number | null; reasoning?: () => 'off' | undefined }>;
-type Mode = Readonly<{ stop: PermissionModeStop | undefined; select: (stop: PermissionModeStop) => Promise<void> }>;
+type Mode = Readonly<{ stop: PermissionModeStop | undefined; select: (stop: PermissionModeStop) => Promise<void>; inspect: () => Promise<PermissionModeView> }>;
 
 const PANEL_COMMANDS: readonly PanelKind[] = ['beuser', 'hub', 'mode', 'config', 'theme', 'mcp', 'model', 'provider', 'policy'];
 /**
@@ -55,7 +56,7 @@ export function useWorklineSettings(input: { readonly panels: WorklinePanels | u
     }
     const themePort = typeof theme === 'function' ? input.themeControl ? boundTheme.current?.port : undefined : theme;
     return { ...rest, ...(themePort ? { theme: themePort } : {}), ...(permissionMode ? { mode: {
-      canOpen: Boolean(permissionMode.open), inspect: () => permissionMode.inspect(), current: () => modeNow.current.stop ?? null, select: (stop: PermissionModeStop) => modeNow.current.select(stop) } } : {}),
+      canOpen: Boolean(permissionMode.open), inspect: () => modeNow.current.inspect(), current: () => modeNow.current.stop ?? null, select: (stop: PermissionModeStop) => modeNow.current.select(stop) } } : {}),
     // Every optional host port passes as it is (`budget`/`resolveShadow` on 2026-10-09, then `setBrain` in alpha.63 went missing when this
     // was copied field by field: the window offered the row and nothing ran); only the session-bound members are this workline's own.
     ...(model && pinnable ? { model: { ...model,

@@ -2,10 +2,10 @@ import type { RunView } from '#engine/index.js';
 import type { JobWindowLabels } from './job-windows.js';
 import { runViewToLedgerEntry, LEDGER_TAIL_LIMIT, fillTemplate, formatRunCardLines, formatWorkerLine, type WorkerLineLabels, type WorkLedgerRunEntry, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { useState, type ReactElement } from 'react';
-import { Box, Text, useWindowSize } from 'ink';
+import { Box, Text } from 'ink';
 import { resolveLocale, shortId, t } from '#platform/index.js';
 import { span, wrapCells } from '#surfaces/core/terminal-render/index.js';
-import { SpanText } from '#surfaces/core/terminal-render-ink/index.js';
+import { SpanText, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, WINDOW_RESERVED_ROWS, useWindowReserve, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 /** What a live window shows: `tasks` follows workers and runs together (T3 L5), `monitor` the monitor's own body. */
@@ -158,7 +158,7 @@ export function LiveWatchWindow({ data, labels, position, statusText, statusLine
  */
 export function MonitorWindow({ render, labels, onClose, covered = false }: { readonly render: MonitorWindowRender; readonly labels: LiveWindowLabels;
   readonly onClose: () => void; readonly covered?: boolean }) {
-  const size = useWindowSize(), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
+  const size = useTerminalSize(), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
   const columns = size.columns || FALLBACK_COLUMNS, terminalRows = size.rows || FALLBACK_ROWS, width = Math.max(1, columns - FRAME_COLUMNS);
   const rows = Math.max(reserve === undefined ? MONITOR_MIN_ROWS : 1, terminalRows - reserved - FRAME_ROWS - (wrapCells(labels.monitorHints, width).length - 1));
   return <Box display={covered ? 'none' : 'flex'} flexDirection="column" flexShrink={0}>

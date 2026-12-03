@@ -1,10 +1,9 @@
 import { useRef } from 'react';
 import { projectApprovalDecisionText } from '#surfaces/core/approval-presentation/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
-import { span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
+import { span, useHumanTextSecrets, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, useWindowReserve, WINDOW_RESERVED_ROWS, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { LIST_PICKER_MIN_ROWS } from '#surfaces/core/terminal-picker/index.js';
-import { useWindowSize } from 'ink';
 import type { KnownSecretSnapshot } from '#platform/index.js';
 import type { PanelLine } from './contract.js';
 
@@ -56,7 +55,7 @@ const WINDOW_CHROME_ROWS = 4, PICKER_CHROME_ROWS = 5, FALLBACK_ROWS = 24;
  * Width shares this resize subscription with height, so the window needs no second size listener.
  */
 export function usePickerRoom(bodyRows: number): Readonly<{ rows: number; footerRows: number; columns: number }> {
-  const size = useWindowSize(), reserved = useWindowReserve() ?? WINDOW_RESERVED_ROWS;
+  const size = useTerminalSize(), reserved = useWindowReserve() ?? WINDOW_RESERVED_ROWS;
   const rows = Math.max(LIST_PICKER_MIN_ROWS, (size.rows || FALLBACK_ROWS) - reserved - WINDOW_CHROME_ROWS - bodyRows - PICKER_CHROME_ROWS);
   return { rows, footerRows: rows + PICKER_CHROME_ROWS, columns: size.columns };
 }
