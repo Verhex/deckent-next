@@ -10,7 +10,7 @@ import type { PermissionModeSnapshot } from './permission-mode-admin.js';
  * `beforePublish` (the change's audit record) runs under the writer's lock after the last-admin check and before any temporary file,
  * archive record or rename: when it throws, nothing was published and the error propagates unchanged.
  */
-export interface AuthorityWrite { readonly policy: unknown | null; readonly bindings: unknown | null; readonly order: 'policy-first' | 'bindings-first'; readonly beforePublish?: () => void }
+export interface AuthorityWrite { readonly policy: unknown | null; readonly bindings: unknown | null; readonly order: 'policy-first' | 'bindings-first'; readonly beforePublish?: () => void | Promise<void> }
 export type AuthorityLookup = { readonly status: 'applied'; readonly version: string } | { readonly status: 'absent' } | null;
 /**
  * The installation's authority documents as one conditional, atomic write target — the single writer of policy.json and bindings.json

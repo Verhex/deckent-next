@@ -1,4 +1,4 @@
-import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getConfigFieldDefault, withConfigWriteLock } from '#platform/index.js';
@@ -99,10 +99,10 @@ describe.skipIf(process.platform !== 'linux')('permission mode read and write th
     expect(f.audit()).toEqual([]);
     // A marked terminal may make its own mode stricter (audited like any switch); a wider, unchanged or session move stays refused with nothing written, as does a stricter move from a plain process or the MCP actor.
     const refused = { code: 'AUTHORITY_WITNESS_REQUIRED' }, own = { schemaVersion: 1 as const, scopeId: 'scope' }, stricter = { ...own, mode: 'standart' as const, askEdits: true, expectedRevision: 'p1+b1' };
-    await expect(plain.setPermissionMode(stricter)).rejects.toMatchObject(refused); await expect(withMcpPrincipal(() => plain.setPermissionMode(stricter))).rejects.toMatchObject(refused); await expect(marked.setPermissionMode(stricter)).rejects.toMatchObject(refused); // no key yet: a marked terminal creates none
-    const raised = await client(f).setPermissionMode({ ...own, mode: 'full-auto', expectedRevision: 'p1+b1' }), tightened = await marked.setPermissionMode({ ...own, mode: 'full-auto', askEdits: true, expectedRevision: raised.revision }), held = await readFile(join(f.data, 'bindings.json'), 'utf8');
-    expect(tightened).toMatchObject({ mode: 'full-auto', askEdits: true, previous: 'full-auto', changed: true }); expect(changes(f).at(-1)).toMatchObject({ requested: 'full-auto', previous: 'full-auto', askEdits: { requested: true, previous: false } }); for (const move of [{ mode: 'full-access' }, { mode: 'full-auto', askEdits: false }, { mode: 'full-auto' }, { mode: 'full-access', session: { sessionId: 'conversation-1' } }] as const) await expect(marked.setPermissionMode({ ...own, expectedRevision: tightened.revision, ...move })).rejects.toMatchObject(refused);
-    expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(held); expect(changes(f)).toHaveLength(2); const lowered = await marked.setPermissionMode({ ...own, mode: 'standart', expectedRevision: tightened.revision }); expect(lowered).toMatchObject({ mode: 'standart', askEdits: true, previous: 'full-auto', changed: true });
+    await expect(plain.setPermissionMode(stricter)).rejects.toMatchObject(refused); await expect(withMcpPrincipal(() => plain.setPermissionMode(stricter))).rejects.toMatchObject(refused); const tightened = await marked.setPermissionMode(stricter); expect(tightened).toMatchObject({ mode: 'standart', askEdits: true, previous: 'standart', changed: true }); expect(changes(f)).toEqual([expect.objectContaining({ requested: 'standart', previous: 'standart', decision: { effect: 'allow', ruleId: null }, askEdits: { requested: true, previous: false } })]);
+    const raised = await client(f).setPermissionMode({ ...own, mode: 'full-auto', expectedRevision: tightened.revision }), held = await readFile(join(f.data, 'bindings.json'), 'utf8');
+    for (const move of [{ mode: 'full-access' }, { mode: 'full-auto', askEdits: false }, { mode: 'full-auto' }, { mode: 'full-access', session: { sessionId: 'conversation-1' } }] as const) await expect(marked.setPermissionMode({ ...own, expectedRevision: raised.revision, ...move })).rejects.toMatchObject(refused);
+    expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(held); expect(changes(f)).toHaveLength(2); const lowered = await marked.setPermissionMode({ ...own, mode: 'standart', expectedRevision: raised.revision }); expect(lowered).toMatchObject({ mode: 'standart', askEdits: true, previous: 'full-auto', changed: true });
     const stored = await client(f).setPermissionMode({ ...own, mode: 'full-access', expectedRevision: lowered.revision }); /* a stored full-access runs standart in a turn: full-auto from it widens */ await expect(marked.setPermissionMode({ ...own, mode: 'full-auto', expectedRevision: stored.revision })).rejects.toMatchObject(refused);
     expect(await marked.setPermissionMode({ ...own, mode: 'standart', expectedRevision: stored.revision })).toMatchObject({ mode: 'standart', previous: 'full-access', changed: true }); expect(changes(f)).toHaveLength(5);
   }, 90_000);
@@ -208,45 +208,43 @@ describe.skipIf(process.platform !== 'linux')('permission mode read and write th
 });
 
 describe.skipIf(process.platform !== 'linux')('a marked terminal on first use (beta.2.2)', () => {
-  // Every file of the fixture (project, data, home), the ledger's own files aside: a refusal must create no identity, key or lock file.
-  const files = async (f: Runtime) => (await readdir(dirname(f.project), { recursive: true })).filter(name => !/ledger|\.sqlite|-wal$|-shm$|-journal$/u.test(name)).sort();
-  const own = { schemaVersion: 1 as const, scopeId: 'scope' }, refused = { code: 'AUTHORITY_WITNESS_REQUIRED' };
-  const keyless = (names: readonly string[]) => !names.some(name => name.endsWith(getConfigFieldDefault('approvals').keyFile));
-  it('on a never-audited install a marked terminal creates nothing: every request, a provable narrowing too, is refused and the files, bindings and audit stay as they were', async () => {
+  it('a marked terminal that cannot prove a narrowing is refused before any write on a never-audited install; a CI marker narrows like an agent marker', async () => {
     const f = await modeRuntime({ grants: [], mode: null });
     await authority(f, [...editEligible, setGrant()]);
-    const before = await files(f), text = await readFile(join(f.data, 'bindings.json'), 'utf8');
-    expect(keyless(before)).toBe(true); expect(f.audit()).toEqual([]);
+    // Every file of the fixture (project, data, home), the ledger's own files aside: a refusal must create no identity, key or lock file.
+    const files = async () => (await readdir(dirname(f.project), { recursive: true })).filter(name => !/ledger|\.sqlite|-wal$|-shm$|-journal$/u.test(name)).sort();
+    const own = { schemaVersion: 1 as const, scopeId: 'scope' }, before = await files(), text = await readFile(join(f.data, 'bindings.json'), 'utf8');
+    expect(before.some(name => name.endsWith(getConfigFieldDefault('approvals').keyFile))).toBe(false); expect(f.audit()).toEqual([]);
     const ci = createTerminalRuntimeClient(f.project, clientEnv(f), { ...personEnv(process.env), CI: 'true' });
     for (const move of [{ mode: 'full-auto', expectedRevision: 'p1+b1' }, { mode: 'standart', expectedRevision: 'p1+b1' }, { mode: 'standart', askEdits: true, expectedRevision: 'stale' },
-      { mode: 'full-access', expectedRevision: 'p1+b1', session: { sessionId: 'conversation-1' } }, { mode: 'standart', askEdits: true, expectedRevision: 'p1+b1' }] as const)
-      await expect(ci.setPermissionMode({ ...own, ...move })).rejects.toMatchObject(refused);
-    expect(await files(f)).toEqual(before); expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(text); expect(f.audit()).toEqual([]);
+      { mode: 'full-access', expectedRevision: 'p1+b1', session: { sessionId: 'conversation-1' } }] as const)
+      await expect(ci.setPermissionMode({ ...own, ...move })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect(await files()).toEqual(before); expect(await readFile(join(f.data, 'bindings.json'), 'utf8')).toBe(text); expect(f.audit()).toEqual([]);
+    // The same CI-marked terminal narrows (ask for edits too, on) and that switch is recorded like any switch.
+    expect(await ci.setPermissionMode({ ...own, mode: 'standart', askEdits: true, expectedRevision: 'p1+b1' })).toMatchObject({ askEdits: true, changed: true });
+    expect(changes(f)).toEqual([expect.objectContaining({ requested: 'standart', askEdits: { requested: true, previous: false } })]);
   }, 90_000);
 
-  it('a revision another writer changes between the read-only proof and the write refuses the marked request and creates nothing; the CI marker then narrows', async () => {
+  it('a marked request refused after its read-only proof (a revision changed by another writer, an identity deleted) creates nothing on a never-audited install', async () => {
     const f = await modeRuntime({ grants: [], mode: null });
     await authority(f, [...editEligible, setGrant()]);
-    const path = join(f.data, 'bindings.json'), before = await files(f), ci = createTerminalRuntimeClient(f.project, clientEnv(f), { ...personEnv(process.env), CI: 'true' });
-    // The injected second writer: when the marked request opens its write context (after its read-only proof), the bindings revision changes first.
-    const rewrite = (revision: string) => async () => { await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), revision }), { mode: 0o600 }); };
+    const files = async () => (await readdir(dirname(f.project), { recursive: true })).filter(name => !/ledger|\.sqlite|-wal$|-shm$|-journal$/u.test(name)).sort();
+    const path = join(f.data, 'bindings.json'), identity = join(f.project, '.deckent', 'project-identity', 'identity.json'), own = { schemaVersion: 1 as const, scopeId: 'scope' };
+    const ci = createTerminalRuntimeClient(f.project, clientEnv(f), { ...personEnv(process.env), CI: 'true' }), narrowing = { ...own, mode: 'standart' as const, askEdits: true };
+    // The injected second writer acts when the marked request opens its write context, after its read-only proof (no fixed wait).
     const real = scoped.loadConfiguredPeerScopeContext;
-    let race: (() => Promise<void>) | null = rewrite('b-other');
+    let race: (() => Promise<void>) | null = async () => { await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), revision: 'b-other' }), { mode: 0o600 }); };
     const hook = vi.spyOn(scoped, 'loadConfiguredPeerScopeContext').mockImplementation(async (...args) => { if (args[4] === 'write' && race) { const run = race; race = null; await run(); } return real(...args); });
     try {
-      await expect(ci.setPermissionMode({ ...own, mode: 'standart', askEdits: true, expectedRevision: 'p1+b1' })).rejects.toMatchObject(refused);
-      expect(race).toBeNull(); expect(await files(f)).toEqual(before); expect(keyless(before)).toBe(true); expect(f.audit()).toEqual([]);
+      const before = await files();
+      await expect(ci.setPermissionMode({ ...narrowing, expectedRevision: 'p1+b1' })).rejects.toMatchObject({ code: 'PERMISSION_MODE_CONFLICT' }); // the atomic revision check
+      expect(race).toBeNull(); expect(await files()).toEqual(before); expect(f.audit()).toEqual([]);
+      expect(before.some(name => name.endsWith(getConfigFieldDefault('approvals').keyFile))).toBe(false);
       expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ revision: 'b-other' }); // only the other writer's change
-      // With a key (the person's own switch first), the same race ends at the atomic revision check: refused, nothing new is written or audited.
-      const person = await client(f).setPermissionMode({ ...own, mode: 'full-auto', expectedRevision: 'p1+b-other' }), keyed = await files(f), audited = f.audit().length;
-      race = rewrite('b-later');
-      await expect(ci.setPermissionMode({ ...own, mode: 'standart', expectedRevision: person.revision })).rejects.toMatchObject({ code: 'PERMISSION_MODE_CONFLICT' });
-      expect(race).toBeNull(); expect(await files(f)).toEqual(keyed); expect(f.audit()).toHaveLength(audited);
-      expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ revision: 'b-later', modes: expect.arrayContaining([expect.objectContaining({ principal: me[0], mode: 'full-auto' })]) });
+      // The project identity disappears after the proof: the write context recreates none, and the request is the witness refusal.
+      race = () => rm(dirname(identity), { recursive: true });
+      await expect(ci.setPermissionMode({ ...narrowing, expectedRevision: 'p1+b-other' })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+      expect(race).toBeNull(); expect(await files()).toEqual(before.filter(name => !identity.endsWith(name) && !dirname(identity).endsWith(name))); expect(f.audit()).toEqual([]);
     } finally { hook.mockRestore(); }
-    // The same CI-marked terminal narrows on the current revision, and that switch is recorded like any switch.
-    const now = await ci.inspectPermissionMode(own);
-    expect(await ci.setPermissionMode({ ...own, mode: 'standart', expectedRevision: now.revision })).toMatchObject({ mode: 'standart', previous: 'full-auto', changed: true });
-    expect(changes(f).at(-1)).toMatchObject({ requested: 'standart', previous: 'full-auto' });
   }, 90_000);
 });

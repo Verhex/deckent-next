@@ -164,7 +164,7 @@ export class FilePolicySource implements PolicySource, PermissionModeBindingsSto
     const before = side(policy.data, bindings);
     const after = side(files.find(file => file.resource === 'policy')!.next ?? policy.data, files.find(file => file.resource === 'bindings')!.next ?? bindings);
     const entryName = key !== undefined ? archiveKeyName(key) : `r-${createHash('sha256').update(`${before.revision}\0${after.revision}`).digest('hex').slice(0, 32)}.json`;
-    write.beforePublish?.();
+    await write.beforePublish?.();
     const temporaries = new Map<string, string>();
     try {
       for (const file of files) {
