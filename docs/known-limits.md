@@ -1106,7 +1106,10 @@ delivery queue) create no identity and no file at the old path: each pass stops 
 (`PROJECT_IDENTITY_UNAVAILABLE` when the move lands inside a pass) until the service is started again from the new folder.
 The service output prints it for cancellation, reconciliation and Run progression; the model-call cancellation and
 delivery queue passes refuse without a printed line. These
-passes also no longer carry out a pending installation binding change; the next command from a terminal does.
+passes publish no missing installation identity and carry out no pending binding change, and neither does the service
+start: it opens the project identity for writing but only reads the installation identity. Only a permitted foreground
+write completes either one: `deckent init`, or a terminal or client request that writes to the project's scope (the
+scoped-request write path). When the machine evidence a binding change needs is missing, that write is not promised to succeed either.
 *Limit:* a step a pass has already started (a running task, a delivery) can still write at the old path if the folder
 moves during that step. The daily backup and the toolchain refresh read the project's settings again on each run, so
 with the folder gone they find nothing to do (unless the global configuration turns them on); one already running when the folder moves can still write there.

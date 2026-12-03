@@ -1100,8 +1100,11 @@ Runtime service çalışırken taşınan bir proje klasörü bildirilir, eski ye
 arka plan turları (iptal, model çağrısı iptali, uzlaştırma ve onun turları, Run ilerletme ve teslim kuyruğu) eski yolda
 ne kimlik ne dosya oluşturur: servis yeni klasörden yeniden başlatılana kadar her tur tipli bir retle durur
 (taşıma bir turun içine denk gelirse `PROJECT_IDENTITY_UNAVAILABLE`). Servis çıktısı bu reddi iptal, uzlaştırma ve Run
-ilerletme için yazar; model çağrısı iptali ve teslim kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar bekleyen bir kurulum bağlama değişikliğini de artık
-yapmaz; bunu terminalden çalışan bir sonraki komut yapar. *Sınır:* bir turun önceden başlattığı adım (çalışan bir görev,
+ilerletme için yazar; model çağrısı iptali ve teslim kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar eksik bir kurulum
+kimliğini yayımlamaz ve bekleyen bir bağlama değişikliğini yapmaz; servis başlangıcı da yapmaz: proje kimliğini yazma
+için açar ama kurulum kimliğini yalnız okur. İkisini de yalnız izinli bir ön plan yazması tamamlar: `deckent init` ya da
+projenin kapsamına yazan bir terminal veya istemci isteği (scoped-request yazma yolu). Bağlama değişikliğinin gerektirdiği
+makine kanıtı yoksa bu yazmanın da başarılı olacağı söylenemez. *Sınır:* bir turun önceden başlattığı adım (çalışan bir görev,
 bir teslim) klasör o adım sırasında taşınırsa eski yola hâlâ yazabilir. Günlük yedek ve araç zinciri yenilemesi her
 çalışmada projenin ayarlarını yeniden okur; klasör yoksa (genel yapılandırma onları açmadıkça) yapacak iş bulmaz, ama klasör taşınırken zaten çalışan biri
 oraya hâlâ yazabilir.
