@@ -394,8 +394,10 @@ describe('runtime protocol v15 composer @file operations', () => {
       previewCut: { shown: 3, total: 9, bytes: 100, totalBytes: 20_100, digest: 'a'.repeat(64), kept: null } };
     expect(runtimeServiceEventFrameSchema.parse({ ...base, events: [fields] })).toEqual({ ...base, events: [fields] });
     for (const bad of [{ ...fields, call: { kind: 'shell', command } }, { ...fields, call: { kind: 'edit', path: 'a', added: -1, removed: 0 } },
-      { ...fields, previewCut: { ...fields.previewCut, digest: 'short' } }, { ...fields, call: { kind: 'mcp', server: 's', tool: 't', args: {} } }])
+      { ...fields, previewCut: { ...fields.previewCut, digest: 'short' } }, { ...fields, call: { kind: 'mcp', server: 's', tool: 't', args: {} } }, { ...fields, rule: '' }])
       expect(runtimeServiceEventFrameSchema.safeParse({ ...base, events: [bad] }).success).toBe(false);
+    // v32: the deciding rule rides on the card as data.
+    expect(runtimeServiceEventFrameSchema.parse({ ...base, events: [{ ...card, rule: 'first-run-mcp-propose-work' }] }).events[0]).toMatchObject({ rule: 'first-run-mcp-propose-work' });
   });
 });
 
