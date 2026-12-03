@@ -625,6 +625,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Brain planı ve işçi raporunun sizin dilinizde olması istenir, garanti edilmez (alpha.63, D4).** Brain şablonu v5 (v6 korur) ve işçi rapor talimatı
   başlıkları, görev metnini, ölçüt açıklamalarını ve rapor özetini sizin dilinizde ister; JSON anahtarları ve kimlikler değişmez. Gerçek
   modellerde ölçülmedi. *Etki:* model yine İngilizce cevap verebilir; deckent model metnini çevirmez.
+- **Sohbet oturumunun dili bir ayar önerisinin mühürlü özetine ulaşmaz (beta.2.2).** `--lang` ile açılan bir terminal oturum dilini her
+  sohbet turuyla gönderir: yanıt dili, sohbetteki bildirimler, öneri kartları ve bir `propose_work` planı (Brain isteği ve mühürlü özeti) bu
+  dili kullanır. Bir `propose_setting` kartının Ayrıntılar altındaki ve `/approvals` içindeki onay özeti onay kaydına kurulum dilinde bir kez
+  yazılır ve o dilde kalır. *Etki:* bir ayar kartının bu satırları sohbetten farklı bir dilde olabilir. *Yol:* kurulum dilini ayarlayın (`deckent config set language <en|tr>`).
 - **Her görevin WorkClass'ını Brain seçer (F2-11, 2026-11-08).** Brain şablonu v6 her WorkClass'ın planlama açıklamasını kayıttan
   okur ve uyan en dar sınıfı ister; çalışmadan önce görevin büyüklüğünü denetleyen bir kural yoktur, bir türün bağlaması (`coding` →
   `feature`) yalnız varsayılandır. *Etki:* model yine daha geniş bir sınıf seçebilir; o zaman daha dar bir sınıf (örneğin `small`) için
@@ -1528,7 +1532,7 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
 - **Masaüstü uygulaması, web paneli ve uzak HTTP API yok.** Terminali, `deckent` komutunu, MCP'yi ya da SDK'yı kullanın.
   `deckent monitor` salt okunur canlı bir görünümdür. Masaüstü uygulamasının geliştirilmesi betada, çekirdek katmanlar
   tamamlandıktan sonra başlar; bugün yayımlanmış değildir.
-- **`deckent runtime` servisin ne zamandan beri çalıştığını göstermez.** Güncel çalışma protokolü (v31) başlangıç zamanı taşımaz; bir
+- **`deckent runtime` servisin ne zamandan beri çalıştığını göstermez.** Güncel çalışma protokolü (v32) başlangıç zamanı taşımaz; bir
   sonraki protokol sürümünü bekler. Durum yalnız derleme, yapılandırma, çalışan işler ve soketi gösterir.
 - **Monitor yalnız inceleme izniniz olan havuzları gösterir** (`pool inspect`); diğer havuzlar tek bir sayı olarak görünür
   ("Diğer işler: N havuz size gösterilmiyor"), adı, kapasitesi ve tutanı gösterilmez. *Etki:* görebildiğiniz bir çalışma, inceleyemediğiniz

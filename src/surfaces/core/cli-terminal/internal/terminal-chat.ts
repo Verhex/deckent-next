@@ -1,7 +1,7 @@
 import type { PanelTurnBinding } from '#surfaces/core/terminal-kit/index.js';
 import type { ModelReference, PermissionModeChange, PermissionModeCommand, PermissionModeQuery, PermissionModeView, ScratchClearance, ScratchQuery,
   ScratchView } from '#domain/index.js';
-import type { ConfigLoadOptions, DeckentError } from '#platform/index.js';
+import type { ConfigLoadOptions, DeckentError, Locale } from '#platform/index.js';
 import type { AgentChatMessage, TurnDelta, WorklineMentionAttachment } from '#surfaces/core/terminal/index.js';
 
 type TerminalChatMessage = Readonly<{ role: 'system' | 'user' | 'assistant'; content: string }>;
@@ -33,12 +33,12 @@ export type TerminalChatTurnHandler = (
 /**
  * Streamed agent turn (runtime `chatTurn`, T-L3): deltas in order (tool lines and history messages included), exactly one `done`
  * last. Aborting the signal or leaving the loop early cancels the turn. `reasoning: 'off'` asks for no model thinking (v16); `reference` is the
- * session's pinned model (v23).
+ * session's pinned model (v23); `language` is the session's language (v32).
  */
 export type TerminalChatStreamHandler = (
   root: string,
   input: Readonly<{ scopeId: string; messages: readonly AgentChatMessage[]; reasoning?: 'off'; sessionId?: string; fullAccess?: true; reference?: ModelReference;
-    onTurnBound?: (binding: PanelTurnBinding) => void }>,
+    language?: Locale; onTurnBound?: (binding: PanelTurnBinding) => void }>,
   options: ConfigLoadOptions,
   signal?: AbortSignal,
 ) => AsyncIterable<TurnDelta>;

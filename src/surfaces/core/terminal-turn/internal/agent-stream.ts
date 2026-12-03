@@ -38,6 +38,8 @@ export interface TerminalAgentTurnInput {
   readonly fullAccess?: true;
   /** T4 MODEL-SWITCH (v23): the session's pinned model; the service uses exactly it or refuses typed. */
   readonly reference?: ModelReference;
+  /** v32: the session's language (the terminal's `--lang` choice included); the service replies, notices and cards in it. */
+  readonly language?: ChatTurnCommand['language'];
   /** The turn's command identity once generated and, with a steer port, the way to add a person line to it (v30). */
   readonly onTurnBound?: (binding: PanelTurnBinding, steer?: TurnSteer) => void;
 }
@@ -52,7 +54,8 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   input.signal?.throwIfAborted();
   const command: ChatTurnCommand = { schemaVersion: 1, scopeId: input.scopeId, turnId: randomUUID(), messages: [...input.messages],
     ...(input.reasoning === 'off' ? { reasoning: 'off' as const } : {}), ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-    ...(input.fullAccess === true ? { fullAccess: true as const } : {}), ...(input.reference ? { reference: { ...input.reference } } : {}) };
+    ...(input.fullAccess === true ? { fullAccess: true as const } : {}), ...(input.reference ? { reference: { ...input.reference } } : {}),
+    ...optionalField('language', input.language) };
   let cancellation: Promise<unknown> | undefined;
   const cancel = () => cancellation ??= ports.cancelChatTurn(input.projectRoot, { schemaVersion: 1, scopeId: command.scopeId, turnId: command.turnId }, input.options)
     .catch(() => undefined);

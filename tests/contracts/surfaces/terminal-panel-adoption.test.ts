@@ -89,7 +89,7 @@ describe('real identity producer → shared controller → private adapter → W
       stdin.write('y'); await until(() => observed.controllers[0]!.snapshot().approval?.phase === 'deciding', 'decision in flight'); stdin.write('y');
       await until(() => observed.controllers[0]?.snapshot().phase === 'idle' && stdout.text.includes('ANSWER'), 'one completed adapter invocation');
       expect(decisions).toHaveLength(1); expect(decisions[0]).toMatchObject({ scopeId: 's', approvalId: 'approval-1', expectedRevision: 0, decisionCapability: capability, channel: 'local-terminal-card', decision: 'allow' });
-      expect(commands).toHaveLength(1); expect(observed.controllers).toHaveLength(1);
+      expect(commands).toHaveLength(1); expect(commands[0]!.language).toBe('en'); expect(observed.controllers).toHaveLength(1); // v32: the session's --lang rides on the turn
       expect(JSON.parse(await readFile(join(f.project, '.deckent/project-identity/identity.json'), 'utf8')).projectId).toBe(f.identity.projectId);
       const stored = await sessions.load('s', commands[0]!.sessionId!); expect(stored?.at(-1)?.content).toBe('ANSWER');
       for (const serialized of [JSON.stringify(observed.snapshots), JSON.stringify(stored)]) {

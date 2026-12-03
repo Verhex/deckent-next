@@ -625,6 +625,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Brain plans and worker reports in your language are requested, not guaranteed (alpha.63, D4).** Brain template v5 (v6 keeps it) and the worker report
   instruction ask for titles, task text, criterion descriptions and the report summary in your language; JSON keys and ids stay unchanged.
   This has not been measured on real models. *Impact:* a model may still answer in English; deckent does not translate model text.
+- **A chat session's language does not reach a setting proposal's sealed summary (beta.2.2).** A terminal started with `--lang` sends its
+  session language with every chat turn: the reply language, the chat's notices, the proposal cards and a `propose_work` plan (its Brain
+  request and its sealed summary) use it. A `propose_setting` card's approval summary, under Details and in `/approvals`, is written once into
+  the approval record in the installation language and stays in it. *Impact:* those lines of a setting card can be in another language than
+  the chat. *Workaround:* set the installation language
+  (`deckent config set language <en|tr>`).
 - **The Brain chooses each task's WorkClass (F2-11, 2026-11-08).** Brain template v6 reads each WorkClass's planning description from the
   registry and asks for the narrowest class that fits; nothing checks the size of a task before it runs, and a kind's binding (`coding` →
   `feature`) is only the default. *Impact:* a model may still choose a wider class, and then an agent defined for a narrower class (for
@@ -1526,7 +1532,7 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
 - **There is no Desktop app, no Dashboard and no remote HTTP API.** Use the terminal, the `deckent` command, MCP or the SDK.
   `deckent monitor` is a read-only live view. Desktop app development starts during the beta, after the core layers are in
   place; it is not shipped today.
-- **`deckent runtime` does not show since when the service runs.** The current runtime protocol (v31) carries no start time; it waits for
+- **`deckent runtime` does not show since when the service runs.** The current runtime protocol (v32) carries no start time; it waits for
   the next protocol version. The status shows build, configuration, running work and socket only.
 - **The monitor shows only the pools you may inspect** (`pool inspect`); other pools appear as one count ("Other work: N
   pool(s) not shown to you"), with no name, capacity or holder. *Impact:* a Run you can see that waits in a pool you cannot inspect
