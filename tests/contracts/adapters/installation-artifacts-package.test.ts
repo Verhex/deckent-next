@@ -138,7 +138,7 @@ it.skipIf(process.platform === 'win32')('requires POSIX executable modes: measur
   expect(result.files.find(file => file.path === 'native/addon.node')).toMatchObject({ mode: 0o500, executable: true });
 });
 
-it('keeps path order and per-file hashes when more files than the read bound are measured', async () => {
+it('keeps path order and per-file hashes across many files in several directories', async () => {
   const root = await fixture(['dist']), wide = { ...limits, maxFiles: 200, maxTotalBytes: 1 << 20 }, expected = ['package.json', 'dist/index.js', 'dist/internal/value.js'];
   for (let index = 0; index < 40; index++) {
     const path = `dist/part-${index % 3}/file-${String(index).padStart(2, '0')}.js`; await mkdir(join(root, path, '..'), { recursive: true });
@@ -150,14 +150,25 @@ it('keeps path order and per-file hashes when more files than the read bound are
   expect(again.measurementDigest).toBe(first.measurementDigest);
 });
 
-it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('requires POSIX permissions: reports the earliest failing file of concurrent reads, as a serial read would', async () => {
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('requires POSIX permissions: reports the earliest failing file in path order', async () => {
   const root = await fixture(['dist']);
   for (const name of ['a', 'b', 'c', 'd', 'e']) { await mkdir(join(root, 'dist/part'), { recursive: true }); await writeFile(join(root, `dist/part/${name}.js`), `export const ${name} = 1;\n`); }
   const used = (await measureInstalledPackage(root, limits)).files.reduce((sum, file) => sum + file.size, 0);
-  // The first file cannot be opened and the byte budget runs out at the last one; both reads are in flight together and the later
-  // refusal settles first, but the reported refusal is the earlier file's.
+  // The first file cannot be opened and the byte budget runs out at the last one: the reported refusal is the earlier file's.
   await chmod(join(root, 'dist/index.js'), 0o000);
   await expect(measureInstalledPackage(root, { ...limits, maxTotalBytes: used - 1 })).rejects.toMatchObject({ code: 'INSTALLATION_ARTIFACT_UNAVAILABLE' });
   await chmod(join(root, 'dist/index.js'), 0o600);
   await expect(measureInstalledPackage(root, { ...limits, maxTotalBytes: used - 1 })).rejects.toMatchObject({ code: 'INSTALLATION_ARTIFACT_LIMIT' });
+});
+
+it('leaves the event loop free while a measurement is in progress', async () => {
+  // No row covered this: a measurement run on the calling thread would let a callback queued after its start run only once it settled.
+  const root = await fixture(); let settled = false, ranWhilePending: boolean | undefined;
+  const measuring = measureInstalledPackage(root, limits).finally(() => { settled = true; });
+  setImmediate(() => { ranWhilePending = !settled; });
+  const measured = await measuring;
+  expect(ranWhilePending).toBe(true);
+  // The result crosses a thread: it keeps the serialized key order and stays frozen.
+  expect(Object.keys(measured)).toEqual(['schemaVersion', 'packageName', 'packageVersion', 'files', 'declaredMissing', 'dependencyCoverage', 'origin', 'measurementDigest']);
+  expect([measured, measured.files, measured.files[0], measured.declaredMissing].every(value => Object.isFrozen(value))).toBe(true);
 });
