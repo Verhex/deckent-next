@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, realpath } from 'node:fs/promises';
+import { chmod, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Client, CallToolResult, Tool, VersionNegotiationMode } from '@modelcontextprotocol/client';
 import type { StdioServerParameters } from '@modelcontextprotocol/client/stdio';
 import { CodedError, DeckentJsonSchemaValidator, INPUT_VALIDATION_LIMITS, getConfigFieldDefault, globalStateRoot, knownSecretValues, mcpStdioEnvironment, readBuildIdentity, redactBounded, PACKAGE_NAME,
-  PACKAGE_VERSION, type KnownSecretSnapshot } from '#platform/index.js';
+  PACKAGE_VERSION, makePrivateDirectory, type KnownSecretSnapshot } from '#platform/index.js';
 import { describeSandboxFallback, describeSandboxRejections, describeShellWritePosture, longLivedWritePosture, sandboxWriteView, shellLaunchUsable, type ShellCapabilities, type ShellSandbox,
   type ShellSandboxLaunchProfile } from '#adapters/core/host-shell/index.js';
 import { shellSandboxCapabilities } from '#adapters/core/shell-sandbox-bwrap/index.js';
@@ -130,7 +130,7 @@ async function launchOf(server: McpClientServerSettings, context: McpLaunchConte
   if (server.realm === 'sandbox-net') {
     if (!context.homeRoot) return { ok: false, reason: 'sandbox-unavailable', detail: 'no private HOME directory for this server' };
     const home = await mcpServerHomeDirectory(context.homeRoot, server, context);
-    try { await mkdir(home, { recursive: true, mode: 0o700 }); await chmod(home, 0o700); profile = { network: true, home: await realpath(home) }; }
+    try { await makePrivateDirectory(home); await chmod(home, 0o700); profile = { network: true, home: await realpath(home) }; }
     catch { return { ok: false, reason: 'sandbox-unavailable', detail: 'its private HOME directory could not be made' }; }
     // HOME names the mount point of that directory (the launch's HOME), whatever the entry's env says.
     if (context.environment['HOME']) env['HOME'] = context.environment['HOME'];

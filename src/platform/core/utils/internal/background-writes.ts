@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { lstat, mkdir } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
 
@@ -14,16 +14,19 @@ export function backgroundWouldRecreate(directory: string): boolean {
   const root = background.getStore();
   return root !== undefined && (directory === root || root.startsWith(directory.endsWith(sep) ? directory : directory + sep));
 }
-/** `mkdir -p` with mode 0700. Inside a background pass each missing segment is created on its own, so a project folder that is gone stays gone. */
+/** `mkdir -p` with mode 0700. Inside a background pass each missing segment is created on its own, so a project folder that is gone stays gone;
+ * like `mkdir -p`, it fails when something other than a directory is in the way (a race that leaves a file there included). */
 export async function makePrivateDirectory(directory: string): Promise<void> {
   if (background.getStore() === undefined) { await mkdir(directory, { recursive: true, mode: 0o700 }); return; }
   const missing: string[] = [];
-  for (let at = resolve(directory); !await lstat(at).then(() => true, () => false); at = dirname(at)) {
-    missing.unshift(at);
-    if (dirname(at) === at) break;
-  }
+  let at = resolve(directory), found = await stat(at).catch(() => null);
+  while (!found && dirname(at) !== at) { missing.unshift(at); at = dirname(at); found = await stat(at).catch(() => null); }
+  // A file (not a directory) in the way: `mkdir -p` reports it and creates nothing.
+  if (found && !found.isDirectory()) { await mkdir(directory, { recursive: true, mode: 0o700 }); return; }
   for (const segment of missing) {
     if (backgroundWouldRecreate(segment)) throw ErrorRegistry.createError('MANAGED_FILE_MISSING');
-    await mkdir(segment, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
+    await mkdir(segment, { mode: 0o700 }).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST' || !(await stat(segment).catch(() => null))?.isDirectory()) throw error;
+    });
   }
 }

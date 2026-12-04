@@ -12,13 +12,16 @@ import * as runs from '#composition/core/runs/index.js';
 import * as invocations from '#composition/core/model-invocation/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime } from '#composition/core/runtime/index.js';
 import { ModelInvocationControllers } from '#engine/index.js';
-import { FileProjectIdentityStore } from '#adapters/index.js';
+import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/index.js';
+import * as adapters from '#adapters/index.js';
+import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
+import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { CONFIG_FIELDS } from '#platform/core/config-fields/index.js';
-import { mcpPrincipalRef } from '#domain/index.js';
+import { firstRunPolicyTemplate, mcpPrincipalRef } from '#domain/index.js';
 import { readLocalOsIdentity } from '#adapters/index.js';
-import { productResourcePath } from '#platform/index.js';
+import { prepareProductFile, productResourcePath, resolveProductLayout, withBackgroundWrites } from '#platform/index.js';
 import { startBackupSchedule } from '#composition/core/backup/index.js';
-import { startToolchainRefresh } from '#composition/core/toolchains/index.js';
+import { acquireConfiguredWorkerImage, startToolchainRefresh } from '#composition/core/toolchains/index.js';
 import { prepareConfiguredRunRuntime } from '#composition/core/run-progression/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 
@@ -132,6 +135,21 @@ async function maintenanceFixture() {
   await publishConfiguredIdentities(project, options);
   return { project, options };
 }
+/** A project on the default data root with the daily backup on and everything a backup set needs (policy, key, ledger). */
+async function backupFixture() {
+  const base = await mkdtemp(join(tmpdir(), 'deckent-vacated-backup-')); roots.push(base);
+  const project = join(base, 'project'), layout = resolveProductLayout({ projectRoot: project });
+  await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
+  await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ backup: { schedule: 'daily', retention: 3 }, service: { identity: { scopeId: 'scope', serviceId: 'backup-host' } } }), { mode: 0o600 });
+  const options = { env: { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), BACKUP_PASSPHRASE: 'CANARY-vacated-passphrase-0123' } };
+  await publishConfiguredIdentities(project, options); await openLocalIntegrityAuthority(layout, 'authority.key', true);
+  const template = firstRunPolicyTemplate({ scopeId: 'scope', principal: readLocalOsIdentity(), readToolNames: ['read_file'], scratchToolNames: ['write_scratch'],
+    scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['edit_file', 'run_shell'], writeOperationId: 'workspace.file.write', shellOperationId: 'shell.execute',
+    proposeMcpToolName: 'propose_mcp_server', mcpCallOperationId: 'mcp.tool.call', policyAdministerOperationId: 'policy.administer' });
+  await writeFile(await prepareProductFile(layout, 'policy'), JSON.stringify(template.policy)); await writeFile(await prepareProductFile(layout, 'bindings'), JSON.stringify(template.bindings));
+  openSqliteLedger(await prepareProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']), { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }).close();
+  return { project, options };
+}
 const offline = async () => { throw new Error('offline fixture'); };
 /** Each background pass of a running service, with the project folder moved away at its own point; every one returns the codes it reported. */
 const vacated = {
@@ -148,6 +166,32 @@ const vacated = {
     await loop.run(controller.signal);
     expect(existsSync(moved)).toBe(true);
     return { project: f.project, codes };
+  },
+  // The daily backup passed its checks and chose its set; the folder moves just before the set's own folder is prepared.
+  async 'backup set'() {
+    const f = await backupFixture(), moved = `${f.project}-moved`, check = FileInstallationIdentityStore.assertTransferAllowed.bind(FileInstallationIdentityStore);
+    const controller = new AbortController(), codes: (string | null)[] = []; roots.push(moved);
+    vi.spyOn(FileInstallationIdentityStore, 'assertTransferAllowed').mockImplementation(async layout => {
+      const fromSet = new Error().stack?.includes('createBackupSet') ?? false;
+      await check(layout);
+      if (fromSet && !existsSync(moved)) await rename(f.project, moved);
+    });
+    await startBackupSchedule(f.project, f.options, controller.signal, { onBackup(event) { codes.push(event.code); controller.abort(); } });
+    expect(existsSync(moved)).toBe(true);
+    return { project: f.project, codes };
+  },
+  // Image acquisition records that an earlier service instance's acquisition was interrupted; the folder moves after that record was read.
+  async 'image acquisition'() {
+    const base = await mkdtemp(join(tmpdir(), 'deckent-vacated-image-')), project = join(base, 'project'), home = join(project, '.deckent/workspaces/toolchains');
+    const moved = `${project}-moved`, read = adapters.readWorkerImageState, at = new Date().toISOString(), codes: string[] = []; roots.push(base, moved);
+    await mkdir(home, { recursive: true, mode: 0o700 }); await writeFile(join(project, '.deckent/config.json'), '{}', { mode: 0o600 });
+    await writeFile(join(home, 'worker-image-state.json'), JSON.stringify({ schemaVersion: 1, revision: 1, instanceId: 'earlier', consentId: 'consent', phase: 'requested', step: null,
+      startedAt: at, lastProgressAt: at, expiresAt: at, daemonId: null, images: [], code: null, context: null }), { mode: 0o600 });
+    vi.spyOn(adapters, 'readWorkerImageState').mockImplementation(async (...args) => { const state = await read(...args); if (!existsSync(moved)) await rename(project, moved); return state; });
+    await withBackgroundWrites(project, () => acquireConfiguredWorkerImage(project, { env: { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global') } }, { instanceId: 'current' }))
+      .catch((error: { code: string }) => { codes.push(error.code); });
+    expect(existsSync(moved)).toBe(true);
+    return { project, codes };
   },
   // A new daily backup and a new toolchain refresh pass start after the folder moved, both turned on by the global settings.
   async 'maintenance passes'() {
@@ -171,7 +215,7 @@ async function entryLoop(kind: 'cancellation' | 'model-cancellation') {
   return { project: f.project, codes };
 }
 const reported = { cancellation: ['PROJECT_IDENTITY_UNAVAILABLE', 'POLICY_UNAVAILABLE'], 'model-cancellation': ['PROJECT_IDENTITY_UNAVAILABLE', 'POLICY_UNAVAILABLE'],
-  'Run step': ['PROJECT_IDENTITY_UNAVAILABLE'], 'maintenance passes': ['PROJECT_IDENTITY_UNAVAILABLE', 'PROJECT_IDENTITY_UNAVAILABLE'] };
+  'Run step': ['PROJECT_IDENTITY_UNAVAILABLE'], 'backup set': ['BACKUP_AUDIT_UNAVAILABLE'], 'image acquisition': ['MANAGED_FILE_MISSING'], 'maintenance passes': ['PROJECT_IDENTITY_UNAVAILABLE', 'PROJECT_IDENTITY_UNAVAILABLE'] };
 
 it.skipIf(process.platform === 'win32').each(Object.keys(vacated) as (keyof typeof vacated)[])('requires POSIX local principal — the %s of a running service creates nothing at a vacated project path and reports it', async kind => {
   const { project, codes } = await vacated[kind]();

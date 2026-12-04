@@ -226,7 +226,8 @@
         "src/engine/core/policy",
         "src/platform/core/validate",
         "src/platform/core/errors",
-        "src/platform/core/state-root"
+        "src/platform/core/state-root",
+        "src/platform/core/utils"
       ],
       "plan": "SECURITY"
     },
@@ -3232,7 +3233,8 @@
         "src/platform/core/redaction",
         "src/adapters/core/mcp-start-diagnosis",
         "src/platform/core/integrity",
-        "src/capabilities/core/agent-tool-result"
+        "src/capabilities/core/agent-tool-result",
+        "src/platform/core/utils"
       ],
       "plan": "SURFACES"
     },

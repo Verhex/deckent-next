@@ -19,7 +19,7 @@ async function report(observer: BackupScheduleObserver, event: BackupScheduleEve
 /** The time a scheduled set's own name carries (`recovery-<UTC second, ':' as '-'>-<uuid>`); NaN for any other name. */
 const namedAt = (name: string) => Date.parse(/^recovery-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\dZ)-[0-9a-f-]{36}$/u.exec(name)?.slice(1).join(':') ?? '');
 const failureCode = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-  && (error.code.startsWith('BACKUP_') || error.code === 'PROJECT_IDENTITY_UNAVAILABLE') ? error.code : 'BACKUP_IO';
+  && (error.code.startsWith('BACKUP_') || error.code === 'PROJECT_IDENTITY_UNAVAILABLE' || error.code === 'MANAGED_FILE_MISSING') ? error.code : 'BACKUP_IO';
 async function runScheduledBackup(root: string, options: ConfigLoadOptions, trigger: 'daily' | 'before-upgrade', observer: BackupScheduleObserver) {
   const config = await loadComposedConfig(root, { ...options, heal: false });
   if (config.backup.schedule !== trigger) return;

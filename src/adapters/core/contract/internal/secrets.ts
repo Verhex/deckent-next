@@ -1,10 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { persistedString } from '#domain/index.js';
 import { CONFIG_CONTRACT_SINCE, ConfigValidationError, DeckentError, ErrorRegistry, installSecretResolverFactory, isRecord, normalizeGlobalScopePlatform, readJsonFile,
-  registerConfigSection, resolveGlobalConfigPaths, resolveGlobalScopePaths, withConfigWriteLock, writeConfig, type Environment } from '#platform/index.js';
+  registerConfigSection, resolveGlobalConfigPaths, resolveGlobalScopePaths, withConfigWriteLock, writeConfig, makePrivateDirectory, type Environment } from '#platform/index.js';
 import { assertPublicSecretName, SECRET_STORE_ID_PATTERN, projectVaultKey, type ProjectVaultAnchor, type SecretCustody, type SecretGrantStore, type SecretStore, type PersonalCustodyOwner,
   type SecretStoreDescriptor, type SecretStoreSelectionPort } from '#engine/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, ENV_SECRET_STORE_ID, personalStoreAssertion, rememberPersonalStoreInstance, type PersonalStoreContext } from '#adapters/core/secret-store/index.js';
@@ -95,7 +94,7 @@ export function createInstallationSecretCustody(env: Environment, platform: stri
       let entered = false;
       // The installation directory is also the private store root: created owner-only here (the config lock alone would create it with the
       // process umask, which the file-backed stores then refuse as not private). An existing directory is left as it is.
-      try { await mkdir(dirname(path), { recursive: true, mode: 0o700 }); } catch { throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: dirname(path) } }); }
+      try { await makePrivateDirectory(dirname(path)); } catch { throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: dirname(path) } }); }
       try { return await withConfigWriteLock(path, () => { entered = true; return held.run(true, work); }, waitMs); }
       catch (error) {
         if (!entered && error instanceof DeckentError && error.code === 'CONFIG_WRITE_LOCKED') throw ErrorRegistry.createError('SECRET_STORE_BUSY');

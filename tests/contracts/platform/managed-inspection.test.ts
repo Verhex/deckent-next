@@ -2,7 +2,7 @@ import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { inspectProductFile, prepareProductDirectory, prepareProductFile, prepareProductSocket, productResourcePath, resolveProductLayout, withBackgroundWrites, writeJsonAtomic } from '#platform/index.js';
+import { inspectProductFile, makePrivateDirectory, prepareProductDirectory, prepareProductFile, prepareProductSocket, productResourcePath, resolveProductLayout, withBackgroundWrites, writeJsonAtomic } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture() {
@@ -25,6 +25,12 @@ describe.skipIf(process.platform === 'win32')('existing managed file inspection'
     });
     await expect(stat(project)).rejects.toMatchObject({ code: 'ENOENT' });
     await mkdir(project, { mode: 0o700 });
+    // Like `mkdir -p`, a file where the directory (or one of its parents) should be is refused, not taken for a directory.
+    const occupied = join(project, 'occupied'); await writeFile(occupied, '');
+    await withBackgroundWrites(project, async () => {
+      await expect(makePrivateDirectory(occupied)).rejects.toMatchObject({ code: 'EEXIST' });
+      await expect(makePrivateDirectory(join(occupied, 'below'))).rejects.toMatchObject({ code: 'ENOTDIR' });
+    });
     expect(await withBackgroundWrites(project, () => prepareProductDirectory(local, 'artifacts'))).toBe(artifacts);
     await rm(project, { recursive: true });
     expect(await prepareProductDirectory(local, 'artifacts')).toBe(artifacts);

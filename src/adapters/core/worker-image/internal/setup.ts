@@ -1,5 +1,5 @@
-import { persistedDateTime } from '#platform/index.js';
-import { lstat, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { makePrivateDirectory, persistedDateTime } from '#platform/index.js';
+import { lstat, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -78,7 +78,7 @@ export async function buildWorkerImageInHome(input: HomeBuild, runner?: WorkerIm
   const history = !input.imageId && 'base' in plan ? input.dockerfile.replace(new RegExp(`^(# version ${input.imageVersion} \\| [^|]+ \\| base )\\S+`, 'mu'), `$1${plan.base.image}`) : input.dockerfile;
   const prepared = await prepareWorkerImageBuildContext({ packageRoot: input.packageRoot, parent: builds, imageVersion: input.imageVersion, dockerfile: history, recipe: input.recipe, plan: { ...plan, ...(input.reservation ? { reservation: input.reservation } : {}), totalBudgetMs: input.imageId ? input.timeoutMs : workerImageBudget(input.timeoutMs, 'images' in plan ? plan.images.length : 1) } });
   await input.onContext?.(prepared.context);
-  await mkdir(receipts, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(receipts);
   const built = await runWorkerImageBuild({ context: prepared.context, receiptPath, timeoutMs: input.imageId ? input.timeoutMs : workerImageBudget(input.timeoutMs, 'images' in plan ? plan.images.length : 1), outputBytes: input.outputBytes, ...(input.env ? { env: input.env } : {}),
     ...(input.signal ? { signal: input.signal } : {}), ...(input.imageId ? { imageId: input.imageId } : {}), ...(input.npmrcSecret ? { npmrcSecret: input.npmrcSecret } : {}) }, runner).catch(async (error: unknown) => {
     await keep(prepared.context);
