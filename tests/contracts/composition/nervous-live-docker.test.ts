@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { DockerSupervisor, openSqliteAttemptStore, validateDockerSupervisorProfile } from '#adapters/index.js';
 import { DispatchPreparationGuard } from '#engine/index.js';
 import { prepareConfiguredReconciliationRuntime } from '../../../src/composition/core/runtime/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { clearConfigCache, jsonRecordDirectory, prepareProductDirectory } from '#platform/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { custodyPrincipal } from '../support/custody.js';
@@ -32,7 +32,7 @@ it.skipIf(!imageId || process.platform !== 'linux')('live on real Docker: stops 
     reconciliationRuntime: { scopeIds: ['s'], pageSize: 4, maxConcurrentReconciliations: 1, pollIntervalMs: 20, failureBackoffMs: 40 },
     runRuntime: { nervous: { mode: 'live' } }, execution: { docker, git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 } } }));
   const options = { env: { HOME: join(root, 'home') } };
-  const opened = await openConfiguredAttemptStore(project, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, options); opened.store.close(); await publishConfiguredIdentities(project, options);
   const store = await openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 },
     'allow', { validate: validateDockerSupervisorProfile });
   const workspaceRoot = await prepareProductDirectory(opened.layout, 'workspaces'), crashes = await prepareProductDirectory(opened.layout, 'crashes');

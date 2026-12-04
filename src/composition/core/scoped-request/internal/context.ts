@@ -21,16 +21,17 @@ const bindingDigest = (fields: readonly unknown[]) => createHash('sha256').updat
 const controlLocation = (config: ResolvedConfig) => bindingDigest([config.projectRoot, config.company.id, config.installation.sharedRegistrationId, config.approvals.keyFile,
   ...(['installationIdentity', 'ledger', 'policy', 'bindings', 'approvals'] as const).map(resource => productResourcePath(config.productLayout, resource))]);
 const approvalLocation = async (config: ResolvedConfig, principal: ReturnType<typeof readLocalOsIdentity> & { readonly scopeIds: readonly string[] }, path: string) => bindingDigest([controlLocation(config), path, await ledgerFileIdentity(path), principal.id, principal.issuer, principal.subject, principal.assurance, principal.scopeIds]); // Company, key, ledger and policy paths, the ledger path's file identity as read now, actor and scopes of an approval context
-export const loadConfiguredScopeContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess, inspected?: ScopeReadInputs, checkLocation?: CheckRunControlLocation) =>
-  timedScopeContext(projectRoot, scopeId, options, readLocalOsIdentity, access, inspected, undefined, checkLocation);
 /** `firstUse: 'require'`: a write context that creates, binds or upgrades no identity and repairs no source; a missing or pending identity refuses
- * typed (INSTALLATION_IDENTITY_UNAVAILABLE / PROJECT_IDENTITY_UNAVAILABLE), so a refused request leaves none behind. */
+ * typed (INSTALLATION_IDENTITY_UNAVAILABLE / PROJECT_IDENTITY_UNAVAILABLE), so a refused request leaves none behind. Background loops take it: a
+ * project folder moved away while the service runs is reported, never re-created at its old path. */
+export const loadConfiguredScopeContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess, inspected?: ScopeReadInputs, checkLocation?: CheckRunControlLocation,
+  firstUse: FirstUse = 'create') => timedScopeContext(projectRoot, scopeId, options, readLocalOsIdentity, access, inspected, undefined, checkLocation, firstUse);
 export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity, access: ScopeAccess,
   firstUse: FirstUse = 'create') => {
   const verified = verifyLocalPeerIdentity(peer);
   return timedScopeContext(projectRoot, scopeId, options, () => verified, access, undefined, undefined, undefined, firstUse);
 };
-type FirstUse = 'create' | 'require';
+export type FirstUse = 'create' | 'require';
 /** A scope's config, policy and principal without a context's installation, attachment or identity reads: no repair, publication, pin, scope record, journal-mode change, ledger row or SQLite sidecar file. */
 export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer?: LocalPeerIdentity) => {
   const verified = peer && verifyLocalPeerIdentity(peer);

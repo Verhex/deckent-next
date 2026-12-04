@@ -10,7 +10,7 @@ import { DockerCommandFailure, DockerSupervisor, identifyDockerRequest, type Doc
 import { AuditApplication, DispatchPreparationGuard, RecoveryApplication, nervousCaseId, recoveryContinuationApproval } from '#engine/index.js';
 import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, recoveryPrincipal } from '#domain/index.js';
 import { openLocalIntegrityAuthority, openSqliteAuditStore, openSqliteRecoveryStore } from '#adapters/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { prepareConfiguredReconciliationRuntime } from '../../../src/composition/core/runtime/index.js';
 import { registerConfiguredScopesAtStart } from '../../../src/composition/core/scoped-request/index.js';
 import { admitRunAttempts } from '../support/admission.js';
@@ -45,7 +45,7 @@ async function fixture(input: { status: 'running' | 'missing' | 'created'; retai
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, inspection: { maxPageSize: 4 },
     runRuntime: { pageSize: 4, pollIntervalMs: 10, failureBackoffMs: 20, nervous: { mode: 'live' } }, toolchains: { update: { atStartup: false, intervalMs: 0 } } }));
   const options = { env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') } };
-  const opened = await openConfiguredAttemptStore(project, options); stores.push(opened.store);
+  const opened = await openConfiguredAttemptStore(project, options); stores.push(opened.store); await publishConfiguredIdentities(project, options);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: opened.layout.revision };
   const workspaceRoot = await prepareProductDirectory(opened.layout, 'workspaces'), workspace = join(workspaceRoot, 'worker');
   await mkdir(workspace, { mode: 0o700 }); await prepareProductDirectory(opened.layout, 'artifacts');

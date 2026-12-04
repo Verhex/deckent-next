@@ -1100,6 +1100,20 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 
 ## Installation moved
 
+A project folder moved away while the runtime service runs is reported, not re-created (beta.2.2). The service's
+background passes (cancellation, model-call cancellation, reconciliation and its passes, Run progression and the
+delivery queue) create no identity and no file at the old path: each pass stops with a typed refusal
+(`PROJECT_IDENTITY_UNAVAILABLE` when the move lands inside a pass) until the service is started again from the new folder.
+The service output prints it for cancellation, reconciliation and Run progression; the model-call cancellation and
+delivery queue passes refuse without a printed line. These
+passes publish no missing installation identity and carry out no pending binding change, and neither does the service
+start: it opens the project identity for writing but only reads the installation identity. Only a permitted foreground
+write completes either one: `deckent init`, or a terminal or client request that writes to the project's scope (the
+scoped-request write path). When the machine evidence a binding change needs is missing, that write is not promised to succeed either.
+*Limit:* a step a pass has already started (a running task, a delivery) can still write at the old path if the folder
+moves during that step. The daily backup and the toolchain refresh read the project's settings again on each run, so
+with the folder gone they find nothing to do (unless the global configuration turns them on); one already running when the folder moves can still write there.
+
 Beta.2 also reads attachment v2 and registration v3 (including lineage) without repairing them. L2 locations require the same root, inode and filesystem identity; a missing producer never falls back to the device number. After rollback, revoke, detach and unregister remain available on v3 records, preserving their version and other fields. Attaching a new project, relocation (`--relocate`), re-registering after unregister, restoring a revoked project, changing model leases (including a lease-only revoke), tier-`all` uninstall in an attached folder and shared backup restore are refused with `PROJECT_ATTACHMENT_NEWER_RECORD`; use the newer version for these steps. A half-reconciled local reference still refuses with `PROJECT_ATTACHMENT_DENIED`. Stop all newer-version processes before rolling back. A disk renumbering still requires the person for a source with attached folders in beta.2; in beta.2.1 an authorized write reconciles a supported device-only change at such a source, while repeated-target repair and installer replay across a reconciled target remain open. The existing legacy v1/v2 size limit is unchanged: a near-cap record can still refuse revoke/detach (+1 byte per active state) or unregister (+24 bytes for an absent member).
 
 beta.2 is the reader release (R): the existing device-number rule and F1 interruption remain unchanged. It can read the machine-strength binding v3 prepared for beta.2.1 (R+1), comparing the persistent filesystem identity only where its producer is proven (Linux ext4). beta.2 never writes v3. After rolling back from R+1, a matching v3 record is read without rewriting it; `init identity --keep/--new` refuses it with `INSTALLATION_IDENTITY_NEWER_BINDING`. Use the newer version or restore the older identity record from backup. Doctor reports filesystem identity availability; it does not enable the new writer.

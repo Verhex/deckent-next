@@ -17,7 +17,7 @@ export function prepareConfiguredMemoryExtraction(projectRoot: string, options: 
   const run = mode === 'on' ? 'live' as const : mode === 'shadow' ? 'shadow' as const : null;
   if (!run) return null;
   return Object.freeze({ async run(scopeId: string) { try {
-    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), path = await c.path(), integrity = await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile, true);
+    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write', undefined, undefined, 'require'), path = await c.path(), integrity = await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile, true);
     const policy = new MemoryPolicyAuthorization({ async load() { return c.document; } }), distiller = memoryDistillerFor(c.principal, scopeId);
     const app = new MemoryJournalApplication({ verifier: verifiedPrincipal(distiller), authorize: (...args) => policy.authorize(...args), keyedDigest: memoryKeyedDigest(integrity),
       openStore: async access => openSqliteMemoryJournalStore(path, c.config.storage.sqlite, integrity, access), automation: c.config.memoryAutomation.overlay, now: Date.now, eventId: randomUUID,

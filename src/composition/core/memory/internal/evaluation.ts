@@ -57,7 +57,7 @@ export function prepareConfiguredMemoryEvaluation(projectRoot: string, options: 
   const run = mode === 'on' ? 'live' as const : mode === 'shadow' ? 'shadow' as const : null, last = new Map<string, number>();
   if (!run) return null;
   return Object.freeze({ async run(scopeId: string) { try {
-    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), now = Date.now();
+    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write', undefined, undefined, 'require'), now = Date.now();
     if (!memoryEvaluationDue(c.config.memoryAutomation.overlay, last.get(scopeId), now)) return null;
     last.set(scopeId, now);
     const path = await c.path(), integrity = await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile, true), evaluator = memoryEvaluatorFor(c.principal, scopeId);

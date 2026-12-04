@@ -21,8 +21,9 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
       if (expected !== actual) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
     };
     const loadContext = async (expected?: string) => {
+      // Maintenance (park, expiry, safety hold) runs from the service's loops: it creates no identity at a project path that moved away.
       const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, control ? 'read' : 'write', undefined,
-        expected === undefined || channel ? undefined : location => verifyBinding(expected.split(':')[0], location));
+        expected === undefined || channel ? undefined : location => verifyBinding(expected.split(':')[0], location), maintain ? 'require' : 'create');
       if (expected !== undefined) verifyBinding(expected, context.runControlBinding());
       return context;
     };

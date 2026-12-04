@@ -13,6 +13,7 @@ import { encodeDeckentJson, memoryDistillerPrincipal, type JsonValue } from '#do
 import { MemoryJournalApplication } from '#engine/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { clearConfigCache, prepareProductFile, resolveProductLayout } from '#platform/index.js';
+import { publishConfiguredIdentities } from '../support/configured-open.js';
 import { memoryCommand } from '#surfaces/core/cli-memory/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 
@@ -39,6 +40,7 @@ async function fixture(readOutput: boolean) {
     ...(readOutput ? [grant('outputs', [me, mcp], 'attempt', ['read-output'])] : [])];
   await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'memory-automation', restrictions: [], grants }), { mode: 0o600 });
   const options = { env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? '/usr/bin:/bin' } };
+  await publishConfiguredIdentities(project, options);
   return { project, ledger, layout, person, options };
 }
 /** A system candidate written the way the distiller writes it (same integrity key, same store), with its source Attempt `a1`. */

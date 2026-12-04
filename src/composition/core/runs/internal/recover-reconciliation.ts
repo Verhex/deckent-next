@@ -24,8 +24,8 @@ export async function recoverConfiguredReconciliation(projectRoot: string, input
         return (await inspectConfiguredInventory(projectRoot, command, options)).page;
       },
     }, {
-      async reconcile(identity) { return (await reconcileConfiguredAttempt(projectRoot, identity, options)).reconciliation; },
-      async recoverOutput(identity) { return (await recoverConfiguredAttemptOutput(projectRoot, identity, options)).recovery; },
+      async reconcile(identity) { return (await reconcileConfiguredAttempt(projectRoot, identity, options, 'require')).reconciliation; },
+      async recoverOutput(identity) { return (await recoverConfiguredAttemptOutput(projectRoot, identity, options, 'require')).recovery; },
     }, { maxPageSize: runtime.pageSize, maxConcurrentReconciliations: runtime.maxConcurrentReconciliations });
     return Object.freeze({ schemaVersion: 1 as const, layout: config.productLayout, recovery: await application.recover(input) });
   } catch (error) { throw queryFailure(error); }

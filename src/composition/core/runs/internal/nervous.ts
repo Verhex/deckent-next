@@ -25,7 +25,7 @@ export function prepareConfiguredNervous(projectRoot: string, options: ConfigLoa
   // The reconciliation loop pages serially, so one observe at a time holds the audit writer it opened.
   const ledger: { current: AuditApplication | null } = { current: null };
   // S6R-3 live: the broker's executors are the existing lost-dispatch chain and the s5b Nervous hold; each re-reads config, policy and ledger.
-  const executors = mode === 'live' ? nervousExecutors({ recover: async (identity, step) => (await reconcileAttemptFor(projectRoot, identity, options, step)).reconciliation,
+  const executors = mode === 'live' ? nervousExecutors({ recover: async (identity, step) => (await reconcileAttemptFor(projectRoot, identity, options, step, 'require')).reconciliation,
     hold: command => holdConfiguredRunForNervous(projectRoot, command, options) }) : {};
   const app = new NervousApplication({ audit: { record: event => ledger.current!.record(event), load: (scopeId, eventId) => ledger.current!.load(scopeId, eventId) },
     now: Date.now }, NERVOUS_RULES_SEED, { live: mode === 'live', approval: null, executors });

@@ -1,5 +1,12 @@
 import { loadConfig, prepareProductDirectory, prepareProductFile, type ConfigLoadOptions } from '#platform/index.js';
-import { FileArtifactStore, GitWorkspaceBroker, openSqliteAttemptStore, resolveGitWorkTarget, validateExecutionSupervisorProfile, type GitWorkspaceOptions } from '#adapters/index.js';
+import { FileArtifactStore, FileInstallationIdentityStore, FileProjectIdentityStore, GitWorkspaceBroker, openSqliteAttemptStore, resolveGitWorkTarget, validateExecutionSupervisorProfile, type GitWorkspaceOptions } from '#adapters/index.js';
+
+/** The installation and project identities `deckent init` and the service start publish: the service's background passes create neither. */
+export async function publishConfiguredIdentities(projectRoot: string, options: ConfigLoadOptions = {}) {
+  const config = await loadConfig(projectRoot, { ...options, heal: false });
+  await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).loadOrCreate();
+  await new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs).loadOrCreate();
+}
 
 /** Test opener. The configured adapter is chosen here; application and domain never branch on database brand.
  * No command ingress is exposed: the caller still supplies a verified principal and policy to the application.
