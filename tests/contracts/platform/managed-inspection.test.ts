@@ -1,8 +1,12 @@
-import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, link, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { inspectProductFile, makePrivateDirectory, prepareProductDirectory, prepareProductFile, prepareProductSocket, productResourcePath, resolveProductLayout, withBackgroundWrites, writeJsonAtomic } from '#platform/index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createInstallationSecretCustody, writeWorkerImageState } from '#adapters/index.js';
+import { backgroundWouldRecreate, inspectProductFile, makePrivateDirectory, prepareProductDirectory, prepareProductFile, prepareProductSocket, productResourcePath, resolveProductLayout, withBackgroundWrites, writeJsonAtomic } from '#platform/index.js';
+// A pass-through `stat` the race assertion below can step into (the helper's own existence check).
+vi.mock('node:fs/promises', async importOriginal => { const actual = await importOriginal<typeof import('node:fs/promises')>(); return { ...actual, stat: vi.fn(actual.stat) }; });
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture() {
@@ -31,6 +35,22 @@ describe.skipIf(process.platform === 'win32')('existing managed file inspection'
       await expect(makePrivateDirectory(occupied)).rejects.toMatchObject({ code: 'EEXIST' });
       await expect(makePrivateDirectory(join(occupied, 'below'))).rejects.toMatchObject({ code: 'ENOTDIR' });
     });
+    // The race: a file in the way is seen, then the project moves before anything is created; the old path stays empty.
+    const racing = join(root, 'racing'), obstacle = join(racing, 'occupied'), away = `${racing}-moved`, actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    await mkdir(racing, { mode: 0o700 }); await writeFile(obstacle, '');
+    vi.mocked(stat).mockImplementation(async (...args: Parameters<typeof actual.stat>) => {
+      const seen = await actual.stat(...args); if (args[0] === obstacle && !existsSync(away)) await rename(racing, away); return seen;
+    });
+    try { await withBackgroundWrites(racing, () => expect(makePrivateDirectory(join(obstacle, 'below'))).rejects.toMatchObject({ code: 'ENOTDIR' })); }
+    finally { vi.mocked(stat).mockImplementation(actual.stat); }
+    expect(existsSync(racing)).toBe(false);
+    // Outside a background pass the writers still create a missing directory as before (worker image, secrets; the backup walk's guard is inert).
+    const foreground = join(root, 'foreground'), at = new Date().toISOString();
+    expect(backgroundWouldRecreate(foreground)).toBe(false);
+    await writeWorkerImageState(join(foreground, 'image', 'toolchains'), { schemaVersion: 1, revision: 1, instanceId: 'fg', consentId: 'consent', phase: 'requested', step: null,
+      startedAt: at, lastProgressAt: at, expiresAt: at, daemonId: null, images: [], code: null, context: null });
+    await createInstallationSecretCustody({ HOME: join(foreground, 'home'), DECKENT_GLOBAL_HOME: join(foreground, 'secrets', 'global') }).exclusive(async () => undefined);
+    for (const created of ['image/toolchains', 'secrets/global']) expect((await stat(join(foreground, created))).isDirectory(), created).toBe(true);
     expect(await withBackgroundWrites(project, () => prepareProductDirectory(local, 'artifacts'))).toBe(artifacts);
     await rm(project, { recursive: true });
     expect(await prepareProductDirectory(local, 'artifacts')).toBe(artifacts);

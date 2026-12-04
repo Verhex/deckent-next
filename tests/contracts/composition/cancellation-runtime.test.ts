@@ -14,6 +14,8 @@ import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRu
 import { ModelInvocationControllers } from '#engine/index.js';
 import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
+import { agentShellHardFloor, agentWorkspaceDeny, createWorkspaceScope, isWriteApprovalFloored, type ShellSandboxLayout } from '#adapters/index.js';
+import { resolveBubblewrapView } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { CONFIG_FIELDS } from '#platform/core/config-fields/index.js';
@@ -193,6 +195,18 @@ const vacated = {
     expect(existsSync(moved)).toBe(true);
     return { project, codes };
   },
+  // A local CLI worker's sandbox view is laid out while the project is there; the project moves before its state roots are sealed.
+  async 'worker preparation'() {
+    const base = await mkdtemp(join(tmpdir(), 'deckent-vacated-worker-')), project = join(base, 'project'), moved = `${project}-moved`; roots.push(base, moved);
+    const environment = { HOME: join(base, 'home'), PATH: '/usr/bin:/bin', DECKENT_GLOBAL_HOME: join(base, 'global') };
+    await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 }); await mkdir(environment.HOME, { mode: 0o700 }); await writeFile(join(project, '.deckent/config.json'), '{}');
+    const product = resolveProductLayout({ projectRoot: project });
+    const layout: ShellSandboxLayout = { project: await createWorkspaceScope(project, agentWorkspaceDeny(project, product, false)), scratchDir: join(base, 'scratch'),
+      writeFloor: isWriteApprovalFloored, repositoryWritable: false, hardFloor: agentShellHardFloor(project, product, [environment]) };
+    await rename(project, moved);
+    const view = await withBackgroundWrites(project, () => resolveBubblewrapView(layout, environment, {}, { floorReadOnly: true }));
+    return { project, codes: [view.ok ? 'view built' : 'refused'] };
+  },
   // A new daily backup and a new toolchain refresh pass start after the folder moved, both turned on by the global settings.
   async 'maintenance passes'() {
     const f = await maintenanceFixture(), codes: (string | null)[] = [], backup = new AbortController(), refresh = new AbortController();
@@ -215,7 +229,7 @@ async function entryLoop(kind: 'cancellation' | 'model-cancellation') {
   return { project: f.project, codes };
 }
 const reported = { cancellation: ['PROJECT_IDENTITY_UNAVAILABLE', 'POLICY_UNAVAILABLE'], 'model-cancellation': ['PROJECT_IDENTITY_UNAVAILABLE', 'POLICY_UNAVAILABLE'],
-  'Run step': ['PROJECT_IDENTITY_UNAVAILABLE'], 'backup set': ['BACKUP_AUDIT_UNAVAILABLE'], 'image acquisition': ['MANAGED_FILE_MISSING'], 'maintenance passes': ['PROJECT_IDENTITY_UNAVAILABLE', 'PROJECT_IDENTITY_UNAVAILABLE'] };
+  'Run step': ['PROJECT_IDENTITY_UNAVAILABLE'], 'backup set': ['BACKUP_AUDIT_UNAVAILABLE'], 'image acquisition': ['MANAGED_FILE_MISSING'], 'worker preparation': ['refused'], 'maintenance passes': ['PROJECT_IDENTITY_UNAVAILABLE', 'PROJECT_IDENTITY_UNAVAILABLE'] };
 
 it.skipIf(process.platform === 'win32').each(Object.keys(vacated) as (keyof typeof vacated)[])('requires POSIX local principal — the %s of a running service creates nothing at a vacated project path and reports it', async kind => {
   const { project, codes } = await vacated[kind]();

@@ -21,8 +21,11 @@ export async function makePrivateDirectory(directory: string): Promise<void> {
   const missing: string[] = [];
   let at = resolve(directory), found = await stat(at).catch(() => null);
   while (!found && dirname(at) !== at) { missing.unshift(at); at = dirname(at); found = await stat(at).catch(() => null); }
-  // A file (not a directory) in the way: `mkdir -p` reports it and creates nothing.
-  if (found && !found.isDirectory()) { await mkdir(directory, { recursive: true, mode: 0o700 }); return; }
+  // A file (not a directory) in the way: refused as `mkdir -p` would, with no write (the project may have moved since it was seen).
+  if (found && !found.isDirectory()) {
+    const code = at === resolve(directory) ? 'EEXIST' : 'ENOTDIR';
+    throw Object.assign(new Error(code), { code, syscall: 'mkdir', path: directory });
+  }
   for (const segment of missing) {
     if (backgroundWouldRecreate(segment)) throw ErrorRegistry.createError('MANAGED_FILE_MISSING');
     await mkdir(segment, { mode: 0o700 }).catch(async (error: NodeJS.ErrnoException) => {
