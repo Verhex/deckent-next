@@ -9,7 +9,7 @@ import { privateDirectory, privateFile, productResourcePath, withConfigWriteLock
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { configPersonWitness, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
-import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, withScopeAudit, type FirstUse } from '#composition/core/scoped-request/index.js';
 
 type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 
@@ -28,10 +28,10 @@ function preparedHost(context: Context, secrets: PackageSecretPort) {
   return { policy: () => contextPolicySource(context), captureSecrets: () => capturePackageSecrets(secrets, context.config) };
 }
 
-export function configuredWorkerPackagePorts(root: string, options: ConfigLoadOptions): WorkerPackagePorts<Context> {
+export function configuredWorkerPackagePorts(root: string, options: ConfigLoadOptions, firstUse: FirstUse = 'create'): WorkerPackagePorts<Context> {
   const secrets = packageSecretPort(options);
   return {
-    loadScope: (scopeId, access) => loadConfiguredScopeContext(root, scopeId, { ...options, heal: false, force: true }, access),
+    loadScope: (scopeId, access) => loadConfiguredScopeContext(root, scopeId, { ...options, heal: false, force: true }, access, undefined, undefined, firstUse),
     policySource: contextPolicySource,
     snapshotConfig: () => snapshotConfiguredConfig(root, options),
     async rowsArePrivate(context) {

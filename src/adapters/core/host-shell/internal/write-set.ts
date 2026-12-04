@@ -8,7 +8,7 @@ import { describeSandboxWriteSet, sandboxWriteClockVerdict, type SandboxWriteCha
   type SandboxWriteSetReport, type SandboxWriteSetScan } from '#engine/index.js';
 export { applySandboxWriteSet, describeSandboxWriteSet, type SandboxWriteCell, type SandboxWriteChange, type SandboxWriteClockReading, type SandboxWriteClockWatch, type SandboxWriteDecider,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type SandboxWriteDecision, type SandboxWriteRefusal, type SandboxWriteSetReport, type SandboxWriteSetScan } from '#engine/index.js';
-import { normalizeGlobalScopePlatform, pathWithin, prepareProductDirectory, processExists, processWallLagMs, t, type Locale, productResourcePath, resolveGlobalScopePaths, resolveProductLayout, type ProductLayout } from '#platform/index.js';
+import { makePrivateDirectory, normalizeGlobalScopePlatform, pathWithin, prepareProductDirectory, processExists, processWallLagMs, t, type Locale, productResourcePath, resolveGlobalScopePaths, resolveProductLayout, type ProductLayout } from '#platform/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
  * SHELL-OVERLAY bounds of one sandbox write set (fail closed: over any of them the whole set is refused, never partly applied): entries
@@ -293,7 +293,7 @@ export async function sandboxWriteSetRoot(projectRoot: string, layout: ProductLa
   for (const candidate of candidates) {
     try {
       const path = await candidate();
-      await mkdir(path, { recursive: true, mode: 0o700 });
+      await makePrivateDirectory(path);
       const real = await realpath(path), info = await stat(real);
       if (real === path && info.isDirectory() && (info.mode & 0o077) === 0 && info.uid === process.getuid!() && outside(real)) return real;
     } catch { /* the next candidate */ }

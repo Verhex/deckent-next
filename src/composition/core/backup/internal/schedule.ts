@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { ErrorRegistry, productResourcePath, prepareProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, makePrivateDirectory, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
+import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { executeConfiguredBackup } from './application.js';
 import type { BackupScheduleObserver, BackupScheduleEvent } from '#engine/index.js';
 export type { BackupScheduleObserver } from '#engine/index.js';
@@ -17,17 +18,20 @@ async function report(observer: BackupScheduleObserver, event: BackupScheduleEve
 }
 /** The time a scheduled set's own name carries (`recovery-<UTC second, ':' as '-'>-<uuid>`); NaN for any other name. */
 const namedAt = (name: string) => Date.parse(/^recovery-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\dZ)-[0-9a-f-]{36}$/u.exec(name)?.slice(1).join(':') ?? '');
-const failureCode = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && error.code.startsWith('BACKUP_') ? error.code : 'BACKUP_IO';
+const failureCode = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+  && (error.code.startsWith('BACKUP_') || error.code === 'PROJECT_IDENTITY_UNAVAILABLE') ? error.code : 'BACKUP_IO';
 async function runScheduledBackup(root: string, options: ConfigLoadOptions, trigger: 'daily' | 'before-upgrade', observer: BackupScheduleObserver) {
   const config = await loadComposedConfig(root, { ...options, heal: false });
   if (config.backup.schedule !== trigger) return;
+  // The daily pass creates nothing for a project that is no longer at this path (moved away while the service runs).
+  if (trigger === 'daily') await requireConfiguredProjectIdentity(root, options);
   const scopeId = config.service.identity?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('BACKUP_SCHEDULE_IDENTITY_REQUIRED');
   const passphrase = await openConfiguredSecretStore(config, options.env ?? process.env, options.platform).get(BACKUP_SCHEDULE_SECRET);
   if (!passphrase) throw ErrorRegistry.createError('BACKUP_SCHEDULE_SECRET_REQUIRED');
   const directory = join(await prepareProductDirectory(config.productLayout, 'ledgerBackups'), 'recovery');
-  const { mkdir, readdir } = await import('node:fs/promises');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const { readdir } = await import('node:fs/promises');
+  await makePrivateDirectory(directory);
   // g2-yedek-dakika: the minute loop decides from the names this schedule writes (below), with no decryption or ledger scan;
   // full verification runs only when a new set is due (a 'daily' schedule: one day after the newest).
   if (trigger === 'daily' && (await readdir(directory)).some(name => Date.now() - namedAt(name) < 86400000)) return;
@@ -62,7 +66,7 @@ export function startBackupSchedule(root: string, options: ConfigLoadOptions, si
     const config = await loadComposedConfig(root, { ...options, heal: false });
     if (config.backup.schedule !== 'daily') return;
     while (!signal.aborted) {
-      try { await runScheduledBackup(root, options, 'daily', observer); }
+      try { await withBackgroundWrites(root, () => runScheduledBackup(root, options, 'daily', observer)); }
       catch (error) { await report(observer, { trigger: 'daily', status: 'failed', code: failureCode(error) }); }
       try { await wait(60000, undefined, { signal }); } catch { if (signal.aborted) return; }
     }

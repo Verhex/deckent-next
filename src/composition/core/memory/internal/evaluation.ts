@@ -39,7 +39,7 @@ function evaluatorPorts(projectRoot: string, options: ConfigLoadOptions, p: Pass
       const { command } = await prepareTerminalChatCommand({ projectRoot, scopeId: request.scopeId, messages: [...request.messages], options }, false, reference,
         { maxCompletionTokens: request.maxCompletionTokens });
       // The record id is the command id: a replay after a crash finds the claimed invocation and never sends it again (retries 0).
-      text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, p.evaluator, options));
+      text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, p.evaluator, options, undefined, undefined, 'require'));
     } catch (error) { thrown = error; const raw = (error as { code?: unknown }).code; code = typeof raw === 'string' ? raw : 'MEMORY_EVALUATION_CALL_FAILED'; }
     const settled = await settledSpend(p, request.scopeId, request.commandId, request.row.billing);
     // Nothing was claimed (a configuration, binding, activation or authority refusal before the provider effect): not an answer, so nothing is

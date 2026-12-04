@@ -11,6 +11,7 @@ import { configuredInvocationProfiles, verifiedPrincipal, ModelInvocationApplica
 import { openSqliteModelInvocationStore, openSqliteModelActivationReader, openSqliteModelActivationStore, type LocalPeerIdentity } from '#adapters/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadInvocationContext, loadPeerInvocationContext } from './context.js';
+import type { FirstUse } from '#composition/core/scoped-request/index.js';
 import { createConfiguredModelInvocationNative, type ModelInvocationNativeBinding } from './native.js';
 import { modelSpendRefusal } from './spend-refusal.js';
 type InvocationGuard = { profile(profile: import('#domain/index.js').ModelInvocationProfile): Promise<void>; spending(value: import('#engine/index.js').ModelInvocationSpending): void };
@@ -30,8 +31,8 @@ export interface RuntimeModelInvocationHost { readonly ownerId: string; readonly
 export async function invokeConfiguredModel(projectRoot: string, input: ModelInvocationCommand, options: ConfigLoadOptions = {}, signal?: AbortSignal, delivery?: ModelInvocationDelivery) { return invoke({ input, loadContext: scopeId => loadInvocationContext(projectRoot, scopeId, options, 'write'), options, signal, delivery }); }
 /** S4B-3: a composition-root workload (the memory evaluator) invokes under its own verified principal and grants (V5); no client channel reaches it. */
 export async function invokeConfiguredModelAs(projectRoot: string, input: ModelInvocationCommand, principal: Awaited<ReturnType<typeof loadInvocationContext>>['principal'], options: ConfigLoadOptions = {}, signal?: AbortSignal,
-  guard?: { profile(profile: import('#domain/index.js').ModelInvocationProfile): Promise<void>; spending(value: import('#engine/index.js').ModelInvocationSpending): void }) {
-  return invoke({ input, loadContext: async scopeId => Object.freeze({ ...await loadInvocationContext(projectRoot, scopeId, options, 'write'), principal }), options, signal, entry: 'feature', guard });
+  guard?: { profile(profile: import('#domain/index.js').ModelInvocationProfile): Promise<void>; spending(value: import('#engine/index.js').ModelInvocationSpending): void }, firstUse: FirstUse = 'create') {
+  return invoke({ input, loadContext: async scopeId => Object.freeze({ ...await loadInvocationContext(projectRoot, scopeId, options, 'write', firstUse), principal }), options, signal, entry: 'feature', guard });
 }
 /** Code-only feature preflight: checked profile, native quote and exact-request provider count, without a model call or claim. */
 export async function prepareConfiguredModelAs(projectRoot: string, input: ModelInvocationCommand, principal: Awaited<ReturnType<typeof loadInvocationContext>>['principal'], options: ConfigLoadOptions = {}, signal?: AbortSignal): Promise<{ profile: import('#domain/index.js').ModelInvocationProfile | null; spending: import('#engine/index.js').ModelInvocationSpending | null; measurement: import('#engine/index.js').ModelInvocationMeasurement | null }> {

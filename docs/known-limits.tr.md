@@ -1097,17 +1097,19 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 ## Kurulumun konumu değiştiğinde
 
 Runtime service çalışırken taşınan bir proje klasörü bildirilir, eski yerinde yeniden oluşturulmaz (beta.2.2). Servisin
-arka plan turları (iptal, model çağrısı iptali, uzlaştırma ve onun turları, Run ilerletme ve teslim kuyruğu) eski yolda
-ne kimlik ne dosya oluşturur: servis yeni klasörden yeniden başlatılana kadar her tur tipli bir retle durur
-(taşıma bir turun içine denk gelirse `PROJECT_IDENTITY_UNAVAILABLE`). Servis çıktısı bu reddi iptal, uzlaştırma ve Run
-ilerletme için yazar; model çağrısı iptali ve teslim kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar eksik bir kurulum
+arka plan turları (iptal, model çağrısı iptali, uzlaştırma ve onun turları, Run ilerletme, teslim kuyruğu, günlük yedek
+ve araç zinciri yenilemesi) eski yolda ne kimlik ne klasör oluşturur. Bu, klasör bir turun zaten çalışan adımı sırasında
+(bir ayırma, bir görev, bir değerlendirme, bir teslim, bir kurtarma kararı) taşındığında da, taşımadan sonra başlayan bir
+yedek veya yenileme turunda da (genel ayarlar onu açsa bile) geçerlidir. Her tur ya da adım, servis yeni klasörden yeniden
+başlatılana kadar tipli bir retle durur (proje kimliğine ulaştığında `PROJECT_IDENTITY_UNAVAILABLE`). Servis çıktısı bu
+reddi iptal, uzlaştırma, Run ilerletme, günlük yedek ve araç zinciri yenilemesi için yazar; model çağrısı iptali ve teslim
+kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar eksik bir kurulum
 kimliğini yayımlamaz ve bekleyen bir bağlama değişikliğini yapmaz; servis başlangıcı da yapmaz: proje kimliğini yazma
 için açar ama kurulum kimliğini yalnız okur. İkisini de yalnız izinli bir ön plan yazması tamamlar: `deckent init` ya da
 projenin kapsamına yazan bir terminal veya istemci isteği (scoped-request yazma yolu). Bağlama değişikliğinin gerektirdiği
-makine kanıtı yoksa bu yazmanın da başarılı olacağı söylenemez. *Sınır:* bir turun önceden başlattığı adım (çalışan bir görev,
-bir teslim) klasör o adım sırasında taşınırsa eski yola hâlâ yazabilir. Günlük yedek ve araç zinciri yenilemesi her
-çalışmada projenin ayarlarını yeniden okur; klasör yoksa (genel yapılandırma onları açmadıkça) yapacak iş bulmaz, ama klasör taşınırken zaten çalışan biri
-oraya hâlâ yazabilir.
+makine kanıtı yoksa bu yazmanın da başarılı olacağı söylenemez. *Sınır:* bir adımın başlattığı bir programın kendi
+oluşturduğu klasörler (örneğin Git'in bir görev çalışma alanını hazırlarken açtıkları) ve zaten çalışan bir worker imajı
+derlemesinin klasörleri, klasör tam o anda taşınırsa eski yolda yine belirebilir.
 
 Beta.2, attachment v2 ve lineage içerebilen registration v3 kayıtlarını onarmadan okur. L2 konumunda kök, inode ve dosya sistemi kimliği aynı olmalıdır; üretici yoksa aygıt numarasına geri düşülmez. Geri dönüşte v3 kayıtta revoke, detach ve unregister sürüm ve diğer alanlar korunarak çalışır. Yeni proje bağlama, konum uzlaştırma (`--relocate`), kayıt kaldırıldıktan sonra yeniden kaydetme, iptal edilmiş projeyi geri açma, model kirası değiştirme (yalnız kirayı iptal etme dahil), bağlı klasörde `all` katmanını kaldırma ve ortak yedeği geri yükleme `PROJECT_ATTACHMENT_NEWER_RECORD` ile reddedilir; bu adımlarda daha yeni sürümü kullanın. Yarım uzlaştırılmış yerel referans `PROJECT_ATTACHMENT_DENIED` ile reddedilmeye devam eder. Sürümü geri almadan önce daha yeni sürümün tüm süreçlerini durdurun. Beta.2'de bağlı klasörleri olan kaynakta aygıt numarası değişikliği hâlâ kişiyi gerektirir; beta.2.1’de yetkili bir yazma böyle bir kaynaktaki desteklenen yalnız aygıt değişikliğini uzlaştırır; tekrarlanan hedef onarımı ve uzlaştırılmış hedef üzerinden kurucunun yeniden çalıştırılması açık kalır. Eski v1/v2 boyut sınırı değişmez: tavana yakın kayıtta revoke/detach (active durum başına +1 bayt) veya unregister (alan yoksa +24 bayt) yine reddedilebilir.
 

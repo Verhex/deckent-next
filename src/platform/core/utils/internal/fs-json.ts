@@ -1,10 +1,11 @@
-import { lstat, open, mkdir, rename, unlink } from 'node:fs/promises';
+import { lstat, open, rename, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '#platform/core/integrity/index.js';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
 import { HOST_LIMITS_REGISTRY } from '#platform/core/common/index.js';
+import { makePrivateDirectory } from './background-writes.js';
 
 export type JsonRecord = Record<string, unknown>;
 export function isRecord(value: unknown): value is JsonRecord {
@@ -59,7 +60,7 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
 /** Atomic replace: a 0600 temporary file in the same directory, fsync, rename, directory fsync; the temporary file never survives. */
 export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: () => Promise<void>): Promise<void> {
   const directory = dirname(path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(directory);
   const temp = join(directory, `.${basename(path)}.${randomUUID()}.tmp`);
   let handle;
   try {

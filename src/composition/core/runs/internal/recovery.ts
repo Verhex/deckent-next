@@ -35,7 +35,7 @@ function recoveryModelPorts(projectRoot: string, options: ConfigLoadOptions, c: 
         const { command } = await prepareTerminalChatCommand({ projectRoot, scopeId: request.scopeId, messages: [...request.messages], options }, false, reference,
           { maxCompletionTokens: request.maxCompletionTokens });
         // The command id is the decision id: a replay after a crash finds the claimed invocation and never sends it again (retries 0).
-        const text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, principal, options));
+        const text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, principal, options, undefined, undefined, 'require'));
         const invocationId = await claimedInvocation(c, path, request.scopeId, request.commandId);
         return text ? { status: 'responded', text, invocationId } : { status: 'failed', code: 'RECOVERY_MODEL_EMPTY', invocationId };
       } catch (error) {

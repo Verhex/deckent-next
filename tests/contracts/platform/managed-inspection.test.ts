@@ -2,7 +2,7 @@ import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { inspectProductFile, prepareProductFile, prepareProductSocket, resolveProductLayout } from '#platform/index.js';
+import { inspectProductFile, prepareProductDirectory, prepareProductFile, prepareProductSocket, productResourcePath, resolveProductLayout, withBackgroundWrites, writeJsonAtomic } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture() {
@@ -10,13 +10,24 @@ async function fixture() {
   return { root, layout: resolveProductLayout({ projectRoot: root, root: join(root, 'data') }) };
 }
 describe.skipIf(process.platform === 'win32')('existing managed file inspection', () => {
-  it('does not create missing roots, parents or files', async () => {
+  it('does not create missing roots, parents or files, and a background pass never re-creates a vacated project folder', async () => {
     const { root, layout } = await fixture();
     await expect(inspectProductFile(layout, 'ledger')).rejects.toThrow('MANAGED_FILE_MISSING');
     await expect(stat(join(root, 'data'))).rejects.toMatchObject({ code: 'ENOENT' });
     await mkdir(join(root, 'data/state'), { recursive: true, mode: 0o700 });
     await expect(inspectProductFile(layout, 'ledger')).rejects.toThrow('MANAGED_FILE_MISSING');
     await expect(stat(join(root, 'data/state/ledger.db'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // Inside a background pass nothing brings a vacated project folder back; in place, and outside a pass, creation is unchanged.
+    const project = join(root, 'project'), local = resolveProductLayout({ projectRoot: project }), artifacts = productResourcePath(local, 'artifacts');
+    await withBackgroundWrites(project, async () => {
+      await expect(prepareProductDirectory(local, 'artifacts')).rejects.toThrow('MANAGED_FILE_MISSING');
+      await expect(writeJsonAtomic(join(local.root, 'records', 'r.json'), {})).rejects.toMatchObject({ code: 'MANAGED_FILE_MISSING' });
+    });
+    await expect(stat(project)).rejects.toMatchObject({ code: 'ENOENT' });
+    await mkdir(project, { mode: 0o700 });
+    expect(await withBackgroundWrites(project, () => prepareProductDirectory(local, 'artifacts'))).toBe(artifacts);
+    await rm(project, { recursive: true });
+    expect(await prepareProductDirectory(local, 'artifacts')).toBe(artifacts);
   });
   it('accepts existing private files without changing contents and rejects unsafe permissions or links', async () => {
     const { root, layout } = await fixture(); const file = await prepareProductFile(layout, 'ledger');

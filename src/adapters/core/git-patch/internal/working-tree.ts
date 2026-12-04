@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
-import { readPrivateFile } from '#platform/index.js';
+import { makePrivateDirectory, readPrivateFile } from '#platform/index.js';
 import { historyPathSchema, patchDigest, SnapshotBudget, WorkspacePatchError, type IntegrationDeliveryCommand, type IntegrationDeliveryPlan, type IntegrationDeliveryTarget, type IntegrationManifest,
   type IntegrationCommitMetadata, type PatchFile, type PatchLimits, type WorkspacePatch } from '#engine/index.js';
 import { GitIntegrationDelivery } from './delivery.js';
@@ -150,7 +150,7 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
   private async locked(work: (deadline: number) => Promise<string[]>) {
     if (process.platform !== 'linux') throw new WorkspacePatchError('PATCH_WORKING_TREE_UNSUPPORTED');
     const locks = join(this.options.workspaceRoot, format.locks), lock = join(locks, patchDigest(this.options.sourceRoot));
-    await mkdir(locks, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(locks);
     // An earlier version's lock directory (its holder live, or gone mid-write) is never written beside: the person checks that delivery and removes it.
     if ((await lstat(lock).catch(() => null))?.isDirectory()) throw unsupported(lock);
     const held = await withExclusiveFileLock(lock, { waitMs: this.options.timeoutMs, pollMs: format.lockPollMs });
@@ -208,14 +208,14 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
       const pending = [];
       for (const change of changes) pending.push({ change, file: await read(change.path) });
       if (pending.some(({ file }) => file && file.permissions & 0o7000)) throw new WorkspacePatchError('PATCH_UNSAFE'); // B2-6 (owner 2026-11-09): never a setuid, setgid or sticky file
-      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await makePrivateDirectory(directory);
       // The files are the evidence: all `after` = written (a resumed delivery); `before`/`after` mixed = an interrupted one, never completed blindly.
       const done = pending.filter(({ change, file }) => holds(file, change.after)).map(({ change }) => change.path);
       if (done.length === paths.length) { written.push(...paths); await note('written'); return []; }
       if (!pending.every(({ change, file }) => holds(file, change.before) || done.includes(change.path))) throw new WorkspacePatchError(changed);
       if (done.length) { written.push(...done); await note('partial'); throw this.stopped(paths, done, { ...custody, setAside: [] }); }
       for (const [index, { file }] of pending.entries()) if (file) await record(directory, `${format.original}${index}`, file.bytes);
-      await mkdir(this.pending, { recursive: true, mode: 0o700 }); await writeFile(custodian, '', { mode: 0o600 }); await syncDirectory(this.pending); await syncDirectory(join(this.pending, '..'));
+      await makePrivateDirectory(this.pending); await writeFile(custodian, '', { mode: 0o600 }); await syncDirectory(this.pending); await syncDirectory(join(this.pending, '..'));
       await note('writing');
       for (const [index, { change, file }] of pending.entries()) {
         try {

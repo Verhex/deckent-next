@@ -1,4 +1,5 @@
 import { mkdir, lstat, realpath } from 'node:fs/promises';
+import { makePrivateDirectory } from '#platform/index.js';
 import { join } from 'node:path';
 import { GitWorkspaceBroker, runBaseRepository, type GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
 import { prepareIntegrationSnapshot, workingTreeSource, assertIntegrationBefore, assertIntegrationSnapshot, patchDigest, WorkspacePatchError, type IntegrationIntent, type IntegrationManifest, type IntegrationTarget, type WorkspacePatch, type PatchLimits } from '#engine/index.js';
@@ -49,7 +50,7 @@ export class GitIntegrationTarget implements IntegrationTarget {
     if (observation.digest !== intent.observation) throw new WorkspacePatchError('PATCH_CONFLICT');
     await this.directory(this.options.workspaceRoot);
     const parent = join(this.options.workspaceRoot, 'integrations');
-    await mkdir(parent, { recursive: true, mode: 0o700 }); await this.directory(parent);
+    await makePrivateDirectory(parent); await this.directory(parent);
     // Exclusive directory is a second fence against unknown filesystem residue.
     await mkdir(this.location(intent.command), { mode: 0o700 });
     const actual = await observeIntegration(this.options, this.limits, patch);

@@ -20,6 +20,7 @@ import { verifyAuditRecord } from '#engine/index.js';
 import { DOWNGRADE_TO_PREVIOUS_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { composeCore } from '#composition/core/root/index.js';
 import { openConfiguredArtifactStore } from '../support/configured-open.js';
+import { loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { restoreHoldPath } from '#platform/index.js';
 import { startBackupSchedule } from '#composition/core/backup/index.js';
 import type { BackupScheduleEvent } from '#engine/index.js';
@@ -308,6 +309,7 @@ it.skipIf(process.platform !== 'linux')('scheduled retention keeps the three new
 it.skipIf(process.platform !== 'linux')('daily schedule: the minute check reads set names only; an old set that no longer verifies is reported and kept, and the new set is made',async()=>{
   const f=await fixture(),path=join(f.root,'.deckent/config.json'),config=JSON.parse(await readFile(path,'utf8'));
   config.backup={schedule:'daily',retention:3};await writeFile(path,JSON.stringify(config));clearConfigCache();
+  await loadConfiguredProjectIdentity(f.root,{env:f.env},'write'); // published by the service start, which this row skips
   const directory=join(f.layout.root,'state/backups/recovery'),changed='CANARY-changed-passphrase';
   const run=async(passphrase:string)=>{const events:BackupScheduleEvent[]=[],controller=new AbortController();
     const done=startBackupSchedule(f.root,{env:{...f.env,BACKUP_PASSPHRASE:passphrase}},controller.signal,{onBackup(event){events.push(event);if(event.status!=='skipped')controller.abort();}});
