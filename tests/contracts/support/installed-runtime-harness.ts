@@ -185,7 +185,7 @@ export async function installedScenario(mode: string, observed: { root?: string;
   // H (owner 2026-10-29): the MCP actor's run/pool/attempt grants (and approval renew, the held-task approval) exceed the first-run template, so the
   // supplied profile is an authority write: refused off a terminal (vitest has none), then applied as the person at the terminal.
   await expect(applyInstallation(project, profile, control)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-  // 50 s hang guard, inside the row budget (60 s; the approval row 120 s): init apply re-measures the installed package as a tamper check (10 full measurements).
+  // 50 s hang guard, inside the row's 60 s: init apply re-measures the installed package as a tamper check (10 full measurements).
   const installed = await runInTerminal([process.execPath, cli, 'init', 'apply', '--profile', profilePath, '--allow-shutdown',
     '--docker-executable', control.dockerExecutable, '--proposal', control.proposalDigest, '--accept-custom', '--json'], project, env, [], 50);
   expect(installed.code, installed.output).toBe(0);
