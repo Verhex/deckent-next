@@ -107,7 +107,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 ## Platformlar: denenenler ve denenmeyenler
 
 - **Denenen:** Linux ve WSL2 üzerinden Windows (desteklenen yürütme yolu). Barındırılan (hosted) kontroller Ubuntu'da Node 24 ve
-  Node 26 ile çalışır. Node.js 24.22.1 veya daha yenisi gerekir (24.21 ve eski 24.x sürümlerinde UTF-16LE çözümlemede heap taşması vardır; 24.22.1, 2026-10-21 güvenlik düzeltmelerini taşır). Node 26 için 26.12.1 veya daha yenisi gerekir; Node 25 desteklenmez.
+  Node 26 ile çalışır. Node.js 24.22.3 veya daha yenisi gerekir (24.21 ve eski 24.x sürümlerinde UTF-16LE çözümlemede heap taşması vardır; 24.22.3, http2 ve TLS için 2026-11-11 güvenlik düzeltmelerini taşır). Node 26 için 26.13.1 veya daha yenisi gerekir; Node 25 desteklenmez.
   *Etki:* davranışın gözlendiği tek yerler bunlardır.
 - **Desteklenmeyen: native Windows servis.** Servis taşıması orada çalışmaz ve dosya tabanlı gizli depolar orada yoktur.
   İşletim sistemi kullanıcı kimliği okunamaz ve özel defter dosyaları açılamaz; bu yüzden yedekleme, izleme ekranı, model

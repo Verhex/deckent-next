@@ -133,7 +133,7 @@ Sizin adınıza kurulum yapan AI asistanı için [AI kurulum rehberini](docs/ai-
 
 - x86_64 üzerinde Linux ya da WSL2 ile Windows. Native Windows desteklenmiyor; macOS'ta deckent servisi henüz çalışmıyor
   (bkz. [Henüz olmayanlar](#henüz-olmayanlar)).
-- Node.js: 24.x hattında 24.22.1 veya üstü ya da 26.12.1 veya üstü (Node 25 desteklenmez).
+- Node.js: 24.x hattında 24.22.3 veya üstü ya da 26.13.1 veya üstü (Node 25 desteklenmez).
 - Docker. Kaynaktan derleme onu kilitli bubblewrap yalıtım alanını (0.13.0) derlemek için kullanır; Docker işçi profilleri de
   onu gerektirir. Derlemeden sonra Ollama ya da LM Studio gibi yerel bir model sunucusu kullanırsanız ilk sohbet ne Docker
   ne de ücretli bir çağrı ister.
