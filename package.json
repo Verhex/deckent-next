@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=24.22.1 <25 || >=26.12.1"
+    "node": ">=24.22.3 <25 || >=26.13.1"
   },
   "bin": {
     "deckent": "./dist/composition/core/cli/internal/entry.js",
@@ -96,6 +96,8 @@
     },
     "@modelcontextprotocol/core": {
       "zod": "4.6.7"
-    }
+    },
+    "cross-spawn": "7.1.0",
+    "ws": "8.23.1"
   }
 }

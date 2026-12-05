@@ -134,7 +134,7 @@ For an AI assistant installing on your behalf, use the [AI installation guide](d
 
 - Linux, or Windows through WSL2, on x86_64. Native Windows is not supported, and on macOS the runtime service does not
   run yet (see [Not yet](#not-yet)).
-- Node.js 24.22.1 or newer on 24.x, or 26.12.1 or newer (Node 25 is not supported).
+- Node.js 24.22.3 or newer on 24.x, or 26.13.1 or newer (Node 25 is not supported).
 - Docker. Building from source uses it to compile the locked bubblewrap sandbox (0.13.0); Docker worker profiles also need it.
   After the build, a first chat needs neither Docker nor a paid call if you use a local model server such as Ollama or
   LM Studio.

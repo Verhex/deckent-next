@@ -10,7 +10,7 @@ For the last released version's source-install path, use the README.
 ## Prepare and install
 
 Use Linux or WSL2 on x86_64. Native Windows is unsupported; macOS runtime support is incomplete.
-The current package requires Node.js `>=24.22.1 <25 || >=26.12.1` and npm. Recheck the artifact's `package.json` engines
+The current package requires Node.js `>=24.22.3 <25 || >=26.13.1` and npm. Recheck the artifact's `package.json` engines
 before installing; Node 25 is excluded. Use the [official Node.js download page](https://nodejs.org/en/download), choosing
 Linux inside WSL2. If npm reports `EBADENGINE` (for example on Ubuntu's Node 18), upgrade Node, reopen the terminal,
 check `node --version` and `npm --version`, then retry the install. Docker must be installed, running and accessible for coding workers and image builds.
