@@ -1,5 +1,6 @@
 import * as witnessAdapters from '#adapters/index.js';
 import { personMarkersUnset } from '../support/person-env.js';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -554,7 +555,8 @@ it.skipIf(process.platform !== 'linux')('refuses unwitnessed seedless connect be
   const f = await harness([], true);
   const methodLog: string[] = [];
   const nativeId = 'witness-loopback-fixture';
-  const snapshot = async () => ({ config: await f.config(), ledger: await readFile(f.ledger),
+  // The ledger is compared by its SHA-256: byte for byte, without a deep equality over a 1 MiB Buffer on every snapshot (#186).
+  const snapshot = async () => ({ config: await f.config(), ledger: createHash('sha256').update(await readFile(f.ledger)).digest('hex'),
     dataFiles: (await readdir(f.data)).filter(file => file !== 'policy.json').sort(), channels: f.rows('SELECT * FROM model_catalog_channels'),
     catalog: f.rows('SELECT * FROM model_catalog_activations'), chat: f.rows('SELECT * FROM model_activations'),
     audit: f.rows('SELECT * FROM audit_events'), receipts: f.rows('SELECT * FROM model_activation_receipts') });
