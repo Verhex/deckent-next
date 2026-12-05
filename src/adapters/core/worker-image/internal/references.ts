@@ -1,6 +1,6 @@
-import { sha256 as hash, persistedString, persistedDateTime, PRIVATE_PERMISSION_MASK, readPrivateFile } from '#platform/index.js';
+import { sha256 as hash, makePrivateDirectory, persistedString, persistedDateTime, PRIVATE_PERMISSION_MASK, readPrivateFile } from '#platform/index.js';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, opendir, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { privateDirectory } from './build.js';
@@ -18,10 +18,10 @@ export async function writeWorkerLeases(custody: string, installationId: string,
   const parsed = z.looseObject({ provenance: z.string().optional(), imageId: imageId.optional(), images: z.array(z.looseObject({ imageId })).optional() }).parse(receipt);
   const images = parsed.images ?? (parsed.imageId ? [{ imageId: parsed.imageId }] : []);
   const root = join(custody, limits.custody.leases);
-  await mkdir(root, { recursive: true, mode: 0o700 }); await privateDirectory(root);
+  await makePrivateDirectory(root); await privateDirectory(root);
   for (const image of images) {
     const directory = join(root, hash(image.imageId));
-    await mkdir(directory, { recursive: true, mode: 0o700 }); await privateDirectory(directory);
+    await makePrivateDirectory(directory); await privateDirectory(directory);
     const lease: Lease = { schemaVersion: 1, installationId, imageId: image.imageId, kind: parsed.provenance === 'built-from-current-sources' ? 'build' : 'adopt', at: new Date().toISOString() };
     const file = await open(join(directory, `${hash(installationId)}.json`), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
       .catch(error => { if (error.code === 'EEXIST') return null; throw error; });

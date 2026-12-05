@@ -119,8 +119,10 @@ describe('delivery queue CLI scope and typed errors (alpha.53 D1)', () => {
       { commandId: 'q1', published: true, state: 'settled' }, { commandId: 'q2', published: false, state: 'refused', reason: 'QUEUE_VERIFICATION_NOT_ADMITTED' }] });
     await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context);
     const text = p.output.join('');
-    expect(text).toContain('Confirmed batch: 1 of 2 ticket(s) settled'); expect(text).toContain('q1: settled (published)');
-    expect(text).toContain(`q2: refused (not published). ${ErrorRegistry.createError('QUEUE_VERIFICATION_NOT_ADMITTED', { locale: 'en' }).message}`);
+    // B22-8 (g): N names the outcomes the service returned, and a ticket with no settled publication does not claim that nothing was written.
+    expect(text).toContain('Confirmed batch: 1 of 2 returned outcome(s) settled'); expect(text).toContain('q1: settled (published)');
+    expect(text).toContain(`q2: refused (publication not confirmed; this does not prove that nothing was written). ${ErrorRegistry.createError('QUEUE_VERIFICATION_NOT_ADMITTED', { locale: 'en' }).message}`);
+    expect(text).not.toContain('not published');
     expect(text).not.toContain('{');
   });
 });
@@ -281,6 +283,13 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     expect(written).toContain('Work: Login banner fix'); expect(written).toContain(renderQueueConsent(consent as never, 'en').split('\n').slice(0, 4).join('\n'));
     expect(written).not.toMatch(/Rule off|would have/u); expect(p.shadows).toEqual([]);
     expect(p.requests).toMatchObject([{ operation: 'deliver', topPaths: 0 }]);
+    // B22-8 (g): a rollback item's publication flag is always false; its line says the rollback's state tells the result instead.
+    const rollback = { ...consent, operation: 'rollback' }, before = p.output.join('').length;
+    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => {
+      setTimeout(() => input.write('n\r'), 20); await ask(rollback); return { settledPrefix: 1, items: [{ commandId: 'q1', published: false, state: 'settled' }] }; } });
+    const quiet = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try { await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context); } finally { quiet.mockRestore(); }
+    expect(p.output.join('').slice(before)).toContain('q1: settled (a rollback: its ticket state says whether it succeeded)');
   });
 });
 

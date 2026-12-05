@@ -249,22 +249,41 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `terminal.defaultModel` or a `$DECK:` secret reference, every `deckent config` write to it, on either address, is refused (for example
   `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`), although loading by one path name accepts the file; and after a `--global` write of a key the
   file already held, the notice "Saved value is overridden by a later layer (project or environment)." can appear although the new
-  value is in effect. The fix is planned for beta.2.2. *Workaround:* keep the project config and the installation config two separate
+  value is in effect. The fix is planned for beta.2.3. *Workaround:* keep the project config and the installation config two separate
   files: run the project in its own folder, not the home folder, keep `DECKENT_GLOBAL_HOME` outside the project, and do not link or mount
   one config folder onto the other; check the criteria with `deckent memory rollout` before turning a memory phase on.
 - **In that layout, project authority also changes the installation config.** A config write addressed to the project is decided by the
   project's write rule, yet it changes the installation config too. An AI's proposed change is still written only after the person
-  approves exactly that change. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+  approves exactly that change. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
 - **Two names for one config file are also read as two files.** When the two config paths reach one file through a linked parent folder
   or a bind mount, deckent compares the path names, so loading also reads the file as the project config. *Impact:* a setting only the
   installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
-  while the change reaches both. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+  while the change reaches both. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
 - **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
   config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
   person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own
-  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.2. *Workaround:* keep
+  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.3. *Workaround:* keep
   no such link in a folder the AI may write.
+- **A config write checks its file by path, not the folder above it.** deckent checks a config file under its write lock and then
+  replaces it atomically, naming it by its path both times. A process with direct file-system write access to the project's
+  `.deckent` folder or a parent folder (a shell command on the host realm, or the person's own tools) that renames one of those
+  folders in between can redirect that write. The fix for the config write itself is planned for beta.2.3. *Workaround:* do not
+  rename or replace the project's `.deckent` folder or its parent folders while deckent writes a config.
+- **A backup of a one-file config folder archives that file as both layers.** When the project config and the installation config
+  are one file (the layouts above), a backup (v2 set) reads the two config paths separately and archives the whole file as both the
+  installation layer and the project layer. Restoring it drops from the project layer the sections a project config may not hold
+  (for example the `secrets` section, the secret store choice; `$DECK:` references inside other fields are not removed) and rewrites the layout and backup schedule fields, so installation settings that a project may
+  hold can still land in the project file of a folder with two config files. Restoring into a folder whose two config paths are one
+  file is not a safe workaround either: the installation plan is applied first and the project config is published after it, so the
+  second write can cover the first. *Workaround:* none that is safe in general; where the project config and the installation
+  config are two separate files, compare the project file with the installation file after such a restore before editing either.
+- **A refused model-use grant keeps its pending lease.** Granting model use to an attached project records a pending lease in the
+  registration before it writes the target's config. When one of those config writes is then refused (for example because the
+  target's config changed meanwhile), the pending lease stays. It grants no model use by itself. Running the same grant again
+  continues it only when the same command, preparation and profile checks pass again. `deckent terminal attach --lease-revoke
+  <project> --apply` does not withdraw it on every registration: on a v3 registration it returns `PROJECT_ATTACHMENT_NEWER_RECORD`
+  and writes nothing. That refusal does not change the pending lease, and the lease by itself opens no model use.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -356,7 +375,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   variable or imitate a terminal (the SEC-1 limit), so the marker is never a security boundary. Closing a mode keeps the stored full-auto
   entry in the person's bindings but not in effect: every call re-checks the grant.
 - **Person-only decisions: fifteen gaps in beta.2.1.** They were already present before beta.2.1's person-only decision changes and
-  remain after them; their fixes are a separate beta.2.2 card.
+  remain after them; their fixes are a separate card, planned for beta.2.3.
   - Removing your own standing permission with `deckent policy revoke <id>` at a real terminal (also one carrying an AI-agent marker)
     shows only the first target of your `standing-` allow rule but deletes the whole rule, so a hand-written rule that gives only you
     several targets or scopes is removed in full.
@@ -946,51 +965,27 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
   result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
   only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
-  and retrying that result as a new command needs a restart (beta.2.2 item). After a restart the id is gone: the window no
-  longer holds it, and a result still awaiting delivery is offered again and its `y` sends a new command; a result delivered to
+  and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
+  offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
+  still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
+  deckent's record shows started but not finished is offered too, and that new command, once it passes the person, authority,
+  candidate and source checks, can write a second delivery reference even if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
   a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
   when the installation configures verification, a verification step (where optional verification also offers adopting without a
   Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
   an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
   same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
   *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
-  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing.
-- **Delivery window and queue confirmation limits remain (beta.2.2 items).** A queue preparation's first send uses the task's
-  latest Attempt, the work target branch and the re-attempt setting, each resolved when it starts (`y` or `r` above), not when
-  its step was drawn: the step does not name that branch and its Attempt and any re-attempt line reflect the moment it was
-  drawn, so a newer Attempt or a configuration change in between sends the current Attempt, branch and intent (the later
-  publication and adoption cards still show their exact target). Before any ticket exists, that ready step also keeps the direct
-  delivery's wording (its summary's Yes/No line and its hint say that `y` checks, prepares and delivers), but its first `y` only
-  prepares a queue ticket; publication and adoption each still need their own card. Opening a result already delivered says
-  "Checking the patch against the current source…" while it loads, although that load only reads the configuration and the
-  retained patch. After a queue confirmation the window keeps the outcomes the confirmation returned, one per ticket it reached:
-  an early stop returns none for the tickets after it, so its count is of the returned outcomes, not of the confirmed batch. It
-  shows those saved outcomes in every failed step of that window while it keeps them and no command of that result is held,
-  whichever call failed (a later ticket read, a later confirmation or the read of the reopened ticket), and writes them to the
-  transcript only when the window closes from such a step; a failed ticket read shows only its read error, the ticket as last
-  read and those saved outcomes, with no next-step sentence, and a failed step says to press `r` only while the ticket as last
-  read waits on the service or a reconciliation, or when the ticket can no longer be read at all (that line says `r` reads it
-  again, whatever state the ticket was last read in); a window that closes from its ticket's status step writes that ticket's
-  last read state and next action (none once it settled) and the other returned outcomes nowhere. A ticket's status step offers
-  `y` in every state, but `y` acts only while the ticket awaits confirmation; while a confirmation or preparation runs, the step
-  says to press `r`, but `r` reads nothing until that call ends. A confirmation that ends with an error shows the ticket's last
-  read state, the saved outcomes the window keeps and the error's own next step when it has one that does not say nothing was
-  written, never "Nothing more was written" (a reference may have been written before its acknowledgement was lost); it keeps
-  the preview or the worker's patch the window showed before, headed with its Attempt (and both Attempts when the ticket names
-  another) and with its diffs still readable. The command-line `deckent task integration-queue-confirm` prints "not published"
-  for every ticket whose result returned no settled publication, which does not prove that no reference was written, and for
-  every rollback item, whose flag is always false and says nothing about whether the rollback succeeded (its state says that);
-  its heading "Confirmed batch: S of N ticket(s) settled" counts in N the outcomes the service returned, not the tickets
-  confirmed, so three confirmed tickets whose first one was refused or left not known print "0 of 1" (the command's output is
-  unchanged). While a ticket awaits confirmation, its summary's Yes/No line says the target moves, but `y` on that step only
-  opens the exact publication card; a separate adoption card and its successful execution still come before a branch moves. When
-  the window shows the exact card of an adoption that is not held (its first send) because it differs from the branch step and
-  that card is answered no or times out, the step says "Nothing was written. The task still awaits delivery; /deliver opens it
-  again." although the delivery is recorded (its closing line names the recorded delivery). A fresh verification step is headed
-  with the verification kind read when the result's step was drawn, while its Run list and the adoption's first send read the
-  configured kind again, so a configuration change in between can list and send Runs of the new kind under the earlier kind's
-  heading (the adoption still checks the kind and commit it sends). That Run list reads at most 200 of the scope's Runs, and a
-  list that is empty, or whose read failed, still says that no accepted Run of that kind exists in this scope.
+  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing; a restart does not settle that command's possible earlier effect.
+- **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
+  Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
+  ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
+  queue confirmation the window keeps the outcomes the confirmation returned (one per ticket it reached; an early stop returns
+  none for the tickets after it) and shows them in every failed step of that window while it keeps them and no command of that
+  result is held, whichever call failed. A failed step says to press `r` only while the ticket as last read waits on the service
+  or a reconciliation, or when the ticket can no longer be read at all. The verification step's Run search stops at a limit of 200 Runs
+  of the scope (not chosen by age) and says when it reached that limit; more accepted Runs may exist in the scope and are not listed
+  there (`deckent task integration-adopt --verification-run` names one directly).
 - **Working-tree delivery (solo projects) has open limits.** With no work target and no adoption targets, a delivery yes writes
   into your files (`execution.deliveryMode`; set `reference` to keep the Git reference path). It runs only on Linux and only when
   the project folder is the repository's top folder; elsewhere the Run is refused before it starts (`PATCH_WORKING_TREE_UNSUPPORTED`,
@@ -1101,18 +1096,22 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 ## Installation moved
 
 A project folder moved away while the runtime service runs is reported, not re-created (beta.2.2). The service's
-background passes (cancellation, model-call cancellation, reconciliation and its passes, Run progression and the
-delivery queue) create no identity and no file at the old path: each pass stops with a typed refusal
-(`PROJECT_IDENTITY_UNAVAILABLE` when the move lands inside a pass) until the service is started again from the new folder.
-The service output prints it for cancellation, reconciliation and Run progression; the model-call cancellation and
-delivery queue passes refuse without a printed line. These
+background passes (cancellation, model-call cancellation, reconciliation and its passes, Run progression, the delivery
+queue, the daily backup, the toolchain refresh and worker image acquisition) create no identity and no folder at the old
+path. This also holds when the folder moves while a step of a pass is already running (a reservation, a task, an
+evaluation, a delivery, a recovery decision, a backup that has already chosen its set, an image acquisition recording its
+state) and for a backup or refresh pass that starts after the move, also when the global settings turn it on. Each pass
+or step stops with a typed refusal (for example `PROJECT_IDENTITY_UNAVAILABLE`) until the service is started again from
+the new folder. The service output prints it for cancellation, reconciliation, Run
+progression, the daily backup and the toolchain refresh; the model-call cancellation and delivery queue passes refuse
+without a printed line. These
 passes publish no missing installation identity and carry out no pending binding change, and neither does the service
 start: it opens the project identity for writing but only reads the installation identity. Only a permitted foreground
 write completes either one: `deckent init`, or a terminal or client request that writes to the project's scope (the
 scoped-request write path). When the machine evidence a binding change needs is missing, that write is not promised to succeed either.
-*Limit:* a step a pass has already started (a running task, a delivery) can still write at the old path if the folder
-moves during that step. The daily backup and the toolchain refresh read the project's settings again on each run, so
-with the folder gone they find nothing to do (unless the global configuration turns them on); one already running when the folder moves can still write there.
+*Limit:* folders that an external program started by a step creates on its own (for example Git while it prepares a
+task workspace, or Docker during an image build) can still appear at the old path if the folder moves at that moment;
+Deckent's own writers never create them.
 
 Beta.2 also reads attachment v2 and registration v3 (including lineage) without repairing them. L2 locations require the same root, inode and filesystem identity; a missing producer never falls back to the device number. After rollback, revoke, detach and unregister remain available on v3 records, preserving their version and other fields. Attaching a new project, relocation (`--relocate`), re-registering after unregister, restoring a revoked project, changing model leases (including a lease-only revoke), tier-`all` uninstall in an attached folder and shared backup restore are refused with `PROJECT_ATTACHMENT_NEWER_RECORD`; use the newer version for these steps. A half-reconciled local reference still refuses with `PROJECT_ATTACHMENT_DENIED`. Stop all newer-version processes before rolling back. A disk renumbering still requires the person for a source with attached folders in beta.2; in beta.2.1 an authorized write reconciles a supported device-only change at such a source, while repeated-target repair and installer replay across a reconciled target remain open. The existing legacy v1/v2 size limit is unchanged: a near-cap record can still refuse revoke/detach (+1 byte per active state) or unregister (+24 bytes for an absent member).
 
@@ -1173,7 +1172,7 @@ Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
   mount point with a constant root inode. A same-machine snapshot rollback also restores revoked policy grants.
 - The moved rule travels in the policy file: a copy carrying it accepts itself; a same-account process can write it.
 - An unmarked same-account agent with its own terminal passes the person witness. Both that agent and a person are
-  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 included).
+  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 and beta.2.2 included; its writer is planned for beta.2.3).
 - On macOS without a witness producer only a plain project has witness-less moved rebinding, including AI callers.
   Plain means no attachment reference, no sharedRegistrationId, and no per-user registration naming this installation
   or folder (source or entry), including unregistered history. An unrelated source for the same user does not block it.
@@ -1198,7 +1197,7 @@ or renew project trust.
 
 ### Rebinding audit reader and rollback
 
-beta.2 and beta.2.1 read `installation-rebind` v1; beta.2.1 does not write it yet. Each scope reads its own sealed copy. An intent
+beta.2 and beta.2.1 read `installation-rebind` v1; no release writes it yet (its writer is planned for beta.2.3). Each scope reads its own sealed copy. An intent
 without a later succeeded record means starting, never failed. Source success covers only its own records;
 projects may still be waiting. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit
@@ -1236,9 +1235,10 @@ in the policy file, as in every other audit record; do not put private text in r
   v75 and the runtime protocol remains v31.
 - **Upgrade in order: beta.2 → beta.2.1 → beta.2.2, without skipping a release.** beta.2 is the reader release; it creates none
   of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except plan-usage v2 for model calls,
-  which beta.2.2 writes, and the rebinding audit record, which no release writes yet; the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
-  The personal secret store wave, delegation that does not travel with a copy, and control of `init identity --new` have
-  readers in beta.2.1 and writers in beta.2.2. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
+  which beta.2.2 writes, and the rebinding audit record, which no release writes yet (its writer is planned for beta.2.3; beta.2 and beta.2.1 already read both); the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
+  beta.2.1 does not read the records of the personal secret store's second wave, of delegation that does not travel with a copy or of
+  control of `init identity --new` (an earlier text said it did): their readers come in beta.2.3 with their designs, and their writers
+  in beta.2.4. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
 - **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
   service). New-format records stay readable, and cancel/revoke, detach and unregister still work. The refused changes are
   listed under “Installation moved”; they need beta.2.1 again. Shared beta.2.1 backups cannot be restored on beta.2; an older

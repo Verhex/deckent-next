@@ -50,7 +50,7 @@ export async function queueCommand(argv: readonly string[], context: QueueComman
   /** The consent card's summary block: each asked ticket read again by its id (its paths stay on the exact card, so none here). */
   const consentLines = async (view: Omit<QueueConsent, 'capability'>, scope: string) => !context.describeDeliverySummaries ? [] : consentSummaryLines(await readConsentSummaries(view,
     async id => (await client.inspectTargetQueue({ schemaVersion: 1, scopeId: scope, commandId: id })).record, requests => context.describeDeliverySummaries!(root, requests, { env })), locale);
-  let result: unknown, list: { scopeId: string; limit: number } | undefined, scopeId: string | undefined;
+  let result: unknown, list: { scopeId: string; limit: number } | undefined, scopeId: string | undefined, rollback = false;
   if (action !== 'integration-queue-enqueue') {
     // Owner CLI review: a read says which scope answered (flag, else the configured default); a change never takes a silent default.
     const configured = (config as { terminal?: { scopeId?: unknown } }).terminal?.scopeId, mutating = action !== 'integration-queue-list' && action !== 'integration-queue-inspect';
@@ -78,9 +78,10 @@ export async function queueCommand(argv: readonly string[], context: QueueComman
     const query = parseFlags(command, locale, () => queueQuerySchema.parse({ schemaVersion: 1, scopeId, commandId: values.get('--command-id') }));
     if (action === 'integration-queue-inspect') result = await client.inspectTargetQueue(query);
     // The summary of each ticket the service asks about stands ABOVE its exact batch card, read when the card is asked (no shadow there).
-    else if (action === 'integration-queue-confirm' && context.confirmDeliveryQueue) result = await context.confirmDeliveryQueue(query, async view => askQueueConfirmation(view, locale,
+    // B22-8: a rollback's item never carries a publication (its flag is always false): its line points to the ticket state instead.
+    else if (action === 'integration-queue-confirm' && context.confirmDeliveryQueue) result = await context.confirmDeliveryQueue(query, async view => { rollback ||= view.operation === 'rollback'; return askQueueConfirmation(view, locale,
       context.stdin ?? process.stdin, process.stderr, { timeoutMs: config.approvals.sessionTtlMs, ...(context.signal ? { signal: context.signal } : {}),
-        summary: await consentLines(view, query.scopeId) }));
+        summary: await consentLines(view, query.scopeId) }); });
     else throw ErrorRegistry.createError('CLI_USAGE');
   }
   // TESLIM-KARTI-OZET: human views carry each ticket's summary (list and inspect also the rule-off shadow); `--json` stays the client's page.
@@ -92,7 +93,7 @@ export async function queueCommand(argv: readonly string[], context: QueueComman
   // The human list is a table (owner CLI review 2026-10-19); `--json` still prints the client's page unchanged.
   emit(result, { ...sinks, json, render: data => list ? renderQueueList(data as Awaited<ReturnType<QueueSubmitClient['listTargetQueue']>>, list.scopeId, list.limit, locale,
     { verbose, ...(read ? { summaries: read } : {}), ...(shadows ? { shadows } : {}) })
-    : action === 'integration-queue-confirm' ? renderQueueExecution(data as TargetBatchExecution, locale) : action === 'integration-queue-inspect'
+    : action === 'integration-queue-confirm' ? renderQueueExecution(data as TargetBatchExecution, locale, rollback ? t('queue.cli.confirm.published.rollback', {}, locale) : undefined) : action === 'integration-queue-inspect'
       ? ((data as Awaited<ReturnType<QueueSubmitClient['inspectTargetQueue']>>).record ? renderQueueTicket((data as Awaited<ReturnType<QueueSubmitClient['inspectTargetQueue']>>).record!, scopeId!, locale, extras)
         : t('queue.cli.ticket.none', { scope: scopeId!, ticket: values.get('--command-id')! }, locale))
       : renderQueueTicket(data as Awaited<ReturnType<QueueSubmitClient['enqueueTargetQueue']>>, scopeId!, locale, extras) });

@@ -226,7 +226,8 @@
         "src/engine/core/policy",
         "src/platform/core/validate",
         "src/platform/core/errors",
-        "src/platform/core/state-root"
+        "src/platform/core/state-root",
+        "src/platform/core/utils"
       ],
       "plan": "SECURITY"
     },
@@ -236,7 +237,8 @@
         "src/domain/core/attempt",
         "src/engine/core/workspaces",
         "src/platform/core/config-fields",
-        "src/platform/core/host"
+        "src/platform/core/host",
+        "src/platform/core/utils"
       ],
       "plan": "ISOLATION"
     },
@@ -736,7 +738,8 @@
         "src/platform/core/clock",
         "src/platform/core/config",
         "src/platform/core/errors",
-        "src/composition/core/memory"
+        "src/composition/core/memory",
+        "src/platform/core/utils"
       ],
       "plan": "EXECUTION"
     },
@@ -811,7 +814,8 @@
         "src/engine/core/proposal-upgrade",
         "src/adapters/core/native-cli-worker",
         "src/engine/core/authentication",
-        "src/engine/core/run-progression"
+        "src/engine/core/run-progression",
+        "src/platform/core/utils"
       ],
       "plan": "EXECUTION"
     },
@@ -1154,7 +1158,8 @@
     "src/platform/core/managed-files": {
       "dependencies": [
         "src/platform/core/host",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/platform/core/utils"
       ],
       "plan": "FOUNDATION"
     },
@@ -2425,7 +2430,8 @@
         "src/platform/core/errors",
         "src/platform/core/integrity",
         "src/adapters/core/local-keyring",
-        "src/engine/core/approval"
+        "src/engine/core/approval",
+        "src/platform/core/utils"
       ],
       "plan": "EXECUTION"
     },
@@ -3227,7 +3233,8 @@
         "src/platform/core/redaction",
         "src/adapters/core/mcp-start-diagnosis",
         "src/platform/core/integrity",
-        "src/capabilities/core/agent-tool-result"
+        "src/capabilities/core/agent-tool-result",
+        "src/platform/core/utils"
       ],
       "plan": "SURFACES"
     },
@@ -3859,7 +3866,9 @@
         "src/adapters/core/project-attachment",
         "src/platform/core/common",
         "src/composition/core/attachment-lifecycle",
-        "src/engine/core/effect"
+        "src/engine/core/effect",
+        "src/platform/core/utils",
+        "src/composition/core/scoped-request"
       ],
       "plan": "INSTALLATION"
     },
@@ -4540,7 +4549,8 @@
         "src/platform/core/integrity",
         "src/domain/core/primitives",
         "src/adapters/core/attempt-store",
-        "src/platform/core/config"
+        "src/platform/core/config",
+        "src/platform/core/utils"
       ],
       "plan": "MEMORY"
     },

@@ -246,23 +246,43 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (`MEMORY_ROLLOUT_CRITERIA_UNMET`) atlayabilir; dosya yalnız kurulum ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da
   bir `$DECK:` sır referansı) tuttuğunda, tek yol adıyla yükleme dosyayı kabul etse de ona yapılan her `deckent config` yazması, iki
   adreste de, reddedilir (ör. `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`); dosyada zaten olan bir anahtarın `--global` yazmasından sonra da
-  yeni değer geçerli olduğu halde "Kaydedilen değeri sonraki katman (proje veya ortam) eziyor." bildirimi çıkabilir. Düzeltme beta.2.2
+  yeni değer geçerli olduğu halde "Kaydedilen değeri sonraki katman (proje veya ortam) eziyor." bildirimi çıkabilir. Düzeltme beta.2.3
   için planlıdır. *Yol:* proje ayarını ve kurulum ayarını iki ayrı dosya olarak tutun: projeyi ev dizininde değil kendi klasöründe
   çalıştırın, `DECKENT_GLOBAL_HOME`'u projenin dışında tutun ve bir ayar klasörünü diğerine bağlamayın ya da mount etmeyin; bir bellek
   aşamasını açmadan önce ölçütleri `deckent memory rollout` ile kontrol edin.
 - **Bu düzende proje yetkisi kurulum ayarını da değiştirir.** Projeye yönelik bir ayar yazmasına projenin yazma kuralı karar verir, ama
   yazma kurulum ayarını da değiştirir. Bir AI'ın önerdiği değişiklik yine yalnız kişi tam o değişikliği onayladıktan sonra yazılır.
-  Düzeltme beta.2.2 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
+  Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
 - **Aynı ayar dosyasının iki adı iki dosya olarak da okunur.** İki ayar yolu bağlantılı bir üst klasör ya da bir bind mount üzerinden tek
   bir dosyaya çıkıyorsa deckent yol adlarını karşılaştırır; bu yüzden yükleme dosyayı proje ayarı olarak da okur. *Etki:* yalnız kurulum
   ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da bir `$DECK:` sır referansı) o zaman yüklemeyi durdurur
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`); bir ayar yazmasının denetimleri ve onay kartı tek katmanı
-  adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.2 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
+  adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
 - **Bir ayar klasörünün ikinci yol adı korunmaz.** Bu durumlar, AI'ın yazabildiği bir klasörün içinde kurulum klasörüne ya da projenin
   ayar klasörüne giden bir bağlantı gerektirir. *Etki:* AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ayar dosyasını
   bu bağlantı üzerinden yeniden yazabilir. Açık (tam erişimli) bubblewrap görünümünde gerçek ayar klasörleri korunur, bağlantının kendi
   adı korunmaz: oradaki bir komut onu başka yere çevirebilir ve deckent'in o adı kullanan sonraki bir ayar yazması onu izleyebilir.
-  Düzeltme beta.2.2 için planlıdır. *Yol:* AI'ın yazabildiği bir klasörde böyle bir bağlantı tutmayın.
+  Düzeltme beta.2.3 için planlıdır. *Yol:* AI'ın yazabildiği bir klasörde böyle bir bağlantı tutmayın.
+- **Bir ayar yazması dosyasını üstündeki klasöre göre değil yoluna göre denetler.** deckent bir ayar dosyasını yazma kilidi altında
+  denetler, sonra atomik olarak değiştirir ve iki seferde de onu yoluyla adlandırır. Projenin `.deckent` klasörüne ya da bir üst
+  klasörüne doğrudan dosya sistemi yazma erişimi olan bir süreç (host ortamındaki bir kabuk komutu ya da kişinin kendi araçları) bu
+  ikisi arasında o klasörlerden birinin adını değiştirirse o yazmayı başka yere yöneltebilir. Ayar yazmasının kendisi için düzeltme
+  beta.2.3 için planlıdır. *Yol:* deckent bir ayar yazarken projenin `.deckent` klasörünün ya da üst klasörlerinin adını
+  değiştirmeyin ve onları yenisiyle değiştirmeyin.
+- **Tek dosyalı bir ayar klasörünün yedeği o dosyayı iki katman olarak arşivler.** Proje ayarı ile kurulum ayarı tek dosya olduğunda
+  (yukarıdaki düzenler) bir yedek (v2 set) iki ayar yolunu ayrı ayrı okur ve dosyanın tamamını hem kurulum katmanı hem proje katmanı
+  olarak arşivler. Geri yükleme proje katmanından bir proje ayarının tutamayacağı bölümleri (örneğin sır deposu seçimi olan `secrets` bölümü; diğer alanların içindeki `$DECK:` referansları çıkarılmaz) çıkarır, düzen
+  ve yedek zamanlaması alanlarını yeniden yazar; yani bir projenin tutabileceği kurulum ayarları iki ayar dosyalı bir klasörde yine de
+  proje dosyasına girebilir. İki ayar yolu tek dosyaya çıkan bir klasöre geri yüklemek de güvenli bir yol değildir: önce kurulum planı
+  uygulanır, proje ayarı ondan sonra yayımlanır, bu yüzden ikinci yazma ilkini örtebilir. *Yol:* genel olarak güvenli bir yol
+  yoktur; proje ayarı ile kurulum ayarı iki ayrı dosyaysa, böyle bir geri yüklemeden sonra ikisinden birini düzenlemeden önce proje
+  dosyasını kurulum dosyasıyla karşılaştırın.
+- **Reddedilen bir model kullanım izni bekleyen kirasını tutar.** Bağlı bir projeye model kullanımı vermek, hedefin ayarını yazmadan
+  önce kayıtta bekleyen bir kira kaydeder. Bu ayar yazmalarından biri sonra reddedilirse (örneğin hedefin ayarı bu arada değiştiği
+  için) bekleyen kira kalır. Kendiliğinden model kullanımı açmaz. Aynı izin yeniden çalıştırılınca onu ancak aynı komut, hazırlık ve
+  profil denetimleri yeniden geçerse sürdürür. `deckent terminal attach --lease-revoke <proje> --apply` onu her kayıtta geri çekmez:
+  v3 bir kayıtta `PROJECT_ATTACHMENT_NEWER_RECORD` döner ve hiçbir şey yazmaz. Bu ret bekleyen kirayı değiştirmez ve kira
+  tek başına model kullanımı açmaz.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.
@@ -357,7 +377,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   taklit edebilir (SEC-1 sınırı); bu yüzden işaret hiçbir zaman güvenlik sınırı değildir.
   Bir kipi kapatmak kişinin kayıtlı tam otomatik seçimini bağlarda tutar ama geçerli kılmaz: her çağrı izni yeniden denetler.
 - **Kişiye ayrılmış kararlar: beta.2.1'de on beş açık.** Bunlar beta.2.1'in kişiye ayrılmış karar değişikliklerinden önce de
-  vardı ve sonrasında da sürer; düzeltmeleri ayrı bir beta.2.2 kartıdır.
+  vardı ve sonrasında da sürer; düzeltmeleri beta.2.3 için planlı ayrı bir karttır.
   - Kendi kalıcı izninizi gerçek bir terminalde (yapay zekâ ajanı işareti taşıyan bir terminal de olabilir) `deckent policy revoke <id>`
     ile kaldırdığınızda önizleme `standing-` önekli izin kuralınızın yalnız ilk hedefini gösterir, ama kuralın tamamı silinir; bu yüzden
     elle yazılmış, yalnız size birden fazla hedef ya da kapsam veren bir kural bütünüyle kaldırılır.
@@ -942,8 +962,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   niyetini göstermediğinden sonucu bilinmiyor olarak kalır); Esc pencereyi kapatır ve komutu tutar, sonuç listede kalır. Bir
   terminal oturumu içinde hiçbir kayıt okuması onu bırakmaz ve her yineleme aynı komutu gönderir; orada onu yalnız kendi
   başarılı yanıtı bırakır, bu yüzden yinelemeleri hep başarısız olan bir komut terminal yeniden başlayana dek tutulur ve o
-  sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.2 maddesi). Yeniden başlatmadan sonra kimlik gider:
-  pencere komutu artık tutmaz ve hâlâ teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir; bir referansa
+  sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.3 için planlı: tutulan bir komutu oturum içinde bırakmak,
+  yalnız deckent kaydı o komutun hiç başlamadığını gösterdiğinde sunulur; aşağıdaki yeniden başlatma yoluyla birlikte). Yeniden başlatmadan sonra kimlik gider: pencere komutu artık tutmaz ve hâlâ
+  teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir (önceki komutunu deckent kaydının başlamış ama
+  bitmemiş gösterdiği bir referans teslimi de sunulur ve o yeni komut, kişi, yetki, aday ve kaynak
+  kontrollerinden geçerse önceki yazılmış olsa bile ikinci bir teslim referansı yazabilir; böyle bir teslimin yeni gibi sunulmaması beta.2.3 için planlı); bir referansa
   teslim edilmiş ama dalı ilerletilmemiş bir sonuç dala alma adımında sunulur, orada yeni bir komut için dal seçimi, kişi
   kontrolü ve kurulum doğrulama yapılandırmışsa bir doğrulama adımı gerekir (doğrulama isteğe bağlıysa bu adım doğrulama işi
   olmadan dala almayı da sunar); dosyalarınıza teslim edilmiş bir sonuç, teslim kipi okunduktan sonra yeniden sunulmaz (okuma
@@ -952,42 +975,16 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   gösterilmiyorken yeniden okur.
   *Yol:* aynı terminal oturumunda `/deliver` ile sonuçlandırın (kendi adımında `y` aynı komutu yineler; deckent uygulanmış bir
   komutu iki kez uygulamaz, sonucunu yeniden verir); terminali yalnız hep başarısız olan bir komutu bırakmak için yeniden
-  başlatın.
-- **Teslim penceresi ve kuyruk onayı sınırları sürüyor (beta.2.2 maddeleri).** Bir kuyruk hazırlığının ilk gönderimi, görevin en
-  son denemesini, çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da
-  `r`) çözer: adım o dalı adlandırmaz, denemesi ve gösterdiği yeniden deneme satırı çizildiği âna göredir, bu yüzden arada gelen
-  yeni bir deneme ya da değişen bir ayar güncel denemeyi, dalı ve niyeti gönderir (sonraki yayın ve dala alma kartları kesin
-  hedeflerini yine gösterir). Henüz bilet yokken o hazır adım doğrudan teslimin sözlerini de korur (özetinin Evet/Hayır satırı
-  ve ipucu `y`'nin denetleyip hazırlayıp teslim ettiğini söyler), ama ilk `y` yalnız bir kuyruk bileti hazırlar; yayın ve dala
-  alma yine her biri kendi kartını ister. Zaten teslim edilmiş bir sonucu açmak yüklenirken "Yama güncel kaynağa karşı kontrol
-  ediliyor…" der, oysa o yükleme yalnız ayarı ve saklanan yamayı okur. Bir kuyruk onayından sonra pencere, onayın döndürdüğü
-  sonuçları, ulaştığı her bilet için birer tane, saklar: erken bir durma ardındaki biletler için sonuç döndürmez, bu yüzden
-  sayısı onaylanan partinin değil dönen sonuçlarındır. Saklanan sonuçları, onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı
-  sürece, hangi çağrı başarısız olmuş olursa olsun (sonraki bir bilet okuması, sonraki bir onay ya da yeniden açılan biletin
-  okunması) o pencerenin her başarısız adımında gösterir ve yalnız pencere böyle bir adımdan kapanınca dökümüne yazar; başarısız
-  bir bilet okuması yalnız okuma hatasını, biletin son okunan hâlini ve o saklanan sonuçları gösterir, sonraki adım cümlesi
-  göstermez; başarısız bir adım `r`'ye basmayı yalnız biletin son okunan hâli hizmeti ya da bir uzlaştırmayı beklerken ya da
-  bilet artık hiç okunamadığında söyler (o satır, bilet son hangi durumda okunmuş olursa olsun `r`'nin onu yeniden okuduğunu
-  söyler); biletin durum adımından kapanan bir pencere o biletin son okunan durumunu ve sonraki adımını (sonuçlandıysa
-  hiçbirini) yazar, dönen diğer sonuçları hiçbir yere yazmaz. Bir biletin durum adımı her durumda `y` sunar, ama `y` yalnız
-  bilet onay beklerken iş görür; bir onay ya da hazırlık sürerken adım `r`'ye basmayı söyler, ama `r` o çağrı bitene dek hiçbir
-  şey okumaz. Hatayla biten bir onay biletin son okunan durumunu, pencerenin tuttuğu saklanan sonuçları ve hatanın, hiçbir şey
-  yazılmadığını söylemeyen kendi sonraki adımını (varsa) gösterir, asla "Başka bir şey yazılmadı" demez (onayı kaybolmadan önce
-  bir referans yazılmış olabilir); pencerenin önceden gösterdiği önizlemeyi ya da işçinin yamasını da, denemesiyle başlıklı
-  (bilet başka bir denemeyi adlandırıyorsa ikisiyle) ve farkları okunabilir hâlde tutar. Komut satırındaki `deckent task
-  integration-queue-confirm`, sonucu sonuçlanmış bir yayın döndürmeyen her bilet için "yayımlanmadı" yazar, bu da hiçbir
-  referansın yazılmadığını kanıtlamaz; her geri alma öğesi için de yazar, onun bayrağı hep false'tur ve geri almanın başarılı
-  olup olmadığını söylemez (bunu durumu söyler); başlığındaki "Onaylanan parti: N biletten S tanesi sonuçlandı" N'de onaylanan
-  biletleri değil hizmetin döndürdüğü sonuçları sayar, bu yüzden ilki reddedilen ya da sonucu bilinmeyen kalan üç onaylı bilet
-  "1 biletten 0 tanesi" yazar (komutun çıktısı değişmez). Bir bilet onay beklerken özetinin Evet/Hayır satırı hedefin
-  taşındığını söyler, ama o adımdaki `y` yalnız kesin yayın kartını açar; bir dal taşınmadan önce ayrı bir dala alma kartı ve
-  onun başarılı yürütülmesi yine gerekir. Pencere tutulmayan bir dala almanın (ilk gönderiminin) kesin kartını dal adımından
-  farklı olduğu için gösterdiğinde ve o karta hayır denir ya da süresi dolarsa, teslim kayıtlı olduğu hâlde adım "Hiçbir şey
-  yazılmadı. Görev hâlâ teslim bekliyor; /deliver yeniden açar." der (kapanış satırı kayıtlı teslimi adlandırır). Yeni bir
-  doğrulama adımının başlığı, sonucun adımı çizildiğinde okunan doğrulama türünü gösterir; iş listesi ve dala almanın ilk
-  gönderimi ise ayarlı türü yeniden okur, bu yüzden arada değişen bir ayar yeni türün işlerini önceki türün başlığı altında
-  listeleyip gönderebilir (dala alma gönderdiği türü ve commit'i yine denetler). O iş listesi kapsamın en çok 200 işini okur;
-  boş kalan ya da okuması başarısız olan bir liste de bu kapsamda o türde kabul edilmiş bir iş olmadığını söyler.
+  başlatın; yeniden başlatma o komutun olası önceki etkisini sonuçlandırmaz.
+- **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
+  çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da `r`) çözer; hazır
+  adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk
+  onayından sonra pencere, onayın döndürdüğü sonuçları (ulaştığı her bilet için birer tane; erken bir durma ardındaki biletler
+  için sonuç döndürmez) saklar ve onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı sürece, hangi çağrı başarısız olmuş
+  olursa olsun, o pencerenin her başarısız adımında gösterir. Başarısız bir adım `r`'ye basmayı yalnız biletin son okunan hâli
+  hizmeti ya da bir uzlaştırmayı beklerken ya da bilet artık hiç okunamadığında söyler. Doğrulama adımının iş araması kapsamda
+  200 işlik bir sınırda durur (işler yaşa göre seçilmez) ve bu sınıra ulaştığını söyler; kapsamda başka kabul edilmiş işler olabilir ve
+  orada listelenmez (`deckent task integration-adopt --verification-run` birini doğrudan adlandırır).
 - **Çalışma ağacına teslimin (tek kişilik proje) açık sınırları var.** Çalışma hedefi ve dala alma hedefi yoksa teslimde "evet"
   dosyalarınıza yazar (`execution.deliveryMode`; Git referans yolunda kalmak için `reference` yapın). Yalnız Linux'ta ve yalnız proje
   klasörü deponun en üst klasörüyken çalışır; aksi hâlde çalışma başlamadan reddedilir (`PATCH_WORKING_TREE_UNSUPPORTED`,
@@ -1097,17 +1094,20 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 ## Kurulumun konumu değiştiğinde
 
 Runtime service çalışırken taşınan bir proje klasörü bildirilir, eski yerinde yeniden oluşturulmaz (beta.2.2). Servisin
-arka plan turları (iptal, model çağrısı iptali, uzlaştırma ve onun turları, Run ilerletme ve teslim kuyruğu) eski yolda
-ne kimlik ne dosya oluşturur: servis yeni klasörden yeniden başlatılana kadar her tur tipli bir retle durur
-(taşıma bir turun içine denk gelirse `PROJECT_IDENTITY_UNAVAILABLE`). Servis çıktısı bu reddi iptal, uzlaştırma ve Run
-ilerletme için yazar; model çağrısı iptali ve teslim kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar eksik bir kurulum
+arka plan turları (iptal, model çağrısı iptali, uzlaştırma ve onun turları, Run ilerletme, teslim kuyruğu, günlük yedek,
+araç zinciri yenilemesi ve worker imajı edinimi) eski yolda ne kimlik ne klasör oluşturur. Bu, klasör bir turun zaten
+çalışan adımı sırasında (bir ayırma, bir görev, bir değerlendirme, bir teslim, bir kurtarma kararı, setini seçmiş bir yedek,
+durumunu kaydeden bir imaj edinimi) taşındığında da, taşımadan sonra başlayan bir yedek veya yenileme turunda da (genel
+ayarlar onu açsa bile) geçerlidir. Her tur ya da adım, servis yeni klasörden yeniden başlatılana kadar tipli bir retle durur
+(örneğin `PROJECT_IDENTITY_UNAVAILABLE`). Servis çıktısı bu
+reddi iptal, uzlaştırma, Run ilerletme, günlük yedek ve araç zinciri yenilemesi için yazar; model çağrısı iptali ve teslim
+kuyruğu turları yazdırılan bir satır olmadan reddeder. Bu turlar eksik bir kurulum
 kimliğini yayımlamaz ve bekleyen bir bağlama değişikliğini yapmaz; servis başlangıcı da yapmaz: proje kimliğini yazma
 için açar ama kurulum kimliğini yalnız okur. İkisini de yalnız izinli bir ön plan yazması tamamlar: `deckent init` ya da
 projenin kapsamına yazan bir terminal veya istemci isteği (scoped-request yazma yolu). Bağlama değişikliğinin gerektirdiği
-makine kanıtı yoksa bu yazmanın da başarılı olacağı söylenemez. *Sınır:* bir turun önceden başlattığı adım (çalışan bir görev,
-bir teslim) klasör o adım sırasında taşınırsa eski yola hâlâ yazabilir. Günlük yedek ve araç zinciri yenilemesi her
-çalışmada projenin ayarlarını yeniden okur; klasör yoksa (genel yapılandırma onları açmadıkça) yapacak iş bulmaz, ama klasör taşınırken zaten çalışan biri
-oraya hâlâ yazabilir.
+makine kanıtı yoksa bu yazmanın da başarılı olacağı söylenemez. *Sınır:* bir adımın başlattığı harici bir programın
+kendi oluşturduğu klasörler (örneğin Git'in bir görev çalışma alanını hazırlarken ya da Docker'ın imaj derlerken açtıkları),
+klasör tam o anda taşınırsa eski yolda yine belirebilir; Deckent'in kendi yazıcıları bunları oluşturmaz.
 
 Beta.2, attachment v2 ve lineage içerebilen registration v3 kayıtlarını onarmadan okur. L2 konumunda kök, inode ve dosya sistemi kimliği aynı olmalıdır; üretici yoksa aygıt numarasına geri düşülmez. Geri dönüşte v3 kayıtta revoke, detach ve unregister sürüm ve diğer alanlar korunarak çalışır. Yeni proje bağlama, konum uzlaştırma (`--relocate`), kayıt kaldırıldıktan sonra yeniden kaydetme, iptal edilmiş projeyi geri açma, model kirası değiştirme (yalnız kirayı iptal etme dahil), bağlı klasörde `all` katmanını kaldırma ve ortak yedeği geri yükleme `PROJECT_ATTACHMENT_NEWER_RECORD` ile reddedilir; bu adımlarda daha yeni sürümü kullanın. Yarım uzlaştırılmış yerel referans `PROJECT_ATTACHMENT_DENIED` ile reddedilmeye devam eder. Sürümü geri almadan önce daha yeni sürümün tüm süreçlerini durdurun. Beta.2'de bağlı klasörleri olan kaynakta aygıt numarası değişikliği hâlâ kişiyi gerektirir; beta.2.1’de yetkili bir yazma böyle bir kaynaktaki desteklenen yalnız aygıt değişikliğini uzlaştırır; tekrarlanan hedef onarımı ve uzlaştırılmış hedef üzerinden kurucunun yeniden çalıştırılması açık kalır. Eski v1/v2 boyut sınırı değişmez: tavana yakın kayıtta revoke/detach (active durum başına +1 bayt) veya unregister (alan yoksa +24 bayt) yine reddedilebilir.
 
@@ -1171,7 +1171,7 @@ beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94)
   kuralı yazabilir.
 - AI olarak işaretlenmemiş, aynı hesapta kendi terminaliyle çalışan bir ajan kişi tanığını geçer. Ajan da kişi de
   kalıcı kayıtta aynı işletim sistemi hesabıyla ve işlem zamanıyla kaydedilir. Sınıf, dayanak ve kural kimliği yeniden bağlama denetim
-  kaydına aittir; bu kaydı henüz hiçbir sürüm yazmaz (beta.2.1 dahil).
+  kaydına aittir; bu kaydı henüz hiçbir sürüm yazmaz (beta.2.1 ve beta.2.2 dahil; yazarı beta.2.3 için planlıdır).
 - Terminal tanığı üreticisi bulunmayan macOS'ta yalnız sade bir proje, AI çağıranlar dahil, taşınmış kurulumu tanıksız
   yeniden bağlayabilir. Sade proje; proje bağlantı referansı, `sharedRegistrationId` ve bu kurulumu veya klasörü
   (kaynak ya da kayıtlı proje olarak) adlandıran kullanıcıya ait hiçbir kayıt bulunmaması demektir; kaydı kaldırılmış
@@ -1199,7 +1199,7 @@ sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
-beta.2 ve beta.2.1 `installation-rebind` v1 kaydını okur; beta.2.1 onu henüz yazmaz. Her kapsam kendi mühürlü kopyasını okur. Ardından
+beta.2 ve beta.2.1 `installation-rebind` v1 kaydını okur; onu henüz hiçbir sürüm yazmaz (yazarı beta.2.3 için planlıdır). Her kapsam kendi mühürlü kopyasını okur. Ardından
 succeeded kaydı gelmeyen intent, başlıyor demektir; başarısız sayılmaz. Kaynağın başarısı yalnız kendi
 kayıtlarını kapsar; projeler hâlâ bekliyor olabilir. Eksik bir proje (hedef) kaydı yeniden başlatmadan sonra
 tespit edilemez. Bağ kimlikleri opaktır ve bu okuyucu tarafından çözümlenmez. beta.1.2'ye geri dönüşte denetim
@@ -1237,9 +1237,10 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
 - **Sürüm atlamadan, beta.2 → beta.2.1 → beta.2.2 sırasıyla yükseltin.** beta.2 okuyucu sürümüdür; yeni biçimli bağ, proje
   bağlantısı, denetim veya yerel CLI çağrı gözlemi kayıtlarını oluşturmaz. Bunların yazarları beta.2.1’de gelir; model çağrıları için plan-usage v2 bunun dışındadır,
-  onu beta.2.2 yazar; yeniden bağlama denetim kaydını ise henüz hiçbir sürüm yazmaz; ücretli kullanım
-  ayarı ve mevcut yeni biçimli kayıtlardaki dar iptal değişiklikleri açık istisnalardır. Kişisel sır deposu dalgası, kopyayla
-  taşınmayan yetki devri ve `init identity --new` kontrolünün okuyucuları beta.2.1’de, yazarları beta.2.2’de gelir.
+  onu beta.2.2 yazar; yeniden bağlama denetim kaydını ise henüz hiçbir sürüm yazmaz (yazarı beta.2.3 için planlıdır; beta.2 ve beta.2.1 ikisini de zaten okur); ücretli kullanım
+  ayarı ve mevcut yeni biçimli kayıtlardaki dar iptal değişiklikleri açık istisnalardır. beta.2.1, kişisel sır deposunun ikinci
+  dalgasının, kopyayla taşınmayan yetki devrinin ve `init identity --new` kontrolünün kayıtlarını okumaz (önceki bir metin okuduğunu
+  söylüyordu): okuyucuları tasarımlarıyla birlikte beta.2.3’te, yazarları beta.2.4’te gelir.
   beta.2.2’den yalnız beta.2.1’e dönülebilir. beta.2 bu sürüm sırasını zorunlu kılamaz.
 - **İleride beta.2.1’den beta.2’ye dönerseniz önce beta.2.1’in tüm süreçlerini durdurun** (terminaller, MCP sunucuları ve runtime
   servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Reddedilen değişiklikler

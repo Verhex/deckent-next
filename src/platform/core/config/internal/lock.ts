@@ -8,6 +8,7 @@ import { emit } from '#platform/core/output/index.js';
 import { t, resolveLocale, type Locale } from '#platform/core/i18n/index.js';
 import { SystemTrustedClock, MAX_WALL_SKEW_MS, type ClockSample, type TrustedClock } from '#platform/core/clock/index.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
+import { makePrivateDirectory } from '#platform/core/utils/index.js';
 import { processExists, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, type Environment } from '#platform/core/host/index.js';
 import type { ConfigWarning } from './validate/issues.js';
 
@@ -129,7 +130,7 @@ export function withConfigLayersLocked<T>(projectRoot: string, options: { readon
 }
 export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>, timeoutMs = getConfigFieldDefault('configFile').writeLockTimeoutMs, options: ConfigLockOptions = {}): Promise<T> {
   options.signal?.throwIfAborted();
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(dirname(path));
   const clock = new SystemTrustedClock(), started = clock.sample();
   const lock = `${path}.write-lock`, deadline = started.monotonicMs + timeoutMs;
   while (true) {

@@ -28,10 +28,10 @@ export async function queueReattempt(root: string, c: QueueContext, options: Con
   const reader = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
   try { return await stepWorkspaceQueueReattempt(c, reader, { target: new GitIntegrationTarget(c.git, c.limits), async admit(command) { await withConfiguredRunAdmission(root, c, options, app => app.create(command)); },
     effects: classifyDockerTaskEffects,
-    async preparePatch(identity) { await prepareConfiguredWorkspacePatch(root, identity, options); } }, record, act); } finally { reader.close(); }
+    async preparePatch(identity) { await prepareConfiguredWorkspacePatch(root, identity, options, c.firstUse); } }, record, act); } finally { reader.close(); }
 }
 /** D2b: one pass over a Run under delivery intent as its granting human; the accepted output is retained first, like the re-attempt. */
 export async function queueRunDelivery(root: string, c: QueueContext, options: ConfigLoadOptions, ref: Readonly<{ scopeId: string; runId: string }>) {
   const reader = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-  try { return await stepWorkspaceRunDelivery(c, reader, identity => prepareConfiguredWorkspacePatch(root, identity, options).then(() => undefined), ref); } finally { reader.close(); }
+  try { return await stepWorkspaceRunDelivery(c, reader, identity => prepareConfiguredWorkspacePatch(root, identity, options, c.firstUse).then(() => undefined), ref); } finally { reader.close(); }
 }

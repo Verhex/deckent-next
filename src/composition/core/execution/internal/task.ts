@@ -12,7 +12,7 @@ import { assertAttemptPackageInput, reopenAttemptPackage, scanPackageSecrets, ty
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { parkConfiguredRunProgression } from '#composition/core/runs/index.js';
 import { configuredWorkerPackagePorts } from '#composition/core/workspace-patch/index.js';
-import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredResourceCollector } from '#composition/core/resource-observation/index.js';
 import { openConfiguredSiwcWorker } from '#composition/core/siwc/index.js';
@@ -35,10 +35,11 @@ async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentit
 }
 /** Execute a reserved identity using its pinned task template. The trusted project root is the Git source; the command cannot supply argv,
  * image, workspace, base commit or host paths. */
-export async function executeConfiguredTask(projectRoot: string, input: AttemptIdentity, options: NativeCliWorkerOptions = {}, signal: AbortSignal = new AbortController().signal) {
+export async function executeConfiguredTask(projectRoot: string, input: AttemptIdentity, options: NativeCliWorkerOptions = {}, signal: AbortSignal = new AbortController().signal,
+  firstUse: FirstUse = 'create') {
   try {
     const identity = attemptIdentitySchema.parse(input);
-    const scope = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write');
+    const scope = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write', undefined, undefined, firstUse);
     const { config, layout, installationLayout, ownerUid, principal, path, document } = scope;
     const language = resolveLocale(undefined, options.env ?? process.env, config.language); // D4: the person's report language for every worker path
     const os = userInfo(); const verifier = verifiedPrincipal(principal);
@@ -71,7 +72,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const native = isNativeCliWorkerProfile(selected) ? resolveNativeCliWorkerProfile(selected) : null;
       const dependencies = native?.dependencies;
       if (dependencies) await assertAttemptPackageInput(dependencies, run, identity, (scopeId, commandId) => store.loadRunReceipt(scopeId, commandId));
-      const packagePorts = configuredWorkerPackagePorts(projectRoot, options);
+      const packagePorts = configuredWorkerPackagePorts(projectRoot, options, firstUse);
       const configuredPorts = options.nativeCliWorker?.ports ?? (options.nativeCliWorker?.runtime
         ? createConfiguredNativeCliWorkerPorts(projectRoot, identity.scopeId, store, options, options.nativeCliWorker.runtime) : undefined);
       let scannedPackages: PackageSecretSnapshot | undefined;

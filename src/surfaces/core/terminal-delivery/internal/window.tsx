@@ -14,13 +14,15 @@ import WINDOW from './window.json' with { type: 'json' };
 export interface DeliveryWindowLabels {
   readonly permissionHints?: string; readonly permissionCard?: (path: string, before: string, after: string, command: string) => CliCardRequest;
   /** DW: `result` names every ticket of a confirmed batch with its own outcome (published, settled/refused/unknown, reason). */
-  readonly queue?: { readonly reprepare: string; readonly hints: string; readonly waiting: string; readonly missing: string;
+  /** B22-8: `refreshOnly` the status step's keys while y does not act (the ticket does not await confirmation); `running` the row while a confirmation or
+   * preparation runs (r reads nothing until it ends). */
+  readonly queue?: { readonly reprepare: string; readonly hints: string; readonly refreshOnly: string; readonly waiting: string; readonly running: string; readonly missing: string;
     status(view: TargetQueueView): string; card(view: Omit<QueueConsent, 'capability'>): string; result(execution: TargetBatchExecution): string };
   /** TESLIM-KARTI-OZET (shared renderer): a ticket's or Attempt's summary lines (`brief` leaves out what the window shows itself: title, operation,
    * files) and the block placed ABOVE an exact consent card. No shadow line exists here. */
   readonly cardSummary?: { lines(summary: DeliverySummary | null, brief: boolean, ownActions?: boolean): readonly string[]; consent(summaries: readonly (DeliverySummary | null)[]): readonly string[] };
   readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string;
-  readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly hints: string;
+  readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
   readonly working: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
@@ -48,6 +50,10 @@ export interface DeliveryWindowLabels {
    * `{attempt}`), and the heading of the adoption request a held adoption's y repeats. Round 8: the heading of the worker's earlier patch (`{attempt}`, its
    * stat), and the line naming the Attempt a command or ticket names (`{sent}`) when the evidence shown is another's (`{shown}`). */
   readonly ticketReading: string; readonly heldChecking: string; readonly heldSummary: string; readonly heldAdopt: string; readonly earlierPatch: string; readonly otherAttempt: string;
+  /** B22-8: a queue preview's ready step (what y prepares, its Attempt, branch and re-attempt setting read again when it starts) and keys, the loading row of an already-delivered result,
+   * a ticket's yes while it awaits confirmation, a declined adoption card of a recorded delivery, and a verification Run list that hit its read bound. */
+  readonly queueWhere: string; readonly queueHints: string; readonly loadingDelivered: string; readonly ticketYes: string; readonly adoptDeclined: string;
+  readonly verifyCapped: string; readonly verifyCappedNone: string;
   readonly next: Readonly<Record<string, string>>; readonly nextDefault: string; readonly pickerTitle: string; readonly none: string; readonly fallbackTitle: string;
   /** Y1: choosing the verification Run of an adoption (`execution.adoption.verification`), and how an adoption names its verification. */
   readonly verifyTitle: string; readonly verifyRow: string; readonly verifyWithout: string; readonly verifyLoading: string; readonly verifyNone: string;
@@ -67,7 +73,7 @@ type Stage = Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (yes:
   | Readonly<{ kind: 'queue' | 'queue-working' }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (yes: boolean) => void }>
   | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true }>;
 /** The verification choice of the selected branch: the candidates (null while read), the selected row and the last refusal or read failure. */
-type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string };
+type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; kind?: string; capped?: number; unread?: true };
 /** The choices a verification step offers: each accepted candidate, and adopting without verification only when the installation allows it. */
 const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (string | null)[] =>
   [...(verify.runs ?? []).map(run => run.runId), ...(verify.runs && !preview.verification?.required ? [null] : [])];
@@ -378,10 +384,11 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const current = latest.current.port, preview = entry.preview; if (!current || !preview) return;
     const previous = entry.verify?.runs, selected = entry.verify?.selected ?? 0;
     const verify: Verify = { runs: null, selected: 0, status: entry.verify?.status ?? '' }, isOpen = openedNow(entry, entries.current); entry.verify = verify; changed();
-    current.verificationRuns(preview).then(runs => { if (entry.verify === verify && isOpen()) { verify.runs = runs;
+    current.verificationRuns(preview).then(({ kind, runs, capped }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind;
+      if (capped === undefined) delete verify.capped; else verify.capped = capped;
       if (!previous || runs.length !== previous.length || runs.some((run, index) => run.runId !== previous[index]!.runId || run.taskId !== previous[index]!.taskId)) entry.inputRevision++;
       else verify.selected = selected;
-      changed(); } }, error => { if (entry.verify === verify && isOpen()) { verify.runs = []; verify.status = latest.current.errorText(error);
+      changed(); } }, error => { if (entry.verify === verify && isOpen()) { verify.runs = []; verify.unread = true; verify.status = latest.current.errorText(error);
         if (!previous || previous.length) entry.inputRevision++; changed(); } });
   }, [changed]);
   const adopt = useCallback((entry: Entry, chosenRun?: string) => {
@@ -400,7 +407,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // DW: a first send keeps the verification kind the port sent; a repeat sends that kind unchanged (the engine compares it with the recorded command; with
     // no record yet it checks the kind against today's policy).
     current.adopt(preview, delivered, send.targetRef, commandId, asked.answer, send.verificationRunId,
-      fresh ? { sent: verificationKind => track(key, 'adopt', { ...fresh, verificationKind }) } : { kind: pending?.adopt?.verificationKind }).then(outcome => {
+      fresh ? { ...(chosenRun !== undefined && entry.verify?.kind ? { kind: entry.verify.kind } : {}), sent: verificationKind => track(key, 'adopt', { ...fresh, verificationKind }) }
+        : { kind: pending?.adopt?.verificationKind }).then(outcome => {
       // M1: the adoption is the durable final state of this result: any opening shows it done (nothing is left to read or ask).
       track(key, 'adopt', undefined); holdState(entry); entry.adopted = outcome; entry.consent = null; entry.stage = { kind: 'done' }; entry.settled = true;
       // The adoption and delivery command ids are what `deckent task integration-rollback` and `integration-adopt` name (BETA-BELGE rollback gap).
@@ -416,7 +424,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       // A verification refusal of a command that claimed nothing returns to the choice (its retry is a new adoption command).
       if (!entry.uncertain && preview.verification && VERIFY_RETRY.has(codeOf(error) ?? '')) {
         showQuestion(entry, { kind: 'verify' });
-        entry.verify = { runs: entry.verify?.runs ?? null, selected: entry.verify?.selected ?? 0, status: latest.current.errorText(error) };
+        entry.verify = { ...entry.verify, runs: entry.verify?.runs ?? null, selected: entry.verify?.selected ?? 0, status: latest.current.errorText(error) };
         if (entry.verify.runs === null) readVerification(entry); else changed();
         return;
       }
@@ -464,7 +472,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // DW rule 4: a ticket that exists keeps its known outcome when a later read fails: its returned result, else (round 6) its state and next action as last
     // read, never "left waiting" or "not done". A ticket read in this step says the same, unless it settled (its status card showed that outcome).
     else if (entry.queue) { if (stage.kind === 'failed' && entry.queueResult) latest.current.summary(entry.queueResult, entry.settled ? 'info' : 'warning');
-      else if (stage.kind === 'failed' || !entry.settled) latest.current.summary(`${fillTemplate(words.summaryTicket, { title })}\n${words.queue?.status(entry.queue) ?? ''}`); }
+      // B22-8: a window closed from its status step also writes the outcomes the confirmation returned.
+      else if (stage.kind === 'failed' || !entry.settled || entry.queueResult) latest.current.summary([...stage.kind === 'failed' || !entry.settled
+        ? [`${fillTemplate(words.summaryTicket, { title })}\n${words.queue?.status(entry.queue) ?? ''}`] : [], ...entry.queueResult ? [entry.queueResult] : []].join('\n'),
+        entry.settled ? 'info' : 'warning'); }
     else if (stage.kind === 'failed') latest.current.summary(kept ?? (record ? fillTemplate(words.summaryAdoptFailed, { ref: record.ref, reason: stage.error.split('\n')[0] ?? '' })
       : fillTemplate(words.summaryFailed, { title, reason: stage.error.split('\n')[0] ?? '' })), 'error');
     else if (stage.kind === 'delivered' && entry.delivered) latest.current.summary(fillTemplate(words.summaryNotAdopted, { ref: entry.delivered.ref }));
@@ -636,9 +647,10 @@ function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boo
   const diff = entry.diffScroll !== null && entry.diffScroll !== undefined, held = entry.stage.kind === 'failed' ? labels.heldReadHints : labels.heldHints, diffs = diffSource(entry)?.diffs?.length;
   if (entry.uncertain && ['ready', 'delivered', 'failed'].includes(entry.stage.kind) && !diff) return diffs ? `${held} · ${labels.diffListHints}` : held;
   switch (entry.stage.kind) {
-    case 'queue': return labels.queue?.hints ?? '';
+    case 'queue': return (entry.queue?.state === 'awaiting-confirmation' ? labels.queue?.hints : labels.queue?.refreshOnly) ?? ''; // B22-8: y only where it acts
     case 'queue-confirm': return labels.confirmHints;
-    case 'ready': return diffs ? diff ? labels.diffHints : `${labels.hints} · ${labels.diffListHints}` : labels.hints;
+    case 'ready': { const keys = entry.preview?.queueTarget && queueAvailable ? labels.queueHints : labels.hints; // B22-8: a queue preview's y prepares a ticket
+      return diffs ? diff ? labels.diffHints : `${keys} · ${labels.diffListHints}` : keys; }
     case 'confirm': return labels.confirmHints;
     case 'permission': return labels.permissionHints ?? labels.confirmHints;
     case 'delivered': return labels.adoptHints;
@@ -680,10 +692,12 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   if (stage.kind === 'queue-confirm' && labels.queue) return [...rows, ...(labels.cardSummary?.consent(stage.summaries ?? []) ?? []).map(value => line(value)),
     ...labels.queue.card(stage.view).split('\n').map(value => exact(value))];
   // DW round 6: a ticket's summary offers the card's yes/no only while its y acts (awaiting confirmation).
+  // B22-8: the summary's own yes/no never shows here; while the ticket awaits confirmation the window says what its y opens (the exact publication card).
   if (entry.queue && labels.queue && stage.kind === 'queue') return [...rows, ...(entry.queueSummary !== undefined && labels.cardSummary
-    ? labels.cardSummary.lines(entry.queueSummary, false, entry.queue.state !== 'awaiting-confirmation') : []).map(value => line(value)),
+    ? labels.cardSummary.lines(entry.queueSummary, false, true) : []).map(value => line(value)),
+    ...entry.queue.state === 'awaiting-confirmation' ? [line(labels.ticketYes, { role: 'muted' })] : [],
     ...labels.queue.status(entry.queue).split('\n').map(value => exact(value))];
-  if (stage.kind === 'queue-working' && labels.queue) return [...rows, line(labels.queue.waiting)];
+  if (stage.kind === 'queue-working' && labels.queue) return [...rows, line(labels.queue.running)];
   if (stage.kind === 'confirm') {
     const view = stage.waiting.view;
     rows.push(line(labels.confirmBody, { role: 'warning' }), line(view.title, { bold: true }), exact(fillTemplate(view.changes ? labels.confirmFiles : labels.confirmRef, { ref: view.resource, from: view.from, to: view.to })),
@@ -694,7 +708,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   }
   // DW round 7: the loading row names what runs: the held record read, a ticket read, a held command's person check, else the check of the patch.
   if (stage.kind === 'loading') return [...rows, line(stage.record !== undefined ? fillTemplate(labels.recordReading, { command: stage.record })
-    : entry.queue ? labels.ticketReading : entry.uncertain ? labels.heldChecking : labels.loading, { role: 'muted' })];
+    : entry.queue ? labels.ticketReading : entry.uncertain ? labels.heldChecking : delivered ?? target.delivered ? labels.loadingDelivered : labels.loading, { role: 'muted' })];
   // DW (owner 11-30): a held command shows what its y repeats: an enqueue's Attempt, branch and re-attempt intent; a delivery's definite card last answered
   // yes (round 6: named as that card, never as a write that happened).
   const sent = entry.uncertain ? entry.sent : undefined, request = sent?.queue, card = sent?.delivery?.card;
@@ -726,10 +740,13 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     rows.push(line(fillTemplate(labels.summary, { count: preview.files.length, added: preview.added, removed: preview.removed })), ...fileRows(preview));
     // DW: a fresh step's yes/no (what a yes writes, that a no writes nothing) is never a held command's: its effect may already have happened.
     if (!delivered && !entry.uncertain) {
-      if (preview.summary !== undefined && labels.cardSummary) rows.push(...labels.cardSummary.lines(preview.summary, true, preview.workingTree === true).map(value => line(value)));
-      rows.push(line(preview.workingTree ? labels.whereFiles : labels.where, { role: 'muted' }));
-      if (!preview.workingTree && preview.adoptionTargets.length) rows.push(line(fillTemplate(labels.adoptionLater, { targets: preview.adoptionTargets.join(', ') }), { role: 'muted' }));
-      if (preview.queueTarget && preview.reattempt) rows.push(line(labels.reattempt, { role: 'muted' }));
+      // A queue preview's y prepares a queue ticket only (its Attempt, branch and re-attempt setting read again when it starts); publication and adoption ask their own cards.
+      const queued = preview.queueTarget;
+      if (preview.summary !== undefined && labels.cardSummary) rows.push(...labels.cardSummary.lines(preview.summary, true, preview.workingTree === true || queued !== undefined).map(value => line(value)));
+      rows.push(line(queued !== undefined ? fillTemplate(labels.queueWhere, { target: queued }) : preview.workingTree ? labels.whereFiles : labels.where, { role: 'muted' }));
+      if (queued === undefined && !preview.workingTree && preview.adoptionTargets.length) rows.push(line(fillTemplate(labels.adoptionLater, { targets: preview.adoptionTargets.join(', ') }), { role: 'muted' }));
+      // The re-attempt intent shown is the setting this preview read; the first send reads it again (deliver-port prepareCurrent), on or off.
+      if (queued !== undefined) rows.push(line(preview.reattempt ? labels.previewReattempt : labels.previewNoReattempt, { role: 'muted' }));
     }
   }
   if (stage.kind === 'working' || stage.kind === 'adopting') rows.push(line(stage.kind === 'working' ? labels.working : labels.adopting, { role: 'accent' }));
@@ -765,7 +782,9 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     if (stage.read) return rows;
     // DW round 8: once a ticket exists (a failed confirmation), the error's own next step only when it claims no write, and never the default "Nothing more
     // was written": neither the ticket's call nor its saved outcomes prove it.
-    const typed = stage.code === 'PATCH_CONFLICT' && (preview ?? entry.patch)?.workingTree ? labels.nextConflictFiles : stage.code ? labels.next[stage.code] : undefined;
+    // B22-8: a declined or timed-out adoption card of a recorded delivery names that delivery; it never says that nothing was written.
+    const typed = stage.code === 'PATCH_CONFLICT' && (preview ?? entry.patch)?.workingTree ? labels.nextConflictFiles
+      : stage.code === 'DELIVERY_CONFIRMATION_DECLINED' && delivered ? labels.adoptDeclined : stage.code ? labels.next[stage.code] : undefined;
     const next = entry.queue ? NO_WRITE_NEXT.has(stage.code ?? '') ? undefined : typed : typed ?? labels.nextDefault, id = preview?.identity;
     if (next === undefined) return rows;
     // Identities admit spaces, quotes, $() and ; — every value placed into the suggested command is one POSIX shell word (Astra 2543 P1).
@@ -792,7 +811,8 @@ function diffLines(preview: DeliveryPreview, index: number, scroll: number, labe
 }
 /** The verification step's rows: what is chosen for which branch, the candidates (or why there is none and how to make one), and what the adoption checks. */
 function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered: DeliveryOutcome, target: string, labels: DeliveryWindowLabels, text: (value: string) => string): WindowLine[] {
-  const kind = preview.verification!.kind, line = (value: string, extra: SpanStyle = {}): WindowLine => ({ spans: [span(text(value), extra)] });
+  // B22-8: the heading names the kind the Run list was read with (the adoption's first send carries that kind), the drawn one only while it loads.
+  const kind = verify?.kind ?? preview.verification!.kind, line = (value: string, extra: SpanStyle = {}): WindowLine => ({ spans: [span(text(value), extra)] });
   const rows: WindowLine[] = [line(fillTemplate(labels.verifyTitle, { target, kind }), { bold: true })];
   if (!verify?.runs) return [...rows, line(labels.verifyLoading, { role: 'muted' })];
   const options = verifyOptions(preview, verify);
@@ -801,8 +821,10 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
     const candidate = verify.runs!.find(run => run.runId === runId);
     rows.push({ spans: [span(text(runId === null ? fillTemplate(labels.verifyWithout, { mark }) : fillTemplate(labels.verifyRow, { mark, run: runId, task: candidate?.taskId ?? '' })), style)], exact: true });
   });
-  if (!verify.runs.length) {
-    rows.push(line(fillTemplate(labels.verifyNone, { kind }), { role: 'warning' }));
+  // B22-8: a failed read says its error only (never that none exists); a list read up to its bound says how many Runs were read.
+  if (verify.runs.length && verify.capped !== undefined) rows.push(line(fillTemplate(labels.verifyCapped, { kind, count: verify.capped }), { role: 'muted' }));
+  if (!verify.runs.length && !verify.unread) {
+    rows.push(line(fillTemplate(verify.capped === undefined ? labels.verifyNone : labels.verifyCappedNone, { kind, count: verify.capped ?? 0 }), { role: 'warning' }));
     rows.push({ spans: [span(text(fillTemplate(labels.verifyHow, { scope: shellWord(preview.identity.scopeId), kind, delivery: shellWord(delivered.commandId) })), { role: 'accent' })], exact: true });
   }
   if (verify.status) rows.push(...verify.status.split('\n').map(value => line(value, { role: 'error' })));

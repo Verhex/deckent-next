@@ -1,4 +1,4 @@
-import { SystemTrustedClock, loadConfig, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
+import { SystemTrustedClock, loadConfig, withBackgroundWrites, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
 import { ModelCancellationRuntimeLoop, ModelInvocationStoreError,
   type ModelInvocationControllers, type ModelInvocationCancellationRecoveryCommand,
   type ModelInvocationCancellationRecoveryPage } from '#engine/index.js';
@@ -21,5 +21,5 @@ export async function prepareConfiguredModelCancellationRuntime(projectRoot: str
     onPage: observer.onPage,
     async onError(command, error) { await observer.onError(command, queryFailure(error)); },
   }, config.cancellationRuntime);
-  return Object.freeze({ run: (signal: AbortSignal) => loop.run(signal) });
+  return Object.freeze({ run: (signal: AbortSignal) => withBackgroundWrites(projectRoot, () => loop.run(signal)) });
 }
