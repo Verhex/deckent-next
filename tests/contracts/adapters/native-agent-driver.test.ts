@@ -550,6 +550,18 @@ it('holds a Codex MCP call until its item arrives; one whose item never comes be
   const late = await fixture(families[1]!, { itemAfterCall: true, calls: [{ name: 'read_file', arguments: { path: 'scoped.txt' } }] }), held = await late.start();
   expect(await held.run()).not.toMatchObject({ kind: 'rejected' });
   expect(late.propose).toHaveBeenCalledTimes(1); expect(held.driver.refusal()).toBeNull();
+  // A call held while the turn waits keeps why it never ran: a person's cancel is the cancel result, the turn's own timeout the unknown one.
+  const heldCall = (h2: Awaited<ReturnType<typeof f.start>>, signal: AbortSignal) => h2.driver.port.propose({ id: 'held', name: 'read_file', argumentsJson: JSON.stringify({ path: 'scoped.txt' }) },
+    { kind: 'codex-mcp', callId: 'held', itemId: 'wire-held', deckentCallId: 'held' }, signal);
+  for (const ending of ['cancel', 'timeout'] as const) {
+    const waiting = await fixture(families[1]!, { hang: true }), turn = await waiting.start(), stop = new AbortController(), run = turn.run(stop.signal);
+    await vi.waitFor(() => expect(turn.deltas.map(delta => delta.text).join('')).toContain('K16-WAITING'));
+    const call = heldCall(turn, stop.signal);
+    if (ending === 'cancel') stop.abort();
+    await expect(call, ending).rejects.toMatchObject({ code: 'HEADLESS_REQUEST_INVALID' });
+    if (ending === 'cancel') await expect(run).rejects.toBe(stop.signal.reason); else await expect(run).rejects.toThrow('HEADLESS_OUTCOME_UNKNOWN');
+    expect(waiting.propose, ending).not.toHaveBeenCalled(); expect(turn.driver.refusal(), ending).toBeNull();
+  }
 });
 
 it('Card 168 stops the Codex chat turn with the reservation reason and accepts the next message on the same target', async () => {

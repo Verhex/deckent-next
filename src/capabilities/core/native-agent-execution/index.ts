@@ -28,4 +28,4 @@ export { nativeBuiltinPlugins } from './internal/plugins.js';
 export { classifyClaudeRateLimit, nativeQuotaRejection, nativeQuotaText, nativePaidUsageText, nativeModelRefusal, nativeClaudeResultRefusal,
   type ClaudeQuotaPolicy, type ClaudeRateLimit } from './internal/quota.js';
 export { paidFactAttribution, paidLineSession } from './internal/paid-fact.js';
-export { proposalHolds } from './internal/proposal-hold.js';
+export { proposalHolds, type ProposalHoldOutcome } from './internal/proposal-hold.js';

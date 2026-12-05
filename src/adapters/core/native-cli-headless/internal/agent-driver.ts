@@ -58,7 +58,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
   const lifetime = new AbortController(), calls = new Map<string, NonNullable<ReturnType<CodexAgentResultLookup>>>(), holds = proposalHolds(); // a call that outruns its stdout proposal waits for it
   let projectToolResult = (value: Awaited<ReturnType<ToolSessionPort['propose']>>) => value;
   let codex: ReturnType<typeof codexAgentTurn> | undefined;
-  let claude: ReturnType<typeof createClaudeAgentDriver> | undefined, refusal: NativeAgentReadinessReason | null = null, refusalCheck: string | null = null, used = false, handedOver = false;
+  let claude: ReturnType<typeof createClaudeAgentDriver> | undefined, refusal: NativeAgentReadinessReason | null = null, refusalCheck: string | null = null, used = false, handedOver = false, unmatched = false;
   const deliveries = new WeakMap<Awaited<ReturnType<ToolSessionPort['propose']>>, () => string | undefined>();
   // A classified refusal can precede cancellation, receipt settlement or an unavailable receipt read.
   let returned: { reason: NativeAgentReadinessReason; check: string } | { body: Refusal['body'] } | null = null;
@@ -67,16 +67,14 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
     selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); },
     async propose(call, correlation, signal) {
       if (!used || lifetime.signal.aborted || refusal) refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-closed' });
-      handedOver = true;
       if (entry.agent.transport.kind === 'claude-mcp') {
         if (!claude) refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' });
-        return claude.propose(call, correlation, signal);
+        handedOver = true; return claude.propose(call, correlation, signal);
       }
-      if (!codex || !await holds.hold(() => codex!.accepts(call), AbortSignal.any([signal, lifetime.signal]))) {
-        refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort();
-        refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' });
-      }
-      const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
+      // Until the real hand-over a call that did not run keeps why: refused by its decision, unmatched at the output's end, or cancelled.
+      const held = codex ? await holds.hold(() => codex!.accepts(call), AbortSignal.any([signal, lifetime.signal])) : 'refused';
+      if (held !== 'accepted') { if (held === 'refused') { refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort(); } else unmatched ||= held === 'ended'; refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' }); }
+      handedOver = true; const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
       // Retain the exact facade result; JSONL item ids never stand in for Deckent call custody.
       const frozen = Object.freeze({ ...call });
       calls.set(call.id, { call: frozen, active: () => !signal.aborted && !lifetime.signal.aborted, result: projectToolResult(result), recordedError: () => input.session.recordedError?.(frozen, result),
@@ -146,13 +144,14 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               outputMaxBytes: profile.limits.responseMaxBytes }); dispose = launch.dispose;
             const evidence = await runHeadlessIsolated(entry, input.isolation, { ...launch.spawn, executable: preflight.executable, program: preflight.program, stateDir: definition.stateDir,
               mcp: bridge, now: input.now }, launch.bounds, claude ? AbortSignal.any([combined, claude.signal]) : combined,
-            (raw, lineSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); holds.settle(); return stopped ? 'stop' : undefined; }).finally(() => holds.close());
+            Object.assign((raw: string, lineSignal?: AbortSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); holds.settle(); return stopped ? 'stop' : undefined; }, { ended: () => holds.close() })).finally(() => holds.close());
             const finished = claude?.finish(evidence);
             const providerRefusal = (finished?.kind === 'failed' || finished?.kind === 'cancelled') && finished.rejection
               ? reject('interrupted', finished.rejection) : null;
             if (providerRefusal) returned = { body: providerRefusal.body };
             // Proposal admission can stop the realm before the line callback sees another event.
-            const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal();
+            const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal(); // an unmatched held call is a proposal-order refusal unless the turn was cancelled or timed out
+            if (unmatched && !combined.aborted && evidence.reason !== 'cancelled' && evidence.reason !== 'timeout') refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED';
             if (planning?.active) {
               const truncated = evidence.limit || evidence.stdoutTruncated || evidence.stderrTruncated || evidence.reason === 'output-limit' || evidence.reason === 'line-limit';
               const cancelled = combined.aborted || evidence.reason === 'cancelled';
