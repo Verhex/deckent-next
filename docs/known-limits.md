@@ -272,12 +272,18 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   rename or replace the project's `.deckent` folder or its parent folders while deckent writes a config.
 - **A backup of a one-file config folder archives that file as both layers.** When the project config and the installation config
   are one file (the layouts above), a backup (v2 set) reads the two config paths separately and archives the whole file as both the
-  installation layer and the project layer; restored into a folder with two config files, that set also fills the project file with
-  it. *Workaround:* restore such a set into a folder of the same layout.
+  installation layer and the project layer. Restoring it drops from the project layer the sections a project config may not hold
+  (for example secret references) and rewrites the layout and backup schedule fields, so installation settings that a project may
+  hold can still land in the project file of a folder with two config files. Restoring into a folder whose two config paths are one
+  file is not a safe workaround either: the installation plan is applied first and the project config is published after it, so the
+  second write can cover the first. *Workaround:* after such a restore, open the project's `.deckent/config.json` and remove the
+  settings that belong to the installation.
 - **A refused model-use grant keeps its pending lease.** Granting model use to an attached project records a pending lease in the
   registration before it writes the target's config. When one of those config writes is then refused (for example because the
-  target's config changed meanwhile), the pending lease stays (it grants no model use): the same grant run again continues it, and
-  `deckent terminal attach --lease-revoke <project> --apply` withdraws it.
+  target's config changed meanwhile), the pending lease stays. It grants no model use by itself. Running the same grant again
+  continues it only when the same command, preparation and profile checks pass again. `deckent terminal attach --lease-revoke
+  <project> --apply` does not withdraw it on every registration: on a v3 registration it returns `PROJECT_ATTACHMENT_NEWER_RECORD`
+  and writes nothing. The pending lease is then left in place until a grant completes it.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -1190,7 +1196,7 @@ Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
   mount point with a constant root inode. A same-machine snapshot rollback also restores revoked policy grants.
 - The moved rule travels in the policy file: a copy carrying it accepts itself; a same-account process can write it.
 - An unmarked same-account agent with its own terminal passes the person witness. Both that agent and a person are
-  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 included).
+  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 and beta.2.2 included; its writer is planned for beta.2.3).
 - On macOS without a witness producer only a plain project has witness-less moved rebinding, including AI callers.
   Plain means no attachment reference, no sharedRegistrationId, and no per-user registration naming this installation
   or folder (source or entry), including unregistered history. An unrelated source for the same user does not block it.
@@ -1215,7 +1221,7 @@ or renew project trust.
 
 ### Rebinding audit reader and rollback
 
-beta.2 and beta.2.1 read `installation-rebind` v1; beta.2.1 does not write it yet. Each scope reads its own sealed copy. An intent
+beta.2 and beta.2.1 read `installation-rebind` v1; no release writes it yet (its writer is planned for beta.2.3). Each scope reads its own sealed copy. An intent
 without a later succeeded record means starting, never failed. Source success covers only its own records;
 projects may still be waiting. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit

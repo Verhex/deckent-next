@@ -271,12 +271,17 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   değiştirmeyin ve onları yenisiyle değiştirmeyin.
 - **Tek dosyalı bir ayar klasörünün yedeği o dosyayı iki katman olarak arşivler.** Proje ayarı ile kurulum ayarı tek dosya olduğunda
   (yukarıdaki düzenler) bir yedek (v2 set) iki ayar yolunu ayrı ayrı okur ve dosyanın tamamını hem kurulum katmanı hem proje katmanı
-  olarak arşivler; iki ayar dosyalı bir klasöre geri yüklendiğinde bu set proje dosyasını da onunla doldurur. *Yol:* böyle bir seti
-  aynı düzendeki bir klasöre geri yükleyin.
+  olarak arşivler. Geri yükleme proje katmanından bir proje ayarının tutamayacağı bölümleri (örneğin sır referansları) çıkarır, düzen
+  ve yedek zamanlaması alanlarını yeniden yazar; yani bir projenin tutabileceği kurulum ayarları iki ayar dosyalı bir klasörde yine de
+  proje dosyasına girebilir. İki ayar yolu tek dosyaya çıkan bir klasöre geri yüklemek de güvenli bir yol değildir: önce kurulum planı
+  uygulanır, proje ayarı ondan sonra yayımlanır, bu yüzden ikinci yazma ilkini örtebilir. *Yol:* böyle bir geri yüklemeden sonra projenin
+  `.deckent/config.json` dosyasını açın ve kuruluma ait ayarları kaldırın.
 - **Reddedilen bir model kullanım izni bekleyen kirasını tutar.** Bağlı bir projeye model kullanımı vermek, hedefin ayarını yazmadan
   önce kayıtta bekleyen bir kira kaydeder. Bu ayar yazmalarından biri sonra reddedilirse (örneğin hedefin ayarı bu arada değiştiği
-  için) bekleyen kira kalır (model kullanımı vermez): aynı izin yeniden çalıştırılınca onu sürdürür, `deckent terminal attach
-  --lease-revoke <proje> --apply` onu geri çeker.
+  için) bekleyen kira kalır. Kendiliğinden model kullanımı açmaz. Aynı izin yeniden çalıştırılınca onu ancak aynı komut, hazırlık ve
+  profil denetimleri yeniden geçerse sürdürür. `deckent terminal attach --lease-revoke <proje> --apply` onu her kayıtta geri çekmez:
+  v3 bir kayıtta `PROJECT_ATTACHMENT_NEWER_RECORD` döner ve hiçbir şey yazmaz. Bekleyen kira o durumda bir izin onu tamamlayana kadar
+  yerinde kalır.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.
@@ -1188,7 +1193,7 @@ beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94)
   kuralı yazabilir.
 - AI olarak işaretlenmemiş, aynı hesapta kendi terminaliyle çalışan bir ajan kişi tanığını geçer. Ajan da kişi de
   kalıcı kayıtta aynı işletim sistemi hesabıyla ve işlem zamanıyla kaydedilir. Sınıf, dayanak ve kural kimliği yeniden bağlama denetim
-  kaydına aittir; bu kaydı henüz hiçbir sürüm yazmaz (beta.2.1 dahil).
+  kaydına aittir; bu kaydı henüz hiçbir sürüm yazmaz (beta.2.1 ve beta.2.2 dahil; yazarı beta.2.3 için planlıdır).
 - Terminal tanığı üreticisi bulunmayan macOS'ta yalnız sade bir proje, AI çağıranlar dahil, taşınmış kurulumu tanıksız
   yeniden bağlayabilir. Sade proje; proje bağlantı referansı, `sharedRegistrationId` ve bu kurulumu veya klasörü
   (kaynak ya da kayıtlı proje olarak) adlandıran kullanıcıya ait hiçbir kayıt bulunmaması demektir; kaydı kaldırılmış
@@ -1216,7 +1221,7 @@ sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
-beta.2 ve beta.2.1 `installation-rebind` v1 kaydını okur; beta.2.1 onu henüz yazmaz. Her kapsam kendi mühürlü kopyasını okur. Ardından
+beta.2 ve beta.2.1 `installation-rebind` v1 kaydını okur; onu henüz hiçbir sürüm yazmaz (yazarı beta.2.3 için planlıdır). Her kapsam kendi mühürlü kopyasını okur. Ardından
 succeeded kaydı gelmeyen intent, başlıyor demektir; başarısız sayılmaz. Kaynağın başarısı yalnız kendi
 kayıtlarını kapsar; projeler hâlâ bekliyor olabilir. Eksik bir proje (hedef) kaydı yeniden başlatmadan sonra
 tespit edilemez. Bağ kimlikleri opaktır ve bu okuyucu tarafından çözümlenmez. beta.1.2'ye geri dönüşte denetim
