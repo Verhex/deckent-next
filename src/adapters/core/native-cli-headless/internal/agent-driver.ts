@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { rm, mkdtemp, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { headlessEgressReasons, type ModelInvocationDeltaSink, type ModelInvocationNativeResult } from '#domain/index.js';
+import { headlessEgressReasons, nativeCallObservation, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type NativeCallObservation } from '#domain/index.js';
 import { modelInvocationProfileDigest, createModelInvocationResponseEvidence, type ModelInvocationNativePort } from '#engine/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
 import { ErrorRegistry, headlessDiagnostic, feedRecordStream, finishRecordStream, EMPTY_RECORD_STREAM, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
@@ -117,7 +117,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
           if (modelInvocationProfileDigest(args[0]) !== execution.profileDigest) refuse('HEADLESS_REQUEST_INVALID', { reason: 'profile' });
           const value = await textPort.prepare(...args); tokens.add(value as object); return value;
         },
-        async send(value: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink): Promise<ModelInvocationNativeResult> {
+        async send(value: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink, onObservation?: (observation: NativeCallObservation) => void): Promise<ModelInvocationNativeResult> { const fresh = !used; try {
           if (used || !value || typeof value !== 'object' || !tokens.has(value)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'token' });
           used = true; tokens.delete(value); projectToolResult = project;
           const prepared = value as Prepared, combined = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
@@ -237,6 +237,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
           } catch (error) { abandonPlanning(); throw error; }
           if (!planning?.active) emitDelta(onDelta, finishRecordStream(stream, known));
           return response;
+          } finally { const first = claude?.observedFacts().callPaidExtraUsage ?? null, observed = fresh && claude ? nativeCallObservation({ cliVersion: execution.cliVersion, builtinPlugins: claude.builtinPlugins(), paidExtraUsage: first && planning && pin ? { ...first, window: '?' } : first }, text => redactForRecord(text, known)) : null; if (observed) onObservation?.(observed); } // however this (only) send ends; the first paid fact whatever became of its notice, planning-masked as shown
         },
       });
     },

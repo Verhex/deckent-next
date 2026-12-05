@@ -8,6 +8,7 @@ import type { NativeAgentReadinessReason } from './contract.js';
 import type { parseNativeCliRegistry } from './command-registry.js';
 import { emitDelta, reportedCounters } from './stream.js';
 import { classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, type ClaudeQuotaPolicy, type ClaudeRateLimit } from './quota.js';
+import { paidLineSession } from './paid-fact.js';
 type StreamExit = Readonly<{ reason: string; exitCode: number | null; stdoutTruncated: boolean; stderrTruncated: boolean }>;
 type Registry = ReturnType<typeof parseNativeCliRegistry>;
 type Command = Registry['adapters'][string];
@@ -22,7 +23,7 @@ type Failure = Readonly<{ kind: 'refused'; reason: NativeAgentReadinessReason; f
   finish(exit: StreamExit): ClaudeAgentResult; notices(): readonly string[]; builtinPlugins(): readonly string[]; paidExtraUsage(): ClaudeRateLimit | null;
   /** N0: what the guard itself saw: every validated built-in plugin entry, the first overage report as classified (before a stop rewrites it)
    * and whether it accepted the terminal result line. */
-  observedFacts(): Readonly<{ builtinPluginCount: number; paidExtraUsage: ClaudeRateLimit | null; terminal: boolean }> }>;
+  observedFacts(): Readonly<{ builtinPluginCount: number; paidExtraUsage: ClaudeRateLimit | null; callPaidExtraUsage: ClaudeRateLimit | null; terminal: boolean }> }>;
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const objectJson = (value: string) => { try { return record(JSON.parse(value)); } catch { return null; } };
 /** R5b: shape facts for a refusal's record. Identifier-shaped names and codes only (never arguments, text or CLI output), at most 64 characters. */
@@ -67,7 +68,7 @@ export function createClaudeAgentDriver(options: Readonly<{ entry: Entry; port: 
     if (!wire?.active && notices.size < 8) notices.add(name.slice(0, 64)); return undefined;
   };
   let init = false, ended = false, terminal = false, bytes = 0, failure: Failure | null = null, result: Record<string, unknown> | null = null, final: ClaudeAgentResult | undefined;
-  let paidUsage: ClaudeRateLimit | null = null, firstOverage: ClaudeRateLimit | null = null, builtinPluginCount = 0;
+  let paidUsage: ClaudeRateLimit | null = null, firstOverage: ClaudeRateLimit | null = null, callOverage: ClaudeRateLimit | null = null, builtinPluginCount = 0;
   let usage: Readonly<Record<string, number>> | null = null;
   const fail = (field: string, reason: NativeAgentReadinessReason = 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', detail?: string, limit?: ClaudeRateLimit): 'stop' => {
     failure ??= { kind: 'refused', reason, field, ...(detail === undefined ? {} : { detail }), ...(limit ? { limit } : {}) }; controller.abort(); return 'stop';
@@ -205,6 +206,8 @@ export function createClaudeAgentDriver(options: Readonly<{ entry: Entry; port: 
       if (limit.kind === 'overage') {
         // N0: the fact is kept only from a line of the session accepted at init (non-empty id); the stop below is unchanged either way.
         if (typeof sessionId === 'string' && sessionId && value.session_id === sessionId) firstOverage ??= limit;
+        // The call's own fact (plan usage): a line naming no session or the accepted one (a non-empty string id); workers keep the N0 rule above.
+        const named = paidLineSession(value); if (named === null || named !== false && named === sessionId) callOverage ??= limit;
         const stop = () => fail('rate-limit', undefined, `${limit.status} ${limit.window} ${limit.resetsAtMs ?? '?'}`, { ...limit, kind: 'quota' });
         const deliver = options.onPaidUsage;
         const shown = wire?.active ? { ...limit, window: '?' } : limit;
@@ -279,7 +282,7 @@ export function createClaudeAgentDriver(options: Readonly<{ entry: Entry; port: 
     return current.promise;
   };
   return Object.freeze({ session, signal: controller.signal, line, propose, notices: () => wire?.active ? [] : [...notices], builtinPlugins: () => builtinPlugins, paidExtraUsage: () => paidUsage,
-    observedFacts: () => Object.freeze({ builtinPluginCount, paidExtraUsage: firstOverage, terminal: terminal && !failure }),
+    observedFacts: () => Object.freeze({ builtinPluginCount, paidExtraUsage: firstOverage, callPaidExtraUsage: callOverage, terminal: terminal && !failure }),
     async cancel() { ended = true; controller.abort(); return port.cancel(); },
     async revoke() { ended = true; controller.abort(); return port.revoke(); },
     finish(exit: StreamExit): ClaudeAgentResult {

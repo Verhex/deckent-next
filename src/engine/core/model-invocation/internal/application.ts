@@ -6,7 +6,7 @@ import { authorizeModelInvocationSpending, type ModelInvocationSpendingAuthority
 import { identitySchema, ModelInvocationError, modelActivationActorSchema, modelActivationAuthorizationSchema, parseModelInvocationCommand,
   parseModelInvocationNativeResult, parseModelInvocationPurgeCommand, parseModelInvocationControlRecord, type JsonObject, type ModelBindingDefinition, type ModelInvocationAuthorization,
   type ModelInvocationClaim, type ModelInvocationNativeResponse, type ModelInvocationNativeResult, type ModelInvocationProfile, type ModelInvocationReceipt,
-  type ModelInvocationPurgeReceipt, type ModelActivationCommand, type ModelReference, type VerifiedPrincipal, type ModelInvocationDeltaSink } from '#domain/index.js';
+  type ModelInvocationPurgeReceipt, type ModelActivationCommand, type ModelReference, type VerifiedPrincipal, type ModelInvocationDeltaSink, type NativeCallObservation } from '#domain/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ModelActivationReader } from '#engine/core/model-activation/index.js';
 import type { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
@@ -43,7 +43,8 @@ export interface ModelInvocationNativePort {
   /** The model execution transport operation; authorized metadata acquisition is separate. A streaming adapter may
    * report presentation-only deltas to `onDelta`; the returned result remains the only governed outcome. It settles (resolves or
    * rejects) only after its transport request is closed locally: the store then releases the call's concurrency slot, `unknown` included. */
-  send(prepared: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink): Promise<ModelInvocationNativeResult>;
+  /** `onObservation` receives the call's native facts (plan-usage v2) once it ends, however it ends. */
+  send(prepared: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink, onObservation?: (observation: NativeCallObservation) => void): Promise<ModelInvocationNativeResult>;
   /** Pure observation captured by this exact send; never an operator/model supplied settlement amount. Only the provider's final
    * usage of the send may back it (an interim count is never a settlement basis): without it, return null and the reservation stays held. */
   observePartialSpending?(prepared: unknown, contentDigest: string): ProviderSpendMeasurement | null;
@@ -311,11 +312,11 @@ export class ModelInvocationApplication {
           }
           return checkInvocationResultDelivery(publicResult(false, permittedRecord), delivery);
         }
-        let response;
-        const sendSignal = live ? (signal ? AbortSignal.any([signal, live.signal]) : live.signal) : signal;
+        let response, observation: NativeCallObservation | null = null;
+        const sendSignal = live ? (signal ? AbortSignal.any([signal, live.signal]) : live.signal) : signal, observe = (value: NativeCallObservation) => { observation = value; };
         try {
           native.claimed?.(claimReceipt);
-          response = parseModelInvocationNativeResult(await (onDelta ? native.send(prepared, sendSignal, onDelta) : native.send(prepared, sendSignal)));
+          response = parseModelInvocationNativeResult(await native.send(prepared, sendSignal, onDelta, observe));
           if ('kind' in response) verifyModelInvocationResponseEvidence(response.evidence, profile);
           if (!('kind' in response) && responseBound !== undefined && BigInt(Buffer.byteLength(JSON.stringify(response), 'utf8')) > responseBound) {
             throw new ModelInvocationStoreError('MODEL_INVOCATION_RESULT_LIMIT');
@@ -326,7 +327,7 @@ export class ModelInvocationApplication {
             // The frozen envelope keeps the code under its incomplete-evidence tag. The tag alone proves no interruption.
             const evidence = typeof code === 'string' && ErrorRegistry.has(code)
               ? createModelInvocationResponseEvidence(profile.adapter, 'interrupted', null, Buffer.from(JSON.stringify({ code }), 'utf8'), false) : null;
-            const record = verifyModelInvocationRecord(await store.recordUnknown(claimReceipt.claim, 'transport-error', observedAtMs, evidence));
+            const record = verifyModelInvocationRecord(await store.recordUnknown(claimReceipt.claim, 'transport-error', observedAtMs, evidence, null, observation));
             if (!isDeepStrictEqual(record, evidence ? createModelInvocationEvidenceRecord(claimReceipt, evidence, observedAtMs) : createModelInvocationUnknownRecord(claimReceipt, observedAtMs))) {
               throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
             }
@@ -342,9 +343,9 @@ export class ModelInvocationApplication {
           const measurement = !spending.budget ? null : 'kind' in response ? observeModelInvocationPartialSpending(native, prepared, response.evidence.body.digest, spending.quote) : observeModelInvocationSpending(native, prepared, response, spending.quote);
           const record = verifyModelInvocationRecord('kind' in response
             ? response.evidence.body.complete
-              ? await store.recordRejected(claimReceipt.claim, response.evidence, observedAtMs)
-              : await store.recordUnknown(claimReceipt.claim, 'transport-error', observedAtMs, response.evidence, measurement)
-            : await store.recordResponse(claimReceipt.claim, response, observedAtMs, measurement));
+              ? await store.recordRejected(claimReceipt.claim, response.evidence, observedAtMs, observation)
+              : await store.recordUnknown(claimReceipt.claim, 'transport-error', observedAtMs, response.evidence, measurement, observation)
+            : await store.recordResponse(claimReceipt.claim, response, observedAtMs, measurement, observation));
           const expected = 'kind' in response
             ? createModelInvocationEvidenceRecord(claimReceipt, response.evidence, observedAtMs)
             : createModelInvocationResponseRecord(claimReceipt, response, observedAtMs);

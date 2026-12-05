@@ -2,7 +2,7 @@ import { CodedError } from '#platform/index.js';
 import type { ModelActivationRecord, ModelBindingDefinition, ModelInvocationActor, ModelInvocationAuthorization,
   ModelInvocationClaim, ModelInvocationCommand, ModelInvocationCancellationCommand, ModelInvocationCancellationReceipt, ModelInvocationControlRecord, ModelInvocationNativeResponse, ModelInvocationProfile,
   ModelInvocationPurgeCommand, ModelInvocationPurgeReceipt, ModelInvocationReceipt, ModelInvocationResponseContent,
-  ModelInvocationResponseEvidence, ModelInvocationUnknownReason, ProviderSpendBudget, ProviderSpendQuote } from '#domain/index.js';
+  ModelInvocationResponseEvidence, ModelInvocationUnknownReason, NativeCallObservation, ProviderSpendBudget, ProviderSpendQuote } from '#domain/index.js';
 import type { ProviderSpendMeasurement } from '#engine/core/provider-spend/index.js';
 
 export interface ModelInvocationAdmission {
@@ -42,9 +42,11 @@ export interface ModelInvocationStore {
   /** A committed single-use permission, not an observation that HTTP was sent. Never replay a grant. */
   permitSend(claim: ModelInvocationClaim, ownerId: string, now: number): Promise<ModelInvocationSendPermission>;
   recordResponse(claim: ModelInvocationClaim, response: ModelInvocationNativeResponse, observedAtMs: number,
-    measurement?: ProviderSpendMeasurement | null): Promise<ModelInvocationRecord>;
-  recordRejected(claim: ModelInvocationClaim, evidence: ModelInvocationResponseEvidence, observedAtMs: number): Promise<ModelInvocationRecord>;
-  recordUnknown(claim: ModelInvocationClaim, reason: ModelInvocationUnknownReason, observedAtMs: number, evidence?: ModelInvocationResponseEvidence | null, measurement?: ProviderSpendMeasurement | null): Promise<ModelInvocationRecord>;
+    measurement?: ProviderSpendMeasurement | null, observation?: NativeCallObservation | null): Promise<ModelInvocationRecord>;
+  /** `observation`: the native call's facts, kept in its plan-usage row (v2) when the outcome is first settled. */
+  recordRejected(claim: ModelInvocationClaim, evidence: ModelInvocationResponseEvidence, observedAtMs: number, observation?: NativeCallObservation | null): Promise<ModelInvocationRecord>;
+  recordUnknown(claim: ModelInvocationClaim, reason: ModelInvocationUnknownReason, observedAtMs: number, evidence?: ModelInvocationResponseEvidence | null, measurement?: ProviderSpendMeasurement | null,
+    observation?: NativeCallObservation | null): Promise<ModelInvocationRecord>;
   loadInvocation(scopeId: string, invocationId: string): Promise<ModelInvocationRecord | null>;
   close(): void;
 }
