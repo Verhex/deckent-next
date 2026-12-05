@@ -18,15 +18,25 @@ Karar 123 üç grubu ayrı sayar: uygulanacak davranış kusurları (nedeni bili
 owner soruları.
 
 - **İndi:** metin dilimi `d2e83010b` (PR #159); ret mesajlarının sebep ve sonraki adımı, ilk dilim `7c9ad0ae2` (PR #164, sekiz madde).
-- **Owner kararı bekleyen:** kararın "karar verilmeyenler" listesi (`/do`'nun iki anlamı, model açmanın kişi onayı, kodla giriş,
-  bekleyen işin girişi tutması, çıkış kodları, yetki devri ekranındaki eksik cümle; kullanılamayacak girişin reddi ya da uyarısı
-  ve kaldırma düzeltmesinin K6'ya etkisi) ile yapay zekâ işaretli `init policy --apply` maddesi (kararlar 135, 137).
+- **Kararı verilmiş "karar verilmeyenler" (16 Kasım listesi, 18 Kasım'da yanıtlandı):** `/do`'nun işçisiz davranışı (152), model
+  açmada kişi tanığı (153), bekleyen işin giriş yerini tutması (154), çıkış kodları (155), kullanılamayacak giriş klasörü (156:
+  kabul edilir, sınırı her ekranda söylenir), devir ekranındaki cümle ve cihaz koduyla giriş yardımı (158/G1), yapay zekâ işaretli
+  kurulumda ilk politika ve genişleyen profil (143/145, 157). Bunlar owner'a yeniden gitmez.
+- **Uygulanma durumu:** dürüst çıkış kodları (155) ve işaretsiz terminal isteyen model açma (153) beta.2.1 ile yayımlandı (PR
+  #184, COMPLETED-PLAN sürüm satırı); N3-5 ve N3-6 kartları 155 ve 152'yi, N3-2/3/4 kartları 123'ü dayanak gösterir. 154, 156,
+  158/G1, 157 ve 158'deki K6 sorusunun (B15 kodundan önce) uygulanma durumu bu denetimde doğrulanmadı; eksik olan kart–commit eşlemesi.
 - **Doğrulanmadı:** davranış kusuru kartlarından hangilerinin indiği ve nedeni bulunmayan kusurların durumu. Eksik olan: kart
-  listesinin commit'lerle eşlenmesi (kart kayıtları dış `proof/BETA21/cards` altında).
+  listesinin commit'lerle eşlenmesi (kart kayıtları dış `proof/BETA21/cards` altında). Eşlenmeyen kusurlar açık kalır.
 
 ## 124 — abonelik işçisi işleri
 
 - **İndi (beta.2.1):** işçi yönergesi v6 ve 128 çağrılık araç köprüsü bütçesi (`ac510dbd9`), N3 düzeltme kartları; iki N1 işçi
   denemesi (151) PLAN'da açık.
-- **Eşlenmedi:** işçi kabuğu bağımlılıkları ve altı sağlamlaştırma işi. Hedefi owner'ın sürüm kararıdır; lead önce bunları kart
-  kayıtlarıyla eşler ve beta.2.3 envanterinde önerir.
+- **İşçi kabuğu bağımlılıkları = F4, yayımlandı:** 151 bu işi F4 olarak izler, 172 mühürlü salt okunur kopyayı seçti; PR #184
+  (`90497be09`) beta.2.1 ile işçiye mühürlü npm paketlerini getirdi ([bilinen sınırlar](../../../docs/known-limits.md), işçinin salt
+  okunur `node_modules` bağı). Bunun dışında adı konmuş kalan bir bağımlılık ihtiyacı yok.
+- **Altı sağlamlaştırma = R1–R6, açık:** boş sonuçlu işçinin açıklanması (R1), yerel işçinin sınırlarını işçi ayarından alması (R2),
+  köprüde gerçek bayt sayımı (R3), yanıltıcı Codex bildiriminin kaynağında susturulması (R4), planlayıcının hedef yolları ve dizin
+  kapsamını içermesi (R5), işçinin ayrı süreç çıktısı ve CPU sınırları (R6) (dış envanter `proof/BETA21/inventory/INVENTORY.md`).
+  Her birinin teslimi ayrı kanıt ister; N3 yürüyüş kartları bu altı işin teslim kanıtı değildir. Hedefi owner'ın sürüm kararıdır;
+  lead beta.2.3 envanterinde önerir.
