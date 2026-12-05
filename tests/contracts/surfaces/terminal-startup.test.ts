@@ -32,11 +32,11 @@ it('opening and closing a slash window repeatedly adds no resize listener to the
   const baseline = stdout.listenerCount('resize'); let peak = baseline;
   stdout.on('newListener', event => { if (event === 'resize') peak = Math.max(peak, stdout.listenerCount('resize') + 1); });
   const labels = { ...worklineLabels('en', ''), windows: SLASH_WINDOW_TEST_LABELS }, controller = new AbortController(), title = labels.windows.reasoning.title;
-  // The listener count no longer moves with a window, so the drawn screen says when the window is open or closed.
-  const windowShown = async (shown: boolean, label: string) => {
+  // The listener count no longer moves with a window, so the drawn screen says when the window is open or closed (and when the composer is up).
+  const windowShown = async (shown: boolean, label: string, needle = title) => {
     for (let attempt = 0; attempt < 500; attempt++) {
       await screen.write(Buffer.from(text.slice(offset).replaceAll('\n', '\r\n'))); offset = text.length;
-      if (screen.snapshot().text.includes(title) === shown) return;
+      if (screen.snapshot().text.includes(needle) === shown) return;
       await settle(10);
     }
     throw new Error(`timed out waiting for ${label}`);
@@ -46,7 +46,8 @@ it('opening and closing a slash window repeatedly adds no resize listener to the
     context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 'scope', systemPrompt: 'system', historyMessages: 40,
     completeTurn: async () => 'unused', errorText: String, decisionArmMs: 0 });
   try {
-    await host.flushed(); await settle(80);
+    // Typing starts once the Workline's composer is drawn: keys sent before it takes input are not a command (#186).
+    await host.flushed(); await windowShown(true, 'composer', labels.composer.placeholder);
     const closed = stdout.listenerCount('resize'); peak = closed;
     // The root's own: Ink's, the root's one size measurement and the resize frame's; no view adds one.
     expect(closed - baseline).toBeLessThanOrEqual(3);

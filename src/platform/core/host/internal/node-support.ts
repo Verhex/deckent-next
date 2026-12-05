@@ -1,7 +1,7 @@
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Whether a Node.js version satisfies the package's engine range (the manifest range, never a source literal).
  * The range is one or more `||` clauses, each `>=X.Y.Z` with an optional `<M` upper major: one patched floor per supported major.
- * Node 24.21 and older 24.x carry a heap overrun in unaligned UTF-16LE decoding (fixed in 24.22.0); 24.22.1 and 26.12.1 are the
- * 2026-10-21 security release (Brotli out-of-bounds write, TLS hostname checks). An unparsable range or version is `unknown`. */
+ * Node 24.21 and older 24.x carry a heap overrun in unaligned UTF-16LE decoding (fixed in 24.22.0); 24.22.3 and 26.13.1 are the
+ * 2026-11-11 security release (http2 and TLS fixes). An unparsable range or version is `unknown`. */
 export interface NodeSupport { readonly version: string; readonly floor: string | null; readonly status: 'supported' | 'unsupported' | 'unknown' }
 type Triple = readonly [number, number, number];
 interface Clause { readonly floor: string; readonly min: Triple; readonly belowMajor: number | null }
@@ -20,7 +20,7 @@ function clauses(range: string): readonly Clause[] | null {
   if (!parsed.every((clause): clause is Clause => clause !== null)) return null;
   return [...parsed].sort((a, b) => compare(a.min, b.min));
 }
-/** Every clause floor, lowest first (`['24.22.1', '26.12.1']`); empty for an unparsable range. */
+/** Every clause floor, lowest first (`['24.22.3', '26.13.1']`); empty for an unparsable range. */
 export function nodeEngineFloors(range: string): readonly string[] {
   return (clauses(range) ?? []).map(clause => clause.floor);
 }
