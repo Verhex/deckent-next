@@ -271,17 +271,18 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   değiştirmeyin ve onları yenisiyle değiştirmeyin.
 - **Tek dosyalı bir ayar klasörünün yedeği o dosyayı iki katman olarak arşivler.** Proje ayarı ile kurulum ayarı tek dosya olduğunda
   (yukarıdaki düzenler) bir yedek (v2 set) iki ayar yolunu ayrı ayrı okur ve dosyanın tamamını hem kurulum katmanı hem proje katmanı
-  olarak arşivler. Geri yükleme proje katmanından bir proje ayarının tutamayacağı bölümleri (örneğin sır referansları) çıkarır, düzen
+  olarak arşivler. Geri yükleme proje katmanından bir proje ayarının tutamayacağı bölümleri (örneğin sır deposu seçimi olan `secrets` bölümü; diğer alanların içindeki `$DECK:` referansları çıkarılmaz) çıkarır, düzen
   ve yedek zamanlaması alanlarını yeniden yazar; yani bir projenin tutabileceği kurulum ayarları iki ayar dosyalı bir klasörde yine de
   proje dosyasına girebilir. İki ayar yolu tek dosyaya çıkan bir klasöre geri yüklemek de güvenli bir yol değildir: önce kurulum planı
-  uygulanır, proje ayarı ondan sonra yayımlanır, bu yüzden ikinci yazma ilkini örtebilir. *Yol:* böyle bir geri yüklemeden sonra projenin
-  `.deckent/config.json` dosyasını açın ve kuruluma ait ayarları kaldırın.
+  uygulanır, proje ayarı ondan sonra yayımlanır, bu yüzden ikinci yazma ilkini örtebilir. *Yol:* genel olarak güvenli bir yol
+  yoktur; proje ayarı ile kurulum ayarı iki ayrı dosyaysa, böyle bir geri yüklemeden sonra ikisinden birini düzenlemeden önce proje
+  dosyasını kurulum dosyasıyla karşılaştırın.
 - **Reddedilen bir model kullanım izni bekleyen kirasını tutar.** Bağlı bir projeye model kullanımı vermek, hedefin ayarını yazmadan
   önce kayıtta bekleyen bir kira kaydeder. Bu ayar yazmalarından biri sonra reddedilirse (örneğin hedefin ayarı bu arada değiştiği
   için) bekleyen kira kalır. Kendiliğinden model kullanımı açmaz. Aynı izin yeniden çalıştırılınca onu ancak aynı komut, hazırlık ve
   profil denetimleri yeniden geçerse sürdürür. `deckent terminal attach --lease-revoke <proje> --apply` onu her kayıtta geri çekmez:
-  v3 bir kayıtta `PROJECT_ATTACHMENT_NEWER_RECORD` döner ve hiçbir şey yazmaz. Bekleyen kira o durumda bir izin onu tamamlayana kadar
-  yerinde kalır.
+  v3 bir kayıtta `PROJECT_ATTACHMENT_NEWER_RECORD` döner ve hiçbir şey yazmaz. Bu ret bekleyen kirayı değiştirmez ve kira
+  tek başına model kullanımı açmaz.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.

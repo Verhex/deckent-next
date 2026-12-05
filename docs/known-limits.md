@@ -273,17 +273,17 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A backup of a one-file config folder archives that file as both layers.** When the project config and the installation config
   are one file (the layouts above), a backup (v2 set) reads the two config paths separately and archives the whole file as both the
   installation layer and the project layer. Restoring it drops from the project layer the sections a project config may not hold
-  (for example secret references) and rewrites the layout and backup schedule fields, so installation settings that a project may
+  (for example the `secrets` section, the secret store choice; `$DECK:` references inside other fields are not removed) and rewrites the layout and backup schedule fields, so installation settings that a project may
   hold can still land in the project file of a folder with two config files. Restoring into a folder whose two config paths are one
   file is not a safe workaround either: the installation plan is applied first and the project config is published after it, so the
-  second write can cover the first. *Workaround:* after such a restore, open the project's `.deckent/config.json` and remove the
-  settings that belong to the installation.
+  second write can cover the first. *Workaround:* none that is safe in general; where the project config and the installation
+  config are two separate files, compare the project file with the installation file after such a restore before editing either.
 - **A refused model-use grant keeps its pending lease.** Granting model use to an attached project records a pending lease in the
   registration before it writes the target's config. When one of those config writes is then refused (for example because the
   target's config changed meanwhile), the pending lease stays. It grants no model use by itself. Running the same grant again
   continues it only when the same command, preparation and profile checks pass again. `deckent terminal attach --lease-revoke
   <project> --apply` does not withdraw it on every registration: on a v3 registration it returns `PROJECT_ATTACHMENT_NEWER_RECORD`
-  and writes nothing. The pending lease is then left in place until a grant completes it.
+  and writes nothing. That refusal does not change the pending lease, and the lease by itself opens no model use.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
