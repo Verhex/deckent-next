@@ -67,12 +67,12 @@ function assemble(line: Extract<ClaudeStreamLine, { kind: 'result' }>, prepared:
     modelUsage: { [prepared.model]: reported }, quota } });
 }
 /** The Claude Code stream-json turn: init guard, no retry, model checks on every message, quota windows, then the result's own guard. */
-function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: string, onDelta?: ModelInvocationDeltaSink): HeadlessTurn {
+function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: string, onDelta?: ModelInvocationDeltaSink, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): HeadlessTurn {
   const { guards } = prepared.entry.headless;
   if (!('apiKeySources' in guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
   const quotaPolicy = nativeQuotaPolicy(), quota: Quota = {};
   let builtinPlugins: readonly string[] = [];
-  let paidExtraUsage: ClaudeRateLimit | null = null;
+  let paidExtraUsage: ClaudeRateLimit | null = null, firstOverage: ClaudeRateLimit | null = null; // the notice's delivered fact; the call's first observed one
   let init = false, result: Extract<ClaudeStreamLine, { kind: 'result' }> | null = null;
   return {
     line(raw, signal) {
@@ -86,7 +86,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       } else if (line.kind === 'rate-limit') {
         for (const [window, value] of line.windows) if (typeof value.utilization === 'number') quota[window] = { utilizationPermille: Math.round(Math.min(1, Math.max(0, value.utilization)) * PERMILLE), resetsAtMs: ms(value.resetsAt) };
         const limit = classifyClaudeRateLimit(line.info, quotaPolicy, guards.creditsErrors, prepared.paidExtraUsage);
-        if (limit.kind === 'overage') {
+        if (limit.kind === 'overage') { if (init) firstOverage ??= limit; // kept whatever becomes of the notice
           const stop = () => reject('http-status', { refusal: 'quota', field: limit.window, subtype: limit.status, resetsAtMs: limit.resetsAtMs, status: null });
           const deliver = prepared.onPaidUsage;
           if (!deliver) return stop();
@@ -104,7 +104,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       const mapped = finished && exit.exited ? resultRefusal(finished, prepared, guards) : null;
       if (mapped) return { refusal: mapped };
       return finished && exit.exited && exit.exitCode === 0 ? { response: assemble(finished, prepared, guards, preflight, quota, egress, builtinPlugins, paidExtraUsage) } : null;
-    }, observation: () => nativeCallObservation({ cliVersion: preflight.version, builtinPlugins, paidExtraUsage }),
+    }, observation: () => nativeCallObservation({ cliVersion: preflight.version, builtinPlugins, paidExtraUsage: firstOverage }, text => redactForRecord(text, known)),
   };
 }
 const withheldLine = (count: number) => `[${count} stderr lines withheld]`;

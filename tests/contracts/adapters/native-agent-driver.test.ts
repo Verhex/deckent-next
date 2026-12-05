@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node
 import * as files from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseModelBindingDefinition, modelInvocationProfileSchema, readHeadlessRejection, type AgentTurnEvent, type ModelInvocationDelta, type ModelInvocationDeltaSink } from '#domain/index.js';
+import { parseModelBindingDefinition, modelInvocationProfileSchema, readHeadlessRejection, type AgentTurnEvent, type ModelInvocationDelta, type ModelInvocationDeltaSink, type NativeCallObservation } from '#domain/index.js';
 import { createNativeAgentDriver, preflightNativeAgent, readNativeAgentObservation, headlessFlagSetDigest, nativeCliHeadlessDefinitionSchema } from '#adapters/core/native-cli-headless/index.js';
 import { inspectNativeCliWorker } from '#adapters/core/native-cli-worker/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
@@ -58,10 +58,10 @@ async function fixture(family: string, scenario: FakeAgentScenario = {}, npm = f
       version: 1, nativeId: model, protocols: [{ family, version: 'v1', capabilities: [] }] } });
     await driver.admit();
     const prepared = await native.prepare(profile, binding, { model, messages: [{ role: 'system', content: 'Use governed tools.' }, { role: 'user', content: user }], stream: false });
-    const deltas: ModelInvocationDelta[] = [];
-    return { ...sealed, driver, bridge, native, prepared, deltas, run: (signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink) => native.send(prepared, signal, delta => {
+    const deltas: ModelInvocationDelta[] = [], observations: NativeCallObservation[] = [];
+    return { ...sealed, driver, bridge, native, prepared, deltas, observations, run: (signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink) => native.send(prepared, signal, delta => {
       deltas.push(delta); onDelta?.(delta);
-    }) };
+    }, observation => { observations.push(observation); }) };
   };
   return { c, profile, entry, start, propose, port, program: installation?.payload ?? executable };
 }
@@ -495,7 +495,8 @@ it('keeps paid extra usage in open native evidence and stops it only on the conf
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
   for (const info of [{ status: 'rejected', overageStatus: 'allowed', rateLimitType: 'five_hour', resetsAt: 1792773600 },
     { status: 'allowed', overageInUse: true }]) {
-    const f = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info }] });
+    const secret = 'canary-plugin-secret', f = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info }], loginCanary: secret,
+      init: { plugins: [{ name: secret, path: 'builtin', source: `${secret}@builtin` }] } });
     const delivered = vi.fn(async () => { expect(continued.deltas).toEqual([]); });
     const continued = await f.start('continue', delivered);
     expect(await continued.run()).toMatchObject({ native: { headless: { paidExtraUsage: { kind: 'overage', status: info.status } } } });
@@ -505,6 +506,11 @@ it('keeps paid extra usage in open native evidence and stops it only on the conf
     if (refused.kind === 'rejected') expect(readHeadlessRejection(refused.evidence)).toMatchObject({ refusal: 'quota' });
     const throws = await f.start('continue', async () => { throw new Error('delivery'); });
     expect((await throws.run()).kind).toBe('rejected');
+    // The plan-usage writer keeps the first paid fact however the notice went: delivered, no receiver, or failed.
+    // A built-in plugin named like a known secret is only counted, never kept.
+    for (const ran of [continued, noNotice, throws]) expect(ran.observations).toEqual([expect.objectContaining({ builtinPlugins: { names: [], omitted: 1 },
+      paidExtraUsage: expect.objectContaining({ kind: 'overage', status: info.status }) })]);
+    expect(JSON.stringify(continued.observations)).not.toContain(secret);
     const stopped = await f.start('stop-at-limit'), result = await stopped.run();
     expect(result.kind).toBe('rejected');
     if (result.kind === 'rejected') expect(readHeadlessRejection(result.evidence)).toMatchObject({ refusal: 'quota', subtype: info.status });
