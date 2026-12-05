@@ -946,8 +946,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
   result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
   only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
-  and retrying that result as a new command needs a restart (beta.2.2 item). After a restart the id is gone: the window no
-  longer holds it, and a result still awaiting delivery is offered again and its `y` sends a new command; a result delivered to
+  and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
+  offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
+  still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
+  deckent's record shows started but not finished is offered too, and that new command writes its own delivery reference even
+  if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
   a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
   when the installation configures verification, a verification step (where optional verification also offers adopting without a
   Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
