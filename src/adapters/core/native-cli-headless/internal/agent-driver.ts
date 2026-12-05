@@ -150,8 +150,8 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               ? reject('interrupted', finished.rejection) : null;
             if (providerRefusal) returned = { body: providerRefusal.body };
             // Proposal admission can stop the realm before the line callback sees another event.
-            const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal(); // an unmatched held call is a proposal-order refusal unless the turn was cancelled or timed out
-            if (unmatched && !combined.aborted && evidence.reason !== 'cancelled' && evidence.reason !== 'timeout') refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED';
+            const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal(); // an unmatched held call is a proposal-order refusal only after a normal output end
+            if (unmatched && !combined.aborted && evidence.reason === 'exit' && !evidence.limit) refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; // a cancel, timeout or runner limit keeps its own result
             if (planning?.active) {
               const truncated = evidence.limit || evidence.stdoutTruncated || evidence.stderrTruncated || evidence.reason === 'output-limit' || evidence.reason === 'line-limit';
               const cancelled = combined.aborted || evidence.reason === 'cancelled';

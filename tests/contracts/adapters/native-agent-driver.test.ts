@@ -546,6 +546,9 @@ it('holds a Codex MCP call until its item arrives; one whose item never comes be
   expect(f.propose).not.toHaveBeenCalled();
   expect(h.driver.refusal()).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(h.driver.refusalCheck()).toBe('proposal-order');
   await notPaused(f.profile);
+  // A line past the runner's limit while the call waits keeps the response-limit result; the unmatched call still never runs.
+  const over = await fixture(families[1]!, { proposalBeforeItem: true, overlongLine: true, calls: [{ name: 'read_file', arguments: { path: 'scoped.txt' } }] }), limited = await (await over.start()).run();
+  expect(limited.kind === 'rejected' && readHeadlessRejection(limited.evidence)).toMatchObject({ refusal: 'response-limit' }); expect(over.propose).not.toHaveBeenCalled();
   // The call reaches the bridge before its item.started line: it waits for that line and runs once, as in the usual order.
   const late = await fixture(families[1]!, { itemAfterCall: true, calls: [{ name: 'read_file', arguments: { path: 'scoped.txt' } }] }), held = await late.start();
   expect(await held.run()).not.toMatchObject({ kind: 'rejected' });
