@@ -1,6 +1,6 @@
 import type { ClaudeRateLimit } from '#capabilities/index.js';
 import type { KnownSecretSnapshot } from '#platform/index.js';
-import { type HeadlessEgress, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type ModelInvocationProfile, type ModelInvocationRejectionReason } from '#domain/index.js';
+import { type HeadlessEgress, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type ModelInvocationProfile, type ModelInvocationRejectionReason, type NativeCallObservation } from '#domain/index.js';
 import type { HeadlessRejectionBody, NativeCliHeadlessDefinition } from './contract.js';
 import type { HeadlessEntry } from './env.js';
 import type { HeadlessPreflight } from './preflight.js';
@@ -16,6 +16,6 @@ export const reject = (reason: ModelInvocationRejectionReason, body: Omit<Extrac
  * settled outcome once the CLI exited — a typed refusal, the governed response, or null (the outcome is unknown and thrown).
  */
 export type HeadlessTurn = Readonly<{ line(raw: string, signal?: AbortSignal): Refusal | null | Promise<Refusal | null>;
-  end(exit: Readonly<{ exited: boolean; exitCode: number | null }>, egress: HeadlessEgress): Readonly<{ refusal: Refusal }> | Readonly<{ response: Exclude<ModelInvocationNativeResult, { kind: 'rejected' }> }> | null }>;
+  end(exit: Readonly<{ exited: boolean; exitCode: number | null }>, egress: HeadlessEgress): Readonly<{ refusal: Refusal }> | Readonly<{ response: Exclude<ModelInvocationNativeResult, { kind: 'rejected' }> }> | null; observation?(): NativeCallObservation | null }>;
 export type HeadlessTurnFactory = (prepared: Prepared, preflight: HeadlessPreflight, runDir: string, onDelta?: ModelInvocationDeltaSink, knownSecrets?: KnownSecretSnapshot) => HeadlessTurn;
 export { emitDelta, reportedCounters } from '#capabilities/index.js';

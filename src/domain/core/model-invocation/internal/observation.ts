@@ -13,3 +13,15 @@ export const nativeCallObservationSchema = z.strictObject({ schemaVersion: z.lit
   builtinPlugins: pluginNamesSchema.nullable(), paidExtraUsage: rateLimitFactSchema.nullable(),
 }).refine(value => value.builtinPlugins !== null || value.paidExtraUsage !== null).readonly();
 export type NativeCallObservation = z.infer<typeof nativeCallObservationSchema>;
+/** The plan-usage carrier of one native call's facts, or null when it observed neither: the distinct valid names the schema admits, the rest counted. */
+export function nativeCallObservation(input: { readonly cliVersion: string | null; readonly builtinPlugins: readonly string[]; readonly paidExtraUsage: Readonly<Record<string, unknown>> | null }): NativeCallObservation | null {
+  const names: string[] = []; let omitted = 0;
+  for (const name of new Set(input.builtinPlugins)) {
+    if (pluginNamesSchema.safeParse({ names: [...names, name], omitted: 0 }).success) names.push(name); else omitted++;
+  }
+  const observation = { schemaVersion: 1, cliVersion: input.cliVersion !== null && input.cliVersion.length >= 1 && input.cliVersion.length <= 64 ? input.cliVersion : null,
+    builtinPlugins: names.length + omitted ? { names, omitted } : null,
+    paidExtraUsage: input.paidExtraUsage ? rateLimitFactSchema.safeParse(input.paidExtraUsage).data ?? null : null };
+  const parsed = nativeCallObservationSchema.safeParse(observation);
+  return parsed.success ? parsed.data : null;
+}

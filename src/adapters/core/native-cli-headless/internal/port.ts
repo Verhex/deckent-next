@@ -1,6 +1,6 @@
 import { nativeBuiltinPlugins, classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, type ClaudeRateLimit } from '#capabilities/index.js';
 import { getConfigFieldDefault, catalogParseObserver } from '#platform/index.js';
-import { headlessEgressReasons } from '#domain/index.js';
+import { headlessEgressReasons, nativeCallObservation, type NativeCallObservation } from '#domain/index.js';
 import { realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { modelInvocationProfileSchema, parseModelBindingDefinition as parseModelBindingDefinitionRaw, type ModelInvocationDeltaSink, type ModelInvocationNativeResult,
@@ -104,7 +104,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       const mapped = finished && exit.exited ? resultRefusal(finished, prepared, guards) : null;
       if (mapped) return { refusal: mapped };
       return finished && exit.exited && exit.exitCode === 0 ? { response: assemble(finished, prepared, guards, preflight, quota, egress, builtinPlugins, paidExtraUsage) } : null;
-    },
+    }, observation: () => nativeCallObservation({ cliVersion: preflight.version, builtinPlugins, paidExtraUsage }),
   };
 }
 const withheldLine = (count: number) => `[${count} stderr lines withheld]`;
@@ -172,12 +172,12 @@ export function createNativeCliHeadlessPort(options: { readonly now: () => numbe
       headlessArgv(entry, join(definition.stateDir, 'run'), model, effortArgs);
       const prepared: Prepared = Object.freeze({ profile, definition, entry, model, system, user, effortArgs, ...(options.onPaidUsage ? { onPaidUsage: options.onPaidUsage } : {}), paidExtraUsage: options.paidExtraUsage ?? getConfigFieldDefault('models').headless.paidExtraUsage }); tokens.add(prepared); return prepared;
     },
-    async send(input: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink): Promise<ModelInvocationNativeResult> {
+    async send(input: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink, onObservation?: (observation: NativeCallObservation) => void): Promise<ModelInvocationNativeResult> {
       if (!input || typeof input !== 'object' || !tokens.has(input)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'token' });
       const prepared = input as Prepared; tokens.delete(prepared);
       const { headless } = prepared.entry, preflight = await headlessPreflight(prepared.entry, prepared.definition, options.now, options.isolation, signal);
       const runDir = await realpath(preflight.runDir), promptFile = join(preflight.runDir, headless.systemPromptFile);
-      const turn = TURNS[prepared.entry.command.capabilities.eventStream]!(prepared, preflight, runDir, onDelta, options.knownSecrets ?? EMPTY_KNOWN_SECRETS);
+      const turn = TURNS[prepared.entry.command.capabilities.eventStream]!(prepared, preflight, runDir, onDelta, options.knownSecrets ?? EMPTY_KNOWN_SECRETS); try {
       let refusal: Refusal | null = null;
       const onLine = async (raw: string, lineSignal?: AbortSignal): Promise<'stop' | void> => { refusal ??= await turn.line(raw, lineSignal); return refusal ? 'stop' : undefined; };
       let evidence, promptFailure: { error: unknown } | undefined;
@@ -213,6 +213,7 @@ export function createNativeCliHeadlessPort(options: { readonly now: () => numbe
       if (Buffer.byteLength(JSON.stringify(response)) > prepared.profile.limits.responseMaxBytes) return settle(reject('response-limit', { refusal: 'response-limit' }));
       if (promptFailure) throw promptFailure.error;
       return response;
+      } finally { const observed = turn.observation?.(); if (observed) onObservation?.(observed); } // however the call ends, its facts go to its plan-usage row
     },
   });
 }

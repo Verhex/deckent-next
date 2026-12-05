@@ -9,7 +9,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { counterSchema, modelInvocationClaimSchema, parseModelInvocationControlRecord, parseModelInvocationCancellationReceipt, proposeModelInvocationSendPermission,
   type ModelInvocationClaim, type ModelInvocationNativeResponse,
-  type ModelInvocationResponseEvidence, type ModelInvocationUnknownReason } from '#domain/index.js';
+  type ModelInvocationResponseEvidence, type ModelInvocationUnknownReason, type NativeCallObservation } from '#domain/index.js';
 import { parseModelAllocation, type ModelAllocationCheckpoint, ProviderSpendError, parseModelInvocationCancellationAdmission, createModelInvocationPreventedRecord, type ModelInvocationCancellationAdmission, ModelInvocationStoreError, parseModelInvocationAdmission, sameModelInvocationRequest,
   verifyModelInvocationRecord, createModelInvocationClaimReceipt,
   createModelInvocationResponseRecord, createModelInvocationEvidenceRecord, createModelInvocationUnknownRecord, type ModelInvocationRecord, parseModelInvocationPurgeAdmission, type ModelInvocationPurgeAdmission, type ModelInvocationAdmission, type ModelInvocationClaimResult,
@@ -93,7 +93,7 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
     } catch (error) { return this.fail(error); }
   }
   private settle(claimInput: ModelInvocationClaim, build: (record: ModelInvocationRecord) => ModelInvocationRecord,
-    measurement: ProviderSpendMeasurement | null | undefined = null): ModelInvocationRecord {
+    measurement: ProviderSpendMeasurement | null | undefined = null, observation: NativeCallObservation | null = null): ModelInvocationRecord {
     const parsed = modelInvocationClaimSchema.parse(claimInput);
     return this.transaction(() => {
       const current = decodeInvocationRecord(invocationRow(this.db, parsed.scopeId, parsed.invocationId), parsed.scopeId, parsed.invocationId, 'invocation_id');
@@ -109,12 +109,12 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
       if (control.send.state !== 'permitted' && control.send.state !== 'unobserved') {
         throw new ModelInvocationStoreError('MODEL_INVOCATION_COMMAND_CONFLICT');
       }
-      this.persistOutcome(current, next, allocation, measurement);
+      this.persistOutcome(current, next, allocation, measurement, observation);
       return next;
     });
   }
   private persistOutcome(current: ModelInvocationRecord, next: ModelInvocationRecord, checkpoint: ModelAllocationCheckpoint | null,
-    measurement: ProviderSpendMeasurement | null | undefined = null): void {
+    measurement: ProviderSpendMeasurement | null | undefined = null, observation: NativeCallObservation | null = null): void {
     if (!next.receipt.outcome || !same({ ...next.receipt, outcome: null }, current.receipt)) {
       throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
     }
@@ -122,7 +122,7 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
     if (!allocation || !checkpoint || allocation.inFlight < 1) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
     const outcome = next.receipt.outcome;
     settleInvocationSpend(this.db, next, measurement);
-    recordInvocationPlanUsage(this.db, next);
+    recordInvocationPlanUsage(this.db, next, observation);
     // Every outcome, `unknown` included, is recorded after the local send settled with its request closed: the slot is free again.
     // The uncertain record, its spending hold and the lifetime count stay (INFLIGHT-FIX, replacing PROVIDERS/A3A).
     writeModelAllocation(this.db, checkpoint, parseModelAllocation({ ...allocation, inFlight: allocation.inFlight - 1 }));
@@ -185,24 +185,24 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
     } catch (error) { return this.fail(error); }
   }
   async recordResponse(claim: ModelInvocationClaim, response: ModelInvocationNativeResponse, observedAtMs: number,
-    measurement?: ProviderSpendMeasurement | null) {
+    measurement?: ProviderSpendMeasurement | null, observation: NativeCallObservation | null = null) {
     try { return this.settle(claim,
-      record => createModelInvocationResponseRecord({ ...record.receipt, outcome: null }, response, observedAtMs), measurement); }
+      record => createModelInvocationResponseRecord({ ...record.receipt, outcome: null }, response, observedAtMs), measurement, observation); }
     catch (error) { return this.fail(error); }
   }
-  async recordRejected(claim: ModelInvocationClaim, evidence: ModelInvocationResponseEvidence, observedAtMs: number) {
+  async recordRejected(claim: ModelInvocationClaim, evidence: ModelInvocationResponseEvidence, observedAtMs: number, observation: NativeCallObservation | null = null) {
     try {
       if (!evidence.body.complete) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
-      return this.settle(claim, record => createModelInvocationEvidenceRecord({ ...record.receipt, outcome: null }, evidence, observedAtMs));
+      return this.settle(claim, record => createModelInvocationEvidenceRecord({ ...record.receipt, outcome: null }, evidence, observedAtMs), null, observation);
     } catch (error) { return this.fail(error); }
   }
   async recordUnknown(claim: ModelInvocationClaim, reason: ModelInvocationUnknownReason, observedAtMs: number,
-    evidence: ModelInvocationResponseEvidence | null = null, measurement: ProviderSpendMeasurement | null = null) {
+    evidence: ModelInvocationResponseEvidence | null = null, measurement: ProviderSpendMeasurement | null = null, observation: NativeCallObservation | null = null) {
     try {
       if (reason !== 'transport-error' || evidence?.body.complete) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
       return this.settle(claim, record => evidence === null
         ? createModelInvocationUnknownRecord({ ...record.receipt, outcome: null }, observedAtMs)
-        : createModelInvocationEvidenceRecord({ ...record.receipt, outcome: null }, evidence, observedAtMs), measurement);
+        : createModelInvocationEvidenceRecord({ ...record.receipt, outcome: null }, evidence, observedAtMs), measurement, observation);
     } catch (error) { return this.fail(error); }
   }
   /** Start reconciliation (INFLIGHT-FIX, Astra 2143 R1, FIX-2143-SLOTS): one transaction per allocation, through the same checkpointed

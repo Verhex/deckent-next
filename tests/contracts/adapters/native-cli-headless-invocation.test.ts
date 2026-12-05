@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { encodeModelBindingDefinition } from '#domain/index.js';
 import { notifyNativeBuiltinPlugins } from '#composition/core/model-invocation/index.js';
-import { ModelInvocationApplication, createModelInvocationPlanUsage, type ModelInvocationNativePort } from '#engine/core/model-invocation/index.js';
+import { ModelInvocationApplication, createModelInvocationPlanUsage, verifyModelInvocationPlanUsage, type ModelInvocationNativePort } from '#engine/core/model-invocation/index.js';
 import { openSqliteModelActivationStore } from '#adapters/core/sqlite-model-activation/index.js';
 import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { headlessCapacityBinding, openSqliteModelInvocationStore } from '#adapters/core/sqlite-model-invocation/index.js';
@@ -133,7 +133,7 @@ it.skipIf(!sandbox)('invokes an alpha.62-shaped connection without a capacity bi
   } finally { db.close(); }
 });
 
-it.skipIf(!sandbox)('keeps v1 settlement bytes and current rejection bodies after unseen-plugin/paid input on response, guard, cancel and timeout', async () => {
+it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid facts, keeping current rejection bodies, on response, guard, cancel and timeout', async () => {
   for (const end of ['responded', 'guard', 'cancel', 'timeout'] as const) {
     const controller = new AbortController(); let paid = false;
     const plugin = { name: 'fixture-unseen', path: 'builtin', source: 'fixture-unseen@builtin' };
@@ -150,8 +150,11 @@ it.skipIf(!sandbox)('keeps v1 settlement bytes and current rejection bodies afte
     const db = new DatabaseSync(f.path, { readOnly: true });
     try {
       const bytes = String(db.prepare('SELECT record FROM model_invocation_plan_usage').get()!.record);
-      expect(bytes).toBe(JSON.stringify(createModelInvocationPlanUsage(record)));
-      expect(JSON.parse(bytes).schemaVersion).toBe(1); expect(JSON.parse(bytes)).not.toHaveProperty('observation');
+      const stored = JSON.parse(bytes);
+      expect(stored).toMatchObject({ schemaVersion: 2, observation: { schemaVersion: 1, builtinPlugins: { names: ['fixture-unseen'], omitted: 0 }, paidExtraUsage: { kind: 'overage' } } });
+      expect(bytes).toBe(JSON.stringify(createModelInvocationPlanUsage(record, stored.observation)));
+      expect(verifyModelInvocationPlanUsage(stored, record)).toEqual(stored);
+      expect(() => verifyModelInvocationPlanUsage({ ...stored, observedAtMs: stored.observedAtMs + 1 }, record), end).toThrow('MODEL_INVOCATION_CORRUPT');
     } finally { db.close(); }
     if (record.content?.kind === 'response-body') {
       const body = JSON.parse(Buffer.from(record.content.data, 'base64').toString('utf8'));
