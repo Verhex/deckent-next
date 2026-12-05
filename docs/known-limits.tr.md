@@ -942,8 +942,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   niyetini göstermediğinden sonucu bilinmiyor olarak kalır); Esc pencereyi kapatır ve komutu tutar, sonuç listede kalır. Bir
   terminal oturumu içinde hiçbir kayıt okuması onu bırakmaz ve her yineleme aynı komutu gönderir; orada onu yalnız kendi
   başarılı yanıtı bırakır, bu yüzden yinelemeleri hep başarısız olan bir komut terminal yeniden başlayana dek tutulur ve o
-  sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.2 maddesi). Yeniden başlatmadan sonra kimlik gider:
-  pencere komutu artık tutmaz ve hâlâ teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir; bir referansa
+  sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.3 için planlı: tutulan bir komutu oturum içinde bırakmak,
+  yalnız deckent kaydı o komutun hiç başlamadığını gösterdiğinde sunulur; aşağıdaki yeniden başlatma yoluyla birlikte). Yeniden başlatmadan sonra kimlik gider: pencere komutu artık tutmaz ve hâlâ
+  teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir (önceki komutunu deckent kaydının başlamış ama
+  bitmemiş gösterdiği bir referans teslimi de sunulur ve o yeni komut, kişi, yetki, aday ve kaynak
+  kontrollerinden geçerse önceki yazılmış olsa bile ikinci bir teslim referansı yazabilir; böyle bir teslimin yeni gibi sunulmaması beta.2.3 için planlı); bir referansa
   teslim edilmiş ama dalı ilerletilmemiş bir sonuç dala alma adımında sunulur, orada yeni bir komut için dal seçimi, kişi
   kontrolü ve kurulum doğrulama yapılandırmışsa bir doğrulama adımı gerekir (doğrulama isteğe bağlıysa bu adım doğrulama işi
   olmadan dala almayı da sunar); dosyalarınıza teslim edilmiş bir sonuç, teslim kipi okunduktan sonra yeniden sunulmaz (okuma
@@ -952,42 +955,16 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   gösterilmiyorken yeniden okur.
   *Yol:* aynı terminal oturumunda `/deliver` ile sonuçlandırın (kendi adımında `y` aynı komutu yineler; deckent uygulanmış bir
   komutu iki kez uygulamaz, sonucunu yeniden verir); terminali yalnız hep başarısız olan bir komutu bırakmak için yeniden
-  başlatın.
-- **Teslim penceresi ve kuyruk onayı sınırları sürüyor (beta.2.2 maddeleri).** Bir kuyruk hazırlığının ilk gönderimi, görevin en
-  son denemesini, çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da
-  `r`) çözer: adım o dalı adlandırmaz, denemesi ve gösterdiği yeniden deneme satırı çizildiği âna göredir, bu yüzden arada gelen
-  yeni bir deneme ya da değişen bir ayar güncel denemeyi, dalı ve niyeti gönderir (sonraki yayın ve dala alma kartları kesin
-  hedeflerini yine gösterir). Henüz bilet yokken o hazır adım doğrudan teslimin sözlerini de korur (özetinin Evet/Hayır satırı
-  ve ipucu `y`'nin denetleyip hazırlayıp teslim ettiğini söyler), ama ilk `y` yalnız bir kuyruk bileti hazırlar; yayın ve dala
-  alma yine her biri kendi kartını ister. Zaten teslim edilmiş bir sonucu açmak yüklenirken "Yama güncel kaynağa karşı kontrol
-  ediliyor…" der, oysa o yükleme yalnız ayarı ve saklanan yamayı okur. Bir kuyruk onayından sonra pencere, onayın döndürdüğü
-  sonuçları, ulaştığı her bilet için birer tane, saklar: erken bir durma ardındaki biletler için sonuç döndürmez, bu yüzden
-  sayısı onaylanan partinin değil dönen sonuçlarındır. Saklanan sonuçları, onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı
-  sürece, hangi çağrı başarısız olmuş olursa olsun (sonraki bir bilet okuması, sonraki bir onay ya da yeniden açılan biletin
-  okunması) o pencerenin her başarısız adımında gösterir ve yalnız pencere böyle bir adımdan kapanınca dökümüne yazar; başarısız
-  bir bilet okuması yalnız okuma hatasını, biletin son okunan hâlini ve o saklanan sonuçları gösterir, sonraki adım cümlesi
-  göstermez; başarısız bir adım `r`'ye basmayı yalnız biletin son okunan hâli hizmeti ya da bir uzlaştırmayı beklerken ya da
-  bilet artık hiç okunamadığında söyler (o satır, bilet son hangi durumda okunmuş olursa olsun `r`'nin onu yeniden okuduğunu
-  söyler); biletin durum adımından kapanan bir pencere o biletin son okunan durumunu ve sonraki adımını (sonuçlandıysa
-  hiçbirini) yazar, dönen diğer sonuçları hiçbir yere yazmaz. Bir biletin durum adımı her durumda `y` sunar, ama `y` yalnız
-  bilet onay beklerken iş görür; bir onay ya da hazırlık sürerken adım `r`'ye basmayı söyler, ama `r` o çağrı bitene dek hiçbir
-  şey okumaz. Hatayla biten bir onay biletin son okunan durumunu, pencerenin tuttuğu saklanan sonuçları ve hatanın, hiçbir şey
-  yazılmadığını söylemeyen kendi sonraki adımını (varsa) gösterir, asla "Başka bir şey yazılmadı" demez (onayı kaybolmadan önce
-  bir referans yazılmış olabilir); pencerenin önceden gösterdiği önizlemeyi ya da işçinin yamasını da, denemesiyle başlıklı
-  (bilet başka bir denemeyi adlandırıyorsa ikisiyle) ve farkları okunabilir hâlde tutar. Komut satırındaki `deckent task
-  integration-queue-confirm`, sonucu sonuçlanmış bir yayın döndürmeyen her bilet için "yayımlanmadı" yazar, bu da hiçbir
-  referansın yazılmadığını kanıtlamaz; her geri alma öğesi için de yazar, onun bayrağı hep false'tur ve geri almanın başarılı
-  olup olmadığını söylemez (bunu durumu söyler); başlığındaki "Onaylanan parti: N biletten S tanesi sonuçlandı" N'de onaylanan
-  biletleri değil hizmetin döndürdüğü sonuçları sayar, bu yüzden ilki reddedilen ya da sonucu bilinmeyen kalan üç onaylı bilet
-  "1 biletten 0 tanesi" yazar (komutun çıktısı değişmez). Bir bilet onay beklerken özetinin Evet/Hayır satırı hedefin
-  taşındığını söyler, ama o adımdaki `y` yalnız kesin yayın kartını açar; bir dal taşınmadan önce ayrı bir dala alma kartı ve
-  onun başarılı yürütülmesi yine gerekir. Pencere tutulmayan bir dala almanın (ilk gönderiminin) kesin kartını dal adımından
-  farklı olduğu için gösterdiğinde ve o karta hayır denir ya da süresi dolarsa, teslim kayıtlı olduğu hâlde adım "Hiçbir şey
-  yazılmadı. Görev hâlâ teslim bekliyor; /deliver yeniden açar." der (kapanış satırı kayıtlı teslimi adlandırır). Yeni bir
-  doğrulama adımının başlığı, sonucun adımı çizildiğinde okunan doğrulama türünü gösterir; iş listesi ve dala almanın ilk
-  gönderimi ise ayarlı türü yeniden okur, bu yüzden arada değişen bir ayar yeni türün işlerini önceki türün başlığı altında
-  listeleyip gönderebilir (dala alma gönderdiği türü ve commit'i yine denetler). O iş listesi kapsamın en çok 200 işini okur;
-  boş kalan ya da okuması başarısız olan bir liste de bu kapsamda o türde kabul edilmiş bir iş olmadığını söyler.
+  başlatın; yeniden başlatma o komutun olası önceki etkisini sonuçlandırmaz.
+- **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
+  çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da `r`) çözer; hazır
+  adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk
+  onayından sonra pencere, onayın döndürdüğü sonuçları (ulaştığı her bilet için birer tane; erken bir durma ardındaki biletler
+  için sonuç döndürmez) saklar ve onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı sürece, hangi çağrı başarısız olmuş
+  olursa olsun, o pencerenin her başarısız adımında gösterir. Başarısız bir adım `r`'ye basmayı yalnız biletin son okunan hâli
+  hizmeti ya da bir uzlaştırmayı beklerken ya da bilet artık hiç okunamadığında söyler. Doğrulama adımının iş araması kapsamda
+  200 işlik bir sınırda durur (işler yaşa göre seçilmez) ve bu sınıra ulaştığını söyler; kapsamda başka kabul edilmiş işler olabilir ve
+  orada listelenmez (`deckent task integration-adopt --verification-run` birini doğrudan adlandırır).
 - **Çalışma ağacına teslimin (tek kişilik proje) açık sınırları var.** Çalışma hedefi ve dala alma hedefi yoksa teslimde "evet"
   dosyalarınıza yazar (`execution.deliveryMode`; Git referans yolunda kalmak için `reference` yapın). Yalnız Linux'ta ve yalnız proje
   klasörü deponun en üst klasörüyken çalışır; aksi hâlde çalışma başlamadan reddedilir (`PATCH_WORKING_TREE_UNSUPPORTED`,

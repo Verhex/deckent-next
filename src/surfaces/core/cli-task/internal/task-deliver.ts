@@ -83,20 +83,23 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   const targetRef = await ask({ title: t('cli.task.menu.adopt.title', { commit: delivered.commit.slice(0, 12) }, locale), body: [t('cli.task.menu.adopt.body', {}, locale)],
     options: [...preview.adoptionTargets.map(ref => ({ id: `ref:${ref}`, label: ref })), { id: 'no', label: t('cli.task.menu.adopt.later', {}, locale), key: 'n' }] });
   if (!targetRef?.startsWith('ref:')) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return; }
-  let verificationRunId: string | undefined;
+  let verificationRunId: string | undefined, listedKind: string | undefined;
   if (preview.verification) {
-    const runs = await port.verificationRuns(preview);
+    // The heading's kind (the one the list was read for) is the kind the first adoption send carries; a capped search says so, never "none exists".
+    const { kind, runs, capped } = await port.verificationRuns(preview); listedKind = kind;
     const options = [...runs.map(run => ({ id: `run:${run.runId}`, label: t('cli.task.menu.adopt.verifyRow', { run: run.runId, task: run.taskId }, locale) })),
       ...(preview.verification.required ? [] : [{ id: 'none', label: t('cli.task.menu.adopt.withoutVerification', {}, locale) }])];
     if (!options.length) {
-      print(t('cli.task.menu.adopt.noVerification', { command: delivered.commandId, kind: preview.verification.kind }, locale));
+      print(capped ? t('cli.task.menu.adopt.noVerificationCapped', { command: delivered.commandId, kind, count: capped }, locale)
+        : t('cli.task.menu.adopt.noVerification', { command: delivered.commandId, kind }, locale));
       return 1;
     }
-    const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind: preview.verification.kind }, locale), body: [], options });
+    const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind }, locale), body: capped ? [t('terminal.delivery.verifyCapped', { kind, count: capped }, locale)] : [], options });
     if (!picked) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
     if (picked.startsWith('run:')) verificationRunId = picked.slice(4);
   }
-  const adopted = await port.adopt(preview, delivered, targetRef.slice(4), `cli-adopt-${randomUUID()}`, answer, verificationRunId);
+  const adopted = await port.adopt(preview, delivered, targetRef.slice(4), `cli-adopt-${randomUUID()}`, answer, verificationRunId,
+    verificationRunId === undefined ? undefined : { kind: listedKind });
   print(t('cli.task.menu.adopt.done', { target: adopted.targetRef, from: adopted.fromCommit.slice(0, 12), to: adopted.toCommit.slice(0, 12),
     verification: adopted.verifiedBy ? t('cli.task.menu.adopt.verifiedBy', { run: adopted.verifiedBy }, locale) : t('cli.task.menu.adopt.notVerified', {}, locale),
     command: adopted.commandId }, locale));

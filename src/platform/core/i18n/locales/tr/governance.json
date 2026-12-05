@@ -1173,6 +1173,8 @@
   "queue.window.status": "{targetLabel}: {target}\n{basisLabel}: {basis}\n{versionLabel}: {version}\nKuyruk {command} · yetkili kapsam içindeki konum {position} · {state} · {outcome}\nSorumlu: {owner} · son bilinen durum\nSonraki: {next}",
   "queue.window.reprepare": "r: kuyruk üzerinden güncel tabanda yeniden hazırla",
   "queue.window.refresh": "r: kuyruğu yenile · y: tam partiyi incele ve onayla · n: kapat",
+  "queue.window.refreshOnly": "r: kuyruğu yenile · n: kapat",
+  "queue.window.running": "Servis veya doğrulama bekleniyor…",
   "queue.window.done": "Kuyruk sonucu: {settled} benimsendi; {total} iş raporlandı.",
   "queue.window.unconfirmed": "yayımlandığı doğrulanmadı",
   "queue.window.returned": "Dönen bilet sonuçları: {total} sonuçtan {settled} tanesi sonuçlandı, sırayla (bir durma, ardındaki biletler için sonuç döndürmez).",

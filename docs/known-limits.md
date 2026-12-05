@@ -946,51 +946,27 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
   result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
   only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
-  and retrying that result as a new command needs a restart (beta.2.2 item). After a restart the id is gone: the window no
-  longer holds it, and a result still awaiting delivery is offered again and its `y` sends a new command; a result delivered to
+  and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
+  offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
+  still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
+  deckent's record shows started but not finished is offered too, and that new command, once it passes the person, authority,
+  candidate and source checks, can write a second delivery reference even if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
   a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
   when the installation configures verification, a verification step (where optional verification also offers adopting without a
   Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
   an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
   same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
   *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
-  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing.
-- **Delivery window and queue confirmation limits remain (beta.2.2 items).** A queue preparation's first send uses the task's
-  latest Attempt, the work target branch and the re-attempt setting, each resolved when it starts (`y` or `r` above), not when
-  its step was drawn: the step does not name that branch and its Attempt and any re-attempt line reflect the moment it was
-  drawn, so a newer Attempt or a configuration change in between sends the current Attempt, branch and intent (the later
-  publication and adoption cards still show their exact target). Before any ticket exists, that ready step also keeps the direct
-  delivery's wording (its summary's Yes/No line and its hint say that `y` checks, prepares and delivers), but its first `y` only
-  prepares a queue ticket; publication and adoption each still need their own card. Opening a result already delivered says
-  "Checking the patch against the current source…" while it loads, although that load only reads the configuration and the
-  retained patch. After a queue confirmation the window keeps the outcomes the confirmation returned, one per ticket it reached:
-  an early stop returns none for the tickets after it, so its count is of the returned outcomes, not of the confirmed batch. It
-  shows those saved outcomes in every failed step of that window while it keeps them and no command of that result is held,
-  whichever call failed (a later ticket read, a later confirmation or the read of the reopened ticket), and writes them to the
-  transcript only when the window closes from such a step; a failed ticket read shows only its read error, the ticket as last
-  read and those saved outcomes, with no next-step sentence, and a failed step says to press `r` only while the ticket as last
-  read waits on the service or a reconciliation, or when the ticket can no longer be read at all (that line says `r` reads it
-  again, whatever state the ticket was last read in); a window that closes from its ticket's status step writes that ticket's
-  last read state and next action (none once it settled) and the other returned outcomes nowhere. A ticket's status step offers
-  `y` in every state, but `y` acts only while the ticket awaits confirmation; while a confirmation or preparation runs, the step
-  says to press `r`, but `r` reads nothing until that call ends. A confirmation that ends with an error shows the ticket's last
-  read state, the saved outcomes the window keeps and the error's own next step when it has one that does not say nothing was
-  written, never "Nothing more was written" (a reference may have been written before its acknowledgement was lost); it keeps
-  the preview or the worker's patch the window showed before, headed with its Attempt (and both Attempts when the ticket names
-  another) and with its diffs still readable. The command-line `deckent task integration-queue-confirm` prints "not published"
-  for every ticket whose result returned no settled publication, which does not prove that no reference was written, and for
-  every rollback item, whose flag is always false and says nothing about whether the rollback succeeded (its state says that);
-  its heading "Confirmed batch: S of N ticket(s) settled" counts in N the outcomes the service returned, not the tickets
-  confirmed, so three confirmed tickets whose first one was refused or left not known print "0 of 1" (the command's output is
-  unchanged). While a ticket awaits confirmation, its summary's Yes/No line says the target moves, but `y` on that step only
-  opens the exact publication card; a separate adoption card and its successful execution still come before a branch moves. When
-  the window shows the exact card of an adoption that is not held (its first send) because it differs from the branch step and
-  that card is answered no or times out, the step says "Nothing was written. The task still awaits delivery; /deliver opens it
-  again." although the delivery is recorded (its closing line names the recorded delivery). A fresh verification step is headed
-  with the verification kind read when the result's step was drawn, while its Run list and the adoption's first send read the
-  configured kind again, so a configuration change in between can list and send Runs of the new kind under the earlier kind's
-  heading (the adoption still checks the kind and commit it sends). That Run list reads at most 200 of the scope's Runs, and a
-  list that is empty, or whose read failed, still says that no accepted Run of that kind exists in this scope.
+  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing; a restart does not settle that command's possible earlier effect.
+- **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
+  Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
+  ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
+  queue confirmation the window keeps the outcomes the confirmation returned (one per ticket it reached; an early stop returns
+  none for the tickets after it) and shows them in every failed step of that window while it keeps them and no command of that
+  result is held, whichever call failed. A failed step says to press `r` only while the ticket as last read waits on the service
+  or a reconciliation, or when the ticket can no longer be read at all. The verification step's Run search stops at a limit of 200 Runs
+  of the scope (not chosen by age) and says when it reached that limit; more accepted Runs may exist in the scope and are not listed
+  there (`deckent task integration-adopt --verification-run` names one directly).
 - **Working-tree delivery (solo projects) has open limits.** With no work target and no adoption targets, a delivery yes writes
   into your files (`execution.deliveryMode`; set `reference` to keep the Git reference path). It runs only on Linux and only when
   the project folder is the repository's top folder; elsewhere the Run is refused before it starts (`PATCH_WORKING_TREE_UNSUPPORTED`,
