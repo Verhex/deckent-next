@@ -1,5 +1,4 @@
 import { copyFile, mkdtemp, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,7 +23,9 @@ const secret = { kind: 'fact', title: 'Tedarikçi Ayşe Yılmaz telefonu', body:
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'dn-memory-purge-')); roots.push(root);
   const path = join(root, 'ledger.db'); openSqliteLedger(path, options).close();
-  const integrity = createHmacIntegrity('k', randomBytes(32)), purged: { invocationId: string; decision: unknown; actor: string }[] = [];
+  // A fixed key: the byte checks below look for the text's tokens, and '0555' is also four hex digits, which a random key's digests and MACs
+  // contained in about one run in a hundred (#186). With this key every run writes the same bytes.
+  const integrity = createHmacIntegrity('k', Buffer.alloc(32, 7)), purged: { invocationId: string; decision: unknown; actor: string }[] = [];
   const invocations = new Map<string, { commandId: string; invokedBy: { issuer: string; subject: string; assurance?: string }; reference: unknown; contentDigest: string | null }>();
   const journal = new FileMemoryPurgeJournal(async () => join(root, 'memory-purges'), async () => integrity);
   let clock = 1_000;
