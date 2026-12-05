@@ -8,6 +8,7 @@ import type { NativeAgentReadinessReason } from './contract.js';
 import type { parseNativeCliRegistry } from './command-registry.js';
 import { emitDelta, reportedCounters } from './stream.js';
 import { classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, type ClaudeQuotaPolicy, type ClaudeRateLimit } from './quota.js';
+import { paidLineSession } from './paid-fact.js';
 type StreamExit = Readonly<{ reason: string; exitCode: number | null; stdoutTruncated: boolean; stderrTruncated: boolean }>;
 type Registry = ReturnType<typeof parseNativeCliRegistry>;
 type Command = Registry['adapters'][string];
@@ -205,8 +206,8 @@ export function createClaudeAgentDriver(options: Readonly<{ entry: Entry; port: 
       if (limit.kind === 'overage') {
         // N0: the fact is kept only from a line of the session accepted at init (non-empty id); the stop below is unchanged either way.
         if (typeof sessionId === 'string' && sessionId && value.session_id === sessionId) firstOverage ??= limit;
-        // The call's own fact (plan usage): its stdout names no session but the accepted one; workers keep the N0 rule above.
-        if (value.session_id === undefined || value.session_id === sessionId) callOverage ??= limit;
+        // The call's own fact (plan usage): a line naming no session or the accepted one (a non-empty string id); workers keep the N0 rule above.
+        const named = paidLineSession(value); if (named === null || named !== false && named === sessionId) callOverage ??= limit;
         const stop = () => fail('rate-limit', undefined, `${limit.status} ${limit.window} ${limit.resetsAtMs ?? '?'}`, { ...limit, kind: 'quota' });
         const deliver = options.onPaidUsage;
         const shown = wire?.active ? { ...limit, window: '?' } : limit;

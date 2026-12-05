@@ -27,3 +27,4 @@ export { workerToolPreviewComplete, mintAttendedWorkerDecision, workerToolCardSu
 export { nativeBuiltinPlugins } from './internal/plugins.js';
 export { classifyClaudeRateLimit, nativeQuotaRejection, nativeQuotaText, nativePaidUsageText, nativeModelRefusal, nativeClaudeResultRefusal,
   type ClaudeQuotaPolicy, type ClaudeRateLimit } from './internal/quota.js';
+export { paidFactAttribution, paidLineSession } from './internal/paid-fact.js';

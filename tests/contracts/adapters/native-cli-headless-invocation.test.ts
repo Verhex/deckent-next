@@ -137,15 +137,22 @@ it.skipIf(!sandbox)('invokes an alpha.62-shaped connection without a capacity bi
 
 it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid facts, keeping current rejection bodies, on every ending and whatever becomes of the notice', async () => {
   // The paid fact is the call's first observation, not a notice receipt: a lost, failed or cancelled notice still leaves it; a name equal to a known secret is only counted.
-  for (const end of ['responded', 'guard', 'cancel', 'timeout', 'no-receiver', 'notice-fails', 'cancel-in-notice', 'secret-name', 'notice-before-init'] as const) {
+  for (const end of ['responded', 'guard', 'cancel', 'timeout', 'no-receiver', 'notice-fails', 'cancel-in-notice', 'secret-name', 'notice-before-init', 'refused-init', 'second-init', 'other-then-own', 'numeric-session'] as const) {
     const controller = new AbortController(); let paid = false;
     const name = end === 'secret-name' ? 'fixture-secret-plugin' : 'fixture-unseen', plugin = { name, path: 'builtin', source: `${name}@builtin` };
-    const paidLine = rateLimitLine('rejected', { isUsingOverage: true }), initialized = initLine({ plugins: [plugin] }), success = end === 'responded' || end === 'secret-name' || end === 'notice-before-init';
-    // A notice delivered before init (same session) is the call's fact once init accepts that session.
-    const prefix = (end === 'notice-before-init' ? [uiLine(), paidLine, initialized] : [uiLine(), initialized, paidLine]).map(line => ({ line }));
-    const tail = success ? [{ line: assistantLine('ok') }, { line: resultLine('ok') }]
+    const paidLine = rateLimitLine('rejected', { isUsingOverage: true }), initialized = initLine({ plugins: [plugin] });
+    const success = ['responded', 'secret-name', 'notice-before-init', 'other-then-own', 'numeric-session'].includes(end), kept = !['refused-init', 'second-init', 'numeric-session'].includes(end);
+    // Before init a paid line waits for the first accepted init's session: same session (or none) is the call's fact; a refused or second init, another
+    // session (which never displaces a later own line) or a malformed numeric id is not.
+    const own = rateLimitLine('allowed', { overageInUse: true }), prefix = ({ 'notice-before-init': [uiLine(), paidLine, initialized],
+      'refused-init': [uiLine(), paidLine, initLine({ plugins: [plugin], model: 'other-model' })],
+      'second-init': [uiLine(), { ...paidLine, session_id: 's-2' }, initialized, initLine({ plugins: [plugin], session_id: 's-2' })],
+      'other-then-own': [uiLine(), { ...paidLine, session_id: 's-other' }, own, initialized],
+      'numeric-session': [uiLine(), { ...paidLine, session_id: 7 }, initLine({ plugins: [plugin], session_id: 7 })] } as Record<string, object[]>)[end]
+      ?? [uiLine(), initialized, paidLine];
+    const tail = success ? [{ line: assistantLine('ok') }, { line: resultLine('ok') }] : end === 'refused-init' || end === 'second-init' ? []
       : end === 'guard' ? [{ line: { type: 'system', subtype: 'api_retry' } }] : [{ hang: true }];
-    const f = await fixture([...prefix, ...tail], testIsolation, () => {}, true, undefined, { timeoutMs: end === 'timeout' ? 600 : 5000,
+    const f = await fixture([...prefix.map(line => ({ line })), ...tail], testIsolation, () => {}, true, undefined, { timeoutMs: end === 'timeout' ? 600 : 5000,
       ...(end === 'secret-name' ? { knownSecret: name } : {}), ...(end === 'no-receiver' ? {} : { async onPaidUsage() {
         paid = true; if (end === 'cancel') setTimeout(() => controller.abort(), 20);
         if (end === 'notice-fails') throw new Error('notice lost');
@@ -161,8 +168,10 @@ it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid fact
     try {
       const bytes = String(db.prepare('SELECT record FROM model_invocation_plan_usage').get()!.record);
       const stored = JSON.parse(bytes);
-      expect(stored, end).toMatchObject({ schemaVersion: 2, observation: { schemaVersion: 1, builtinPlugins: end === 'secret-name' ? { names: [], omitted: 1 }
-        : { names: ['fixture-unseen'], omitted: 0 }, paidExtraUsage: { kind: 'overage' } } });
+      // A refused init grants nothing (no plugin, no paid fact: v1); the refusal receipt itself is kept below.
+      if (end === 'refused-init') { expect(stored).toMatchObject({ schemaVersion: 1 }); expect(stored).not.toHaveProperty('observation'); }
+      else expect(stored, end).toMatchObject({ schemaVersion: 2, observation: { schemaVersion: 1, builtinPlugins: end === 'secret-name' ? { names: [], omitted: 1 }
+        : { names: ['fixture-unseen'], omitted: 0 }, paidExtraUsage: kept ? { kind: 'overage', status: end === 'other-then-own' ? 'allowed' : 'rejected' } : null } });
       expect(bytes).not.toContain('fixture-secret-plugin');
       expect(bytes).toBe(JSON.stringify(createModelInvocationPlanUsage(record, stored.observation)));
       expect(verifyModelInvocationPlanUsage(stored, record)).toEqual(stored);
@@ -172,6 +181,7 @@ it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid fact
       const body = JSON.parse(Buffer.from(record.content.data, 'base64').toString('utf8'));
       expect(JSON.stringify(body)).not.toContain('fixture-unseen'); expect(body).not.toHaveProperty('observation');
       expect(body.schemaVersion ?? 1).toBeLessThanOrEqual(5);
+      if (end === 'refused-init' || end === 'second-init') expect(JSON.stringify(body), end).toContain(end === 'refused-init' ? 'init.model' : '"field":"init"');
     }
   }
 });

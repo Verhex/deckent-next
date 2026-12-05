@@ -513,8 +513,9 @@ it('keeps paid extra usage in open native evidence and stops it only on the conf
     expect(JSON.stringify(continued.observations)).not.toContain(secret);
     // One attribution rule for the stored fact: a paid line naming no session is this call's; one naming another session is shown and the turn
     // continues as before, but its fact is never stored.
-    for (const named of [null, 's-other']) {
-      const g = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info, session_id: named }] });
+    // A malformed (numeric) session id never counts as the accepted session, even when the init carried the same value.
+    for (const named of [null, 's-other', 7]) {
+      const g = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info, session_id: named }], ...(named === 7 ? { init: { session_id: 7 } } : {}) });
       const turn = await g.start('continue', async () => undefined);
       expect(await turn.run(), String(named)).toMatchObject({ native: { headless: { paidExtraUsage: { kind: 'overage', status: info.status } } } });
       expect(turn.observations, String(named)).toEqual(named === null ? [expect.objectContaining({ paidExtraUsage: expect.objectContaining({ kind: 'overage', status: info.status }) })] : []);
