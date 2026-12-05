@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { headlessEgressReasons, nativeCallObservation, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type NativeCallObservation } from '#domain/index.js';
 import { modelInvocationProfileDigest, createModelInvocationResponseEvidence, type ModelInvocationNativePort } from '#engine/index.js';
-import { CODEX_TOOL_ITEM_RESERVATION, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
+import { CODEX_TOOL_ITEM_RESERVATION, proposalHolds, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
 import { ErrorRegistry, headlessDiagnostic, feedRecordStream, finishRecordStream, EMPTY_RECORD_STREAM, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { createClaudeAgentDriver } from '#adapters/core/native-cli-claude-agent/index.js';
 import { codexAgentTurn, type CodexAgentResultLookup } from './codex-agent.js';
@@ -55,7 +55,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
   toolSessionSchema.parse(input.session.session);
   if (execution.profileDigest !== modelInvocationProfileDigest(profile) || execution.flagSetDigest !== nativeAgentFlagSetDigest(entry)
     || execution.ownerUid !== definition.ownerUid) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-seal' });
-  const lifetime = new AbortController(), calls = new Map<string, NonNullable<ReturnType<CodexAgentResultLookup>>>();
+  const lifetime = new AbortController(), calls = new Map<string, NonNullable<ReturnType<CodexAgentResultLookup>>>(), holds = proposalHolds(); // a call that outruns its stdout proposal waits for it
   let projectToolResult = (value: Awaited<ReturnType<ToolSessionPort['propose']>>) => value;
   let codex: ReturnType<typeof codexAgentTurn> | undefined;
   let claude: ReturnType<typeof createClaudeAgentDriver> | undefined, refusal: NativeAgentReadinessReason | null = null, refusalCheck: string | null = null, used = false, handedOver = false;
@@ -72,8 +72,8 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
         if (!claude) refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' });
         return claude.propose(call, correlation, signal);
       }
-      if (!codex?.accepts(call)) {
-        refusal = 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort();
+      if (!codex || !await holds.hold(() => codex!.accepts(call), AbortSignal.any([signal, lifetime.signal]))) {
+        refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort();
         refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' });
       }
       const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
@@ -146,7 +146,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               outputMaxBytes: profile.limits.responseMaxBytes }); dispose = launch.dispose;
             const evidence = await runHeadlessIsolated(entry, input.isolation, { ...launch.spawn, executable: preflight.executable, program: preflight.program, stateDir: definition.stateDir,
               mcp: bridge, now: input.now }, launch.bounds, claude ? AbortSignal.any([combined, claude.signal]) : combined,
-            (raw, lineSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); return stopped ? 'stop' : undefined; });
+            (raw, lineSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); holds.settle(); return stopped ? 'stop' : undefined; }).finally(() => holds.close());
             const finished = claude?.finish(evidence);
             const providerRefusal = (finished?.kind === 'failed' || finished?.kind === 'cancelled') && finished.rejection
               ? reject('interrupted', finished.rejection) : null;

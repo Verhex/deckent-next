@@ -34,6 +34,8 @@ export interface FakeAgentScenario {
   readonly echoToken?: boolean;
   readonly loginCanary?: string;
   readonly proposalBeforeItem?: boolean;
+  /** Codex: each tool call reaches the bridge before its item.started line (the CLI's two channels are not ordered); the line follows 30 ms later. */
+  readonly itemAfterCall?: boolean;
   readonly hang?: boolean;
   /** How long the agent call waits before its first tool call: a test acts while the worker runs (a sandboxed worker sees no test-made file). */
   readonly delayMs?: number;
@@ -91,9 +93,11 @@ async function main() {
  let n=0;
  for (const call of x.calls ?? []) { const id='use-'+(++n), itemId='item-'+n;
   if (claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'tool_use',id,name:e.bridge.toolPrefix+call.name,input:call.arguments}]}});
-  else await line({type:'item.started',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:'in_progress',result:null,error:null}});
+  const started={type:'item.started',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:'in_progress',result:null,error:null}};
+  if (!claude && !x.itemAfterCall) await line(started);
   const pending=rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:claude?{'claudecode/toolUseId':id}:{callId:'call-'+n,itemId:'fc-'+n}});
   if (claude && x.heartbeat) { const parent=x.heartbeat==='known'?id:'use-unknown'; await line({type:'tool_progress',tool_use_id:parent+'-heartbeat-0',tool_name:e.bridge.toolPrefix+call.name,parent_tool_use_id:parent,elapsed_time_seconds:30,heartbeat:true,session_id:'s-1',uuid:'u-hb'}); }
+  if (!claude && x.itemAfterCall) { await new Promise(r=>setTimeout(r,30)); await line(started); }
   const result=await pending;
   if (!claude) await line({type:'item.completed',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:x.failedTool && result.isError?'failed':'completed',result,error:null}});
   else await line({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:result.content}]},parent_tool_use_id:null});
