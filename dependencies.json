@@ -114,11 +114,12 @@
         "Embedded fast-uri@3.1.0 carries 8 HIGH OSV advisories (fixed 3.1.7/4.1.4); a remote outputSchema is compiled only by Deckent's own validator (MCP-SCHEMA-VALIDATOR); upstream rebuild tracked in typescript-sdk#2042/#2036.",
         "MCP-SCHEMA-VALIDATOR (owner 2026-09-29): the SDK's embedded @cfworker/json-schema@4.1.1 (last release 2025-01-31; cfworker#335/#337 fail-closed, #150 $dynamicRef fail-open; ReDoS through pattern) is no longer used or shipped; build-dist refuses cfWorkerProvider/@cfworker/json-schema like ajv. It remains in the installed dev/test tree (embedded[] mirrors the installed sourcemaps).",
         "MCP-PIN-DEF: pass the pinned toolDefinition to callTool; -32020 resend is a checkpoint.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 2.4.0 (2026-10-23); OSV lists no advisory for 2.4.0; only the embedded fast-uri findings remain, mitigated by the accepted risk until 2026-12-21. Its cross-spawn 7.0.6 carried GHSA-ghv9-86vm-4v8m (CRITICAL) and GHSA-m6qr-m48x-3xhh (HIGH), both on Windows only; owner 2026-12-05 pinned cross-spawn 7.1.0 through package.json overrides (OSV: no advisory).",
         "2026-11-11 review (lead): no release after 2.4.0 (2026-10-23); the ten upstream advisories (newest 2026-10-15) are all fixed at or before 2.3.0; deps-watch reports only the embedded fast-uri findings as mitigated; upstream typescript-sdk#2036 (fast-uri bump) is still open.",
         "2026-10-31 review (proof/ALPHA60/PAKET-2/DEPREVIEW/REPORT.md): 2.4.0 (2026-10-23) carries no security fix; seven SDK advisories 2026-09-30..10-15 were fixed at or before 2.3.0. Behaviour changes: a tool whose x-mcp-header parameter is a number is no longer listed (spec 2026-07-28), an outputSchema .meta({id}) is no longer wrapped in {result}, an invalid URI scheme in $id/$ref no longer compiles. Its nested zod copies are pinned to 4.6.7 by package.json overrides (GHSA-mrhx-c7xc-m3w5, <4.6.6)."
       ],
-      "lastReview": "2026-11-11",
-      "nextReview": "2026-11-25"
+      "lastReview": "2026-12-05",
+      "nextReview": "2026-12-19"
     },
     "@modelcontextprotocol/server": {
       "kind": "runtime",
@@ -194,10 +195,11 @@
       "watch": [
         "Server dist loads the embedded ajvProvider unconditionally (shimsNode) in the installed dev/test tree; the published package loads a stub instead (FASTURI-OUT) and the Server gets Deckent's own validator explicitly (MCP-SCHEMA-VALIDATOR; the SDK's cf-worker provider is neither used nor shipped).",
         "Three nested zod copies under the SDK packages (client and server 4.6.5, core 4.6.7 since SDK 2.3.1) until our zod 4 migration dedupes them.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 2.4.0 (2026-10-23); OSV lists no advisory for 2.4.0; only the embedded fast-uri findings remain, mitigated by the accepted risk until 2026-12-21.",
         "2026-10-31 review (proof/ALPHA60/PAKET-2/DEPREVIEW/REPORT.md): 2.4.0 (2026-10-23) carries no security fix; seven SDK advisories 2026-09-30..10-15 were fixed at or before 2.3.0. Behaviour changes: a tool whose x-mcp-header parameter is a number is no longer listed (spec 2026-07-28), an outputSchema .meta({id}) is no longer wrapped in {result}, an invalid URI scheme in $id/$ref no longer compiles. Its nested zod copies are pinned to 4.6.7 by package.json overrides (GHSA-mrhx-c7xc-m3w5, <4.6.6)."
       ],
-      "lastReview": "2026-11-11",
-      "nextReview": "2026-11-25"
+      "lastReview": "2026-12-05",
+      "nextReview": "2026-12-19"
     },
     "ink": {
       "kind": "runtime",
@@ -245,10 +247,11 @@
       "watch": [
         "No npm provenance on ink or most of its subtree.",
         "ink 7.1 suspendTerminal() for editor/shell hand-off is unused.",
-        "Unpin react when an ink release moves to react-reconciler 0.34."
+        "Unpin react when an ink release moves to react-reconciler 0.34.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): installed 7.1.1, latest 8.0.0 (2026-10-03, a major release; not adopted here); OSV lists no advisory for 7.1.1. Its ws 8.21.3 carried GHSA-37g9-w4hg-h9qr (HIGH, memory exhaustion through automatic pong replies), reachable only through the DEV devtools path whose react-devtools-core is not shipped; owner 2026-12-05 pinned ws 8.23.1 through overrides (OSV: no advisory)."
       ],
-      "lastReview": "2026-09-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     },
     "react": {
       "kind": "runtime",
@@ -300,8 +303,11 @@
         }
       ],
       "ownSolution": "None while ink is the renderer; react goes with ink.",
-      "lastReview": "2026-09-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03",
+      "watch": [
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): installed 19.2.8, latest 19.3.1; OSV lists no advisory for react or react-dom 19.2.8; no behaviour change adopted."
+      ]
     },
     "zod": {
       "kind": "runtime",
@@ -363,11 +369,12 @@
         "Superseded by Z2 (zod 4.6.7, alpha.60): Owners are package-wide for the contract layers; narrow after the zod 4 migration.",
         "Superseded by Z2 (zod 4.6.7, alpha.60): GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404 (high, 2026-10-01): oversized constrained collections exhaust memory, range <4.6.6 (formally covers 3.25.76; the fix is v4 code and no 3.x release exists). Mitigation until Z2 (zod 4.6.7, alpha.60): Z1 bounded JSON gates (bytes, nodes, depth) run before zod on every external input path; the SDK nested copies are overridden to 4.6.7.",
         "Z2 (alpha.60) closes GHSA-mrhx-c7xc-m3w5 with one zod@4.6.7 copy (the SDK copies dedupe); Z1 byte/node/depth gates stay before zod; persisted values keep the zod 3.25.76 acceptance set (domain/core/primitives + platform copy, equality-tested). Owner 2026-11-01 accepted the measured cost: first frame +21/+23 ms, service ready +114/+232 ms (loaded host, n=7).",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 4.6.7 (2026-10-12); OSV lists no advisory for 4.6.7 (GHSA-mrhx-c7xc-m3w5 is fixed at 4.6.6, so the SDK overrides to 4.6.7 stay).",
         "2026-11-15 review: latest is still 4.6.7 (npm dist-tag latest; no newer 4.x release), no advisory published after GHSA-mrhx-c7xc-m3w5 (GitHub advisory database, ecosystem npm); the tree holds one zod 4.6.7 copy (SDK packages deduped).",
         "Historical zod-to-json-schema removal: native z.toJSONSchema now carries the retained draft-07 input projection; earlier watch: Unmaintained since November 2025 (README); single maintainer, no provenance; latest 3.25.2 (2026-03-27)."
       ],
-      "lastReview": "2026-11-15",
-      "nextReview": "2026-11-29"
+      "lastReview": "2026-12-05",
+      "nextReview": "2026-12-19"
     },
     "typescript": {
       "kind": "dev",
@@ -408,10 +415,11 @@
       ],
       "ownSolution": "None; the compiler is not a candidate for replacement.",
       "watch": [
-        "TS 7 shadow typecheck in verify (DEPS-TS) once added; switch main typecheck when typescript-eslint supports TS 7."
+        "TS 7 shadow typecheck in verify (DEPS-TS) once added; switch main typecheck when typescript-eslint supports TS 7.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): installed 5.9.3 (build tooling only), latest 7.0.2; OSV lists no advisory for 5.9.3; a move to 7.x is a separate migration."
       ],
-      "lastReview": "2026-09-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     },
     "vitest": {
       "kind": "dev",
@@ -442,10 +450,11 @@
       ],
       "ownSolution": "None planned (audit C: cost exceeds gain).",
       "watch": [
-        "5.0.2 (2026-09-25) available; vitest 5 excludes Node 25 (engines ^22.12 || ^24 || >=26)."
+        "5.0.2 (2026-09-25) available; vitest 5 excludes Node 25 (engines ^22.12 || ^24 || >=26).",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): installed 5.0.5, latest 5.1.2 (2026-11-25); OSV lists no advisory for 5.0.5."
       ],
-      "lastReview": "2026-10-22",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     },
     "esbuild": {
       "kind": "dev",
@@ -499,10 +508,11 @@
       "ownSolution": "None: a bundler is not a Deckent capability; esbuild is a single native binary with no dependencies of its own besides its platform package.",
       "watch": [
         "ESM output wraps bundled CommonJS require() of builtins in a throwing __require shim (esbuild#1921 open); build-dist adds a createRequire banner to outputs that define the shim and pack-smoke exercises the paths (MCP client cross-spawn, ws).",
-        "0.27.0 raised the floor to Linux kernel >= 3.2 / macOS 12 for the build host."
+        "0.27.0 raised the floor to Linux kernel >= 3.2 / macOS 12 for the build host.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 0.28.2; OSV lists no advisory for 0.28.2; the dist bundle still includes cross-spawn and ws through the createRequire shim (SBOM: cross-spawn 7.1.0, ws 8.23.1)."
       ],
-      "lastReview": "2026-09-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     },
     "eslint": {
       "kind": "dev",
@@ -615,8 +625,11 @@
         }
       ],
       "ownSolution": "None.",
-      "lastReview": "2026-10-22",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03",
+      "watch": [
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): installed 24.19.2, latest 26.6.11 (2026-11-26); the major stays with the lowest engines major (24); OSV lists no advisory."
+      ]
     },
     "@types/react": {
       "kind": "dev",
@@ -669,10 +682,11 @@
       "watch": [
         "MIT; risk owner: C6 integration / BeUser surface maintainers.",
         "Pure JS does not bound RSS; transcript, grid and realm limits must be pinned before admission.",
-        "C7 must prove packaged PTY, unsupported VT, Unicode and cancellation paths."
+        "C7 must prove packaged PTY, unsupported VT, Unicode and cancellation paths.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 6.0.0 (2025-12-22); OSV lists no advisory for 6.0.0."
       ],
-      "lastReview": "2026-10-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     },
     "@xterm/addon-unicode11": {
       "kind": "runtime",
@@ -696,10 +710,11 @@
       "watch": [
         "MIT; risk owner: C6 integration / BeUser surface maintainers.",
         "Pure JS does not bound RSS; transcript, grid and realm limits must be pinned before admission.",
-        "C7 must prove packaged PTY, unsupported VT, Unicode and cancellation paths."
+        "C7 must prove packaged PTY, unsupported VT, Unicode and cancellation paths.",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 0.9.0 (2025-12-22); OSV lists no advisory for 0.9.0."
       ],
-      "lastReview": "2026-10-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     }
   },
   "platform": {
@@ -721,10 +736,11 @@
       "ownSolution": "None; Node is the platform.",
       "watch": [
         "Node 24 enters maintenance 2026-10-20 (EOL 2028-04-30); Node 26 LTS 2026-10-28 (EOL 2029-04-30).",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): security releases 26.13.1 (2026-11-11) and 24.22.3 (2026-11-11): nine HIGH CVEs in http2 and TLS (CVE-2026-123863, -123864, -123865, -123866, -123872, -123874, -126051) plus Medium and Low fixes, sqlite 3.54.1, undici 8.12.4, llhttp 9.4.4; owner 2026-12-05 decided to raise the engines floor to >=24.22.3 <25 || >=26.13.1, not yet applied (on a host still on 26.13.0, doctor would report an error and init a warning). Newer non-security releases 26.14.0 and 24.23.0 (2026-11-30). Hosts keep their Node until the owner approves an upgrade.",
         "2026-10-31: Node 26 LTS since 2026-10-28 (26.13.0, metadata only); 24.22.2 latest 24.x (not a security release); last security release 2026-10-21 (26.12.1/24.22.1, 10 CVEs) = the engines floor; Node 27 alpha 2026-10-29."
       ],
-      "lastReview": "2026-10-31",
-      "nextReview": "2026-11-30"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-01-04"
     },
     "sqlite": {
       "requirement": "node:sqlite with process.versions.sqlite >= 3.51.3 (assertSqliteEngineSupported before every node:sqlite open: 10 sites: the ledger connection, seven read-only readers, the scope-registry reader and the VACUUM INTO backup; ATTEMPT_STORE_SQLITE_UNSUPPORTED; DEPS-P0 applied 2026-09-29)",
@@ -749,9 +765,10 @@
         }
       ],
       "ownSolution": "None; node:sqlite keeps the product free of native database addons.",
-      "lastReview": "2026-10-31",
-      "nextReview": "2026-11-30",
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-01-04",
       "watch": [
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): Node 26.13.1 and 24.22.3 both bundle SQLite 3.54.1, the newest upstream release (sqlite.org); the 3.51.3 floor is unchanged.",
         "2026-10-31: Node 26.13.0 bundles SQLite 3.54.0, Node 24.22.2 bundles 3.53.4 (both above the 3.51.3 floor); upstream 3.54.1 (2026-10-16) fixes a 32-bit-only heap overflow."
       ]
     },
@@ -791,10 +808,11 @@
         "Upstream 0.12.0 fixed symlink escape (GHSA-pxhw-h44j-8pfx / CVE-2026-87766, high, < 0.12.0); deps-watch reads the repository's GitHub security advisories against the bundled version and the minimum system version.",
         "Ubuntu 24.04 ships 0.9.0 (below the minimum: not used); on AppArmor-restricted hosts the bundled copy needs a root-installed profile (typed restricted fallback to Landlock).",
         "aarch64 builds reproducibly but ships only after a real arm64 realm test (lock shipNote).",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): upstream 0.13.1 (2026-10-14, bug fixes) is still the newest; the newest advisory remains GHSA-pxhw-h44j-8pfx (2026-08-26, <0.12.0); deps-watch found no advisory against the bundled 0.13.0 or the 0.12.0 minimum; bundled 0.13.0 kept.",
         "2026-10-31: 0.13.1 (2026-10-14) is a bug-fix release, no security advisory since 2026-09-29 (last GHSA-pxhw-h44j-8pfx 2026-08-26, <0.12.0); bundled 0.13.0 kept."
       ],
-      "lastReview": "2026-10-31",
-      "nextReview": "2026-11-30"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-01-04"
     },
     "git": {
       "requirement": "git CLI; no version gate yet (proposal: >= 2.45 for --no-lazy-fetch; protocol.allow=never on every path)",
@@ -814,8 +832,11 @@
         }
       ],
       "ownSolution": "None; keep the CLI behind the adapter with a minimum-version check.",
-      "lastReview": "2026-09-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03",
+      "watch": [
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): upstream 2.56.1; GHSA-vp2w-7xxj-jvxr (HIGH, 2026-11-10, CVE-2026-111760): a crafted repository from an attacker-controlled server can overwrite .git during checkout; fixed in 2.50.2, 2.51.3, 2.52.1, 2.53.1, 2.54.1, 2.55.1 and 2.56.1. git is the host's own CLI with no version gate; which deckent paths fetch from a remote server was not checked in this review."
+      ]
     },
     "docker": {
       "requirement": "docker CLI with a unix:/// endpoint; worker image node:24-trixie-slim (tag, not digest)",
@@ -836,10 +857,11 @@
       ],
       "ownSolution": "None; container runtimes stay adapters.",
       "watch": [
-        "Pin the worker image by digest and the provider CLI versions (P1)."
+        "Pin the worker image by digest and the provider CLI versions (P1).",
+        "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): engine 29.10.1 (2026-11-24) is the newest; new moby advisories: GHSA-7cfq-22r6-qp73 (HIGH, insecure-registry fallback through DNS, <29.8.2), GHSA-6jhp-7446-hf7f (HIGH, overlay-network encryption rules after a firewalld reload, <29.9.3), GHSA-vfmq-r373-x89f (MEDIUM, docker cp race through read-only bind mounts, <29.10.1). Docker is the host's own engine, not shipped; the worker uses a local unix:/// endpoint."
       ],
-      "lastReview": "2026-09-29",
-      "nextReview": "2026-11-28"
+      "lastReview": "2026-12-05",
+      "nextReview": "2027-02-03"
     }
   },
   "acceptedRisks": [
