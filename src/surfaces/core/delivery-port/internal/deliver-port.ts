@@ -186,7 +186,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
         verifiedBy: adopted.status === 'adopted' && adopted.verification.status === 'verified' ? adopted.verification.runId : null });
     },
     async verificationRuns(preview) {
-      // Read-only: the scope's Runs seen in the inventory (newest attempts first as the inventory pages them), bounded by `scanRuns`; a Run
+      // Read-only: the scope's Runs seen in the inventory (in the inventory's page order, by attempt id, not by age), bounded by `scanRuns`; a Run
       // qualifies when it has one task of the configured kind and that task is accepted. Commit, profile and criteria are the adoption's checks.
       const kind = (await loadConfig(root, options)).execution?.adoption.verification?.kind;
       // Without a configured kind or a Run reader there is nothing to choose from: say why, never "none exists".

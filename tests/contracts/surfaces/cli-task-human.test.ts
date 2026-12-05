@@ -238,7 +238,7 @@ it('accept: the revision is read before the card; declining writes nothing; a st
 });
 
 function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[];
-  verification?: { required: boolean; kind: string }; verificationRuns?: { runId: string; taskId: string }[]; summary?: boolean; workingTree?: boolean } = {}) {
+  verification?: { required: boolean; kind: string }; verificationRuns?: { runId: string; taskId: string }[]; capped?: number; summary?: boolean; workingTree?: boolean } = {}) {
   const deliverView = { operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', commandId: 'd', title: 'Add the file', resource: 'refs/deckent/delivery/x',
     from: 'base', to: 'cand', files: ['src/a.ts'], added: 1, removed: 0 };
   const preview = { target: { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, identity: {}, files: [{ path: 'src/a.ts', added: 1, removed: 0 }], added: 1, removed: 0,
@@ -251,11 +251,12 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       if (!await answer(deliverView)) throw refuse();
       log.push('delivered'); return { ref: deliverView.resource, commit: 'c0ffee'.repeat(7).slice(0, 40), commandId: 'cli-delivery' };
     },
-    async adopt(_p: unknown, _d: unknown, targetRef: string, commandId: string, answer: (view: unknown) => Promise<boolean>) {
+    async adopt(_p: unknown, _d: unknown, targetRef: string, commandId: string, answer: (view: unknown) => Promise<boolean>, _run?: string, send?: { kind?: string }) {
+      if (send) log.push(`adopt-kind:${send.kind}`);
       if (!await answer({ ...deliverView, operation: 'adopt-integration', resource: targetRef })) throw refuse();
       log.push(`adopted:${targetRef}`); return { targetRef, fromCommit: 'a'.repeat(40), toCommit: 'b'.repeat(40), commandId, verifiedBy: null };
     },
-    async verificationRuns() { log.push('verification-runs'); return { kind: options.verification?.kind ?? 'verify', runs: options.verificationRuns ?? [] }; },
+    async verificationRuns() { log.push('verification-runs'); return { kind: options.verification?.kind ?? 'verify', runs: options.verificationRuns ?? [], ...(options.capped ? { capped: options.capped } : {}) }; },
     ...(options.queue ? { queue: {
       async prepareCurrent(_t: unknown, commandId: string) { log.push('enqueued'); return { commandId, state: options.queue?.state ?? 'awaiting-confirmation', target: { kind: 'git-ref', id: 'refs/heads/main' },
         display: { labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.next.prepare-current' }, basis: null,
@@ -293,6 +294,13 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
     'Delivered commit c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff at refs/deckent/delivery/x. Source HEAD, index and working files are unchanged.',
     'Adoption needs an accepted review Run on this commit; none exists yet. Delivered, not adopted (--delivery-command-id cli-delivery).',
   ]);
+  // A capped search never says that none exists; with candidates the card says the search stopped at its limit; the chosen Run's adoption carries the listed kind.
+  const cappedNone = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'exit'], { ...required, capped: 200 });
+  expect(cappedNone.printed[1]).toBe('Adoption needs an accepted review Run on this commit; none was found before the search stopped at its limit of 200 Runs of this scope, and one may still exist (name it with --verification-run). Delivered, not adopted (--delivery-command-id cli-delivery).');
+  const cappedPick = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'run:review-run', 'yes', 'exit'],
+    { ...required, capped: 200, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });
+  expect(cappedPick.cards[4]!.body).toEqual(['The search stopped at its limit of 200 Runs of this scope; more accepted Runs of kind review may exist in the scope and are not listed here.']);
+  expect(cappedPick.log).toEqual(['preview', 'delivered', 'verification-runs', 'adopt-kind:review', 'adopted:refs/heads/main']);
   const unselected = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', null, null],
     { ...required, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });
   expect(unselected.cards[4]).toMatchObject({ title: 'Which accepted review Run verifies this commit?',

@@ -370,10 +370,15 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
         files: [], added: 0, removed: 0, source: 'SRC', base: BASE, proposal: 'PROP', outOfScope: [], adoptionTargets: [], verification: null } as DeliveryPreview };
     const texts = (preview: DeliveryPreview, locale: 'en' | 'tr') => deliveryLines({ ...entry, preview }, deliveryWindowLabels(locale)).map(row => row.spans.map(part => part.text).join(''));
     const queued = { ...entry.preview, queueTarget: 'refs/heads/integration', reattempt: true } as const;
-    expect(texts(queued, 'en')).toContain('If the target moves on, deckent re-attempts this once on the new base; your cards still decide.');
-    expect(texts(queued, 'tr')).toContain('Hedef ilerlerse deckent bunu yeni tabanda bir kez yeniden dener; kararı yine kartlarınız verir.');
-    for (const preview of [entry.preview, { ...entry.preview, queueTarget: 'refs/heads/integration' }, { ...entry.preview, reattempt: true } as const])
-      for (const locale of ['en', 'tr'] as const) expect(texts(preview, locale)).not.toContain(deliveryWindowLabels(locale).reattempt);
+    // The ready step names the re-attempt setting this preview read, on or off, and that the first send reads it again with the Attempt and branch.
+    expect(texts(queued, 'en')).toContain('Re-attempt is on in the setting this preview read: if the target moves on, deckent re-attempts this once on the new base. The setting is read again when it starts; your cards still decide.');
+    expect(texts(queued, 'tr')).toContain('Bu önizlemenin okuduğu ayarda yeniden deneme açık: hedef ilerlerse deckent bunu yeni tabanda bir kez yeniden dener. Ayar başladığında yeniden okunur; kararı yine kartlarınız verir.');
+    expect(texts({ ...entry.preview, queueTarget: 'refs/heads/integration' }, 'en')).toContain('Re-attempt is off in the setting this preview read: no re-attempt is asked. The setting is read again when it starts.');
+    expect(texts({ ...entry.preview, queueTarget: 'refs/heads/integration' }, 'tr')).toContain(deliveryWindowLabels('tr').previewNoReattempt);
+    for (const preview of [entry.preview, { ...entry.preview, reattempt: true } as const]) for (const locale of ['en', 'tr'] as const) {
+      const words = deliveryWindowLabels(locale);
+      for (const shown of [words.reattempt, words.previewReattempt, words.previewNoReattempt]) expect(texts(preview, locale)).not.toContain(shown);
+    }
     // B22-8 (a, b): before any ticket exists the queue preview says that y prepares a queue ticket and that its Attempt and branch are read again when it
     // starts (naming the branch read now); never the direct delivery's "where" or the summary's yes/no line.
     for (const locale of ['en', 'tr'] as const) {
@@ -381,7 +386,7 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
       expect(prepared).toContain(fillTemplate(words.queueWhere, { target: 'refs/heads/integration' })); expect(prepared).not.toContain(words.where);
       expect(prepared.filter(row => /^(Yes|Evet): /u.test(row))).toEqual([]);
     }
-    expect(fillTemplate(WORDS.queueWhere, { target: 'refs/heads/integration' })).toMatch(/^Yes prepares a queue ticket[^]*read again when it starts \(now refs\/heads\/integration\)/u);
+    expect(fillTemplate(WORDS.queueWhere, { target: 'refs/heads/integration' })).toMatch(/^Yes prepares a queue ticket[^]*when it starts, the Attempt, the branch and the re-attempt setting are read again \(branch now refs\/heads\/integration\)/u);
     // R9p: working-tree mode names the file write instead of the reference; a preview without an integration check (delivered) names no base or source.
     const files = { ...entry.preview, workingTree: true } as const, words = deliveryWindowLabels('tr');
     expect(texts(files, 'tr')).toContain(words.whereFiles); expect(texts(files, 'tr')).not.toContain(words.where);
@@ -1185,14 +1190,15 @@ it('routes a registered target into the queue and asks each exact batch card wit
 const ticket = (id: string, target: string) => targetQueueViewSchema.parse({ schemaVersion: 1, commandId: id, identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'b', generation: 1, layoutRevision: 'l' },
   operation: 'delivery', target: { kind: 'git-ref', id: target }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version',
     prepareActionKey: 'queue.git.prepare' }, state: 'queued', outcome: null, revision: 0, observedAt: Date.now(), freshness: 'last-known', position: 1, nextAction: 'wait-service', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
-it('shows the re-attempt line in the window frame before the y that enqueues; without it the frame stays as before', async () => {
+it('shows the re-attempt setting this preview read, on or off, in the window frame before the y that enqueues', async () => {
   for (const reattempt of [true, false]) {
     const h = harness(), originalPreview = h.port.preview, enqueued: string[] = [];
     h.port.preview = async target => ({ ...await originalPreview(target), queueTarget: 'refs/heads/integration', ...(reattempt ? { reattempt: true as const } : {}) });
     h.port.queue = { async reattempt() { return reattempt; }, async prepareCurrent(_target, id) { enqueued.push(id); throw new Error('queue-recorded'); }, async inspect() { return null; }, async confirm() { throw new Error('must-not-confirm'); } };
     // The ready preview (its file row), not the loading frame, is what the person reads before y.
     await admit(h); h.set(awaiting()); await until(() => frame(h).includes(windowTitle) && frame(h).includes('note.txt') && frame(h).includes('DECIDE-HINT'), 'delivery ready');
-    expect(squeeze(frame(h)).includes(squeeze(WORDS.reattempt))).toBe(reattempt); expect(enqueued).toEqual([]);
+    expect(squeeze(frame(h))).toContain(squeeze(reattempt ? WORDS.previewReattempt : WORDS.previewNoReattempt));
+    expect(squeeze(frame(h)).includes(squeeze(reattempt ? WORDS.previewNoReattempt : WORDS.previewReattempt))).toBe(false); expect(enqueued).toEqual([]);
     await press(h, CTRL_O); await press(h, 'y'); await until(() => frame(h).includes('queue-recorded'), 'enqueue reached');
     expect(enqueued).toHaveLength(1); expect(h.calls).not.toContain('prepare'); expect(h.calls).not.toContain('publish');
   }

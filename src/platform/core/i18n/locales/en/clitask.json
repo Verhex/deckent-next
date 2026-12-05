@@ -88,6 +88,7 @@
   "cli.task.menu.adopt.verifyRow": "Run {run} · task {task}",
   "cli.task.menu.adopt.withoutVerification": "Adopt without verification",
   "cli.task.menu.adopt.noVerification": "Adoption needs an accepted {kind} Run on this commit; none exists yet. Delivered, not adopted (--delivery-command-id {command}).",
+  "cli.task.menu.adopt.noVerificationCapped": "Adoption needs an accepted {kind} Run on this commit; none was found before the search stopped at its limit of {count} Runs of this scope, and one may still exist (name it with --verification-run). Delivered, not adopted (--delivery-command-id {command}).",
   "cli.task.menu.adopt.done": "Adopted: {target} moved from {from} to {to}; {verification}. Roll back with --adoption-command-id {command}.",
   "cli.task.menu.adopt.verifiedBy": "verified by Run {run}",
   "cli.task.menu.adopt.notVerified": "basis: the recorded task acceptance, not a verification",

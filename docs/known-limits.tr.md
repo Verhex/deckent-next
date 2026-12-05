@@ -945,7 +945,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.3 için planlı: tutulan bir komutu oturum içinde bırakmak,
   yalnız deckent kaydı o komutun hiç başlamadığını gösterdiğinde sunulur; aşağıdaki yeniden başlatma yoluyla birlikte). Yeniden başlatmadan sonra kimlik gider: pencere komutu artık tutmaz ve hâlâ
   teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir (önceki komutunu deckent kaydının başlamış ama
-  bitmemiş gösterdiği bir referans teslimi de sunulur ve o yeni komut, önceki yazılmış olsa bile kendi teslim referansını yazar; böyle bir teslimin yeni gibi sunulmaması beta.2.3 için planlı); bir referansa
+  bitmemiş gösterdiği bir referans teslimi de sunulur ve o yeni komut, kişi, yetki, aday ve kaynak
+  kontrollerinden geçerse önceki yazılmış olsa bile ikinci bir teslim referansı yazabilir; böyle bir teslimin yeni gibi sunulmaması beta.2.3 için planlı); bir referansa
   teslim edilmiş ama dalı ilerletilmemiş bir sonuç dala alma adımında sunulur, orada yeni bir komut için dal seçimi, kişi
   kontrolü ve kurulum doğrulama yapılandırmışsa bir doğrulama adımı gerekir (doğrulama isteğe bağlıysa bu adım doğrulama işi
   olmadan dala almayı da sunar); dosyalarınıza teslim edilmiş bir sonuç, teslim kipi okunduktan sonra yeniden sunulmaz (okuma
@@ -954,16 +955,16 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   gösterilmiyorken yeniden okur.
   *Yol:* aynı terminal oturumunda `/deliver` ile sonuçlandırın (kendi adımında `y` aynı komutu yineler; deckent uygulanmış bir
   komutu iki kez uygulamaz, sonucunu yeniden verir); terminali yalnız hep başarısız olan bir komutu bırakmak için yeniden
-  başlatın.
+  başlatın; yeniden başlatma o komutun olası önceki etkisini sonuçlandırmaz.
 - **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
   çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da `r`) çözer; hazır
-  adım bunu söyler ve okuduğu dalı adlandırır, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk
+  adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk
   onayından sonra pencere, onayın döndürdüğü sonuçları (ulaştığı her bilet için birer tane; erken bir durma ardındaki biletler
   için sonuç döndürmez) saklar ve onları tuttuğu ve o sonucun hiçbir komutu tutulmadığı sürece, hangi çağrı başarısız olmuş
   olursa olsun, o pencerenin her başarısız adımında gösterir. Başarısız bir adım `r`'ye basmayı yalnız biletin son okunan hâli
-  hizmeti ya da bir uzlaştırmayı beklerken ya da bilet artık hiç okunamadığında söyler. Doğrulama adımının iş listesi kapsamın
-  en fazla en yeni 200 işini okur ve bunu söyler; daha eski kabul edilmiş bir iş orada listelenmez (`deckent task
-  integration-adopt --verification-run` onu doğrudan adlandırır).
+  hizmeti ya da bir uzlaştırmayı beklerken ya da bilet artık hiç okunamadığında söyler. Doğrulama adımının iş araması kapsamda
+  200 işlik bir sınırda durur (işler yaşa göre seçilmez) ve bu sınıra ulaştığını söyler; kapsamda başka kabul edilmiş işler olabilir ve
+  orada listelenmez (`deckent task integration-adopt --verification-run` birini doğrudan adlandırır).
 - **Çalışma ağacına teslimin (tek kişilik proje) açık sınırları var.** Çalışma hedefi ve dala alma hedefi yoksa teslimde "evet"
   dosyalarınıza yazar (`execution.deliveryMode`; Git referans yolunda kalmak için `reference` yapın). Yalnız Linux'ta ve yalnız proje
   klasörü deponun en üst klasörüyken çalışır; aksi hâlde çalışma başlamadan reddedilir (`PATCH_WORKING_TREE_UNSUPPORTED`,

@@ -22,7 +22,7 @@ export interface DeliveryWindowLabels {
    * files) and the block placed ABOVE an exact consent card. No shadow line exists here. */
   readonly cardSummary?: { lines(summary: DeliverySummary | null, brief: boolean, ownActions?: boolean): readonly string[]; consent(summaries: readonly (DeliverySummary | null)[]): readonly string[] };
   readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string;
-  readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly hints: string;
+  readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
   readonly working: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
@@ -50,7 +50,7 @@ export interface DeliveryWindowLabels {
    * `{attempt}`), and the heading of the adoption request a held adoption's y repeats. Round 8: the heading of the worker's earlier patch (`{attempt}`, its
    * stat), and the line naming the Attempt a command or ticket names (`{sent}`) when the evidence shown is another's (`{shown}`). */
   readonly ticketReading: string; readonly heldChecking: string; readonly heldSummary: string; readonly heldAdopt: string; readonly earlierPatch: string; readonly otherAttempt: string;
-  /** B22-8: a queue preview's ready step (what y prepares, its branch read again when it starts) and keys, the loading row of an already-delivered result,
+  /** B22-8: a queue preview's ready step (what y prepares, its Attempt, branch and re-attempt setting read again when it starts) and keys, the loading row of an already-delivered result,
    * a ticket's yes while it awaits confirmation, a declined adoption card of a recorded delivery, and a verification Run list that hit its read bound. */
   readonly queueWhere: string; readonly queueHints: string; readonly loadingDelivered: string; readonly ticketYes: string; readonly adoptDeclined: string;
   readonly verifyCapped: string; readonly verifyCappedNone: string;
@@ -740,12 +740,13 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     rows.push(line(fillTemplate(labels.summary, { count: preview.files.length, added: preview.added, removed: preview.removed })), ...fileRows(preview));
     // DW: a fresh step's yes/no (what a yes writes, that a no writes nothing) is never a held command's: its effect may already have happened.
     if (!delivered && !entry.uncertain) {
-      // B22-8: a queue preview's y prepares a queue ticket only (its Attempt and branch read again when it starts); publication and adoption ask their own cards.
+      // A queue preview's y prepares a queue ticket only (its Attempt, branch and re-attempt setting read again when it starts); publication and adoption ask their own cards.
       const queued = preview.queueTarget;
       if (preview.summary !== undefined && labels.cardSummary) rows.push(...labels.cardSummary.lines(preview.summary, true, preview.workingTree === true || queued !== undefined).map(value => line(value)));
       rows.push(line(queued !== undefined ? fillTemplate(labels.queueWhere, { target: queued }) : preview.workingTree ? labels.whereFiles : labels.where, { role: 'muted' }));
       if (queued === undefined && !preview.workingTree && preview.adoptionTargets.length) rows.push(line(fillTemplate(labels.adoptionLater, { targets: preview.adoptionTargets.join(', ') }), { role: 'muted' }));
-      if (preview.queueTarget && preview.reattempt) rows.push(line(labels.reattempt, { role: 'muted' }));
+      // The re-attempt intent shown is the setting this preview read; the first send reads it again (deliver-port prepareCurrent), on or off.
+      if (queued !== undefined) rows.push(line(preview.reattempt ? labels.previewReattempt : labels.previewNoReattempt, { role: 'muted' }));
     }
   }
   if (stage.kind === 'working' || stage.kind === 'adopting') rows.push(line(stage.kind === 'working' ? labels.working : labels.adopting, { role: 'accent' }));

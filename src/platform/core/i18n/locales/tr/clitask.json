@@ -88,6 +88,7 @@
   "cli.task.menu.adopt.verifyRow": "Koşum {run} · görev {task}",
   "cli.task.menu.adopt.withoutVerification": "Doğrulamasız benimse",
   "cli.task.menu.adopt.noVerification": "Benimseme bu commit üzerinde kabul edilmiş bir {kind} koşumu ister; henüz yok. Teslim edildi, benimsenmedi (--delivery-command-id {command}).",
+  "cli.task.menu.adopt.noVerificationCapped": "Benimseme bu commit üzerinde kabul edilmiş bir {kind} koşumu ister; arama bu kapsamda {count} işlik sınırına ulaşıp durmadan önce bulunamadı, yine de olabilir (--verification-run ile adlandırın). Teslim edildi, benimsenmedi (--delivery-command-id {command}).",
   "cli.task.menu.adopt.done": "Benimsendi: {target} {from} → {to} taşındı; {verification}. Geri almak için --adoption-command-id {command}.",
   "cli.task.menu.adopt.verifiedBy": "{run} koşumuyla doğrulandı",
   "cli.task.menu.adopt.notVerified": "dayanak: kayıtlı görev kabulü, doğrulama değil",

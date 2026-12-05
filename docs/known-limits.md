@@ -949,24 +949,24 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
   offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
   still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
-  deckent's record shows started but not finished is offered too, and that new command writes its own delivery reference even
-  if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
+  deckent's record shows started but not finished is offered too, and that new command, once it passes the person, authority,
+  candidate and source checks, can write a second delivery reference even if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
   a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
   when the installation configures verification, a verification step (where optional verification also offers adopting without a
   Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
   an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
   same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
   *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
-  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing.
+  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing; a restart does not settle that command's possible earlier effect.
 - **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
   Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
-  ready step says so and names the branch it read, and the later publication and adoption cards show their exact target. After a
+  ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
   queue confirmation the window keeps the outcomes the confirmation returned (one per ticket it reached; an early stop returns
   none for the tickets after it) and shows them in every failed step of that window while it keeps them and no command of that
   result is held, whichever call failed. A failed step says to press `r` only while the ticket as last read waits on the service
-  or a reconciliation, or when the ticket can no longer be read at all. The verification step's Run list reads at most the
-  newest 200 Runs of the scope and says so; an older accepted Run is not listed there (`deckent task integration-adopt
-  --verification-run` names one directly).
+  or a reconciliation, or when the ticket can no longer be read at all. The verification step's Run search stops at a limit of 200 Runs
+  of the scope (not chosen by age) and says when it reached that limit; more accepted Runs may exist in the scope and are not listed
+  there (`deckent task integration-adopt --verification-run` names one directly).
 - **Working-tree delivery (solo projects) has open limits.** With no work target and no adoption targets, a delivery yes writes
   into your files (`execution.deliveryMode`; set `reference` to keep the Git reference path). It runs only on Linux and only when
   the project folder is the repository's top folder; elsewhere the Run is refused before it starts (`PATCH_WORKING_TREE_UNSUPPORTED`,
