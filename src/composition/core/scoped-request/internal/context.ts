@@ -116,6 +116,11 @@ export async function loadConfiguredProjectIdentity(projectRoot: string, options
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   return accessIdentity(new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs), access);
 }
+/** A background maintenance pass reads the project identity before its first write and creates none: a project folder gone from this path refuses typed. */
+export async function requireConfiguredProjectIdentity(projectRoot: string, options: ConfigLoadOptions = {}) {
+  const read = await loadConfiguredProjectIdentity(projectRoot, options);
+  if (read.status === 'unavailable' && read.reason === 'not-created') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
+}
 export async function loadConfiguredInstallationIdentity(projectRoot: string, options: ConfigLoadOptions = {}, inspected?: Pick<ScopeReadInputs, 'config' | 'inspectSource'>) {
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });
   return readBootstrapIdentity(async () => (await configuredInstallationProjectContext(config, options, undefined, undefined, inspected?.inspectSource)).identity);

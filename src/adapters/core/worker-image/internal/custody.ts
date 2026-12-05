@@ -1,8 +1,8 @@
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ErrorRegistry, writeJsonAtomic } from '#platform/index.js';
+import { ErrorRegistry, makePrivateDirectory, writeJsonAtomic } from '#platform/index.js';
 import { retainedWorkerHistory } from '../../../../../assets/worker-image/receipts.mjs';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { privateDirectory } from './build.js';
@@ -23,7 +23,7 @@ async function readRecord(path: string): Promise<unknown | null> {
 export async function withWorkerBuilder<T>(input: { root: string; packageRoot: string; daemonId: string; instanceId: string; budgetMs: number; signal?: AbortSignal;
   audit: (event: unknown) => Promise<void>; lessee?: string }, run: (custody: { reserve(floor: number, at: string): Promise<WorkerReservation>; retain(receipt: unknown): Promise<void> }) => Promise<T>): Promise<T> {
   const directory = join(input.root, createHash('sha256').update(input.daemonId).digest('hex'));
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(directory);
   await privateDirectory(input.root); await privateDirectory(directory);
   const lock = await withExclusiveFileLock(join(directory, limits.custody.lock), { waitMs: input.budgetMs, pollMs: limits.custody.waitMs, signal: input.signal });
   if (!lock) return refuse('WORKER_IMAGE_BUILDING');
@@ -37,7 +37,7 @@ export async function withWorkerBuilder<T>(input: { root: string; packageRoot: s
     }
     await writeJsonAtomic(ownerPath, { instanceId: input.instanceId, pid: process.pid, startedAt: now, expiresAt });
     published = true;
-    const receipts = join(directory, limits.custody.receipts); await mkdir(receipts, { mode: 0o700, recursive: true }); await privateDirectory(receipts);
+    const receipts = join(directory, limits.custody.receipts); await makePrivateDirectory(receipts); await privateDirectory(receipts);
     return await run({
       async reserve(floor, at) {
         const path = join(directory, limits.custody.counter), value = await readRecord(path) as { highest?: number } | null;

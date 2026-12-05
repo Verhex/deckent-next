@@ -1,10 +1,10 @@
 import { realpathSync, statSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { ShellRealm, ShellRealmRequest, ShellRealmResult } from '#domain/index.js';
 import { BASH_LAUNCH, describeShellWritePosture, fsOpsFor, gitWorktreeRepository, longLivedWritePosture, runShellProcess, sandboxWriteView, sandboxHardFloored, scanGitDirectory, type FsOps,
   type ShellCapabilities, type ShellSandbox, type ShellSandboxLaunchProfile, type ShellSandboxLayout, type ShellSandboxWriteView } from '#adapters/core/host-shell/index.js';
-import { DECKENT_DIR, pathWithin, privateIpcRoot, relativeInside, resolveLocale, t } from '#platform/index.js';
+import { DECKENT_DIR, makePrivateDirectory, pathWithin, privateIpcRoot, relativeInside, resolveLocale, t } from '#platform/index.js';
 import { BUBBLEWRAP_HOME_WALK_MAX_ENTRIES, HOME_CREDENTIAL_REFUSAL, maskHomeCredentials } from './home-credentials.js';
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BUBBLEWRAP_HOME_WALK_MAX_DEPTH, BUBBLEWRAP_HOME_WALK_MAX_ENTRIES } from './home-credentials.js';
 import { BASELINE_IGNORED_DIRS } from '#adapters/core/workspace-read/index.js';
@@ -111,7 +111,8 @@ async function sealedRoots(project: string, roots: readonly string[], environmen
   const real: string[] = [], home = environment['HOME'];
   for (const root of roots) {
     if (!isAbsolute(root)) return { ok: false, reason: `a deckent state root is not absolute (${root})` };
-    try { await mkdir(root, { recursive: true, mode: 0o700 }); real.push(await realpath(root)); }
+    // A service's background pass (a Run's worker) never re-creates its vacated project folder here: the view is refused instead.
+    try { await makePrivateDirectory(root); real.push(await realpath(root)); }
     catch { return { ok: false, reason: `a deckent state root could not be prepared (${root})` }; }
   }
   if (contained && (open || !roots.includes(contained) || !real.includes(contained) || contained === project || !under(project, contained) || under(home ?? '/', contained)))

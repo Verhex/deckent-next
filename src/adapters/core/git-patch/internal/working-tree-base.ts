@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { runBaseRepository, runBasesRoot, type GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
-import { privateDirectory } from '#platform/index.js';
+import { makePrivateDirectory, privateDirectory } from '#platform/index.js';
 import { checkAttrSet, gitBlobOid, hashAlgorithmOf, isPatchExcluded, SnapshotBudget, WorkspacePatchError, type PatchLimits } from '#engine/index.js';
 import { GitCommand } from './git-command.js';
 import { copyPrivateCommit } from './copy-private.js';
@@ -65,7 +65,7 @@ export async function captureWorkingTreeBase(options: GitWorkspaceOptions, run: 
   }
   const staged = (await listed(['ls-files', '-z', '--stage'])).flatMap(entry => entry.startsWith('160000 ') ? [] : [entry.slice(entry.indexOf('\t') + 1)]);
   const paths = [...new Set([...known.keys(), ...staged, ...await listed(['ls-files', '-z', '--others', '--exclude-standard'])])].sort();
-  await mkdir(dirname(repository), { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(dirname(repository));
   const temporary = join(dirname(repository), `.${randomUUID()}`), index = join(temporary, format.baseIndex);
   try {
     await new GitCommand({ ...options, sourceRoot: dirname(repository) }).run(['init', '-q', '--bare', '--template=', `--object-format=${algorithm}`, temporary]);

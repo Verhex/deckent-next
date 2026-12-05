@@ -1,10 +1,10 @@
 import limits from './limits.json' with { type: 'json' };
 import { configuredWorkerBuilder } from './builder.js';
 import { constants } from 'node:fs';
-import { mkdir, open } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ErrorRegistry, loadConfig, prepareProductDirectory, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, loadConfig, makePrivateDirectory, prepareProductDirectory, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
 import { workerConsentBinding, selectWorkerLineage, toolchainUpdateApplies, imageProvidersBehind, insertHistoryLine, planToolchainUpdate, proposeProfileRevisions, type LayeredWorkerRecipe, type WorkerInstallInput, type ProfileRevisionProposal, type ToolchainUpdatePlan } from '#engine/index.js';
 import { buildWorkerImageInHome, readBuiltWorkerLineage, localPrincipalChannel, readWorkerImageSources, type WorkerImageBuildRunner } from '#adapters/index.js';
 import { imagePins, inspectConfiguredToolchainCurrency, type NpmLatestVersionFetcher } from './currency.js';
@@ -20,7 +20,7 @@ export interface ToolchainUpdateDependencies { readonly fetcher?: NpmLatestVersi
   /** Called once a build is certain (plan written, daemon preflight passed), before its context is created: the refresh's durable `updating` marker. */
   readonly onBuild?: (plan: ToolchainUpdatePlan, expiresAt?: string) => void | Promise<void> }
 export async function writeArtifact(directory: string, name: string, value: unknown) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(directory);
   const path = join(directory, name);
   const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try { await handle.writeFile(JSON.stringify(value, null, 2) + '\n'); await handle.sync(); } finally { await handle.close(); }

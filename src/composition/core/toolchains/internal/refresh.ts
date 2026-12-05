@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { startWorkerImageAcquisition } from './acquire.js';
 import { setTimeout as wait } from 'node:timers/promises';
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { CodedError, loadConfig, inspectProductDirectory, prepareProductDirectory, writeJsonAtomic, type ConfigLoadOptions } from '#platform/index.js';
+import { CodedError, loadConfig, inspectProductDirectory, makePrivateDirectory, prepareProductDirectory, withBackgroundWrites, writeJsonAtomic, type ConfigLoadOptions } from '#platform/index.js';
+import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { workerImageBudget, registryLayerHold, REGISTRY_WRITE_ATTEMPTS, unverifiedReason, refreshAuditName, refreshIntervalMs, refreshInProgress, refreshStatus, refreshTriggerAllowed, toolchainRefreshStateSchema, reviseRegistryForProposal, type ToolchainRefreshState, type ToolchainRefreshTrigger } from '#engine/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { updateConfiguredToolchains, writeArtifact, type ToolchainUpdateDependencies } from './update.js';
@@ -31,7 +32,7 @@ export async function inspectToolchainRefresh(projectRoot: string, options: Conf
 export async function isToolchainRefreshInProgress(projectRoot: string, options: ConfigLoadOptions = {}): Promise<boolean> {
   return refreshInProgress(await readToolchainRefreshState(projectRoot, options), Date.now());
 }
-async function writeState(home: string, state: ToolchainRefreshState) { await mkdir(home, { recursive: true, mode: 0o700 }); await writeJsonAtomic(join(home, 'refresh-state.json'), state); }
+async function writeState(home: string, state: ToolchainRefreshState) { await makePrivateDirectory(home); await writeJsonAtomic(join(home, 'refresh-state.json'), state); }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ToolchainRefreshOutcome = Readonly<{ outcome: 'skipped' | 'current' | 'failed' | 'unverified'; event: ToolchainRefreshEvent | null }>;
 export interface ToolchainRefreshDependencies extends ToolchainUpdateDependencies {
   /** Test seam: runs after the registry was read and the revision derived, immediately before the compare-and-set write. */
@@ -59,14 +60,17 @@ async function runRefresh(projectRoot: string, trigger: ToolchainRefreshTrigger,
   // trigger the policy refuses (or one that arrives after the service stopped) leaves no trace either: the gate precedes every write,
   // the product directory included.
   if (!refreshTriggerAllowed(policy, trigger) || !config.execution?.docker || dependencies.signal?.aborted) return Object.freeze({ outcome: 'skipped', event: null });
-  const home = join(await prepareProductDirectory(config.productLayout, 'workspaces'), 'toolchains');
-  const now = dependencies.now ?? (() => new Date().toISOString()); const startedAt = now();
-  const base = { schemaVersion: 1 as const, trigger, startedAt, expiresAt: new Date(Date.parse(startedAt) + workerImageBudget(policy.buildTimeoutMs, config.toolchains.image.consents.at(-1)?.providers.length ?? 1)).toISOString() };
   const emit = async (phase: ToolchainRefreshEvent['phase'], extra: Partial<ToolchainRefreshEvent> = {}) => {
     const event: ToolchainRefreshEvent = Object.freeze({ schemaVersion: 1, event: 'toolchain-refresh', phase, trigger, imageVersion: null, imageId: null, appliedProfiles: 0, code: null, ...extra });
     try { await observer.onToolchainRefresh?.(event); } catch { /* an observer never settles or fails a refresh */ }
     return event;
   };
+  // A project no longer at this path (moved away while the service runs) is reported before the first directory is prepared, and nothing is written.
+  try { await requireConfiguredProjectIdentity(projectRoot, options); }
+  catch (error) { return Object.freeze({ outcome: 'failed', event: await emit('failed', { code: failureCode(error) }) }); }
+  const home = join(await prepareProductDirectory(config.productLayout, 'workspaces'), 'toolchains');
+  const now = dependencies.now ?? (() => new Date().toISOString()); const startedAt = now();
+  const base = { schemaVersion: 1 as const, trigger, startedAt, expiresAt: new Date(Date.parse(startedAt) + workerImageBudget(policy.buildTimeoutMs, config.toolchains.image.consents.at(-1)?.providers.length ?? 1)).toISOString() };
   let result: Awaited<ReturnType<typeof updateConfiguredToolchains>> | null = null; let applied = 0; let configWrite: unknown = null; let code: string | null = null; let dropped = false;
   try {
     // Before any build: a registry a global layer contributes to is never revised automatically (see `registryLayerHold`); no image is built for it.
@@ -127,8 +131,8 @@ async function runRefresh(projectRoot: string, trigger: ToolchainRefreshTrigger,
  */
 export function startToolchainRefresh(projectRoot: string, options: ConfigLoadOptions, observer: ToolchainRefreshObserver, signal: AbortSignal,
   dependencies: ToolchainRefreshDependencies = {}): ToolchainRefreshHandle {
-  const run = (trigger: ToolchainRefreshTrigger) => refreshConfiguredToolchains(projectRoot, trigger, options, { ...dependencies, signal }, observer).catch(() => undefined);
-  const acquisition = startWorkerImageAcquisition(projectRoot, options, signal, { instanceId: randomUUID(), ...(dependencies.runner ? { runner: dependencies.runner } : {}), ...(dependencies.packageRoot ? { packageRoot: dependencies.packageRoot } : {}) });
+  const run = (trigger: ToolchainRefreshTrigger) => withBackgroundWrites(projectRoot, () => refreshConfiguredToolchains(projectRoot, trigger, options, { ...dependencies, signal }, observer)).catch(() => undefined);
+  const acquisition = withBackgroundWrites(projectRoot, () => startWorkerImageAcquisition(projectRoot, options, signal, { instanceId: randomUUID(), ...(dependencies.runner ? { runner: dependencies.runner } : {}), ...(dependencies.packageRoot ? { packageRoot: dependencies.packageRoot } : {}) }));
   const refreshDone = (async () => {
     let intervalMs: number;
     try { intervalMs = refreshIntervalMs((await loadConfig(projectRoot, options)).toolchains.update); } catch { return; }

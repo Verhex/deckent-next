@@ -5,10 +5,10 @@ import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { executionTaskHiddenPaths, FileArtifactStore, GitWorkspaceBroker, GitWorkspacePatchSource, openSqliteInventoryReader, resolveGitWorkTarget, selectWorkTarget, validateExecutionSupervisorProfile, recordedTaskSupervisor, taskProfileObservesWorker, gitDockerAttemptCustody } from '#adapters/index.js';
 import { verifiedPrincipal, AttemptCustodyReleaseApplication, assertSameWorkSource, DispatchPolicyAuthorization, WorkspacePatchApplication, workTargetAttemptAuthorization, type ScopeAccess } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-export async function workspacePatchContext(root: string, input: unknown, options: ConfigLoadOptions, preparing: boolean, access: ScopeAccess, readsTarget = true) {
-  const identity = attemptIdentitySchema.parse(input), context = await loadConfiguredScopeContext(root, identity.scopeId, options, access);
+export async function workspacePatchContext(root: string, input: unknown, options: ConfigLoadOptions, preparing: boolean, access: ScopeAccess, readsTarget = true, firstUse: FirstUse = 'create') {
+  const identity = attemptIdentitySchema.parse(input), context = await loadConfiguredScopeContext(root, identity.scopeId, options, access, undefined, undefined, firstUse);
   const { config, layout, principal } = context, policy = contextPolicySource({ layout, config }), authorization = workTargetAttemptAuthorization(new DispatchPolicyAuthorization(policy), policy, selectWorkTarget(config.execution)?.id ?? null, readsTarget);
   await authorization.authorizeIdentity('read-output', identity, principal);
   if (preparing) await authorization.authorizeIdentity('recover-output', identity, principal);
@@ -25,9 +25,9 @@ export async function workspacePatchContext(root: string, input: unknown, option
   };
   return { ...context, identity, artifacts, authorization, policy, sameWorkSource, verifier: verifiedPrincipal(principal), scopeMode: selectWorkTarget(config.execution)?.scope?.mode ?? 'warn' };
 }
-async function preparePatch(root: string, input: AttemptIdentity, options: ConfigLoadOptions, release: boolean) {
+async function preparePatch(root: string, input: AttemptIdentity, options: ConfigLoadOptions, release: boolean, firstUse: FirstUse) {
   try {
-    const c = await workspacePatchContext(root, input, options, true, 'write'), execution = c.config.execution;
+    const c = await workspacePatchContext(root, input, options, true, 'write', true, firstUse), execution = c.config.execution;
     if (!execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
     const store = await openConfiguredLedger(c, { migration: 'forbid', validate: validateExecutionSupervisorProfile });
     try {
@@ -49,6 +49,6 @@ export async function previewConfiguredWorkspacePatch(root: string, input: Attem
     finally { store.close(); }
   } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
 }
-export const prepareConfiguredWorkspacePatch = (root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}) => preparePatch(root, input, options, true);
+export const prepareConfiguredWorkspacePatch = (root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') => preparePatch(root, input, options, true, firstUse);
 /** Evaluation prepares the delivery patch without releasing execution custody. */
-export const prepareConfiguredEvaluationPatch = (root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}) => preparePatch(root, input, options, false);
+export const prepareConfiguredEvaluationPatch = (root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') => preparePatch(root, input, options, false, firstUse);

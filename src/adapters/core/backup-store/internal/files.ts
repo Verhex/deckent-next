@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { digestPrivateFile, ErrorRegistry, PrivateFileError, readPrivateFile } from '#platform/index.js';
+import { backgroundWouldRecreate, digestPrivateFile, ErrorRegistry, PrivateFileError, readPrivateFile } from '#platform/index.js';
 export const refuse = (code: string, params?: Record<string, string>): never => { throw ErrorRegistry.createError(code, params ? { params } : undefined); };
 /** Reject a link or special file at every existing ancestor (owners are checked by each caller). Same-uid path swapping is outside the trusted host boundary. */
 export async function safePath(path: string): Promise<string> {
@@ -22,7 +22,12 @@ export async function safePath(path: string): Promise<string> {
 export async function ensurePrivateDirectory(path: string): Promise<void> {
   await safePath(path);
   const found = await lstat(path).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-  if (!found) { await privateDirectoryParent(path); await mkdir(path, { mode: 0o700 }); }
+  if (!found) {
+    await privateDirectoryParent(path);
+    // A service's background pass never brings its vacated project folder back (each missing parent above is created through here).
+    if (backgroundWouldRecreate(path)) refuse('MANAGED_FILE_MISSING');
+    await mkdir(path, { mode: 0o700 });
+  }
   await ownerOnlyWritable(path);
 }
 /** Refuses before any write with the exact path and its `chmod 700` next step; an absent directory passes (it is created 0700). */

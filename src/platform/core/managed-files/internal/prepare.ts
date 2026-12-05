@@ -5,6 +5,7 @@ import { dirname, join, parse, relative, resolve, sep } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { productResourcePath, type ProductLayout, type ProductResource } from '#platform/core/host/index.js';
 import companionLimits from './companion-limits.json' with { type: 'json' };
+import { backgroundWouldRecreate } from '#platform/core/utils/index.js';
 
 /** R6 registry: how often, and how far apart, a private companion seen mid-unlink is re-observed before it fails closed. */
 export const COMPANION_LIMITS = Object.freeze({ ...companionLimits });
@@ -78,6 +79,7 @@ async function prepareLocation(layout: ProductLayout, resource: ProductResource,
     let stat = await inspect(cursor);
     if (!stat) {
       if (!create) throw new ManagedFileError('MANAGED_FILE_MISSING');
+      if (backgroundWouldRecreate(cursor)) throw new ManagedFileError('MANAGED_FILE_MISSING');
       try { await mkdir(cursor, { mode: 0o700 }); } catch (error) {
         if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error;
       }

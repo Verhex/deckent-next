@@ -38,7 +38,7 @@ async function openQueueContext(root: string, scopeId: string, options: ConfigLo
   };
   const { app, validate, accepted } = createWorkspaceQueueAdmission(queue, authorization, principal, document.revision, bounds, integrity, { binding: ref => target.binding(ref), now: Date.now,
     async read(identity) { const store = await openAttempts(); return { run: await store.loadRun(identity.scopeId, identity.runId), outputDigest: (await store.loadBoundDispatch(identity))?.patch?.digest ?? null }; } });
-  return { ...context, scopeMode: selected.scope?.mode ?? 'warn', git, limits, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), fence: target.fence.bind(target) }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => describeWorkspaceQueueCandidate(record, queue, await openAttempts(), artifacts, config.artifacts.maxBytes),
+  return { ...context, firstUse, scopeMode: selected.scope?.mode ?? 'warn', git, limits, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), fence: target.fence.bind(target) }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => describeWorkspaceQueueCandidate(record, queue, await openAttempts(), artifacts, config.artifacts.maxBytes),
     close() { for (const writer of writers) writer.close(); db.close(); } };
   } catch (error) { db.close(); throw error; }
 }
