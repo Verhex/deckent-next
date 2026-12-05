@@ -101,8 +101,9 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
   private async writersEnded(resource: CacheRemovalResource) {
     const witness = this.writers; if (witness?.resourceId !== resource.resourceId) return;
     const fence = join(resource.path, witness.fence), until = performance.now() + witness.budgetMs, alive = async (file: string) => {
-      // Withdrawn by its writer after the listing, also while it is being read (its link count drops to zero under the open read): not a writer.
-      const read = await readPinnedFile(file).catch(async () => await lstat(file).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT') ? rejected() : null);
+      // Withdrawn by its writer after the listing, also while it is being read (proven: link count 0 on the open handle, name gone from the same
+      // pinned folder): not a writer. Every other read or identity failure refuses.
+      const read = await readPinnedFile(file, { removedAsAbsent: true }).catch(() => rejected());
       if (!read) return false;
       const record = (() => { try { return JSON.parse(read.bytes.toString('utf8')) as { pid?: unknown; startedAtMs?: unknown } | null; } catch { return null; } })(), pid = record?.pid, started = record?.startedAtMs;
       return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && typeof started === 'number' && Number.isFinite(started) && basename(file).startsWith(`${pid}-`) ? recordedProcessState(pid, started) === 'alive' : rejected(); };
