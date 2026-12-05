@@ -3,7 +3,8 @@ import type { DeliveryWindowLabels } from '#surfaces/core/terminal-delivery/inde
 import { renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 export function queueWindowLabels(locale: Locale): NonNullable<DeliveryWindowLabels['queue']> {
-  return { reprepare: t('queue.window.reprepare', {}, locale), hints: t('queue.window.refresh', {}, locale), waiting: t('queue.window.waiting', {}, locale), missing: t('queue.window.missing', {}, locale),
+  return { reprepare: t('queue.window.reprepare', {}, locale), hints: t('queue.window.refresh', {}, locale), refreshOnly: t('queue.window.refreshOnly', {}, locale),
+    waiting: t('queue.window.waiting', {}, locale), running: t('queue.window.running', {}, locale), missing: t('queue.window.missing', {}, locale),
     card: view => renderQueueConsent(view, locale),
     // DW: the window says only what a ticket's result proves: `published: false` is "publication not confirmed", and its count is of the returned
     // outcomes (an early stop returns none for the rest), never the confirmed batch, and (round 8) a settled ticket keeps the reason it returned with (the

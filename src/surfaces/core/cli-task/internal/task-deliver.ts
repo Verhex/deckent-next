@@ -85,14 +85,14 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   if (!targetRef?.startsWith('ref:')) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return; }
   let verificationRunId: string | undefined;
   if (preview.verification) {
-    const runs = await port.verificationRuns(preview);
+    const { kind, runs } = await port.verificationRuns(preview);
     const options = [...runs.map(run => ({ id: `run:${run.runId}`, label: t('cli.task.menu.adopt.verifyRow', { run: run.runId, task: run.taskId }, locale) })),
       ...(preview.verification.required ? [] : [{ id: 'none', label: t('cli.task.menu.adopt.withoutVerification', {}, locale) }])];
     if (!options.length) {
-      print(t('cli.task.menu.adopt.noVerification', { command: delivered.commandId, kind: preview.verification.kind }, locale));
+      print(t('cli.task.menu.adopt.noVerification', { command: delivered.commandId, kind }, locale));
       return 1;
     }
-    const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind: preview.verification.kind }, locale), body: [], options });
+    const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind }, locale), body: [], options });
     if (!picked) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
     if (picked.startsWith('run:')) verificationRunId = picked.slice(4);
   }

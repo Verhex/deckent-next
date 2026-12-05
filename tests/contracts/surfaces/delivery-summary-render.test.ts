@@ -1,7 +1,15 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AUTONOMY_HOLD_REASONS, DELIVERY_MODEL_VERDICTS, DELIVERY_RISK_FLAGS, DELIVERY_SUMMARY_ACTIONS, deliverySummarySchema, targetQueueViewSchema,
-  type DeliverySummary } from '#engine/index.js';
-import { MESSAGE_KEYS } from '#platform/index.js';
+  type DeliverySummary, type QueueConsent } from '#engine/index.js';
+import { ErrorRegistry, MESSAGE_KEYS } from '#platform/index.js';
+import { deliveryLines } from '#surfaces/core/terminal-delivery/index.js';
+import { terminalDeliveryPort, type DeliveryPreview } from '#surfaces/core/delivery-port/index.js';
+import { deliveryWindowLabels } from '#surfaces/core/work-labels/index.js';
+import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
+import { homeEnv } from '../support/host-platform.js';
 import { consentSummaryLines, consentSummaryOperation, queueSummaryRequest, readConsentSummaries, renderAutonomyShadow, renderDeliverySummary, summaryListCells,
   DELIVERY_RENDER_LIMITS } from '#surfaces/core/delivery-summary/index.js';
 
@@ -141,5 +149,104 @@ describe('delivery card helpers (alpha.53 A3)', () => {
     expect(cells).toMatchObject({ risk: 'küçük', shadow: 'teslim ederdi' });
     expect(summaryListCells(summary({ risk: { ...summary().risk, class: 'other' } }), { verdict: 'would-hold', reasons: ['size-unknown'] }, 'en')).toMatchObject({ risk: 'other', shadow: 'would hold' });
     expect(summaryListCells(null, null, 'en')).toEqual({ title: '—', risk: '—', shadow: '—' });
+  });
+});
+
+// The delivery window's summary rows (moved from terminal-delivery-window.test.ts, which keeps the window's interaction rows).
+const BASE = 'b'.repeat(40), COMMIT = 'c'.repeat(40), REF = `refs/deckent/deliveries/${'d'.repeat(64)}`, WORDS = deliveryWindowLabels('en');
+// alpha.53 A3 (TESLIM-KARTI-OZET): the window and its port carry the shared summary ABOVE every exact card; no shadow line ever reaches a consent card.
+describe('delivery card summaries in the window and its port (alpha.53 A3)', () => {
+  const target = { key: 'k', scopeId: 's', runId: 'r', taskId: 'task', title: 't' }, identity = { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 };
+  const preview: DeliveryPreview = { target, identity, files: [{ path: 'note.txt', added: 1, removed: 1 }], added: 1, removed: 1, source: 'SRC', base: BASE, proposal: 'PROP',
+    outOfScope: [], adoptionTargets: [], verification: null };
+  const ticket = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'q1', identity, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/integration' },
+    display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
+    state: 'awaiting-confirmation', outcome: null, revision: 1, observedAt: 1, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'human',
+    basis: { observed: 'o', effective: 'e', candidate: 'c' }, verification: null, evidenceRefs: [], reason: null });
+  const consent: Omit<QueueConsent, 'capability'> = { schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: 2_000_000_000_000, target: ticket.target, display: ticket.display,
+    items: [{ commandId: 'q1', from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] };
+  const texts = (entry: Parameters<typeof deliveryLines>[0], locale: 'en' | 'tr' = 'en') => deliveryLines(entry, deliveryWindowLabels(locale)).map(row => row.spans.map(part => part.text).join(''));
+  const base = { target, delivered: null, adopted: null, selected: 0 };
+  it('ready: the brief summary (claim, acceptance, checks, model, risk, yes/no) stands above "where"; title and files are the window\'s own rows', () => {
+    const rows = texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, summary: deliverySummaryFixture() } });
+    const claim = rows.findIndex(row => row.startsWith("Worker's own report")), where = rows.indexOf(WORDS.where);
+    expect(claim).toBeGreaterThan(rows.findIndex(row => row.includes('note.txt'))); expect(where).toBeGreaterThan(claim);
+    expect(rows.slice(claim, where).at(-1)).toBe('Yes: the target moves to this result · No: the target stays as it is');
+    // F2-4: a working-tree delivery says yes/no once, in its own sentence (no second "Yes:" from the summary).
+    const tree = texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, workingTree: true, summary: deliverySummaryFixture() } as DeliveryPreview });
+    expect(tree.filter(row => row.startsWith('Yes: '))).toEqual([WORDS.whereFiles]);
+    const files = { ...preview, workingTree: true, summary: deliverySummaryFixture() } as DeliveryPreview, card = { resource: REF, from: BASE, to: 'PREVIEW', files: true }; // DW round 6: a held files card
+    const heldRows = texts({ ...base, stage: { kind: 'ready' }, preview: files, uncertain: 'd1', sent: { delivery: { candidate: 'c1', delivery: 'd1', preview: files, card } } });
+    expect(heldRows).toContain(`The last card answered yes in this terminal: Writes into your files (no commit) · base ${BASE} · preview PREVIEW`); expect(heldRows.filter(row => /Yes: |No: |Written into/u.test(row))).toEqual([]); expect(heldRows).toContain('From the earlier preview of Attempt a#1 (not read again):'); const evidence = heldRows.slice(heldRows.indexOf('From the earlier preview of Attempt a#1 (not read again):') + 1); // DW round 7/8: its evidence, labelled with its Attempt
+    for (const start of ["Worker's own report", 'Accepted · 2 criteria', 'System verification (queue-verify-1)', 'Model channel/model-x', 'Risk: ']) expect(evidence.filter(row => row.startsWith(start)), start).toHaveLength(1);
+    expect(rows.join('\n')).not.toMatch(/Work: |Changed: |Main paths/u);
+    expect(texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, summary: null } })).toContain('Summary: not available (no permission or no record)');
+    // B22-8 (c): loading an already-delivered result names that read, not the patch check.
+    const delivered = { ref: REF, commit: COMMIT, commandId: 'd1' };
+    expect(texts({ ...base, stage: { kind: 'loading' }, preview: null, delivered }).at(-1)).toBe('Reading the delivered result…');
+    // B22-8 (i): a declined or timed-out adoption card of a recorded delivery never says that nothing was written.
+    const declined = texts({ ...base, stage: { kind: 'failed', error: 'DECLINED', code: 'DELIVERY_CONFIRMATION_DECLINED' }, preview: { ...preview, adoptionTargets: ['refs/heads/main'] }, delivered });
+    expect(declined).not.toContain(WORDS.next['DELIVERY_CONFIRMATION_DECLINED']); expect(declined).toContain('No branch moved; delivery d1 stays recorded. /deliver opens its adoption step again.');
+    // B22-8 (j, k): the verification step is headed with the kind its Run list read; a failed read never says that none exists; a capped read says so.
+    const verifying = (verify: NonNullable<Parameters<typeof deliveryLines>[0]['verify']>) => texts({ ...base, stage: { kind: 'verify' }, delivered,
+      preview: { ...preview, adoptionTargets: ['refs/heads/main'], verification: { kind: 'drawn-kind', required: true } }, verify });
+    const listed = verifying({ runs: [], selected: 0, status: '', kind: 'listed-kind', capped: 200 });
+    expect(listed).toContain('Verification for refs/heads/main: choose an accepted Run of kind listed-kind'); expect(listed.join('\n')).not.toContain('drawn-kind');
+    expect(listed).toContain('No accepted Run of kind listed-kind was found among the newest 200 Runs of this scope (at most 200 are read).');
+    expect(verifying({ runs: [], selected: 0, status: 'RUNS-READ-FAILED', kind: 'listed-kind', unread: true }).join('\n')).not.toMatch(/No accepted Run/u);
+    expect(texts({ ...base, stage: { kind: 'ready' }, preview })).toEqual(texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview } }));
+  });
+  it('queue consent: the summary block is above the exact card, the card rows are unchanged and exact, and no shadow words appear', () => {
+    const stage = { kind: 'queue-confirm' as const, view: consent, resolve: () => undefined };
+    const plain = deliveryLines({ ...base, stage, preview: null }, WORDS), withSummary = deliveryLines({ ...base, stage: { ...stage, summaries: [deliverySummaryFixture()] }, preview: null }, WORDS);
+    const card = WORDS.queue!.card(consent).split('\n');
+    expect(withSummary.slice(-card.length).map(row => row.spans.map(part => part.text).join(''))).toEqual(plain.slice(-card.length).map(row => row.spans.map(part => part.text).join('')));
+    expect(withSummary.slice(-card.length).every(row => row.exact)).toBe(true);
+    const shown = withSummary.map(row => row.spans.map(part => part.text).join(''));
+    expect(shown[1]).toBe('Summary (your yes approves the exact card below, nothing else):'); expect(shown[2]).toBe('Work: Login banner fix');
+    expect(shown.join('\n')).not.toMatch(/Rule off|would have/u);
+  });
+  it('queue status: the ticket summary stands above the status card once read; a failed read says its error, the ticket and returned outcomes only; loading names the read', () => {
+    const rows = texts({ ...base, stage: { kind: 'queue' }, preview: null, queue: ticket, queueSummary: deliverySummaryFixture() }, 'tr');
+    expect(rows[1]).toBe('İş: Login banner fix'); expect(rows.indexOf(deliveryWindowLabels('tr').queue!.status(ticket).split('\n')[0]!)).toBeGreaterThan(1);
+    expect(texts({ ...base, stage: { kind: 'queue' }, preview: null, queue: ticket }, 'tr')[1]).not.toBe('İş: Login banner fix');
+    // B22-8 (h): while the ticket awaits confirmation, y opens the exact publication card (the window's own line); the summary's yes/no line is not shown.
+    const awaiting = texts({ ...base, stage: { kind: 'queue' }, preview: null, queue: ticket, queueSummary: deliverySummaryFixture() });
+    expect(awaiting.filter(row => row.startsWith('Yes: '))).toEqual([]); expect(awaiting).toContain(WORDS.ticketYes);
+    expect(texts({ ...base, stage: { kind: 'queue' }, preview: null, queue: { ...ticket, state: 'queued', nextAction: 'wait-service' }, queueSummary: deliverySummaryFixture() })).not.toContain(WORDS.ticketYes);
+    // B22-8 (e): while a confirmation or preparation runs, the step does not say to press r (r reads nothing until that call ends).
+    const running = texts({ ...base, stage: { kind: 'queue-working' }, preview: null, queue: ticket });
+    expect(running.at(-1)).toBe('Waiting for the service or verification…'); expect(running.join('\n')).not.toMatch(/press r/iu);
+    const lostRead = [{ preview, queueResult: 'RETURNED-OUTCOME' }, { preview: null, patch: { ...preview, diffs: [{ path: 'src.js', lines: ['+W'], hidden: 0, unavailable: null }] } }].map(extra => texts({ ...base, stage: { kind: 'failed', error: 'READ-LOST', code: 'QUEUE_UNAVAILABLE', read: true }, queue: ticket, ...extra }).join('\n'));
+    expect(lostRead[0]).toContain('RETURNED-OUTCOME'); for (const shown of lostRead) expect(shown).not.toMatch(/stay unchanged|nothing (more )?was written|note\.txt|src\.js/iu);
+    for (const shown of lostRead) expect(shown).toMatch(/READ-LOST\nIntegration target: refs\/heads\/integration\n[^]*\nQueue q1 · [^\n]* · Awaiting human confirmation · /u); // DW round 8: the error and the ticket as last read
+    // DW round 8: a refused confirmation keeps the earlier preview under its Attempt with no consent or no-write line; a later one keeps the saved outcomes and its typed next step, unless that step says nothing was written; a settled ticket's returned reason stays on its line.
+    const refused = (code: string, extra = {}) => texts({ ...base, stage: { kind: 'failed', error: 'CONFIRM-REFUSED', code }, queue: ticket, preview: { ...preview, summary: deliverySummaryFixture() }, ...extra });
+    const first = refused('QUEUE_UNAVAILABLE'), later = refused('DELIVERY_INTERACTIVE_REQUIRED', { queueResult: 'RETURNED-OUTCOME' }).join('\n'), stale = refused('PATCH_BASE_ADVANCED').join('\n');
+    expect(later).toContain('RETURNED-OUTCOME'); expect(later).toContain('Next: to confirm a new delivery, adoption or rollback, open an unmarked interactive terminal');
+    for (const shown of ['From the earlier preview of Attempt a#1 (not read again):', 'note.txt | +1 -1', 'Risk: small task']) expect(first.find(row => row.startsWith(shown)), shown).toBeDefined();
+    for (const shown of [first.join('\n'), later, stale]) expect(shown).not.toMatch(/stay unchanged|nothing (more )?was written|Yes: |SRC/iu);
+    expect([texts({ ...base, stage: { kind: 'loading' }, preview: null, queue: ticket }).at(-1), texts({ ...base, stage: { kind: 'loading' }, preview: null, uncertain: 'd1' })[1]]).toEqual(['Reading the queue ticket…', 'Checking that a person can answer in this terminal…']);
+    expect(WORDS.queue!.result({ settledPrefix: 1, items: [{ commandId: 'q1', published: true, state: 'settled', reason: 'QUEUE_CONFLICT' }] })).toContain(`q1: settled (published). ${ErrorRegistry.createError('QUEUE_CONFLICT', { locale: 'en' }).message}`);
+  });
+  it('the port reads summaries only with a reader bound: the preview asks for the direct delivery facts, consent asks per ticket, status per ticket', async () => {
+    const asked: unknown[] = [];
+    const reader = async (_root: string, requests: readonly { verificationRunId: string | null }[]) => { asked.push(...requests); return requests.map(() => deliverySummaryFixture()); };
+    const root = mkdtempSync(join(tmpdir(), 'deckent-summary-port-')); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
+    const handlers = (describe?: typeof reader) => ({ inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
+      previewWorkspacePatch: async () => ({ patch: { changes: [] } }), checkWorkspaceIntegration: async () => ({ observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }),
+      prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}),
+      deliveryQueue: { inspectTargetQueue: async () => ({ schemaVersion: 1, record: ticket }) },
+      confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => { await ask(consent); return { settledPrefix: 0, items: [] }; },
+      ...(describe ? { describeDeliverySummaries: describe } : {}) });
+    const options = { env: homeEnv(join(root, 'home')) }, bound = terminalDeliveryPort(root, handlers(reader) as never, options)!, unbound = terminalDeliveryPort(root, handlers() as never, options)!;
+    expect((await bound.preview(target)).summary).toMatchObject({ title: { text: 'Login banner fix' } });
+    expect(asked.shift()).toEqual({ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 });
+    let seen: readonly unknown[] = ['unset'];
+    await bound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return false; });
+    expect(seen).toHaveLength(1); expect(asked.shift()).toMatchObject({ operation: 'deliver', topPaths: 0, target: { id: 'refs/heads/integration', protected: false } });
+    expect(await bound.queue!.summary!(ticket)).toMatchObject({ schemaVersion: 1 }); expect(asked.shift()).toMatchObject({ operation: 'adopt', topPaths: DELIVERY_RENDER_LIMITS.cardTopPaths });
+    expect(await unbound.preview(target)).not.toHaveProperty('summary'); expect(unbound.queue!.summary).toBeUndefined();
+    await unbound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return false; }); expect(seen).toEqual([]);
   });
 });

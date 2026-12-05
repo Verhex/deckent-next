@@ -255,7 +255,7 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       if (!await answer({ ...deliverView, operation: 'adopt-integration', resource: targetRef })) throw refuse();
       log.push(`adopted:${targetRef}`); return { targetRef, fromCommit: 'a'.repeat(40), toCommit: 'b'.repeat(40), commandId, verifiedBy: null };
     },
-    async verificationRuns() { log.push('verification-runs'); return options.verificationRuns ?? []; },
+    async verificationRuns() { log.push('verification-runs'); return { kind: options.verification?.kind ?? 'verify', runs: options.verificationRuns ?? [] }; },
     ...(options.queue ? { queue: {
       async prepareCurrent(_t: unknown, commandId: string) { log.push('enqueued'); return { commandId, state: options.queue?.state ?? 'awaiting-confirmation', target: { kind: 'git-ref', id: 'refs/heads/main' },
         display: { labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.next.prepare-current' }, basis: null,

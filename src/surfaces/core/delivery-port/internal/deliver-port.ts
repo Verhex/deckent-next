@@ -204,7 +204,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
         const task = run?.tasks.length === 1 ? run.tasks[0] : undefined;
         if (run && task && task.kind === kind && task.phase === 'accepted') found.push(Object.freeze({ runId, taskId: task.id }));
       }
-      return Object.freeze(found);
+      return Object.freeze({ kind, runs: Object.freeze(found), ...(runIds.size >= PORT.scanRuns ? { capped: PORT.scanRuns } : {}) });
     },
   };
 }

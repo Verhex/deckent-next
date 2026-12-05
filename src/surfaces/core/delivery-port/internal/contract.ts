@@ -42,6 +42,8 @@ export type AdoptionOutcome = Readonly<{ targetRef: string; fromCommit: string; 
 /** An accepted Run of the configured verification kind with one task (the bar's shape). Whether it ran on this delivered commit and meets the
  * criteria is decided by the adoption application, never by this list. */
 export type VerificationCandidate = Readonly<{ runId: string; taskId: string }>;
+/** B22-8: the candidates with the kind they were read for and, when the read stopped at its bound, that bound (older Runs are not listed). */
+export type VerificationRuns = Readonly<{ kind: string; runs: readonly VerificationCandidate[]; capped?: number }>;
 /** DW (owner 11-30): what the Run view lists for one delivery or adoption command of an Attempt, only when it lists that very command applied as that kind
  * for that Attempt. A filtered view proves nothing, so this is shown to the person and never settles or releases a command. */
 export type CommandRecord = Readonly<{ ref: string; commit: string }>;
@@ -87,7 +89,7 @@ export interface TerminalDeliveryPort {
    * `--verification-run`; on a first send its kind is read from the configuration at that moment, a repeat sends the kind of its first send (`send`). */
   adopt(preview: DeliveryPreview, delivery: DeliveryOutcome, targetRef: string, commandId: string, answer: DeliveryAnswer, verificationRunId?: string, send?: AdoptionSend): Promise<AdoptionOutcome>;
   /** Y1: the scope's accepted Runs of the configured verification kind (read-only); empty when none exists yet. */
-  verificationRuns(preview: DeliveryPreview): Promise<readonly VerificationCandidate[]>;
+  verificationRuns(preview: DeliveryPreview): Promise<VerificationRuns>;
   /** DW (read-only, shown only): the Run view's record of one delivery or adoption command of this Attempt; null unless listed applied (absent: no Run reader). */
   record?(identity: AttemptIdentity, kind: 'delivery' | 'adoption', commandId: string): Promise<CommandRecord | null>;
 }

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { targetQueueViewSchema, type QueueConsent, type EffectConfirmationView, type RunView, type TargetBatchExecution } from '#engine/index.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { deliveryLines, shellWord } from '#surfaces/core/terminal-delivery/index.js';
+import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
 import { awaitingDeliveryTargets, deliveredTargets, consentMatches, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryAnswer, type DeliveryFileDiff, type DeliveryPreview,
   type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
@@ -14,7 +15,6 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { homeEnv } from '../support/host-platform.js';
 import { ErrorRegistry, type DeckentError } from '#platform/index.js';
-import { DELIVERY_RENDER_LIMITS } from '#surfaces/core/delivery-summary/index.js';
 import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
 import { prepareAttachmentDirectory } from '#adapters/index.js';
 import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
@@ -134,7 +134,7 @@ function recordingPort(options: PortOptions = {}) {
     },
     async verificationRuns() {
       calls.push('verification-runs'); const all = options.candidates ?? [[]];
-      return all[Math.min(reads++, all.length - 1)]!;
+      return { kind: options.verification?.kind ?? 'verify', runs: all[Math.min(reads++, all.length - 1)]! };
     },
     // BeUser M-32: the retained patch alone (read-only), offered when the check refused.
     ...(options.failPreview ? { async patchOnly(target: { scopeId: string; runId: string; taskId: string }) { calls.push('patch-only');
@@ -257,14 +257,14 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
     const { port: subject, inspected } = port(project(bar), [['r', 'v-ok', 'v-two', 'v-kind'], ['v-failed', 'v-evaluating', 'v-ok', 'v-missing']], {
       r: [task('verify', 'accepted')], 'v-ok': [task('verify', 'accepted')], 'v-two': [task('verify', 'accepted'), task('verify', 'accepted', 'second')],
       'v-kind': [task('coding', 'accepted')], 'v-failed': [task('verify', 'failed')], 'v-evaluating': [task('verify', 'evaluating')] });
-    expect(await subject.verificationRuns(preview)).toEqual([{ runId: 'v-ok', taskId: 'check' }]);
+    expect(await subject.verificationRuns(preview)).toEqual({ kind: 'verify', runs: [{ runId: 'v-ok', taskId: 'check' }] }); // B22-8 (j): the kind it read
     expect(inspected).not.toContain('r'); expect(inspected.filter(id => id === 'v-ok')).toHaveLength(1); // the delivering Run is never read; each Run once
   });
 
   it('stops reading the inventory at the scan bound', async () => {
     const ids = Array.from({ length: 450 }, (_, index) => `v-${index}`), pages = [ids.slice(0, 150), ids.slice(150, 300), ids.slice(300)];
     const { port: subject, inventoryCalls, inspected } = port(project(bar), pages, Object.fromEntries(ids.map(id => [id, [task('verify', 'accepted')]])));
-    expect(await subject.verificationRuns(preview)).toHaveLength(200);
+    const capped = await subject.verificationRuns(preview); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); // B22-8 (k): the bound it hit
     expect(inventoryCalls).toEqual([null, '1']); expect(inspected).toHaveLength(200);
   });
 
@@ -374,6 +374,14 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
     expect(texts(queued, 'tr')).toContain('Hedef ilerlerse deckent bunu yeni tabanda bir kez yeniden dener; kararı yine kartlarınız verir.');
     for (const preview of [entry.preview, { ...entry.preview, queueTarget: 'refs/heads/integration' }, { ...entry.preview, reattempt: true } as const])
       for (const locale of ['en', 'tr'] as const) expect(texts(preview, locale)).not.toContain(deliveryWindowLabels(locale).reattempt);
+    // B22-8 (a, b): before any ticket exists the queue preview says that y prepares a queue ticket and that its Attempt and branch are read again when it
+    // starts (naming the branch read now); never the direct delivery's "where" or the summary's yes/no line.
+    for (const locale of ['en', 'tr'] as const) {
+      const prepared = texts({ ...queued, summary: deliverySummaryFixture() }, locale), words = deliveryWindowLabels(locale);
+      expect(prepared).toContain(fillTemplate(words.queueWhere, { target: 'refs/heads/integration' })); expect(prepared).not.toContain(words.where);
+      expect(prepared.filter(row => /^(Yes|Evet): /u.test(row))).toEqual([]);
+    }
+    expect(fillTemplate(WORDS.queueWhere, { target: 'refs/heads/integration' })).toMatch(/^Yes prepares a queue ticket[^]*read again when it starts \(now refs\/heads\/integration\)/u);
     // R9p: working-tree mode names the file write instead of the reference; a preview without an integration check (delivered) names no base or source.
     const files = { ...entry.preview, workingTree: true } as const, words = deliveryWindowLabels('tr');
     expect(texts(files, 'tr')).toContain(words.whereFiles); expect(texts(files, 'tr')).not.toContain(words.where);
@@ -966,7 +974,7 @@ describe('delivery window on the real Workline', () => {
     h.port.verificationRuns = async (...args) => {
       const runs = await read(...args);
       if (h.calls.filter(call => call === 'verification-runs').length > 1) await refresh;
-      return runs.map(run => ({ ...run }));
+      return { ...runs, runs: runs.runs.map(run => ({ ...run })) };
     };
     await toVerification(h);
     await press(h, DOWN); expect(frame(h)).toMatch(/› Run verify-run-2/u);
@@ -1095,8 +1103,11 @@ it('routes a registered target into the queue and asks each exact batch card wit
     },
   };
   await admit(h); h.set(awaiting()); await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'delivery ready');
-  await press(h, CTRL_O); await press(h, 'y'); await until(() => frame(h).includes('Queued'), 'durable queue state');
+  await press(h, CTRL_O); expect(squeeze(frame(h))).toContain(squeeze(WORDS.queueHints)); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.hints)); // B22-8 (b)
+  await press(h, 'y'); await until(() => frame(h).includes('Queued'), 'durable queue state');
   expect(h.calls).toContain('enqueue'); expect(h.calls).not.toContain('prepare'); expect(h.calls).not.toContain('publish');
+  // B22-8 (e): a ticket that does not await confirmation offers no y.
+  expect(squeeze(frame(h))).toContain(squeeze(WORDS.queue!.refreshOnly)); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.queue!.hints));
   // M1 round 6: a reopened ticket reads afresh; an older read (A) that fails after the reopen's read (B) never replaces B's view.
   let releaseA = () => {}, inspects = 0, aFailed = false; const heldA = new Promise<void>(resolve => { releaseA = resolve; });
   h.port.queue.inspect = async () => { if (++inspects === 1) { await heldA; aFailed = true; throw Object.assign(new Error('STALE-READ'), { code: 'QUEUE_UNAVAILABLE' }); } return view(); };
@@ -1147,14 +1158,27 @@ it('routes a registered target into the queue and asks each exact batch card wit
           items: [commandId, 'terminal-queue-second', 'terminal-queue-third'].map(id => ({ commandId: id, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] })) })) throw new Error('declined');
         lost.port.queue!.inspect = async () => { if (++statusReads === 1) return view(); throw Object.assign(new Error('STATUS-READ-LOST'), { code: 'QUEUE_UNAVAILABLE' }); };
         state = combo.state; return combo.result(commandId); } };
-    await until(() => frame(lost).includes('READY'), 'workline ready'); await type(lost, '/deliver\r', () => frame(lost).includes(WORDS.hints), 'delivery ready');
-    await type(lost, 'y', () => frame(lost).includes(WORDS.queue!.hints), 'ticket shown'); await type(lost, 'y', () => frame(lost).includes('Publish delivery references'), 'publication card'); await type(lost, 'y', () => statusReads === 1 && frame(lost).includes(WORDS.queue!.hints), 'a good status read');
+    await until(() => frame(lost).includes('READY'), 'workline ready'); await type(lost, '/deliver\r', () => frame(lost).includes(WORDS.queueHints), 'delivery ready');
+    await type(lost, 'y', () => frame(lost).includes(WORDS.queue!.hints), 'ticket shown'); await type(lost, 'y', () => frame(lost).includes('Publish delivery references'), 'publication card'); await type(lost, 'y', () => statusReads === 1 && frame(lost).includes(combo.state === 'awaiting-confirmation' ? WORDS.queue!.hints : WORDS.queue!.refreshOnly), 'a good status read');
     await type(lost, 'r', () => frame(lost).includes('STATUS-READ-LOST'), 'a later status read failed');
     const outcomes = combo.lines(commandId).map(squeeze); for (const line of outcomes) expect(squeeze(frame(lost))).toContain(line); expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.where)); // DW round 7: no earlier preview's "where"
     expect(squeeze(frame(lost)).includes(squeeze(WORDS.queue!.waiting))).toBe(combo.waiting); expect(squeeze(frame(lost))).not.toContain('notpublished'); expect(frame(lost)).not.toContain('Confirmed batch');
     await type(lost, ESC, () => !frame(lost).includes(windowTitle) && outcomes.every(line => squeeze(frame(lost)).includes(line)), 'closed: the summary names each returned outcome');
     expect(squeeze(frame(lost))).not.toContain(squeeze(WORDS.queue!.waiting)); expect(squeeze(transcript(lost))).not.toContain('notpublished'); expect(transcript(lost)).not.toContain('Delivery not done');
   }
+  // B22-8 (d): a window closed from its ticket's status step writes the ticket as last read and the outcomes the confirmation returned.
+  const shut = harness({ scopeRuns: [awaiting()] }), shutPreview = shut.port.preview; state = 'awaiting-confirmation'; phase = 0;
+  shut.port.preview = async target => ({ ...await shutPreview(target), queueTarget: 'refs/heads/integration' });
+  shut.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { commandId = id; return view(); }, async inspect() { return view(); }, async confirm(_scope, _command, ask) {
+    if (!await ask({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60000, target: { kind: 'git-ref', id: 'refs/heads/integration' }, display,
+      items: [{ commandId, from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] })) throw new Error('declined');
+    return combos[1]!.result(commandId); } };
+  await until(() => frame(shut).includes('READY'), 'workline ready'); await type(shut, '/deliver\r', () => frame(shut).includes(WORDS.queueHints), 'delivery ready');
+  await type(shut, 'y', () => frame(shut).includes(WORDS.queue!.hints), 'ticket shown'); await type(shut, 'y', () => frame(shut).includes('Publish delivery references'), 'publication card');
+  await type(shut, 'y', () => !frame(shut).includes('Publish delivery references') && frame(shut).includes(WORDS.queue!.hints), 'status step after the confirmation');
+  const beforeShut = transcript(shut).length;
+  await type(shut, ESC, () => !frame(shut).includes(windowTitle), 'closed from the status step');
+  expect(squeeze(transcript(shut).slice(beforeShut))).toContain(squeeze('Returned ticket outcomes: 1 of 2 settled'));
 });
 
 /** A queued ticket of Attempt b#1 (DW round 8: newer than the previewed Attempt a#1). */
@@ -1429,82 +1453,6 @@ describe('read-only diff view in the delivery window', () => {
   });
 });
 
-// alpha.53 A3 (TESLIM-KARTI-OZET): the window and its port carry the shared summary ABOVE every exact card; no shadow line ever reaches a consent card.
-describe('delivery card summaries in the window and its port (alpha.53 A3)', () => {
-  const target = { key: 'k', scopeId: 's', runId: 'r', taskId: 'task', title: 't' }, identity = { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 };
-  const preview: DeliveryPreview = { target, identity, files: [{ path: 'note.txt', added: 1, removed: 1 }], added: 1, removed: 1, source: 'SRC', base: BASE, proposal: 'PROP',
-    outOfScope: [], adoptionTargets: [], verification: null };
-  const ticket = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'q1', identity, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/integration' },
-    display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
-    state: 'awaiting-confirmation', outcome: null, revision: 1, observedAt: 1, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'human',
-    basis: { observed: 'o', effective: 'e', candidate: 'c' }, verification: null, evidenceRefs: [], reason: null });
-  const consent: Omit<QueueConsent, 'capability'> = { schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: 2_000_000_000_000, target: ticket.target, display: ticket.display,
-    items: [{ commandId: 'q1', from: BASE, to: COMMIT, candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'] }] };
-  const texts = (entry: Parameters<typeof deliveryLines>[0], locale: 'en' | 'tr' = 'en') => deliveryLines(entry, deliveryWindowLabels(locale)).map(row => row.spans.map(part => part.text).join(''));
-  const base = { target, delivered: null, adopted: null, selected: 0 };
-  it('ready: the brief summary (claim, acceptance, checks, model, risk, yes/no) stands above "where"; title and files are the window\'s own rows', () => {
-    const rows = texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, summary: deliverySummaryFixture() } });
-    const claim = rows.findIndex(row => row.startsWith("Worker's own report")), where = rows.indexOf(WORDS.where);
-    expect(claim).toBeGreaterThan(rows.findIndex(row => row.includes('note.txt'))); expect(where).toBeGreaterThan(claim);
-    expect(rows.slice(claim, where).at(-1)).toBe('Yes: the target moves to this result · No: the target stays as it is');
-    // F2-4: a working-tree delivery says yes/no once, in its own sentence (no second "Yes:" from the summary).
-    const tree = texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, workingTree: true, summary: deliverySummaryFixture() } as DeliveryPreview });
-    expect(tree.filter(row => row.startsWith('Yes: '))).toEqual([WORDS.whereFiles]);
-    const files = { ...preview, workingTree: true, summary: deliverySummaryFixture() } as DeliveryPreview, card = { resource: REF, from: BASE, to: 'PREVIEW', files: true }; // DW round 6: a held files card
-    const heldRows = texts({ ...base, stage: { kind: 'ready' }, preview: files, uncertain: 'd1', sent: { delivery: { candidate: 'c1', delivery: 'd1', preview: files, card } } });
-    expect(heldRows).toContain(`The last card answered yes in this terminal: Writes into your files (no commit) · base ${BASE} · preview PREVIEW`); expect(heldRows.filter(row => /Yes: |No: |Written into/u.test(row))).toEqual([]); expect(heldRows).toContain('From the earlier preview of Attempt a#1 (not read again):'); const evidence = heldRows.slice(heldRows.indexOf('From the earlier preview of Attempt a#1 (not read again):') + 1); // DW round 7/8: its evidence, labelled with its Attempt
-    for (const start of ["Worker's own report", 'Accepted · 2 criteria', 'System verification (queue-verify-1)', 'Model channel/model-x', 'Risk: ']) expect(evidence.filter(row => row.startsWith(start)), start).toHaveLength(1);
-    expect(rows.join('\n')).not.toMatch(/Work: |Changed: |Main paths/u);
-    expect(texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview, summary: null } })).toContain('Summary: not available (no permission or no record)');
-    expect(texts({ ...base, stage: { kind: 'ready' }, preview })).toEqual(texts({ ...base, stage: { kind: 'ready' }, preview: { ...preview } }));
-  });
-  it('queue consent: the summary block is above the exact card, the card rows are unchanged and exact, and no shadow words appear', () => {
-    const stage = { kind: 'queue-confirm' as const, view: consent, resolve: () => undefined };
-    const plain = deliveryLines({ ...base, stage, preview: null }, WORDS), withSummary = deliveryLines({ ...base, stage: { ...stage, summaries: [deliverySummaryFixture()] }, preview: null }, WORDS);
-    const card = WORDS.queue!.card(consent).split('\n');
-    expect(withSummary.slice(-card.length).map(row => row.spans.map(part => part.text).join(''))).toEqual(plain.slice(-card.length).map(row => row.spans.map(part => part.text).join('')));
-    expect(withSummary.slice(-card.length).every(row => row.exact)).toBe(true);
-    const shown = withSummary.map(row => row.spans.map(part => part.text).join(''));
-    expect(shown[1]).toBe('Summary (your yes approves the exact card below, nothing else):'); expect(shown[2]).toBe('Work: Login banner fix');
-    expect(shown.join('\n')).not.toMatch(/Rule off|would have/u);
-  });
-  it('queue status: the ticket summary stands above the status card once read; a failed read says its error, the ticket and returned outcomes only; loading names the read', () => {
-    const rows = texts({ ...base, stage: { kind: 'queue' }, preview: null, queue: ticket, queueSummary: deliverySummaryFixture() }, 'tr');
-    expect(rows[1]).toBe('İş: Login banner fix'); expect(rows.indexOf(deliveryWindowLabels('tr').queue!.status(ticket).split('\n')[0]!)).toBeGreaterThan(1);
-    expect(texts({ ...base, stage: { kind: 'queue' }, preview: null, queue: ticket }, 'tr')[1]).not.toBe('İş: Login banner fix');
-    const lostRead = [{ preview, queueResult: 'RETURNED-OUTCOME' }, { preview: null, patch: { ...preview, diffs: [{ path: 'src.js', lines: ['+W'], hidden: 0, unavailable: null }] } }].map(extra => texts({ ...base, stage: { kind: 'failed', error: 'READ-LOST', code: 'QUEUE_UNAVAILABLE', read: true }, queue: ticket, ...extra }).join('\n'));
-    expect(lostRead[0]).toContain('RETURNED-OUTCOME'); for (const shown of lostRead) expect(shown).not.toMatch(/stay unchanged|nothing (more )?was written|note\.txt|src\.js/iu);
-    for (const shown of lostRead) expect(shown).toMatch(/READ-LOST\nIntegration target: refs\/heads\/integration\n[^]*\nQueue q1 · [^\n]* · Awaiting human confirmation · /u); // DW round 8: the error and the ticket as last read
-    // DW round 8: a refused confirmation keeps the earlier preview under its Attempt with no consent or no-write line; a later one keeps the saved outcomes and its typed next step, unless that step says nothing was written; a settled ticket's returned reason stays on its line.
-    const refused = (code: string, extra = {}) => texts({ ...base, stage: { kind: 'failed', error: 'CONFIRM-REFUSED', code }, queue: ticket, preview: { ...preview, summary: deliverySummaryFixture() }, ...extra });
-    const first = refused('QUEUE_UNAVAILABLE'), later = refused('DELIVERY_INTERACTIVE_REQUIRED', { queueResult: 'RETURNED-OUTCOME' }).join('\n'), stale = refused('PATCH_BASE_ADVANCED').join('\n');
-    expect(later).toContain('RETURNED-OUTCOME'); expect(later).toContain('Next: to confirm a new delivery, adoption or rollback, open an unmarked interactive terminal');
-    for (const shown of ['From the earlier preview of Attempt a#1 (not read again):', 'note.txt | +1 -1', 'Risk: small task']) expect(first.find(row => row.startsWith(shown)), shown).toBeDefined();
-    for (const shown of [first.join('\n'), later, stale]) expect(shown).not.toMatch(/stay unchanged|nothing (more )?was written|Yes: |SRC/iu);
-    expect([texts({ ...base, stage: { kind: 'loading' }, preview: null, queue: ticket }).at(-1), texts({ ...base, stage: { kind: 'loading' }, preview: null, uncertain: 'd1' })[1]]).toEqual(['Reading the queue ticket…', 'Checking that a person can answer in this terminal…']);
-    expect(WORDS.queue!.result({ settledPrefix: 1, items: [{ commandId: 'q1', published: true, state: 'settled', reason: 'QUEUE_CONFLICT' }] })).toContain(`q1: settled (published). ${ErrorRegistry.createError('QUEUE_CONFLICT', { locale: 'en' }).message}`);
-  });
-  it('the port reads summaries only with a reader bound: the preview asks for the direct delivery facts, consent asks per ticket, status per ticket', async () => {
-    const asked: unknown[] = [];
-    const reader = async (_root: string, requests: readonly { verificationRunId: string | null }[]) => { asked.push(...requests); return requests.map(() => deliverySummaryFixture()); };
-    const root = mkdtempSync(join(tmpdir(), 'deckent-summary-port-')); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
-    const handlers = (describe?: typeof reader) => ({ inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
-      previewWorkspacePatch: async () => ({ patch: { changes: [] } }), checkWorkspaceIntegration: async () => ({ observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }),
-      prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}),
-      deliveryQueue: { inspectTargetQueue: async () => ({ schemaVersion: 1, record: ticket }) },
-      confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => { await ask(consent); return { settledPrefix: 0, items: [] }; },
-      ...(describe ? { describeDeliverySummaries: describe } : {}) });
-    const options = { env: homeEnv(join(root, 'home')) }, bound = terminalDeliveryPort(root, handlers(reader) as never, options)!, unbound = terminalDeliveryPort(root, handlers() as never, options)!;
-    expect((await bound.preview(target)).summary).toMatchObject({ title: { text: 'Login banner fix' } });
-    expect(asked.shift()).toEqual({ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 });
-    let seen: readonly unknown[] = ['unset'];
-    await bound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return false; });
-    expect(seen).toHaveLength(1); expect(asked.shift()).toMatchObject({ operation: 'deliver', topPaths: 0, target: { id: 'refs/heads/integration', protected: false } });
-    expect(await bound.queue!.summary!(ticket)).toMatchObject({ schemaVersion: 1 }); expect(asked.shift()).toMatchObject({ operation: 'adopt', topPaths: DELIVERY_RENDER_LIMITS.cardTopPaths });
-    expect(await unbound.preview(target)).not.toHaveProperty('summary'); expect(unbound.queue!.summary).toBeUndefined();
-    await unbound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return false; }); expect(seen).toEqual([]);
-  });
-});
 
 /** Real Window arming and pinned-directory narrowing; the recording port isolates the transition from worker execution. */
 function permissionTransition(workingTree = true) {
