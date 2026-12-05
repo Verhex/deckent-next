@@ -72,12 +72,12 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
   if (!('apiKeySources' in guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
   const quotaPolicy = nativeQuotaPolicy(), quota: Quota = {};
   let builtinPlugins: readonly string[] = [];
-  let paidExtraUsage: ClaudeRateLimit | null = null, firstOverage: ClaudeRateLimit | null = null; // the notice's delivered fact; the call's first observed one
+  let paidExtraUsage: ClaudeRateLimit | null = null, firstOverage: ClaudeRateLimit | null = null, early: { limit: ClaudeRateLimit; session: unknown } | null = null, session: unknown; // delivered notice; the call's first fact
   let init = false, result: Extract<ClaudeStreamLine, { kind: 'result' }> | null = null;
   return {
     line(raw, signal) {
       const line = parseClaudeStreamLine(raw);
-      if (line.kind === 'init') { const refusal = init ? reject('invalid-response', { refusal: 'guard', field: 'init' }) : initGuard(line, prepared, guards, preflight, runDir); init = true; if (!refusal) builtinPlugins = nativeBuiltinPlugins(line.plugins, guards.plugins)!; return refusal; }
+      if (line.kind === 'init') { const refusal = init ? reject('invalid-response', { refusal: 'guard', field: 'init' }) : initGuard(line, prepared, guards, preflight, runDir); init = true; if (!refusal) builtinPlugins = nativeBuiltinPlugins(line.plugins, guards.plugins)!; session = (line.data as Record<string, unknown>)['session_id']; if (early && (early.session === undefined || early.session === session)) firstOverage ??= early.limit; return refusal; }
       if (line.kind === 'system' && line.subtype === 'api_retry') return reject('invalid-response', { refusal: 'guard', field: 'api_retry' });
       if ((line.kind === 'assistant' || line.kind === 'result') && !init) return reject('invalid-response', { refusal: 'guard', field: 'init' });
       if (line.kind === 'assistant') {
@@ -86,7 +86,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       } else if (line.kind === 'rate-limit') {
         for (const [window, value] of line.windows) if (typeof value.utilization === 'number') quota[window] = { utilizationPermille: Math.round(Math.min(1, Math.max(0, value.utilization)) * PERMILLE), resetsAtMs: ms(value.resetsAt) };
         const limit = classifyClaudeRateLimit(line.info, quotaPolicy, guards.creditsErrors, prepared.paidExtraUsage);
-        if (limit.kind === 'overage') { if (init) firstOverage ??= limit; // kept whatever becomes of the notice
+        if (limit.kind === 'overage') { const named = (line.data as Record<string, unknown>)['session_id']; if (!init) early ??= { limit, session: named }; else if (named === undefined || named === session) firstOverage ??= limit; // the call's fact: first on its own output naming no session but the init one (an earlier line waits for init), whatever the notice did
           const stop = () => reject('http-status', { refusal: 'quota', field: limit.window, subtype: limit.status, resetsAtMs: limit.resetsAtMs, status: null });
           const deliver = prepared.onPaidUsage;
           if (!deliver) return stop();

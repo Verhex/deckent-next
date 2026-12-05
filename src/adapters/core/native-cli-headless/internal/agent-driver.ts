@@ -237,7 +237,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
           } catch (error) { abandonPlanning(); throw error; }
           if (!planning?.active) emitDelta(onDelta, finishRecordStream(stream, known));
           return response;
-          } finally { const first = claude?.observedFacts().paidExtraUsage ?? null, observed = fresh && claude ? nativeCallObservation({ cliVersion: execution.cliVersion, builtinPlugins: claude.builtinPlugins(), paidExtraUsage: first && planning && pin ? { ...first, window: '?' } : first }, text => redactForRecord(text, known)) : null; if (observed) onObservation?.(observed); } // however this (only) send ends; the first paid fact whatever became of its notice, planning-masked as shown
+          } finally { const first = claude?.observedFacts().callPaidExtraUsage ?? null, observed = fresh && claude ? nativeCallObservation({ cliVersion: execution.cliVersion, builtinPlugins: claude.builtinPlugins(), paidExtraUsage: first && planning && pin ? { ...first, window: '?' } : first }, text => redactForRecord(text, known)) : null; if (observed) onObservation?.(observed); } // however this (only) send ends; the first paid fact whatever became of its notice, planning-masked as shown
         },
       });
     },

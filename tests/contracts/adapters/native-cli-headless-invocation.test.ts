@@ -137,11 +137,13 @@ it.skipIf(!sandbox)('invokes an alpha.62-shaped connection without a capacity bi
 
 it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid facts, keeping current rejection bodies, on every ending and whatever becomes of the notice', async () => {
   // The paid fact is the call's first observation, not a notice receipt: a lost, failed or cancelled notice still leaves it; a name equal to a known secret is only counted.
-  for (const end of ['responded', 'guard', 'cancel', 'timeout', 'no-receiver', 'notice-fails', 'cancel-in-notice', 'secret-name'] as const) {
+  for (const end of ['responded', 'guard', 'cancel', 'timeout', 'no-receiver', 'notice-fails', 'cancel-in-notice', 'secret-name', 'notice-before-init'] as const) {
     const controller = new AbortController(); let paid = false;
     const name = end === 'secret-name' ? 'fixture-secret-plugin' : 'fixture-unseen', plugin = { name, path: 'builtin', source: `${name}@builtin` };
-    const prefix = [uiLine(), initLine({ plugins: [plugin] }), rateLimitLine('rejected', { isUsingOverage: true })].map(line => ({ line }));
-    const tail = end === 'responded' || end === 'secret-name' ? [{ line: assistantLine('ok') }, { line: resultLine('ok') }]
+    const paidLine = rateLimitLine('rejected', { isUsingOverage: true }), initialized = initLine({ plugins: [plugin] }), success = end === 'responded' || end === 'secret-name' || end === 'notice-before-init';
+    // A notice delivered before init (same session) is the call's fact once init accepts that session.
+    const prefix = (end === 'notice-before-init' ? [uiLine(), paidLine, initialized] : [uiLine(), initialized, paidLine]).map(line => ({ line }));
+    const tail = success ? [{ line: assistantLine('ok') }, { line: resultLine('ok') }]
       : end === 'guard' ? [{ line: { type: 'system', subtype: 'api_retry' } }] : [{ hang: true }];
     const f = await fixture([...prefix, ...tail], testIsolation, () => {}, true, undefined, { timeoutMs: end === 'timeout' ? 600 : 5000,
       ...(end === 'secret-name' ? { knownSecret: name } : {}), ...(end === 'no-receiver' ? {} : { async onPaidUsage() {
@@ -151,9 +153,10 @@ it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid fact
       } }) });
     const result = await f.app.invoke(f.command, undefined, controller.signal);
     expect(paid).toBe(end !== 'no-receiver');
-    expect(result.receipt.outcome?.state, end).toBe(end === 'responded' || end === 'secret-name' ? 'responded' : end === 'cancel' || end === 'timeout' ? 'unknown' : 'rejected');
+    expect(result.receipt.outcome?.state, end).toBe(success ? 'responded' : end === 'cancel' || end === 'timeout' ? 'unknown' : 'rejected');
     const store = await openSqliteModelInvocationStore(f.path, sqlite, 'forbid');
     const record = (await store.loadInvocation('scope', 'invocation'))!; store.close();
+    if (success) expect(record.content, end).toMatchObject({ kind: 'native-response', response: { native: { headless: { paidExtraUsage: { kind: 'overage' } } } } });
     const db = new DatabaseSync(f.path, { readOnly: true });
     try {
       const bytes = String(db.prepare('SELECT record FROM model_invocation_plan_usage').get()!.record);

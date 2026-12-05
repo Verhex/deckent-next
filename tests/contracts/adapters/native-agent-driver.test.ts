@@ -511,6 +511,14 @@ it('keeps paid extra usage in open native evidence and stops it only on the conf
     for (const ran of [continued, noNotice, throws]) expect(ran.observations).toEqual([expect.objectContaining({ builtinPlugins: { names: [], omitted: 1 },
       paidExtraUsage: expect.objectContaining({ kind: 'overage', status: info.status }) })]);
     expect(JSON.stringify(continued.observations)).not.toContain(secret);
+    // One attribution rule for the stored fact: a paid line naming no session is this call's; one naming another session is shown and the turn
+    // continues as before, but its fact is never stored.
+    for (const named of [null, 's-other']) {
+      const g = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info, session_id: named }] });
+      const turn = await g.start('continue', async () => undefined);
+      expect(await turn.run(), String(named)).toMatchObject({ native: { headless: { paidExtraUsage: { kind: 'overage', status: info.status } } } });
+      expect(turn.observations, String(named)).toEqual(named === null ? [expect.objectContaining({ paidExtraUsage: expect.objectContaining({ kind: 'overage', status: info.status }) })] : []);
+    }
     const stopped = await f.start('stop-at-limit'), result = await stopped.run();
     expect(result.kind).toBe('rejected');
     if (result.kind === 'rejected') expect(readHeadlessRejection(result.evidence)).toMatchObject({ refusal: 'quota', subtype: info.status });

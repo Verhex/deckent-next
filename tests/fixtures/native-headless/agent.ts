@@ -41,7 +41,7 @@ export interface FakeAgentScenario {
   readonly heartbeat?: 'known' | 'foreign';
   readonly thinkingTokens?: boolean;
   /** Claude stream lines emitted right after init. */
-  readonly events?: readonly Record<string, unknown>[];
+  readonly events?: readonly Record<string, unknown>[]; // Claude: `session_id` defaults to the init session; null leaves it out
   /** Claude stream lines emitted after the MCP calls return and before the final result. */
   readonly eventsAfterCalls?: readonly Record<string, unknown>[];
   /** Fields merged into the Claude agent call's final result line (an error result with its provider status). */
@@ -83,7 +83,7 @@ async function main() {
  if (!claude && x.proposalBeforeItem) { const call=x.calls[0]; try { await rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:{callId:'call-early',itemId:'fc-early'}}); } catch {} await new Promise(r=>setTimeout(r,100)); return; }
  if (claude) { await line({...s.init,...x.init,cwd:process.cwd(),model,tools:listed.tools.map(t=>e.bridge.toolPrefix+t.name),mcp_servers:[{name:e.bridge.serverName,status:'connected'}],...(x.pluginMismatch?{plugins:[{name:'unexpected',path:'fixture',source:'fixture'}]}:{})}); await new Promise(r=>setTimeout(r,100)); }
  else { await line(s.codex[0]); await line(s.codex[1]); if(x.nativeItem) { await line({type:'item.started',item:{id:'native-bad',type:x.nativeItem===true?'command_execution':x.nativeItem,command:'unchanged risky request'}}); await new Promise(r=>setTimeout(r,100)); } }
- for (const event of x.events ?? []) await line(claude ? {...event,session_id:'s-1',uuid:'u-ev'} : event);
+ for (const event of x.events ?? []) await line(claude ? (({session_id,...rest})=>session_id===null?rest:{session_id,...rest})({session_id:'s-1',uuid:'u-ev',...event}) : event);
  if (claude && x.thinkingTokens) await line({type:'system',subtype:'thinking_tokens',estimated_tokens:40,estimated_tokens_delta:40,session_id:'s-1',uuid:'u-tt'});
  if (x.hang) { if(claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:'K16-WAITING '}]}}); else await line({type:'item.completed',item:{id:'waiting',type:'agent_message',text:'K16-WAITING '}}); await new Promise(()=>setInterval(()=>{},1000)); }
  if (x.delayMs) await new Promise(r=>setTimeout(r,x.delayMs));
