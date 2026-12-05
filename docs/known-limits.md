@@ -249,22 +249,35 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `terminal.defaultModel` or a `$DECK:` secret reference, every `deckent config` write to it, on either address, is refused (for example
   `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`), although loading by one path name accepts the file; and after a `--global` write of a key the
   file already held, the notice "Saved value is overridden by a later layer (project or environment)." can appear although the new
-  value is in effect. The fix is planned for beta.2.2. *Workaround:* keep the project config and the installation config two separate
+  value is in effect. The fix is planned for beta.2.3. *Workaround:* keep the project config and the installation config two separate
   files: run the project in its own folder, not the home folder, keep `DECKENT_GLOBAL_HOME` outside the project, and do not link or mount
   one config folder onto the other; check the criteria with `deckent memory rollout` before turning a memory phase on.
 - **In that layout, project authority also changes the installation config.** A config write addressed to the project is decided by the
   project's write rule, yet it changes the installation config too. An AI's proposed change is still written only after the person
-  approves exactly that change. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+  approves exactly that change. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
 - **Two names for one config file are also read as two files.** When the two config paths reach one file through a linked parent folder
   or a bind mount, deckent compares the path names, so loading also reads the file as the project config. *Impact:* a setting only the
   installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
-  while the change reaches both. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+  while the change reaches both. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
 - **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
   config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
   person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own
-  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.2. *Workaround:* keep
+  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.3. *Workaround:* keep
   no such link in a folder the AI may write.
+- **A config write checks its file by path, not the folder above it.** deckent checks a config file under its write lock and then
+  replaces it atomically, naming it by its path both times. A process with direct file-system write access to the project's
+  `.deckent` folder or a parent folder (a shell command on the host realm, or the person's own tools) that renames one of those
+  folders in between can redirect that write. The fix for the config write itself is planned for beta.2.3. *Workaround:* do not
+  rename or replace the project's `.deckent` folder or its parent folders while deckent writes a config.
+- **A backup of a one-file config folder archives that file as both layers.** When the project config and the installation config
+  are one file (the layouts above), a backup (v2 set) reads the two config paths separately and archives the whole file as both the
+  installation layer and the project layer; restored into a folder with two config files, that set also fills the project file with
+  it. *Workaround:* restore such a set into a folder of the same layout.
+- **A refused model-use grant keeps its pending lease.** Granting model use to an attached project records a pending lease in the
+  registration before it writes the target's config. When one of those config writes is then refused (for example because the
+  target's config changed meanwhile), the pending lease stays (it grants no model use): the same grant run again continues it, and
+  `deckent terminal attach --lease-revoke <project> --apply` withdraws it.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -356,7 +369,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   variable or imitate a terminal (the SEC-1 limit), so the marker is never a security boundary. Closing a mode keeps the stored full-auto
   entry in the person's bindings but not in effect: every call re-checks the grant.
 - **Person-only decisions: fifteen gaps in beta.2.1.** They were already present before beta.2.1's person-only decision changes and
-  remain after them; their fixes are a separate beta.2.2 card.
+  remain after them; their fixes are a separate card, planned for beta.2.3.
   - Removing your own standing permission with `deckent policy revoke <id>` at a real terminal (also one carrying an AI-agent marker)
     shows only the first target of your `standing-` allow rule but deletes the whole rule, so a hand-written rule that gives only you
     several targets or scopes is removed in full.
@@ -1240,9 +1253,10 @@ in the policy file, as in every other audit record; do not put private text in r
   v75 and the runtime protocol remains v31.
 - **Upgrade in order: beta.2 → beta.2.1 → beta.2.2, without skipping a release.** beta.2 is the reader release; it creates none
   of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except the rebinding audit record
-  and plan-usage v2 for model calls, which beta.2.1 does not write yet; the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
-  The personal secret store wave, delegation that does not travel with a copy, and control of `init identity --new` have
-  readers in beta.2.1 and writers in beta.2.2. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
+  and plan-usage v2 for model calls, which beta.2.1 does not write yet (beta.2 and beta.2.1 already read both); the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
+  beta.2.1 does not read the records of the personal secret store's second wave, of delegation that does not travel with a copy or of
+  control of `init identity --new` (an earlier text said it did): their readers come in beta.2.3 with their designs, and their writers
+  in beta.2.4. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
 - **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
   service). New-format records stay readable, and cancel/revoke, detach and unregister still work. The refused changes are
   listed under “Installation moved”; they need beta.2.1 again. Shared beta.2.1 backups cannot be restored on beta.2; an older

@@ -246,23 +246,37 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (`MEMORY_ROLLOUT_CRITERIA_UNMET`) atlayabilir; dosya yalnız kurulum ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da
   bir `$DECK:` sır referansı) tuttuğunda, tek yol adıyla yükleme dosyayı kabul etse de ona yapılan her `deckent config` yazması, iki
   adreste de, reddedilir (ör. `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`); dosyada zaten olan bir anahtarın `--global` yazmasından sonra da
-  yeni değer geçerli olduğu halde "Kaydedilen değeri sonraki katman (proje veya ortam) eziyor." bildirimi çıkabilir. Düzeltme beta.2.2
+  yeni değer geçerli olduğu halde "Kaydedilen değeri sonraki katman (proje veya ortam) eziyor." bildirimi çıkabilir. Düzeltme beta.2.3
   için planlıdır. *Yol:* proje ayarını ve kurulum ayarını iki ayrı dosya olarak tutun: projeyi ev dizininde değil kendi klasöründe
   çalıştırın, `DECKENT_GLOBAL_HOME`'u projenin dışında tutun ve bir ayar klasörünü diğerine bağlamayın ya da mount etmeyin; bir bellek
   aşamasını açmadan önce ölçütleri `deckent memory rollout` ile kontrol edin.
 - **Bu düzende proje yetkisi kurulum ayarını da değiştirir.** Projeye yönelik bir ayar yazmasına projenin yazma kuralı karar verir, ama
   yazma kurulum ayarını da değiştirir. Bir AI'ın önerdiği değişiklik yine yalnız kişi tam o değişikliği onayladıktan sonra yazılır.
-  Düzeltme beta.2.2 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
+  Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
 - **Aynı ayar dosyasının iki adı iki dosya olarak da okunur.** İki ayar yolu bağlantılı bir üst klasör ya da bir bind mount üzerinden tek
   bir dosyaya çıkıyorsa deckent yol adlarını karşılaştırır; bu yüzden yükleme dosyayı proje ayarı olarak da okur. *Etki:* yalnız kurulum
   ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da bir `$DECK:` sır referansı) o zaman yüklemeyi durdurur
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`); bir ayar yazmasının denetimleri ve onay kartı tek katmanı
-  adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.2 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
+  adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
 - **Bir ayar klasörünün ikinci yol adı korunmaz.** Bu durumlar, AI'ın yazabildiği bir klasörün içinde kurulum klasörüne ya da projenin
   ayar klasörüne giden bir bağlantı gerektirir. *Etki:* AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ayar dosyasını
   bu bağlantı üzerinden yeniden yazabilir. Açık (tam erişimli) bubblewrap görünümünde gerçek ayar klasörleri korunur, bağlantının kendi
   adı korunmaz: oradaki bir komut onu başka yere çevirebilir ve deckent'in o adı kullanan sonraki bir ayar yazması onu izleyebilir.
-  Düzeltme beta.2.2 için planlıdır. *Yol:* AI'ın yazabildiği bir klasörde böyle bir bağlantı tutmayın.
+  Düzeltme beta.2.3 için planlıdır. *Yol:* AI'ın yazabildiği bir klasörde böyle bir bağlantı tutmayın.
+- **Bir ayar yazması dosyasını üstündeki klasöre göre değil yoluna göre denetler.** deckent bir ayar dosyasını yazma kilidi altında
+  denetler, sonra atomik olarak değiştirir ve iki seferde de onu yoluyla adlandırır. Projenin `.deckent` klasörüne ya da bir üst
+  klasörüne doğrudan dosya sistemi yazma erişimi olan bir süreç (host ortamındaki bir kabuk komutu ya da kişinin kendi araçları) bu
+  ikisi arasında o klasörlerden birinin adını değiştirirse o yazmayı başka yere yöneltebilir. Ayar yazmasının kendisi için düzeltme
+  beta.2.3 için planlıdır. *Yol:* deckent bir ayar yazarken projenin `.deckent` klasörünün ya da üst klasörlerinin adını
+  değiştirmeyin ve onları yenisiyle değiştirmeyin.
+- **Tek dosyalı bir ayar klasörünün yedeği o dosyayı iki katman olarak arşivler.** Proje ayarı ile kurulum ayarı tek dosya olduğunda
+  (yukarıdaki düzenler) bir yedek (v2 set) iki ayar yolunu ayrı ayrı okur ve dosyanın tamamını hem kurulum katmanı hem proje katmanı
+  olarak arşivler; iki ayar dosyalı bir klasöre geri yüklendiğinde bu set proje dosyasını da onunla doldurur. *Yol:* böyle bir seti
+  aynı düzendeki bir klasöre geri yükleyin.
+- **Reddedilen bir model kullanım izni bekleyen kirasını tutar.** Bağlı bir projeye model kullanımı vermek, hedefin ayarını yazmadan
+  önce kayıtta bekleyen bir kira kaydeder. Bu ayar yazmalarından biri sonra reddedilirse (örneğin hedefin ayarı bu arada değiştiği
+  için) bekleyen kira kalır (model kullanımı vermez): aynı izin yeniden çalıştırılınca onu sürdürür, `deckent terminal attach
+  --lease-revoke <proje> --apply` onu geri çeker.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.
@@ -357,7 +371,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   taklit edebilir (SEC-1 sınırı); bu yüzden işaret hiçbir zaman güvenlik sınırı değildir.
   Bir kipi kapatmak kişinin kayıtlı tam otomatik seçimini bağlarda tutar ama geçerli kılmaz: her çağrı izni yeniden denetler.
 - **Kişiye ayrılmış kararlar: beta.2.1'de on beş açık.** Bunlar beta.2.1'in kişiye ayrılmış karar değişikliklerinden önce de
-  vardı ve sonrasında da sürer; düzeltmeleri ayrı bir beta.2.2 kartıdır.
+  vardı ve sonrasında da sürer; düzeltmeleri beta.2.3 için planlı ayrı bir karttır.
   - Kendi kalıcı izninizi gerçek bir terminalde (yapay zekâ ajanı işareti taşıyan bir terminal de olabilir) `deckent policy revoke <id>`
     ile kaldırdığınızda önizleme `standing-` önekli izin kuralınızın yalnız ilk hedefini gösterir, ama kuralın tamamı silinir; bu yüzden
     elle yazılmış, yalnız size birden fazla hedef ya da kapsam veren bir kural bütünüyle kaldırılır.
@@ -1240,9 +1254,10 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
 - **Sürüm atlamadan, beta.2 → beta.2.1 → beta.2.2 sırasıyla yükseltin.** beta.2 okuyucu sürümüdür; yeni biçimli bağ, proje
   bağlantısı, denetim veya yerel CLI çağrı gözlemi kayıtlarını oluşturmaz. Bunların yazarları beta.2.1’de gelir; yeniden bağlama denetim kaydı ve model çağrıları için
-  plan-usage v2 bunun dışındadır, beta.2.1 onları henüz yazmaz; ücretli kullanım
-  ayarı ve mevcut yeni biçimli kayıtlardaki dar iptal değişiklikleri açık istisnalardır. Kişisel sır deposu dalgası, kopyayla
-  taşınmayan yetki devri ve `init identity --new` kontrolünün okuyucuları beta.2.1’de, yazarları beta.2.2’de gelir.
+  plan-usage v2 bunun dışındadır, beta.2.1 onları henüz yazmaz (beta.2 ve beta.2.1 ikisini de zaten okur); ücretli kullanım
+  ayarı ve mevcut yeni biçimli kayıtlardaki dar iptal değişiklikleri açık istisnalardır. beta.2.1, kişisel sır deposunun ikinci
+  dalgasının, kopyayla taşınmayan yetki devrinin ve `init identity --new` kontrolünün kayıtlarını okumaz (önceki bir metin okuduğunu
+  söylüyordu): okuyucuları tasarımlarıyla birlikte beta.2.3’te, yazarları beta.2.4’te gelir.
   beta.2.2’den yalnız beta.2.1’e dönülebilir. beta.2 bu sürüm sırasını zorunlu kılamaz.
 - **İleride beta.2.1’den beta.2’ye dönerseniz önce beta.2.1’in tüm süreçlerini durdurun** (terminaller, MCP sunucuları ve runtime
   servisi). Yeni biçimli kayıtlar okunur; cancel/revoke, detach ve unregister çalışır. Reddedilen değişiklikler
