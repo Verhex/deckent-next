@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { chmod, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -86,16 +87,19 @@ it('the CLI bootstrap reaches only the state-root and common units, the CLI and 
       + `process.stdout.write(m.enableDeckentCompileCache([], process.env, process.platform)); await import(${JSON.stringify(pathToFileURL(fresh).href)}); setTimeout(() => {}, ${aliveMs});`], { cwd: home, env: { PATH: process.env['PATH'] ?? '', HOME: home, ...hold ? { HOLD_AT: hold, HOLD_GATE: gate } : {} } });
       let said = ''; child.stdout.on('data', chunk => { said += String(chunk); }); const ended = new Promise(done => child.once('exit', done));
       for (let at = Date.now(); hold && !said && Date.now() - at < 10_000;) await new Promise(done => setTimeout(done, 20));
-      return { said: () => said, ended, release: () => writeFile(gate, 'go') }; };
+      return { said: () => said, ended, pid: child.pid!, release: () => writeFile(gate, 'go') }; };
     const { InstallationCacheRemovalTarget } = await import('#adapters/index.js');   // loaded before the first writer starts its lifetime
     const first = await writer(3000); for (let at = Date.now(); !first.said() && Date.now() - at < 10_000;) await new Promise(done => setTimeout(done, 20));
     expect(first.said()).toBe('enabled');
     const target = new InstallationCacheRemovalTarget('fixture', [{ resourceId: 'compileCache', path: cache, ownershipDigest: 'c'.repeat(64), members: ['^(?:v\\d+\\.\\d+\\.\\d+-[a-z0-9_]+-[0-9a-f]{8}-\\d+|writers(?:\\.[0-9a-f]{16})?)$'] }],
       [], { maxEntries: 10_000, maxDepth: 4 }, async work => work(), undefined, { resourceId: 'compileCache', directory: 'writers', fence: 'removing', budgetMs: 20_000, pollMs: 20 });
+    // Ended means exited: on Linux a process that has exited but whose exit this test process has not read yet is a zombie (`Z`), as the removal sees it.
     let firstEnded = false; void first.ended.then(() => { firstEnded = true; });
+    const exited = (pid: number) => { if (firstEnded || process.platform !== 'linux') return firstEnded;
+      try { return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.startsWith('Z'); } catch { return true; } };
     const at = { kind: target.kind, id: 'compileCache' }, apply = (expectedVersion: string | null) => target.apply({ target: at, operation: { id: 'installation.remove-cache', version: 1 }, idempotencyKey: 'compile', expectedVersion, input: null });
     // The version observed before the first writer's exit-time write: the removal waits for it, then refuses the moved version (nothing removed, fence kept).
-    const refused = apply((await target.observe(at)).version).then(() => 'removed', (error: { code?: string }) => `${error.code}:${firstEnded}`);
+    const refused = apply((await target.observe(at)).version).then(() => 'removed', (error: { code?: string }) => `${error.code}:${exited(first.pid)}`);
     for (let since = Date.now(); Date.now() - since < 10_000;) { try { await stat(join(cache, 'removing')); break; } catch { await new Promise(done => setTimeout(done, 10)); } }
     const late = await writer(0); await late.ended; expect(late.said()).toBe('unavailable');   // started after the fence: no record left, no fill
     expect(await refused).toBe('EFFECT_TARGET_PRECONDITION:true'); expect(await readdir(cache)).toContain('removing');
