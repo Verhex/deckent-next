@@ -33,6 +33,11 @@ async function armed(frame: () => string, hint: string) {
   for (let tries = 0; tries < 50 && !frame().includes(hint); tries++) await settle(20);
   expect(frame()).toContain(hint);
 }
+/** A panel step that loads first shows a loading window that takes every key and acts on none (#186): the next key waits until the step is drawn. */
+async function drawn(frame: () => string, text: string) {
+  for (let tries = 0; tries < 250 && !frame().includes(text); tries++) await settle(20);
+  expect(frame()).toContain(text);
+}
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const instance of mounted.splice(0)) instance.unmount(); vi.useRealTimers(); });
 /** One write per key: an escape sequence (arrows) stays whole, every other character is its own key. */
@@ -364,14 +369,14 @@ describe('owner 108: the confirmation steps of the settings panels are decision 
       preview: async (scopeId, groupId, action) => ({ scopeId, groupId, action, digest: 'digest', lines: [{ label: '', text: `PREVIEW ${groupId}` }], applicable: true, ...(groupId.startsWith('decision:') ? { delegation: true } : {}) }),
       apply: async preview => { applied.push(preview.groupId); return []; } };
     const { element, calls } = panel('policy', { policy: port }), view = mount(element, 100, 30, true);
-    await settle(80);
-    await view.press(`${ENTER}${ENTER}${ENTER}`, 80); // scope → group → grant: the preview, "Approve and apply" highlighted
-    expect(view.frame()).toContain('PREVIEW g1'); await armed(view.frame, 'Enter select');
+    // scope → group → grant: the preview, "Approve and apply" highlighted; each step is chosen once it is drawn.
+    await drawn(view.frame, 'scope-a'); await view.press(ENTER); await drawn(view.frame, 'GROUP-ONE · detail'); await view.press(ENTER);
+    await drawn(view.frame, words.grant); await view.press(ENTER); await drawn(view.frame, 'PREVIEW g1'); await armed(view.frame, 'Enter select');
     await view.press(`/polic${ENTER}`); expect(applied).toEqual([]); expect(view.frame()).toContain('PREVIEW g1'); // text and its Enter chose nothing
-    await view.press(ENTER, 80); expect(applied).toEqual(['g1']);
-    expect(view.frame()).toContain(words.delegations!);
-    await view.press(`${DOWN}${ENTER}`, 80); await view.press(`${ENTER}${ENTER}`, 80); // delegations → the delegation → grant: the y/n preview
-    expect(view.frame()).toContain('PREVIEW decision:d1'); await armed(view.frame, 'y: confirm');
+    await view.press(ENTER); expect(applied).toEqual(['g1']);
+    await drawn(view.frame, words.delegations!); // delegations → the delegation → grant: the y/n preview
+    await view.press(`${DOWN}${ENTER}`); await drawn(view.frame, 'DELEGATE-ONE · detail'); await view.press(ENTER); await drawn(view.frame, words.delegateGrant!);
+    await view.press(ENTER); await drawn(view.frame, 'PREVIEW decision:d1'); await armed(view.frame, 'y: confirm');
     await view.press('/policy'); expect(applied).toEqual(['g1']); // the y inside typed text is text
     await view.press(ENTER); expect(applied).toEqual(['g1']); expect(view.frame()).toContain('PREVIEW decision:d1'); // that Enter is neither yes nor cancel
     await view.press('y', 80); expect(applied).toEqual(['g1', 'decision:d1']); expect(calls.errors).toEqual([]);

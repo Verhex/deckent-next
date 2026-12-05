@@ -101,7 +101,10 @@ export class InstallationCacheRemovalTarget implements EffectTarget {
   private async writersEnded(resource: CacheRemovalResource) {
     const witness = this.writers; if (witness?.resourceId !== resource.resourceId) return;
     const fence = join(resource.path, witness.fence), until = performance.now() + witness.budgetMs, alive = async (file: string) => {
-      const read = await readPinnedFile(file).catch(() => rejected()); if (!read) return false;   // withdrawn by its writer after the listing
+      // Withdrawn by its writer after the listing, also while it is being read (proven: link count 0 on the open handle, name gone from the same
+      // pinned folder): not a writer. Every other read or identity failure refuses.
+      const read = await readPinnedFile(file, { removedAsAbsent: true }).catch(() => rejected());
+      if (!read) return false;
       const record = (() => { try { return JSON.parse(read.bytes.toString('utf8')) as { pid?: unknown; startedAtMs?: unknown } | null; } catch { return null; } })(), pid = record?.pid, started = record?.startedAtMs;
       return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && typeof started === 'number' && Number.isFinite(started) && basename(file).startsWith(`${pid}-`) ? recordedProcessState(pid, started) === 'alive' : rejected(); };
     // The fence first (an existing one of a refused removal must be this user's plain single-link file, mode & 077 == 0); then no new writer fills.

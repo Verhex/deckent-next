@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { chmod, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -86,16 +87,20 @@ it('the CLI bootstrap reaches only the state-root and common units, the CLI and 
       + `process.stdout.write(m.enableDeckentCompileCache([], process.env, process.platform)); await import(${JSON.stringify(pathToFileURL(fresh).href)}); setTimeout(() => {}, ${aliveMs});`], { cwd: home, env: { PATH: process.env['PATH'] ?? '', HOME: home, ...hold ? { HOLD_AT: hold, HOLD_GATE: gate } : {} } });
       let said = ''; child.stdout.on('data', chunk => { said += String(chunk); }); const ended = new Promise(done => child.once('exit', done));
       for (let at = Date.now(); hold && !said && Date.now() - at < 10_000;) await new Promise(done => setTimeout(done, 20));
-      return { said: () => said, ended, release: () => writeFile(gate, 'go') }; };
+      return { said: () => said, ended, pid: child.pid!, release: () => writeFile(gate, 'go') }; };
     const { InstallationCacheRemovalTarget } = await import('#adapters/index.js');   // loaded before the first writer starts its lifetime
     const first = await writer(3000); for (let at = Date.now(); !first.said() && Date.now() - at < 10_000;) await new Promise(done => setTimeout(done, 20));
     expect(first.said()).toBe('enabled');
     const target = new InstallationCacheRemovalTarget('fixture', [{ resourceId: 'compileCache', path: cache, ownershipDigest: 'c'.repeat(64), members: ['^(?:v\\d+\\.\\d+\\.\\d+-[a-z0-9_]+-[0-9a-f]{8}-\\d+|writers(?:\\.[0-9a-f]{16})?)$'] }],
       [], { maxEntries: 10_000, maxDepth: 4 }, async work => work(), undefined, { resourceId: 'compileCache', directory: 'writers', fence: 'removing', budgetMs: 20_000, pollMs: 20 });
+    // Ended means observed ended: its exit event, or on Linux a readable dead state (`Z`/`X`: exited, its exit not yet read by this process) or a
+    // proven absence (no /proc entry). An unreadable state is never taken as ended (as process-liveness reads it).
     let firstEnded = false; void first.ended.then(() => { firstEnded = true; });
+    const exited = (pid: number) => { if (firstEnded || process.platform !== 'linux') return firstEnded;
+      try { return ['Z', 'X'].includes(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)![0]!); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; } };
     const at = { kind: target.kind, id: 'compileCache' }, apply = (expectedVersion: string | null) => target.apply({ target: at, operation: { id: 'installation.remove-cache', version: 1 }, idempotencyKey: 'compile', expectedVersion, input: null });
     // The version observed before the first writer's exit-time write: the removal waits for it, then refuses the moved version (nothing removed, fence kept).
-    const refused = apply((await target.observe(at)).version).then(() => 'removed', (error: { code?: string }) => `${error.code}:${firstEnded}`);
+    const refused = apply((await target.observe(at)).version).then(() => 'removed', (error: { code?: string }) => `${error.code}:${exited(first.pid)}`);
     for (let since = Date.now(); Date.now() - since < 10_000;) { try { await stat(join(cache, 'removing')); break; } catch { await new Promise(done => setTimeout(done, 10)); } }
     const late = await writer(0); await late.ended; expect(late.said()).toBe('unavailable');   // started after the fence: no record left, no fill
     expect(await refused).toBe('EFFECT_TARGET_PRECONDITION:true'); expect(await readdir(cache)).toContain('removing');
@@ -118,5 +123,13 @@ it('the CLI bootstrap reaches only the state-root and common units, the CLI and 
     expect(await removal).toBe('removed'); expect([await readdir(cache), await readdir(dirname(crashed))]).toEqual([['writers'], [`${ended}-1-late`]]);
     // Astra 2876 R1: that leftover is coordination, never a member: the removed cache observes as absent, so a resumed effect proves `applied`.
     expect([await target.inspect(at), await target.lookup(at, 'compile')]).toEqual([{ members: [], unlisted: [], version: null }, { status: 'applied', version: null }]);
+    // Review 3977: only a record proven withdrawn (removed while open) is not a writer. One still under its name that is not this user's single-link
+    // file (here a second link), or records under a linked records folder, refuse the removal.
+    const refuses = () => expect(apply(null)).rejects.toMatchObject({ code: 'EFFECT_TARGET_REJECTED' });
+    const fresh = async () => { await rm(cache, { recursive: true, force: true }); await mkdir(cache, { mode: 0o700 }); };
+    await fresh(); await mkdir(join(cache, 'writers'), { mode: 0o700 }); const linked = join(cache, 'writers', `${process.pid}-1-linked`);
+    await writeFile(linked, '{}', { mode: 0o600 }); await link(linked, join(home, 'second-link')); await refuses();
+    await fresh(); const elsewhere = join(home, 'records-elsewhere'); await mkdir(elsewhere, { mode: 0o700 });
+    await writeFile(join(elsewhere, `${process.pid}-1-elsewhere`), '{}', { mode: 0o600 }); await symlink(elsewhere, join(cache, 'writers')); await refuses();
   } finally { await rm(home, { recursive: true, force: true }); }
 });

@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFile, chmod, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import * as fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+// A pass-through `open` the withdrawal case below steps into (the pinned read's own open of the file).
+vi.mock('node:fs/promises', async importOriginal => { const actual = await importOriginal<typeof import('node:fs/promises')>(); return { ...actual, open: vi.fn(actual.open) }; });
 import { digestFile } from '#adapters/core/backup-store/index.js';
 import { digestPrivateFile } from '#platform/core/utils/index.js';
 import { lineCut, pathWithin, privateDirectory, privateFile, readPinnedFile, readPrivateFile, relativeInside, removePinnedFile, restorePinnedFile } from '#platform/index.js';
@@ -21,7 +24,20 @@ it.skipIf(process.platform !== 'linux')('removes only the bound file through its
     await rename(owned, `${owned}-moved`); await symlink(outside, owned);
     await expect(removePinnedFile(file, bound)).rejects.toMatchObject({ reason: 'unsafe' });
     expect(await readFile(join(outside, 'member'), 'utf8')).toBe('OUTSIDE');
+    // Review 3977: `removedAsAbsent` reads only a file proven removed while open (link count 0, its name gone from the same pinned folder) as absent;
+    // under a linked parent it is still refused.
+    await expect(readPinnedFile(file, { removedAsAbsent: true })).rejects.toMatchObject({ reason: 'unsafe' });
     await rm(owned); await rename(`${owned}-moved`, owned);
+    const actualOpen = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open, record = join(owned, 'record');
+    const whileOpen = async (then: () => Promise<unknown>) => { await writeFile(record, 'RECORD', { mode: 0o600 });
+      vi.mocked(fsp.open).mockImplementation((async (...args: Parameters<typeof actualOpen>) => { const handle = await actualOpen(...args);
+        if (String(args[0]).endsWith('/record')) { vi.mocked(fsp.open).mockImplementation(actualOpen as never); await then(); } return handle; }) as never); };
+    await whileOpen(() => unlink(record)); expect(await readPinnedFile(record, { removedAsAbsent: true })).toBeNull();   // withdrawn while read
+    await whileOpen(() => unlink(record)); await expect(readPinnedFile(record)).rejects.toMatchObject({ reason: 'unsafe' });   // without the option: refused
+    await whileOpen(async () => { await unlink(record); await writeFile(record, 'REPLACED', { mode: 0o600 }); });   // replaced under the same name
+    await expect(readPinnedFile(record, { removedAsAbsent: true })).rejects.toMatchObject({ reason: 'unsafe' }); await unlink(record);
+    await whileOpen(() => link(record, join(root, 'record-link')));   // a second link, not a removal
+    await expect(readPinnedFile(record, { removedAsAbsent: true })).rejects.toMatchObject({ reason: 'unsafe' }); await unlink(record); await unlink(join(root, 'record-link'));
     // A file replaced after the check (other bytes under the same name) is put back, never deleted; a leaf link is refused.
     await rm(file); await writeFile(file, 'PERSON', { mode: 0o600 });
     await expect(removePinnedFile(file, bound)).rejects.toMatchObject({ reason: 'changed' });
