@@ -1581,3 +1581,22 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 - **/deliver'da tutulan komut beta.2.3'e (234, 2026-12-05)**
 
   Tutulan bir komutu oturum içinde bırakmak beta.2.2'ye girmez. Güvenli düzeltme beta.2.3'te gelir: bırakma yalnız komut hiç başlamamışsa sunulur ve yeniden başlatma yolu, başlamış ama bitmemiş bir referans teslimini yeniden sunmaz. Sınır şimdiden bilinen sınırlarda yazılıdır.
+
+<a id="owner-kararlari-2026-12-05-06-beta22"></a>
+## Owner kararları — 2026-12-05…2026-12-06: güvenlik sabitlemeleri, Node tabanı ve Codex çağrı bekletme
+
+- **Güvenlik sabitlemeleri (235, 2026-12-05)**
+
+  beta.2.2'de cross-spawn 7.1.0 ve ws 8.23.1 sürümlerine overrides ile sabitlenir.
+
+- **Node tabanı (236, 2026-12-05)**
+
+  beta.2.2'de Node tabanı `>=24.22.3 <25 || >=26.13.1` olur.
+
+- **Codex araç çağrısı bekletilir (237, 2026-12-05)**
+
+  Bir Codex araç çağrısı, onu öneren satır gelene kadar bekletilir. Çıktı sonu, ret, iptal ya da tur zaman aşımında reddedilir. Yeni bir sabit eklenmez.
+
+- **Çıktı sonu, yalıtım alanında süreç ağacının çıkışıdır (238, 2026-12-06)**
+
+  Üretimde çıktı sonu, yalıtım alanındaki süreç ağacının çıkması demektir. CLI'nin çıktısını kapatıp çalışmayı sürdürdüğü uç durum bilinen bir sınırdır: bekletilen çağrı tur zaman aşımında bilinmeyen sonuçla biter ve araç hiç çalışmaz. Ayrı bir çıktı kanalı seçilmedi.

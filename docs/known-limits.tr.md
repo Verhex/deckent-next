@@ -149,6 +149,14 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   geçirir ve yeniden bağlanma bildirimlerini 5'e kadar hoş görür. Codex olay akışındaki "Code Mode" kapalı-başarısız bildirimi bir kez hoş
   görülür. Koruma bildirilen olaylara göre davranır, etkiden önce bir engel değildir ve gerçek bir Codex turuna karşı ölçülmedi. *Etki:*
   bir Codex turunun olaylarında bildirmediği etki bu korumaya takılmaz. *Yol:* gerekmez; gerçek sınır yalıtım alanı ve işçi sınırlarıdır.
+- **Eşleşmeyen, bekletilen bir Codex araç çağrısı CLI çıktısını kapattığında değil, yalıtım alanındaki süreç ağacı çıktığında sonuçlanır (beta.2.2).**
+  deckent'e onu öneren satırdan önce ulaşan bir Codex araç çağrısı o satır gelene kadar bekletilir; ret, iptal, tur zaman aşımı ya da
+  sürecin çıktısı onsuz bittiğinde reddedilir. Yalıtım alanında bu çıktı ancak bütün süreç ağacı çıktığında biter: bubblewrap
+  gözetleyicisi ve onun pid-1 init süreci çıktıyı o zamana kadar açık tutar. *Etki:* CLI çıktısını kapatıp çalışmayı sürdürürse,
+  bekletilen çağrı tur zaman aşımına (varsayılan 10 dakika) kadar bekler ve tur bilinmeyen sonuçla (`HEADLESS_OUTCOME_UNKNOWN`) biter;
+  bu sırada işçi yuvası dolu kalır ve CLI'nin izin verilen sağlayıcı trafiği sürebilir. Araç hiç çalışmaz ve hedef sisteme hiçbir şey
+  ulaşmaz. Bu durum gerçek Codex CLI ile gözlenmedi. Owner bunu sınır olarak ilan etti (2026-12-06); ayrı bir çıktı kanalı eklenmedi.
+  *Yol:* gerekmez; turu iptal etmek yuvayı daha erken boşaltır.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller

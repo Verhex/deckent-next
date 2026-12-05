@@ -2,7 +2,7 @@
  * Codex tool calls reach the bridge over HTTP while the stdout line that proposes them travels on another channel, so a call can
  * arrive before its proposal is read (the CLI publishes the item before it calls, but nothing orders the two channels). A held call
  * waits for its own decision (`decide`: true accept, false refuse, null not yet), decided again after every stdout line, and keeps
- * apart why it did not run: `refused` (the decision refused), `ended` (the CLI's output ended without its proposal) or `cancelled`
+ * apart why it did not run: `refused` (the decision refused), `ended` (the process's output ended without its proposal; in the sandbox: the tree exited) or `cancelled`
  * (its signal aborted: the call, the turn or the bridge's approval deadline). No time bound of its own. Count bound: every held call
  * is a new call the bridge has already reserved a replay entry and frame for (`replayMaxEntries` and `replayMaxBytes` per turn).
  */
@@ -30,7 +30,7 @@ export function proposalHolds() {
     },
     /** After a stdout line was read: a held call whose proposal arrived is decided. */
     settle() { for (const settle of [...waiting]) settle(); },
-    /** The CLI's output ended after its last line: a call still without its proposal ends `ended`. */
+    /** The process's output ended (in the sandbox: the tree exited) after its last line: a call still without its proposal ends `ended`. */
     close() { closed = true; for (const settle of [...waiting]) settle(); },
   });
 }
