@@ -119,7 +119,7 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(run.state.kind === 'parked' && run.state.failureCode === 'DISPATCH_PREPARATION_ABORTED' ? [t('error.DISPATCH_PREPARATION_ABORTED.summary', {}, locale)] : []),
     // E1: a timed-out environment check holds the Run (no answer, not an installation defect); its next step is an explicit re-run.
     ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_ENVIRONMENT_TIMED_OUT' ? [t('cli.run.lifecycle.environmentTimedOut', { run: runShown }, locale)] : []),
-    ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_NOT_CONFIGURED' ? [t('error.EXECUTION_NOT_CONFIGURED.next', { run: runShown }, locale)] : []),
+    ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_NOT_CONFIGURED' ? [t('error.EXECUTION_NOT_CONFIGURED.next', { run: runShown, scope: run.scopeId, revision: run.revision }, locale)] : []),
     // S6R-6: the hold (own park or overlay) in words — a system note is its catalog text with the case reference and next step, never the raw code.
     ...holdLines(run, locale),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
