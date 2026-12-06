@@ -21,12 +21,17 @@ const bindingDigest = (fields: readonly unknown[]) => createHash('sha256').updat
 const controlLocation = (config: ResolvedConfig) => bindingDigest([config.projectRoot, config.company.id, config.installation.sharedRegistrationId, config.approvals.keyFile,
   ...(['installationIdentity', 'ledger', 'policy', 'bindings', 'approvals'] as const).map(resource => productResourcePath(config.productLayout, resource))]);
 const approvalLocation = async (config: ResolvedConfig, principal: ReturnType<typeof readLocalOsIdentity> & { readonly scopeIds: readonly string[] }, path: string) => bindingDigest([controlLocation(config), path, await ledgerFileIdentity(path), principal.id, principal.issuer, principal.subject, principal.assurance, principal.scopeIds]); // Company, key, ledger and policy paths, the ledger path's file identity as read now, actor and scopes of an approval context
-export const loadConfiguredScopeContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess, inspected?: ScopeReadInputs, checkLocation?: CheckRunControlLocation) =>
-  timedScopeContext(projectRoot, scopeId, options, readLocalOsIdentity, access, inspected, undefined, checkLocation);
-export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity, access: ScopeAccess) => {
+/** `firstUse: 'require'`: a write context that creates, binds or upgrades no identity and repairs no source; a missing or pending identity refuses
+ * typed (INSTALLATION_IDENTITY_UNAVAILABLE / PROJECT_IDENTITY_UNAVAILABLE), so a refused request leaves none behind. Background loops take it: a
+ * project folder moved away while the service runs is reported, never re-created at its old path. */
+export const loadConfiguredScopeContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess, inspected?: ScopeReadInputs, checkLocation?: CheckRunControlLocation,
+  firstUse: FirstUse = 'create') => timedScopeContext(projectRoot, scopeId, options, readLocalOsIdentity, access, inspected, undefined, checkLocation, firstUse);
+export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity, access: ScopeAccess,
+  firstUse: FirstUse = 'create') => {
   const verified = verifyLocalPeerIdentity(peer);
-  return timedScopeContext(projectRoot, scopeId, options, () => verified, access);
+  return timedScopeContext(projectRoot, scopeId, options, () => verified, access, undefined, undefined, undefined, firstUse);
 };
+export type FirstUse = 'create' | 'require';
 /** A scope's config, policy and principal without a context's installation, attachment or identity reads: no repair, publication, pin, scope record, journal-mode change, ledger row or SQLite sidecar file. */
 export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer?: LocalPeerIdentity) => {
   const verified = peer && verifyLocalPeerIdentity(peer);
@@ -41,7 +46,7 @@ async function scopeAuthority(projectRoot: string, scopeId: string, options: Con
   return { config, layout, ownerUid, loadPolicy, document, identity, principal, path: () => inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']), async location() { return approvalLocation(config, principal, await this.path()); } };
 }
 async function loadScopeContext(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>,
-  access: ScopeAccess, inspected?: ScopeReadInputs, onSourceRepair?: (kind: SourceRepairKind) => void, checkLocation?: CheckRunControlLocation) {
+  access: ScopeAccess, inspected?: ScopeReadInputs, onSourceRepair?: (kind: SourceRepairKind) => void, checkLocation?: CheckRunControlLocation, firstUse: FirstUse = 'create') {
   const reading = access === 'read' ? inspected : undefined;
   const { config, layout, ownerUid, loadPolicy, document, identity, principal } = await scopeAuthority(projectRoot, scopeId, options, readIdentity, reading, checkLocation);
   let writeAdmitted = false;
@@ -52,16 +57,17 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
     writeAdmitted = true;
   };
   const installationContext = await readBootstrapIdentity(() => configuredInstallationProjectContext(config, options, scopeId,
-    { issuer: identity.issuer, subject: identity.subject }, reading?.inspectSource, access === 'write' ? admitWrite : undefined, onSourceRepair));
+    { issuer: identity.issuer, subject: identity.subject }, reading?.inspectSource, access === 'write' && firstUse === 'create' ? admitWrite : undefined, onSourceRepair));
   const sourceRepaired = writeAdmitted;
   const installationStore = installationContext.kind === 'legacy'
     ? new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation) : null;
   const projectStore = new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs);
   const accessIdentities = async (mode: ScopeAccess) => {
-    const observed = installationStore ? await accessIdentity(installationStore, mode) : installationContext.identity;
+    const observed = installationStore ? await accessIdentity(installationStore, mode, firstUse === 'require' ? 'INSTALLATION_IDENTITY_UNAVAILABLE' : undefined) : installationContext.identity;
     let installation = observed;
     if (mode === 'write') {
       await admitWrite();
+      if (firstUse === 'require' && (observed.status !== 'available' || observed.pendingUpgrade || (observed as { readonly pendingWrite?: true }).pendingWrite)) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
       if (!sourceRepaired && installationStore && observed.status === 'available' && observed.pendingUpgrade) {
         installation = await readBootstrapIdentity(async () => {
           await installationStore.upgradeAdmittedBinding(observed.value.installationId);
@@ -69,7 +75,7 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
         });
       }
     }
-    return { installation, project: await accessIdentity(projectStore, mode) };
+    return { installation, project: await accessIdentity(projectStore, mode, firstUse === 'require' ? 'PROJECT_IDENTITY_UNAVAILABLE' : undefined) };
   };
   const { installation, project } = await accessIdentities(access);
   const installationId = installation.status === 'available' ? installation.value.installationId : null; const projectId = project.status === 'available' ? project.value.projectId : null;
@@ -85,11 +91,13 @@ export async function withScopeAudit<T>(context: { path(): Promise<string>; read
   const path = await context.path(), store = access === 'read' ? await openReadOnlyAuditStore(path, context.config.storage.sqlite) : await openSqliteAuditStore(path, context.config.storage.sqlite, 'forbid');
   try { return await work(new AuditApplication(store, await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, access === 'write' && createKey))); } finally { store.close(); }
 }
-async function accessIdentity<T extends { readonly status: string; readonly reason?: string; readonly pendingWrite?: true }>(store: { read(): Promise<T>; loadOrCreate(): Promise<unknown> }, access: ScopeAccess) {
+async function accessIdentity<T extends { readonly status: string; readonly reason?: string; readonly pendingWrite?: true }>(store: { read(): Promise<T>; loadOrCreate(): Promise<unknown> }, access: ScopeAccess,
+  required?: 'INSTALLATION_IDENTITY_UNAVAILABLE' | 'PROJECT_IDENTITY_UNAVAILABLE') {
   return readBootstrapIdentity(async () => {
     const current = await store.read();
     // Write admission takes the store's write path for first use and for a pending binding transition (weak bind, strengthen, required machine binding).
     if (access === 'write' && ((current.status === 'unavailable' && current.reason === 'not-created') || current.pendingWrite)) {
+      if (required) throw ErrorRegistry.createError(required); // the caller may create nothing: a missing or pending identity is its refusal
       await store.loadOrCreate(); return store.read();
     }
     return current;
@@ -107,6 +115,11 @@ async function readBootstrapIdentity<T>(read: () => Promise<T>, identityChoice?:
 export async function loadConfiguredProjectIdentity(projectRoot: string, options: ConfigLoadOptions = {}, access: ScopeAccess = 'read') { // 'write': first-use publication
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   return accessIdentity(new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs), access);
+}
+/** A background maintenance pass reads the project identity before its first write and creates none: a project folder gone from this path refuses typed. */
+export async function requireConfiguredProjectIdentity(projectRoot: string, options: ConfigLoadOptions = {}) {
+  const read = await loadConfiguredProjectIdentity(projectRoot, options);
+  if (read.status === 'unavailable' && read.reason === 'not-created') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
 }
 export async function loadConfiguredInstallationIdentity(projectRoot: string, options: ConfigLoadOptions = {}, inspected?: Pick<ScopeReadInputs, 'config' | 'inspectSource'>) {
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });

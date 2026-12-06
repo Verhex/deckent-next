@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { DockerSupervisor, openSqliteAttemptStore, validateDockerSupervisorProfile } from '#adapters/index.js';
 import { prepareConfiguredReconciliationRuntime } from '../../../src/composition/core/runtime/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { clearConfigCache, prepareProductDirectory } from '#platform/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { custodyPrincipal } from '../support/custody.js';
@@ -24,7 +24,7 @@ it.skipIf(!imageId || process.platform !== 'linux')('continues to a later invent
     reconciliationRuntime: { scopeIds: ['s'], pageSize: 1, maxConcurrentReconciliations: 1, pollIntervalMs: 10, failureBackoffMs: 20 },
     execution: { docker, git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 } } }));
   const options = { env: { HOME: join(root, 'home') } };
-  const opened = await openConfiguredAttemptStore(project, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, options); opened.store.close(); await publishConfiguredIdentities(project, options);
   const store = await openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 },
     'allow', { validate: validateDockerSupervisorProfile });
   const workspaceRoot = await prepareProductDirectory(opened.layout, 'workspaces');

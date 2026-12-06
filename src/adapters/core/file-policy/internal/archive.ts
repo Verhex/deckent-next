@@ -1,7 +1,7 @@
-import { persistedString } from '#platform/index.js';
+import { makePrivateDirectory, persistedString } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, opendir, rename, unlink } from 'node:fs/promises';
+import { lstat, open, readFile, opendir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 
@@ -21,7 +21,7 @@ export const archiveKeyName = (key: string) => `k-${keySchema.parse(key)}.json`;
 export class AuthorityArchive {
   constructor(private readonly directory: string, private readonly ownerUid: number, private readonly unsafe: () => Error) {}
   private async ready() {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(this.directory);
     const stat = await lstat(this.directory);
     if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== this.ownerUid || (stat.mode & 0o077) !== 0) throw this.unsafe();
   }

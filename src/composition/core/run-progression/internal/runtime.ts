@@ -1,6 +1,6 @@
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { randomUUID } from 'node:crypto';
-import { sha256, ErrorRegistry, loadConfig, inspectProductFile, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
+import { sha256, ErrorRegistry, loadConfig, inspectProductFile, withBackgroundWrites, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
 import { withLocalPrincipalChannel, openLocalIntegrityAuthority, readLocalOsIdentity } from '#adapters/index.js';
 import { selectRunProgression, mergeProgressionPages, RunSessionRegistry, verifyApproval, RunLifecycleRuntimeLoop, RunProgressionFailure, type ProgressionCursor } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -22,7 +22,10 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     const ledger = await inspectProductFile(current.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
     return { current, ledger, store: await openConfiguredLedger({ config: current, path: async () => ledger }, { migration: 'forbid' }) };
   };
-  async function asActor<T>(query: ProgressionCursor, work: (maintenance: boolean, channel: 'mcp' | undefined) => Promise<T>, purpose: 'start' | 'maintenance' = 'start'): Promise<T> {
+  // Each port is one background step of the service: nothing below it brings a vacated project folder back.
+  const asActor = <T>(query: ProgressionCursor, work: (maintenance: boolean, channel: 'mcp' | undefined) => Promise<T>, purpose: 'start' | 'maintenance' = 'start') =>
+    withBackgroundWrites(projectRoot, () => actAs(query, work, purpose));
+  async function actAs<T>(query: ProgressionCursor, work: (maintenance: boolean, channel: 'mcp' | undefined) => Promise<T>, purpose: 'start' | 'maintenance'): Promise<T> {
     const { current, ledger, store } = await storeFor();
     let selected: Awaited<ReturnType<typeof selectRunProgression>>;
     try {
@@ -36,7 +39,7 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     }
   }
   return new RunLifecycleRuntimeLoop({
-    async discover(after, dueAfter, now) {
+    discover: (after, dueAfter, now) => withBackgroundWrites(projectRoot, async () => {
       const cleanup = await session?.sweep(settings.pageSize);
       for (const code of cleanup?.codes ?? []) {
         try { await observer.onError?.(null, ErrorRegistry.createError(code, { params: { count: cleanup!.failed } })); }
@@ -57,7 +60,7 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
         surveyed = true;
         return { page: mergeProgressionPages(pages, settings.pageSize), due: mergeProgressionPages(due, settings.pageSize), skipped };
       } finally { store.close(); }
-    },
+    }),
     park: (query, error) => asActor(query, async () => {
       if (!(error instanceof RunProgressionFailure) || error.revision === null) throw ErrorRegistry.createError('RUN_PROGRESSION_PARK_UNAVAILABLE');
       try { await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1, ...query, commandId: randomUUID(), expectedRevision: error.revision, failureCode: queryFailure(error.cause).code }, options); return 'parked' as const; }
@@ -65,7 +68,7 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     }, 'maintenance'),
     expire: query => asActor(query, async () => { await advanceConfiguredRunLifecycle(projectRoot, { schemaVersion: 1, ...query }, options); }, 'maintenance'),
     canResume: query => asActor(query, async (maintenance, channel) => channel === 'mcp' && !maintenance),
-    advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance)),
+    advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require')),
   }, { ...(observer.onRun ? { onRun: observer.onRun } : {}),
     onScopeSkipped: note => observer.onScopeSkipped?.(ErrorRegistry.createError('RUN_PROGRESSION_SCOPE_SKIPPED', { params: { scopeId: note.scopeId, reason: note.reason } })),
     onError: (query, error) => observer.onError?.(query, queryFailure(error)) }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });

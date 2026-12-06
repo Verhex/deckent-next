@@ -3,15 +3,15 @@ import { ErrorRegistry, prepareProductDirectory, inspectProductDirectory, type C
 import { TargetQueueError } from '#domain/index.js';
 import { createWorkspaceQueueAdmission, describeWorkspaceQueueCandidate, DispatchPolicyAuthorization, workTargetAttemptAuthorization } from '#engine/index.js';
 import { FileArtifactStore, GitQueueTarget, openLocalIntegrityAuthority, resolveGitWorkTarget, selectWorkTarget, SqliteTargetQueue, openSqliteLedger, openSqliteLedgerReadOnly, type LocalPeerIdentity, type WorkTargetDeclaration, type ResolvedGitWorkTarget } from '#adapters/index.js';
-import { openConfiguredLedger, loadConfiguredScopeContext, loadConfiguredPeerScopeContext } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeContext, loadConfiguredPeerScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 /** Pure prerequisite shared with decisions that must precede a card and cannot open the queue. */
 export function assertQueueWorkTarget(selected: WorkTargetDeclaration | null, resolved: Pick<ResolvedGitWorkTarget, 'id'>): asserts selected is WorkTargetDeclaration {
   if (!selected || resolved.id !== selected.id) throw selected ? new TargetQueueError('QUEUE_AUTHORITY_REQUIRED') : ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
 }
-async function openQueueContext(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity | undefined, readOnly: boolean | 'inspect') {
+async function openQueueContext(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity | undefined, readOnly: boolean | 'inspect', firstUse: FirstUse) {
   const context = await (peer ? loadConfiguredPeerScopeContext(root, scopeId, { ...options, force: true }, peer, readOnly ? 'read' : 'write')
-    : loadConfiguredScopeContext(root, scopeId, { ...options, force: true }, readOnly ? 'read' : 'write'));
+    : loadConfiguredScopeContext(root, scopeId, { ...options, force: true }, readOnly ? 'read' : 'write', undefined, undefined, firstUse));
   const { config, layout, principal, document, installationId } = context;
   if (!config.execution || !installationId) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
   const selected = selectWorkTarget(config.execution);
@@ -38,13 +38,13 @@ async function openQueueContext(root: string, scopeId: string, options: ConfigLo
   };
   const { app, validate, accepted } = createWorkspaceQueueAdmission(queue, authorization, principal, document.revision, bounds, integrity, { binding: ref => target.binding(ref), now: Date.now,
     async read(identity) { const store = await openAttempts(); return { run: await store.loadRun(identity.scopeId, identity.runId), outputDigest: (await store.loadBoundDispatch(identity))?.patch?.digest ?? null }; } });
-  return { ...context, scopeMode: selected.scope?.mode ?? 'warn', git, limits, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), fence: target.fence.bind(target) }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => describeWorkspaceQueueCandidate(record, queue, await openAttempts(), artifacts, config.artifacts.maxBytes),
+  return { ...context, firstUse, scopeMode: selected.scope?.mode ?? 'warn', git, limits, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), fence: target.fence.bind(target) }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => describeWorkspaceQueueCandidate(record, queue, await openAttempts(), artifacts, config.artifacts.maxBytes),
     close() { for (const writer of writers) writer.close(); db.close(); } };
   } catch (error) { db.close(); throw error; }
 }
 export type QueueContext = Awaited<ReturnType<typeof openQueueContext>>;
 export async function withQueueContext<T>(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity | undefined,
-  readOnly: boolean | 'inspect', work: (context: QueueContext) => Promise<T>): Promise<T> {
-  const context = await openQueueContext(root, scopeId, options, peer, readOnly);
+  readOnly: boolean | 'inspect', work: (context: QueueContext) => Promise<T>, firstUse: FirstUse = 'create'): Promise<T> {
+  const context = await openQueueContext(root, scopeId, options, peer, readOnly, firstUse);
   try { return await work(context); } finally { context.close(); }
 }

@@ -39,7 +39,7 @@ function evaluatorPorts(projectRoot: string, options: ConfigLoadOptions, p: Pass
       const { command } = await prepareTerminalChatCommand({ projectRoot, scopeId: request.scopeId, messages: [...request.messages], options }, false, reference,
         { maxCompletionTokens: request.maxCompletionTokens });
       // The record id is the command id: a replay after a crash finds the claimed invocation and never sends it again (retries 0).
-      text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, p.evaluator, options));
+      text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, p.evaluator, options, undefined, undefined, 'require'));
     } catch (error) { thrown = error; const raw = (error as { code?: unknown }).code; code = typeof raw === 'string' ? raw : 'MEMORY_EVALUATION_CALL_FAILED'; }
     const settled = await settledSpend(p, request.scopeId, request.commandId, request.row.billing);
     // Nothing was claimed (a configuration, binding, activation or authority refusal before the provider effect): not an answer, so nothing is
@@ -57,7 +57,7 @@ export function prepareConfiguredMemoryEvaluation(projectRoot: string, options: 
   const run = mode === 'on' ? 'live' as const : mode === 'shadow' ? 'shadow' as const : null, last = new Map<string, number>();
   if (!run) return null;
   return Object.freeze({ async run(scopeId: string) { try {
-    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), now = Date.now();
+    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write', undefined, undefined, 'require'), now = Date.now();
     if (!memoryEvaluationDue(c.config.memoryAutomation.overlay, last.get(scopeId), now)) return null;
     last.set(scopeId, now);
     const path = await c.path(), integrity = await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile, true), evaluator = memoryEvaluatorFor(c.principal, scopeId);

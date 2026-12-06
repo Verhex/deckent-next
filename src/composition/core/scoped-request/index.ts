@@ -1,4 +1,4 @@
-export { ensureConfiguredTerminalIdentity, preflightConfiguredTerminalIdentity, inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, loadConfiguredScopeContext, loadConfiguredScopeAuthority, preflightConfiguredRunControl, loadConfiguredPeerScopeContext, withScopeAudit } from './internal/context.js';
+export { ensureConfiguredTerminalIdentity, preflightConfiguredTerminalIdentity, inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, requireConfiguredProjectIdentity, loadConfiguredScopeContext, loadConfiguredScopeAuthority, preflightConfiguredRunControl, loadConfiguredPeerScopeContext, withScopeAudit, type FirstUse } from './internal/context.js';
 export { resolveConfiguredScopeMembership, registerConfiguredScopesAtStart } from './internal/registry.js';
 
 export { configuredInstallationProjectContext, configuredAttachmentStore, inspectConfiguredInstallationSource } from './internal/installation-context.js';

@@ -1173,6 +1173,8 @@
   "queue.window.status": "{targetLabel}: {target}\n{basisLabel}: {basis}\n{versionLabel}: {version}\nQueue {command} · position in authorized scope {position} · {state} · {outcome}\nResponsible: {owner} · last known\nNext: {next}",
   "queue.window.reprepare": "r: re-prepare on current base through the queue",
   "queue.window.refresh": "r: refresh queue · y: inspect and confirm exact batch · n: close",
+  "queue.window.refreshOnly": "r: refresh queue · n: close",
+  "queue.window.running": "Waiting for the service or verification…",
   "queue.window.done": "Queue result: {settled} adopted; {total} items reported.",
   "queue.window.unconfirmed": "publication not confirmed",
   "queue.window.returned": "Returned ticket outcomes: {settled} of {total} settled, in order (a stop returns no outcome for the tickets after it).",

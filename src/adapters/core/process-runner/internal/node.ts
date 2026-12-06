@@ -1,8 +1,9 @@
 import { timedAsync } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { processCommandSchema, validateProcessEvidence, ProcessRunnerError, type ProcessCommand, type ProcessEvidence } from './contract.js';
-/** A v2 stdout line consumer: complete lines in order (UTF-8, without the newline); `stop` ends the process group at once (reason `stopped`). */
-export type ProcessLineConsumer = (line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>;
+/** A v2 stdout line consumer: complete lines in order (UTF-8, without the newline); `stop` ends the process group at once (reason `stopped`).
+ * `ended` runs once when stdout has ended (in the sandbox: the tree exited) and its last (partial) line was consumed; unsandboxed, that can be while the process itself still runs. */
+export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void };
 /** Linux comparison profile: explicit environment, closed (v1) or bounded (v2) stdin, owned process group, raw bounded output.
  * This reports the command process, never the Docker container or a Task's success.
  */
@@ -67,6 +68,9 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
       }
       if (kept.length !== chunk.length) { stdoutTruncated = true; stop('output-limit'); }
     });
+    let outputEnded = false;
+    const ended = async () => { if (onLine && pending.length > 0) { const last = pending; pending = Buffer.alloc(0); await line(last); } if (!outputEnded) { outputEnded = true; onLine?.ended?.(); } };
+    out.on('end', () => { if (onLine) lines = lines.then(ended); });
     err.on('data', (chunk: Buffer) => {
       const kept = chunk.subarray(0, Math.max(0, errLimit - errBytes)); stderr.push(kept); errBytes += kept.length;
       if (kept.length !== chunk.length) { stderrTruncated = true; stop('output-limit'); }
@@ -74,8 +78,7 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     child.on('close', async (exitCode, exitSignal) => {
       if (grace !== undefined) { clearTimeout(grace); group('SIGKILL'); grace = undefined; }
       closed = true; // A notice deadline after exit must never signal a reused process id.
-      await lines;
-      if (onLine && pending.length > 0) await line(pending);
+      await lines; await ended();
       clearTimeout(timer); signal?.removeEventListener('abort', abort);
       resolve(evidence({ started, reason: reason ?? (exitSignal ? 'signal' : 'exit'), exitCode: started ? exitCode : null, signal: started ? exitSignal : null,
         stdoutBase64: Buffer.concat(stdout).toString('base64'), stderrBase64: Buffer.concat(stderr).toString('base64'), stdoutTruncated, stderrTruncated }));

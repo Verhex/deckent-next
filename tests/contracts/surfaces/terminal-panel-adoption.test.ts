@@ -64,7 +64,7 @@ describe('real identity producer → shared controller → private adapter → W
         expect(state.context).toEqual({ kind: 'terminal-local', ...f.identity, sessionId: command.sessionId });
         expect(state.active?.binding).toEqual({ scopeId: 's', sessionId: command.sessionId, turnId: command.turnId, phase: 'command-generated' });
         event({ kind: 'approval.requested', callId: 'call-1', approvalId: 'approval-1', revision: 0, summary: 'PRIVATE-DECISION-SUMMARY', preview: 'PRIVATE-PREVIEW',
-          expiresAt: Date.now() + 60_000, decisionCapability: capability, requiredAssurance: 'turn-bound', risk: 'edit-floor' });
+          expiresAt: Date.now() + 60_000, decisionCapability: capability, requiredAssurance: 'turn-bound', risk: 'edit-floor', rule: 'company-edit-floor' });
         await answered.promise;
         event({ kind: 'approval.settled', callId: 'call-1', approvalId: 'approval-1', outcome: 'allow' });
         event({ kind: 'message', message: { role: 'assistant', content: 'ANSWER', toolCalls: [] } });
@@ -83,13 +83,14 @@ describe('real identity producer → shared controller → private adapter → W
     try {
       await until(() => stdout.text.includes('Ask anything'), 'real CLI composer'); stdin.write('hello\r');
       await until(() => observed.controllers[0]?.snapshot().approval?.phase === 'pending' && stdout.text.includes('PRIVATE-PREVIEW'), 'private decision renderer'); await settle(40);
+      expect(stdout.text).toContain('Rule: company-edit-floor'); // v32: the producer's deciding rule reaches the card's first page
       stdin.write('y'); await settle(40); expect(decisions).toHaveLength(0); // A key at once cannot decide the card: it is still arming (slice 2).
       await until(() => stdout.text.lastIndexOf('press it again') > stdout.text.lastIndexOf('Approval needed'), 'armed same early key');
       expect(decisions).toHaveLength(0);
       stdin.write('y'); await until(() => observed.controllers[0]!.snapshot().approval?.phase === 'deciding', 'decision in flight'); stdin.write('y');
       await until(() => observed.controllers[0]?.snapshot().phase === 'idle' && stdout.text.includes('ANSWER'), 'one completed adapter invocation');
       expect(decisions).toHaveLength(1); expect(decisions[0]).toMatchObject({ scopeId: 's', approvalId: 'approval-1', expectedRevision: 0, decisionCapability: capability, channel: 'local-terminal-card', decision: 'allow' });
-      expect(commands).toHaveLength(1); expect(observed.controllers).toHaveLength(1);
+      expect(commands).toHaveLength(1); expect(commands[0]!.language).toBe('en'); expect(observed.controllers).toHaveLength(1); // v32: the session's --lang rides on the turn
       expect(JSON.parse(await readFile(join(f.project, '.deckent/project-identity/identity.json'), 'utf8')).projectId).toBe(f.identity.projectId);
       const stored = await sessions.load('s', commands[0]!.sessionId!); expect(stored?.at(-1)?.content).toBe('ANSWER');
       for (const serialized of [JSON.stringify(observed.snapshots), JSON.stringify(stored)]) {

@@ -44,7 +44,8 @@ async function fixture(family: string, language: 'en' | 'tr' = 'en', responseMax
   const replay = registry.agentBridge;
   const slots = Math.min(replay.replayMaxEntries, Math.floor(replay.replayMaxBytes / frameMaxBytes));
   const executable = await writeFakeAgentCli(bin, family, { traceFile, turns: [
-    { when: 'K16-READ', answer: 'K16-READ-OK', calls: [{ name: 'read_file', arguments: { path: 'input.txt' } }] },
+    // Codex: the read's tool call reaches the bridge before its item.started line (the CLI's two channels are not ordered); the driver holds it for that line.
+    { when: 'K16-READ', answer: 'K16-READ-OK', itemAfterCall: true, calls: [{ name: 'read_file', arguments: { path: 'input.txt' } }] },
     { when: 'K16-WRITE', answer: 'K16-WRITE-OK', calls: [{ name: 'write_file', arguments: { path: 'result.txt', content: 'business result\n' } }] },
     { when: 'WER-A-EXIT', failedTool: true, answer: 'after exit seven', calls: [{ name: 'run_shell', arguments: { command: 'exit 7' } }] },
     { when: 'K16-DENY', failedTool: true, answer: 'K16-DENY-OK', calls: [{ name: 'run_shell', arguments: { command: "printf '%s\\n' must-not-happen > denied.txt" } }] },

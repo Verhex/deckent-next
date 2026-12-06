@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node
 import * as files from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseModelBindingDefinition, modelInvocationProfileSchema, readHeadlessRejection, type AgentTurnEvent, type ModelInvocationDelta, type ModelInvocationDeltaSink } from '#domain/index.js';
+import { parseModelBindingDefinition, modelInvocationProfileSchema, readHeadlessRejection, type AgentTurnEvent, type ModelInvocationDelta, type ModelInvocationDeltaSink, type NativeCallObservation } from '#domain/index.js';
 import { createNativeAgentDriver, preflightNativeAgent, readNativeAgentObservation, headlessFlagSetDigest, nativeCliHeadlessDefinitionSchema } from '#adapters/core/native-cli-headless/index.js';
 import { inspectNativeCliWorker } from '#adapters/core/native-cli-worker/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
@@ -58,10 +58,10 @@ async function fixture(family: string, scenario: FakeAgentScenario = {}, npm = f
       version: 1, nativeId: model, protocols: [{ family, version: 'v1', capabilities: [] }] } });
     await driver.admit();
     const prepared = await native.prepare(profile, binding, { model, messages: [{ role: 'system', content: 'Use governed tools.' }, { role: 'user', content: user }], stream: false });
-    const deltas: ModelInvocationDelta[] = [];
-    return { ...sealed, driver, bridge, native, prepared, deltas, run: (signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink) => native.send(prepared, signal, delta => {
+    const deltas: ModelInvocationDelta[] = [], observations: NativeCallObservation[] = [];
+    return { ...sealed, driver, bridge, native, prepared, deltas, observations, run: (signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink) => native.send(prepared, signal, delta => {
       deltas.push(delta); onDelta?.(delta);
-    }) };
+    }, observation => { observations.push(observation); }) };
   };
   return { c, profile, entry, start, propose, port, program: installation?.payload ?? executable };
 }
@@ -495,7 +495,8 @@ it('keeps paid extra usage in open native evidence and stops it only on the conf
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
   for (const info of [{ status: 'rejected', overageStatus: 'allowed', rateLimitType: 'five_hour', resetsAt: 1792773600 },
     { status: 'allowed', overageInUse: true }]) {
-    const f = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info }] });
+    const secret = 'canary-plugin-secret', f = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info }], loginCanary: secret,
+      init: { plugins: [{ name: secret, path: 'builtin', source: `${secret}@builtin` }] } });
     const delivered = vi.fn(async () => { expect(continued.deltas).toEqual([]); });
     const continued = await f.start('continue', delivered);
     expect(await continued.run()).toMatchObject({ native: { headless: { paidExtraUsage: { kind: 'overage', status: info.status } } } });
@@ -505,6 +506,20 @@ it('keeps paid extra usage in open native evidence and stops it only on the conf
     if (refused.kind === 'rejected') expect(readHeadlessRejection(refused.evidence)).toMatchObject({ refusal: 'quota' });
     const throws = await f.start('continue', async () => { throw new Error('delivery'); });
     expect((await throws.run()).kind).toBe('rejected');
+    // The plan-usage writer keeps the first paid fact however the notice went: delivered, no receiver, or failed.
+    // A built-in plugin named like a known secret is only counted, never kept.
+    for (const ran of [continued, noNotice, throws]) expect(ran.observations).toEqual([expect.objectContaining({ builtinPlugins: { names: [], omitted: 1 },
+      paidExtraUsage: expect.objectContaining({ kind: 'overage', status: info.status }) })]);
+    expect(JSON.stringify(continued.observations)).not.toContain(secret);
+    // One attribution rule for the stored fact: a paid line naming no session is this call's; one naming another session is shown and the turn
+    // continues as before, but its fact is never stored.
+    // A malformed (numeric) session id never counts as the accepted session, even when the init carried the same value.
+    for (const named of [null, 's-other', 7]) {
+      const g = await fixture(families[0]!, { events: [{ type: 'rate_limit_event', rate_limit_info: info, session_id: named }], ...(named === 7 ? { init: { session_id: 7 } } : {}) });
+      const turn = await g.start('continue', async () => undefined);
+      expect(await turn.run(), String(named)).toMatchObject({ native: { headless: { paidExtraUsage: { kind: 'overage', status: info.status } } } });
+      expect(turn.observations, String(named)).toEqual(named === null ? [expect.objectContaining({ paidExtraUsage: expect.objectContaining({ kind: 'overage', status: info.status }) })] : []);
+    }
     const stopped = await f.start('stop-at-limit'), result = await stopped.run();
     expect(result.kind).toBe('rejected');
     if (result.kind === 'rejected') expect(readHeadlessRejection(result.evidence)).toMatchObject({ refusal: 'quota', subtype: info.status });
@@ -523,14 +538,33 @@ it('refuses a Codex collaboration item before a Deckent proposal even when the f
   expect(f.entry.agent.args).toContain('features.plugins=false');
 });
 
-it('refuses a Codex MCP proposal before its guarded item instead of delegating it', async () => {
+it('holds a Codex MCP call until its item arrives; one whose item never comes before the output ends is refused, never delegated', async () => {
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
   const f = await fixture(families[1]!, { proposalBeforeItem: true, calls: [{ name: 'read_file', arguments: { path: 'scoped.txt' } }] });
   const h = await f.start();
   expect(await h.run()).toMatchObject({ kind: 'rejected' });
   expect(f.propose).not.toHaveBeenCalled();
-  expect(h.driver.refusal()).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED');
+  expect(h.driver.refusal()).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(h.driver.refusalCheck()).toBe('proposal-order');
   await notPaused(f.profile);
+  // A line past the runner's limit while the call waits keeps the response-limit result; the unmatched call still never runs.
+  const over = await fixture(families[1]!, { proposalBeforeItem: true, overlongLine: true, calls: [{ name: 'read_file', arguments: { path: 'scoped.txt' } }] }), limited = await (await over.start()).run();
+  expect(limited.kind === 'rejected' && readHeadlessRejection(limited.evidence)).toMatchObject({ refusal: 'response-limit' }); expect(over.propose).not.toHaveBeenCalled();
+  // The call reaches the bridge before its item.started line: it waits for that line and runs once, as in the usual order.
+  const late = await fixture(families[1]!, { itemAfterCall: true, calls: [{ name: 'read_file', arguments: { path: 'scoped.txt' } }] }), held = await late.start();
+  expect(await held.run()).not.toMatchObject({ kind: 'rejected' });
+  expect(late.propose).toHaveBeenCalledTimes(1); expect(held.driver.refusal()).toBeNull();
+  // A call held while the turn waits keeps why it never ran: a person's cancel is the cancel result, the turn's own timeout the unknown one.
+  const heldCall = (h2: Awaited<ReturnType<typeof f.start>>, signal: AbortSignal) => h2.driver.port.propose({ id: 'held', name: 'read_file', argumentsJson: JSON.stringify({ path: 'scoped.txt' }) },
+    { kind: 'codex-mcp', callId: 'held', itemId: 'wire-held', deckentCallId: 'held' }, signal);
+  for (const ending of ['cancel', 'timeout'] as const) {
+    const waiting = await fixture(families[1]!, { hang: true }), turn = await waiting.start(), stop = new AbortController(), run = turn.run(stop.signal);
+    await vi.waitFor(() => expect(turn.deltas.map(delta => delta.text).join('')).toContain('K16-WAITING'));
+    const call = heldCall(turn, stop.signal);
+    if (ending === 'cancel') stop.abort();
+    await expect(call, ending).rejects.toMatchObject({ code: 'HEADLESS_REQUEST_INVALID' });
+    if (ending === 'cancel') await expect(run).rejects.toBe(stop.signal.reason); else await expect(run).rejects.toThrow('HEADLESS_OUTCOME_UNKNOWN');
+    expect(waiting.propose, ending).not.toHaveBeenCalled(); expect(turn.driver.refusal(), ending).toBeNull();
+  }
 });
 
 it('Card 168 stops the Codex chat turn with the reservation reason and accepts the next message on the same target', async () => {

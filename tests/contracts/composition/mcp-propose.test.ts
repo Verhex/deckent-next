@@ -212,7 +212,7 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     expect(listed, s.evidence(listed)).toMatchObject({ card: false, status: 'ok' }); expect(JSON.parse(listed.text)).toMatchObject({ keyPath: 'language', choices: expect.arrayContaining(['en', 'tr']) });
     const no = await s.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny');
     expect(no, s.evidence(no)).toMatchObject({ card: true, status: 'error' }); expect(no.text).toContain('the person declined'); expect(config(s)['language']).toBeUndefined();
-    expect(cardOf(no.events)).toMatchObject({ summary: expect.stringContaining('language'), preview: 'Proposed by the AI in this conversation; you decide.' });
+    expect(cardOf(no.events)).toMatchObject({ summary: expect.stringContaining('language'), preview: 'Proposed by the AI in this conversation; you decide.', rule: 'ai-setting' });
     const yes = await s.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'allow');
     expect(yes, s.evidence(yes)).toMatchObject({ card: true, status: 'ok' }); expect(config(s)['language']).toBe('tr');
     expect(s.audit().filter(entry => entry.event.subject['kind'] === 'config-change').map(entry => [entry.event.principal, typeof entry.event.subject['approvalId']])).toEqual([[AI, 'string']]);
@@ -235,7 +235,7 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     const declinedWork = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny');
     expect(declinedWork, w.evidence(declinedWork)).toMatchObject({ card: true, status: 'error' }); expect(declinedWork.text).toContain('the person declined');
     expect(declinedWork.events.filter(event => event.kind === 'approval.requested')).toHaveLength(1);
-    expect(cardOf(declinedWork.events)).toMatchObject({ summary: expect.stringContaining('Plan · tasks: 1'), preview: expect.stringContaining('Proposed by the AI in this conversation; you decide.') });
+    expect(cardOf(declinedWork.events)).toMatchObject({ summary: expect.stringContaining('Plan · tasks: 1'), preview: expect.stringContaining('Proposed by the AI in this conversation; you decide.'), rule: 'first-run-mcp-propose-work' }); // v32: the rule as data
     expect(runsOf(w)).toEqual([]);
     expect(separateCalls()).toBe(1);
     expect(cardOf(declinedWork.events)?.preview).not.toContain('in the current conversation using your');
@@ -268,6 +268,15 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
     await expect(withMcpPrincipal(() => inspectConfiguredModelInvocation(w.project, { ...read, includeResponseContent: true }, { env: w.env }))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     expect((await withMcpPrincipal(() => inspectConfiguredModelInvocation(w.project, read, { env: w.env }))).responseContent).toBeUndefined();
     for (const turn of [declinedWork, admitted]) expect(turn.text).not.toMatch(/graph|readback|budgetCeiling/u);
+    // v32: the session's language (a `--lang tr` terminal on this English service) reaches the plan's Brain request and the card; a value outside the
+    // catalog's locales refuses the turn before anything runs.
+    const brainAsked = () => JSON.parse(((w.sent.filter(request => !(request as { stream?: boolean }).stream).at(-1) as { messages: { role: string; content: string }[] })
+      .messages.find(message => message.role === 'user')!.content)) as { language?: string };
+    expect(brainAsked().language).toBe('en'); const turkish = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny', { language: 'tr' });
+    expect(turkish, w.evidence(turkish)).toMatchObject({ card: true, status: 'error' }); expect(brainAsked().language).toBe('tr');
+    expect(cardOf(turkish.events)?.preview).toContain('Bu sohbetteki yapay zekâ önerdi; kararı sen verirsin.'); expect(cardOf(turkish.events)?.summary).toContain('Plan · görevler: 1');
+    const trSetting = await w.call('propose_setting', { keyPath: 'language', choice: 'tr' }, 'deny', { language: 'tr' }); expect(cardOf(trSetting.events)?.summary).toContain('Setting will change: language'); // a setting's summary keeps the installation language (declared limit)
+    await expect(w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny', { language: 'xx' })).rejects.toMatchObject({ code: 'AGENT_TURN_INVALID' });
   }, 180_000);
 
   it('full-auto and a full-access turn still open the window; a no writes nothing in either', async () => {
@@ -732,3 +741,20 @@ it.skipIf(process.platform !== 'linux')('119-C1 configured company boundary: sta
   await expect(f.restart()).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_SCOPE_FOREIGN' });
   expect(f.rows('SELECT * FROM attempts')).toEqual([]); expect(f.rows('SELECT * FROM dispatches')).toEqual([]); expect(f.launched).toEqual([]);
 }, 30000);
+
+describe.skipIf(process.platform !== 'linux')('the deciding rule on a plan card is read through the sealed record only (v32)', () => {
+  it('a decision record whose seal no longer verifies shows no rule; the card stays usable and its text is unchanged', async () => {
+    const { graph, budgetCeiling, requiredPermissions } = proposalFixture('business');
+    const w = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, AI_INVOKE, ...V20], mode: null, planWork: planServiceRun, brain: JSON.stringify({ graph, budgetCeiling, requiredPermissions }) });
+    personTerminal(w.env);
+    // Once the plan's approval is stored (its decision record already appended and verified), the decision row is rewritten with another rule id:
+    // its seal no longer verifies, while a plain row decode would still show the forged rule. (A writer of the ledger file can lift the append-only guard.)
+    w.exec(`DROP TRIGGER audit_events_no_update; CREATE TRIGGER forge_decision AFTER INSERT ON approvals WHEN NEW.subject_kind = 'run-create'
+      BEGIN UPDATE audit_events SET record = replace(record, 'first-run-mcp-propose-work', 'forged-rule') WHERE kind = 'authority-decision'; END;`);
+    const declined = await w.call('propose_work', { request: 'add a third line to notes.txt' }, 'deny');
+    expect(declined, w.evidence(declined)).toMatchObject({ card: true, status: 'error' }); expect(declined.text).toContain('the person declined');
+    expect(w.rows("SELECT COUNT(*) AS n FROM audit_events WHERE kind = 'authority-decision' AND record LIKE '%forged-rule%'")).toEqual([{ n: 1 }]);
+    const card = cardOf(declined.events)!;
+    expect(card).not.toHaveProperty('rule'); expect(card.summary).toContain('Plan · tasks: 1'); expect(JSON.stringify(declined.events)).not.toContain('forged-rule');
+  }, 180_000);
+});

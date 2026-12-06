@@ -4,7 +4,7 @@
 
 - **Claude subscription limits and paid extra usage.** Text chat, agent tool turns and workers share the registry classification. A rejected plan limit stops unless paid usage is explicitly active (`isUsingOverage` / `overageInUse` true, or a rejected status with a registry-allowed string `overageStatus`). Unknown or malformed overage availability never grants permission. On terminal text and tool paths with a live notice callback, the default is to continue only after the notice is delivered when the event arrives, once per session and scope. Delivery means a successful write to a live terminal socket, not proof that a person read it. Dropped, skipped, finished, overflowed or cancelled deliveries do not suppress the next notice. A missing callback or failed delivery stops at the limit. Planner, Brain, generic and worker calls stop at the limit; worker policy refuses paid continuation in beta.2. deckent cannot see the provider's paid amount. Use `deckent config set models.headless.paidExtraUsage '"stop-at-limit"'` to stop both chat paths instead, or `deckent config set models.headless.paidExtraUsage '"continue"'` to restore the default. Unknown/missing main statuses stop agent turns explicitly; text chat keeps them informational.
 - **Container worker quota stop.** At a reached limit, including an ordinary rejection without paid usage, the bootstrap kills the CLI's owned process group and waits up to one second for its pipes to close. If a descendant leaves that group and holds a pipe open, the bootstrap closes its pipe ends and writes the final quota exit evidence with `capacity:quota-stop-incomplete`; later output is ignored. Such an escaped process remains under the existing container stop at the deadline, rather than being stopped by the quota event. Partial output and effects already produced remain in the attempt's existing custody.
-- **beta.2 paid-usage evidence and rollback.** A turn that continued on paid extra usage and then ended by error, cancel or timeout showed the notice but left no record of the paid usage. Successful responses keep bounded status/window/reset facts in the existing open native response map; successful agent turns also keep the delivered notice in their existing note. beta.2 can read plan-usage v2 observations and retained worker `cli.observation` lines, including failed endings; it writes plan-usage v1 and no worker observation. beta.2.1 also writes plan-usage v1 for model calls, so the gap above remains for them. beta.2.1 adds one worker producer: on the Claude runner, when the CLI reported the facts and the run has an event sink, a normal or error end produces at most one `cli.observation` event (built-in plugin count and first paid extra usage notice) in the worker's sealed log. The Codex runner produces none, a worker cancelled before its CLI starts produces none, and a durable entry is not promised for every ending. A host crash mid-call, before settlement, leaves no deckent record of that call’s plugin or paid-usage facts; the provider bill shows the charge. `models.headless.paidExtraUsage` is a new config value that an older build's strict config reader does not accept: remove the setting before rolling back to an older version. Strict-policy presets are unchanged. Model-side percentages and Codex limit signals remain outside this change.
+- **beta.2 paid-usage evidence and rollback.** A turn that continued on paid extra usage and then ended by error, cancel or timeout showed the notice but left no record of the paid usage. Successful responses keep bounded status/window/reset facts in the existing open native response map; successful agent turns also keep the delivered notice in their existing note. beta.2 can read plan-usage v2 observations and retained worker `cli.observation` lines, including failed endings; it writes plan-usage v1 and no worker observation. beta.2.1 also writes plan-usage v1 for model calls. Since beta.2.2 a Claude CLI model call (planner or agent turn) that observed a new built-in plugin or paid extra usage writes plan-usage v2 with those facts on every ending: response, refusal, cancellation, timeout or failure, also when the paid-usage notice was not delivered. The stored paid fact is the first paid line on the call's own CLI output that names no session, or names (as a non-empty text id) the session of the call's first accepted start. Where the stored fact and a shown notice differ: on a planner call, a paid line before the start waits for it (kept are the first line naming no session and the first line of up to four named sessions); if more named sessions waited and the accepted one is not among those four, its first line cannot be proved, so no fact is stored unless the line naming no session came before the overflow; if the start is refused or never comes, the notice may have been shown but no fact is stored; a repeated start gives no basis for a new fact and keeps a fact already attributed; a paid line naming another session, or a session id that is not text, is never stored, and its notice lets the call continue only when that notice is delivered (with no receiver or a failed delivery the call stops as before). On an agent turn a paid line before the start stops the turn, and with same-turn planning active a line that does not carry the accepted session is refused before any notice; outside active planning the planner rules above apply to lines after the start. A plugin name the call's known-secret filter would change is only counted. A call that observed neither still writes v1; Codex CLI calls report neither. beta.2.1 adds one worker producer: on the Claude runner, when the CLI reported the facts and the run has an event sink, a normal or error end produces at most one `cli.observation` event (built-in plugin count and first paid extra usage notice) in the worker's sealed log. The Codex runner produces none, a worker cancelled before its CLI starts produces none, and a durable entry is not promised for every ending. A host crash mid-call, before settlement, leaves no deckent record of that call’s plugin or paid-usage facts; the provider bill shows the charge. `models.headless.paidExtraUsage` is a new config value that an older build's strict config reader does not accept: remove the setting before rolling back to an older version. Strict-policy presets are unchanged. Model-side percentages and Codex limit signals remain outside this change.
 - **Card keys (beta.2).** On a card that asks for a choice and has no text field, typed text is never the answer: after typed text every letter and digit is text, the Enter after it chooses nothing, and the card says so; an arrow key or a second Enter brings the choices back. First-open (onboarding) cards take no letter answers and block the Enter after typed text with their own sentence. The same holds for every step that confirms or applies something, also when it is drawn as a list or a number step (the `/config` layer and number steps, the `/model` scope step, budget and cache confirmations); Shift+Enter, like Ctrl+Enter and Alt+Enter, never answers. Catalog and command lists with a filter are not confirmation steps: typing there is the filter and Enter takes the highlighted row of the filtered list, in some lists at once (`/mode`, `/theme`, `/reasoning`, the `/model` and `/provider` rows, `/mcp` actions). In beta.2.1, a list opened by a command queued during a turn waits for 0.3 s with no key pressed; every key during that wait is discarded and restarts it, including letters and Enter. Afterwards typing filters and Enter selects as usual. Directly opened lists keep their immediate behaviour. `/mode` opens on the current mode; if it is unknown, the first row is highlighted. The onboarding provider list is not covered by this change. On a card `j` and `k` are ordinary letters; move the highlight with the arrow keys instead. What stays, by decision: on a card that is ready, a first `y`, `n`, offered letter or row number answers at once, and Enter with no text before it accepts the highlighted row, including a highlighted "Yes" (setup steps, the setup offer, the first row of the sign-in card). A key pressed while a card is still opening (the first 0.3 s) is not counted and only the same key pressed again answers; so the same offered letter typed twice with a pause while a card opens can answer it. Automated tests cover the shared card component and the kinds of card built on it. An approval card opens only when a model asks to use a tool, so a walk of it on an installed release uses a scripted local stand-in for a model, not a real model.
 
 The shell guard also refuses the single-quoted literal `'$DECKENT_HOME/x'`; this is a conservative false refusal because quote information is lost during parsing.
@@ -64,9 +64,9 @@ Alpha.62 integration verification covers valid config versions 4–6 without rew
 
 Beta.1 and later beta releases are pre-releases. The eight acceptance gates remain open during the beta line; beta acceptance is announced separately.
 
-Claude built-in plugins are trusted as a class, not by name (owner 2026-11-11): both guards require `path: builtin` AND source exactly `<name>@builtin`. User plugins, duplicate names, malformed entries and plugin errors still refuse. In beta.1.2 and beta.2 a new built-in name is recorded and shown only when a terminal tool turn completes. When the turn ends by cancellation, timeout or an error, the name is not recorded. Planner (Brain/generic) calls record it on success but do not show it; worker runs neither record nor show it. Built-in plugins still pass on all these paths, and user plugins are still refused on all of them. The owner accepted these producer limits for beta.1.2 and beta.2; beta.2.1 adds the worker count and notice described above, while model calls still write plan-usage v1. beta.2 inspection reads plan-usage v2 observations and doctor reads those records plus successful `native.headless` metadata in the selected scope. Only callers with content-read permission for each record see names; other callers see a count. Worker human transcripts and monitor excerpts show only the count and paid-usage words; JSON transcripts hide names too. Worker names have no reading surface in beta.2, and doctor does not aggregate worker logs. Doctor is bounded and reports incomplete history after the scan ceiling or content purge. These are recorded observations of accepted plugins, not a review or a successful outcome.
+Claude built-in plugins are trusted as a class, not by name (owner 2026-11-11): both guards require `path: builtin` AND source exactly `<name>@builtin`. User plugins, duplicate names, malformed entries and plugin errors still refuse. In beta.1.2 and beta.2 a new built-in name is recorded and shown only when a terminal tool turn completes. When the turn ends by cancellation, timeout or an error, the name is not recorded. Planner (Brain/generic) calls record it on success but do not show it; worker runs neither record nor show it. Built-in plugins still pass on all these paths, and user plugins are still refused on all of them. The owner accepted these producer limits for beta.1.2 and beta.2; beta.2.1 adds the worker count and notice described above; since beta.2.2 model calls keep the observed names and paid-usage fact in plan-usage v2 on every ending. beta.2 inspection reads plan-usage v2 observations and doctor reads those records plus successful `native.headless` metadata in the selected scope. Only callers with content-read permission for each record see names; other callers see a count. Worker human transcripts and monitor excerpts show only the count and paid-usage words; JSON transcripts hide names too. Worker names have no reading surface in beta.2, and doctor does not aggregate worker logs. Doctor is bounded and reports incomplete history after the scan ceiling or content purge. These are recorded observations of accepted plugins, not a review or a successful outcome.
 
-The terminal uses its existing turn note and notice path. Each displayed name is one line of at most 128 Unicode characters (the CLI version: 64), with `…` marking a cut; a notice lists at most four names and says `+N more`. The joined turn note stays within its existing 4096-character budget, preserving closure diagnostics first; full identities remain in successful private invocation evidence. Notice suppression is in memory per terminal process, scope, CLI version and original name until the runtime host restarts, and starts only after the notice callback succeeds. It is not an exactly-once screen-delivery guarantee. No persistent deduplication state is added; names may be shown again after a restart. No release writes plan-usage v2 yet (beta.2.1 writes v1 for model calls), so after a rollback a normal model call reads without an error. A plan-usage v2 record would fail strict verification on beta.1.2 with `MODEL_INVOCATION_CORRUPT`. A retained worker transcript that contains a `cli.observation` line (written by a beta.2.1 Claude worker) cannot be read as a whole on beta.1.2; beta.2 reads it.
+The terminal uses its existing turn note and notice path. Each displayed name is one line of at most 128 Unicode characters (the CLI version: 64), with `…` marking a cut; a notice lists at most four names and says `+N more`. The joined turn note stays within its existing 4096-character budget, preserving closure diagnostics first; full identities remain in successful private invocation evidence. Notice suppression is in memory per terminal process, scope, CLI version and original name until the runtime host restarts, and starts only after the notice callback succeeds. It is not an exactly-once screen-delivery guarantee. No persistent deduplication state is added; names may be shown again after a restart. Since beta.2.2, model calls that observed a new built-in plugin or paid extra usage are recorded with plan-usage v2. What each reader can decode: beta.2.1 and beta.2 read these records; on beta.1.2 reading such a call fails strict verification with `MODEL_INVOCATION_CORRUPT`. The supported rollback order is separate: beta.2.2 rolls back only to beta.2.1 (see “Upgrade in order” below). A retained worker transcript that contains a `cli.observation` line (written by a beta.2.1 Claude worker) cannot be read as a whole on beta.1.2; beta.2 reads it.
 
 deckent does not inspect what a built-in plugin does; it trusts the CLI binary's own plugins and continues checking the exact tool, skill and MCP surface. Agent init also checks slash commands; headless text relies on `--disable-slash-commands`. On the agent path, reported `system/hook_started`, `system/hook_progress`, `system/hook_response` and `system/plugin_install` events stop the turn. The headless path ignores unknown system lines, so hook invisibility is a headless-path limit. Init does not enumerate plugin hook implementations.
 
@@ -106,7 +106,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 ## Platforms: tried and not tried
 
 - **Tried:** Linux and Windows through WSL2 (the supported execution path). Hosted checks run on Ubuntu with Node 24 and
-  Node 26. Node.js 24.22.1 or newer is required (24.21 and older 24.x have a heap overrun in UTF-16LE decoding; 24.22.1 carries the 2026-10-21 security fixes). On Node 26, 26.12.1 or newer is required; Node 25 is not supported.
+  Node 26. Node.js 24.22.3 or newer is required (24.21 and older 24.x have a heap overrun in UTF-16LE decoding; 24.22.3 carries the 2026-11-11 security fixes for http2 and TLS). On Node 26, 26.13.1 or newer is required; Node 25 is not supported.
   *Impact:* these are the only places where behavior has been observed.
 - **Not supported: native Windows runtime.** The service transport does not run there, and the file-based secret stores are
   not available there. The OS-user identity cannot be read and the private ledger files cannot be opened, so backup, the
@@ -150,6 +150,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   acts on reported events, is not a block before the effect, and has not been measured against a real Codex turn. *Impact:* an effect
   that a Codex turn does not report in its events is not caught by this guard. *Workaround:* none needed; the sandbox and the worker
   boundaries stay the real limit.
+- **An unmatched held Codex tool call is settled when the sandboxed process tree exits, not when the CLI closes its output (beta.2.2).**
+  A Codex tool call that reaches deckent before the line that proposes it is held until that line arrives; it is refused on a refusal,
+  a cancel, the turn timeout, or when the process's output ends without it. In the sandbox that output ends only when the whole process
+  tree has exited: the bubblewrap monitor and its pid-1 init keep it open until then. *Impact:* if the CLI closed its output but stayed
+  alive, a held call would wait until the turn timeout (default 10 minutes) and the turn would end with an unknown outcome
+  (`HEADLESS_OUTCOME_UNKNOWN`); meanwhile the worker slot stays held and the CLI's allowed provider traffic may continue. The tool never
+  runs and nothing reaches the target system. This case was not observed with the real Codex CLI. The owner declared it a limit
+  (2026-12-06); no separate output channel was added. *Workaround:* none needed; cancelling the turn frees the slot earlier.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until
@@ -249,22 +257,41 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `terminal.defaultModel` or a `$DECK:` secret reference, every `deckent config` write to it, on either address, is refused (for example
   `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`), although loading by one path name accepts the file; and after a `--global` write of a key the
   file already held, the notice "Saved value is overridden by a later layer (project or environment)." can appear although the new
-  value is in effect. The fix is planned for beta.2.2. *Workaround:* keep the project config and the installation config two separate
+  value is in effect. The fix is planned for beta.2.3. *Workaround:* keep the project config and the installation config two separate
   files: run the project in its own folder, not the home folder, keep `DECKENT_GLOBAL_HOME` outside the project, and do not link or mount
   one config folder onto the other; check the criteria with `deckent memory rollout` before turning a memory phase on.
 - **In that layout, project authority also changes the installation config.** A config write addressed to the project is decided by the
   project's write rule, yet it changes the installation config too. An AI's proposed change is still written only after the person
-  approves exactly that change. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+  approves exactly that change. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
 - **Two names for one config file are also read as two files.** When the two config paths reach one file through a linked parent folder
   or a bind mount, deckent compares the path names, so loading also reads the file as the project config. *Impact:* a setting only the
   installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
-  while the change reaches both. The fix is planned for beta.2.2. *Workaround:* as above, keep the two config files separate.
+  while the change reaches both. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
 - **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
   config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
   person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own
-  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.2. *Workaround:* keep
+  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.3. *Workaround:* keep
   no such link in a folder the AI may write.
+- **A config write checks its file by path, not the folder above it.** deckent checks a config file under its write lock and then
+  replaces it atomically, naming it by its path both times. A process with direct file-system write access to the project's
+  `.deckent` folder or a parent folder (a shell command on the host realm, or the person's own tools) that renames one of those
+  folders in between can redirect that write. The fix for the config write itself is planned for beta.2.3. *Workaround:* do not
+  rename or replace the project's `.deckent` folder or its parent folders while deckent writes a config.
+- **A backup of a one-file config folder archives that file as both layers.** When the project config and the installation config
+  are one file (the layouts above), a backup (v2 set) reads the two config paths separately and archives the whole file as both the
+  installation layer and the project layer. Restoring it drops from the project layer the sections a project config may not hold
+  (for example the `secrets` section, the secret store choice; `$DECK:` references inside other fields are not removed) and rewrites the layout and backup schedule fields, so installation settings that a project may
+  hold can still land in the project file of a folder with two config files. Restoring into a folder whose two config paths are one
+  file is not a safe workaround either: the installation plan is applied first and the project config is published after it, so the
+  second write can cover the first. *Workaround:* none that is safe in general; where the project config and the installation
+  config are two separate files, compare the project file with the installation file after such a restore before editing either.
+- **A refused model-use grant keeps its pending lease.** Granting model use to an attached project records a pending lease in the
+  registration before it writes the target's config. When one of those config writes is then refused (for example because the
+  target's config changed meanwhile), the pending lease stays. It grants no model use by itself. Running the same grant again
+  continues it only when the same command, preparation and profile checks pass again. `deckent terminal attach --lease-revoke
+  <project> --apply` does not withdraw it on every registration: on a v3 registration it returns `PROJECT_ATTACHMENT_NEWER_RECORD`
+  and writes nothing. That refusal does not change the pending lease, and the lease by itself opens no model use.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -303,7 +330,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `init registry --apply` or `coding template --apply` is refused
   with `AUTHORITY_WITNESS_REQUIRED` unless the requesting process has its input and output on an interactive terminal and carries no
   AI-agent marker; the MCP actor is always refused, and nothing is decided, audited or written. Switching between modes that are already
-  open goes through the runtime service, which also refuses a requesting process whose launch environment carries an AI-agent marker, even a switch to a stricter mode (planned to be allowed in beta.2.2). *Impact:*
+  open goes through the runtime service, which refuses a wider switch from a requesting process whose launch environment carries an AI-agent or CI marker. Since beta.2.2 such a
+  marked process at a real terminal may still make its own mode stricter (a mode no wider than the current one, from a stored full-access start
+  mode only standart, "ask for edits too" not turned off, never a session full-access switch); that switch is audited like any other. *Impact:*
   `echo KEY | deckent secret set NAME`, `deckent config set <protected key>` from a script, a pipe or with `--json`, the SDK called from a
   script and AI tools can no longer make these changes, and there is no approval-request path for them yet. *Workaround:* run
   `deckent secret set NAME --main` (or `--project`; hidden prompt), `deckent secret store`, `deckent config set <key> <value>` or the
@@ -354,7 +383,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   variable or imitate a terminal (the SEC-1 limit), so the marker is never a security boundary. Closing a mode keeps the stored full-auto
   entry in the person's bindings but not in effect: every call re-checks the grant.
 - **Person-only decisions: fifteen gaps in beta.2.1.** They were already present before beta.2.1's person-only decision changes and
-  remain after them; their fixes are a separate beta.2.2 card.
+  remain after them; their fixes are a separate card, planned for beta.2.3.
   - Removing your own standing permission with `deckent policy revoke <id>` at a real terminal (also one carrying an AI-agent marker)
     shows only the first target of your `standing-` allow rule but deletes the whole rule, so a hand-written rule that gives only you
     several targets or scopes is removed in full.
@@ -543,7 +572,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   source is registered. Existing installations are not registered automatically. From the installed folder, run
   `deckent terminal attach --register --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
 - **Provider sign-in menu:** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
-  person's CLI flow. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
+  person's CLI flow; once connected, Claude's model rows name the connection (Claude subscription). Nothing is verified at connect:
+  until its first use, a scope and model's row says readiness is verified on first use. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
   to you and AI actors; connected MCP clients use that same AI identity. You may restrict use to yourself; background/system
   use needs separate consent. **Connect with an API key** keeps masked entry, custody, grants and priced-call budgets.
   Real-account login and Windows Terminal acceptance still need the assembled-release walk.
@@ -574,7 +604,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   deckent-owned login directory (`headless/logins/claude`, never backed up) with `deckent models login --connection
   claude-cli-subscription`, not your `~/.claude`; `--config-dir` names another directory. The terminal's `/provider` does the same
   (alpha.60): it shows the login directory first, hands the terminal to the CLI's own sign-in (Ctrl+C stops it; the registry time
-  bound ends it), connects, then asks who besides you may use the login (first connect defaults to you + AI; connected MCP
+  bound ends it), connects (or, from beta.2.2, its own menu action "Connect the existing sign-in (no new sign-in)" connects the sign-in already in
+  deckent's directory, as `deckent models connect --connection claude-cli-subscription` does, the shell line it shows; a directory you name still signs in, `--config-dir` is the CLI route), then asks who besides you may use the login (first connect defaults to you + AI; connected MCP
   clients share that AI actor; you may narrow to person-only, and system needs its own consent). It runs only where
   deckent's bubblewrap sandbox works (Linux and WSL), see [core layers](#core-layers); without it `/provider` shows the Claude
   sign-in row disabled with that reason and lists the providers usable instead. Alpha.62 added text chat; since alpha.63
@@ -621,6 +652,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Brain plans and worker reports in your language are requested, not guaranteed (alpha.63, D4).** Brain template v5 (v6 keeps it) and the worker report
   instruction ask for titles, task text, criterion descriptions and the report summary in your language; JSON keys and ids stay unchanged.
   This has not been measured on real models. *Impact:* a model may still answer in English; deckent does not translate model text.
+- **A chat session's language does not reach a setting proposal's sealed summary (beta.2.2).** A terminal started with `--lang` sends its
+  session language with every chat turn: the reply language, the chat's notices, the proposal cards and a `propose_work` plan (its Brain
+  request and its sealed summary) use it. A `propose_setting` card's approval summary, under Details and in `/approvals`, is written once into
+  the approval record in the installation language and stays in it. *Impact:* those lines of a setting card can be in another language than
+  the chat. *Workaround:* set the installation language
+  (`deckent config set language <en|tr>`).
 - **The Brain chooses each task's WorkClass (F2-11, 2026-11-08).** Brain template v6 reads each WorkClass's planning description from the
   registry and asks for the narrowest class that fits; nothing checks the size of a task before it runs, and a kind's binding (`coding` →
   `feature`) is only the default. *Impact:* a model may still choose a wider class, and then an agent defined for a narrower class (for
@@ -936,51 +973,27 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
   result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
   only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
-  and retrying that result as a new command needs a restart (beta.2.2 item). After a restart the id is gone: the window no
-  longer holds it, and a result still awaiting delivery is offered again and its `y` sends a new command; a result delivered to
+  and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
+  offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
+  still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
+  deckent's record shows started but not finished is offered too, and that new command, once it passes the person, authority,
+  candidate and source checks, can write a second delivery reference even if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
   a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
   when the installation configures verification, a verification step (where optional verification also offers adopting without a
   Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
   an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
   same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
   *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
-  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing.
-- **Delivery window and queue confirmation limits remain (beta.2.2 items).** A queue preparation's first send uses the task's
-  latest Attempt, the work target branch and the re-attempt setting, each resolved when it starts (`y` or `r` above), not when
-  its step was drawn: the step does not name that branch and its Attempt and any re-attempt line reflect the moment it was
-  drawn, so a newer Attempt or a configuration change in between sends the current Attempt, branch and intent (the later
-  publication and adoption cards still show their exact target). Before any ticket exists, that ready step also keeps the direct
-  delivery's wording (its summary's Yes/No line and its hint say that `y` checks, prepares and delivers), but its first `y` only
-  prepares a queue ticket; publication and adoption each still need their own card. Opening a result already delivered says
-  "Checking the patch against the current source…" while it loads, although that load only reads the configuration and the
-  retained patch. After a queue confirmation the window keeps the outcomes the confirmation returned, one per ticket it reached:
-  an early stop returns none for the tickets after it, so its count is of the returned outcomes, not of the confirmed batch. It
-  shows those saved outcomes in every failed step of that window while it keeps them and no command of that result is held,
-  whichever call failed (a later ticket read, a later confirmation or the read of the reopened ticket), and writes them to the
-  transcript only when the window closes from such a step; a failed ticket read shows only its read error, the ticket as last
-  read and those saved outcomes, with no next-step sentence, and a failed step says to press `r` only while the ticket as last
-  read waits on the service or a reconciliation, or when the ticket can no longer be read at all (that line says `r` reads it
-  again, whatever state the ticket was last read in); a window that closes from its ticket's status step writes that ticket's
-  last read state and next action (none once it settled) and the other returned outcomes nowhere. A ticket's status step offers
-  `y` in every state, but `y` acts only while the ticket awaits confirmation; while a confirmation or preparation runs, the step
-  says to press `r`, but `r` reads nothing until that call ends. A confirmation that ends with an error shows the ticket's last
-  read state, the saved outcomes the window keeps and the error's own next step when it has one that does not say nothing was
-  written, never "Nothing more was written" (a reference may have been written before its acknowledgement was lost); it keeps
-  the preview or the worker's patch the window showed before, headed with its Attempt (and both Attempts when the ticket names
-  another) and with its diffs still readable. The command-line `deckent task integration-queue-confirm` prints "not published"
-  for every ticket whose result returned no settled publication, which does not prove that no reference was written, and for
-  every rollback item, whose flag is always false and says nothing about whether the rollback succeeded (its state says that);
-  its heading "Confirmed batch: S of N ticket(s) settled" counts in N the outcomes the service returned, not the tickets
-  confirmed, so three confirmed tickets whose first one was refused or left not known print "0 of 1" (the command's output is
-  unchanged). While a ticket awaits confirmation, its summary's Yes/No line says the target moves, but `y` on that step only
-  opens the exact publication card; a separate adoption card and its successful execution still come before a branch moves. When
-  the window shows the exact card of an adoption that is not held (its first send) because it differs from the branch step and
-  that card is answered no or times out, the step says "Nothing was written. The task still awaits delivery; /deliver opens it
-  again." although the delivery is recorded (its closing line names the recorded delivery). A fresh verification step is headed
-  with the verification kind read when the result's step was drawn, while its Run list and the adoption's first send read the
-  configured kind again, so a configuration change in between can list and send Runs of the new kind under the earlier kind's
-  heading (the adoption still checks the kind and commit it sends). That Run list reads at most 200 of the scope's Runs, and a
-  list that is empty, or whose read failed, still says that no accepted Run of that kind exists in this scope.
+  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing; a restart does not settle that command's possible earlier effect.
+- **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
+  Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
+  ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
+  queue confirmation the window keeps the outcomes the confirmation returned (one per ticket it reached; an early stop returns
+  none for the tickets after it) and shows them in every failed step of that window while it keeps them and no command of that
+  result is held, whichever call failed. A failed step says to press `r` only while the ticket as last read waits on the service
+  or a reconciliation, or when the ticket can no longer be read at all. The verification step's Run search stops at a limit of 200 Runs
+  of the scope (not chosen by age) and says when it reached that limit; more accepted Runs may exist in the scope and are not listed
+  there (`deckent task integration-adopt --verification-run` names one directly).
 - **Working-tree delivery (solo projects) has open limits.** With no work target and no adoption targets, a delivery yes writes
   into your files (`execution.deliveryMode`; set `reference` to keep the Git reference path). It runs only on Linux and only when
   the project folder is the repository's top folder; elsewhere the Run is refused before it starts (`PATCH_WORKING_TREE_UNSUPPORTED`,
@@ -1090,6 +1103,24 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 
 ## Installation moved
 
+A project folder moved away while the runtime service runs is reported, not re-created (beta.2.2). The service's
+background passes (cancellation, model-call cancellation, reconciliation and its passes, Run progression, the delivery
+queue, the daily backup, the toolchain refresh and worker image acquisition) create no identity and no folder at the old
+path. This also holds when the folder moves while a step of a pass is already running (a reservation, a task, an
+evaluation, a delivery, a recovery decision, a backup that has already chosen its set, an image acquisition recording its
+state) and for a backup or refresh pass that starts after the move, also when the global settings turn it on. Each pass
+or step stops with a typed refusal (for example `PROJECT_IDENTITY_UNAVAILABLE`) until the service is started again from
+the new folder. The service output prints it for cancellation, reconciliation, Run
+progression, the daily backup and the toolchain refresh; the model-call cancellation and delivery queue passes refuse
+without a printed line. These
+passes publish no missing installation identity and carry out no pending binding change, and neither does the service
+start: it opens the project identity for writing but only reads the installation identity. Only a permitted foreground
+write completes either one: `deckent init`, or a terminal or client request that writes to the project's scope (the
+scoped-request write path). When the machine evidence a binding change needs is missing, that write is not promised to succeed either.
+*Limit:* folders that an external program started by a step creates on its own (for example Git while it prepares a
+task workspace, or Docker during an image build) can still appear at the old path if the folder moves at that moment;
+Deckent's own writers never create them.
+
 Beta.2 also reads attachment v2 and registration v3 (including lineage) without repairing them. L2 locations require the same root, inode and filesystem identity; a missing producer never falls back to the device number. After rollback, revoke, detach and unregister remain available on v3 records, preserving their version and other fields. Attaching a new project, relocation (`--relocate`), re-registering after unregister, restoring a revoked project, changing model leases (including a lease-only revoke), tier-`all` uninstall in an attached folder and shared backup restore are refused with `PROJECT_ATTACHMENT_NEWER_RECORD`; use the newer version for these steps. A half-reconciled local reference still refuses with `PROJECT_ATTACHMENT_DENIED`. Stop all newer-version processes before rolling back. A disk renumbering still requires the person for a source with attached folders in beta.2; in beta.2.1 an authorized write reconciles a supported device-only change at such a source, while repeated-target repair and installer replay across a reconciled target remain open. The existing legacy v1/v2 size limit is unchanged: a near-cap record can still refuse revoke/detach (+1 byte per active state) or unregister (+24 bytes for an absent member).
 
 beta.2 is the reader release (R): the existing device-number rule and F1 interruption remain unchanged. It can read the machine-strength binding v3 prepared for beta.2.1 (R+1), comparing the persistent filesystem identity only where its producer is proven (Linux ext4). beta.2 never writes v3. After rolling back from R+1, a matching v3 record is read without rewriting it; `init identity --keep/--new` refuses it with `INSTALLATION_IDENTITY_NEWER_BINDING`. Use the newer version or restore the older identity record from backup. Doctor reports filesystem identity availability; it does not enable the new writer.
@@ -1149,7 +1180,7 @@ Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
   mount point with a constant root inode. A same-machine snapshot rollback also restores revoked policy grants.
 - The moved rule travels in the policy file: a copy carrying it accepts itself; a same-account process can write it.
 - An unmarked same-account agent with its own terminal passes the person witness. Both that agent and a person are
-  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 included).
+  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 and beta.2.2 included; its writer is planned for beta.2.3).
 - On macOS without a witness producer only a plain project has witness-less moved rebinding, including AI callers.
   Plain means no attachment reference, no sharedRegistrationId, and no per-user registration naming this installation
   or folder (source or entry), including unregistered history. An unrelated source for the same user does not block it.
@@ -1174,7 +1205,7 @@ or renew project trust.
 
 ### Rebinding audit reader and rollback
 
-beta.2 and beta.2.1 read `installation-rebind` v1; beta.2.1 does not write it yet. Each scope reads its own sealed copy. An intent
+beta.2 and beta.2.1 read `installation-rebind` v1; no release writes it yet (its writer is planned for beta.2.3). Each scope reads its own sealed copy. An intent
 without a later succeeded record means starting, never failed. Source success covers only its own records;
 projects may still be waiting. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit
@@ -1211,10 +1242,11 @@ in the policy file, as in every other audit record; do not put private text in r
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
 - **Upgrade in order: beta.2 → beta.2.1 → beta.2.2, without skipping a release.** beta.2 is the reader release; it creates none
-  of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except the rebinding audit record
-  and plan-usage v2 for model calls, which beta.2.1 does not write yet; the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
-  The personal secret store wave, delegation that does not travel with a copy, and control of `init identity --new` have
-  readers in beta.2.1 and writers in beta.2.2. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
+  of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except plan-usage v2 for model calls,
+  which beta.2.2 writes, and the rebinding audit record, which no release writes yet (its writer is planned for beta.2.3; beta.2 and beta.2.1 already read both); the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
+  beta.2.1 does not read the records of the personal secret store's second wave, of delegation that does not travel with a copy or of
+  control of `init identity --new` (an earlier text said it did): their readers come in beta.2.3 with their designs, and their writers
+  in beta.2.4. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.
 - **If you later roll back from beta.2.1 to beta.2, stop every beta.2.1 process first** (terminals, MCP servers and the runtime
   service). New-format records stay readable, and cancel/revoke, detach and unregister still work. The refused changes are
   listed under “Installation moved”; they need beta.2.1 again. Shared beta.2.1 backups cannot be restored on beta.2; an older
@@ -1522,7 +1554,7 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
 - **There is no Desktop app, no Dashboard and no remote HTTP API.** Use the terminal, the `deckent` command, MCP or the SDK.
   `deckent monitor` is a read-only live view. Desktop app development starts during the beta, after the core layers are in
   place; it is not shipped today.
-- **`deckent runtime` does not show since when the service runs.** The current runtime protocol (v31) carries no start time; it waits for
+- **`deckent runtime` does not show since when the service runs.** The current runtime protocol (v32) carries no start time; it waits for
   the next protocol version. The status shows build, configuration, running work and socket only.
 - **The monitor shows only the pools you may inspect** (`pool inspect`); other pools appear as one count ("Other work: N
   pool(s) not shown to you"), with no name, capacity or holder. *Impact:* a Run you can see that waits in a pool you cannot inspect
@@ -1536,7 +1568,7 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   and `params.found`; branch and pool lists are still cut at `inspection.maxPageSize` without saying so; a busy
   daemon at the second identity read offers none. *Workaround:* `deckent config set execution.docker.imageId '"sha256:…"'` sets an
   image the list did not reach; `deckent config explain execution` shows the schema.
-- **The setup offer is made only for bare `deckent`.** In a folder with no installation, `deckent --full-access` and `deckent terminal`
+- **The setup offer is made only for bare `deckent`** (with or without `--lang`, which the guided setup keeps). In a folder with no installation, `deckent --full-access` and `deckent terminal`
   keep `TERMINAL_SCOPE_REQUIRED`. *Workaround:* run bare `deckent` or `deckent init`.
 - **The monitor names a scope it could not read only to a viewer holding `monitor inspect-scope-diagnostics`.** That viewer (v13:
   the founding administrator, fresh or after `deckent init policy --upgrade`) sees each refused or failed scope by id and reason (in the text and the window the first five, then one "…and K more" line

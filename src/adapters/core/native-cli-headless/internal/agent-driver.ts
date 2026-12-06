@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { rm, mkdtemp, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { headlessEgressReasons, type ModelInvocationDeltaSink, type ModelInvocationNativeResult } from '#domain/index.js';
+import { headlessEgressReasons, nativeCallObservation, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type NativeCallObservation } from '#domain/index.js';
 import { modelInvocationProfileDigest, createModelInvocationResponseEvidence, type ModelInvocationNativePort } from '#engine/index.js';
-import { CODEX_TOOL_ITEM_RESERVATION, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
+import { CODEX_TOOL_ITEM_RESERVATION, proposalHolds, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
 import { ErrorRegistry, headlessDiagnostic, feedRecordStream, finishRecordStream, EMPTY_RECORD_STREAM, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { createClaudeAgentDriver } from '#adapters/core/native-cli-claude-agent/index.js';
 import { codexAgentTurn, type CodexAgentResultLookup } from './codex-agent.js';
@@ -55,10 +55,10 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
   toolSessionSchema.parse(input.session.session);
   if (execution.profileDigest !== modelInvocationProfileDigest(profile) || execution.flagSetDigest !== nativeAgentFlagSetDigest(entry)
     || execution.ownerUid !== definition.ownerUid) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-seal' });
-  const lifetime = new AbortController(), calls = new Map<string, NonNullable<ReturnType<CodexAgentResultLookup>>>();
+  const lifetime = new AbortController(), calls = new Map<string, NonNullable<ReturnType<CodexAgentResultLookup>>>(), holds = proposalHolds(); // a call that outruns its stdout proposal waits for it
   let projectToolResult = (value: Awaited<ReturnType<ToolSessionPort['propose']>>) => value;
   let codex: ReturnType<typeof codexAgentTurn> | undefined;
-  let claude: ReturnType<typeof createClaudeAgentDriver> | undefined, refusal: NativeAgentReadinessReason | null = null, refusalCheck: string | null = null, used = false, handedOver = false;
+  let claude: ReturnType<typeof createClaudeAgentDriver> | undefined, refusal: NativeAgentReadinessReason | null = null, refusalCheck: string | null = null, used = false, handedOver = false, unmatched = false;
   const deliveries = new WeakMap<Awaited<ReturnType<ToolSessionPort['propose']>>, () => string | undefined>();
   // A classified refusal can precede cancellation, receipt settlement or an unavailable receipt read.
   let returned: { reason: NativeAgentReadinessReason; check: string } | { body: Refusal['body'] } | null = null;
@@ -67,16 +67,14 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
     selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); },
     async propose(call, correlation, signal) {
       if (!used || lifetime.signal.aborted || refusal) refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-closed' });
-      handedOver = true;
       if (entry.agent.transport.kind === 'claude-mcp') {
         if (!claude) refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' });
-        return claude.propose(call, correlation, signal);
+        handedOver = true; return claude.propose(call, correlation, signal);
       }
-      if (!codex?.accepts(call)) {
-        refusal = 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort();
-        refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' });
-      }
-      const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
+      // Until the real hand-over a call that did not run keeps why: refused by its decision, unmatched at the output's end, or cancelled.
+      const held = codex ? await holds.hold(() => codex!.accepts(call), AbortSignal.any([signal, lifetime.signal])) : 'refused';
+      if (held !== 'accepted') { if (held === 'refused') { refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; lifetime.abort(); } else unmatched ||= held === 'ended'; refuse('HEADLESS_REQUEST_INVALID', { reason: 'agent-order' }); }
+      handedOver = true; const result = await input.session.propose(call, correlation, AbortSignal.any([signal, lifetime.signal]));
       // Retain the exact facade result; JSONL item ids never stand in for Deckent call custody.
       const frozen = Object.freeze({ ...call });
       calls.set(call.id, { call: frozen, active: () => !signal.aborted && !lifetime.signal.aborted, result: projectToolResult(result), recordedError: () => input.session.recordedError?.(frozen, result),
@@ -117,7 +115,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
           if (modelInvocationProfileDigest(args[0]) !== execution.profileDigest) refuse('HEADLESS_REQUEST_INVALID', { reason: 'profile' });
           const value = await textPort.prepare(...args); tokens.add(value as object); return value;
         },
-        async send(value: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink): Promise<ModelInvocationNativeResult> {
+        async send(value: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink, onObservation?: (observation: NativeCallObservation) => void): Promise<ModelInvocationNativeResult> { const fresh = !used; try {
           if (used || !value || typeof value !== 'object' || !tokens.has(value)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'token' });
           used = true; tokens.delete(value); projectToolResult = project;
           const prepared = value as Prepared, combined = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
@@ -146,13 +144,14 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               outputMaxBytes: profile.limits.responseMaxBytes }); dispose = launch.dispose;
             const evidence = await runHeadlessIsolated(entry, input.isolation, { ...launch.spawn, executable: preflight.executable, program: preflight.program, stateDir: definition.stateDir,
               mcp: bridge, now: input.now }, launch.bounds, claude ? AbortSignal.any([combined, claude.signal]) : combined,
-            (raw, lineSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); return stopped ? 'stop' : undefined; });
+            Object.assign((raw: string, lineSignal?: AbortSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); holds.settle(); return stopped ? 'stop' : undefined; }, { ended: () => holds.close() })).finally(() => holds.close());
             const finished = claude?.finish(evidence);
             const providerRefusal = (finished?.kind === 'failed' || finished?.kind === 'cancelled') && finished.rejection
               ? reject('interrupted', finished.rejection) : null;
             if (providerRefusal) returned = { body: providerRefusal.body };
             // Proposal admission can stop the realm before the line callback sees another event.
-            const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal();
+            const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal(); // an unmatched held call is a proposal-order refusal only after the process's output ended normally (in the sandbox: the tree exited)
+            if (unmatched && !combined.aborted && evidence.reason === 'exit' && !evidence.limit) refusal ??= 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'; // a cancel, timeout or runner limit keeps its own result
             if (planning?.active) {
               const truncated = evidence.limit || evidence.stdoutTruncated || evidence.stderrTruncated || evidence.reason === 'output-limit' || evidence.reason === 'line-limit';
               const cancelled = combined.aborted || evidence.reason === 'cancelled';
@@ -237,6 +236,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
           } catch (error) { abandonPlanning(); throw error; }
           if (!planning?.active) emitDelta(onDelta, finishRecordStream(stream, known));
           return response;
+          } finally { const first = claude?.observedFacts().callPaidExtraUsage ?? null, observed = fresh && claude ? nativeCallObservation({ cliVersion: execution.cliVersion, builtinPlugins: claude.builtinPlugins(), paidExtraUsage: first && planning && pin ? { ...first, window: '?' } : first }, text => redactForRecord(text, known)) : null; if (observed) onObservation?.(observed); } // however this (only) send ends; the first paid fact whatever became of its notice, planning-masked as shown
         },
       });
     },

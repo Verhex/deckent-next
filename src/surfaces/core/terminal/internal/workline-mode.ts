@@ -44,6 +44,8 @@ export interface WorklineModeLabels {
   readonly cycled?: string; readonly cycledFullAccess?: string;
   /** T3 L4 (owner 2026-10-07): the one standing line above the composer while the session holds full access (what it means, how to leave). PRE-9 (b): `fullAutoRevoked` says a stored full-auto is not granted here now. alpha.60 B: `startFullAccess` / `startDenied` say, at the first read, that a stored full-access start mode opened on the grant or runs as standart without it. */
   readonly fullAccessLine?: string; readonly fullAutoRevoked?: string; readonly startFullAccess?: string; readonly startDenied?: string;
+  /** The status row's words in the mode's place when the service refused the mode read (`/mode` reads it again). */
+  readonly unread?: string;
 }
 // Until the catalog carries these templates the notices stay language-neutral: the command, the catalog mode and the policy field.
 const NEUTRAL: WorklineModeLabels = { current: '/mode · {mode}', changed: '/mode · {previous} → {mode}', inert: ' · modeEligible: 0',
@@ -167,7 +169,7 @@ async function stepPermissionMode(port: WorklinePermissionModePort, base: Permis
  * first read waits for `opening` (the service) and applies a stored full-access start mode with the launch's rule (MODES-3); `read` settles after it. */
 export function useWorklineMode(port: WorklinePermissionModePort | undefined, push: (entries: readonly WorkLedgerEntry[]) => void, errorText: (error: unknown) => string,
   unavailable: string, labels?: WorklineModeLabels, launchedFullAccess = false, sessionId: () => string | null = () => null, opening: Promise<unknown> = Promise.resolve()) {
-  const [view, setView] = useState<PermissionModeView | null>(null), [fullAccess, setFullAccess] = useState(launchedFullAccess);
+  const [view, setView] = useState<PermissionModeView | null>(null), [fullAccess, setFullAccess] = useState(launchedFullAccess), [unread, setUnread] = useState(false);
   // Read by the turn when it starts (a `/mode` queued before a message holds for it although no render ran between them).
   const current = useRef(launchedFullAccess);
   // One step at a time: a Shift+Tab pressed while a set is in flight is not queued behind a revision it would conflict with.
@@ -176,16 +178,22 @@ export function useWorklineMode(port: WorklinePermissionModePort | undefined, pu
     if (!port) return;
     try { const next = await port.inspect(), revoked = fullAutoNotInEffect(next), stored = start && !launchedFullAccess && next.mode === 'full-access';
       if (stored && next.fullAccess) { current.current = true; setFullAccess(true); } if (stored && labels?.startFullAccess && labels.startDenied) push([notice(next.fullAccess ? 'warning' : 'error', next.fullAccess ? labels.startFullAccess : labels.startDenied)]);
-      setView(next); if (revoked && !revokedSaid.current && labels) push(revokedNotice(next, labels)); revokedSaid.current = revoked; } catch { setView(null); }
+      setView(next); setUnread(false); if (revoked && !revokedSaid.current && labels) push(revokedNotice(next, labels)); revokedSaid.current = revoked; } catch { setView(null); setUnread(true); }
   }, [labels, port, push, launchedFullAccess]); first.current = () => refresh(true);
   const apply = useCallback(async (work: () => ReturnType<typeof runModeCommand>) => {
     try {
       const result = await work();
       push(result.entries);
-      setView(result.view);
+      // Only a real read clears a refused one: a usage answer reads nothing and hands back the null view it was given.
+      setView(result.view); if (result.view) setUnread(false);
       current.current = result.fullAccess; setFullAccess(result.fullAccess);
     } catch (error) { push([notice('error', errorText(error))]); await refresh(); }
   }, [errorText, push, refresh]);
+  // The /mode window reads through here, so the bottom row and the window share the same read (and a refused one).
+  const inspect = useCallback(async (): Promise<PermissionModeView> => {
+    if (!port) throw new Error(unavailable);
+    try { const next = await port.inspect(); setView(next); setUnread(false); return next; } catch (error) { setView(null); setUnread(true); throw error; }
+  }, [port, unavailable]);
   const run = useCallback(async (args: string) => {
     if (!port) { push([notice('error', unavailable)]); return; }
     await apply(() => runModeCommand(args, port, view, labels, current.current, { sessionId: sessionId() }));
@@ -203,7 +211,7 @@ export function useWorklineMode(port: WorklinePermissionModePort | undefined, pu
     try { await apply(() => selectPermissionModeStop(port, stop, labels, current.current, { sessionId: sessionId() })); } finally { stepping.current = false; }
   }, [apply, labels, port, push, sessionId, unavailable]);
   const stop = fullAccess ? 'full-access' as const : view?.supported ? permissionModeStop(view, false) : undefined;
-  return { mode: fullAccess ? 'full-access' as const : view?.supported ? sessionMode(view, false) : undefined, stop, fullAccess: current, refresh, run, cycle, select, read };
+  return { mode: fullAccess ? 'full-access' as const : view?.supported ? sessionMode(view, false) : undefined, stop, unread: unread && !fullAccess, fullAccess: current, refresh, inspect, run, cycle, select, read };
 }
 /**
  * T2 T-MODE-CYCLE + TS-WINDOW: Shift+Tab (Alt+M where the console cannot report Shift+Tab) steps the mode only while the base layer owns the

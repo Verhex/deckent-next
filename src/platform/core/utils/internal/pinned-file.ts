@@ -40,14 +40,18 @@ export async function openPinnedParent(path: string, createBelow?: string): Prom
     return dir;
   } catch (error) { await dir.close().catch(() => undefined); throw error; }
 }
-/** One regular, single-link file of this user read through its pinned parent with no-follow; its identity comes from the same descriptor. */
-async function readAt(dir: FileHandle, name: string) {
+/** One regular, single-link file of this user read through its pinned parent with no-follow; its identity comes from the same descriptor.
+ * `removedAsAbsent`: a file proven removed while it was open (this user's regular file, link count 0 on the open handle, its name gone from
+ * the same pinned folder) reads as absent, like a file removed before the open; any other identity failure still refuses. */
+async function readAt(dir: FileHandle, name: string, removedAsAbsent = false) {
   const file = await open(at(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
     if (missing(error)) return null; throw new PinnedFileError('unsafe'); });
   if (!file) return null;
   let failed = false;
   try {
     const info = await file.stat();
+    if (removedAsAbsent && info.isFile() && info.nlink === 0 && info.uid === process.getuid?.()
+      && await lstat(at(dir, name)).then(() => false, (error: unknown) => missing(error))) return null;
     if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.()) throw new PinnedFileError('unsafe');
     const bytes = await file.readFile(), after = await file.stat();
     if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || bytes.length !== info.size) throw new PinnedFileError('changed');
@@ -58,11 +62,12 @@ async function readAt(dir: FileHandle, name: string) {
 /** The name an interrupted removal moved the file aside to (it is resumed under that name, never left behind as a stray). */
 const asideOf = async (dir: FileHandle, name: string) => (await readdir(at(dir, '.'))).find(entry => entry.startsWith(`.${name}.`) && entry.endsWith('.removing')) ?? null;
 /** The file's bytes and identity through its pinned canonical parent (or under the aside name an interrupted removal left); null when absent. */
-export async function readPinnedFile(path: string): Promise<{ readonly bytes: Buffer; readonly mode: number; readonly identity: PinnedFileIdentity } | null> {
+export async function readPinnedFile(path: string, options: { readonly removedAsAbsent?: true } = {}): Promise<{ readonly bytes: Buffer; readonly mode: number; readonly identity: PinnedFileIdentity } | null> {
   const dir = await openPinnedParent(path);
   if (!dir) return null;
   let failed = false;
-  try { const aside = await asideOf(dir, basename(path)); return await readAt(dir, basename(path)) ?? (aside ? await readAt(dir, aside) : null); }
+  try { const aside = await asideOf(dir, basename(path)), removed = options.removedAsAbsent === true;
+    return await readAt(dir, basename(path), removed) ?? (aside ? await readAt(dir, aside, removed) : null); }
   catch (error) { failed = true; throw error; }
   finally { await dir.close().catch((error: unknown) => { if (!failed) throw error; }); }
 }

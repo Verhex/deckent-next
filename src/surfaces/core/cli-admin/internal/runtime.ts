@@ -111,7 +111,9 @@ async function confirmStop(context: AdminCommandContext, root: string, options: 
   const work = await runningWork(context, root, options);
   return await askAdminCard(context, locale, { title: restart ? t('cli.runtime.card.restartTitle', {}, locale) : t('cli.runtime.card.shutdownTitle', {}, locale), body: [
     workText(work, locale, true), ...(building ? [t('cli.runtime.card.imageBuild', {}, locale)] : []),
-    t('cli.runtime.card.effect', {}, locale), ...(restart ? [t('cli.runtime.card.restartEffect', {}, locale)] : [])], options: confirmOptions(locale) }) === 'apply';
+    t('cli.runtime.card.effect', {}, locale), ...(restart ? [t('cli.runtime.card.restartEffect', {}, locale)] : [])], options: confirmOptions(locale),
+    // Owner decision 220: only the restart card preselects Apply (Enter confirms once its opening guard ends); a stop stays unselected.
+    ...(restart ? { initial: 'apply' } : {}) }) === 'apply';
 }
 
 function waitForStop(signal: AbortSignal): Promise<void> {

@@ -49,7 +49,9 @@ export type AgentTurnEvent =
     /** v21 (T2-FOLLOWUP): what the card may say about undoing the call, and a shell call's structured posture (absent: not known here). */
     readonly undo?: AgentToolUndo; readonly posture?: AgentShellPosture;
     /** v21 (Astra 2431): the card's fields as data (whole command, target and counts, URL, MCP tool) and the preview cut's facts. */
-    readonly call?: AgentToolCardCall; readonly previewCut?: ApprovalPreviewCutFacts }
+    readonly call?: AgentToolCardCall; readonly previewCut?: ApprovalPreviewCutFacts;
+    /** v32: the policy rule that asked for this approval, when the producer holds it as data (a proposal's decision record, a setting's rule). */
+    readonly rule?: string }
   | { readonly kind: 'approval.settled'; readonly callId: string; readonly approvalId: string; readonly outcome: AgentToolApprovalSettlement }
   /** Streamed output of a running call (T-L4 shell): presentation; the call's result stays the only history. */
   | { readonly kind: 'tool.output'; readonly callId: string; readonly stream: 'stdout' | 'stderr'; readonly text: string }
@@ -92,7 +94,7 @@ export const agentTurnStreamEventSchema = z.discriminatedUnion('kind', [
     get standing() { return z.strictObject({ scopes: z.tuple([z.literal('session')]).readonly(), pattern: persistedString(z.string().min(1).max(2048)) }).optional(); },
     get risk() { return z.string().regex(/^[a-z][a-z0-9-]{1,63}$/).nullable().optional(); }, get requiredAssurance() { return z.string().regex(/^[a-z][a-z0-9-]{1,63}$/).optional(); },
     get undo() { return agentToolUndoSchema.optional(); }, get posture() { return agentShellPostureSchema.optional(); }, get call() { return agentToolCardCallSchema.optional(); },
-    get previewCut() { return approvalPreviewCutSchema.optional(); } }),
+    get previewCut() { return approvalPreviewCutSchema.optional(); }, get rule() { return identitySchema.optional(); } }),
   z.strictObject({ get kind() { return z.literal('approval.settled'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, get approvalId() { return persistedString(z.string().min(1).max(256)); },
     get outcome() { return z.enum(['allow', 'deny', 'expired', 'cancelled', 'unsettled']); } }),
   z.strictObject({ get kind() { return z.literal('tool.output'); }, get callId() { return persistedString(z.string().min(1).max(256)); }, get stream() { return z.enum(['stdout', 'stderr']); }, get text() { return persistedString(z.string().min(1)); } }),
@@ -119,7 +121,10 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
   get fullAccess() { return z.literal(true).optional(); },
   /** v23 (T4 MODEL-SWITCH, S19): the model this session pinned with `/model`; the service uses exactly it or refuses typed (never the configured
    * model in its place). Absent: the configured `terminal.chat.reference`. */
-  get reference() { return modelReferenceSchema.optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
+  get reference() { return modelReferenceSchema.optional(); },
+  /** v32: the language the person's terminal session runs in (its `--lang` choice included); the service states the reply language, its notices and
+   * the proposal cards in it. The shape is checked here; the service accepts only a supported locale of the catalog. Absent: the service's own locale. */
+  get language() { return z.string().regex(/^[a-z]{2}$/).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
   { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' }).readonly();
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);

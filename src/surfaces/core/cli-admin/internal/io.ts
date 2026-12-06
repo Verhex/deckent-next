@@ -9,11 +9,13 @@ export const adminInteractive = (context: AdminCommandContext, json = false): bo
 export async function askAdminCard(context: AdminCommandContext, locale: Locale, request: CliCardRequest): Promise<string | null> {
   const env = context.env ?? process.env;
   const ttlMs = await loadConfig(context.root ?? process.cwd(), { env }).then(config => config.approvals.sessionTtlMs, () => getConfigFieldDefault('approvals').sessionTtlMs);
-  return askCliCard(request, { locale, env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
+  // A card with nothing preselected decides nothing on Enter alone; its hint says to choose first (owner, beta.2.2).
+  const shown = request.initial === undefined && request.hints === undefined ? { ...request, hints: t('cli.admin.card.hintsUnselected', {}, locale) } : request;
+  return askCliCard(shown, { locale, env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
     ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
     agentEnvironment: context.agentEnvironment });
 }
-/** Apply / cancel answers; nothing is preselected, so Enter alone decides nothing. */
+/** Apply / cancel answers; nothing is preselected, so Enter alone decides nothing (owner decision 220: only `runtime restart` preselects Apply). */
 export const confirmOptions = (locale: Locale): readonly CliCardOption[] => [{ id: 'apply', label: t('cli.admin.card.apply', {}, locale), role: 'yes' },
   { id: 'cancel', label: t('cli.admin.card.cancel', {}, locale), role: 'no' }];
 /** The command's stdout/stderr sinks as `emit` takes them. */

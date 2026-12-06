@@ -31,9 +31,10 @@ async function installationMissing(context: CommandContext, root: string, env: N
  * whether to start the guided setup; anyone else (pipe, AI agent, CI, dumb terminal) and an installation without a scope get `refusal` unchanged.
  * The card writes nothing. Yes runs `deckent init` itself (the setup window owns the terminal only after the card unmounted and stdin paused), then
  * the terminal starts again on the configuration as it is now; No, Esc or a still missing scope give the human answer naming `deckent init`.
+ * `language`: the call's own `--lang`, which the guided setup keeps (`deckent --lang en` runs `deckent init --lang en`).
  */
 export async function offerSetup(refusal: unknown, context: CommandContext, locale: Locale,
-  launch: (context: CommandContext) => Promise<import('#platform/index.js').ExitCode | void>) {
+  launch: (context: CommandContext) => Promise<import('#platform/index.js').ExitCode | void>, language?: string) {
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, stdin = context.stdin ?? process.stdin;
   if (cliMode(context).reason !== 'tty' || !(await installationMissing(context, root, env))) throw refusal;
   const attachment = await offerAttachedSession(context, locale, launch);
@@ -49,7 +50,7 @@ export async function offerSetup(refusal: unknown, context: CommandContext, loca
   if (answer !== 'yes' && answer !== 'here') return 'cancelled' as const;
   const chosen = answer === 'here' ? root : target;
   const selected = { ...context, root: chosen, rootResolution: { root: chosen, folder: relative(chosen, root).split(sep).join('/'), found: false, gitTop: null } };
-  const status = await initCommand(['init'], selected);
+  const status = await initCommand(['init', ...(language ? ['--lang', language] : [])], selected);
   if (status !== undefined && status !== 0) return status;
   // The terminal reads the configuration again; the card is never offered twice in one call. Its input reads stdin as a fresh process has it:
   // flowing (an explicitly paused stream never starts again for a new 'data' reader), paused again when the terminal does not open.

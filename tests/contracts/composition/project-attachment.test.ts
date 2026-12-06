@@ -152,7 +152,7 @@ async function exerciseA3AttachedFolder(f: AttachmentFixture, target: Awaited<Re
   await writeFile(configPath, JSON.stringify({ ...parsed, installation: { ...parsed.installation, sharedRegistrationId: undefined } })); await rename(refPath, `${refPath}.held`); clearConfigCache();
   expect(await wizardWitness(f.b, f.root, f.options)).toEqual({ witness: null, history: 'unknown' }); await writeFile(configPath, config); await rename(`${refPath}.held`, refPath); clearConfigCache();
 }
-/** Same existing journey case: keep its real backup/removal/recovery sequence together without adding test declarations. */
+/** The attached project's real backup/removal/recovery sequence, from the registration row's end state. */
 async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: Awaited<ReturnType<AttachmentFixture['make']>>;
   attached: Awaited<ReturnType<ProjectAttachmentApplication['apply']>>; original: Awaited<ReturnType<typeof loadConfiguredInstallationIdentity>>;
   leasedContext: Awaited<ReturnType<typeof loadConfiguredScopeContext>>; sourceProfile: ReturnType<typeof configuredModelProfiles>[number];
@@ -454,6 +454,41 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
   expect(output).toContain('PROJECT_ATTACHMENT_CHANGED'); expect(output).toContain(f.a);
 });
 
+/** The source's model for an attached target's lease: a real profile, its active chat activation and its ledger catalog row (channel and model on). */
+async function sourceModel(f: AttachmentFixture) {
+  // A real profile and active-set fixture: no provider execution, no credential copied.
+  const model = await runtime({ noServer: true }); const sourcePath = join(f.a, '.deckent/config.json'), authored = JSON.parse(await readFile(sourcePath, 'utf8')) as Record<string, unknown>;
+  const sample = JSON.parse(await readFile(join(model.project, '.deckent/config.json'), 'utf8')) as Record<string, unknown>; authored['provider_spending'] = { schemaVersion: 3, budgets: [], template: { budgetId: 'scope-budget', currency: 'USD', limitMinorUnits: 2500, period: 'calendar-month-local' } };
+  authored['provider_catalog'] = sample['provider_catalog']; authored['provider_invocation_profiles'] = { schemaVersion: 1, profiles: configuredModelProfiles(sample).map(profile => ({ ...profile, scopeId: 'source' })) };
+  await writeFile(sourcePath, JSON.stringify(authored), { mode: 0o600 }); clearConfigCache(); const sourceContext = await loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
+  const sourceProfile = configuredModelProfiles(sourceContext.config)[0]!; const binding = await new ModelBindingApplication({ read: async () => sourceContext.config['provider_catalog'] }).inspect(sourceProfile.reference); if (binding.status !== 'declared') throw new Error('fixture binding missing');
+  await witnessedModelActivation('carryConfiguredModelActivation', f.a, f.options, { schemaVersion: 1, scopeId: 'source', commandId: 'source-active', action: 'activate',
+    reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 0 });
+  for (const key of [...sourceContext.config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined); // a synthetic person's terminal (this test's own install only): no agent or CI marker
+  vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  const channelId = sourceProfile.reference.providerId, on = async (root: string, scopeId: string, modelId: string) => { for (const [index, id] of [null, modelId].entries())
+    await applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId: `k5-on-${index}`, scopeId, action: 'activate', channelId, modelId: id, expectedRevision: 0 }, f.options); };
+  // The fixture's model as a ledger catalog row: a shipped seed's channel and model facts under the fixture's own identities.
+  const seed = await readProviderConnectSeed('openai-api'), template = seed.providers[0]!;
+  await applyConfiguredModelCatalog(f.a, { schemaVersion: 1, commandId: 'k5-source', scopeId: 'source', action: 'register', catalog: { ...seed, revision: 'k5-source',
+    providers: [{ ...template, id: channelId, version: sourceProfile.reference.providerVersion, models: [{ ...template.models[0]!, id: sourceProfile.reference.modelId,
+      version: sourceProfile.reference.modelVersion, nativeId: 'native-chat', channelModelId: 'native-chat' }] }] } }, f.options);
+  const view = (await inspectConfiguredModelCatalog(f.a, { schemaVersion: 1, scopeId: 'source', channelId }, f.options)).channels[0]!; if (view.access !== 'allowed') throw new Error('fixture catalog missing');
+  const carried = view.models.find(row => row.model.id === sourceProfile.reference.modelId && row.model.version === sourceProfile.reference.modelVersion)!; await on(f.a, 'source', carried.modelId);
+  const catalogAt = (root: string, scopeId: string) => (commandId: string, model: typeof carried.model) => applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId, scopeId, action: 'register',
+    catalog: { schemaVersion: 'client' in view.channel ? 3 : 2, revision: commandId, providers: [{ id: channelId, version: view.providerVersion, channel: view.channel, models: [model] }] } }, f.options);
+  const targetCatalog = catalogAt(f.b, 'target'), sourceCatalog = catalogAt(f.a, 'source'); return { sourcePath, authored, sourceProfile, binding, on, carried, targetCatalog, sourceCatalog };
+}
+/** The registration row's end state, built for the lifecycle row: attached, the model lease granted, the spending template carried, then the lease revoked. */
+async function revokedLeaseAttachment() {
+  const f = await fixture(), original = await loadConfiguredInstallationIdentity(f.a, f.options), target = await f.make(f.b), preview = await target.app.preview('target');
+  const attached = await target.app.apply('target', preview.planDigest, randomUUID()), context = await loadConfiguredScopeContext(f.b, 'target', f.options, 'write');
+  const { sourcePath, sourceProfile, on, carried, targetCatalog } = await sourceModel(f);
+  await targetCatalog('lease-current', carried.model); await on(f.b, 'target', carried.modelId); expect((await grantConfiguredModelUse(f.b, 'target', f.options)).state).toBe('active');
+  const leasedContext = await loadConfiguredScopeContext(f.b, 'target', f.options, 'read');
+  await applyConfiguredProviderSpendTemplate(f.b, 'target', { root: f.a, scopeId: 'source' }, f.options); await revokeConfiguredModelUse(f.b, attached.attachment.projectId, f.options);
+  return { f, target, attached, original, leasedContext, sourceProfile, sourcePath, sourceBytes: await readFile(sourcePath), installationId: context.installationId };
+}
 describe.skipIf(process.platform !== 'linux')('shared installation / isolated project context', () => {
   it('registers explicitly, journals one attachment, replays, revokes and never creates a missing source identity', async () => {
     const f = await fixture(), original = await loadConfiguredInstallationIdentity(f.a, f.options), target = await f.make(f.b);
@@ -485,41 +520,10 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await expect(loadConfiguredInstallationIdentity(f.b, f.options)).rejects.toMatchObject({ code: 'BOOTSTRAP_INSTALLATION_INCOMPLETE' });
     await (await f.make(f.b)).app.apply('target', preview.planDigest, commandId);
     expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
-    // A real profile and active-set fixture: no provider execution, no credential copied.
-    const model = await runtime({ noServer: true });
-    const sourcePath = join(f.a, '.deckent/config.json'), authored = JSON.parse(await readFile(sourcePath, 'utf8')) as Record<string, unknown>;
-    const sample = JSON.parse(await readFile(join(model.project, '.deckent/config.json'), 'utf8')) as Record<string, unknown>;
-    authored['provider_spending'] = { schemaVersion: 3, budgets: [], template: { budgetId: 'scope-budget', currency: 'USD', limitMinorUnits: 2500, period: 'calendar-month-local' } };
-    authored['provider_catalog'] = sample['provider_catalog'];
-    authored['provider_invocation_profiles'] = { schemaVersion: 1, profiles: configuredModelProfiles(sample).map(profile => ({ ...profile, scopeId: 'source' })) };
-    await writeFile(sourcePath, JSON.stringify(authored), { mode: 0o600 }); clearConfigCache();
-    const sourceContext = await loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
-    const sourceProfile = configuredModelProfiles(sourceContext.config)[0]!;
-    const binding = await new ModelBindingApplication({ read: async () => sourceContext.config['provider_catalog'] }).inspect(sourceProfile.reference);
-    if (binding.status !== 'declared') throw new Error('fixture binding missing');
-    await witnessedModelActivation('carryConfiguredModelActivation', f.a, f.options, { schemaVersion: 1, scopeId: 'source', commandId: 'source-active', action: 'activate',
-      reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 0 });
-    // Synthetic person, inside this test's own disposable install only.
-    for (const key of [...sourceContext.config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined); // a person's terminal: no agent or CI marker
-    vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+    const { sourcePath, authored, sourceProfile, binding, on, carried, targetCatalog, sourceCatalog } = await sourceModel(f);
     // K5: the source's catalog carries the model (channel and model on), and the target's ledger holds it retired while its activation row
     // is on. The grant has no witness port, so its carried register stops; the pending lease and the project keys written before it stay
     // (its existing failure at that point).
-    const channelId = sourceProfile.reference.providerId;
-    const on = async (root: string, scopeId: string, modelId: string) => { for (const [index, id] of [null, modelId].entries())
-      await applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId: `k5-on-${index}`, scopeId, action: 'activate', channelId, modelId: id, expectedRevision: 0 }, f.options); };
-    // The fixture's model as a ledger catalog row: a shipped seed's channel and model facts under the fixture's own identities.
-    const seed = await readProviderConnectSeed('openai-api'), template = seed.providers[0]!;
-    await applyConfiguredModelCatalog(f.a, { schemaVersion: 1, commandId: 'k5-source', scopeId: 'source', action: 'register', catalog: { ...seed, revision: 'k5-source',
-      providers: [{ ...template, id: channelId, version: sourceProfile.reference.providerVersion, models: [{ ...template.models[0]!, id: sourceProfile.reference.modelId,
-        version: sourceProfile.reference.modelVersion, nativeId: 'native-chat', channelModelId: 'native-chat' }] }] } }, f.options);
-    const view = (await inspectConfiguredModelCatalog(f.a, { schemaVersion: 1, scopeId: 'source', channelId }, f.options)).channels[0]!;
-    if (view.access !== 'allowed') throw new Error('fixture catalog missing');
-    const carried = view.models.find(row => row.model.id === sourceProfile.reference.modelId && row.model.version === sourceProfile.reference.modelVersion)!;
-    await on(f.a, 'source', carried.modelId);
-    const catalogAt = (root: string, scopeId: string) => (commandId: string, model: typeof carried.model) => applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId, scopeId, action: 'register',
-      catalog: { schemaVersion: 'client' in view.channel ? 3 : 2, revision: commandId, providers: [{ id: channelId, version: view.providerVersion, channel: view.channel, models: [model] }] } }, f.options);
-    const targetCatalog = catalogAt(f.b, 'target'), sourceCatalog = catalogAt(f.a, 'source');
     await targetCatalog('k5-current', carried.model);
     await on(f.b, 'target', carried.modelId);
     const retired: typeof carried.model = { ...carried.model, lifecycle: { ...carried.model.lifecycle, state: 'retired', retiredOn: '2026-01-01', retireNotBefore: '2026-01-01' } };
@@ -586,8 +590,8 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect(await readFile(sourcePath)).toEqual(sourceBytes);
     await expect(attachmentLifecycle(await loadComposedConfig(f.a, f.options), f.options).assert()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' });
     await expect(attachmentLifecycle(await loadComposedConfig(f.b, f.options), f.options).assert()).resolves.toBeUndefined();
-    await exerciseAttachedLifecycle({ f, target, attached, original, leasedContext, sourceProfile, sourcePath, sourceBytes, installationId: context.installationId });
   });
+  it('the attached installation backs up, moves, restores, uninstalls and recovers without touching the source or its identity', async () => { await exerciseAttachedLifecycle(await revokedLeaseAttachment()); });
   it('recovers a pending reservation with the same command and rejects scope, principal, drift, symlink and concurrent attachment', async () => {
     const f = await fixture(), target = await f.make(f.b, true), preview = await target.app.preview('target'), commandId = randomUUID();
     await expect(target.app.apply('target', preview.planDigest, commandId)).rejects.toThrow('injected before installer');

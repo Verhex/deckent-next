@@ -53,8 +53,10 @@ describe('subscription prerequisite query', () => {
       if (suffix === 'sealed') expect(text).toBe(locale === 'en'
         ? 'Tools are not verified yet for this CLI version and profile. Your first message verifies them; text chat works meanwhile.'
         : 'Araçlar bu CLI sürümü ve profil için henüz doğrulanmadı. İlk mesajın onları doğrular; bu arada metin sohbeti çalışır.');
-      expect(subscriptionReadinessText({ state: 'unknown', reason: typedReason }, locale))
-        .toBe(t('headless.agent.readiness.unknown', { reason: text }, locale));
+      // The state stays unknown (above) and the reason keeps its own words; only the terminal's row for a connection not verified yet for this
+      // scope and model says it is verified on first use (owner, beta.2.2); every other unknown reason is shown as unknown.
+      expect(subscriptionReadinessText({ state: 'unknown', reason: typedReason }, locale)).toBe(typedReason === 'NATIVE_AGENT_CLI_UNAVAILABLE'
+        ? t('headless.agent.readiness.firstUse', {}, locale) : t('headless.agent.readiness.unknown', { reason: text }, locale));
       expect(nativeChatReasonText(typedReason, locale, true)).toBe(text);
     }
   });

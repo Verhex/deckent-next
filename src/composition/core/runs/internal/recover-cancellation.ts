@@ -5,14 +5,14 @@ import { verifiedPrincipal, authenticate, cancellationRecoveryCommandSchema, Can
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { createRecordedCancellationDelivery } from './cancellation-runtime.js';
-import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 
 /** Manually drain one bounded page of durable cancellation intent. This does not host a daemon
  * or register an automatic startup loop. */
-export async function recoverConfiguredCancellations(projectRoot: string, input: CancellationRecoveryCommand, options: ConfigLoadOptions = {}) {
+export async function recoverConfiguredCancellations(projectRoot: string, input: CancellationRecoveryCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') {
   try {
     const command = cancellationRecoveryCommandSchema.parse(input);
-    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
+    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write', undefined, undefined, firstUse);
     const verifier = verifiedPrincipal(principal);
     const source = contextPolicySource({ layout, config });
     const scope = new DispatchInventoryPolicyAuthorization(source);

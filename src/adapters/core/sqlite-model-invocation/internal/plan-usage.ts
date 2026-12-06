@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { createModelInvocationPlanUsage, verifyModelInvocationPlanUsage, modelInvocationPlanUsageDigest,
   ModelInvocationStoreError, type ModelInvocationRecord } from '#engine/index.js';
+import type { NativeCallObservation } from '#domain/index.js';
 import { MODEL_INVOCATION_PLAN_USAGE_LEDGER_VERSION, requireLedgerVersion } from '#adapters/core/sqlite-ledger/index.js';
 
-export function recordInvocationPlanUsage(db: DatabaseSync, record: ModelInvocationRecord): void {
-  const usage = createModelInvocationPlanUsage(record);
+export function recordInvocationPlanUsage(db: DatabaseSync, record: ModelInvocationRecord, observation: NativeCallObservation | null = null): void {
+  const usage = createModelInvocationPlanUsage(record, observation);
   if (!usage) return;
   if (!db.isTransaction) throw new ModelInvocationStoreError('MODEL_INVOCATION_CORRUPT');
   db.prepare('INSERT INTO model_invocation_plan_usage(scope_id,invocation_id,record,digest) VALUES(?,?,?,?)')

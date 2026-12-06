@@ -1,5 +1,5 @@
 import { abortableRuntimeWait } from './wait.js';
-import { SystemTrustedClock, ErrorRegistry, loadConfig, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
+import { SystemTrustedClock, ErrorRegistry, loadConfig, withBackgroundWrites, type ConfigLoadOptions, type DeckentError } from '#platform/index.js';
 import { CancellationRuntimeLoop, type CancellationRecoveryCommand, type CancellationRecoveryPageResult } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { recoverConfiguredCancellations } from '#composition/core/runs/index.js';
@@ -18,13 +18,13 @@ export async function prepareConfiguredCancellationRuntime(projectRoot: string, 
   if (!runtime) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', { params: { missing: 'cancellationRuntime' } });
   const clock = new SystemTrustedClock();
   const loop = new CancellationRuntimeLoop(async command => {
-    try { return (await recoverConfiguredCancellations(projectRoot, command, options)).recovery; }
+    try { return (await recoverConfiguredCancellations(projectRoot, command, options, 'require')).recovery; }
     catch (error) { throw queryFailure(error); }
   }, abortableRuntimeWait, { now: () => clock.sample().monotonicMs }, {
     onPage: observer.onPage,
     async onError(command, error) { await observer.onError(command, queryFailure(error)); },
   }, runtime);
-  return Object.freeze({ run: (signal: AbortSignal) => loop.run(signal) });
+  return Object.freeze({ run: (signal: AbortSignal) => withBackgroundWrites(projectRoot, () => loop.run(signal)) });
 }
 
 export async function runConfiguredCancellationRuntime(projectRoot: string, input: ConfiguredCancellationRuntimeInput,

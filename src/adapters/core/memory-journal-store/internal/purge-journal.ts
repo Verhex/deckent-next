@@ -1,7 +1,7 @@
 import { persistedString, persistedInteger, encodeCommandProjection, memoryPurgeRecordSchema, type MemoryPurgeRecord } from '#domain/index.js';
-import { withConfigWriteLock, type IntegrityAuthority } from '#platform/index.js';
+import { makePrivateDirectory, withConfigWriteLock, type IntegrityAuthority } from '#platform/index.js';
 import { constants } from 'node:fs';
-import { mkdir, open, type FileHandle } from 'node:fs/promises';
+import { open, type FileHandle } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -61,7 +61,7 @@ export class FileMemoryPurgeJournal implements MemoryPurgeJournal {
     const integrity = await this.integrity();
     const line = `${JSON.stringify({ record, keyId: integrity.keyId, mac: integrity.sign(encodeCommandProjection(SEAL, record)) })}\n`;
     if (Buffer.byteLength(line) > this.limits.maxLineBytes) throw new MemoryJournalError('MEMORY_UNAVAILABLE');
-    await mkdir(root, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(root);
     const path = join(root, this.limits.fileName);
     return withConfigWriteLock(path, async () => {
       const current = await this.read(path), prior = current.records.find(row => row.purgeId === record.purgeId && row.scopeId === record.scopeId);

@@ -5,13 +5,13 @@ import { createInstalledTerminalEvaluator } from '#capabilities/index.js';
 import { verifiedPrincipal, authenticate, describeTaskEvaluationReceipt, readAttemptHandoffEvents, TaskEvaluationApplication, taskEvaluationCommandSchema, DispatchPolicyAuthorization, RunPolicyAuthorization, type TaskEvaluationCommand, type HandoffStartRecord } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
 /** Installed implementation selection. The current registry cannot replace a Run's pinned definitions. */
-export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}) {
+export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') {
   try {
     const command = taskEvaluationCommandSchema.parse(input);
-    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, command.identity.scopeId, options, 'write');
+    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, command.identity.scopeId, options, 'write', undefined, undefined, firstUse);
     const verifier = verifiedPrincipal(principal);
     const policy = new DispatchPolicyAuthorization(contextPolicySource({ layout, config }));
     const authorization = { authorize: (identity: typeof command.identity, actor: typeof principal) => policy.authorizeIdentity('evaluate', identity, actor) };
@@ -23,7 +23,7 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
     try {
       const artifacts = new FileArtifactStore({ root: await inspectProductDirectory(layout, 'artifacts'), maxBytes: config.artifacts.maxBytes });
       // One retained dispatch-output receipt is the supported producer contract, not a configurable task limit.
-      const application = new TaskEvaluationApplication(store, verifier, authorization, createInstalledTerminalEvaluator(store), artifacts, { maxEvidenceItems: 1, maxTotalBytes: config.artifacts.maxBytes }, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, undefined, async identity => { await prepareConfiguredEvaluationPatch(projectRoot, identity, options); }, config.runRuntime.quotaRecovery,
+      const application = new TaskEvaluationApplication(store, verifier, authorization, createInstalledTerminalEvaluator(store), artifacts, { maxEvidenceItems: 1, maxTotalBytes: config.artifacts.maxBytes }, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, undefined, async identity => { await prepareConfiguredEvaluationPatch(projectRoot, identity, options, firstUse); }, config.runRuntime.quotaRecovery,
         { backoffMs: config.runRuntime.stallRecovery.backoffMs, effects: classifyDockerTaskEffects });
       const receipt = await application.execute(command);
       // Use inspection's canonical receipt reader, pinned to this response's revision even on replay.

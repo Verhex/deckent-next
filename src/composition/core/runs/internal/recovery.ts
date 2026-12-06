@@ -35,7 +35,7 @@ function recoveryModelPorts(projectRoot: string, options: ConfigLoadOptions, c: 
         const { command } = await prepareTerminalChatCommand({ projectRoot, scopeId: request.scopeId, messages: [...request.messages], options }, false, reference,
           { maxCompletionTokens: request.maxCompletionTokens });
         // The command id is the decision id: a replay after a crash finds the claimed invocation and never sends it again (retries 0).
-        const text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, principal, options));
+        const text = extractOpenAiChatTextFromInvocation(await invokeConfiguredModelAs(projectRoot, { ...command, commandId: request.commandId }, principal, options, undefined, undefined, 'require'));
         const invocationId = await claimedInvocation(c, path, request.scopeId, request.commandId);
         return text ? { status: 'responded', text, invocationId } : { status: 'failed', code: 'RECOVERY_MODEL_EMPTY', invocationId };
       } catch (error) {
@@ -71,7 +71,7 @@ export function prepareConfiguredRecovery(projectRoot: string, options: ConfigLo
   if (mode === 'off') return null;
   const registry = recoveryDecisionRegistry(), cursors = new Map<string, number>(), waiting = new Map<string, string[]>();
   return Object.freeze({ async run(scopeId: string): Promise<readonly RecoveryDecisionOutcome[]> { try {
-    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), path = await c.path();
+    const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write', undefined, undefined, 'require'), path = await c.path();
     const integrity = await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile, true), principal = recoveryDecisionPrincipal(c.principal, scopeId);
     const verifier = verifiedPrincipal(principal), owner = { issuer: c.principal.issuer, subject: c.principal.subject };
     const audit = await openSqliteAuditStore(path, c.config.storage.sqlite), cases = openSqliteRecoveryStore(path, c.config.storage.sqlite);

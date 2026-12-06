@@ -1,9 +1,9 @@
 import { setInterval } from 'node:timers/promises';
-import { lstat, mkdir, open, readdir, realpath, rename, watch, readFile } from 'node:fs/promises';
+import { lstat, open, readdir, realpath, rename, watch, readFile } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { ErrorRegistry, writeJsonAtomic } from '#platform/index.js';
+import { ErrorRegistry, makePrivateDirectory, writeJsonAtomic } from '#platform/index.js';
 import { workerImageStateSchema, type WorkerImageState } from '#engine/index.js';
 import { runNodeProcess } from '#adapters/core/process-runner/index.js';
 import { dockerClientEnvironment } from '#adapters/core/docker-supervisor/index.js';
@@ -18,7 +18,7 @@ export async function readWorkerImageState(home: string): Promise<WorkerImageSta
   try { return workerImageStateSchema.parse(JSON.parse(await file.readFile('utf8'))); } finally { await file.close(); }
 }
 export async function writeWorkerImageState(home: string, state: WorkerImageState): Promise<void> {
-  await mkdir(home, { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(home);
   await writeJsonAtomic(join(home, 'worker-image-state.json'), workerImageStateSchema.parse(state));
 }
 /** Only the private retained context and cidfiles of its labelled probes are reconciled; no images/tags are removed. */

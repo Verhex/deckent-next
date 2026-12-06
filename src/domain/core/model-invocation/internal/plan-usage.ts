@@ -17,7 +17,7 @@ const validateCounters = (value: { counters: Readonly<Record<string, unknown>> |
 };
 export const modelInvocationPlanUsageSchema = z.strictObject({ schemaVersion: z.literal(1), ...fields }).superRefine(validateCounters).readonly();
 export type ModelInvocationPlanUsage = z.infer<typeof modelInvocationPlanUsageSchema>;
-/** Reader only: production writers retain the v1 schema and bytes. */
+/** v1, or v2 with the native call's facts (written since beta.2.2 when a call observed any; beta.2 and beta.2.1 read it). */
 export const modelInvocationPlanUsageReadSchema = z.union([modelInvocationPlanUsageSchema,
   z.strictObject({ ...fields, schemaVersion: z.literal(2), observation: nativeCallObservationSchema.nullable() }).superRefine(validateCounters).readonly()]);
 export type ModelInvocationPlanUsageRead = z.infer<typeof modelInvocationPlanUsageReadSchema>;

@@ -9,7 +9,7 @@ import { workspaceHiddenPathsSchema, type AttemptIdentity, type WorkspaceHiddenP
 import { WorkspaceError, type WorkspaceBroker, type WorkspaceLease, type WorkspaceRequest } from '#engine/index.js';
 import format from './format.json' with { type: 'json' };
 import { fingerprintGitSource, gitSourceBaseSchema, gitSourcePreimageSchema, type GitSourceBase } from './source-base.js';
-import { inheritedEnvironment, CHILD_BASE_ENVIRONMENT } from '#platform/index.js';
+import { inheritedEnvironment, CHILD_BASE_ENVIRONMENT, makePrivateDirectory } from '#platform/index.js';
 const exec = promisify(execFile);
 const SOURCE_BASE_NAME = new RegExp(`^${format.sourceBase.replace('.', '\\.')}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`);
 export type { GitWorkspaceOptions } from '#engine/index.js';
@@ -161,7 +161,7 @@ export class GitWorkspaceBroker implements WorkspaceBroker {
       if (hidden) {
         // Persisted in the clone's own config, so the worker's Git keeps the same tree shape (checkout, reset) inside the container.
         for (const [key, value] of [['core.sparseCheckout', 'true'], ['core.sparseCheckoutCone', 'false']] as const) await this.git(target.directory, ['-C', target.workspace, 'config', key, value]);
-        await mkdir(join(gitDirectory, 'info'), { recursive: true, mode: 0o700 });
+        await makePrivateDirectory(join(gitDirectory, 'info'));
         await writeFile(join(gitDirectory, 'info', 'sparse-checkout'), ['/*', ...hidden.map(entry => `!${entry}`)].join('\n') + '\n', { flag: 'wx', mode: 0o600 });
       }
       await this.git(target.directory, ['-C', target.workspace, 'checkout', '--detach', target.request.baseCommit]);

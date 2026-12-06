@@ -10,17 +10,17 @@ const base = { platform: 'linux', host: { cpuCores: 1, totalMemMB: 1, recommende
 describe('Node.js engine floor', () => {
   it('reads one patched floor per supported major from the manifest range', () => {
     expect(NODE_ENGINE_RANGE).toBe(manifest.engines.node);
-    expect(NODE_ENGINE_RANGE).toBe('>=24.22.1 <25 || >=26.12.1');
-    expect(nodeEngineFloors(NODE_ENGINE_RANGE)).toEqual(['24.22.1', '26.12.1']);
-    expect(NODE_ENGINE_FLOOR_TEXT).toBe('24.22.1 / 26.12.1');
-    for (const version of ['v24.21.0', 'v24.22.0', 'v26.10.0', 'v26.12.0', 'v25.9.0', 'v22.99.0', 'v24.15.0'])
+    expect(NODE_ENGINE_RANGE).toBe('>=24.22.3 <25 || >=26.13.1');
+    expect(nodeEngineFloors(NODE_ENGINE_RANGE)).toEqual(['24.22.3', '26.13.1']);
+    expect(NODE_ENGINE_FLOOR_TEXT).toBe('24.22.3 / 26.13.1');
+    for (const version of ['v24.21.0', 'v24.22.2', 'v26.10.0', 'v26.13.0', 'v25.9.0', 'v22.99.0', 'v24.15.0'])
       expect(assessNodeSupport(version, NODE_ENGINE_RANGE).status, version).toBe('unsupported');
-    for (const version of ['v24.22.1', 'v24.30.1', 'v26.12.1', 'v26.20.0', 'v27.0.0'])
+    for (const version of ['v24.22.3', 'v24.30.1', 'v26.13.1', 'v26.20.0', 'v27.0.0'])
       expect(assessNodeSupport(version, NODE_ENGINE_RANGE).status, version).toBe('supported');
-    expect(assessNodeSupport('v24.21.0', NODE_ENGINE_RANGE)).toEqual({ version: 'v24.21.0', floor: '24.22.1', status: 'unsupported' });
-    expect(assessNodeSupport('v26.10.0', NODE_ENGINE_RANGE)).toEqual({ version: 'v26.10.0', floor: '26.12.1', status: 'unsupported' });
-    expect(assessNodeSupport('v25.9.0', NODE_ENGINE_RANGE).floor).toBe('26.12.1');
-    expect(assessNodeSupport('v22.99.0', NODE_ENGINE_RANGE).floor).toBe('24.22.1');
+    expect(assessNodeSupport('v24.21.0', NODE_ENGINE_RANGE)).toEqual({ version: 'v24.21.0', floor: '24.22.3', status: 'unsupported' });
+    expect(assessNodeSupport('v26.10.0', NODE_ENGINE_RANGE)).toEqual({ version: 'v26.10.0', floor: '26.13.1', status: 'unsupported' });
+    expect(assessNodeSupport('v25.9.0', NODE_ENGINE_RANGE).floor).toBe('26.13.1');
+    expect(assessNodeSupport('v22.99.0', NODE_ENGINE_RANGE).floor).toBe('24.22.3');
   });
   it('is unknown, never supported, for an unparsable version or range', () => {
     expect(assessNodeSupport('banana', NODE_ENGINE_RANGE).status).toBe('unknown');
@@ -34,7 +34,7 @@ describe('Node.js engine floor', () => {
     expect(renderDoctorReport({ ...base, node }, [], 'en')).toContain('update Node.js');
     expect(renderDoctorReport({ ...base, node }, [], 'tr')).toContain('Node.js sürümünü güncelleyin');
     expect(renderDoctorReport({ ...base, node: assessNodeSupport('v26.10.0', NODE_ENGINE_RANGE) }, [], 'en')).toContain('update Node.js');
-    expect(renderDoctorReport({ ...base, node: assessNodeSupport('v26.12.1', NODE_ENGINE_RANGE) }, [], 'en')).not.toContain('update Node.js');
+    expect(renderDoctorReport({ ...base, node: assessNodeSupport('v26.13.1', NODE_ENGINE_RANGE) }, [], 'en')).not.toContain('update Node.js');
   });
 });
 

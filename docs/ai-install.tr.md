@@ -10,7 +10,7 @@ Son yayımlanan sürümün kaynaktan kurulum yolu README'dedir.
 ## Hazırlık ve kurulum
 
 x86_64 üzerinde Linux ya da WSL2 kullanın. Native Windows desteklenmez; macOS çalışma zamanı desteği eksiktir.
-Mevcut paket Node.js `>=24.22.1 <25 || >=26.12.1` ve npm ister. Kurulumdan önce dosyanın `package.json` engines alanını
+Mevcut paket Node.js `>=24.22.3 <25 || >=26.13.1` ve npm ister. Kurulumdan önce dosyanın `package.json` engines alanını
 yeniden kontrol edin; Node 25 kapsam dışıdır. [Resmî Node.js indirme sayfasını](https://nodejs.org/en/download) kullanın;
 WSL2 içinde Linux seçin. npm `EBADENGINE` bildirirse (örneğin Ubuntu'nun Node 18'inde), Node'u yükseltin, terminali yeniden
 açın, `node --version` ve `npm --version` kontrolünden sonra kurulumu tekrarlayın. Kod işçileri ve imaj derlemek için Docker kurulu, çalışıyor ve erişilebilir olmalıdır.

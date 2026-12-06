@@ -1,6 +1,6 @@
-import { nativeBuiltinPlugins, classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, type ClaudeRateLimit } from '#capabilities/index.js';
+import { nativeBuiltinPlugins, classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, paidFactAttribution, type ClaudeRateLimit } from '#capabilities/index.js';
 import { getConfigFieldDefault, catalogParseObserver } from '#platform/index.js';
-import { headlessEgressReasons } from '#domain/index.js';
+import { headlessEgressReasons, nativeCallObservation, type NativeCallObservation } from '#domain/index.js';
 import { realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { modelInvocationProfileSchema, parseModelBindingDefinition as parseModelBindingDefinitionRaw, type ModelInvocationDeltaSink, type ModelInvocationNativeResult,
@@ -67,17 +67,17 @@ function assemble(line: Extract<ClaudeStreamLine, { kind: 'result' }>, prepared:
     modelUsage: { [prepared.model]: reported }, quota } });
 }
 /** The Claude Code stream-json turn: init guard, no retry, model checks on every message, quota windows, then the result's own guard. */
-function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: string, onDelta?: ModelInvocationDeltaSink): HeadlessTurn {
+function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: string, onDelta?: ModelInvocationDeltaSink, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): HeadlessTurn {
   const { guards } = prepared.entry.headless;
   if (!('apiKeySources' in guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
   const quotaPolicy = nativeQuotaPolicy(), quota: Quota = {};
   let builtinPlugins: readonly string[] = [];
-  let paidExtraUsage: ClaudeRateLimit | null = null;
+  let paidExtraUsage: ClaudeRateLimit | null = null; const attribution = paidFactAttribution(); // the delivered notice's fact; the call's stored fact
   let init = false, result: Extract<ClaudeStreamLine, { kind: 'result' }> | null = null;
   return {
     line(raw, signal) {
       const line = parseClaudeStreamLine(raw);
-      if (line.kind === 'init') { const refusal = init ? reject('invalid-response', { refusal: 'guard', field: 'init' }) : initGuard(line, prepared, guards, preflight, runDir); init = true; if (!refusal) builtinPlugins = nativeBuiltinPlugins(line.plugins, guards.plugins)!; return refusal; }
+      if (line.kind === 'init') { const refusal = init ? reject('invalid-response', { refusal: 'guard', field: 'init' }) : initGuard(line, prepared, guards, preflight, runDir); if (!init && !refusal) { builtinPlugins = nativeBuiltinPlugins(line.plugins, guards.plugins)!; attribution.accepted(line.data); } init = true; return refusal; } // only the first accepted init
       if (line.kind === 'system' && line.subtype === 'api_retry') return reject('invalid-response', { refusal: 'guard', field: 'api_retry' });
       if ((line.kind === 'assistant' || line.kind === 'result') && !init) return reject('invalid-response', { refusal: 'guard', field: 'init' });
       if (line.kind === 'assistant') {
@@ -86,7 +86,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       } else if (line.kind === 'rate-limit') {
         for (const [window, value] of line.windows) if (typeof value.utilization === 'number') quota[window] = { utilizationPermille: Math.round(Math.min(1, Math.max(0, value.utilization)) * PERMILLE), resetsAtMs: ms(value.resetsAt) };
         const limit = classifyClaudeRateLimit(line.info, quotaPolicy, guards.creditsErrors, prepared.paidExtraUsage);
-        if (limit.kind === 'overage') {
+        if (limit.kind === 'overage') { attribution.paid(limit, line.data, init); // whatever becomes of the notice
           const stop = () => reject('http-status', { refusal: 'quota', field: limit.window, subtype: limit.status, resetsAtMs: limit.resetsAtMs, status: null });
           const deliver = prepared.onPaidUsage;
           if (!deliver) return stop();
@@ -104,7 +104,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       const mapped = finished && exit.exited ? resultRefusal(finished, prepared, guards) : null;
       if (mapped) return { refusal: mapped };
       return finished && exit.exited && exit.exitCode === 0 ? { response: assemble(finished, prepared, guards, preflight, quota, egress, builtinPlugins, paidExtraUsage) } : null;
-    },
+    }, observation: () => nativeCallObservation({ cliVersion: preflight.version, builtinPlugins, paidExtraUsage: attribution.fact() }, text => redactForRecord(text, known)),
   };
 }
 const withheldLine = (count: number) => `[${count} stderr lines withheld]`;
@@ -172,12 +172,12 @@ export function createNativeCliHeadlessPort(options: { readonly now: () => numbe
       headlessArgv(entry, join(definition.stateDir, 'run'), model, effortArgs);
       const prepared: Prepared = Object.freeze({ profile, definition, entry, model, system, user, effortArgs, ...(options.onPaidUsage ? { onPaidUsage: options.onPaidUsage } : {}), paidExtraUsage: options.paidExtraUsage ?? getConfigFieldDefault('models').headless.paidExtraUsage }); tokens.add(prepared); return prepared;
     },
-    async send(input: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink): Promise<ModelInvocationNativeResult> {
+    async send(input: unknown, signal?: AbortSignal, onDelta?: ModelInvocationDeltaSink, onObservation?: (observation: NativeCallObservation) => void): Promise<ModelInvocationNativeResult> {
       if (!input || typeof input !== 'object' || !tokens.has(input)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'token' });
       const prepared = input as Prepared; tokens.delete(prepared);
       const { headless } = prepared.entry, preflight = await headlessPreflight(prepared.entry, prepared.definition, options.now, options.isolation, signal);
       const runDir = await realpath(preflight.runDir), promptFile = join(preflight.runDir, headless.systemPromptFile);
-      const turn = TURNS[prepared.entry.command.capabilities.eventStream]!(prepared, preflight, runDir, onDelta, options.knownSecrets ?? EMPTY_KNOWN_SECRETS);
+      const turn = TURNS[prepared.entry.command.capabilities.eventStream]!(prepared, preflight, runDir, onDelta, options.knownSecrets ?? EMPTY_KNOWN_SECRETS); try {
       let refusal: Refusal | null = null;
       const onLine = async (raw: string, lineSignal?: AbortSignal): Promise<'stop' | void> => { refusal ??= await turn.line(raw, lineSignal); return refusal ? 'stop' : undefined; };
       let evidence, promptFailure: { error: unknown } | undefined;
@@ -213,6 +213,7 @@ export function createNativeCliHeadlessPort(options: { readonly now: () => numbe
       if (Buffer.byteLength(JSON.stringify(response)) > prepared.profile.limits.responseMaxBytes) return settle(reject('response-limit', { refusal: 'response-limit' }));
       if (promptFailure) throw promptFailure.error;
       return response;
+      } finally { const observed = turn.observation?.(); if (observed) onObservation?.(observed); } // however the call ends, its facts go to its plan-usage row
     },
   });
 }

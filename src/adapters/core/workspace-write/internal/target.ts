@@ -1,8 +1,8 @@
 import { withToolErrorClass, toolErrorClass } from '#capabilities/index.js';
-import { optionalField, persistedString, persistedInteger } from '#platform/index.js';
+import { makePrivateDirectory, optionalField, persistedString, persistedInteger } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { open, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { AgentToolSpec, EffectTargetRef, OperationDescriptor } from '#domain/index.js';
@@ -132,7 +132,7 @@ export class WorkspaceFileTarget implements EffectTarget {
     const target = await this.writable(request.target);
     // A stale precondition is refused before anything is journaled, so it leaves no trace a later lookup could misread.
     if (await this.version(target) !== request.expectedVersion) throw new EffectTargetError('EFFECT_TARGET_PRECONDITION');
-    await mkdir(this.journalDirectory, { recursive: true, mode: 0o700 });
+    await makePrivateDirectory(this.journalDirectory);
     const earlier = await this.readJournal(request.idempotencyKey);
     // Only a resend after `absent` reaches here with a journal; anything else about this key is not a fresh attempt.
     if (earlier === null || (typeof earlier === 'object' && earlier.state !== 'prepared' && earlier.state !== 'aborted')) {

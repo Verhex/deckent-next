@@ -2,13 +2,15 @@
 
 Owner 2026-10-10: bu dosya **geçici işleri ve kimde olduklarını** taşır; biten iş buradan **silinir** (kalıcı kayıt PLAN/COMPLETED-PLAN/CHANGELOG'a gider). Ana oturum günceller. Kalıcı kaynaklar: `PLAN.md`, `ARCHITECTURE.md`, karar günlüğü, host panosu (`node .agents/refactor/board.mjs show`), iş planı panosu https://claude.ai/artifact/1ESSNiUPCxWVRa8mw9va2Q.
 
-Son güncelleme: 2026-11-03 (lead). **Tarihsel sürüm kaydı:** alpha.62 (2026-11-02, PR #136, ana dal `09b03c40f`). Lead tek yetkili. Sıra owner 2026-11-03: alpha.62 belge turu → alpha.63 abonelik paritesi (önce tasarım + kanun denetimi) → beta işleri.
+Son güncelleme: 2026-12-05 (lead adına lane E; yeni dört satırın altındaki eski satırların durumu bu turda yeniden doğrulanmadı). **Tarihsel sürüm kaydı:** beta.2.1 (2026-12-02, PR #184, `81fc02f89`). Lead tek yetkili. Sıra (PLAN, owner 2026-12-05): beta.2.2 → beta.2.3 → beta.2.4; Masaüstü paralel.
 
 | İş | Kimde | Durum | Sonraki adım | Belge borcu |
 |---|---|---|---|---|
-| alpha.63 abonelik paritesi: Claude ve ChatGPT aboneliği Deckent içinde eksiksiz (araçlı sohbet, işçi, Brain, ajan/skill); ChatGPT = kişinin Codex CLI girişi (owner 2026-11-03) | Lead | Tasarım başlamadı | Tasarım + kanun denetimi → owner kararı → şeritler | PLAN Sıradaki 22 |
+| beta.2.2: hazır düzeltmeler, #211, #201 plan-usage v2 (PR #224 main'de), /deliver maddeleri (PR #225 incelemede), #186, #192, belgeler | Lead | Sürüyor | Kalan PR'lar inceleme ve CI sonrası main'e; sürüm kartı | CHANGELOG, known-limits |
+| #202 bağımlılık incelemeleri (PR #228): cross-spawn 7.1.0 ve ws 8.23.1 override'ı, 16 inceleme kaydı, Node engines tabanı `>=24.22.3 <25 \|\| >=26.13.1` | Lead (lane E) | Taban `f16085419`'da uygulandı (README, CONTRIBUTING, known-limits dahil); PR incelemede | Ayrı iş: canlı, N1 ve proje-wsl Node'unun 26.14.0'a yükseltilmesi beta.2.2 geçiş gününde owner onayıyla | — |
+| beta.2.3: tek dosyalı ayar (D, 209), ikinci yol adı (210), kişiye ayrılmış kararlarda on beş açık, Run bekletme/sürdürme kalan yolları, kişisel abonelik deposu güven kaydı (188), yeniden bağlama denetim yazarı (#201 kalanı), /deliver tutulan komutu bırakma ve yeniden başlatma yolunun ikinci referansı, üç okuyucu | Lead | Planlı | beta.2.2 sonrası kartlar | PLAN |
+| beta.2.4: üç kaydın yazarları (kişisel sır deposu ikinci dalgası, kopyayla taşınmayan yetki devri, `init identity --new` kontrolü) | Lead | Planlı | beta.2.3 okuyucularından sonra | PLAN |
 | alpha.61 BeUser yürüyüşü bulguları (readback unknown, O-B1 probe seti, Codex finish hatası, yargıç gerekçesi, açık modal üstünde finish) | Lead | Teşhis dış `proof/ALPHA61/WALK/ONBOARDING.md`; düzeltme başlamadı | Beta öncelik sırasıyla kart | — |
-| Codex analiz devri 2026-11-02 (FIX10, durum tazeliği, operasyon yolculuğu, MCP-OAUTH, OTel, A2A client, MCP Tasks, DEPS-TS, ACP) | Lead | Plana işlendi: `.deckent/docs/plan/ecosystem-ops-2026-11-02.md` | Beta sıralamasında owner ile | — |
 | CI test yarışı: socket-actor-boundary ↔ open-sandbox-ancestor-bwrap paralel fork'larda (alpha.58 CI 1. deneme) | Lead | Düzeltilmedi | Bu iki dosyayı sırayla koşturan CI ayarı | — |
 | REALM-NET: yalnız model için Unix soket sağlayıcı geçidi | Lead | alpha.59 ayrı kartı (dış `proof/ANALIZ-2026-10-29/REALM-NET/CARD.md`) | B1 §2.6(c)(d) amendment ve temiz bağlam denetimi, sonra owner | — |
 | D2 dosya boyutu ölçü kilidi (Sıradaki 12 ilk adımı) | Lead | `d2/size-lock` dalında `ae125efd0` commit'i var, worktree temiz; main'e entegrasyon yok (eski dış `D2/HANDOFF.md` commit öncesini anlatır) | alpha.58'den sonra en son iner; ölçü seçimi lead kararı | ci-and-verification modül notu (şeritte) |

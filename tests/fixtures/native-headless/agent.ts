@@ -34,6 +34,10 @@ export interface FakeAgentScenario {
   readonly echoToken?: boolean;
   readonly loginCanary?: string;
   readonly proposalBeforeItem?: boolean;
+  /** With proposalBeforeItem: instead of closing stdout, write one line past the registry's maxLineBytes while the call waits. */
+  readonly overlongLine?: boolean;
+  /** Codex: each tool call reaches the bridge before its item.started line (the CLI's two channels are not ordered); the line follows 30 ms later. */
+  readonly itemAfterCall?: boolean;
   readonly hang?: boolean;
   /** How long the agent call waits before its first tool call: a test acts while the worker runs (a sandboxed worker sees no test-made file). */
   readonly delayMs?: number;
@@ -41,7 +45,7 @@ export interface FakeAgentScenario {
   readonly heartbeat?: 'known' | 'foreign';
   readonly thinkingTokens?: boolean;
   /** Claude stream lines emitted right after init. */
-  readonly events?: readonly Record<string, unknown>[];
+  readonly events?: readonly Record<string, unknown>[]; // Claude: `session_id` defaults to the init session; null leaves it out
   /** Claude stream lines emitted after the MCP calls return and before the final result. */
   readonly eventsAfterCalls?: readonly Record<string, unknown>[];
   /** Fields merged into the Claude agent call's final result line (an error result with its provider status). */
@@ -80,10 +84,10 @@ async function main() {
   sessionId ??= res.headers['mcp-session-id']; let out='';res.on('data',c=>{trace('rpc-data',{id,bytes:c.length});out+=c;});res.on('error',error=>{trace('rpc-error',{id,code:error.code});reject(error);});res.on('end',()=>{trace('rpc-end',{id,status:res.statusCode}); try { const frames=out.split('\\n').filter(l=>l.startsWith('data:')).map(l=>JSON.parse(l.slice(5))); const result=frames.find(v=>v.id===id) ?? JSON.parse(out); if (res.statusCode!==200 || result.error) reject(new Error('rpc-failed')); else resolve(result.result); } catch {reject(new Error('rpc-invalid'));} }); });req.on('error',error=>{trace('request-error',{id,code:error.code});reject(error);});req.end(JSON.stringify({jsonrpc:'2.0',id,method,params})); }); }
  await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'synthetic-agent',version:'1'}});
  const listed = await rpc('tools/list',{});
- if (!claude && x.proposalBeforeItem) { const call=x.calls[0]; try { await rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:{callId:'call-early',itemId:'fc-early'}}); } catch {} await new Promise(r=>setTimeout(r,100)); return; }
+ if (!claude && x.proposalBeforeItem) { const call=x.calls[0]; const sent=rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:{callId:'call-early',itemId:'fc-early'}}).catch(()=>{}); await new Promise(r=>setTimeout(r,100)); if (x.overlongLine) { process.stdout.write('x'.repeat(e.headless.limits.maxLineBytes+1)+'\\n'); await sent; return; } process.exit(0); } // the output ends (or a line passes the limit) while the call still waits
  if (claude) { await line({...s.init,...x.init,cwd:process.cwd(),model,tools:listed.tools.map(t=>e.bridge.toolPrefix+t.name),mcp_servers:[{name:e.bridge.serverName,status:'connected'}],...(x.pluginMismatch?{plugins:[{name:'unexpected',path:'fixture',source:'fixture'}]}:{})}); await new Promise(r=>setTimeout(r,100)); }
  else { await line(s.codex[0]); await line(s.codex[1]); if(x.nativeItem) { await line({type:'item.started',item:{id:'native-bad',type:x.nativeItem===true?'command_execution':x.nativeItem,command:'unchanged risky request'}}); await new Promise(r=>setTimeout(r,100)); } }
- for (const event of x.events ?? []) await line(claude ? {...event,session_id:'s-1',uuid:'u-ev'} : event);
+ for (const event of x.events ?? []) await line(claude ? (({session_id,...rest})=>session_id===null?rest:{session_id,...rest})({session_id:'s-1',uuid:'u-ev',...event}) : event);
  if (claude && x.thinkingTokens) await line({type:'system',subtype:'thinking_tokens',estimated_tokens:40,estimated_tokens_delta:40,session_id:'s-1',uuid:'u-tt'});
  if (x.hang) { if(claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:'K16-WAITING '}]}}); else await line({type:'item.completed',item:{id:'waiting',type:'agent_message',text:'K16-WAITING '}}); await new Promise(()=>setInterval(()=>{},1000)); }
  if (x.delayMs) await new Promise(r=>setTimeout(r,x.delayMs));
@@ -91,9 +95,11 @@ async function main() {
  let n=0;
  for (const call of x.calls ?? []) { const id='use-'+(++n), itemId='item-'+n;
   if (claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'tool_use',id,name:e.bridge.toolPrefix+call.name,input:call.arguments}]}});
-  else await line({type:'item.started',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:'in_progress',result:null,error:null}});
+  const started={type:'item.started',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:'in_progress',result:null,error:null}};
+  if (!claude && !x.itemAfterCall) await line(started);
   const pending=rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:claude?{'claudecode/toolUseId':id}:{callId:'call-'+n,itemId:'fc-'+n}});
   if (claude && x.heartbeat) { const parent=x.heartbeat==='known'?id:'use-unknown'; await line({type:'tool_progress',tool_use_id:parent+'-heartbeat-0',tool_name:e.bridge.toolPrefix+call.name,parent_tool_use_id:parent,elapsed_time_seconds:30,heartbeat:true,session_id:'s-1',uuid:'u-hb'}); }
+  if (!claude && x.itemAfterCall) { await new Promise(r=>setTimeout(r,30)); await line(started); }
   const result=await pending;
   if (!claude) await line({type:'item.completed',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:x.failedTool && result.isError?'failed':'completed',result,error:null}});
   else await line({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:result.content}]},parent_tool_use_id:null});

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ErrorRegistry, getConfigFieldDefault, mapBounded, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath, resolveGlobalScopePaths, withConfigWriteLock,
-  SystemTrustedClock, type KnownSecretSnapshot, type Locale, type ProductLayout } from '#platform/index.js';
+  SystemTrustedClock, makePrivateDirectory, type KnownSecretSnapshot, type Locale, type ProductLayout } from '#platform/index.js';
 import { displayMcpDiagnosis } from '#adapters/core/mcp-start-diagnosis/index.js';
 import { findMcpStartFailure, mcpDecisionNotice, mcpStartFailedNotice, mcpStartFailureOf, mcpToolsChangedRecord, mcpWithheldTools, readMcpStartFailures, updateMcpStartFailure, type McpStartFailure, type McpStartNotice,
   type McpStartNoticeRenderer } from '#adapters/core/mcp-start-diagnosis/index.js';
@@ -202,7 +202,7 @@ function verifyRevokeSelection(server: McpSelection | null, selected: McpSelecti
 }
 
 async function mutateRegistry<T>(path: string, mode: number, change: (raw: Record<string, unknown>) => T | Promise<T>, selectedKind?: 'project' | 'personal'): Promise<T> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await makePrivateDirectory(dirname(path));
   return withConfigWriteLock(path, async () => {
     const current = selectedKind && await readMcpRegistryFile(path, selectedKind);
     if (current && !current.ok) throw fail('MCP_SERVER_UNVERIFIED');

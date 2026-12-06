@@ -1,9 +1,10 @@
-import { CodedError } from '#platform/index.js';
+import { CodedError, ErrorRegistry } from '#platform/index.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, bindingsFileSchema, evaluatePolicy, parsePermissionModeCommand, parsePermissionModeQuery, permissionModeView, policyResources,
-  resolvePolicyBindings, withPrincipalPermissionMode, type AuditEvent, type PermissionModeChange, type PermissionModeView,
+import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, bindingsFileSchema, evaluatePolicy, PERMISSION_MODES, parsePermissionModeCommand, parsePermissionModeQuery, permissionModeView, policyResources,
+  resolvePolicyBindings, withPrincipalPermissionMode, type AuditEvent, type PermissionMode, type PermissionModeChange, type PermissionModeView,
   type PolicyDecision, type VerifiedPrincipal } from '#domain/index.js';
 import { PolicyAuthorizationError } from './authorize.js';
+import { turnPermissionMode } from './permission-mode.js';
 import { policyVerdictRefusal } from './verdict.js';
 import { AuthorityChangeError, chainAuthorityRevision, governedPolicyDigest, type AuthorityDocumentStore } from './authority.js';
 
@@ -27,6 +28,26 @@ export interface PermissionModeBindingsStore {
 /** Persists one sealed audit event before the change it records; throws (typically `AuditError`) when it cannot. */
 export type PermissionModeAudit = (event: AuditEvent) => void;
 
+/**
+ * Whether a person's own mode move only narrows authority (the marked-terminal rule, owner beta.2.2): a mode no wider in the registry's order,
+ * neither as stored nor as a turn reads it (a stored full-access runs standart, so full-access → full-auto would widen the turn), "ask for edits
+ * too" not turned off, a pair different from the current one, and never a session full-access switch.
+ */
+function narrowsPermissionMode(before: Pick<PermissionModeView, 'mode' | 'askEdits'>,
+  command: Pick<ReturnType<typeof parsePermissionModeCommand>, 'mode' | 'askEdits' | 'session'>): boolean {
+  const askEdits = command.askEdits ?? before.askEdits;
+  const wider = (next: PermissionMode, current: PermissionMode) => PERMISSION_MODES.indexOf(next) > PERMISSION_MODES.indexOf(current);
+  return !command.session && !wider(command.mode, before.mode) && !wider(turnPermissionMode(command.mode), turnPermissionMode(before.mode))
+    && !(before.askEdits && !askEdits) && !(command.mode === before.mode && askEdits === before.askEdits);
+}
+/** The marked-terminal pre-check over a read-only policy snapshot, before any write starts: the command parses, the policy has modes, the revision
+ * is the one read and the move narrows the caller's current mode. Anything unprovable is no proof (the write path checks again atomically). */
+export function provesPermissionModeNarrowing(policy: unknown, principal: VerifiedPrincipal, input: unknown): boolean {
+  try {
+    const command = parsePermissionModeCommand(input), view = permissionModeView(asPolicy(policy), principal, command.scopeId);
+    return view.supported && view.revision === command.expectedRevision && narrowsPermissionMode(view, command);
+  } catch { return false; }
+}
 /** The caller's own mode in the queried scope over the request's trusted policy snapshot (the scope was admitted by the caller). */
 export function inspectPermissionMode(policy: unknown, principal: VerifiedPrincipal, input: unknown): PermissionModeView {
   let query;
@@ -44,16 +65,20 @@ export function inspectPermissionMode(policy: unknown, principal: VerifiedPrinci
  */
 export class PermissionModeApplication {
   /** The store is the installation's one authority writer (POLICY-ADMIN P3: the same `updateAuthority` path `policy.administer` uses). */
-  constructor(private readonly store: AuthorityDocumentStore, private readonly audit: PermissionModeAudit, private readonly now: () => number) {}
+  /** `beforeRecord` runs under the writer's lock after every check has passed, right before an accepted change's record (a marked terminal's
+   * audit key is created only there, so a refused request creates nothing). */
+  constructor(private readonly store: AuthorityDocumentStore, private readonly audit: PermissionModeAudit, private readonly now: () => number,
+    private readonly beforeRecord?: () => Promise<void>) {}
 
-  async set(principal: VerifiedPrincipal, input: unknown): Promise<PermissionModeChange> {
+  /** `narrowOnly`: the caller is a marked terminal (an AI-agent or CI launch marker at a real terminal), which may only make its own mode stricter. */
+  async set(principal: VerifiedPrincipal, input: unknown, narrowOnly = false): Promise<PermissionModeChange> {
     let command;
     try { command = parsePermissionModeCommand(input); } catch { throw new PermissionModeError('PERMISSION_MODE_INVALID'); }
-    try { return await this.write(principal, command); }
+    try { return await this.write(principal, command, narrowOnly); }
     catch (error) { throw error instanceof AuthorityChangeError && error.code === 'POLICY_CONFLICT' ? new PermissionModeError('PERMISSION_MODE_CONFLICT') : error; }
   }
 
-  private write(principal: VerifiedPrincipal, command: ReturnType<typeof parsePermissionModeCommand>): Promise<PermissionModeChange> {
+  private write(principal: VerifiedPrincipal, command: ReturnType<typeof parsePermissionModeCommand>, narrowOnly: boolean): Promise<PermissionModeChange> {
     const actor = { issuer: principal.issuer, subject: principal.subject };
     return this.store.updateAuthority<PermissionModeChange>(snapshot => {
       const policy = snapshot.bindings === null ? asPolicy(snapshot.policy) : resolvePolicyBindings(snapshot.policy, snapshot.bindings);
@@ -62,6 +87,8 @@ export class PermissionModeApplication {
       const bindings = bindingsFileSchema.parse(snapshot.bindings);
       const before = permissionModeView(policy, principal, command.scopeId);
       const askEdits = command.askEdits ?? before.askEdits;
+      // A marked terminal moves only to a stricter pair, judged again on this snapshot (the caller proved it read-only before any write began).
+      if (narrowOnly && !narrowsPermissionMode(before, command)) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'setPermissionMode' } });
       const evaluated = evaluatePolicy(policy, { principal, scopeId: command.scopeId, action: policyResources.permissionMode.actions[0],
         resource: { kind: policyResources.permissionMode.kind, id: command.mode } });
       // Owner R4 (2026-09-27), MODES-3: `standart` — the most restrictive mode, the absence of an entry — and the edits preference need no set
@@ -103,7 +130,7 @@ export class PermissionModeApplication {
       const next = bindingsFileSchema.parse({ schemaVersion: 3, revision: chainAuthorityRevision('permission-mode-bindings:1', 'm', bindings.revision, body), ...body });
       const after = permissionModeView(resolvePolicyBindings(snapshot.policy, next), principal, command.scopeId);
       // No record, no change: the audit event is durable before the file is replaced.
-      return { write: { beforePublish: () => record(next.revision, { policyDigestBefore: governedPolicyDigest(snapshot.policy, snapshot.bindings), policyDigest: governedPolicyDigest(snapshot.policy, next) }), policy: null, bindings: next, order: 'policy-first' as const }, result: Object.freeze({ ...after, previous: before.mode, changed: true }) };
+      return { write: { beforePublish: async () => { await this.beforeRecord?.(); record(next.revision, { policyDigestBefore: governedPolicyDigest(snapshot.policy, snapshot.bindings), policyDigest: governedPolicyDigest(snapshot.policy, next) }); }, policy: null, bindings: next, order: 'policy-first' as const }, result: Object.freeze({ ...after, previous: before.mode, changed: true }) };
     });
   }
 }

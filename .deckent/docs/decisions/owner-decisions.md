@@ -1532,3 +1532,71 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
   217: PR #184'ün birleştirilmesine ve bakım ekibinin kurulumlarının beta.2.1'e geçirilmesine izin verildi. beta.2.1, 2 Aralık'ta yayımlandı (PR #184, birleştirme `81fc02f89`). Bu geçiş yalnız paket istemci duman denetiminden bir kez feragat etti: denetim, örnek kurulumda izni reddedilen `mcp add` komutundan eski çıkış kodunu bekliyor; kalıcı bir feragat yoktur.
 
   218: Ardından bir temizlik turu yapılır: tüm belgeler güncellenir, eski uzak dallar silinir ve gereksiz PR'lar kapatılır. Yeni iş bundan sonra belirlenir.
+
+<a id="owner-kararlari-2026-12-03-05-beta22"></a>
+## Owner kararları — 2026-12-03…2026-12-05: beta.2.2 küçük düzeltmeler ve bölme
+
+221–223 bu dönemin PR ve GitHub kayıtlarındadır; aşağıdakiler 224'ten başlar.
+
+- **beta.2.2 küçük düzeltmeleri (224, 2026-12-03)**
+
+  #186–#199 küçük düzeltmeleri beta.2.2 için onaylandı. Her PR ayrı owner onayıyla birleştirilir; canlıya geçiş de ayrıca onay ister.
+
+- **Onay satırının süre bütçesi (225, 2026-12-03)**
+
+  init apply yavaşlığı beta.2.2'de #218 olarak açıldı. Onay satırının 120 saniyelik bütçesi #218 düzelene kadar kalır; düzeltme bütçeyi 60 saniyeye geri getirir.
+
+- **Masaüstü tasarımı paralel (226, 2026-12-03)**
+
+  Masaüstü tasarımı Figma'da, beta.2.2 ile paralel yürür.
+
+- **Oturum bağlantıları (227, 2026-12-03)**
+
+  PR açıklamalarında, issue'larda ve commit'lerde oturum bağlantısı yer almaz. Eski commit'lerdeki bağlantılar geçmiş yeniden yazılarak tam silinemez (PR referansları ve önbellekler onları erişilebilir tutar) ve bir oturum bağlantısı kimlik bilgisi değildir; bu yüzden geçmiş yeniden yazılmaz.
+
+- **#218: ölçümler korunur, her biri hızlanır (228, 2026-12-04)**
+
+  Kurulu paketin on ölçümü ve iki hata kodu korunur. Ölçüm sayısı azaltılmaz; her ölçüm hızlandırılır.
+
+- **#211 beta.2.2'de ikinci bir PR ile kapanır (229, 2026-12-04)**
+
+  Arka plan turlarının taşınan bir projenin eski yolunda hiçbir şey oluşturmaması, bir turun zaten başlattığı adımlara da taşınır. #211 bu ikinci PR inince kapanır.
+
+- **beta.2.2 bölündü (230, 2026-12-05)**
+
+  #200'ün büyük maddeleri beta.2.3'e gider: tek dosyalı ayar, ayar klasörünün ikinci yol adı (210), kişiye ayrılmış kararlardaki on beş açık, Run bekletme ve sürdürme sırasının kalan yolları, kişisel abonelik deposunun güven kaydı (188) ve yeniden bağlama denetim kaydı yazarı. beta.2.2'de hazır düzeltmeler, #211, #201'in plan-usage v2 yazarı, /deliver maddeleri, #186, #192 ve belge düzeltmeleri kalır. Bilinen sınırlar bu maddeleri beta.2.3 için planlı olarak yeniden yazar.
+
+- **Okuyucular beta.2.3'te, yazarlar beta.2.4'te (231, 2026-12-05)**
+
+  beta.2.1, kopyayla taşınmayan yetki devrinin, `init identity --new` kontrolünün ve kişisel sır deposunun ikinci dalgasının kayıtlarını okumaz; belgeler bunun tersini söylüyordu. Bu kayıtların okuyucuları tasarımlarıyla birlikte beta.2.3'te, yazarları beta.2.4'te gelir. 105'teki sıra bir sürüm kayar; 188'deki istisna kalır. beta.2.2 yalnız belgeleri düzeltir.
+
+- **Yön (232, 2026-12-05)**
+
+  deckent'in ana hedefi kod değil şirket süreçleridir: şirket içi orkestrasyonda çalışan, kolay denetlenen ve tam güvenli bir yapay zekâ ajan katmanı.
+
+- **Tek dosyalı ayarın tasarımı D (233, 2026-12-05)**
+
+  Hedef, ayar yazma işleminin içinde belirlenir ve yazma bitene kadar ona bağlı kalınır; iki yol adının aynı dosyayı gösterip göstermediğine yalnız ayar modülü bakar. 209 uygulanır. Yalnız desteklenen, sabit bir düzen kapsanır. Windows ya da macOS'ta eşdeğer koruma kurulamazsa ya da doğrudan yazan bir işlemin yetkisi bu kurala bağlanamazsa karar owner'a döner. Astra'nın çıkış kuralı geçerlidir. 210 beta.2.3'te ayrı bir karttır. Üst klasör sabitlemesi yalnız ayar yazmasının kendisini kapsar; yedeğin tek dosyayı iki katman sanması ve model kullanım kirasının ilk denetimden uzun yaşaması geri yükleme ve model kullanımına ait sınırlar olarak kalır. Kart beta.2.3'te çalışır.
+
+- **/deliver'da tutulan komut beta.2.3'e (234, 2026-12-05)**
+
+  Tutulan bir komutu oturum içinde bırakmak beta.2.2'ye girmez. Güvenli düzeltme beta.2.3'te gelir: bırakma yalnız komut hiç başlamamışsa sunulur ve yeniden başlatma yolu, başlamış ama bitmemiş bir referans teslimini yeniden sunmaz. Sınır şimdiden bilinen sınırlarda yazılıdır.
+
+<a id="owner-kararlari-2026-12-05-06-beta22"></a>
+## Owner kararları — 2026-12-05…2026-12-06: güvenlik sabitlemeleri, Node tabanı ve Codex çağrı bekletme
+
+- **Güvenlik sabitlemeleri (235, 2026-12-05)**
+
+  beta.2.2'de cross-spawn 7.1.0 ve ws 8.23.1 sürümlerine overrides ile sabitlenir.
+
+- **Node tabanı (236, 2026-12-05)**
+
+  beta.2.2'de Node tabanı `>=24.22.3 <25 || >=26.13.1` olur.
+
+- **Codex araç çağrısı bekletilir (237, 2026-12-05)**
+
+  Bir Codex araç çağrısı, onu öneren satır gelene kadar bekletilir. Çıktı sonu, ret, iptal ya da tur zaman aşımında reddedilir. Yeni bir sabit eklenmez.
+
+- **Çıktı sonu, yalıtım alanında süreç ağacının çıkışıdır (238, 2026-12-06)**
+
+  Üretimde çıktı sonu, yalıtım alanındaki süreç ağacının çıkması demektir. CLI'nin çıktısını kapatıp çalışmayı sürdürdüğü uç durum bilinen bir sınırdır: bekletilen çağrı tur zaman aşımında bilinmeyen sonuçla biter ve araç hiç çalışmaz. Ayrı bir çıktı kanalı seçilmedi.

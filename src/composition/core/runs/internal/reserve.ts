@@ -4,11 +4,12 @@ import { openSqliteApprovalStore, openLocalIntegrityAuthority, selectWorkTarget 
 import { verifiedPrincipal, assertApprovalPolicyCurrent, TaskApprovalAdmission, authenticate, policyGatesTaskAdmission, executionResourceAuthorization, RunPolicyAuthorization, RunReservationApplication, runReservationCommandSchema, type RunReservationCommand } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-export async function reserveConfiguredRunTasks(projectRoot: string, input: RunReservationCommand, options: ConfigLoadOptions = {}, attemptId: (taskId: string) => string = () => randomUUID()) {
+import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
+export async function reserveConfiguredRunTasks(projectRoot: string, input: RunReservationCommand, options: ConfigLoadOptions = {}, attemptId: (taskId: string) => string = () => randomUUID(),
+  firstUse: FirstUse = 'create') {
   try {
     const command = runReservationCommandSchema.parse(input);
-    const { config, layout, principal, path, document } = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
+    const { config, layout, principal, path, document } = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write', undefined, undefined, firstUse);
     const verifier = verifiedPrincipal(principal);
     const source = contextPolicySource({ layout, config });
     const pinnedSource = contextPolicySource({ layout, config }, async () => assertApprovalPolicyCurrent(document, await source.load()));

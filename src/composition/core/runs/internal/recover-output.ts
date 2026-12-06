@@ -6,16 +6,16 @@ import { verifiedPrincipal, authenticate, DispatchApplication, DispatchPolicyAut
   type DispatchAuthorization, type DispatchIdentityAuthorization, type DispatchStore, type RunBoundDispatchStore } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 
 /** Recover bounded retained logs under recorded execution custody. Recovered evidence stays partial;
  * this operation neither relaunches a worker nor evaluates or accepts the Task.
  */
 export async function recoverConfiguredAttemptOutput(projectRoot: string, input: AttemptIdentity,
-  options: ConfigLoadOptions = {}) {
+  options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') {
   try {
     const identity = attemptIdentitySchema.parse(input);
-    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write');
+    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write', undefined, undefined, firstUse);
     const verifier = verifiedPrincipal(principal);
     const authorization: DispatchAuthorization & DispatchIdentityAuthorization = new DispatchPolicyAuthorization(
       contextPolicySource({ layout, config }));

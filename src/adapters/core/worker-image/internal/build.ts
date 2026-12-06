@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readFile, realpath } from 'node:fs/promises';
 import { stripVTControlCharacters } from 'node:util';
-import { PRIVATE_PERMISSION_MASK, DeckentError, ErrorRegistry, redactSensitive } from '#platform/index.js';
+import { PRIVATE_PERMISSION_MASK, DeckentError, ErrorRegistry, makePrivateDirectory, redactSensitive } from '#platform/index.js';
 import { isAbsolute, join } from 'node:path';
 import { dockerClientEnvironment } from '#adapters/core/docker-supervisor/index.js';
 import { runNodeProcess, type ProcessCommand, type ProcessEvidence } from '#adapters/core/process-runner/index.js';
@@ -86,7 +86,7 @@ export async function readWorkerImageSources(packageRoot: string) {
 export async function prepareWorkerImageBuildContext(input: Readonly<{ packageRoot: string; parent: string; imageVersion: string; dockerfile: string; recipe: unknown; plan?: unknown }>) {
   if (!isAbsolute(input.parent) || !/^r[1-9][0-9]*-\d{8}$/.test(input.imageVersion)) throw new WorkerImageBuildError('WORKER_IMAGE_SOURCE_INVALID');
   const sources = await readWorkerImageSources(input.packageRoot);
-  await mkdir(input.parent, { recursive: true, mode: 0o700 }); await privateDirectory(input.parent);
+  await makePrivateDirectory(input.parent); await privateDirectory(input.parent);
   const context = join(input.parent, input.imageVersion);
   try { await mkdir(context, { mode: 0o700 }); } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') throw new WorkerImageBuildError('WORKER_IMAGE_CONTEXT_EXISTS');

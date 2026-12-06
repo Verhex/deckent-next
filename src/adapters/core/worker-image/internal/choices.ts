@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { persistedString, ErrorRegistry } from '#platform/index.js';
+import { makePrivateDirectory, persistedString, ErrorRegistry } from '#platform/index.js';
 import { layeredWorkerRecipeSchema } from '#engine/index.js';
 import { runNodeProcess } from '#adapters/core/process-runner/index.js';
 import { dockerClientEnvironment } from '#adapters/core/docker-supervisor/index.js';
@@ -54,7 +54,7 @@ export async function inspectWorkerImageChoices(input: { packageRoot: string; ho
       && entry.version === labels['org.opencontainers.image.version'] && named.every(id => entry.providers.includes(id)));
     let ready = false;
     if (matched) {
-      const parent = join(input.home, 'previews'); await mkdir(parent, { recursive: true, mode: 0o700 }); await privateDirectory(parent);
+      const parent = join(input.home, 'previews'); await makePrivateDirectory(parent); await privateDirectory(parent);
       const context = await mkdtemp(join(parent, 'probe-')), cidfile = join(context, 'probe.cid'), owner = randomUUID(); await privateDirectory(context);
       try {
         const manifest = JSON.parse(await docker(['run', '--rm', '--label', `dev.deckent.worker.probe=${owner}`, '--cidfile', cidfile,

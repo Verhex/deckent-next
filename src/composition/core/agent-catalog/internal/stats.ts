@@ -29,7 +29,7 @@ export async function inspectConfiguredAgentStats(root: string, input: unknown, 
 export function prepareConfiguredCatalogAggregation(projectRoot: string, options: ConfigLoadOptions, mode: string) {
   if (mode !== 'shadow' && mode !== 'on') return null;
   return Object.freeze({ async run(scopeId: string) {
-    try { const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'); return await application(c, await c.path(), aggregatorOf(c, scopeId)).runPass(scopeId, mode); }
+    try { const c = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write', undefined, undefined, 'require'); return await application(c, await c.path(), aggregatorOf(c, scopeId)).runPass(scopeId, mode); }
     catch (error) { throw queryFailure(error); }
   } });
 }

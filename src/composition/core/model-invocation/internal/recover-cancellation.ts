@@ -6,12 +6,12 @@ import { SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadInvocationContext } from './context.js';
 
-/** Trusted host recovery: configured scopes and current policy, without provider or secret resolution. */
+/** Trusted host recovery: configured scopes and current policy, without provider or secret resolution. The runtime loop is its only caller: it creates no identity. */
 export async function recoverConfiguredModelCancellations(projectRoot: string, input: unknown,
   controllers: ModelInvocationControllers, expectedLayoutIdentity: string, options: ConfigLoadOptions = {}) {
   try {
     const command = modelInvocationCancellationRecoveryCommandSchema.parse(input);
-    const context = await loadInvocationContext(projectRoot, command.scopeId, options, 'write');
+    const context = await loadInvocationContext(projectRoot, command.scopeId, options, 'write', 'require');
     const config = context.config;
     if (!config.cancellationRuntime?.scopeIds.includes(command.scopeId) || !config.cancellation
       || JSON.stringify(config.productLayout) !== expectedLayoutIdentity) {

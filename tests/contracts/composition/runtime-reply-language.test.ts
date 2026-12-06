@@ -34,5 +34,11 @@ describe.skipIf(process.platform !== 'linux')('reply language through the runtim
     await f.client().chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'turn-english', messages: [{ role: 'user', content: 'hi' }] }, () => undefined);
     const system = (f.state.requests[0] as Sent).messages[0]!.content;
     expect(system).toContain('- Reply language: English. Always answer the user in English:'); expect(system).not.toMatch(/Türkçe/);
+    // v32: the session's language (`deckent --lang tr` on this English service) states Turkish; a value outside the catalog's locales is refused.
+    f.state.script = [{ content: 'Merhaba.' }];
+    await f.client().chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'turn-session-tr', messages: [{ role: 'user', content: 'merhaba' }], language: 'tr' }, () => undefined);
+    expect((f.state.requests.at(-1) as Sent).messages[0]!.content).toContain('- Reply language: Turkish (Türkçe). Always answer the user in Turkish (Türkçe)');
+    await expect(f.client().chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'turn-session-xx', messages: [{ role: 'user', content: 'hi' }], language: 'xx' }, () => undefined))
+      .rejects.toMatchObject({ code: 'AGENT_TURN_INVALID' });
   }, 30_000);
 });

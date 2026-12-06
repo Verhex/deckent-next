@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { encodeModelBindingDefinition } from '#domain/index.js';
+import { snapshotKnownSecrets } from '#platform/index.js';
 import { notifyNativeBuiltinPlugins } from '#composition/core/model-invocation/index.js';
-import { ModelInvocationApplication, createModelInvocationPlanUsage, type ModelInvocationNativePort } from '#engine/core/model-invocation/index.js';
+import { ModelInvocationApplication, createModelInvocationPlanUsage, verifyModelInvocationPlanUsage, type ModelInvocationNativePort } from '#engine/core/model-invocation/index.js';
 import { openSqliteModelActivationStore } from '#adapters/core/sqlite-model-activation/index.js';
 import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { headlessCapacityBinding, openSqliteModelInvocationStore } from '#adapters/core/sqlite-model-invocation/index.js';
@@ -22,11 +23,12 @@ const expectedBinding = { encodingVersion: 1 as const, algorithm: 'sha256' as co
 const principal = { id: 'person', issuer: 'test', subject: '1', assurance: 'os-user' as const, scopeIds: ['scope'] };
 const actor = { id: principal.id, issuer: principal.issuer, subject: principal.subject, assurance: principal.assurance }, authorization = { revision: 'policy', ruleId: 'invoke' };
 const steps = (text: string) => [uiLine(), initLine(), assistantLine(text), rateLimitLine(), resultLine(text)].map(line => ({ line }));
-async function fixture(lines = steps('{"ok":true}'), isolation = testIsolation, onAdmitted = () => {}, bound = true, native?: ModelInvocationNativePort, observed?: { timeoutMs: number; onPaidUsage: () => Promise<void> }) {
+async function fixture(lines = steps('{"ok":true}'), isolation = testIsolation, onAdmitted = () => {}, bound = true, native?: ModelInvocationNativePort, observed?: { timeoutMs: number; onPaidUsage?: () => Promise<void>; knownSecret?: string }) {
   const c = await connection({ steps: lines }, {}, expectedBinding.digest, isolation), path = join(c.root, 'ledger.db');
   if (observed) {
     c.profile = { ...c.profile, limits: { ...c.profile.limits, timeoutMs: observed.timeoutMs } };
-    c.port = createNativeCliHeadlessPort({ now: Date.now, isolation, paidExtraUsage: 'continue', onPaidUsage: observed.onPaidUsage });
+    c.port = createNativeCliHeadlessPort({ now: Date.now, isolation, paidExtraUsage: 'continue', ...(observed.onPaidUsage ? { onPaidUsage: observed.onPaidUsage } : {}),
+      ...(observed.knownSecret ? { knownSecrets: snapshotKnownSecrets([{ name: 'FIXTURE_SECRET', value: observed.knownSecret }]) } : {}) });
   }
   const activations = await openSqliteModelActivationStore(path, sqlite);
   const admitted = await activations.admit({ command: { schemaVersion: 1, action: 'activate', commandId: 'activate', scopeId: 'scope', reference,
@@ -133,30 +135,58 @@ it.skipIf(!sandbox)('invokes an alpha.62-shaped connection without a capacity bi
   } finally { db.close(); }
 });
 
-it.skipIf(!sandbox)('keeps v1 settlement bytes and current rejection bodies after unseen-plugin/paid input on response, guard, cancel and timeout', async () => {
-  for (const end of ['responded', 'guard', 'cancel', 'timeout'] as const) {
+it.skipIf(!sandbox)('writes plan-usage v2 with the observed plugin and paid facts, keeping current rejection bodies, on every ending and whatever becomes of the notice', async () => {
+  // The paid fact is the call's first observation, not a notice receipt: a lost, failed or cancelled notice still leaves it; a name equal to a known secret is only counted.
+  for (const end of ['responded', 'guard', 'cancel', 'timeout', 'no-receiver', 'notice-fails', 'cancel-in-notice', 'secret-name', 'notice-before-init', 'refused-init', 'second-init', 'other-then-own', 'numeric-session', 'overflow-none-first', 'overflow-own-fifth'] as const) {
     const controller = new AbortController(); let paid = false;
-    const plugin = { name: 'fixture-unseen', path: 'builtin', source: 'fixture-unseen@builtin' };
-    const prefix = [uiLine(), initLine({ plugins: [plugin] }), rateLimitLine('rejected', { isUsingOverage: true })].map(line => ({ line }));
-    const tail = end === 'responded' ? [{ line: assistantLine('ok') }, { line: resultLine('ok') }]
+    const name = end === 'secret-name' ? 'fixture-secret-plugin' : 'fixture-unseen', plugin = { name, path: 'builtin', source: `${name}@builtin` };
+    const paidLine = rateLimitLine('rejected', { isUsingOverage: true }), initialized = initLine({ plugins: [plugin] });
+    const success = ['responded', 'secret-name', 'notice-before-init', 'other-then-own', 'numeric-session', 'overflow-none-first', 'overflow-own-fifth'].includes(end);
+    const kept = !['refused-init', 'second-init', 'numeric-session', 'overflow-own-fifth'].includes(end);
+    // Before init a paid line waits for the first accepted init's session: same session (or none) is the call's fact; a refused or second init, another
+    // session (which never displaces a later own line) or a malformed numeric id is not.
+    const own = rateLimitLine('allowed', { overageInUse: true }), foreign = ['s-a', 's-b', 's-c', 's-d'].map(id => ({ ...paidLine, session_id: id })), prefix = ({ 'notice-before-init': [uiLine(), paidLine, initialized],
+      'refused-init': [uiLine(), paidLine, initLine({ plugins: [plugin], model: 'other-model' })],
+      'second-init': [uiLine(), { ...paidLine, session_id: 's-2' }, initialized, initLine({ plugins: [plugin], session_id: 's-2' })],
+      'other-then-own': [uiLine(), { ...paidLine, session_id: 's-other' }, own, initialized],
+      'numeric-session': [uiLine(), { ...paidLine, session_id: 7 }, initLine({ plugins: [plugin], session_id: 7 })],
+      // Four other sessions fill the named slots: the line naming none (A, allowed) keeps its own slot and stays first over the later own line (B, rejected);
+      // when the accepted session came fifth, its first line is unknown and no later line is stored as first.
+      'overflow-none-first': [uiLine(), ...foreign, { ...own, session_id: undefined }, initialized, paidLine],
+      'overflow-own-fifth': [uiLine(), ...foreign, paidLine, initialized, own] } as Record<string, object[]>)[end]
+      ?? [uiLine(), initialized, paidLine];
+    const tail = success ? [{ line: assistantLine('ok') }, { line: resultLine('ok') }] : end === 'refused-init' || end === 'second-init' ? []
       : end === 'guard' ? [{ line: { type: 'system', subtype: 'api_retry' } }] : [{ hang: true }];
-    const f = await fixture([...prefix, ...tail], testIsolation, () => {}, true, undefined, { timeoutMs: end === 'timeout' ? 600 : 5000,
-      async onPaidUsage() { paid = true; if (end === 'cancel') setTimeout(() => controller.abort(), 20); } });
+    const f = await fixture([...prefix.map(line => ({ line })), ...tail], testIsolation, () => {}, true, undefined, { timeoutMs: end === 'timeout' ? 600 : 5000,
+      ...(end === 'secret-name' ? { knownSecret: name } : {}), ...(end === 'no-receiver' ? {} : { async onPaidUsage() {
+        paid = true; if (end === 'cancel') setTimeout(() => controller.abort(), 20);
+        if (end === 'notice-fails') throw new Error('notice lost');
+        if (end === 'cancel-in-notice') controller.abort();
+      } }) });
     const result = await f.app.invoke(f.command, undefined, controller.signal);
-    expect(paid).toBe(true);
-    expect(result.receipt.outcome?.state).toBe(end === 'responded' ? 'responded' : end === 'guard' ? 'rejected' : 'unknown');
+    expect(paid).toBe(end !== 'no-receiver');
+    expect(result.receipt.outcome?.state, end).toBe(success ? 'responded' : end === 'cancel' || end === 'timeout' ? 'unknown' : 'rejected');
     const store = await openSqliteModelInvocationStore(f.path, sqlite, 'forbid');
     const record = (await store.loadInvocation('scope', 'invocation'))!; store.close();
+    if (success) expect(record.content, end).toMatchObject({ kind: 'native-response', response: { native: { headless: { paidExtraUsage: { kind: 'overage' } } } } });
     const db = new DatabaseSync(f.path, { readOnly: true });
     try {
       const bytes = String(db.prepare('SELECT record FROM model_invocation_plan_usage').get()!.record);
-      expect(bytes).toBe(JSON.stringify(createModelInvocationPlanUsage(record)));
-      expect(JSON.parse(bytes).schemaVersion).toBe(1); expect(JSON.parse(bytes)).not.toHaveProperty('observation');
+      const stored = JSON.parse(bytes);
+      // A refused init grants nothing (no plugin, no paid fact: v1); the refusal receipt itself is kept below.
+      if (end === 'refused-init') { expect(stored).toMatchObject({ schemaVersion: 1 }); expect(stored).not.toHaveProperty('observation'); }
+      else expect(stored, end).toMatchObject({ schemaVersion: 2, observation: { schemaVersion: 1, builtinPlugins: end === 'secret-name' ? { names: [], omitted: 1 }
+        : { names: ['fixture-unseen'], omitted: 0 }, paidExtraUsage: kept ? { kind: 'overage', status: end === 'other-then-own' || end === 'overflow-none-first' ? 'allowed' : 'rejected' } : null } });
+      expect(bytes).not.toContain('fixture-secret-plugin');
+      expect(bytes).toBe(JSON.stringify(createModelInvocationPlanUsage(record, stored.observation)));
+      expect(verifyModelInvocationPlanUsage(stored, record)).toEqual(stored);
+      expect(() => verifyModelInvocationPlanUsage({ ...stored, observedAtMs: stored.observedAtMs + 1 }, record), end).toThrow('MODEL_INVOCATION_CORRUPT');
     } finally { db.close(); }
     if (record.content?.kind === 'response-body') {
       const body = JSON.parse(Buffer.from(record.content.data, 'base64').toString('utf8'));
       expect(JSON.stringify(body)).not.toContain('fixture-unseen'); expect(body).not.toHaveProperty('observation');
       expect(body.schemaVersion ?? 1).toBeLessThanOrEqual(5);
+      if (end === 'refused-init' || end === 'second-init') expect(JSON.stringify(body), end).toContain(end === 'refused-init' ? 'init.model' : '"field":"init"');
     }
   }
 });
