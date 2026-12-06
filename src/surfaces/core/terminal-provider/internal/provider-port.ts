@@ -110,9 +110,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
   const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
-  /** The connect's worker note from the facts read after the connect (unreadable configuration: no kind, no pin). */
+  /** The connect's worker note from the facts read after the connect (unreadable configuration: null, no claim about work kinds). */
   const workerNote = async (result: ModelConnectResult) => connectWorkerNote(result,
-    await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => ({ bound: false, pinned: false })), locale);
+    await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => null), locale);
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
     Promise<Readonly<{ connected: boolean; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {

@@ -4,7 +4,7 @@ import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
 import { modelConnectCommandSchema, type ModelConnectCommand, type ModelConnectResult } from '#domain/index.js';
-import { connectWorkerFacts, connectWorkerNote, type ConnectWorkerFacts } from './worker-note.js';
+import { connectWorkerFacts, connectWorkerNote, shellWord, type ConnectWorkerFacts } from './worker-note.js';
 import type { ModelCommandContext } from './context.js';
 import { SCOPE_BUDGET_CHOICES } from './budget.js';
 
@@ -34,7 +34,7 @@ const stepWord = (state: string, locale: Locale) => state === 'written' ? t('mod
   : state === 'present' ? t('models.connect.step.present', {}, locale) : t('models.connect.step.skipped', {}, locale);
 /** The person's summary: what is connected, under which key name, what each governed step did and what (if anything) still waits. */
 export function renderModelConnect(result: ModelConnectResult, locale: Locale, resume?: ModelConnectCommand, billing?: 'subscription' | 'local' | 'metered',
-  facts: ConnectWorkerFacts = { bound: false, pinned: false }): string {
+  facts: ConnectWorkerFacts | null = null): string {
   const reference = `${result.reference.providerId}@${result.reference.providerVersion}/${result.reference.modelId}@${result.reference.modelVersion}`;
   // BeUser alpha.56.1 (Ayşe): a pull leads with the human result (each model and its state), then the scope and reference, the key, the bookkeeping
   // steps. A single `--model`/`--reference` connect has no per-model rows and still opens with the reference line.
@@ -69,7 +69,7 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   return lines.join('\n');
 }
 
-const word = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
+const word = shellWord;
 /** Astra R3: the exact command that resumes this connection after its approval (same command id, so the same approval applies).
  * F4: argv from fixed tokens; the catalog's `climodels.budget.command` is in-sentence prose ("… komutu" in Turkish), never a runnable command. */
 function resumeCommand(command: ModelConnectCommand): string {
@@ -109,9 +109,9 @@ export async function modelConnectCommand(argv: readonly string[], context: Mode
 type ConnectKinds = Readonly<{ kinds: readonly Readonly<{ id: string; labelKey: string; available: boolean; seeded?: boolean; pull?: 'available' | 'pick'; connectFamily?: string | null;
   billing?: 'subscription' | 'local' | 'metered' }>[];
   seedModels?(kind: string): Promise<readonly Readonly<{ nativeId: string; displayName: string }>[]> }>;
-/** The worker facts read after the connect (unreadable configuration: no kind, no pin). */
+/** The worker facts read after the connect (unreadable configuration: null, no claim). */
 const workerFacts = (root: string, options: ConfigLoadOptions, result: ModelConnectResult) =>
-  loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => ({ bound: false, pinned: false }));
+  loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => null);
 const billingOf = (context: ModelCommandContext, connection: string) => (context as { providerConnect?: ConnectKinds }).providerConnect?.kinds.find(kind => kind.id === connection)?.billing;
 function connectPickOnly(argv: readonly string[]): { scope?: string; language?: string } | null {
   const picked: { scope?: string; language?: string } = {};

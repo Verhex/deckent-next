@@ -14,16 +14,19 @@ export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, con
     return binding?.definition?.configDir === configDir;
   });
 }
+/** One shell word: plain when safe, else single-quoted. */
+export const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 /** The facts `connectWorkerNote` needs, read from the configuration after the connect. */
 export function connectWorkerFacts(config: Readonly<Record<string, unknown>>, result: ModelConnectResult): ConnectWorkerFacts {
   return { bound: result.cli ? workerKindOnLogin(config, result.cli.configDir) : false, pinned: affectedToolchainProfiles(config as never).length > 0 };
 }
 /** What a subscription connect means for workers: one-shot only while no work kind has a CLI pin at all (and, without AI actors in the login's
  * consent, the consent step too), the existing pinned-CLI wording once one has, and a warning for a bound kind its consent now refuses. */
-export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWorkerFacts, locale: Locale): string | null {
-  const { bound, pinned } = facts;
-  const delegate = result.cli?.delegate, consent = delegate && !delegate.includes('ai')
-    ? t('headless.connect.workerConsent', { connection: result.connection, delegate: ['ai', ...delegate].join(',') }, locale) : null;
-  if (result.worker === 'image-required') return [bound || pinned ? t('models.connect.workerImageRequired', {}, locale) : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ');
-  return bound && consent ? `${t('headless.connect.workerRefused', {}, locale)} ${consent}` : null;
+export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWorkerFacts | null, locale: Locale): string | null {
+  const cli = result.cli, consent = cli && !cli.delegate.includes('ai') ? t('headless.connect.workerConsent', { command: ['deckent', 'models', 'connect', '--scope', result.scopeId,
+    '--connection', result.connection, ...(cli.owned ? [] : ['--config-dir', cli.configDir]), '--delegate', ['ai', ...cli.delegate].join(',')].map(shellWord).join(' ') }, locale) : null;
+  // An unreadable configuration (null) makes no claim about work kinds: neither the one-shot steps nor the bound-kind warning.
+  if (result.worker === 'image-required') return [!facts ? t('headless.connect.workerUnknown', {}, locale) : facts.bound || facts.pinned ? t('models.connect.workerImageRequired', {}, locale)
+    : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ');
+  return facts?.bound && consent ? `${t('headless.connect.workerRefused', {}, locale)} ${consent}` : null;
 }
