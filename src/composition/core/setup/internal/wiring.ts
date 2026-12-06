@@ -21,7 +21,7 @@ const reachableDocker = (facts: ExecutionFacts) => facts.runtimes.find(row => ro
 const toolchainsHome = (config: Awaited<ReturnType<typeof loadConfig>>) => join(productResourcePath(config.productLayout, 'workspaces'), 'toolchains');
 /** Second-provider profile add: the CLI host supplies the registry owner, so setup never reaches the coding template composition itself. */
 export type AddCodingProfile = (root: string, input: unknown, options: ConfigLoadOptions, dependencies?: { readonly witness?: { attest(): Promise<boolean> } }) => Promise<{ readonly status: string; readonly digest: string; readonly expect: string; readonly profile: { readonly id: string; readonly version: number | string };
-  readonly workerActivation?: { readonly status: string } }>;
+  readonly workerActivation?: { readonly status: string; readonly code?: string; readonly approvalId?: string; readonly reference?: string; readonly continuation?: readonly string[] } }>;
 type Status = 'applied' | 'refused' | 'not-wired' | 'declined';
 const failure = (error: unknown) => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : 'SETUP_STAGE_FAILED'; };
 
@@ -116,8 +116,9 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
         const init = await (host as { initializeNativeCodingRegistry: AddCodingProfile }).initializeNativeCodingRegistry(root, { schemaVersion: 1, scopeId, ...input, apply: true,
           ...(options.expectedConfig?.projectDigest ? { expect: options.expectedConfig.projectDigest } : {}) }, options, { witness });
         // The kind stands; an activation that did not complete keeps its state on the result, and the work stage's readiness names the repair.
-        const activation = init.workerActivation?.status, done = !activation || activation === 'written' || activation === 'present';
-        return init.status === 'applied' || init.status === 'current' ? result('applied', done ? undefined : `WORKER_ACTIVATION_${activation!.toUpperCase().replace('-', '_')}`) : result('refused');
+        const activation = init.workerActivation, done = !activation || activation.status === 'written' || activation.status === 'present';
+        if (init.status !== 'applied' && init.status !== 'current') return result('refused');
+        return done ? result('applied') : { ...result('applied', activation.code ?? `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`), workerActivation: activation };
       }
       if (op === 'work.pool') { const pool = await installConfiguredExecutionPool(root, scopeId, true, options); return pool.status === 'created' || pool.status === 'current' ? result('applied') : result('refused', `POOL_${pool.status.toUpperCase()}`); }
       // Every profile's selection, solo included (SOLO-PROFILE; template data, never authority; the `identity` section is global-layer only,

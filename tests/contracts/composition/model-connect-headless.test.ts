@@ -312,11 +312,16 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     // A connect that returns normally is not "on": an approval still pending or the worker gate's own blocker is the outcome the person sees.
     const later = vi.spyOn(modelConnect, 'connectConfiguredModel');
     later.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4003', keyPath: 'provider_catalog', layer: 'project' } } as never);
-    expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'pending', apply: true }, options, person)).workerActivation)
-      .toEqual({ status: 'approval-pending', approvalId: 'approval-4003', written: 0, targets: 1 });
+    const reference = `${profile.reference.providerId}@${profile.reference.providerVersion}/${profile.reference.modelId}@${profile.reference.modelVersion}`;
+    const pending = (await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'pending', apply: true }, options, person)).workerActivation!;
+    // REVISE 4007: the person gets the approval, the target and the exact continuing connect (same request and command id, so the same approval applies).
+    expect(pending).toEqual({ status: 'approval-pending', approvalId: 'approval-4003', reference, written: 0, targets: 1, continuation: ['deckent', 'models', 'connect', '--scope', 'scope',
+      '--connection', profile.reference.providerId, '--reference', reference, '--executable', executable, '--config-dir', configDir, '--command-id', later.mock.calls[0]![1].commandId] });
     later.mockResolvedValueOnce({ status: 'connected', worker: 'image-required' } as never);
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'gated', apply: true }, options, person)).workerActivation)
       .toEqual({ status: 'blocked', code: 'image-required', written: 0, targets: 1 });
+    // The command id is derived per scope, login connection and model: another binding apply of the same model replays the same connect.
+    expect(later.mock.calls[1]![1].commandId).toBe(later.mock.calls[0]![1].commandId); expect(later.mock.calls[0]![1].commandId).toMatch(/^bind-worker-[a-f0-9]{64}$/u);
     later.mockRestore();
     // A kind bound by `init registry --connection` on an install without `execution`: /setup offers the Git setting, not the Docker image route.
     const bound = JSON.parse(await readFile(path, 'utf8')), { execution: _git, ...unset } = bound; void _git;

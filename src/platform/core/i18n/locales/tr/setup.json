@@ -249,6 +249,7 @@
   "setup.execution.workerReady": "İşçi imajı {image} ayarlı ve bu Docker'da var: işler işçi başlatabilir.",
   "setup.execution.workerMissing": "Ayarlı işçi imajı {image} bu Docker'da yok: işler işçi başlatamaz. İmajı yeniden yükleyin ya da execution.docker.imageId'yi bu Docker'daki bir imaja yöneltin.",
   "setup.execution.workerUnknown": "Docker, ayarlı işçi imajı {image} burada mı zamanında söylemedi; deckent init'i yeniden çalıştırın.",
+  "setup.work.activationPending": "İş türü bağlandı; {reference} modelinin işçiler için açılması {approval} onayını bekliyor. Onaylandıktan sonra tam olarak bu komutla devam edin (aynı komut kimliği, böylece aynı onay geçerli olur): {command}",
   "setup.work.activationFailed": "İş türü bağlandı, ancak aboneliğin modelleri işçiler için açılamadı ({code}). Tamamlamak için deckent'te /provider → aboneliğiniz → Mevcut girişi bağla yolunu açın; onayınız olduğu gibi kalır.",
   "setup.execution.gitMissingNext": "PATH üzerinde Git bulunamadı, bu yüzden hiçbir şey yazılmadı: bağlı işçinin Git'e ihtiyacı var. Git'i kurun ya da PATH'e ekleyin, sonra bu komutu yeniden çalıştırın; ya da kendi terminalinizde deckent config set execution '{\"git\":{\"gitExecutable\":\"<git yolu>\"}}' ve ardından bu komutu yeniden çalıştırın.",
   "setup.execution.workerGitMissing": "PATH'te Git bulunamadı (ya da Docker'a ulaşılamıyor): çalıştırma ayarları ikisini de ister. Bunu düzeltin, sonra deckent init'i yeniden çalıştırın.",

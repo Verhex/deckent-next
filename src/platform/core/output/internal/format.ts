@@ -1,7 +1,7 @@
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import type { OutputMode } from '#platform/core/common/index.js';
 import { t, resolveLocale, type Locale } from '#platform/core/i18n/index.js';
-import { stripAnsi } from './color.js';
+import { shellCommand, stripAnsi } from './color.js';
 export function formatValue(value: unknown): string {
   if (typeof value === 'string') return value;
   return JSON.stringify(value, null, 2) ?? 'null';
@@ -30,3 +30,8 @@ export async function readMemoryKnowledge(read: () => Promise<number>): Promise<
   try { const count = await read(); return Number.isSafeInteger(count) && count >= 0 ? { state: 'known', count } : { state: 'unknown' }; }
   catch { return { state: 'unknown' }; }
 }
+export type WorkerActivationOutcome = { readonly status: string; readonly code?: string; readonly approvalId?: string; readonly reference?: string; readonly continuation?: readonly string[] };
+/** The activation outcome in the person's words: a pending approval with its id, target and the exact continuing connect; else the real code and its repair. */
+export const activationLine = (activation: WorkerActivationOutcome, locale: Locale) => activation.status === 'approval-pending' && activation.continuation
+  ? t('setup.work.activationPending', { reference: activation.reference ?? '-', approval: activation.approvalId ?? '-', command: shellCommand(activation.continuation) }, locale)
+  : t('setup.work.activationFailed', { code: activation.code ?? activation.status }, locale);

@@ -2,7 +2,7 @@ import { createNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, 
 import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
 import { isCodedError, ErrorRegistry, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
@@ -24,7 +24,9 @@ const prohibited = (input: unknown) => { const request = input as { provider?: u
   try { return typeof request?.provider === 'string' && request.connection === undefined && nativeDockerCredential(request.provider as Parameters<typeof nativeDockerCredential>[0]) === 'prohibited'; } catch { return false; } };
 /** `written`/`present`: every target is on for workers. Otherwise the first real blocker: `approval-pending` (its id), `blocked` (the connect's worker
  * state, e.g. image-required) or `failed` (a typed code); `written` counts targets this apply turned on, `targets` all it examined. */
-type WorkerActivation = Readonly<{ status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed'; code?: string; approvalId?: string; written: number; targets: number }>;
+type WorkerActivation = Readonly<{ status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed'; code?: string; approvalId?: string; written: number; targets: number;
+  /** A waiting target (`provider@v/model@v`) and the exact connect that continues it: the same request and command id, so the same approval applies. */
+  reference?: string; continuation?: readonly string[] }>;
 const loginOf = (value: unknown) => { const parsed = nativeCliHeadlessDefinitionSchema.safeParse(value);
   return parsed.success ? JSON.stringify([parsed.data.ownerUid, parsed.data.configDir, parsed.data.executable]) : null; };
 /**
@@ -45,9 +47,14 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
       && profile.protocol.family === binding.protocolFamily && loginOf(profile.adapter.definition) === login);
     for (const profile of same) {
       targets++;
-      const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId: `bind-worker-${randomUUID()}`, scopeId: bound.scopeId, connection: profile.reference.providerId,
+      // A stable id per scope, login connection and model: repeating this apply, or the continuation below, replays the same governed connect.
+      const commandId = `bind-worker-${createHash('sha256').update(JSON.stringify([bound.scopeId, binding.connectionId, profile.reference])).digest('hex')}`;
+      const { providerId, providerVersion, modelId, modelVersion } = profile.reference, reference = `${providerId}@${providerVersion}/${modelId}@${modelVersion}`;
+      const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId, scopeId: bound.scopeId, connection: providerId,
         endpoint: null, model: { reference: profile.reference }, cli: { executable: binding.definition.executable, configDir: binding.definition.configDir } }, options);
-      if (connected.status === 'approval-pending') return { ...result, workerActivation: { status: 'approval-pending', ...(connected.approval ? { approvalId: connected.approval.approvalId } : {}), written, targets } };
+      if (connected.status === 'approval-pending') return { ...result, workerActivation: { status: 'approval-pending', ...(connected.approval ? { approvalId: connected.approval.approvalId } : {}),
+        reference, continuation: ['deckent', 'models', 'connect', '--scope', bound.scopeId, '--connection', providerId, '--reference', reference,
+          '--executable', binding.definition.executable, '--config-dir', binding.definition.configDir, '--command-id', commandId], written, targets } };
       if (connected.worker === 'image-required') return { ...result, workerActivation: { status: 'blocked', code: 'image-required', written, targets } };
       if (connected.worker === 'written') written++;
     }

@@ -1,4 +1,4 @@
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, activationLine, type WorkerActivationOutcome } from '#platform/index.js';
 import { isWorkerActivationGap } from '#domain/index.js';
 import type { SetupStage } from '#engine/index.js';
 import type { OnboardingPort, OnboardingPresentation, OnboardingUi } from './contract.js';
@@ -10,7 +10,9 @@ const repairable = (stage: SetupStage | undefined) => stage?.state === 'blocked'
   && isWorkerActivationGap(String(stage.reason.params?.['code'] ?? ''));
 /** Reobserve each owner after every write, including a relaunch after a partial ready card. */
 export async function settleOnboardingReady(port: OnboardingPort, ui: OnboardingUi, refresh: () => Promise<OnboardingPresentation>,
-  confirmProfile: (preview: Awaited<ReturnType<NonNullable<OnboardingPort['previewProfile']>>>) => Promise<boolean>, confirmed = false) {
+  confirmProfile: (preview: Awaited<ReturnType<NonNullable<OnboardingPort['previewProfile']>>>) => Promise<boolean>, confirmed = false,
+  /** REVISE 4007: a bound kind whose worker activation waits or failed is shown to the person (approval id, target, the exact continuing command). */
+  notify: (lines: readonly string[]) => Promise<void> = async () => undefined) {
   for (const id of ['execution:worker-settings', 'work:kind', 'work:pool']) {
     const fresh = await refresh(), current = fresh.snapshot.plan.stages.find(row => row.id === id);
     if (current?.state === 'done' && !current.operation || id !== 'execution:worker-settings' && repairable(current)) continue;
@@ -26,6 +28,8 @@ export async function settleOnboardingReady(port: OnboardingPort, ui: Onboarding
     const result = id === 'execution:worker-settings' || current.operation.id === 'work.profile-add' || confirmed
       ? await port.apply(stage, fresh.snapshot.configBasis) : await ui.foreground(stage);
     if (result.status !== 'applied') return false;
+    const activation = (result as { workerActivation?: WorkerActivationOutcome }).workerActivation;
+    if (activation) await notify([activationLine(activation, ui.locale)]);
     const after = await refresh(), settled = after.snapshot.plan.stages.find(row => row.id === id);
     if (id !== 'execution:worker-settings' && repairable(settled)) continue;
     if (settled?.state !== 'done' || settled.operation) throw ErrorRegistry.createError('WORKER_SETUP_PENDING', { params: { phase: 'awaiting-confirmation' } });

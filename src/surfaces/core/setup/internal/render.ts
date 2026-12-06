@@ -1,5 +1,5 @@
 import { workerReadinessText, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
-import { ErrorRegistry, headlessGovernedUseText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, headlessGovernedUseText, messageText, shellCommand, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupObservation, SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
 import type { SetupApplyResult } from './contract.js';
@@ -60,7 +60,7 @@ export function stageText(plan: SetupPlan, key: string, params: Readonly<Record<
 }
 
 export const stageTitle = (stage: SetupStage, locale: Locale) => setupMessage(stage.title, {}, locale);
-export const stageCommand = (stage: SetupStage) => stage.cli ? stage.cli.map(part => terminalSafeText(part)).join(' ') : null;
+export const stageCommand = (stage: SetupStage) => stage.cli ? shellCommand(stage.cli.map(part => terminalSafeText(part))) : null;
 
 /** One apply result in the person's words, judged by the fresh plan (never by the apply result alone): "applied" only when the stage is now
  * `done`; a declined card says so; an apply after which the stage is still open reports the state observed again. */

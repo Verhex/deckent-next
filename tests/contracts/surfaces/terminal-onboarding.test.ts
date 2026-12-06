@@ -133,6 +133,19 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   writes.length = 0; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true); expect(writes).toEqual([]);
   pooled = false; poolWrite = 'refused'; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(false);
   expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: false });
+  // REVISE 4007, along the person path: the ready apply binds the kind while its activation waits for an approval; the person is shown the approval, the
+  // target and the exact continuing command (one shell word per argument), and the flow does not dead-end.
+  registryDone = false; poolDone = true; calls.length = 0; const told: string[] = [];
+  const continuation = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription', '--reference', 'codex@1/m@1', '--config-dir', '/srv/Deckent Login', '--command-id', 'bind-worker-1'];
+  const pendingPort = { apply: async (current: SetupStage) => { calls.push(current.id); registryDone = true;
+    return { status: 'applied', code: 'WORKER_ACTIVATION_APPROVAL_PENDING', workerActivation: { status: 'approval-pending', approvalId: 'approval-9', reference: 'codex@1/m@1', continuation } }; } } as unknown as OnboardingPort;
+  const repairWhenBound = async () => { const fresh = await refresh(); return { ...fresh, snapshot: { ...fresh.snapshot, plan: { ...fresh.snapshot.plan,
+    stages: fresh.snapshot.plan.stages.map(row => row.id !== 'work:kind' ? row : registryDone ? { ...stage('work:kind', false), state: 'blocked' as const, operation: null,
+      reason: { code: 'setup.work.workerMissing', params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } } : { ...row, operation: { id: 'work.registry', version: 1, input: {} } }) } } }; };
+  expect(await settleOnboardingReady(pendingPort, { ...ui, locale: 'en' } as never, repairWhenBound, async () => true, true, async lines => { told.push(...lines); })).toBe(true);
+  expect(calls).toEqual(['work:kind']);
+  expect(told.join('\n')).toContain('waits for approval approval-9'); expect(told.join('\n')).toContain('codex@1/m@1');
+  expect(told.join('\n')).toContain("--config-dir '/srv/Deckent Login' --command-id bind-worker-1");
 });
 
 it('R13/R18: the image card follows an answered work choice, the step total is known up front, and a settled deferral is forgotten', async () => {

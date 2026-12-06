@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
 import { affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -135,7 +135,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
 type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; apply: boolean; digest?: string };
 export type CodingTemplateHandler = (root: string, input: TemplateRequest,
   options: ConfigLoadOptions) => Promise<{ status: 'preview' | 'applied' | 'unchanged'; profile: ExecutionProfileDefinition; kind: unknown;
-    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: { status: string; code?: string; approvalId?: string } }>;
+    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 type TemplateResult = Awaited<ReturnType<CodingTemplateHandler>>;
 type DependencyDigests = Readonly<{ listDigest: string; lockfileDigest: string }>;
 type PreparedDependencies = { kind: 'prepared'; written?: string; project: string; workTarget: string; platform: string; layout: typeof NATIVE_NODE_DEPENDENCY_LAYOUT;
@@ -319,8 +319,7 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
     ...(dependencies ? [t('coding.dependencies.template', { ...NATIVE_NODE_DEPENDENCY_LAYOUT, target: config.execution?.workTargets?.targets[0]?.path ?? '.' }, locale)] : []),
     t('clisetup.coding.result.registry', { revision: value.registryRevision }, locale),
     ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : []),
-    ...(value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present'
-      ? [t('setup.work.activationFailed', { code: value.workerActivation.status === 'approval-pending' ? `approval ${value.workerActivation.approvalId ?? '-'}` : value.workerActivation.code ?? value.workerActivation.status }, locale)] : [])];
+    ...(value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? [activationLine(value.workerActivation, locale)] : [])];
 }
 function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean): string {
   const head = value.status === 'preview' ? t('cli.coding.template.preview', {}, locale)

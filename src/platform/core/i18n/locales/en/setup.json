@@ -249,6 +249,7 @@
   "setup.execution.workerReady": "Worker image {image} is set and on this Docker: Runs can start workers.",
   "setup.execution.workerMissing": "The configured worker image {image} is not on this Docker: Runs cannot start workers. Load it again, or point execution.docker.imageId at an image this Docker has.",
   "setup.execution.workerUnknown": "Docker did not say in time whether the configured worker image {image} is here; run deckent init again.",
+  "setup.work.activationPending": "The work kind is bound; turning {reference} on for workers waits for approval {approval}. After it is allowed, continue with exactly this command (the same command id, so the same approval applies): {command}",
   "setup.work.activationFailed": "The work kind is bound, but its subscription models could not be turned on for workers ({code}). In deckent open /provider → your subscription → Connect the existing sign-in to finish it; your consent stays as it is.",
   "setup.execution.gitMissingNext": "Git was not found on PATH, so nothing was written: the connected worker needs Git. Install Git or put it on PATH, then run this command again; or, at your own terminal, run deckent config set execution '{\"git\":{\"gitExecutable\":\"<path to git>\"}}' and then this command again.",
   "setup.execution.workerGitMissing": "Git was not found on PATH (or Docker is not reachable): the execution settings need both. Fix that, then run deckent init again.",
