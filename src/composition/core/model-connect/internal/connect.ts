@@ -179,7 +179,7 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
     });
     const before = cli ? await invocationProfileDigests(projectRoot, options) : null, result = await app.connect(input);
     if (result.status !== 'connected') return result;
-    if (before) await rebindConsentWorkers(projectRoot, options, before);
+    if (before) await rebindConsentWorkers(projectRoot, options, before).catch(() => undefined); // a refused rebind keeps the connect and the old binding
     const stale = await staleActivations(projectRoot, result, options);
     return Object.freeze({ ...result, ...(stale.length ? { staleActivations: stale } : {}),
       ...(result.tariff === 'published' ? { budget: await connectBudget(projectRoot, result.scopeId, options) } : {}) });

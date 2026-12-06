@@ -287,6 +287,17 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
+    // Owner 2026-12-06, the #192 order on these `init registry` / template kinds: consent-only reconnects (system only, then ai,system) move every
+    // kind bound to the rewritten Codex profile onto it in the same connect.
+    for (const [commandId, delegate] of [['codex-system', ['system']], ['codex-widen', ['ai', 'system']]] as const) {
+      await connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId, scopeId: 'scope', connection: 'codex-cli-subscription',
+        model: { nativeId: codexSeed.recommendedActivations[0]!.modelIds[0]! }, cli: { executable, configDir }, delegate: [...delegate] }, options);
+      const reread = JSON.parse(await readFile(path, 'utf8')) as { provider_invocation_profiles: { profiles: { id: string }[] }; admission: { registry: { kinds: { profile: { id: string; version: number } }[];
+        profiles: { id: string; version: number; parameters: { worker: { profileDigest: string; definition: { delegatedUse: { classes: string[] } } } } }[] } } };
+      const digest = modelInvocationProfileDigest(reread.provider_invocation_profiles.profiles.find(row => row.id === profile.id));
+      const bound = reread.admission.registry.kinds.map(kind => reread.admission.registry.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version)!.parameters.worker);
+      expect(bound.map(row => [row.profileDigest, row.definition.delegatedUse.classes])).toEqual([[digest, delegate], [digest, delegate]]);
+    }
     // D2: registry setup is not worker activation. Observation never changes either catalog activation.
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });
     const stage = planSetup(observedWorker.observation, { schemaVersion: 2, values: {} }, observedWorker.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;

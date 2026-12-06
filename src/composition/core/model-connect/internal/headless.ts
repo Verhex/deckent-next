@@ -160,7 +160,8 @@ export async function invocationProfileDigests(projectRoot: string, options: Con
 /**
  * Owner 2026-12-06: a reconnect that changed only a login's consent also moves each coding-template work kind bound to that rewritten profile
  * onto it, through the existing template writer (`coding template --connection <id> --apply`, same witness and registry write). A kind from an
- * authored profile, another login, or a profile whose definition changed beyond its consent is left as it is.
+ * authored profile, another login, or a profile whose definition changed beyond its consent is left as it is. The caller keeps its connect result
+ * when this write is refused: the old binding still runs on the login's current profile (the Run pins that login's profile for its model).
  */
 export async function rebindConsentWorkers(projectRoot: string, options: ConfigLoadOptions, before: ReadonlyMap<string, string>,
   write: typeof configureNativeCodingTemplate = configureNativeCodingTemplate): Promise<void> {
@@ -172,8 +173,9 @@ export async function rebindConsentWorkers(projectRoot: string, options: ConfigL
     const template = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const binding = template && isNativeCodingTemplate(template) ? nativeCliWorkerBindingSchema.safeParse(template.parameters['worker']).data : undefined;
     const id = binding && [...before].find(([, digest]) => digest === binding.profileDigest)?.[0], now = profiles.find(row => row.id === id);
-    if (!template || !binding || !now || modelInvocationProfileDigest(now) === binding.profileDigest || now.protocol.family !== binding.protocolFamily) continue;
-    const { delegatedUse: was, ...kept } = binding.definition, { delegatedUse: is, ...current } = now.adapter.definition as typeof binding.definition;
+    const parsed = now && nativeCliHeadlessDefinitionSchema.safeParse(now.adapter.definition).data;
+    if (!template || !binding || !now || !parsed || modelInvocationProfileDigest(now) === binding.profileDigest || now.protocol.family !== binding.protocolFamily) continue;
+    const { delegatedUse: was, ...kept } = binding.definition, { delegatedUse: is, ...current } = parsed;
     if (isDeepStrictEqual(was, is) || !isDeepStrictEqual(kept, current)) continue;
     const parameters = template.parameters as { invocation?: { discovery?: { mode?: 'disabled' | 'repository' } }; dependencyLayout?: unknown };
     await write(projectRoot, { provider: nativeCodingTemplateWorker(template).provider, kind: kind.kind, connection: now.id, apply: true,
