@@ -177,6 +177,6 @@ it('connect help lists current connectable kinds from host data in both language
       helpParams: async key => key === 'cli.help.modelsConnect' ? { kinds: providerConnectHelpKinds() } : {},
       loadHost: async () => { throw new Error('help must not initialize the host'); } })).toBe(0);
     expect(out.join('')).toContain('openrouter'); expect(out.join('')).toContain('claude-cli-subscription'); expect(out.join('')).toContain('chatgpt-login');
-    expect(out.join('')).not.toContain('{kinds}');
+    expect(out.join('')).not.toContain('{kinds}'); expect(out.join('')).toContain(locale === 'en' ? 'coding workers need' : 'işçileri ai ister'); // the real help names the worker consent
   }
 });
