@@ -123,6 +123,10 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
     snapshot: { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker-settings', true), ...real(pooled)] } } });
   const poolPort = { apply: async (current: SetupStage) => { writes.push(current.id); if (poolWrite === 'applied') pooled = true; return { status: poolWrite }; } } as OnboardingPort;
   expect(real(false).find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } }, cli: gapCli });
+  // The card shows the reason in words (the walk showed the bare `{reason}` template).
+  const { onboardingMessage } = await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js');
+  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, locale)).toMatch(locale === 'en' ? /^Small worker is not ready\. The subscription's models .*\/provider/u : /\/provider/u);
+  expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, 'en')).not.toContain('{reason}');
   expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true);
   expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: true });
   expect(real(true).find(row => row.id === 'work:pool')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } });
