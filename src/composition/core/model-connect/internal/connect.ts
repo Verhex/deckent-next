@@ -11,7 +11,7 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredModelInvocationDeliverySurfaces } from '#composition/core/model-invocation/index.js';
 import { activateConfiguredWorkerModel, carryConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelActivation, inspectConfiguredModelCatalog, inspectConfiguredStaleActivations } from '#composition/core/model-activation/index.js';
 import { listConfiguredConnectionModels, discoverConfiguredConnectionModel, type ModelDiscoveryHost } from './discovery.js';
-import { headlessConnectPorts } from './headless.js';
+import { headlessConnectPorts, invocationProfileDigests, rebindConsentWorkers } from './headless.js';
 import { connectAuthority } from './connect-authority.js';
 import { inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -177,8 +177,9 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
       async keyStored(name) { if (!host.listSecretNames) return null; try { return (await host.listSecretNames(projectRoot, options)).names.includes(name); } catch { return null; } },
       service: () => configServiceState(projectRoot, options, host.describeService),
     });
-    const result = await app.connect(input);
+    const before = cli ? await invocationProfileDigests(projectRoot, options) : null, result = await app.connect(input);
     if (result.status !== 'connected') return result;
+    if (before) await rebindConsentWorkers(projectRoot, options, before);
     const stale = await staleActivations(projectRoot, result, options);
     return Object.freeze({ ...result, ...(stale.length ? { staleActivations: stale } : {}),
       ...(result.tariff === 'published' ? { budget: await connectBudget(projectRoot, result.scopeId, options) } : {}) });

@@ -45,7 +45,7 @@ import { inspectConfiguredModelCatalog } from '#composition/core/model-activatio
 import seed from '../../../assets/model-catalog/claude-cli-subscription.json' with { type: 'json' };
 import workClasses from '../../../assets/native-coding/work-classes.json' with { type: 'json' };
 import codexSeed from '../../../assets/model-catalog/codex-cli-subscription.json' with { type: 'json' };
-import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup, modelInvocationTargetId, ModelActivationStoreError } from '#engine/index.js';
+import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup, modelInvocationTargetId, ModelActivationStoreError, modelInvocationProfileDigest } from '#engine/index.js';
 import { CODEX_FAMILY, fakeCodexNpm, writeFakeCodexCli } from '../../fixtures/native-headless/codex.js';
 import { initLine, assistantLine, resultLine, rateLimitLine, writeFakeCli } from '../../fixtures/native-headless/stream.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
@@ -181,6 +181,15 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, apply: true }, options, person)).status).toBe('unchanged');
     let output = ''; const stdout = new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } });
     expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
+    expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
+    // Owner 2026-12-06: a reconnect that changes only the consent moves the bound kind onto the rewritten profile in the same connect; `coding`
+    // keeps naming the connection, and the binding carries the new consent (no `coding template --apply`).
+    await h.connect('k29-consent', { delegate: ['ai', 'system'] });
+    const rebound = JSON.parse(await readFile(path, 'utf8')), current = rebound.provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id);
+    const [{ profile: bound }] = rebound.admission.registry.kinds as { profile: { id: string; version: number } }[];
+    expect(rebound.admission.registry.profiles.find((row: { id: string; version: number }) => row.id === bound.id && row.version === bound.version).parameters.worker)
+      .toMatchObject({ profileDigest: modelInvocationProfileDigest(current), definition: { delegatedUse: { classes: ['ai', 'system'] } } });
+    output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
     expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
     // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,

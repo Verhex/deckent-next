@@ -2,13 +2,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { DEFAULT_DELEGATED_CLASSES, type ModelConnectCommand, type ModelInvocationProfile } from '#domain/index.js';
-import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, prepareSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
+import { DEFAULT_DELEGATED_CLASSES, executionRegistrySchema, type ModelConnectCommand, type ModelInvocationProfile } from '#domain/index.js';
+import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, modelInvocationProfileDigest, prepareSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
 import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConnectionAdapter, headlessOwnedLoginDir, localPrincipalChannel, localPrincipalPeer,
   bindCapacityResource, headlessCapacityBinding, invocationCapacityResource, nativeCliAgent, openSqliteLedger, openSqliteLedgerReadOnly, readHeadlessSealedVersion,
-  prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, type HeadlessLoginResult,
+  prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, nativeCodingTemplateWorker, type HeadlessLoginResult,
   type ProviderConnectKind } from '#adapters/index.js';
-import { nativeCliHeadlessDefinitionSchema } from '#capabilities/index.js';
+import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
+import { snapshotConfiguredConfig } from '#composition/core/config/index.js';
+import { configureNativeCodingTemplate } from '#composition/core/native-coding/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
 import { headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
   resolveGlobalScopePaths, resolveProductLayout, type ConfigLoadOptions } from '#platform/index.js';
@@ -149,4 +151,32 @@ export async function loginConfiguredHeadless(command: HeadlessLoginCommand, opt
   // Deckent's own state for this sign-in sits beside the connections' (the same per-login-dir lock), never in the login dir.
   const stateDir = join(stateRoot(env), 'headless', `login-${createHash('sha256').update(configDir).digest('hex').slice(0, 16)}`);
   return runHeadlessLogin({ family, stateDir, configDir, owned: configDir === owned, executable: command.executable, sso: command.sso === true, loginMethod: command.loginMethod, env, now: Date.now, isolation: configuredBubblewrap(options) });
+}
+/** Each configured invocation profile's digest before a connect writes (id → digest), for `rebindConsentWorkers`. */
+export async function invocationProfileDigests(projectRoot: string, options: ConfigLoadOptions): Promise<ReadonlyMap<string, string>> {
+  const { effective } = await snapshotConfiguredConfig(projectRoot, { ...options, heal: false });
+  return new Map(configuredInvocationProfiles(effective).map(profile => [profile.id, modelInvocationProfileDigest(profile)]));
+}
+/**
+ * Owner 2026-12-06: a reconnect that changed only a login's consent also moves each coding-template work kind bound to that rewritten profile
+ * onto it, through the existing template writer (`coding template --connection <id> --apply`, same witness and registry write). A kind from an
+ * authored profile, another login, or a profile whose definition changed beyond its consent is left as it is.
+ */
+export async function rebindConsentWorkers(projectRoot: string, options: ConfigLoadOptions, before: ReadonlyMap<string, string>,
+  write: typeof configureNativeCodingTemplate = configureNativeCodingTemplate): Promise<void> {
+  const { effective } = await snapshotConfiguredConfig(projectRoot, { ...options, heal: false });
+  const registry = executionRegistrySchema.safeParse(effective.admission?.registry);
+  if (!registry.success) return;
+  const profiles = configuredInvocationProfiles(effective);
+  for (const kind of registry.data.kinds) {
+    const template = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
+    const binding = template && isNativeCodingTemplate(template) ? nativeCliWorkerBindingSchema.safeParse(template.parameters['worker']).data : undefined;
+    const id = binding && [...before].find(([, digest]) => digest === binding.profileDigest)?.[0], now = profiles.find(row => row.id === id);
+    if (!template || !binding || !now || modelInvocationProfileDigest(now) === binding.profileDigest || now.protocol.family !== binding.protocolFamily) continue;
+    const { delegatedUse: was, ...kept } = binding.definition, { delegatedUse: is, ...current } = now.adapter.definition as typeof binding.definition;
+    if (isDeepStrictEqual(was, is) || !isDeepStrictEqual(kept, current)) continue;
+    const parameters = template.parameters as { invocation?: { discovery?: { mode?: 'disabled' | 'repository' } }; dependencyLayout?: unknown };
+    await write(projectRoot, { provider: nativeCodingTemplateWorker(template).provider, kind: kind.kind, connection: now.id, apply: true,
+      ...(parameters.invocation?.discovery?.mode ? { discovery: parameters.invocation.discovery.mode } : {}), ...(parameters.dependencyLayout ? { nodeDependencies: true } : {}) }, options);
+  }
 }

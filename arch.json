@@ -2070,7 +2070,10 @@
         "src/adapters/core/sqlite-ledger",
         "src/adapters/core/native-cli-registry",
         "src/composition/core/policy",
-        "src/engine/core/provider-catalog"
+        "src/engine/core/provider-catalog",
+        "src/domain/core/run",
+        "src/adapters/core/native-coding",
+        "src/composition/core/native-coding"
       ],
       "plan": "PROVIDERS"
     },
