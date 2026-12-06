@@ -40,15 +40,15 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
   expect(launches).toHaveLength(1);
   expect(launches[0]).toMatchObject({ cwd: f.project, logPath: join(f.data, 'state/runtime-service.log') });
   expect((await stat(launches[0]!.logPath)).mode & 0o777).toBe(0o600);
-  // A CLI call (run create) with no service: it is started as the terminal starts it and the call runs once more; another refusal, or
-  // `terminal.autostartService: false`, never starts one.
-  const unavailable = () => Promise.reject(ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'));
-  let calls = 0, starts = 0; const start = async () => { starts++; };
-  expect(await withConfiguredRuntimeService(f.project, f.options, async () => calls++ === 0 ? unavailable() : 'created', start)).toBe('created');
-  await expect(withConfiguredRuntimeService(f.project, f.options, () => Promise.reject(ErrorRegistry.createError('POLICY_DENIED')), start)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  // A CLI call (run create): the service is made sure of before the call is sent, and the call is sent once. A LOCAL_RUNTIME_UNAVAILABLE
+  // it receives (from a service's own response or a socket that went away) is passed through, never re-sent; `autostartService: false` starts nothing.
+  const order: string[] = [], start = async () => { order.push('start'); };
+  expect(await withConfiguredRuntimeService(f.project, f.options, async () => { order.push('call'); return 'created'; }, start)).toBe('created');
+  await expect(withConfiguredRuntimeService(f.project, f.options, async () => { order.push('call'); throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); }, start))
+    .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
   const off = await fixture({ autostartService: false });
-  await expect(withConfiguredRuntimeService(off.project, off.options, unavailable, start)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_UNAVAILABLE' });
-  expect([calls, starts]).toEqual([2, 1]);
+  expect(await withConfiguredRuntimeService(off.project, off.options, async () => { order.push('call'); return 'created'; }, start)).toBe('created');
+  expect(order).toEqual(['start', 'call', 'start', 'call', 'call']);
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] never starts a service over an endpoint that fails ownership checks', async () => {
