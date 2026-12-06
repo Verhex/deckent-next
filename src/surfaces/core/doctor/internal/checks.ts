@@ -6,6 +6,7 @@ import { shortImageId, filesystemIdentityText } from './report.js';
 import registry from './doctor.json' with { type: 'json' };
 export const DOCTOR_NATIVE_PLUGIN_SCAN = Object.freeze(registry.nativePluginScan);
 import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages, firstJobSteps, firstJobTitle, onboardingNext } from './first-job.js';
+import { isWorkerActivationGap } from '#domain/index.js';
 import { imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
 import { countMismatchedAttachments } from '#domain/index.js';
@@ -391,7 +392,8 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
   const poolMissing = f.poolStatus === 'unconfigured' || f.poolStatus === 'missing';
   const setupPool = poolMissing && f.poolStatus === 'missing' && f.firstJob && firstJobStages({ ...f.firstJob, pool: false }, f.scopeId)
     .find(step => step.id === 'work:pool' && step.state === 'ready')?.cli;
-  const first = poolMissing ? firstRow('warning', t('doctor.firstWorker.pool', {}, locale),
+  // Owner 139: a subscription worker whose models (or consent) block it names that /provider repair before the pool step.
+  const first = workerRow && worker && isWorkerActivationGap(worker.code) ? workerRow : poolMissing ? firstRow('warning', t('doctor.firstWorker.pool', {}, locale),
     setupPool ? setupPool.join(' ') : t('doctor.firstWorker.poolNext', {}, locale))
     : f.poolHeld ? blocked(t('monitor.blocker.poolHeld', {}, locale), poolStatus)
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)

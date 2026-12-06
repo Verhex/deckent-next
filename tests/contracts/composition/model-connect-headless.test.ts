@@ -323,19 +323,28 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const stage = planSetup(observedWorker.observation, { schemaVersion: 2, values: {} }, observedWorker.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
     expect(stage.state).toBe('blocked');
     expect(stage.reason.code).toBe('setup.work.workerMissing');
-    expect(stage.cli).toEqual(['deckent', 'models', 'connect', '--scope', 'scope', '--connection', codexSeed.providers[0]!.id, '--model',
-      workClasses.candidatePolicies.find(row => row.id === workClasses.classes.find(row => row.id === 'small')!.candidatePolicyId)!.candidates.find(row => 'channelId' in row && row.channelId === codexSeed.providers[0]!.id)!.modelId]);
+    // Owner 139: the repair is connecting the existing sign-in again, never a model the person did not choose.
+    const smallModel = workClasses.candidatePolicies.find(row => row.id === workClasses.classes.find(row => row.id === 'small')!.candidatePolicyId)!.candidates.find(row => 'channelId' in row && row.channelId === codexSeed.providers[0]!.id)!.modelId!;
+    expect(stage.cli).toEqual(['deckent', 'models', 'connect', '--scope', 'scope', '--connection', codexSeed.providers[0]!.id]);
+    expect(setupMessage(stage.reason.code, stage.reason.params, 'en')).toContain('/provider → your subscription → Connect the existing sign-in');
     const beforeRead = await readFile(path, 'utf8');
     const catalogBefore = await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope' }, options);
     await wired.observeSetup(h.f.project, options);
     expect(await readFile(path, 'utf8')).toBe(beforeRead);
     expect(await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope' }, options)).toEqual(catalogBefore);
     await connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId: 'd2-reconnect', scopeId: 'scope', connection: stage.cli![6]!,
-      model: { nativeId: stage.cli![8]! }, cli: { executable, configDir } }, options);
+      model: { nativeId: smallModel }, cli: { executable, configDir } }, options);
     const ready = await wired.observeSetup(h.f.project, options);
     expect(planSetup(ready.observation, { schemaVersion: 2, values: {} }, ready.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'done' });
+    // #192 gap 2: a consent without `ai` is not "ready" (a worker would be refused); readiness names the consent step, keeping `system`.
+    const consent = (delegate: ('ai' | 'system')[]) => connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId: `d2-consent-${delegate.join('-')}`, scopeId: 'scope',
+      connection: stage.cli![6]!, model: { nativeId: smallModel }, cli: { executable, configDir }, delegate }, options);
+    await consent(['system']);
+    const systemOnly = await wired.observeSetup(h.f.project, options);
+    expect(planSetup(systemOnly.observation, { schemaVersion: 2, values: {} }, systemOnly.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked',
+      reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--delegate', 'ai,system'] });
+    await consent(['ai', 'system']);
     // An active small model without its worker role needs a role decision, not another reconnect.
-    const smallModel = stage.cli![8]!;
     const role = CORE_MODEL_ROLES.models.find(row => row.channelId === stage.cli![6] && row.modelId === smallModel)!;
     const rolePath = await platform.resolveGlobalConfigReadPath(h.f.env), globalBefore = await readFile(rolePath, 'utf8').catch(() => '{}');
     await mkdir(join(rolePath, '..'), { recursive: true });

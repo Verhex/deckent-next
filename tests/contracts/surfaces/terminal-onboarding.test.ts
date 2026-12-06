@@ -113,6 +113,14 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const blocked = { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true),
     { ...stage('execution:worker-settings', true), state: 'blocked' as const }, stage('work:kind', true), stage('work:pool', true)] } };
   expect(onboardingSteps(blocked).find(row => row.kind === 'ready')?.stages[0]?.state).toBe('blocked');
+  // Owner 139: a written registry that waits only for its subscription models (repaired from /provider) is no pending write: the pool is still set
+  // up and the card returns, instead of WORKER_SETUP_PENDING ("waiting (awaiting-confirmation)").
+  registryDone = false; poolDone = false; calls.length = 0;
+  const repair = { ...stage('work:kind', false), state: 'blocked' as const, operation: null, reason: { code: 'setup.work.workerMissing', params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } };
+  const gap = async () => { const fresh = await refresh(); return { ...fresh, snapshot: { ...fresh.snapshot, plan: { ...fresh.snapshot.plan,
+    stages: fresh.snapshot.plan.stages.map(row => row.id === 'work:kind' && registryDone ? repair : row) } } }; };
+  expect(await settleOnboardingReady(port, ui, gap, async () => true)).toBe(true);
+  expect(calls).toEqual(['work:kind', 'work:pool']);
 });
 
 it('R13/R18: the image card follows an answered work choice, the step total is known up front, and a settled deferral is forgotten', async () => {

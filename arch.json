@@ -1517,7 +1517,8 @@
         "src/domain/core/recovery",
         "src/surfaces/core/monitor-view",
         "src/platform/core/errors",
-        "src/surfaces/core/cli-identity"
+        "src/surfaces/core/cli-identity",
+        "src/domain/core/provider-catalog"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -5062,7 +5063,8 @@
         "src/surfaces/core/cli-identity",
         "src/surfaces/core/terminal-provider",
         "src/platform/core/config",
-        "src/surfaces/core/terminal-render-ink"
+        "src/surfaces/core/terminal-render-ink",
+        "src/domain/core/provider-catalog"
       ],
       "plan": "SURFACES",
       "ink": true
