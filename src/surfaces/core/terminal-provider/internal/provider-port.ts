@@ -1,6 +1,6 @@
 import type { SecretProjectTarget } from '#engine/index.js';
 import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
-import { connectWorkerNote, workerKindOnLogin } from '#surfaces/core/cli-models/index.js';
+import { connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { randomUUID } from 'node:crypto';
 import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
@@ -110,9 +110,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
   const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
-  /** The connect's worker note; whether a work kind runs on the connected login is read after the connect (unreadable configuration: none). */
-  const workerNote = async (result: ModelConnectResult) => connectWorkerNote(result, result.cli
-    ? await loadConfig(root, { ...options, heal: false }).then(config => workerKindOnLogin(config, result.cli!.configDir), () => false) : false, locale);
+  /** The connect's worker note from the facts read after the connect (unreadable configuration: no kind, no pin). */
+  const workerNote = async (result: ModelConnectResult) => connectWorkerNote(result,
+    await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => ({ bound: false, pinned: false })), locale);
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
     Promise<Readonly<{ connected: boolean; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {

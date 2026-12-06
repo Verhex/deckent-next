@@ -6,7 +6,7 @@ export type { ModelInvocationCancellationHandler, ModelInvocationHandler, ModelI
 export type { ProviderSpendAccountInspectionHandler, ProviderSpendAuditHandler } from './internal/model-spending.js';
 export type { ModelCatalogApplyHandler, ModelCatalogInspectionHandler } from './internal/model-catalog.js';
 export { renderModelConnect, type ModelConnectHandler } from './internal/model-connect.js';
-export { connectWorkerNote, workerKindOnLogin } from './internal/worker-note.js';
+export { connectWorkerFacts, connectWorkerNote, workerKindOnLogin, type ConnectWorkerFacts } from './internal/worker-note.js';
 export { renderHeadlessLogin, blockingLoginCleanup, type HeadlessLoginHandler, type HeadlessLoginView } from './internal/model-login.js';
 export { SCOPE_BUDGET_CHOICES, scopeBudgetCreateCommand, scopeBudgetLine, scopeBudgetRevisionCommand, scopeBudgetUnchangedLine } from './internal/budget.js';
 export { modelRetirementWarnings, renderRetirementWarning, type ModelRetirementWarning } from './internal/models-table.js';

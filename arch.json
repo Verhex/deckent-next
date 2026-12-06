@@ -1498,7 +1498,8 @@
         "src/surfaces/core/siwc",
         "src/capabilities/core/native-agent-execution",
         "src/domain/core/run",
-        "src/domain/core/worker-event"
+        "src/domain/core/worker-event",
+        "src/engine/core/toolchain-currency"
       ],
       "plan": "SURFACES",
       "ink": false
