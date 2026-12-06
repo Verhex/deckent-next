@@ -29,11 +29,11 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
     expect(raw.providers[0].models.find((m: { nativeId: string }) => m.nativeId === 'gpt-5.5').lifecycle).toMatchObject({ state: 'deprecated', retiredOn: '2026-10-14', replacementModelId: 'gpt-6.1-sol' });
     expect(raw.recommendedActivations[0].modelIds.sort()).toEqual(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol'].sort());
     for (const id of existingIds) expect(raw.providers[0].models.find((m: { nativeId: string }) => m.nativeId === id)).toMatchObject({ canonicalModelId: id, vendorId: 'openai', contextWindow: 272000, maxOutputTokens: null, minClientVersion: '0.159.2', pricing: { kind: 'subscription' } });
-    // BETA21: the CLI 0.169.1 debug catalog is observed evidence, not a vendor-declared minimum or session-start name.
-    const provenance = { localPath: 'codex debug models', fetchedOn: '2026-11-18T17:58:00Z', clientVersion: '0.169.1' };
+    // The CLI debug catalog (first observed 0.169.1, re-read 0.174.0) is observed evidence, not a vendor-declared minimum or session-start name.
+    const provenance = { localPath: 'codex debug models', fetchedOn: '2026-12-06T01:32:45Z', clientVersion: '0.174.0' };
     for (const [id, displayName, description, contextWindow, input, priority] of [
-      ['gpt-6.2-sol', 'GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', 500000, ['text', 'image', 'audio'], 2],
-      ['gpt-6.2-astra', 'GPT-6.2-Astra', 'Our most capable model for complex coding and professional work.', 272000, ['text', 'image'], 3],
+      ['gpt-6.2-sol', 'GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', 500000, ['text', 'image'], 1],
+      ['gpt-6.2-astra', 'GPT-6.2-Astra', 'Our most capable model for complex coding and professional work.', 272000, ['text', 'image'], 2],
     ] as const) expect(doc.providers[0]!.models.find(m => m.nativeId === id)).toEqual({
       id, version: 1, nativeId: id, channelModelId: id, canonicalModelId: id, vendorId: 'openai', displayName, description,
       protocols: [{ family: 'codex-jsonl', version: 'v1', capabilities: [] }], aliases: [],
@@ -43,7 +43,7 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
       reasoning: { supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'low' },
       capabilities: { tools: 'unknown', vision: 'supported', pdf: 'unknown', structuredOutput: 'unknown', promptCaching: 'unknown', streaming: 'unknown' },
       minCliVersion: '0.169.1', minClientVersion: '0.169.1', visibility: 'list', priority,
-      provenance, pricing: { kind: 'subscription', source: provenance, asOf: '2026-11-18' },
+      provenance, pricing: { kind: 'subscription', source: provenance, asOf: '2026-12-06' },
     });
   });
   it('keeps Claude recommendations passive at register and includes owner retirement', async () => {

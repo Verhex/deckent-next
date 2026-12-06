@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "codex-cli-subscription-2026-11-18",
+  "revision": "codex-cli-subscription-2026-12-06",
   "providers": [
     {
       "id": "codex-cli-subscription",
@@ -98,7 +98,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 6,
+          "priority": 4,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -187,7 +187,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 7,
+          "priority": 5,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -276,7 +276,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 8,
+          "priority": 6,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -363,7 +363,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 9,
+          "priority": 7,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -452,7 +452,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 10,
+          "priority": 8,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -541,7 +541,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 11,
+          "priority": 9,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -628,7 +628,7 @@
           },
           "minClientVersion": "0.159.2",
           "visibility": "list",
-          "priority": 12,
+          "priority": 10,
           "provenance": {
             "localPath": "~/.codex/models_cache.json",
             "fetchedOn": "2026-10-02T09:55:06.402418791Z",
@@ -766,8 +766,7 @@
           "modalities": {
             "input": [
               "text",
-              "image",
-              "audio"
+              "image"
             ],
             "output": []
           },
@@ -796,18 +795,18 @@
             "kind": "subscription",
             "source": {
               "localPath": "codex debug models",
-              "fetchedOn": "2026-11-18T17:58:00Z",
-              "clientVersion": "0.169.1"
+              "fetchedOn": "2026-12-06T01:32:45Z",
+              "clientVersion": "0.174.0"
             },
-            "asOf": "2026-11-18"
+            "asOf": "2026-12-06"
           },
           "minClientVersion": "0.169.1",
           "visibility": "list",
-          "priority": 2,
+          "priority": 1,
           "provenance": {
             "localPath": "codex debug models",
-            "fetchedOn": "2026-11-18T17:58:00Z",
-            "clientVersion": "0.169.1"
+            "fetchedOn": "2026-12-06T01:32:45Z",
+            "clientVersion": "0.174.0"
           }
         },
         {
@@ -875,18 +874,18 @@
             "kind": "subscription",
             "source": {
               "localPath": "codex debug models",
-              "fetchedOn": "2026-11-18T17:58:00Z",
-              "clientVersion": "0.169.1"
+              "fetchedOn": "2026-12-06T01:32:45Z",
+              "clientVersion": "0.174.0"
             },
-            "asOf": "2026-11-18"
+            "asOf": "2026-12-06"
           },
           "minClientVersion": "0.169.1",
           "visibility": "list",
-          "priority": 3,
+          "priority": 2,
           "provenance": {
             "localPath": "codex debug models",
-            "fetchedOn": "2026-11-18T17:58:00Z",
-            "clientVersion": "0.169.1"
+            "fetchedOn": "2026-12-06T01:32:45Z",
+            "clientVersion": "0.174.0"
           }
         }
       ]

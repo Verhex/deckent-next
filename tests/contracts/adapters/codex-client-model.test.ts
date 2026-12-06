@@ -147,6 +147,6 @@ describe('packaged Codex catalog records the client-reported names', () => {
     const evidence = catalogPinModelEvidence(models, 'gpt-6-luna');
     expect(evidence.reportedNames).toEqual(['gpt-6-luna']);
     expect(evidence.otherReportedNames).toEqual(existingIds.filter(id => id !== 'gpt-6-luna').sort());
-    expect(raw.revision).toBe('codex-cli-subscription-2026-11-18');
+    expect(raw.revision).toBe('codex-cli-subscription-2026-12-06');
   });
 });
