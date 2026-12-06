@@ -3,7 +3,10 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { ModelConnectCommand, ModelConnectResult } from '#domain/index.js';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
-import { modelsCommand } from '#surfaces/core/cli-models/index.js';
+import { modelsCommand, renderModelConnect, connectWorkerNote, workerKindOnLogin } from '#surfaces/core/cli-models/index.js';
+import { modelConnectLines } from '#surfaces/core/work-labels/index.js';
+import { createNativeCodingTemplate } from '#adapters/index.js';
+import { t } from '#platform/index.js';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
 import { PROVIDER_CONNECT_KINDS, providerConnectFamily, providerConnectHelpKinds } from '#adapters/core/provider-connect/index.js';
 import { main as cliMain } from '#surfaces/core/cli/index.js';
@@ -91,7 +94,7 @@ describe('models.connect surface parity', () => {
   });
 
   it('S3-3: the CLI kind takes the executable, the login dir and the consent choice into the same command; the result names the login and the consent', async () => {
-    const seen: unknown[] = [], out: string[] = [], cli = { ...result, connection: 'claude-cli-subscription', credentialRef: null, keyStored: null, cli: { configDir: '/home/p/.claude', delegate: ['ai'] } };
+    const seen: unknown[] = [], out: string[] = [], cli = { ...result, connection: 'claude-cli-subscription', credentialRef: null, keyStored: null, cli: { configDir: '/home/p/.claude', delegate: ['ai'] }, worker: 'image-required' as const };
     const run = (extra: string[]) => modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'claude-cli-subscription', '--model', 'vendor-model', '--command-id', 'c-9', ...extra],
       { root: '/project', env: {}, stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async (_root, input) => { seen.push(input); return cli; } });
     await run(['--executable', '/opt/cli', '--config-dir', '/home/p/.claude', '--delegate', 'ai', '--lang', 'en']);
@@ -100,6 +103,17 @@ describe('models.connect surface parity', () => {
     const base = { schemaVersion: 1, commandId: 'c-9', scopeId: 'scope', connection: 'claude-cli-subscription', endpoint: null, model: { nativeId: 'vendor-model' } };
     expect(seen).toEqual([{ ...base, cli: { executable: '/opt/cli', configDir: '/home/p/.claude' }, delegate: ['ai'] }, { ...base, delegate: [] }, base]);
     expect(out[0]).toContain('CLI login used: /home/p/.claude'); expect(out[0]).toContain('Besides you, these may use this login after your consent: AI actors (ai): agents that work for you.'); // R1b: the consent card's words
+    // No work kind runs on this login (no readable configuration here): one-shot only, and the step that makes it a worker, never a worker image.
+    expect(out[0]).toContain('no work kind uses this subscription yet'); expect(out[0]).toContain('open /setup and choose this subscription for coding work');
+    expect(out[0]).not.toContain('worker image'); expect(modelConnectLines(cli, 'x', 'tr', 'subscription', connectWorkerNote(cli, false, 'tr')).map(row => row.text)).toContain(t('headless.connect.workerKindRequired', {}, 'tr'));
+    // A kind bound to this login keeps the pinned-CLI wording; the binding is read from the registry's coding template.
+    const template = createNativeCodingTemplate(undefined, { provider: 'claude', cliVersion: '2.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' },
+      { schemaVersion: 1, connectionId: 'aabbccdd-1234-4123-8123-123456789abc', protocolFamily: 'claude-code-stream-json', profileDigest: 'b'.repeat(64), resourceKey: 'opaque',
+        definition: { schemaVersion: 1, executable: '/opt/cli', configDir: '/home/p/.claude', stateDir: '/fixture/state', ownerUid: 1000, minCliVersion: '2.1.0', delegatedUse: null } });
+    const config = { admission: { registry: { schemaVersion: 1, revision: 'r', profiles: [template], kinds: [{ kind: 'code', profile: { id: template.id, version: template.version } }],
+      evaluators: [{ id: 'process-exit', version: 1, implementation: { id: 'process-exit', version: 1 } }] } } };
+    expect([workerKindOnLogin(config, '/home/p/.claude'), workerKindOnLogin(config, '/other/login')]).toEqual([true, false]);
+    expect(renderModelConnect(cli, 'en', undefined, 'subscription', true)).toContain(t('models.connect.workerImageRequired', {}, 'en'));
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];
     await modelsCommand(['models', 'connect', '--help', '--lang', 'tr'], { root: '/p', env: {}, stdout: { write: (text: string) => { help.push(text); return true; } } as never, connectModel: async () => cli });

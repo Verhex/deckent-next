@@ -164,6 +164,7 @@
   "headless.governedUse.next": "Sahibin terminalinde, --config-dir vermeden deckent models login --connection {connection} komutunu çalıştırın. Ardından aynı modeli deckent models connect ile yine --config-dir vermeden bağlayın.",
   "headless.governedUse.notReady": "Yönetilen sohbet ve işçiler hazır değil",
   "headless.connect.oneShot": "Yalıtılmış tek seferlik model çağrıları bu bağlantıyı kullanabilir.",
+  "headless.connect.workerKindRequired": "Yalnız tek seferlik model çağrıları için bağlandı (örneğin BeUser): henüz hiçbir iş türü bu aboneliği kullanmıyor, bu yüzden hiçbir işçi modeli etkinleştirilmedi. İşçileri bunun üzerinde çalıştırmak için /setup içinde kodlama işi için bu aboneliği seçin ya da deckent init registry komutunu --connection <profil-kimliği> ile çalıştırın (profil kimliğini deckent coding listeler).",
   "doctor.headless.login": "Brain girişi: {method}{plan}, dizin {dir}, kanal {state}, onay {consent}",
   "doctor.headless.loginUnknown": "Brain girişi: güncel doğrulama kullanılamıyor (dizin {dir}).",
   "doctor.headless.isolated": "; bubblewrap {version} ({launcher}) ile yalıtılmış",

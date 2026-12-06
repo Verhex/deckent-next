@@ -1496,7 +1496,9 @@
         "src/surfaces/core/cli-human",
         "src/platform/core/config-fields",
         "src/surfaces/core/siwc",
-        "src/capabilities/core/native-agent-execution"
+        "src/capabilities/core/native-agent-execution",
+        "src/domain/core/run",
+        "src/domain/core/worker-event"
       ],
       "plan": "SURFACES",
       "ink": false
