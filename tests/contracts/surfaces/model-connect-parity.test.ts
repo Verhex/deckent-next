@@ -102,7 +102,7 @@ describe('models.connect surface parity', () => {
     await run([]);
     const base = { schemaVersion: 1, commandId: 'c-9', scopeId: 'scope', connection: 'claude-cli-subscription', endpoint: null, model: { nativeId: 'vendor-model' } };
     expect(seen).toEqual([{ ...base, cli: { executable: '/opt/cli', configDir: '/home/p/.claude' }, delegate: ['ai'] }, { ...base, delegate: [] }, base]);
-    expect(out[0]).toContain('CLI login used: /home/p/.claude'); expect(out[0]).toContain('Besides you, these may use this login after your consent: AI actors (ai): agents that work for you.'); // R1b: the consent card's words
+    expect(out[0]).toContain('CLI login used: /home/p/.claude'); expect(out[0]).toContain('Besides you, these may use this login after your consent: AI actors (ai): agents that work for you, coding workers included (workers need this).'); // R1b: the consent card's words
     // No work kind runs on this login (no readable configuration here): one-shot only, and the step that makes it a worker, never a worker image.
     expect(out[0]).toContain('no work kind uses this subscription yet'); expect(out[0]).toContain('open /setup and choose this subscription for coding work');
     expect(out[0]).not.toContain('worker image'); expect(modelConnectLines(cli, 'x', 'tr', 'subscription', connectWorkerNote(cli, false, 'tr')).map(row => row.text)).toContain(t('headless.connect.workerKindRequired', {}, 'tr'));
@@ -114,10 +114,15 @@ describe('models.connect surface parity', () => {
       evaluators: [{ id: 'process-exit', version: 1, implementation: { id: 'process-exit', version: 1 } }] } } };
     expect([workerKindOnLogin(config, '/home/p/.claude'), workerKindOnLogin(config, '/other/login')]).toEqual([true, false]);
     expect(renderModelConnect(cli, 'en', undefined, 'subscription', true)).toContain(t('models.connect.workerImageRequired', {}, 'en'));
+    // A consent without AI actors: the one-shot note names the consent step too, and a bound kind is warned even when its worker was activated.
+    const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } }, step = 'deckent models connect --connection claude-cli-subscription --delegate ai,system';
+    expect(connectWorkerNote(systemOnly, false, 'en')).toContain(step);
+    expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, true, 'en')).toBe(`${t('headless.connect.workerRefused', {}, 'en')} ${t('headless.connect.workerConsent', { connection: 'claude-cli-subscription', delegate: 'ai,system' }, 'en')}`);
+    expect([connectWorkerNote({ ...systemOnly, worker: 'written' }, false, 'en'), connectWorkerNote({ ...cli, worker: 'written' }, true, 'en')]).toEqual([null, null]);
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];
     await modelsCommand(['models', 'connect', '--help', '--lang', 'tr'], { root: '/p', env: {}, stdout: { write: (text: string) => { help.push(text); return true; } } as never, connectModel: async () => cli });
-    expect(help.join('')).toContain('--delegate none|ai|system|ai,system');
+    expect(help.join('')).toContain('--delegate none|ai|system|ai,system'); expect(help.join('')).toContain('kodlama işçileri ai ister');
   });
 
   it('MCP connect_model takes the same command schema and returns the same result', async () => {

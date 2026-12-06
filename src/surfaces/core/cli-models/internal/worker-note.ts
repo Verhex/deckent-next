@@ -11,9 +11,12 @@ export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, con
     return binding?.definition?.configDir === configDir;
   });
 }
-/** What a subscription connect means for workers: one-shot only until a work kind uses it. `bound`: a work kind runs on the connected login
- * (`workerKindOnLogin`); its pinned CLI version then decides, as before. */
+/** What a subscription connect means for workers: one-shot only until a work kind uses it (and, without AI actors in the login's consent, the
+ * consent step too), or a bound kind its consent now refuses. `bound`: a work kind runs on the connected login (`workerKindOnLogin`); its pinned CLI
+ * version then decides the activation, as before. */
 export function connectWorkerNote(result: ModelConnectResult, bound: boolean, locale: Locale): string | null {
-  if (result.worker !== 'image-required') return null;
-  return bound ? t('models.connect.workerImageRequired', {}, locale) : t('headless.connect.workerKindRequired', {}, locale);
+  const delegate = result.cli?.delegate, consent = delegate && !delegate.includes('ai')
+    ? t('headless.connect.workerConsent', { connection: result.connection, delegate: ['ai', ...delegate].join(',') }, locale) : null;
+  if (result.worker === 'image-required') return [bound ? t('models.connect.workerImageRequired', {}, locale) : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ');
+  return bound && consent ? `${t('headless.connect.workerRefused', {}, locale)} ${consent}` : null;
 }
