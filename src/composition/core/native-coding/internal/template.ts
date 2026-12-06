@@ -2,7 +2,7 @@ import { createNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, 
 import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
 import { isCodedError, ErrorRegistry, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
@@ -22,46 +22,54 @@ function ports(root: string, options: ConfigLoadOptions, dependencies: Dependenc
 /** Owner 2026-11-08: a Docker request for a CLI without a Docker subscription path names that reason, not a missing toolchain pin. */
 const prohibited = (input: unknown) => { const request = input as { provider?: unknown; connection?: unknown } | null;
   try { return typeof request?.provider === 'string' && request.connection === undefined && nativeDockerCredential(request.provider as Parameters<typeof nativeDockerCredential>[0]) === 'prohibited'; } catch { return false; } };
-/** `written`/`present`: every target is on for workers. Otherwise the first real blocker: `approval-pending` (its id), `blocked` (the connect's worker
- * state, e.g. image-required) or `failed` (a typed code); `written` counts targets this apply turned on, `targets` all it examined. */
-type WorkerActivation = Readonly<{ status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed'; code?: string; approvalId?: string; written: number; targets: number;
-  /** A waiting target (`provider@v/model@v`) and the exact connect that continues it: the same request and command id, so the same approval applies. */
-  reference?: string; continuation?: readonly string[] }>;
+/** One selected model's own outcome: on now (`written`), already on (`present`), waiting for its approval (its id and the exact connect that continues
+ * it: the same request and command id, so the same approval applies), stopped by the worker gate (`blocked`) or `failed` with its typed code. */
+type WorkerActivationTarget = Readonly<{ reference: string; status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed'; code?: string; approvalId?: string;
+  continuation?: readonly string[] }>;
+/** `written`/`present` only when every target is on; otherwise the first non-done target's state. `results`: every target, so none is hidden. */
+type WorkerActivation = Readonly<{ status: WorkerActivationTarget['status']; written: number; targets: number; results: readonly WorkerActivationTarget[]; code?: string }>;
 const loginOf = (value: unknown) => { const parsed = nativeCliHeadlessDefinitionSchema.safeParse(value);
   return parsed.success ? JSON.stringify([parsed.data.ownerUid, parsed.data.configDir, parsed.data.executable]) : null; };
 /**
  * Owner 2026-12-06 (activation): a work kind bound to a connection also turns that login's connected models on for workers, in the same
  * person-witnessed apply. The existing governed connect does it (worker image/pin gate, `workerNeeded`, `applyWorker`), once per model connected on
  * the same login in the bound connection's own scope only (the scope the card verified: native adapter, protocol and login as the worker binding), with
- * no `delegate` (consent unchanged). The registry write stands whatever happens here: the result names the real outcome and readiness the repair.
+ * no `delegate` (consent unchanged). Every target reaches its own result. The registry write stands whatever happens here: the result names each
+ * target's real outcome and readiness the repair.
  */
 async function activateBoundWorker<T extends CodingTemplateResult>(root: string, result: T, options: ConfigLoadOptions): Promise<T & Readonly<{ workerActivation?: WorkerActivation }>> {
   const binding = result.status === 'applied' ? nativeCliWorkerBindingSchema.safeParse(result.profile.parameters['worker']).data : undefined;
   if (!binding) return result;
-  let written = 0, targets = 0;
+  const results: WorkerActivationTarget[] = [];
+  const outcome = (code?: string): WorkerActivation => {
+    const open = results.find(row => row.status !== 'written' && row.status !== 'present'), written = results.filter(row => row.status === 'written').length;
+    return { status: code ? 'failed' : open?.status ?? (written ? 'written' : 'present'), written, targets: results.length, results, ...(code ? { code } : {}) };
+  };
+  let profiles, bound, login;
   try {
-    const config = await loadConfig(root, { ...options, force: true } as ConfigLoadOptions), profiles = configuredInvocationProfiles(config);
-    const bound = profiles.find(profile => modelInvocationProfileDigest(profile) === binding.profileDigest), login = loginOf(binding.definition);
-    if (!bound || !login) return { ...result, workerActivation: { status: 'failed', code: 'NATIVE_AGENT_RECONNECT_REQUIRED', written, targets } };
-    const same = profiles.filter(profile => profile.scopeId === bound.scopeId && profile.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
-      && profile.protocol.family === binding.protocolFamily && loginOf(profile.adapter.definition) === login);
-    for (const profile of same) {
-      targets++;
-      // A stable id per scope, login connection and model: repeating this apply, or the continuation below, replays the same governed connect.
-      const commandId = `bind-worker-${createHash('sha256').update(JSON.stringify([bound.scopeId, binding.connectionId, profile.reference])).digest('hex')}`;
-      const { providerId, providerVersion, modelId, modelVersion } = profile.reference, reference = `${providerId}@${providerVersion}/${modelId}@${modelVersion}`;
-      const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId, scopeId: bound.scopeId, connection: providerId,
+    const config = await loadConfig(root, { ...options, force: true } as ConfigLoadOptions);
+    profiles = configuredInvocationProfiles(config); bound = profiles.find(profile => modelInvocationProfileDigest(profile) === binding.profileDigest); login = loginOf(binding.definition);
+  } catch (error) { return { ...result, workerActivation: outcome(String((error as { code?: unknown } | null)?.code ?? 'MODEL_ACTIVATION_FAILED')) }; }
+  if (!bound || !login) return { ...result, workerActivation: outcome('NATIVE_AGENT_RECONNECT_REQUIRED') };
+  const scopeId = bound.scopeId, same = profiles.filter(profile => profile.scopeId === scopeId && profile.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
+    && profile.protocol.family === binding.protocolFamily && loginOf(profile.adapter.definition) === login);
+  // One id per bind operation: each model's connect is derived from it, so the continuation names exactly this operation's command, and a later
+  // bind of the same login and model is a new operation (never a finished earlier receipt).
+  const operation = randomUUID();
+  for (const profile of same) {
+    const { providerId, providerVersion, modelId, modelVersion } = profile.reference, reference = `${providerId}@${providerVersion}/${modelId}@${modelVersion}`;
+    const commandId = `bind-worker-${createHash('sha256').update(JSON.stringify([operation, profile.reference])).digest('hex')}`;
+    try {
+      const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId, scopeId, connection: providerId,
         endpoint: null, model: { reference: profile.reference }, cli: { executable: binding.definition.executable, configDir: binding.definition.configDir } }, options);
-      if (connected.status === 'approval-pending') return { ...result, workerActivation: { status: 'approval-pending', ...(connected.approval ? { approvalId: connected.approval.approvalId } : {}),
-        reference, continuation: ['deckent', 'models', 'connect', '--scope', bound.scopeId, '--connection', providerId, '--reference', reference,
-          '--executable', binding.definition.executable, '--config-dir', binding.definition.configDir, '--command-id', commandId], written, targets } };
-      if (connected.worker === 'image-required') return { ...result, workerActivation: { status: 'blocked', code: 'image-required', written, targets } };
-      if (connected.worker === 'written') written++;
-    }
-    return { ...result, workerActivation: { status: written ? 'written' : 'present', written, targets } };
-  } catch (error) {
-    return { ...result, workerActivation: { status: 'failed', code: String((error as { code?: unknown } | null)?.code ?? 'MODEL_ACTIVATION_FAILED'), written, targets } };
+      results.push(connected.status === 'approval-pending' ? { reference, status: 'approval-pending', ...(connected.approval ? { approvalId: connected.approval.approvalId } : {}),
+        continuation: ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', providerId, '--reference', reference,
+          '--executable', binding.definition.executable, '--config-dir', binding.definition.configDir, '--command-id', commandId] }
+        : connected.worker === 'image-required' ? { reference, status: 'blocked', code: 'image-required' }
+        : { reference, status: connected.worker === 'written' ? 'written' : 'present' });
+    } catch (error) { results.push({ reference, status: 'failed', code: String((error as { code?: unknown } | null)?.code ?? 'MODEL_ACTIVATION_FAILED') }); }
   }
+  return { ...result, workerActivation: outcome() };
 }
 export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Omit<Dependencies, 'detect'> = {}) {
   const result = await configureNativeTemplate(input, ports(root, options, dependencies)).catch((error: unknown) => {

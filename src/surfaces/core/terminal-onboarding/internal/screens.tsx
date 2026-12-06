@@ -31,8 +31,10 @@ export async function prepareOnboardingSession(port: OnboardingPort, revisit = f
 async function showOnboardingSession(session: ReturnType<typeof createOnboardingSession>, port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, conversationNotice?: string, welcome = false): Promise<FirstTaskIntent | null> {
   let shown = false;
   // REVISE 4007: a bound kind whose worker activation waits (approval, continuing command) or failed (its code) is told on its own card.
-  const activationNotice = (question: Parameters<typeof askOnboardingQuestion>[0]) => async (lines: readonly string[]) => {
-    await askOnboardingQuestion({ ...question, title: t('setup.work.kindTitle', {}, io.locale), body: [...lines], choices: [{ id: 'continue', label: t('onboarding.session.continue', {}, io.locale) }] }, io);
+  // Esc (later) and Ctrl+C (exit) on it are the person's answer, as on every other card here (REVISE 4011).
+  const activationNotice = (question: Parameters<typeof askOnboardingQuestion>[0]) => async (lines: readonly string[]): Promise<'continue' | 'later' | 'exit'> => {
+    const answer = await askOnboardingQuestion({ ...question, title: t('setup.work.kindTitle', {}, io.locale), body: [...lines], choices: [{ id: 'continue', label: t('onboarding.session.continue', {}, io.locale) }] }, io);
+    return answer.id === 'exit' ? 'exit' : answer.id === 'later' ? 'later' : 'continue';
   };
   while (!io.signal?.aborted) {
     const model = session.model(), step = model.steps[0], locale = io.locale;
@@ -136,7 +138,9 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         await session.finish(step);
         // R8f: choosing the subscription also confirms the worker-ready writes (one card, not two in a row); a refusal leaves the ready card to show.
         const ready = session.model().steps[0];
-        if (ready?.kind === 'ready' && await settleOnboardingReady(port, ui, session.refresh, async () => false, true, activationNotice(question)).catch(() => false)) await session.finish(ready);
+        const settled = ready?.kind === 'ready' ? await settleOnboardingReady(port, ui, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
+        if (settled === 'exit') return null;
+        if (settled === true && ready) await session.finish(ready);
         continue;
       }
       const changing = choice.id === 'change';
@@ -204,6 +208,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
           (await askOnboardingQuestion({ ...question, title: t('onboarding.profile.title', {}, locale),
             body: [t('onboarding.profile.body', { profile: preview.profile, image: preview.image, provider: preview.provider, kind: preview.kind }, locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] }, io)).id === 'apply',
           false, activationNotice(question));
+        if (settled === 'exit') return null;
         if (!settled) { await session.defer(step); continue; }
       } else if (stage?.operation) {
         const result = await ui.foreground(stage);

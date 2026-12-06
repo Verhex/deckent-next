@@ -133,19 +133,6 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   writes.length = 0; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true); expect(writes).toEqual([]);
   pooled = false; poolWrite = 'refused'; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(false);
   expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: false });
-  // REVISE 4007, along the person path: the ready apply binds the kind while its activation waits for an approval; the person is shown the approval, the
-  // target and the exact continuing command (one shell word per argument), and the flow does not dead-end.
-  registryDone = false; poolDone = true; calls.length = 0; const told: string[] = [];
-  const continuation = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription', '--reference', 'codex@1/m@1', '--config-dir', '/srv/Deckent Login', '--command-id', 'bind-worker-1'];
-  const pendingPort = { apply: async (current: SetupStage) => { calls.push(current.id); registryDone = true;
-    return { status: 'applied', code: 'WORKER_ACTIVATION_APPROVAL_PENDING', workerActivation: { status: 'approval-pending', approvalId: 'approval-9', reference: 'codex@1/m@1', continuation } }; } } as unknown as OnboardingPort;
-  const repairWhenBound = async () => { const fresh = await refresh(); return { ...fresh, snapshot: { ...fresh.snapshot, plan: { ...fresh.snapshot.plan,
-    stages: fresh.snapshot.plan.stages.map(row => row.id !== 'work:kind' ? row : registryDone ? { ...stage('work:kind', false), state: 'blocked' as const, operation: null,
-      reason: { code: 'setup.work.workerMissing', params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } } : { ...row, operation: { id: 'work.registry', version: 1, input: {} } }) } } }; };
-  expect(await settleOnboardingReady(pendingPort, { ...ui, locale: 'en' } as never, repairWhenBound, async () => true, true, async lines => { told.push(...lines); })).toBe(true);
-  expect(calls).toEqual(['work:kind']);
-  expect(told.join('\n')).toContain('waits for approval approval-9'); expect(told.join('\n')).toContain('codex@1/m@1');
-  expect(told.join('\n')).toContain("--config-dir '/srv/Deckent Login' --command-id bind-worker-1");
 });
 
 it('R13/R18: the image card follows an answered work choice, the step total is known up front, and a settled deferral is forgotten', async () => {
@@ -192,6 +179,36 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
   finally { stdin.destroy(); stdout.destroy(); }
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
+  // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
+  // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and
+  // writes no pool and completes nothing in this interaction; Ctrl+C ends the session the same way.
+  const continuation = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription', '--reference', 'codex@1/m@1', '--config-dir', '/srv/Deckent Login', '--command-id', 'bind-worker-1'];
+  for (const [key, outcome] of [['\u001b', 'later'], ['\u0003', 'exit']] as const) {
+    let seen = ''; const wrote: string[] = [], finished: string[] = [];
+    const out = Object.assign(new Writable({ write(chunk, _encoding, next) { seen += String(chunk); next(); } }), { isTTY: true, columns: 160, rows: 40 });
+    const input = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return input; }, ref() { return input; }, unref() { return input; } });
+    const plan = () => [stage('execution:worker', 'done'), ...([['execution:worker-settings', 'config.set'], ['work:kind', 'work.registry'], ['work:pool', 'work.pool']] as const)
+      .map(([id, op]) => wrote.includes(id) ? (id === 'work:kind' ? { ...stage(id, 'blocked', 'setup.work.workerMissing'), reason: { code: 'setup.work.workerMissing', params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } } : stage(id, 'done'))
+        : { ...stage(id, 'ready'), operation: { id: op, version: 1, input: {} } })];
+    const waiting = { assertPerson: async () => {}, defer: async (id: string) => { finished.push(`defer:${id}`); },
+      apply: async (row: SetupStage) => { wrote.push(row.id); return row.id === 'work:kind' ? { status: 'applied', code: 'WORKER_ACTIVATION_APPROVAL_PENDING',
+        workerActivation: { status: 'approval-pending', results: [{ reference: 'codex@1/m@1', status: 'approval-pending', approvalId: 'approval-9', continuation }, { reference: 'codex@1/n@1', status: 'written' }] } } : { status: 'applied' }; },
+      observe: async (values: Readonly<Record<string, unknown>>) => values['work:kind'] ? { ...offered, connections: [{ id: 'codex-subscription', provider: 'codex' }], plan: { ...offered.plan, stages: plan() } }
+        : { ...offered, connections: [{ id: 'codex-subscription', provider: 'codex' }] } } as unknown as OnboardingPort;
+    const session = (await loadOnboardingScreens()).runOnboardingSession(waiting, { locale: 'en' } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: input as never, stdout: out as never });
+    // eslint-disable-next-line no-control-regex
+    const plain = () => seen.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '').replace(/\s+/gu, ' ');
+    try {
+      await waitForCard(() => plain(), 'Use my codex subscription'); input.write('\r');
+      await waitForCard(() => plain(), 'waits for approval approval-9');
+      expect(plain()).toContain("--config-dir '/srv/Deckent Login' --command-id bind-worker-1"); expect(plain()).not.toContain('codex@1/n@1');
+      input.write(key);
+      if (outcome === 'exit') expect(await session).toBeNull();
+      else { // the written kind stays and no pool was written: the session moves to its next card (the ready step stays open); Ctrl+C then ends it
+        await waitForCard(() => plain(), 'Step 3/3'); input.write('\u0003'); expect(await session).toBeNull(); }
+    } finally { input.destroy(); out.destroy(); }
+    expect(wrote).toEqual(['execution:worker-settings', 'work:kind']);
+  }
 });
 
 it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (EN/TR)', async () => {

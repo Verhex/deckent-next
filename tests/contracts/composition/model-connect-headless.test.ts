@@ -315,13 +315,14 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const reference = `${profile.reference.providerId}@${profile.reference.providerVersion}/${profile.reference.modelId}@${profile.reference.modelVersion}`;
     const pending = (await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'pending', apply: true }, options, person)).workerActivation!;
     // REVISE 4007: the person gets the approval, the target and the exact continuing connect (same request and command id, so the same approval applies).
-    expect(pending).toEqual({ status: 'approval-pending', approvalId: 'approval-4003', reference, written: 0, targets: 1, continuation: ['deckent', 'models', 'connect', '--scope', 'scope',
-      '--connection', profile.reference.providerId, '--reference', reference, '--executable', executable, '--config-dir', configDir, '--command-id', later.mock.calls[0]![1].commandId] });
+    expect(pending).toEqual({ status: 'approval-pending', written: 0, targets: 1, results: [{ reference, status: 'approval-pending', approvalId: 'approval-4003',
+      continuation: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', profile.reference.providerId, '--reference', reference, '--executable', executable,
+        '--config-dir', configDir, '--command-id', later.mock.calls[0]![1].commandId] }] });
     later.mockResolvedValueOnce({ status: 'connected', worker: 'image-required' } as never);
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'gated', apply: true }, options, person)).workerActivation)
-      .toEqual({ status: 'blocked', code: 'image-required', written: 0, targets: 1 });
-    // The command id is derived per scope, login connection and model: another binding apply of the same model replays the same connect.
-    expect(later.mock.calls[1]![1].commandId).toBe(later.mock.calls[0]![1].commandId); expect(later.mock.calls[0]![1].commandId).toMatch(/^bind-worker-[a-f0-9]{64}$/u);
+      .toEqual({ status: 'blocked', written: 0, targets: 1, results: [{ reference, status: 'blocked', code: 'image-required' }] });
+    // REVISE 4011: each bind operation has its own id (derived per model from it): a later bind of the same login and model never reuses a finished receipt.
+    expect(later.mock.calls[1]![1].commandId).not.toBe(later.mock.calls[0]![1].commandId); expect(later.mock.calls[0]![1].commandId).toMatch(/^bind-worker-[a-f0-9]{64}$/u);
     later.mockRestore();
     // A kind bound by `init registry --connection` on an install without `execution`: /setup offers the Git setting, not the Docker image route.
     const bound = JSON.parse(await readFile(path, 'utf8')), { execution: _git, ...unset } = bound; void _git;
@@ -368,6 +369,12 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--model', smallModel,
         '--executable', executable, '--config-dir', configDir, '--delegate', 'ai,system'] });
     await consent(['ai', 'system']);
+    // REVISE 4011: one waiting model does not stop the others: every selected target reaches its own result, and each open one keeps its own step.
+    const both = vi.spyOn(modelConnect, 'connectConfiguredModel');
+    both.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4011', keyPath: 'provider_catalog', layer: 'project' } } as never);
+    const multi = (await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'multi', apply: true }, options, person)).workerActivation!;
+    expect(both).toHaveBeenCalledTimes(2); both.mockRestore();
+    expect(multi).toMatchObject({ status: 'approval-pending', targets: 2, results: [{ status: 'approval-pending', approvalId: 'approval-4011' }, { status: expect.stringMatching(/^(written|present)$/u) }] });
     // An active small model without its worker role needs a role decision, not another reconnect.
     const role = CORE_MODEL_ROLES.models.find(row => row.channelId === stage.cli![6] && row.modelId === smallModel)!;
     const rolePath = await platform.resolveGlobalConfigReadPath(h.f.env), globalBefore = await readFile(rolePath, 'utf8').catch(() => '{}');
