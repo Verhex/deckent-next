@@ -11,7 +11,9 @@ const initialRegistryDefaults = z.strictObject({ schemaVersion: z.literal(1), or
 export interface NativeTemplatePorts {
   snapshot(): Promise<ConfigSnapshot>;
   principal(scopeId: string): Promise<VerifiedPrincipal>;
-  writer(guard: (snapshot: ConfigSnapshot) => void): Pick<ConfigApplication, 'set'>;
+  writer(guard: (snapshot: ConfigSnapshot) => void): Pick<ConfigApplication, 'set' | 'setAll'>;
+  /** The Git the coding detection finds (the same fact /setup's worker-settings stage writes), or null when none is on the PATH. */
+  git?(): Promise<string | null>;
   template(resources: unknown, invocation: unknown, worker?: NativeCliWorkerBinding, dependencyLayout?: typeof NATIVE_NODE_DEPENDENCY_LAYOUT.id): ExecutionProfileDefinition;
   connection?(snapshot: ConfigSnapshot, id: string, provider: string): Promise<NativeCliWorkerBinding>; observed?(worker: NativeCliWorkerBinding): Promise<string | null>; // R8: last proved CLI
   detect(provider: string, settings: NonNullable<NonNullable<DeckentConfig['execution']>['docker']>): Promise<string>;
@@ -32,7 +34,9 @@ const templateRequestSchema = requestSchema.extend({ digest: proposalDigestSchem
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CodingTemplateRequest = z.infer<typeof templateRequestSchema>;
 export type CodingTemplateResult = Readonly<{ schemaVersion: 1; status: 'preview' | 'applied' | 'unchanged' | 'current';
   profile: ExecutionRegistry['profiles'][number]; kind: ExecutionRegistry['kinds'][number]; registry: ExecutionRegistry;
-  expect: string | null; connection?: string | null; write: ConfigWriteResult | null }>;
+  expect: string | null; connection?: string | null; write: ConfigWriteResult | null;
+  /** The Git-only `execution` a connected kind's apply also writes when the installation has none (owner 2026-12-06), as /setup does. */
+  execution?: GitExecution }>;
 function refuse(code: string): never { throw ErrorRegistry.createError(code); }
 /** R8b (owner D1): a connected CLI worker runs in the host sandbox: without Docker settings its template takes the adapter's default limits, no image. */
 function limits(snapshot: ConfigSnapshot, worker: NativeCliWorkerBinding | undefined, image: string | undefined, missing: string) {
@@ -43,6 +47,12 @@ function limits(snapshot: ConfigSnapshot, worker: NativeCliWorkerBinding | undef
 function discoveryRefusal(error: unknown, provider: string, fallback: string): never {
   const typed = ({ NATIVE_CODING_DISCOVERY_UNSUPPORTED: 'CODING_DISCOVERY_UNSUPPORTED', NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' } as Record<string, string>)[isCodedError(error, 'NATIVE_CODING_DISCOVERY_UNSUPPORTED') ? error.code : isCodedError(error, 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE') ? error.code : '']; if (typed) throw ErrorRegistry.createError(typed, { params: { provider } });
   refuse(fallback);
+}
+type GitExecution = Readonly<{ git: Readonly<{ gitExecutable: string }> }>;
+/** A connected worker needs only Git (`execution.git`); an installation without `execution` gets the detected one with the registry write. */
+async function missingExecution(snapshot: ConfigSnapshot, worker: NativeCliWorkerBinding | undefined, ports: NativeTemplatePorts): Promise<GitExecution | undefined> {
+  if (!worker || snapshot.effective.execution) return undefined;
+  const git = await ports.git?.(); return git ? { git: { gitExecutable: git } } : undefined;
 }
 const connectionBasis = (snapshot: ConfigSnapshot, catalog = true) => JSON.stringify({ profiles: snapshot.effective['provider_invocation_profiles'], ...(catalog ? { catalog: snapshot.effective['provider_catalog'] } : {}) });
 function dependencyLayout(snapshot: ConfigSnapshot, request: CodingTemplateRequest, worker?: NativeCliWorkerBinding) {
@@ -154,8 +164,9 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
     if (plan.status === 'no-toolchain') refuse('CODING_TEMPLATE_TOOLCHAIN_REQUIRED');
     return plan;
   };
-  const plan = planFor(read), digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry }));
-  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest };
+  const plan = planFor(read), digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry })), execution = await missingExecution(read, worker, ports);
+  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest,
+    ...(execution ? { execution } : {}) };
   if (!request.apply || !plan.changed) return { ...result, status: plan.changed ? 'preview' : 'unchanged', write: null };
   if (request.digest !== undefined && request.digest !== digest) {
     throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'coding-template-proposal-changed' } });
@@ -168,11 +179,13 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   const guard = (current: ConfigSnapshot) => {
     if (worker && connectionBasis(current) !== connectionBasis(read)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
     const fresh = planFor(current);
-    if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+    if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile) || execution && current.effective.execution) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
   };
+  if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const write = await ports.writer(guard).set({ keyPath: 'admission.registry', value: plan.registry,
-    layer: 'project', principal, scopeId, commandId: randomUUID(), expect: read.digest });
+  const registryWrite = { keyPath: 'admission.registry', value: plan.registry, layer: 'project' as const, principal, scopeId, commandId: randomUUID(), expect: read.digest };
+  const write = execution ? await ports.writer(guard).setAll([registryWrite, { ...registryWrite, keyPath: 'execution', value: execution, commandId: randomUUID() }])
+    : await ports.writer(guard).set(registryWrite);
   return { ...result, status: 'applied', write };
 }
 const initializeSchema = requestSchema.omit({ detach: true, nodeDependencies: true }).extend({ schemaVersion: z.literal(1), scopeId: identitySchema,
@@ -233,15 +246,18 @@ export async function initializeNativeRegistry(input: unknown, ports: NativeTemp
   const { profile, kind, registry } = initialRegistry(request, settings, cliVersion, ports.template, worker);
   const admission = { ...read.effective.admission, registry, poolId: request.poolId, executionSlots: request.executionSlots,
     inFlightSlots: request.inFlightSlots, ordering: initialRegistryDefaults.ordering };
-  const result = { schemaVersion: 1 as const, profile, kind, registry, expect: read.digest };
+  const execution = await missingExecution(read, worker, ports);
+  const result = { schemaVersion: 1 as const, profile, kind, registry, expect: read.digest, ...(execution ? { execution } : {}) };
   if (!request.apply) return { ...result, status: 'preview' as const, write: null };
   const principal = await ports.principal(request.scopeId);
   const guard = (current: ConfigSnapshot) => {
     if (JSON.stringify(initialSource(current, request, false, worker)) !== JSON.stringify(settings) || JSON.stringify(current.effective.admission) !== JSON.stringify(read.effective.admission)
-      || worker && connectionBasis(current, false) !== connectionBasis(read, false)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+      || worker && connectionBasis(current, false) !== connectionBasis(read, false) || execution && current.effective.execution) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
   };
+  if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const write = await ports.writer(guard).set({ keyPath: 'admission', value: admission, layer: 'project', principal,
-    scopeId: request.scopeId, commandId: randomUUID(), expect: read.digest });
+  const admissionWrite = { keyPath: 'admission', value: admission, layer: 'project' as const, principal, scopeId: request.scopeId, commandId: randomUUID(), expect: read.digest };
+  const write = execution ? await ports.writer(guard).setAll([admissionWrite, { ...admissionWrite, keyPath: 'execution', value: execution, commandId: randomUUID() }])
+    : await ports.writer(guard).set(admissionWrite);
   return { ...result, status: 'applied' as const, write };
 }

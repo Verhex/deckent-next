@@ -73,6 +73,11 @@ export class ConfigApplication {
   }
   /** Allow-only write (unchanged contract): a policy `require-approval` is `POLICY_APPROVAL_UNSUPPORTED`. */
   async set(input: ConfigWriteInput) { return this.change(input, false); }
+  /** Several keys of one layer in one governed publish (one lock and digest check, one audit event per key), for a composition writer that must not leave half a change. */
+  async setAll(inputs: readonly ConfigWriteInput[]) {
+    for (const input of inputs) { this.admitInput(input); await this.authority.authorize(input); }
+    return this.write(inputs, false, null, []);
+  }
   async unset(input: ConfigWriteInput) { return this.change(input, true); }
   /**
    * The approval-aware write of every human surface (T3 L2 CONFIG-APPROVAL, Jev 9181d2be). `allow`: the same write as `set`/`unset`.

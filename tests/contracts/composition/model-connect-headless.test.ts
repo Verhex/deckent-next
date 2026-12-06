@@ -273,8 +273,14 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       .toMatchObject({ state: 'ready', operation: { id: 'work.registry', input: { connection: profile.id, provider: 'codex' } } });
     const person = { witness: { attest: async () => true } }, init = { schemaVersion: 1, scopeId: 'scope', provider: 'codex', kind: 'coding', poolId: 'k29-pool', executionSlots: 1, inFlightSlots: 1, apply: true };
     await expect(initializeNativeCodingRegistry(h.f.project, init, options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_IMAGE_REQUIRED' });
-    const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...person, detect: async () => { throw new Error('no detection without Docker'); } });
+    // Owner 2026-12-06: on an install without `execution`, the connected kind's witnessed apply also writes the Git-only setting /setup writes, in one publish.
+    const { execution: _gitOnly, ...noExecution } = config; void _gitOnly; await writeFile(path, JSON.stringify(noExecution)); platform.clearConfigCache();
+    const noDocker = { ...person, detect: async () => { throw new Error('no detection without Docker'); } };
+    expect((await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).execution)
+      .toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
+    const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker);
     expect(first.status).toBe('applied'); expect(first.profile.parameters['docker']).not.toHaveProperty('imageId');
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ execution: first.execution, admission: { registry: first.registry } });
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
@@ -286,6 +292,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(repairs.find(row => row.id === 'execution:worker')).toMatchObject({ state: 'done', reason: { code: 'setup.execution.workerConnection' } });
     expect(repairs.find(row => row.id === 'execution:worker-settings')).toMatchObject({ state: 'ready',
       operation: { id: 'config.set', input: { keyPath: 'execution', value: { git: { gitExecutable: expect.any(String) } } } } });
+    expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'repair' }, options)).execution).toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
     await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
     // D2: registry setup is not worker activation. Observation never changes either catalog activation.
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });

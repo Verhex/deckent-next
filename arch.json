@@ -2488,7 +2488,8 @@
         "src/adapters/core/attempt-store",
         "src/composition/core/model-use",
         "src/engine/core/model-use",
-        "src/adapters/core/native-cli-headless"
+        "src/adapters/core/native-cli-headless",
+        "src/adapters/core/setup-detect-coding"
       ],
       "plan": "PROVIDERS"
     },
