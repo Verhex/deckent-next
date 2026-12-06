@@ -4,7 +4,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { ModelBindingApplication, affectedToolchainProfiles, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 /** After a connect: `bound`, a work kind runs on the connected login; `pinned`, the admission registry holds any work kind's CLI pin; `stale`, the
  * kinds on the connected login whose recorded binding names an older profile of it (this connect did not move them), each with its proven targets. */
-export type ConnectWorkerFacts = Readonly<{ bound: boolean; pinned: boolean; stale?: readonly Readonly<{ kind: string; targets: readonly string[] }>[] }>;
+export type ConnectWorkerFacts = Readonly<{ bound: boolean; pinned: boolean; stale?: readonly Readonly<{ kind: string; targets: readonly string[]; scope?: string; elsewhere?: boolean }>[];
+  /** The connected profile's own login executable and the exact model id, so a consent step names only that model (never every model). */
+  executable?: string; model?: string }>;
 /** Whether a registered work kind runs on this login dir (a coding template's `worker` binding or a connected worker's wrapper `binding`). */
 export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, configDir: string): boolean {
   const registry = executionRegistrySchema.safeParse((config['admission'] as { registry?: unknown } | undefined)?.registry);
@@ -20,7 +22,11 @@ export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, con
 export const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 /** The facts `connectWorkerNote` and `connectBindingNotes` need, read from the configuration after the connect. */
 export async function connectWorkerFacts(config: Readonly<Record<string, unknown>>, result: ModelConnectResult): Promise<ConnectWorkerFacts> {
-  return { bound: result.cli ? workerKindOnLogin(config, result.cli.configDir) : false, pinned: affectedToolchainProfiles(config as never).length > 0, stale: await staleBindings(config, result) };
+  const own = result.cli ? configuredInvocationProfiles(config as never).find(row => row.scopeId === result.scopeId && isDeepStrictEqual(row.reference, result.reference)) : undefined;
+  const executable = (own?.adapter.definition as { executable?: unknown } | undefined)?.executable;
+  const declared = own ? await new ModelBindingApplication({ read: async () => (config as { provider_catalog?: unknown }).provider_catalog as never }).inspect(own.reference).catch(() => null) : null;
+  return { bound: result.cli ? workerKindOnLogin(config, result.cli.configDir) : false, pinned: affectedToolchainProfiles(config as never).length > 0, stale: await staleBindings(config, result),
+    ...(typeof executable === 'string' ? { executable } : {}), ...(declared?.status === 'declared' ? { model: declared.definition.model.nativeId } : {}) };
 }
 /**
  * The effective configuration (both layers) after the connect: the kinds on the connected login whose recorded binding names no current profile
@@ -38,7 +44,8 @@ async function staleBindings(config: Readonly<Record<string, unknown>>, result: 
   const withoutConsent = (value: unknown) => ({ ...(value as Record<string, unknown> | null), delegatedUse: null });
   const login = (value: unknown) => { const definition = value as { ownerUid?: unknown; configDir?: unknown; executable?: unknown } | undefined;
     return JSON.stringify([definition?.ownerUid, definition?.configDir, definition?.executable]); };
-  const stale: { kind: string; targets: string[] }[] = [];
+  const stale: { kind: string; targets: string[]; scope?: string; elsewhere?: boolean }[] = [];
+  const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
   for (const kind of registry.data.kinds) {
     const template = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const binding = template?.parameters['worker'] as { profileDigest?: unknown; protocolFamily?: unknown; definition?: { sourceBinding?: { scopeId?: unknown } } } | undefined;
@@ -47,7 +54,10 @@ async function staleBindings(config: Readonly<Record<string, unknown>>, result: 
     const candidates = profiles.filter(row => row.scopeId === binding.definition?.sourceBinding?.scopeId && row.adapter.id === own.adapter.id && row.protocol.family === own.protocol.family
       && isDeepStrictEqual(withoutConsent(row.adapter.definition), withoutConsent(binding.definition)));
     const proved = await Promise.all(candidates.map(row => catalog.inspect(row.reference).then(found => found.status === 'declared' && found.binding.digest === row.bindingDigest, () => false)));
-    stale.push({ kind: kind.kind, targets: candidates.filter((_, index) => proved[index]).map(row => row.id) });
+    const targets = candidates.filter((_, index) => proved[index]).map(row => row.id), scope = binding.definition?.sourceBinding?.scopeId;
+    // `coding template` resolves an id in the configured scope only: a binding of another scope, or an id that another scope also holds, gets no command.
+    const elsewhere = scope !== configured || targets.some(id => profiles.some(row => row.id === id && row.scopeId !== scope));
+    stale.push({ kind: kind.kind, targets, ...(typeof scope === 'string' ? { scope } : {}), ...(elsewhere ? { elsewhere } : {}) });
   }
   return stale;
 }
@@ -55,16 +65,20 @@ async function staleBindings(config: Readonly<Record<string, unknown>>, result: 
  * the choice), and the condition under which that step can write. */
 export function connectBindingNotes(facts: ConnectWorkerFacts | null, locale: Locale): string[] {
   const repair = (kind: string, target: string) => ['deckent', 'coding', 'template', '--connection', target, '--kind', kind, '--apply'].map(shellWord).join(' ');
-  return (facts?.stale ?? []).map(({ kind, targets }) => targets.length === 1
-    ? t('headless.connect.bindingNotMoved', { kind, command: repair(kind, targets[0]!), condition: t('headless.connect.bindingRepairCondition', {}, locale) }, locale)
-    : targets.length ? t('headless.connect.bindingNotMovedChoice', { kind, commands: targets.map(target => repair(kind, target)).join('; '), condition: t('headless.connect.bindingRepairCondition', {}, locale) }, locale)
-      : t('headless.connect.bindingNotMovedUnknown', { kind }, locale));
+  const condition = t('headless.connect.bindingRepairCondition', {}, locale);
+  return (facts?.stale ?? []).flatMap(({ kind, targets, scope, elsewhere }) => elsewhere ? [t('headless.connect.bindingNotMovedOtherScope', { kind, scope: scope ?? '-' }, locale)]
+    : targets.length === 1 ? [t('headless.connect.bindingNotMoved', { kind, command: repair(kind, targets[0]!), condition }, locale)]
+      // Several targets: each command is its own line, one choice each (never joined into one shell line).
+      : targets.length ? [t('headless.connect.bindingNotMovedChoice', { kind, condition }, locale), ...targets.map(target => repair(kind, target))]
+        : [t('headless.connect.bindingNotMovedUnknown', { kind }, locale)]);
 }
 /** What a subscription connect means for workers: one-shot only while no work kind has a CLI pin at all (and, without AI actors in the login's
  * consent, the consent step too), the existing pinned-CLI wording once one has, and a warning for a bound kind its consent now refuses. */
 export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWorkerFacts | null, locale: Locale): string | null {
+  // The step names this model and its login (executable, login dir), so it never changes another model's consent the way a pull would.
   const cli = result.cli, consent = cli && !cli.delegate.includes('ai') ? t('headless.connect.workerConsent', { command: ['deckent', 'models', 'connect', '--scope', result.scopeId,
-    '--connection', result.connection, ...(cli.owned ? [] : ['--config-dir', cli.configDir]), '--delegate', ['ai', ...cli.delegate].join(',')].map(shellWord).join(' ') }, locale) : null;
+    '--connection', result.connection, '--model', facts?.model ?? result.reference.modelId, ...(facts?.executable ? ['--executable', facts.executable] : []),
+    ...(cli.owned ? [] : ['--config-dir', cli.configDir]), '--delegate', ['ai', ...cli.delegate].join(',')].map(shellWord).join(' ') }, locale) : null;
   // An unreadable configuration (null) makes no claim about work kinds: neither the one-shot steps nor the bound-kind warning.
   if (result.worker === 'image-required') return [!facts ? t('headless.connect.workerUnknown', {}, locale) : facts.bound || facts.pinned ? t('models.connect.workerImageRequired', {}, locale)
     : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ');

@@ -97,14 +97,17 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
 }
 /** REVISE 4005 (owner 2026-12-06): a kind whose coding template is bound to an older profile of this same connection (same family, capacity and
  * login) and no other change asked (image, discovery, dependencies) is repaired by moving only the binding: the template keeps its limits,
- * invocation (persona, skills) and dependency layout, and the kind its own fields, as the connect's own rebind does. Null when it does not apply. */
+ * invocation (persona, skills) and dependency layout, and the kind its own fields, as the connect's own rebind does. A kind already on the current
+ * profile is left unchanged (no write), so repeating the repair changes nothing. Null when it does not apply. */
 function staleBindingRepair(registry: ExecutionRegistry, bound: ExecutionRegistry['kinds'][number], request: CodingTemplateRequest, worker: NativeCliWorkerBinding,
   rebind: NonNullable<NativeTemplatePorts['rebind']>) {
   const current = registry.profiles.find(row => row.id === bound.profile.id && row.version === bound.profile.version);
   const old = current?.parameters['worker'] as NativeCliWorkerBinding | undefined;
   const login = (definition: NativeCliWorkerBinding['definition'] | undefined) => JSON.stringify([definition?.ownerUid, definition?.configDir, definition?.executable]);
   if (!current || current.adapter.id !== NATIVE_CODING_TEMPLATE_ADAPTER_ID || !old || request.image !== undefined || request.discovery !== undefined || request.nodeDependencies
-    || old.profileDigest === worker.profileDigest || old.protocolFamily !== worker.protocolFamily || old.resourceKey !== worker.resourceKey || login(old.definition) !== login(worker.definition)) return null;
+    || old.protocolFamily !== worker.protocolFamily || old.resourceKey !== worker.resourceKey || login(old.definition) !== login(worker.definition)) return null;
+  // REVISE 4009: already bound to this connection's current profile: nothing to write (same kind reference, fields and registry revision).
+  if (old.profileDigest === worker.profileDigest) return { status: 'ready' as const, profile: current, kind: bound, registry, changed: false };
   const candidate = rebind(current, worker), existing = registry.profiles.find(row => row.id === candidate.id && row.version === candidate.version);
   if (existing && JSON.stringify(existing) !== JSON.stringify(candidate)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
   const kind = { ...bound, profile: { id: candidate.id, version: candidate.version } };

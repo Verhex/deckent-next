@@ -121,16 +121,20 @@ describe('models.connect surface parity', () => {
     expect(await connectWorkerFacts(imaged, cli)).toMatchObject({ bound: false, pinned: true });
     for (const facts of [{ bound: true, pinned: true }, { bound: false, pinned: true }]) expect(renderModelConnect(cli, 'en', undefined, 'subscription', facts)).toContain(t('models.connect.workerImageRequired', {}, 'en'));
     // A consent without AI actors: the one-shot note names the consent step too, and a bound kind is warned even when its worker was activated.
-    const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } }, step = 'deckent models connect --scope scope --connection claude-cli-subscription --config-dir /home/p/.claude --delegate ai,system';
+    const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } }, step = 'deckent models connect --scope scope --connection claude-cli-subscription --model gpt-6-luna --config-dir /home/p/.claude --delegate ai,system';
     expect(connectWorkerNote(systemOnly, { bound: false, pinned: false }, 'en')).toContain(step);
     expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: true, pinned: true }, 'en')).toBe(`${t('headless.connect.workerRefused', {}, 'en')} ${t('headless.connect.workerConsent', { command: step }, 'en')}`);
     // The Brain's own login dir needs no --config-dir; an unreadable configuration names no bound kind.
-    expect(connectWorkerNote({ ...systemOnly, cli: { ...systemOnly.cli, owned: true } }, { bound: false, pinned: false }, 'en')).toContain('--scope scope --connection claude-cli-subscription --delegate ai,system');
+    expect(connectWorkerNote({ ...systemOnly, cli: { ...systemOnly.cli, owned: true } }, { bound: false, pinned: false }, 'en')).toContain('--scope scope --connection claude-cli-subscription --model gpt-6-luna --delegate ai,system');
+    // The step names this model and its login's executable (read from its profile), never a pull that would change every model's consent.
+    expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, model: 'vendor-model', executable: '/opt/my cli' }, 'en')).toContain("--model vendor-model --executable '/opt/my cli' --config-dir /home/p/.claude --delegate ai,system");
     expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, null, 'en')).toBeNull();
     // A stale binding with several provable targets offers the choice; with none, no command is guessed.
-    const [choice, unknown] = connectBindingNotes({ bound: true, pinned: true, stale: [{ kind: 'coding', targets: ['p-a', 'p-b'] }, { kind: 'review', targets: [] }] }, 'en');
-    expect(choice).toContain('deckent coding template --connection p-a --kind coding --apply; deckent coding template --connection p-b --kind coding --apply');
-    expect(unknown).toBe(t('headless.connect.bindingNotMovedUnknown', { kind: 'review' }, 'en'));
+    const notes = connectBindingNotes({ bound: true, pinned: true, stale: [{ kind: 'coding', targets: ['p-a', 'p-b'] }, { kind: 'review', targets: [] },
+      { kind: 'audit', targets: ['p-c'], scope: 'other', elsewhere: true }] }, 'en');
+    // Each choice is its own line; a binding of another scope gets no command, only where and how to repair it.
+    expect(notes.slice(1, 3)).toEqual(['deckent coding template --connection p-a --kind coding --apply', 'deckent coding template --connection p-b --kind coding --apply']);
+    expect(notes.slice(3)).toEqual([t('headless.connect.bindingNotMovedUnknown', { kind: 'review' }, 'en'), t('headless.connect.bindingNotMovedOtherScope', { kind: 'audit', scope: 'other' }, 'en')]);
     expect([connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: false, pinned: true }, 'en'), connectWorkerNote({ ...cli, worker: 'written' }, { bound: true, pinned: true }, 'en')]).toEqual([null, null]);
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];

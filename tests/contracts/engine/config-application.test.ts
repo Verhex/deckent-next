@@ -80,6 +80,23 @@ describe('registry config application', () => {
       expect([built, cards, publishes]).toEqual(flip ? [1, 0, 2] : [0, 0, 1]);
       expect(published).toMatchObject({ provider_invocation_profiles: consent.value }); expect(published).not.toHaveProperty('admission'); expect(events).toHaveLength(1);
     }
+    // REVISE 4009: the consent itself needs approval (its card is approved) and the registry flips to require-approval between the batch decision and
+    // the per-key one: the registry never reaches a card; the consent goes alone under its own approval.
+    let registryReads = 0; const admitted: string[] = [];
+    const base = { admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order' } };
+    const second = { document: base, global: {}, project: base, effective: createDefaultConfig(), digest: null, layer: 'project' as const, env: {} };
+    let secondPublished: Record<string, unknown> | undefined;
+    const approving = new ConfigApplication({ async snapshot() { return second; }, async publish(input, planner) { const plan = await planner(second); secondPublished = plan.document;
+      return { keyPath: input.keyPath, layer: 'project', beforeDigest: null, afterDigest: digestText(JSON.stringify(plan.document)), backupPath: null, overridden: false }; } },
+    { approvals: { evaluate: async item => ({ decision: item.keyPath === 'admission.registry' ? ++registryReads >= 3 ? 'require-approval' : 'allow' : 'require-approval', revision: 'test-policy', ruleId: 'r' }),
+      admit: async item => { admitted.push(item.keyPath); return { approved: { approvalId: 'consent-card', actionDigest: 'exact' } }; } },
+    witness: async () => undefined, async authorize() { return 'test-policy'; }, async audit() { /* counted by publish */ } });
+    // Layer validation is not this rule's subject (covered by the rows above); it is held open here so the per-key decision is reached.
+    const validated = vi.spyOn(ConfigApplication.prototype as unknown as { check(): Promise<void> }, 'check').mockResolvedValue(undefined);
+    await expect(approving.submitConsentBindings(consent, () => ({ ...registry, value: {} }))).resolves.toMatchObject({ status: 'applied', approvalId: 'consent-card' });
+    validated.mockRestore();
+    expect(registryReads).toBe(3); expect(admitted.every(keyPath => keyPath === 'provider_invocation_profiles')).toBe(true);
+    expect(secondPublished).toMatchObject({ provider_invocation_profiles: consent.value }); expect((secondPublished as { admission: object }).admission).not.toHaveProperty('registry');
   });
   it('denies unauthorized writes before audit and publication', async () => {
     const f = fixture(); const app = new ConfigApplication({ snapshot: async () => { throw Error('should not read'); }, publish: async () => { throw Error('should not publish'); } }, { authorize: async () => { throw new ConfigApplicationError('POLICY_DENIED'); }, audit: async () => { throw Error('should not audit'); } });

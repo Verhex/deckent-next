@@ -264,6 +264,9 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     // The named repair moves only the binding: the kind keeps its fields, the template its persona and limits; the note then disappears.
     await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person);
     const repaired = JSON.parse(await readFile(path, 'utf8')) as { admission: { registry: Registry } };
+    // Repeating the repair writes nothing: same kind reference, template and registry revision.
+    expect(await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person)).toMatchObject({ status: 'unchanged', write: null });
+    expect(JSON.parse(await readFile(path, 'utf8')).admission.registry).toEqual(repaired.admission.registry);
     expect(repaired.admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' });
     expect(boundTemplate(repaired.admission.registry).parameters).toMatchObject({ invocation: { composition: { persona } }, docker: { memoryBytes: 536870912 } });
     expect(await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [] });

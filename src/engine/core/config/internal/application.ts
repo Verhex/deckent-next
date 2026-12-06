@@ -131,6 +131,7 @@ export class ConfigApplication {
     for (const item of inputs) {
       const authorization = await approvals.evaluate(item);
       if (!proposal && authorization.decision === 'allow') { subjects.push(null); continue; }
+      if (item.keyPath === cardless) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED'); // decided now: a cardless key never reaches a card
       const subject = configChangeSubject(preview, item, unset, authorization.ruleId ?? 'policy');
       const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document));
       if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
