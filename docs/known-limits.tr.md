@@ -165,8 +165,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Bir onay değişikliği bağlı her iş türünü taşımaz ve bunu yalnız CLI ile terminal söyler (beta.2.2).** Yalnız onayı değiştiren yeniden
   bağlantı, o profile bağlı kodlama şablonu iş türlerini aynı yazımda taşır; ama profiller ile iş türünün kaydı farklı yapılandırma
   katmanlarındaysa ya da kayıt yazımı onay gerektirecekse taşımaz (onay o zaman tek başına yazılır). İş türü girişin güncel profilinde
-  çalışmayı sürdürür. `deckent models connect` ve /provider her böyle iş türünü onarım adımıyla adlandırır (`deckent coding template
-  --connection <profil-kimliği> --kind <tür> --apply`); `--json`, MCP `connect_model` ve SDK sonucu böyle bir not taşımaz.
+  çalışmayı sürdürür. `deckent models connect` ve /provider her böyle kayıtlı bağı onarım adımıyla adlandırır (`deckent coding template
+  --connection <profil-kimliği> --kind <tür> --apply` ya da birden çok profil uyuyorsa seçenekler); bu adım yalnız o bağı taşır ve şablonun
+  kişiliğini, becerilerini ve sınırlarını korur. Adım `admission.registry`'yi doğrudan proje yapılandırmasına yazar; bu yüzden yalnız politika
+  bu yazımı onaysız izin veriyorsa ve kayıt genel yapılandırmada tutulmuyorsa çalışır, aksi halde bağ kaydedildiği gibi kalır. `--json`, MCP
+  `connect_model` ve SDK sonucu böyle bir not taşımaz.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller

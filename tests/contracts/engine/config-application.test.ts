@@ -8,6 +8,7 @@ import { parseModelInvocationProfile } from '#domain/index.js';
 import type { ConfigSnapshot, ConfigApprovalPort, ConfigChangeSubject } from '#engine/core/config/index.js';
 import { digestText } from '../../../src/platform/core/utils/index.js';
 import { DeckentJsonSchemaValidator, type ConfigSectionSchema } from '#platform/index.js';
+import { fixtureDockerRegistry } from '../support/execution-registry.js';
 
 const principal = { id: 'test', issuer: 'local-os', subject: 'test', assurance: 'os-user', scopeIds: ['test'] } as const;
 const command = { keyPath: 'max_workers', value: 2, principal, scopeId: 'test', commandId: 'config-test' };
@@ -61,6 +62,24 @@ describe('registry config application', () => {
     const unsupported = fixture();
     await expect(unsupported.app.propose(command)).rejects.toMatchObject({ code: 'CONFIG_APPROVAL_REQUIRED' });
     expect(unsupported.published()).toBeUndefined(); expect(unsupported.events).toEqual([]);
+    // REVISE 4005: the consent-and-bindings pair never opens a registry card. Not allowed before the write: the bindings are not even built and
+    // the consent goes alone; allowed first but refused under the layer lock (the publish's own check): the consent goes alone, no card either way.
+    registerProviderConfig(); const consent = { ...command, keyPath: 'provider_invocation_profiles', value: { schemaVersion: 1, profiles: [] } };
+    const registry = { ...consent, keyPath: 'admission.registry', value: fixtureDockerRegistry(['coding']), commandId: 'config-test.bindings' };
+    for (const flip of [false, true]) {
+      let built = 0, cards = 0, publishes = 0, published: Record<string, unknown> | undefined; const events: unknown[] = [];
+      const snapshot = { document: {}, global: {}, project: {}, effective: createDefaultConfig(), digest: null, layer: 'project' as const, env: {} };
+      const pair = new ConfigApplication({ async snapshot() { return snapshot; }, async publish(input, planner) {
+        if (++publishes === 1 && flip) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
+        const plan = await planner(snapshot); published = plan.document;
+        return { keyPath: input.keyPath, layer: 'project', beforeDigest: null, afterDigest: digestText(JSON.stringify(plan.document)), backupPath: null, overridden: false };
+      } }, { approvals: { evaluate: async item => ({ decision: item.keyPath === 'admission.registry' && !flip ? 'require-approval' : 'allow', revision: 'test-policy', ruleId: 'r' }),
+        admit: async () => { cards++; return { pending: { approvalId: 'card', revision: 0, expiresAt: 1000, summary: 'card' } }; } },
+      witness: async () => undefined, async authorize() { return 'test-policy'; }, async audit(event) { events.push(event); } });
+      await expect(pair.submitConsentBindings(consent, () => { built++; return registry; })).resolves.toMatchObject({ status: 'applied', approvalId: null });
+      expect([built, cards, publishes]).toEqual(flip ? [1, 0, 2] : [0, 0, 1]);
+      expect(published).toMatchObject({ provider_invocation_profiles: consent.value }); expect(published).not.toHaveProperty('admission'); expect(events).toHaveLength(1);
+    }
   });
   it('denies unauthorized writes before audit and publication', async () => {
     const f = fixture(); const app = new ConfigApplication({ snapshot: async () => { throw Error('should not read'); }, publish: async () => { throw Error('should not publish'); } }, { authorize: async () => { throw new ConfigApplicationError('POLICY_DENIED'); }, audit: async () => { throw Error('should not audit'); } });

@@ -112,7 +112,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
   /** The connect's worker note from the facts read after the connect (unreadable configuration: null, no claim about work kinds). */
   const workerNote = async (result: ModelConnectResult) => {
-    const facts = await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => null), note = connectWorkerNote(result, facts, locale);
+    const facts = await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result)).catch(() => null), note = connectWorkerNote(result, facts, locale);
     return [...(note ? [note] : []), ...connectBindingNotes(facts, locale)];
   };
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */

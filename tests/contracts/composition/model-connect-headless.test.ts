@@ -207,6 +207,9 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const widened = (over: (row: Row) => object = () => ({})) => ({ ...rebound.provider_invocation_profiles, profiles: (rebound.provider_invocation_profiles.profiles as Row[]).map(row => row.id !== profile.id ? row
       : { ...row, version: row.version + 1, adapter: { ...row.adapter, definition: { ...row.adapter.definition, delegatedUse: { ...row.adapter.definition.delegatedUse, classes: ['ai'] } } }, ...over(row) }) });
     const moved = consentBindingRegistry(rebound, widened(), 'scope')!;
+    // The old row is the same (scope, id) pair: a same-id profile of another scope listed first does not hide it.
+    const elsewhere = { ...structuredClone(rebound), provider_invocation_profiles: { ...rebound.provider_invocation_profiles, profiles: [{ ...current, scopeId: 'other' }, ...rebound.provider_invocation_profiles.profiles] } };
+    expect(consentBindingRegistry(elsewhere, { ...widened(), profiles: [{ ...current, scopeId: 'other' }, ...widened().profiles] }, 'scope')).toEqual(moved);
     expect(moved.kinds[0]).toMatchObject({ workspaceDelivery: 'none' });
     expect([consentBindingRegistry(rebound, widened(row => ({ version: row.version + 2 })), 'scope'),
       consentBindingRegistry(rebound, widened(row => ({ limits: { ...row.limits, responseMaxBytes: row.limits.responseMaxBytes + 1 } })), 'scope')]).toEqual([null, null]);
@@ -229,31 +232,41 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const profilesWith = (rows: unknown[]) => ({ ...staleRegistry, provider_invocation_profiles: { ...rebound.provider_invocation_profiles, profiles: rows } });
     expect(await listed(profilesWith([...rebound.provider_invocation_profiles.profiles, { ...current, id: `${current.id}-other`, scopeId: 'other' }]))).toBe(profile.id);
     expect(await listed(profilesWith([{ ...current, bindingDigest: 'e'.repeat(64) }]))).toBe((worker as { connectionId: string }).connectionId);
+    output = ''; expect(await main(['coding'], { root: h.f.project, env: h.f.env, stdout })).toBe(0); expect(output).toContain(`claude · ${h.configDir}`); // the login, never "-"
+    // A profile is the pair (scope, id): the same id in another scope, listed first, is never the one named.
+    expect(await listed(profilesWith([{ ...current, scopeId: 'other', reference: { ...current.reference, modelId: 'other-model' } }, ...rebound.provider_invocation_profiles.profiles]))).toBe(profile.id);
     await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
     // Owner 2026-12-06 (REVISE 4001): when the pair cannot be one publish, the consent is written alone and the connect's surfaces name the kind
     // left on the older profile with its repair step. (1) A registry write that would need approval: no registry card is opened.
-    const notMoved = `Work kind coding still runs on an older profile of this login: this connect did not move its binding. Move it with: deckent coding template --connection ${profile.id} --kind coding --apply`;
+    const notMoved = platform.t('headless.connect.bindingNotMoved', { kind: 'coding', command: `deckent coding template --connection ${profile.id} --kind coding --apply`, condition: platform.t('headless.connect.bindingRepairCondition', {}, 'en') }, 'en');
     const cards = () => { const db = new DatabaseSync(h.f.ledger, { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM approvals WHERE subject_kind = 'config-change'").get()!['n']; } finally { db.close(); } };
-    const cardsBefore = cards(), asks = vi.spyOn(ConfigApplication.prototype, 'permissions').mockImplementation(async input => input.keys.map(keyPath => ({ keyPath, layer: input.layers[0]!, decision: 'require-approval' as const, ruleId: 'fixture' })));
+    // The engine's own decision (registry not allowed outright: the consent goes alone, proven in config-application) stands in here.
+    const cardsBefore = cards(), asks = vi.spyOn(ConfigApplication.prototype, 'submitConsentBindings').mockImplementation(function (this: ConfigApplication, input) { return this.submit('set', input); });
     const approvalCase = await h.connect('k29-registry-approval', { delegate: ['ai'] }); asks.mockRestore();
     const afterApproval = JSON.parse(await readFile(path, 'utf8'));
     expect(afterApproval.admission.registry).toEqual(rebound.admission.registry); expect(cards()).toBe(cardsBefore);
     expect(afterApproval.provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai']);
-    const approvalFacts = connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), approvalCase);
-    expect(approvalFacts).toMatchObject({ stale: ['coding'], repair: profile.id }); expect(connectBindingNotes(approvalFacts, 'en')).toEqual([notMoved]);
+    const approvalFacts = await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), approvalCase);
+    expect(approvalFacts).toMatchObject({ stale: [{ kind: 'coding', targets: [profile.id] }] }); expect(connectBindingNotes(approvalFacts, 'en')).toEqual([notMoved]);
     // (2) The profiles authored in the global layer and the kind in the project: one document per publish, so the same note.
     const globalPath = await platform.resolveGlobalConfigReadPath(h.f.env), globalBefore = await readFile(globalPath, 'utf8').catch(() => '{}');
     const { provider_invocation_profiles: section, ...projectOnly } = afterApproval;
+    // The worker's own instructions and limits on the stale template: the repair must keep them (only the binding moves).
+    const persona = { id: 'fixture-persona', version: 1, text: 'Fixture persona.' }, staleKind = projectOnly.admission.registry.kinds[0];
+    const staleTemplate = projectOnly.admission.registry.profiles.find((row: { id: string; version: number }) => row.id === staleKind.profile.id && row.version === staleKind.profile.version);
+    staleTemplate.parameters.invocation.composition = { persona }; staleTemplate.parameters.docker.memoryBytes = 536870912;
     await mkdir(dirname(globalPath), { recursive: true }); await writeFile(globalPath, JSON.stringify({ ...JSON.parse(globalBefore), provider_invocation_profiles: section }));
     await writeFile(path, JSON.stringify(projectOnly)); platform.clearConfigCache();
     const crossLayer = await h.connect('k29-global', { delegate: ['ai', 'system'] });
     expect(JSON.parse(await readFile(globalPath, 'utf8')).provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai', 'system']);
-    const crossFacts = connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer);
-    expect(crossFacts).toMatchObject({ stale: ['coding'], repair: profile.id }); expect(connectBindingNotes(crossFacts, 'tr')[0]).toContain(`--connection ${profile.id} --kind coding --apply`);
-    // The named repair moves the kind onto the current profile and keeps its own fields; the note then disappears.
+    const crossFacts = await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer);
+    expect(crossFacts).toMatchObject({ stale: [{ kind: 'coding', targets: [profile.id] }] }); expect(connectBindingNotes(crossFacts, 'tr')[0]).toContain(`--connection ${profile.id} --kind coding --apply`);
+    // The named repair moves only the binding: the kind keeps its fields, the template its persona and limits; the note then disappears.
     await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person);
-    expect(JSON.parse(await readFile(path, 'utf8')).admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' });
-    expect(connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [], repair: null });
+    const repaired = JSON.parse(await readFile(path, 'utf8')) as { admission: { registry: Registry } };
+    expect(repaired.admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' });
+    expect(boundTemplate(repaired.admission.registry).parameters).toMatchObject({ invocation: { composition: { persona } }, docker: { memoryBytes: 536870912 } });
+    expect(await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [] });
     await writeFile(globalPath, globalBefore); await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
     // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,

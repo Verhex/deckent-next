@@ -79,12 +79,17 @@ const loginOf = (definition: unknown) => { const value = definition as { ownerUi
   return value ? JSON.stringify([value.ownerUid, value.configDir, value.executable]) : null; };
 /** The coding profiles task kinds run on: kind, profile, provider and CLI pin, image. Read from the admission registry only. */
 /** The connected profiles whose catalog binding is the current declared one (the resolver's catalog check), read once for a listing. */
+/** A profile's identity is the pair (scope, id). */
+const scopedKey = (row: Pick<Connection, 'scopeId' | 'id'>) => JSON.stringify([row.scopeId, row.id]);
 async function currentlyBound(config: DeckentConfig, connections: readonly Connection[]): Promise<ReadonlySet<string>> {
   const catalog = new ModelBindingApplication({ read: async () => config.provider_catalog });
   const bound = await Promise.all(connections.map(row => catalog.inspect(row.reference).then(found => found.status === 'declared' && found.binding.digest === row.bindingDigest, () => false)));
-  return new Set(connections.filter((_, index) => bound[index]).map(row => row.id));
+  return new Set(connections.filter((_, index) => bound[index]).map(scopedKey));
 }
-function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly Connection[], bound: ReadonlySet<string> = new Set()) {
+/** `labels` (optional): each kind's connection as people see it: the resolved profile's CLI · model, or only the login (CLI · login dir) when no
+ * single profile is provable; never another scope's profile picked by its id alone. */
+function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly Connection[], bound: ReadonlySet<string> = new Set(),
+  labels?: Readonly<{ cli: CliOf; into: Map<string, string> }>) {
   const registry = executionRegistrySchema.safeParse(config.admission?.registry);
   if (!registry.success) return [];
   const byDigest = new Map(connections.map(row => [modelInvocationProfileDigest(row), row]));
@@ -94,11 +99,13 @@ function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly
     // A binding older than its login's current profile still runs on that login (the Run pins it). It names that profile only when exactly one
     // is provable: the binding's scope, the headless adapter, its family and login, and a current catalog binding; else only the login identity.
     const scope = worker?.definition?.sourceBinding?.scopeId;
-    const sameLogin = worker ? connections.filter(row => bound.has(row.id) && row.scopeId === scope && row.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
+    const sameLogin = worker ? connections.filter(row => bound.has(scopedKey(row)) && row.scopeId === scope && row.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
       && row.protocol.family === worker.protocolFamily && loginOf(row.adapter.definition) === loginOf(worker.definition)) : [];
-    const connection = worker ? (worker.profileDigest ? byDigest.get(worker.profileDigest)?.id : undefined) ?? (sameLogin.length === 1 ? sameLogin[0]!.id : undefined)
-      ?? worker.connectionId ?? null : null;
+    const resolved = worker ? (worker.profileDigest ? byDigest.get(worker.profileDigest) : undefined) ?? (sameLogin.length === 1 ? sameLogin[0] : undefined) : undefined;
+    const connection = worker ? resolved?.id ?? worker.connectionId ?? null : null;
     const pin = pins.find(item => item.profile.id === kind.profile.id && item.profile.version === kind.profile.version);
+    const login = typeof worker?.definition?.configDir === 'string' ? worker.definition.configDir : null;
+    if (labels && worker) labels.into.set(kind.kind, resolved ? connectionLabel(labels.cli, resolved) : login ? `${pin?.provider ?? '-'} · ${login}` : '-');
     return { kind: kind.kind, profile: { id: kind.profile.id, version: kind.profile.version }, provider: pin?.provider ?? null, cliVersion: pin?.cliVersion ?? null,
       imageId: worker ? null : pin?.imageId ?? null, runtime: worker ? 'subscription' as const : 'container' as const, connection };
   });
@@ -109,7 +116,8 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env, heal: false };
   const config = await loadConfig(root, options);
   const workerKinds = await context.inspectWorkerKinds?.(root, options);
-  const all = configuredInvocationProfiles(config), profiles = codingProfiles(config, affectedToolchainProfiles(config), all, await currentlyBound(config, all)), configured = config.execution?.docker?.imageId ?? null;
+  const all = configuredInvocationProfiles(config), labels = new Map<string, string>();
+  const profiles = codingProfiles(config, affectedToolchainProfiles(config), all, await currentlyBound(config, all), { cli: cliOf(context), into: labels }), configured = config.execution?.docker?.imageId ?? null;
   const scopeId = (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
   const pool = await assessPoolReadiness(root, context, options, config.admission, scopeId);
   // The configured image runs none of the admitted CLIs: `coding template` without `--image` would find no toolchain there.
@@ -125,7 +133,6 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const unused = configured !== null && profiles.some(row => row.runtime === 'container' && row.provider) && !profiles.some(row => row.imageId === configured);
   emit({ schemaVersion: 1 as const, profiles, connections, configuredImageId: configured, workerKinds: workerKinds ?? null,
     ...(missingPool ? { poolStatus: pool.status } : {}) }, { ...sinksOf(context), json: flags.has('--json'), render: data => {
-    const label = (id: string | null) => connectionLabel(cliOf(context), all.find(row => row.id === id));
     const available = t('coding.connections', { connections: subscriptions.map(({ profile }) => connectionLabel(cliOf(context), profile)).join(', ') || '-' }, locale);
     const limits = subscriptions.flatMap(({ profile, governedUse }) => {
       if (!governedUse) return [];
@@ -138,7 +145,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
     if (!data.profiles.length) return [t('clisetup.coding.none', {}, locale), available, ...limits].join('\n');
     const columns = t('coding.columns', {}, locale).split('|').map((header, index) => ({ header, shrink: index === 1 }));
     return [t('clisetup.coding.title', { count: data.profiles.length }, locale),
-      renderCliTable(columns, data.profiles.map(row => [row.kind, `${row.profile.id}@${row.profile.version}`, row.provider ?? '-', row.cliVersion ?? '-', shortImage(row.imageId), runtimeLabel(row.runtime === 'subscription', locale), row.connection ? label(row.connection) : '-']),
+      renderCliTable(columns, data.profiles.map(row => [row.kind, `${row.profile.id}@${row.profile.version}`, row.provider ?? '-', row.cliVersion ?? '-', shortImage(row.imageId), runtimeLabel(row.runtime === 'subscription', locale), labels.get(row.kind) ?? '-']),
         cliTableStyle(context)),
       t('clisetup.coding.configuredImage', { image: shortImage(configured) }, locale), ...(unused ? [t('clisetup.coding.imageUnused', {}, locale)] : []),
       ...(data.workerKinds ?? []).flatMap(row => row.notRunnable ? [t('worker.kind.docker-login-closed', { kind: row.kind }, locale), ...(row.rebind ? [t('worker.kind.rebind', { kind: row.kind }, locale)] : [])] // owner 114, as doctor

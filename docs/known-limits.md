@@ -166,8 +166,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A consent change does not move every bound work kind, and only the CLI and the terminal say so (beta.2.2).** A consent-only reconnect
   moves the coding-template kinds bound to that profile in the same write, but not when the profiles and the kind's registry sit in
   different config layers, or when the registry write would need approval (the consent is then written alone). The kind keeps running on
-  the login's current profile. `deckent models connect` and /provider name each such kind with its repair step (`deckent coding template
-  --connection <profile-id> --kind <kind> --apply`); `--json`, MCP `connect_model` and the SDK result carry no such note.
+  the login's current profile. `deckent models connect` and /provider name each such recorded binding with its repair step (`deckent coding
+  template --connection <profile-id> --kind <kind> --apply`, or the choice when several profiles qualify), which moves only that binding and
+  keeps the template's persona, skills and limits. That step writes `admission.registry` directly in the project configuration, so it works
+  only where the policy allows that write without approval and the registry is not kept in the global configuration; otherwise the binding
+  stays as recorded. `--json`, MCP `connect_model` and the SDK result carry no such note.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until

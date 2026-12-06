@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { ModelConnectCommand, ModelConnectResult } from '#domain/index.js';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
-import { modelsCommand, renderModelConnect, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
+import { modelsCommand, renderModelConnect, connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { modelConnectLines } from '#surfaces/core/work-labels/index.js';
 import { createNativeCodingTemplate } from '#adapters/index.js';
 import { t } from '#platform/index.js';
@@ -114,11 +114,11 @@ describe('models.connect surface parity', () => {
         definition: { schemaVersion: 1, executable: '/opt/cli', configDir: '/home/p/.claude', stateDir: '/fixture/state', ownerUid: 1000, minCliVersion: '2.1.0', delegatedUse: null } });
     const config = { admission: { registry: { schemaVersion: 1, revision: 'r', profiles: [template], kinds: [{ kind: 'code', profile: { id: template.id, version: template.version } }],
       evaluators: [{ id: 'process-exit', version: 1, implementation: { id: 'process-exit', version: 1 } }] } } };
-    expect([connectWorkerFacts(config, cli), connectWorkerFacts(config, { ...cli, cli: { ...cli.cli, configDir: '/other/login' } })]).toMatchObject([{ bound: true, pinned: true }, { bound: false, pinned: true }]);
+    expect([await connectWorkerFacts(config, cli), await connectWorkerFacts(config, { ...cli, cli: { ...cli.cli, configDir: '/other/login' } })]).toMatchObject([{ bound: true, pinned: true }, { bound: false, pinned: true }]);
     const docker = createNativeCodingTemplate({ imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 268435456, pids: 64, cpus: 1, logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216, deadlineMs: 20000,
       controlTimeoutMs: 10000, outputBytes: 65536 }, { provider: 'codex', cliVersion: 'codex-cli 9.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' });
     const imaged = { admission: { registry: { ...config.admission.registry, profiles: [docker], kinds: [{ kind: 'code', profile: { id: docker.id, version: docker.version } }] } } };
-    expect(connectWorkerFacts(imaged, cli)).toMatchObject({ bound: false, pinned: true });
+    expect(await connectWorkerFacts(imaged, cli)).toMatchObject({ bound: false, pinned: true });
     for (const facts of [{ bound: true, pinned: true }, { bound: false, pinned: true }]) expect(renderModelConnect(cli, 'en', undefined, 'subscription', facts)).toContain(t('models.connect.workerImageRequired', {}, 'en'));
     // A consent without AI actors: the one-shot note names the consent step too, and a bound kind is warned even when its worker was activated.
     const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } }, step = 'deckent models connect --scope scope --connection claude-cli-subscription --config-dir /home/p/.claude --delegate ai,system';
@@ -127,6 +127,10 @@ describe('models.connect surface parity', () => {
     // The Brain's own login dir needs no --config-dir; an unreadable configuration names no bound kind.
     expect(connectWorkerNote({ ...systemOnly, cli: { ...systemOnly.cli, owned: true } }, { bound: false, pinned: false }, 'en')).toContain('--scope scope --connection claude-cli-subscription --delegate ai,system');
     expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, null, 'en')).toBeNull();
+    // A stale binding with several provable targets offers the choice; with none, no command is guessed.
+    const [choice, unknown] = connectBindingNotes({ bound: true, pinned: true, stale: [{ kind: 'coding', targets: ['p-a', 'p-b'] }, { kind: 'review', targets: [] }] }, 'en');
+    expect(choice).toContain('deckent coding template --connection p-a --kind coding --apply; deckent coding template --connection p-b --kind coding --apply');
+    expect(unknown).toBe(t('headless.connect.bindingNotMovedUnknown', { kind: 'review' }, 'en'));
     expect([connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: false, pinned: true }, 'en'), connectWorkerNote({ ...cli, worker: 'written' }, { bound: true, pinned: true }, 'en')]).toEqual([null, null]);
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];

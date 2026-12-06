@@ -112,7 +112,7 @@ type ConnectKinds = Readonly<{ kinds: readonly Readonly<{ id: string; labelKey: 
   seedModels?(kind: string): Promise<readonly Readonly<{ nativeId: string; displayName: string }>[]> }>;
 /** The worker facts read after the connect (unreadable configuration: null, no claim). */
 const workerFacts = (root: string, options: ConfigLoadOptions, result: ModelConnectResult) =>
-  loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => null);
+  loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result)).catch(() => null);
 const billingOf = (context: ModelCommandContext, connection: string) => (context as { providerConnect?: ConnectKinds }).providerConnect?.kinds.find(kind => kind.id === connection)?.billing;
 function connectPickOnly(argv: readonly string[]): { scope?: string; language?: string } | null {
   const picked: { scope?: string; language?: string } = {};

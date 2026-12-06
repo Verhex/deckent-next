@@ -165,7 +165,8 @@ export function consentBindingRegistry(document: Readonly<Record<string, unknown
   if (!registry.success) return null;
   const before = configuredInvocationProfiles(document as never), moved = new Map<string, Readonly<{ profile: ModelInvocationProfile; old: NativeCliHeadlessDefinition; next: NativeCliHeadlessDefinition }>>();
   for (const profile of configuredInvocationProfiles({ provider_invocation_profiles: nextProfiles } as never)) {
-    const old = before.find(row => row.id === profile.id), was = old && nativeCliHeadlessDefinitionSchema.safeParse(old.adapter.definition).data;
+    // A profile is the pair (scope, id): the old row is the same pair, never the first row with that id.
+    const old = before.find(row => row.id === profile.id && row.scopeId === profile.scopeId), was = old && nativeCliHeadlessDefinitionSchema.safeParse(old.adapter.definition).data;
     const is = nativeCliHeadlessDefinitionSchema.safeParse(profile.adapter.definition).data;
     if (!old || !was || !is || profile.scopeId !== scopeId || old.scopeId !== scopeId || isDeepStrictEqual(was.delegatedUse, is.delegatedUse)
       || profile.version !== old.version + 1 || profile.limits.responseMaxBytes > old.limits.responseMaxBytes

@@ -142,14 +142,15 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
           currency: registry.profileDefaults.currency, existing: profile.adapter.definition }) : null;
         // submit can reject after publication (e.g. backup pruning); a rejection alone proves no rollback.
         if (change.keyPath === 'provider_invocation_profiles') connectPhase = 'profile-write-started';
-        // A consent rewrite and the work-kind bindings it moves are one governed publish of the written layer (all or nothing).
-        const moved = cli && change.keyPath === 'provider_invocation_profiles' ? consentBindingRegistry(observed![change.layer], change.value, scopeId) : null;
-        // Owner 2026-12-06: the pair is published only when the registry write is allowed outright; otherwise the consent is written alone, as
-        // before, and the surfaces name the kind left on the older profile with its repair step (no registry card is ever opened here).
-        const registryAllowed = moved ? (await config.permissions({ principal: input.principal, scopeId, keys: ['admission.registry'], layers: [change.layer] }))?.[0]?.decision ?? 'allow' : null;
-        const bindings = registryAllowed === 'allow' ? moved : null;
+        // A consent rewrite and the work-kind bindings it moves are one governed publish of the written layer (all or nothing). Owner 2026-12-06:
+        // the bindings are built (template conflicts included) and written only when the registry write is allowed outright, decided by the
+        // engine at the write; otherwise the consent is written alone and the surfaces name the binding left behind with its repair step.
+        const document = observed![change.layer], bindings = () => {
+          const value = consentBindingRegistry(document, change.value, scopeId);
+          return value ? { ...input, keyPath: 'admission.registry', value, commandId: `${input.commandId}.bindings` } : null;
+        };
         const outcome = target && profile ? await config.submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
-          : bindings ? await config.submitConsentBindings(input, { ...input, keyPath: 'admission.registry', value: bindings, commandId: `${input.commandId}.bindings` })
+          : cli && change.keyPath === 'provider_invocation_profiles' ? await config.submitConsentBindings(input, bindings)
           : await config.submit('set', input);
         if (outcome.status === 'applied') own = { layer: change.layer, digest: outcome.result.afterDigest };
         if (change.keyPath === 'provider_invocation_profiles' && outcome.status === 'applied') connectPhase = 'profile-written';
