@@ -47,11 +47,11 @@ export const staleActivationLines = (result: ModelConnectResult, locale: Locale)
   { label: '', tone: 'muted' as const, text: modelActivateCommand(reference, { scope: result.scopeId, revision: row.activationRevision, digest: row.bindingDigest, catalog: row.catalogRevision }, locale) }]);
 /** The connection's result as the window's rows: the model, what each governed step did, the key's name, spending and the service.
  * PV 2d: `billing` (the registry class of the connection) words a subscription as its CLI login and usage quota, never as a local server. */
-/** `worker`: the caller's worker note for this connect (absent: the result's own image wording). */
-export function modelConnectLines(result: ModelConnectResult, label: string, locale: Locale, billing?: 'subscription' | 'local' | 'metered', worker?: string | null): PanelLine[] {
+/** `worker`: the caller's worker notes for this connect, each its own row (absent: the result's own image wording). */
+export function modelConnectLines(result: ModelConnectResult, label: string, locale: Locale, billing?: 'subscription' | 'local' | 'metered', worker?: readonly string[]): PanelLine[] {
   const subscription = billing === 'subscription';
   const limit = result.cli?.governedUse ? headlessGovernedUseText(locale, result.connection) : null;
-  const note = worker !== undefined ? worker : result.worker === 'image-required' ? t('models.connect.workerImageRequired', {}, locale) : null;
+  const notes = worker ?? (result.worker === 'image-required' ? [t('models.connect.workerImageRequired', {}, locale)] : []);
   const step = (state: string) => state === 'written' ? t('models.connect.step.written', {}, locale) : state === 'present' ? t('models.connect.step.present', {}, locale)
     : t('models.connect.step.skipped', {}, locale);
   return [...(result.models ?? []).map(model => ({ label: '', text: modelConnectPullWords(locale, subscription)[model.state].replace('{model}', model.nativeId) })), { label: t('tui.provider.model.field.model', {}, locale), text: label },
@@ -69,7 +69,7 @@ export function modelConnectLines(result: ModelConnectResult, label: string, loc
     ...(result.tariff === 'unmetered' ? [{ label: t('tui.provider.model.field.spend', {}, locale), text: subscription ? t('models.connect.subscription', {}, locale) : t('models.connect.unmetered', {}, locale),
       tone: subscription ? 'muted' as const : 'warning' as const }] : []),
     ...(result.service === 'stale' ? [{ label: t('tui.provider.model.field.service', {}, locale), text: t('models.connect.restart', {}, locale), tone: 'warning' as const }] : []),
-    ...(note ? [{ label: t('tui.provider.model.field.steps', {}, locale), text: note, tone: 'warning' as const }] : []),
+    ...notes.map(text => ({ label: t('tui.provider.model.field.steps', {}, locale), text, tone: 'warning' as const })),
     ...(limit ? [{ label: '', text: t('headless.connect.oneShot', {}, locale) }, { label: '', text: limit.text, tone: 'warning' as const }, { label: '', text: limit.next }] : []),
 ];
 }

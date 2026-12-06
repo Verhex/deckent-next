@@ -166,6 +166,7 @@
   "headless.connect.oneShot": "Isolated one-shot model calls can use this connection.",
   "headless.connect.workerKindRequired": "Connected for one-shot model calls only (for example BeUser): no work kind uses this subscription yet, so no worker model was activated. To run workers on it, open /setup and choose this subscription for coding work, or run deckent init registry with --connection <profile-id> (deckent coding lists the profile id).",
   "headless.connect.workerUnknown": "Connected for one-shot model calls only (for example BeUser): no worker model was activated. The configuration could not be read now, so whether a work kind uses this subscription is not known; deckent coding shows the work kinds and their CLI pins.",
+  "headless.connect.bindingNotMoved": "Work kind {kind} still runs on an older profile of this login: this connect did not move its binding. Move it with: {command}",
   "headless.connect.workerConsent": "Workers also need AI actors (ai) in this login's consent: {command} (from your own terminal).",
   "headless.connect.workerRefused": "A work kind runs on this login, but its consent does not include AI actors (ai), so its workers are refused.",
   "doctor.headless.login": "Brain login: {method}{plan}, directory {dir}, channel {state}, consent {consent}",

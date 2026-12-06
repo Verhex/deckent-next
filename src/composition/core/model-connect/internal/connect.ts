@@ -143,7 +143,11 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
         // submit can reject after publication (e.g. backup pruning); a rejection alone proves no rollback.
         if (change.keyPath === 'provider_invocation_profiles') connectPhase = 'profile-write-started';
         // A consent rewrite and the work-kind bindings it moves are one governed publish of the written layer (all or nothing).
-        const bindings = cli && change.keyPath === 'provider_invocation_profiles' ? consentBindingRegistry(observed![change.layer], change.value, scopeId) : null;
+        const moved = cli && change.keyPath === 'provider_invocation_profiles' ? consentBindingRegistry(observed![change.layer], change.value, scopeId) : null;
+        // Owner 2026-12-06: the pair is published only when the registry write is allowed outright; otherwise the consent is written alone, as
+        // before, and the surfaces name the kind left on the older profile with its repair step (no registry card is ever opened here).
+        const registryAllowed = moved ? (await config.permissions({ principal: input.principal, scopeId, keys: ['admission.registry'], layers: [change.layer] }))?.[0]?.decision ?? 'allow' : null;
+        const bindings = registryAllowed === 'allow' ? moved : null;
         const outcome = target && profile ? await config.submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
           : bindings ? await config.submitConsentBindings(input, { ...input, keyPath: 'admission.registry', value: bindings, commandId: `${input.commandId}.bindings` })
           : await config.submit('set', input);

@@ -81,7 +81,8 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   const same = (profile: typeof candidate) => JSON.stringify(profile) === JSON.stringify(candidate);
   const existing = registry.data.profiles.find(profile => profile.id === candidate.id && profile.version === candidate.version);
   if (existing && !same(existing)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
-  const kind = { kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
+  // A rebound kind keeps its own fields (`workspaceDelivery`); only its profile reference moves.
+  const kind = { ...bound, kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
   const replacing = bound && (bound.profile.id !== kind.profile.id || bound.profile.version !== kind.profile.version);
   if (bound && replacing && (!(request.connection || request.detach) || !registry.data.profiles.some(profile => profile.id === bound.profile.id
     && profile.version === bound.profile.version && profile.adapter.id === NATIVE_CODING_TEMPLATE_ADAPTER_ID))) refuse('CODING_TEMPLATE_KIND_CONFLICT');

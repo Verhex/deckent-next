@@ -1,6 +1,6 @@
 import type { SecretProjectTarget } from '#engine/index.js';
 import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
-import { connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
+import { connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { randomUUID } from 'node:crypto';
 import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
@@ -111,8 +111,10 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
   /** The connect's worker note from the facts read after the connect (unreadable configuration: null, no claim about work kinds). */
-  const workerNote = async (result: ModelConnectResult) => connectWorkerNote(result,
-    await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => null), locale);
+  const workerNote = async (result: ModelConnectResult) => {
+    const facts = await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result), () => null), note = connectWorkerNote(result, facts, locale);
+    return [...(note ? [note] : []), ...connectBindingNotes(facts, locale)];
+  };
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
     Promise<Readonly<{ connected: boolean; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {

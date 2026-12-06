@@ -4,7 +4,7 @@ import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
 import { modelConnectCommandSchema, type ModelConnectCommand, type ModelConnectResult } from '#domain/index.js';
-import { connectWorkerFacts, connectWorkerNote, shellWord, type ConnectWorkerFacts } from './worker-note.js';
+import { connectBindingNotes, connectWorkerFacts, connectWorkerNote, shellWord, type ConnectWorkerFacts } from './worker-note.js';
 import type { ModelCommandContext } from './context.js';
 import { SCOPE_BUDGET_CHOICES } from './budget.js';
 
@@ -59,6 +59,7 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   if (result.budget?.state === 'unknown') lines.push(t('models.connect.budgetUnknown', { scope: result.scopeId, code: result.budget.code ?? '-' }, locale));
   if (result.service === 'stale') lines.push(t('models.connect.restart', {}, locale));
   const worker = connectWorkerNote(result, facts, locale); if (worker) lines.push(worker);
+  lines.push(...connectBindingNotes(facts, locale));
   // S3-3: the CLI login it uses and who besides the person may spend it (the consent the person wrote), in the consent card's words (R1b).
   if (result.cli) lines.push(result.cli.owned ? t('headless.connect.loginOwned', { dir: result.cli.configDir }, locale) : t('headless.connect.login', { dir: result.cli.configDir }, locale), result.cli.delegate.length
     ? t('headless.connect.delegated', { classes: result.cli.delegate.map(id => id === 'ai' ? t('tui.provider.login.ai', {}, locale) : t('tui.provider.login.system', {}, locale)).join('; ') }, locale) : t('headless.connect.personOnly', {}, locale));

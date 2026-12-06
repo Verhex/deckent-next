@@ -107,18 +107,18 @@ describe('models.connect surface parity', () => {
     expect(out[0]).toContain('whether a work kind uses this subscription is not known'); expect(out[0]).not.toContain('worker image'); expect(out[0]).not.toContain('open /setup');
     // No work kind and no CLI pin: the step that makes it a worker.
     expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en')).toContain('open /setup and choose this subscription for coding work');
-    expect(modelConnectLines(cli, 'x', 'tr', 'subscription', connectWorkerNote(cli, { bound: false, pinned: false }, 'tr')).map(row => row.text)).toContain(t('headless.connect.workerKindRequired', {}, 'tr'));
+    expect(modelConnectLines(cli, 'x', 'tr', 'subscription', [connectWorkerNote(cli, { bound: false, pinned: false }, 'tr')!]).map(row => row.text)).toContain(t('headless.connect.workerKindRequired', {}, 'tr'));
     // A kind bound to this login, or any kind's CLI pin (a Docker template), keeps the pinned-CLI wording; both are read from the registry.
     const template = createNativeCodingTemplate(undefined, { provider: 'claude', cliVersion: '2.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' },
       { schemaVersion: 1, connectionId: 'aabbccdd-1234-4123-8123-123456789abc', protocolFamily: 'claude-code-stream-json', profileDigest: 'b'.repeat(64), resourceKey: 'opaque',
         definition: { schemaVersion: 1, executable: '/opt/cli', configDir: '/home/p/.claude', stateDir: '/fixture/state', ownerUid: 1000, minCliVersion: '2.1.0', delegatedUse: null } });
     const config = { admission: { registry: { schemaVersion: 1, revision: 'r', profiles: [template], kinds: [{ kind: 'code', profile: { id: template.id, version: template.version } }],
       evaluators: [{ id: 'process-exit', version: 1, implementation: { id: 'process-exit', version: 1 } }] } } };
-    expect([connectWorkerFacts(config, cli), connectWorkerFacts(config, { ...cli, cli: { ...cli.cli, configDir: '/other/login' } })]).toEqual([{ bound: true, pinned: true }, { bound: false, pinned: true }]);
+    expect([connectWorkerFacts(config, cli), connectWorkerFacts(config, { ...cli, cli: { ...cli.cli, configDir: '/other/login' } })]).toMatchObject([{ bound: true, pinned: true }, { bound: false, pinned: true }]);
     const docker = createNativeCodingTemplate({ imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 268435456, pids: 64, cpus: 1, logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216, deadlineMs: 20000,
       controlTimeoutMs: 10000, outputBytes: 65536 }, { provider: 'codex', cliVersion: 'codex-cli 9.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' });
     const imaged = { admission: { registry: { ...config.admission.registry, profiles: [docker], kinds: [{ kind: 'code', profile: { id: docker.id, version: docker.version } }] } } };
-    expect(connectWorkerFacts(imaged, cli)).toEqual({ bound: false, pinned: true });
+    expect(connectWorkerFacts(imaged, cli)).toMatchObject({ bound: false, pinned: true });
     for (const facts of [{ bound: true, pinned: true }, { bound: false, pinned: true }]) expect(renderModelConnect(cli, 'en', undefined, 'subscription', facts)).toContain(t('models.connect.workerImageRequired', {}, 'en'));
     // A consent without AI actors: the one-shot note names the consent step too, and a bound kind is warned even when its worker was activated.
     const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } }, step = 'deckent models connect --scope scope --connection claude-cli-subscription --config-dir /home/p/.claude --delegate ai,system';

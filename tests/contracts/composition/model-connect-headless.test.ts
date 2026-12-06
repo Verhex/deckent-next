@@ -45,7 +45,8 @@ import { inspectConfiguredModelCatalog } from '#composition/core/model-activatio
 import seed from '../../../assets/model-catalog/claude-cli-subscription.json' with { type: 'json' };
 import workClasses from '../../../assets/native-coding/work-classes.json' with { type: 'json' };
 import codexSeed from '../../../assets/model-catalog/codex-cli-subscription.json' with { type: 'json' };
-import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup, modelInvocationTargetId, ModelActivationStoreError, modelInvocationProfileDigest } from '#engine/index.js';
+import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup, modelInvocationTargetId, ModelActivationStoreError, modelInvocationProfileDigest, ConfigApplication } from '#engine/index.js';
+import { connectBindingNotes, connectWorkerFacts } from '#surfaces/core/cli-models/index.js';
 import { CODEX_FAMILY, fakeCodexNpm, writeFakeCodexCli } from '../../fixtures/native-headless/codex.js';
 import { initLine, assistantLine, resultLine, rateLimitLine, writeFakeCli } from '../../fixtures/native-headless/stream.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
@@ -229,6 +230,31 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(await listed(profilesWith([...rebound.provider_invocation_profiles.profiles, { ...current, id: `${current.id}-other`, scopeId: 'other' }]))).toBe(profile.id);
     expect(await listed(profilesWith([{ ...current, bindingDigest: 'e'.repeat(64) }]))).toBe((worker as { connectionId: string }).connectionId);
     await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
+    // Owner 2026-12-06 (REVISE 4001): when the pair cannot be one publish, the consent is written alone and the connect's surfaces name the kind
+    // left on the older profile with its repair step. (1) A registry write that would need approval: no registry card is opened.
+    const notMoved = `Work kind coding still runs on an older profile of this login: this connect did not move its binding. Move it with: deckent coding template --connection ${profile.id} --kind coding --apply`;
+    const cards = () => { const db = new DatabaseSync(h.f.ledger, { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM approvals WHERE subject_kind = 'config-change'").get()!['n']; } finally { db.close(); } };
+    const cardsBefore = cards(), asks = vi.spyOn(ConfigApplication.prototype, 'permissions').mockImplementation(async input => input.keys.map(keyPath => ({ keyPath, layer: input.layers[0]!, decision: 'require-approval' as const, ruleId: 'fixture' })));
+    const approvalCase = await h.connect('k29-registry-approval', { delegate: ['ai'] }); asks.mockRestore();
+    const afterApproval = JSON.parse(await readFile(path, 'utf8'));
+    expect(afterApproval.admission.registry).toEqual(rebound.admission.registry); expect(cards()).toBe(cardsBefore);
+    expect(afterApproval.provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai']);
+    const approvalFacts = connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), approvalCase);
+    expect(approvalFacts).toMatchObject({ stale: ['coding'], repair: profile.id }); expect(connectBindingNotes(approvalFacts, 'en')).toEqual([notMoved]);
+    // (2) The profiles authored in the global layer and the kind in the project: one document per publish, so the same note.
+    const globalPath = await platform.resolveGlobalConfigReadPath(h.f.env), globalBefore = await readFile(globalPath, 'utf8').catch(() => '{}');
+    const { provider_invocation_profiles: section, ...projectOnly } = afterApproval;
+    await mkdir(dirname(globalPath), { recursive: true }); await writeFile(globalPath, JSON.stringify({ ...JSON.parse(globalBefore), provider_invocation_profiles: section }));
+    await writeFile(path, JSON.stringify(projectOnly)); platform.clearConfigCache();
+    const crossLayer = await h.connect('k29-global', { delegate: ['ai', 'system'] });
+    expect(JSON.parse(await readFile(globalPath, 'utf8')).provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai', 'system']);
+    const crossFacts = connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer);
+    expect(crossFacts).toMatchObject({ stale: ['coding'], repair: profile.id }); expect(connectBindingNotes(crossFacts, 'tr')[0]).toContain(`--connection ${profile.id} --kind coding --apply`);
+    // The named repair moves the kind onto the current profile and keeps its own fields; the note then disappears.
+    await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person);
+    expect(JSON.parse(await readFile(path, 'utf8')).admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' });
+    expect(connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [], repair: null });
+    await writeFile(globalPath, globalBefore); await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
     // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,
       readHeadlessLogins: readConfiguredHeadlessLogins, inspectModelActivation: inspectConfiguredModelActivation };
