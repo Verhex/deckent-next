@@ -36,12 +36,12 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
   const reserved = new WeakMap<object, string>();
   let thread = false, started = false, completed = false, notices = 0, refusal: Refusal | null = null;
   const fail = (field: string) => refusal ??= reject('invalid-response', { refusal: 'guard', field });
-  return { refusal: () => refusal, accepts(call: Parameters<ToolSessionPort['propose']>[0]): boolean {
-      if (refusal || !started || completed) return false;
+  return { refusal: () => refusal, accepts(call: Parameters<ToolSessionPort['propose']>[0]): boolean | null { // null: its proposal is not read yet
+      if (refusal || completed) return false; if (!started) return null;
       let args: unknown; try { args = JSON.parse(call.argumentsJson); } catch { return false; }
       const matches = [...active.values()].filter(item => item['tool'] === call.name && isDeepStrictEqual(item['arguments'], args));
       const item = matches[0];
-      if (!item) return false;
+      if (!item) return null;
       const previous = reserved.get(item);
       if (matches.length !== 1 || previous !== undefined && previous !== call.id) {
         fail(CODEX_TOOL_ITEM_RESERVATION);

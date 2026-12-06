@@ -150,6 +150,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   acts on reported events, is not a block before the effect, and has not been measured against a real Codex turn. *Impact:* an effect
   that a Codex turn does not report in its events is not caught by this guard. *Workaround:* none needed; the sandbox and the worker
   boundaries stay the real limit.
+- **An unmatched held Codex tool call is settled when the sandboxed process tree exits, not when the CLI closes its output (beta.2.2).**
+  A Codex tool call that reaches deckent before the line that proposes it is held until that line arrives; it is refused on a refusal,
+  a cancel, the turn timeout, or when the process's output ends without it. In the sandbox that output ends only when the whole process
+  tree has exited: the bubblewrap monitor and its pid-1 init keep it open until then. *Impact:* if the CLI closed its output but stayed
+  alive, a held call would wait until the turn timeout (default 10 minutes) and the turn would end with an unknown outcome
+  (`HEADLESS_OUTCOME_UNKNOWN`); meanwhile the worker slot stays held and the CLI's allowed provider traffic may continue. The tool never
+  runs and nothing reaches the target system. This case was not observed with the real Codex CLI. The owner declared it a limit
+  (2026-12-06); no separate output channel was added. *Workaround:* none needed; cancelling the turn frees the slot earlier.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until
