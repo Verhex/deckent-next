@@ -48,6 +48,15 @@ it.each(['en', 'tr'] as const)('shows the durable progression failure code and d
   expect.soft(credits.join('')).toContain(locale === 'en' ? 'Progression failure: HEADLESS_CREDITS_REQUIRED.\nThe subscription asks for extra credits for this request.'
     : 'İlerleme hatası: HEADLESS_CREDITS_REQUIRED.\nAbonelik bu istek için ek kredi istiyor.');
   expect(credits.join('')).not.toMatch(/specific cause could not be determined|kesin nedeni belirlenemedi/u);
+  // A connected worker without `execution`: the cause and the next step (/setup or the exact config line, then resume), never the undetermined cause.
+  const unconfigured: string[] = [];
+  expect(await main(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', locale], {
+    env: { NO_COLOR: '1', TERM: 'dumb' }, stdout: { write(text: string) { unconfigured.push(text); } }, stderr: { write() {} },
+    async inspectRun() { return { schemaVersion: 1, layout, run: { ...run, state: { ...state, failureCode: 'EXECUTION_NOT_CONFIGURED' } } }; },
+  } as never)).toBe(0);
+  expect(unconfigured.join('')).toContain(locale === 'en' ? 'no execution settings for its worker. Open deckent and use /setup' : 'işçisi için yürütme ayarı yok. deckent\'i açın ve /setup');
+  expect(unconfigured.join('')).toContain(`deckent config set execution '{"git":{"gitExecutable":`); expect(unconfigured.join('')).toContain('deckent run resume --id ');
+  expect(unconfigured.join('')).not.toMatch(/specific cause could not be determined|kesin nedeni belirlenemedi/u);
 });
 
 it('119-C4: EN/TR inspect preserves missing reserve and cancel, the person preview and separate recovery; stale observation is unknown', async () => {

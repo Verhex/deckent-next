@@ -369,6 +369,7 @@
   "error.CANCELLATION_NOT_CONFIGURED.init": "Yeni projede `deckent init policy --scope <id> --apply`, ardından `deckent runtime serve` çalıştırın. Mevcut kurulumda `deckent config` üzerinden cancellation ve cancellationRuntime seçin.",
   "remedy.RUN_STORE_CONFLICT": "Durumu run inspect --scope <id> --id <run> ile okuyun. Değiştirilmiş iptal komutu için yeni --command-id ve güncel --expected-revision kullanın. Önceki yanıt belirsizse önce aynı komut kimliği ve girdiyi tekrar deneyin.",
   "error.EXECUTION_NOT_CONFIGURED": "Kayıtlı işçi yönetimi için açık bir yürütme profili gerekir.",
+  "error.EXECUTION_NOT_CONFIGURED.next": "İşçi başlatılmadı: bu kurulumda işçisi için yürütme ayarı yok. deckent'i açın ve /setup ile Git ayarını yazın (ya da şunu çalıştırın: deckent config set execution '{\"git\":{\"gitExecutable\":\"<git yolu>\"}}'), sonra işi devam ettirin: deckent run resume --id {run}.",
   "error.EXECUTION_HOST_UNSUPPORTED": "Görev yürütme, root olmayan bir host kullanıcısı ve geçerli bir birincil grup gerektirir.",
   "error.EXECUTION_PROFILE_INVALID": "Seçilen yürütme profili desteklenmiyor veya parametreleri geçersiz.",
   "error.TASK_EVALUATOR_INVALID": "Seçilen değerlendirici desteklenmiyor veya parametreleri geçersiz.",
