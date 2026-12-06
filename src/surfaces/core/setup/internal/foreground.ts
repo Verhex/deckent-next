@@ -33,7 +33,12 @@ async function declareWorkKind(context: SetupCommandContext, root: string, stage
   if (!await confirmed(io, t('setup.work.card.title', params, locale), [t('setup.work.card.body', params, locale), t('setup.work.card.write', {}, locale)], t('setup.work.card.yes', {}, locale))) {
     return result('declined');
   }
-  const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options);
+  const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options), activation = applied.workerActivation;
+  // The kind is bound either way; a worker activation that did not complete is named with its repair, and the stage carries its state.
+  if (activation && activation.status !== 'written' && activation.status !== 'present') {
+    emit(t('setup.work.activationFailed', { code: activation.status === 'approval-pending' ? `approval ${activation.approvalId ?? '-'}` : activation.code ?? activation.status }, locale), { stdout: process.stdout });
+    return result('applied', `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`);
+  }
   return applied.status === 'applied' || applied.status === 'current' ? result('applied') : result('refused', `INITIAL_REGISTRY_${applied.status.toUpperCase()}`);
 }
 

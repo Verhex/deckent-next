@@ -57,7 +57,7 @@ export interface SetupCommandContext extends CliBaseContext {
   /** I-D2 (composition/core/setup): the person's foreground Docker install; `present|printed|declined|succeeded|failed|uncertain`. */
   installExecutionEnvironment?: (root: string, scopeId: string, io: CliCardIo) => Promise<string>;
   /** BR1 1b: `init registry`'s and `init pool`'s owners (the CLI host's), run only as foreground stages after the window's Apply and a card. */
-  initializeNativeCodingRegistry?: (root: string, input: InitialRegistryRequest, options: ConfigLoadOptions) => Promise<CodingTemplateResult>;
+  initializeNativeCodingRegistry?: (root: string, input: InitialRegistryRequest, options: ConfigLoadOptions) => Promise<CodingTemplateResult & { readonly workerActivation?: { readonly status: string; readonly code?: string; readonly approvalId?: string } }>;
   installConfiguredExecutionPool?: (root: string, scopeId: string, apply: boolean) => Promise<InstallationPoolResult>;
   /** BR1 (composition/core/setup): the person's worker image, built after a card or adopted (`imageId`); `present|declined|built|adopted`. */
   prepareWorkerImage?: (root: string, io: CliCardIo, request?: Readonly<{ imageId?: string }>) => Promise<string>;

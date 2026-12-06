@@ -1,5 +1,7 @@
 import { createNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
-import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
+import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
+import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
+import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
 import { randomUUID } from 'node:crypto';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
 import { isCodedError, ErrorRegistry, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
@@ -20,32 +22,38 @@ function ports(root: string, options: ConfigLoadOptions, dependencies: Dependenc
 /** Owner 2026-11-08: a Docker request for a CLI without a Docker subscription path names that reason, not a missing toolchain pin. */
 const prohibited = (input: unknown) => { const request = input as { provider?: unknown; connection?: unknown } | null;
   try { return typeof request?.provider === 'string' && request.connection === undefined && nativeDockerCredential(request.provider as Parameters<typeof nativeDockerCredential>[0]) === 'prohibited'; } catch { return false; } };
-type WorkerActivation = Readonly<{ status: 'written' | 'present' | 'failed'; code?: string }>;
+/** `written`/`present`: every target is on for workers. Otherwise the first real blocker: `approval-pending` (its id), `blocked` (the connect's worker
+ * state, e.g. image-required) or `failed` (a typed code); `written` counts targets this apply turned on, `targets` all it examined. */
+type WorkerActivation = Readonly<{ status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed'; code?: string; approvalId?: string; written: number; targets: number }>;
+const loginOf = (value: unknown) => { const parsed = nativeCliHeadlessDefinitionSchema.safeParse(value);
+  return parsed.success ? JSON.stringify([parsed.data.ownerUid, parsed.data.configDir, parsed.data.executable]) : null; };
 /**
  * Owner 2026-12-06 (activation): a work kind bound to a connection also turns that login's connected models on for workers, in the same
- * person-witnessed apply. The existing governed connect does it (worker image/pin gate, `workerNeeded`, `applyWorker`), once per model this scope
- * already connected on the same login, with no `delegate` (consent unchanged). The registry write stands if this fails: the result says so and
- * readiness names the repair (/provider → Connect the existing sign-in).
+ * person-witnessed apply. The existing governed connect does it (worker image/pin gate, `workerNeeded`, `applyWorker`), once per model connected on
+ * the same login in the bound connection's own scope only (the scope the card verified: native adapter, protocol and login as the worker binding), with
+ * no `delegate` (consent unchanged). The registry write stands whatever happens here: the result names the real outcome and readiness the repair.
  */
 async function activateBoundWorker<T extends CodingTemplateResult>(root: string, result: T, options: ConfigLoadOptions): Promise<T & Readonly<{ workerActivation?: WorkerActivation }>> {
-  const binding = result.status === 'applied' ? result.profile.parameters['worker'] as { definition?: { executable?: string; configDir?: string; ownerUid?: number } } | undefined : undefined;
-  const login = binding?.definition;
-  if (!login?.executable || !login.configDir) return result;
+  const binding = result.status === 'applied' ? nativeCliWorkerBindingSchema.safeParse(result.profile.parameters['worker']).data : undefined;
+  if (!binding) return result;
+  let written = 0, targets = 0;
   try {
-    const config = await loadConfig(root, { ...options, force: true } as ConfigLoadOptions);
-    const profiles = configuredInvocationProfiles(config).filter(profile => {
-      const definition = profile.adapter.definition as { executable?: string; configDir?: string; ownerUid?: number } | null;
-      return !!definition && definition.executable === login.executable && definition.configDir === login.configDir && definition.ownerUid === login.ownerUid;
-    });
-    let written = false;
-    for (const profile of profiles) {
-      const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId: `bind-worker-${randomUUID()}`, scopeId: profile.scopeId, connection: profile.reference.providerId,
-        endpoint: null, model: { reference: profile.reference }, cli: { executable: login.executable, configDir: login.configDir } }, options);
-      written ||= 'worker' in connected && connected.worker === 'written';
+    const config = await loadConfig(root, { ...options, force: true } as ConfigLoadOptions), profiles = configuredInvocationProfiles(config);
+    const bound = profiles.find(profile => modelInvocationProfileDigest(profile) === binding.profileDigest), login = loginOf(binding.definition);
+    if (!bound || !login) return { ...result, workerActivation: { status: 'failed', code: 'NATIVE_AGENT_RECONNECT_REQUIRED', written, targets } };
+    const same = profiles.filter(profile => profile.scopeId === bound.scopeId && profile.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
+      && profile.protocol.family === binding.protocolFamily && loginOf(profile.adapter.definition) === login);
+    for (const profile of same) {
+      targets++;
+      const connected = await connectConfiguredModel(root, { schemaVersion: 1, commandId: `bind-worker-${randomUUID()}`, scopeId: bound.scopeId, connection: profile.reference.providerId,
+        endpoint: null, model: { reference: profile.reference }, cli: { executable: binding.definition.executable, configDir: binding.definition.configDir } }, options);
+      if (connected.status === 'approval-pending') return { ...result, workerActivation: { status: 'approval-pending', ...(connected.approval ? { approvalId: connected.approval.approvalId } : {}), written, targets } };
+      if (connected.worker === 'image-required') return { ...result, workerActivation: { status: 'blocked', code: 'image-required', written, targets } };
+      if (connected.worker === 'written') written++;
     }
-    return { ...result, workerActivation: { status: written ? 'written' : 'present' } };
+    return { ...result, workerActivation: { status: written ? 'written' : 'present', written, targets } };
   } catch (error) {
-    return { ...result, workerActivation: { status: 'failed', code: String((error as { code?: unknown } | null)?.code ?? 'MODEL_ACTIVATION_FAILED') } };
+    return { ...result, workerActivation: { status: 'failed', code: String((error as { code?: unknown } | null)?.code ?? 'MODEL_ACTIVATION_FAILED'), written, targets } };
   }
 }
 export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Omit<Dependencies, 'detect'> = {}) {

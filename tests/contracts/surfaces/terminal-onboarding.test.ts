@@ -113,14 +113,22 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const blocked = { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true),
     { ...stage('execution:worker-settings', true), state: 'blocked' as const }, stage('work:kind', true), stage('work:pool', true)] } };
   expect(onboardingSteps(blocked).find(row => row.kind === 'ready')?.stages[0]?.state).toBe('blocked');
-  // Owner 139: a written registry that waits only for its subscription models (repaired from /provider) is no pending write: the pool is still set
-  // up and the card returns, instead of WORKER_SETUP_PENDING ("waiting (awaiting-confirmation)").
-  registryDone = false; poolDone = false; calls.length = 0;
-  const repair = { ...stage('work:kind', false), state: 'blocked' as const, operation: null, reason: { code: 'setup.work.workerMissing', params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } };
-  const gap = async () => { const fresh = await refresh(); return { ...fresh, snapshot: { ...fresh.snapshot, plan: { ...fresh.snapshot.plan,
-    stages: fresh.snapshot.plan.stages.map(row => row.id === 'work:kind' && registryDone ? repair : row) } } }; };
-  expect(await settleOnboardingReady(port, ui, gap, async () => true)).toBe(true);
-  expect(calls).toEqual(['work:kind', 'work:pool']);
+  // Owner 139 / REVISE 4003: a written kind (and a pool, new or existing) that waits only for its subscription models is repaired from /provider, not a
+  // pending write: the real work-family evaluators decide the stages; the pool is created when new, skipped when present, and a refused pool write stops.
+  const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
+  const real = (pool: boolean) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
+    workerReadiness: { ready: false, code: 'WORKER_CHANNEL_NOT_ACTIVE', cli: gapCli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  let pooled = false, poolWrite: 'applied' | 'refused' = 'applied'; const writes: string[] = [];
+  const realRefresh = async () => ({ schemaVersion: 1 as const, steps: [], completed: 0, total: 0,
+    snapshot: { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker-settings', true), ...real(pooled)] } } });
+  const poolPort = { apply: async (current: SetupStage) => { writes.push(current.id); if (poolWrite === 'applied') pooled = true; return { status: poolWrite }; } } as OnboardingPort;
+  expect(real(false).find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } }, cli: gapCli });
+  expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true);
+  expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: true });
+  expect(real(true).find(row => row.id === 'work:pool')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } });
+  writes.length = 0; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true); expect(writes).toEqual([]);
+  pooled = false; poolWrite = 'refused'; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(false);
+  expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: false });
 });
 
 it('R13/R18: the image card follows an answered work choice, the step total is known up front, and a settled deferral is forgotten', async () => {

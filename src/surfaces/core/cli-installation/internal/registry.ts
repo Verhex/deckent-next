@@ -2,6 +2,9 @@ import { isCodedError, ErrorRegistry, emit, loadConfigLanguage, resolveLocale, t
 import { configWriteOperation, type InitialRegistryRequest } from '#engine/index.js';
 import { cliMode } from '#surfaces/core/cli-human/index.js';
 import type { InstallationCommandContext } from './context.js';
+/** The activation blocker in the person's line: the pending approval's id, else the typed code or state. */
+export const activationCode = (activation: { status: string; code?: string; approvalId?: string }) =>
+  activation.status === 'approval-pending' ? `approval ${activation.approvalId ?? '-'}` : activation.code ?? activation.status;
 
 export async function initRegistryCommand(argv: readonly string[], context: InstallationCommandContext) {
   const values = new Map<string, string>(), flags = new Set<string>();
@@ -37,5 +40,5 @@ export async function initRegistryCommand(argv: readonly string[], context: Inst
   emit({ schemaVersion: result.schemaVersion, status: result.status, profile: result.profile, kind: result.kind,
     registry: result.registry, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) }, { json: flags.has('--json'),
     ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}),
-    render: value => `${value.status === 'preview' ? t('cli.init.registry.preview', {}, locale) : value.status === 'current' ? t('cli.init.registry.current', {}, locale) : t('cli.init.registry.applied', {}, locale)}\n${value.execution ? `${t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)}\n` : ''}${value.workerActivation?.status === 'failed' ? `${t('setup.work.activationFailed', { code: value.workerActivation.code ?? '-' }, locale)}\n` : ''}${JSON.stringify(value, null, 2)}` });
+    render: value => `${value.status === 'preview' ? t('cli.init.registry.preview', {}, locale) : value.status === 'current' ? t('cli.init.registry.current', {}, locale) : t('cli.init.registry.applied', {}, locale)}\n${value.execution ? `${t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)}\n` : ''}${value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? `${t('setup.work.activationFailed', { code: activationCode(value.workerActivation) }, locale)}\n` : ''}${JSON.stringify(value, null, 2)}` });
 }

@@ -24,6 +24,7 @@ import { producedSandboxRefusal, UNPRODUCIBLE_SANDBOX_REFUSAL } from '../../fixt
 import { argumentCountRefusal } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
 import { connectConfiguredModel, loginConfiguredHeadless, readConfiguredHeadlessLogins, inspectConfiguredModelReadiness } from '#composition/core/model-connect/index.js';
+import * as modelConnect from '#composition/core/model-connect/index.js';
 import { configureNativeCodingTemplate, initializeNativeCodingRegistry } from '#composition/core/native-coding/index.js';
 import { inspectConfiguredWorkerReadiness } from '#composition/core/runs/index.js';
 import { setupMessage } from '#surfaces/core/setup/index.js';
@@ -287,10 +288,18 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       .channels.find(row => row.channelId === codexSeed.providers[0]!.id)?.activation ?? null;
     await expect(initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...noDocker, witness: { attest: async () => false } })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     expect(await channelActivation()).toBeNull();
+    // REVISE 4003: the same login connected in another scope is never activated from this scope's card.
+    const withOther = JSON.parse(await readFile(path, 'utf8'));
+    withOther.provider_invocation_profiles.profiles.push({ ...profile, scopeId: 'other' }); await writeFile(path, JSON.stringify(withOther)); platform.clearConfigCache();
+    const connects = vi.spyOn(modelConnect, 'connectConfiguredModel');
     const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker);
     expect(first.status).toBe('applied'); expect(first.profile.parameters['docker']).not.toHaveProperty('imageId');
     // Owner 2026-12-06 (activation, 139): binding the kind to the connection also turns that login's connected model on for workers, through connect.
-    expect(first).toMatchObject({ workerActivation: { status: 'written' } }); expect(await channelActivation()).toMatchObject({ state: 'active' });
+    expect(first).toMatchObject({ workerActivation: { status: 'written', written: 1, targets: 1 } }); expect(await channelActivation()).toMatchObject({ state: 'active' });
+    expect(connects.mock.calls.map(call => call[1].scopeId)).toEqual(['scope']); connects.mockRestore();
+    const { provider_invocation_profiles: otherRemoved } = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), provider_invocation_profiles: { ...otherRemoved,
+      profiles: otherRemoved.profiles.filter((row: { scopeId: string }) => row.scopeId !== 'other') } })); platform.clearConfigCache();
     expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ execution: first.execution, admission: { registry: first.registry } });
     // A current binding whose Git setting is missing (unset after the apply) is still work: written, never reported "current" over it.
     const { execution: _written, ...bare } = JSON.parse(await readFile(path, 'utf8')); void _written; await writeFile(path, JSON.stringify(bare)); platform.clearConfigCache();
@@ -300,6 +309,15 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
+    // A connect that returns normally is not "on": an approval still pending or the worker gate's own blocker is the outcome the person sees.
+    const later = vi.spyOn(modelConnect, 'connectConfiguredModel');
+    later.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4003', keyPath: 'provider_catalog', layer: 'project' } } as never);
+    expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'pending', apply: true }, options, person)).workerActivation)
+      .toEqual({ status: 'approval-pending', approvalId: 'approval-4003', written: 0, targets: 1 });
+    later.mockResolvedValueOnce({ status: 'connected', worker: 'image-required' } as never);
+    expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'gated', apply: true }, options, person)).workerActivation)
+      .toEqual({ status: 'blocked', code: 'image-required', written: 0, targets: 1 });
+    later.mockRestore();
     // A kind bound by `init registry --connection` on an install without `execution`: /setup offers the Git setting, not the Docker image route.
     const bound = JSON.parse(await readFile(path, 'utf8')), { execution: _git, ...unset } = bound; void _git;
     await writeFile(path, JSON.stringify(unset)); platform.clearConfigCache();
@@ -342,7 +360,8 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     await consent(['system']);
     const systemOnly = await wired.observeSetup(h.f.project, options);
     expect(planSetup(systemOnly.observation, { schemaVersion: 2, values: {} }, systemOnly.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked',
-      reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--delegate', 'ai,system'] });
+      reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--model', smallModel,
+        '--executable', executable, '--config-dir', configDir, '--delegate', 'ai,system'] });
     await consent(['ai', 'system']);
     // An active small model without its worker role needs a role decision, not another reconnect.
     const role = CORE_MODEL_ROLES.models.find(row => row.channelId === stage.cli![6] && row.modelId === smallModel)!;

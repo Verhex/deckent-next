@@ -2492,7 +2492,10 @@
         "src/adapters/core/native-cli-headless",
         "src/adapters/core/setup-detect-coding",
         "src/engine/core/provider-catalog",
-        "src/composition/core/model-connect"
+        "src/composition/core/model-connect",
+        "src/engine/core/model-invocation",
+        "src/capabilities/core/native-agent-execution",
+        "src/domain/core/model-invocation"
       ],
       "plan": "PROVIDERS"
     },
