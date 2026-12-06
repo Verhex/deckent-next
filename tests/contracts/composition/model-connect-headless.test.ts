@@ -199,6 +199,20 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       .filter(subject => subject.kind === 'config-change' && subject.commandId?.startsWith('k29-consent'));
     const pair = ['provider_invocation_profiles', 'admission.registry'].map(keyPath => writes.filter(row => row.keyPath === keyPath).at(-1)!.afterDigest);
     expect(pair[0]).toBeDefined(); expect(pair[1]).toBe(pair[0]); // one governed publish: both changes carry the same resulting layer digest
+    // REVISE 4001: the version moves exactly +1 and the response limit only narrows; an existing target id/version with other content refuses the
+    // whole write (the template writer's conflict guard), so neither change is published.
+    const { consentBindingRegistry } = await import('../../../src/composition/core/model-connect/internal/headless.js');
+    type Row = { id: string; version: number; limits: { responseMaxBytes: number }; adapter: { definition: { delegatedUse: object } } };
+    const widened = (over: (row: Row) => object = () => ({})) => ({ ...rebound.provider_invocation_profiles, profiles: (rebound.provider_invocation_profiles.profiles as Row[]).map(row => row.id !== profile.id ? row
+      : { ...row, version: row.version + 1, adapter: { ...row.adapter, definition: { ...row.adapter.definition, delegatedUse: { ...row.adapter.definition.delegatedUse, classes: ['ai'] } } }, ...over(row) }) });
+    const moved = consentBindingRegistry(rebound, widened(), 'scope')!;
+    expect(moved.kinds[0]).toMatchObject({ workspaceDelivery: 'none' });
+    expect([consentBindingRegistry(rebound, widened(row => ({ version: row.version + 2 })), 'scope'),
+      consentBindingRegistry(rebound, widened(row => ({ limits: { ...row.limits, responseMaxBytes: row.limits.responseMaxBytes + 1 } })), 'scope')]).toEqual([null, null]);
+    const target = moved.profiles.find(row => row.id === moved.kinds[0]!.profile.id)!, clash = structuredClone(rebound);
+    clash.admission.registry.profiles.push({ ...target, parameters: { ...target.parameters, invocation: { ...(target.parameters['invocation'] as object), cliVersion: '0.0.1' } } });
+    let conflict: unknown; try { consentBindingRegistry(clash, widened(), 'scope'); } catch (error) { conflict = error; }
+    expect(conflict).toMatchObject({ code: 'CODING_TEMPLATE_KIND_CONFLICT' });
     output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
     expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
     // A binding left stale by an older build still names its login's connection (the login rule a Run's pin uses), never "-".
@@ -207,6 +221,13 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     await writeFile(path, JSON.stringify(staleRegistry)); platform.clearConfigCache();
     output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
     expect(JSON.parse(output).profiles[0]).toMatchObject({ connection: profile.id });
+    // The same login in another scope is never named; a same-scope profile whose catalog binding is not the current one is not provable, so only
+    // the login identity is shown.
+    const listed = async (value: unknown) => { await writeFile(path, JSON.stringify(value)); platform.clearConfigCache(); output = '';
+      expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0); return JSON.parse(output).profiles[0].connection as string; };
+    const profilesWith = (rows: unknown[]) => ({ ...staleRegistry, provider_invocation_profiles: { ...rebound.provider_invocation_profiles, profiles: rows } });
+    expect(await listed(profilesWith([...rebound.provider_invocation_profiles.profiles, { ...current, id: `${current.id}-other`, scopeId: 'other' }]))).toBe(profile.id);
+    expect(await listed(profilesWith([{ ...current, bindingDigest: 'e'.repeat(64) }]))).toBe((worker as { connectionId: string }).connectionId);
     await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
     // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,

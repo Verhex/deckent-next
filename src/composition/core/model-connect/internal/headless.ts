@@ -150,8 +150,8 @@ export async function loginConfiguredHeadless(command: HeadlessLoginCommand, opt
   const stateDir = join(stateRoot(env), 'headless', `login-${createHash('sha256').update(configDir).digest('hex').slice(0, 16)}`);
   return runHeadlessLogin({ family, stateDir, configDir, owned: configDir === owned, executable: command.executable, sso: command.sso === true, loginMethod: command.loginMethod, env, now: Date.now, isolation: configuredBubblewrap(options) });
 }
-/** The profile fields a consent change may move: the consent itself, the profile's version, and the response limit every connect narrows again from
- * the installation's current result frames. Everything else (reference, catalog binding, protocol, login, state dir, other limits) must be equal. */
+/** The profile fields a consent change may move: the consent itself, the version (exactly +1, checked by the caller) and the response limit every
+ * connect narrows again from the installation's result frames (only narrower, checked by the caller). Everything else must be equal. */
 const consentBasis = (profile: ModelInvocationProfile, definition: NativeCliHeadlessDefinition) => ({ ...profile, version: 0, limits: { ...profile.limits, responseMaxBytes: 0 },
   adapter: { ...profile.adapter, definition: { ...definition, delegatedUse: null } } });
 /**
@@ -168,6 +168,7 @@ export function consentBindingRegistry(document: Readonly<Record<string, unknown
     const old = before.find(row => row.id === profile.id), was = old && nativeCliHeadlessDefinitionSchema.safeParse(old.adapter.definition).data;
     const is = nativeCliHeadlessDefinitionSchema.safeParse(profile.adapter.definition).data;
     if (!old || !was || !is || profile.scopeId !== scopeId || old.scopeId !== scopeId || isDeepStrictEqual(was.delegatedUse, is.delegatedUse)
+      || profile.version !== old.version + 1 || profile.limits.responseMaxBytes > old.limits.responseMaxBytes
       || !isDeepStrictEqual(consentBasis(old, was), consentBasis(profile, is))) continue;
     moved.set(modelInvocationProfileDigest(old), { profile, old: was, next: is });
   }
@@ -180,7 +181,10 @@ export function consentBindingRegistry(document: Readonly<Record<string, unknown
     const target = binding && moved.get(binding.profileDigest);
     if (!template || !binding || !target || target.profile.protocol.family !== binding.protocolFamily || !isDeepStrictEqual(binding.definition, target.old)) return kind;
     const rebound = rebindNativeCodingTemplate(template, { ...binding, profileDigest: modelInvocationProfileDigest(target.profile), definition: target.next });
-    if (!profiles.some(row => row.id === rebound.id && row.version === rebound.version)) profiles.push(rebound);
+    // The same conflict guard as the template writer: an existing id/version with other content refuses the whole write (neither change is published).
+    const existing = profiles.find(row => row.id === rebound.id && row.version === rebound.version);
+    if (existing && JSON.stringify(existing) !== JSON.stringify(rebound)) throw ErrorRegistry.createError('CODING_TEMPLATE_KIND_CONFLICT');
+    if (!existing) profiles.push(rebound);
     changed = true;
     return { ...kind, profile: { id: rebound.id, version: rebound.version } };
   });
