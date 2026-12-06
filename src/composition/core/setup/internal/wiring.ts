@@ -51,7 +51,11 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const connections = config ? await connectedWorkerClis(config, config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId, env) : [];
     const chosen = connections.find(row => row.id === (options.answers?.['work:kind'] as { connection?: unknown } | undefined)?.connection);
     const onlyOutside = connections.length > 0 && connections.every(row => row.governedUse);
-    const connected = (chosen ? !chosen.governedUse : config?.execution && !config.execution.docker && (!onlyOutside || config.admission?.registry))
+    const registry = executionRegistrySchema.safeParse(config?.admission?.registry);
+    const profile = registry.data?.kinds.find(kind => kind.kind === WORK_DEFAULTS.kind)?.profile;
+    const workerTemplate = registry.data?.profiles.find(row => row.id === profile?.id && row.version === profile.version && row.parameters['worker']);
+    // A first kind already bound to a connection (`init registry --connection`) is the same subscription worker: /setup offers its Git setting.
+    const connected = (chosen ? !chosen.governedUse : config?.execution && !config.execution.docker && (!onlyOutside || config.admission?.registry) || !!workerTemplate && !config?.execution?.docker)
       ? (config?.execution ? 'configured' as const : 'pending' as const) : undefined;
     const executionFamily = executionSetupFamily({ install: dockerInstallOffer(options.person === true), person: options.person === true });
     const family = { ...executionFamily, stages: executionFamily.stages.map(stage => ({ ...stage, evaluate: (context: Parameters<typeof stage.evaluate>[0]) =>
@@ -62,9 +66,6 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       coding: { ...coding, firstCommitRecovery: recovery?.state === 'prepared' ? 'none' : recovery?.state ?? 'none' } } });
     const workerReadiness = observed.observation.folder.configuredScope && config?.admission ? await (host as Pick<KernelCommandContext, 'inspectWorkerReadiness'>).inspectWorkerReadiness?.(root, observed.observation.folder.configuredScope, options, WORK_DEFAULTS.kind)?.catch(() => null) : undefined;
     const installed = ['current', 'upgradable', 'hand-built'].includes(observed.observation.policy.state), firstJob = observed.firstJob && { ...observed.firstJob, ...(workerReadiness !== undefined ? { workerReadiness } : {}), execution: observed.firstJob.execution && worker?.image !== 'missing' };
-    const registry = executionRegistrySchema.safeParse(config?.admission?.registry);
-    const profile = registry.data?.kinds.find(kind => kind.kind === WORK_DEFAULTS.kind)?.profile;
-    const workerTemplate = registry.data?.profiles.find(row => row.id === profile?.id && row.version === profile.version && row.parameters['worker']);
     const scope = observed.observation.folder.configuredScope;
     const permission = installed && scope ? await observeSetupPermissions(root, scope, options).catch(() => ({ state: 'blocked' as const, digest: '', profile: '-', mode: 'standart', effectiveMode: 'standart', principal: '-', selectedProfile: null })) : null;
     const permissionFacts = permission ? { state: permission.state, digest: permission.digest, profile: permission.profile, mode: permission.mode,

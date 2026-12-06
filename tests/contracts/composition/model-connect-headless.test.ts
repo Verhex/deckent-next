@@ -278,6 +278,15 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
+    // A kind bound by `init registry --connection` on an install without `execution`: /setup offers the Git setting, not the Docker image route.
+    const bound = JSON.parse(await readFile(path, 'utf8')), { execution: _git, ...unset } = bound; void _git;
+    await writeFile(path, JSON.stringify(unset)); platform.clearConfigCache();
+    const repaired = await wired.observeSetup(h.f.project, { ...options, person: true });
+    const repairs = planSetup(repaired.observation, { schemaVersion: 2, values: {} }, repaired.registry, { phase: 'onboarding' }).stages;
+    expect(repairs.find(row => row.id === 'execution:worker')).toMatchObject({ state: 'done', reason: { code: 'setup.execution.workerConnection' } });
+    expect(repairs.find(row => row.id === 'execution:worker-settings')).toMatchObject({ state: 'ready',
+      operation: { id: 'config.set', input: { keyPath: 'execution', value: { git: { gitExecutable: expect.any(String) } } } } });
+    await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
     // D2: registry setup is not worker activation. Observation never changes either catalog activation.
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });
     const stage = planSetup(observedWorker.observation, { schemaVersion: 2, values: {} }, observedWorker.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
