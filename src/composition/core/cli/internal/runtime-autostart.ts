@@ -55,6 +55,17 @@ export async function ensureConfiguredRuntimeService(projectRoot: string, option
     .catch(async () => { await describeWithin(client, deadline, startable); throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: logPath } }); });
   return awaitRuntimeServiceStart(deadline, pid, logPath, { describe: () => describeWithin(client, deadline, startable), wait: delay, pollMs: POLL_MS });
 }
+/** A CLI call that needs the service: when none answers (LOCAL_RUNTIME_UNAVAILABLE, so nothing was sent) it is started as the terminal starts it
+ * (`terminal.autostartService`, auto-started, the same idle stop) and the call runs once more under the caller's own authority. */
+export async function withConfiguredRuntimeService<T>(projectRoot: string, options: ConfigLoadOptions, call: () => Promise<T>,
+  start: () => Promise<unknown> = () => ensureConfiguredRuntimeService(projectRoot, options)): Promise<T> {
+  try { return await call(); } catch (error) {
+    if (!isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE')) throw error;
+    const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
+    if ((config as { terminal?: { autostartService?: unknown } }).terminal?.autostartService === false) throw error;
+    await start(); return await call();
+  }
+}
 /** Governed stop of this project's service without hand-written command fields: the durable command is built from the
  * live descriptor with a fresh command id. Without an identity it cannot be stopped this way. Describe and shutdown share one monotonic budget; running out is an unknown outcome (the command may still be admitted),
  * never proof of stop and never permission to replace the service (Astra 2054 R2). */
