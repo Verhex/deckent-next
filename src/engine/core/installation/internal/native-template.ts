@@ -183,9 +183,9 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   };
   if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const registryWrite = { keyPath: 'admission.registry', value: plan.registry, layer: 'project' as const, principal, scopeId, commandId: randomUUID(), expect: read.digest };
-  const write = execution ? await ports.writer(guard).setAll([registryWrite, { ...registryWrite, keyPath: 'execution', value: execution, commandId: randomUUID() }])
-    : await ports.writer(guard).set(registryWrite);
+  const document = { layer: 'project' as const, principal, scopeId, expect: read.digest }, registryWrite = { keyPath: 'admission.registry', value: plan.registry, commandId: randomUUID() };
+  const write = execution ? await ports.writer(guard).setAll(document, [registryWrite, { keyPath: 'execution', value: execution, commandId: randomUUID() }])
+    : await ports.writer(guard).set({ ...document, ...registryWrite });
   return { ...result, status: 'applied', write };
 }
 const initializeSchema = requestSchema.omit({ detach: true, nodeDependencies: true }).extend({ schemaVersion: z.literal(1), scopeId: identitySchema,
@@ -256,8 +256,8 @@ export async function initializeNativeRegistry(input: unknown, ports: NativeTemp
   };
   if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const admissionWrite = { keyPath: 'admission', value: admission, layer: 'project' as const, principal, scopeId: request.scopeId, commandId: randomUUID(), expect: read.digest };
-  const write = execution ? await ports.writer(guard).setAll([admissionWrite, { ...admissionWrite, keyPath: 'execution', value: execution, commandId: randomUUID() }])
-    : await ports.writer(guard).set(admissionWrite);
+  const document = { layer: 'project' as const, principal, scopeId: request.scopeId, expect: read.digest }, admissionWrite = { keyPath: 'admission', value: admission, commandId: randomUUID() };
+  const write = execution ? await ports.writer(guard).setAll(document, [admissionWrite, { keyPath: 'execution', value: execution, commandId: randomUUID() }])
+    : await ports.writer(guard).set({ ...document, ...admissionWrite });
   return { ...result, status: 'applied' as const, write };
 }
