@@ -161,7 +161,7 @@
   "cli.runtime.status.socketAbsent": "Soket (şu an yok): {path}",
   "cli.runtime.status.service": "Servis {service} · örnek {instance} · {started}",
   "cli.runtime.status.serviceUnconfigured": "Kimliği yapılandırılmamış servis · örnek {instance} · {started}",
-  "cli.runtime.status.auto": "bir terminal tarafından kendiliğinden başlatıldı",
+  "cli.runtime.status.auto": "deckent tarafından kendiliğinden başlatıldı",
   "cli.runtime.status.manual": "elle başlatıldı (deckent runtime serve)",
   "cli.runtime.status.idle": "{duration} iş olmazsa kendiliğinden durur",
   "cli.runtime.status.stopped": "deckent servisi: çalışmıyor. deckent açıldığında kendiliğinden başlar (onu systemd gibi bir servis yöneticisi çalıştırıyorsa oradan başlatın); deckent runtime serve ön planda çalıştırır.",
