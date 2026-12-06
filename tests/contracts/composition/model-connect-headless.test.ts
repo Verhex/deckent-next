@@ -182,15 +182,32 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     let output = ''; const stdout = new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } });
     expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
     expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
-    // Owner 2026-12-06: a reconnect that changes only the consent moves the bound kind onto the rewritten profile in the same connect; `coding`
-    // keeps naming the connection, and the binding carries the new consent (no `coding template --apply`).
+    // Owner 2026-12-06 (kept after REVISE 3999): a consent-only reconnect moves the bound kind onto the rewritten profile in the profile write's own
+    // publish; the kind keeps its fields (workspaceDelivery), the template everything but its binding, and `coding` keeps naming the connection.
+    type Registry = { kinds: { kind: string; profile: { id: string; version: number }; workspaceDelivery?: string }[]; profiles: { id: string; version: number; parameters: Record<string, unknown> }[] };
+    const marked = JSON.parse(await readFile(path, 'utf8')) as { admission: { registry: Registry } };
+    marked.admission.registry.kinds[0]!.workspaceDelivery = 'none'; await writeFile(path, JSON.stringify(marked)); platform.clearConfigCache();
+    const boundTemplate = (registry: Registry) => registry.profiles.find(row => row.id === registry.kinds[0]!.profile.id && row.version === registry.kinds[0]!.profile.version)!;
+    const { worker: oldWorker, ...kept } = boundTemplate(marked.admission.registry).parameters;
     await h.connect('k29-consent', { delegate: ['ai', 'system'] });
     const rebound = JSON.parse(await readFile(path, 'utf8')), current = rebound.provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id);
-    const [{ profile: bound }] = rebound.admission.registry.kinds as { profile: { id: string; version: number } }[];
-    expect(rebound.admission.registry.profiles.find((row: { id: string; version: number }) => row.id === bound.id && row.version === bound.version).parameters.worker)
-      .toMatchObject({ profileDigest: modelInvocationProfileDigest(current), definition: { delegatedUse: { classes: ['ai', 'system'] } } });
+    const { worker, ...after } = boundTemplate(rebound.admission.registry).parameters;
+    expect(rebound.admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' }); expect(after).toEqual(kept);
+    expect(worker).toMatchObject({ ...(oldWorker as object), profileDigest: modelInvocationProfileDigest(current), definition: { delegatedUse: { classes: ['ai', 'system'] } } });
+    const ledger = new DatabaseSync(h.f.ledger, { readOnly: true }), writes = (() => { try { return ledger.prepare('SELECT record FROM audit_events').all(); } finally { ledger.close(); } })()
+      .map(row => (JSON.parse(String(row['record'])) as { event: { subject: { kind: string; keyPath?: string; commandId?: string; afterDigest?: string } } }).event.subject)
+      .filter(subject => subject.kind === 'config-change' && subject.commandId?.startsWith('k29-consent'));
+    const pair = ['provider_invocation_profiles', 'admission.registry'].map(keyPath => writes.filter(row => row.keyPath === keyPath).at(-1)!.afterDigest);
+    expect(pair[0]).toBeDefined(); expect(pair[1]).toBe(pair[0]); // one governed publish: both changes carry the same resulting layer digest
     output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
     expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
+    // A binding left stale by an older build still names its login's connection (the login rule a Run's pin uses), never "-".
+    const staleRegistry = structuredClone(rebound) as { admission: { registry: Registry } };
+    (boundTemplate(staleRegistry.admission.registry).parameters['worker'] as { profileDigest: string }).profileDigest = 'f'.repeat(64);
+    await writeFile(path, JSON.stringify(staleRegistry)); platform.clearConfigCache();
+    output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
+    expect(JSON.parse(output).profiles[0]).toMatchObject({ connection: profile.id });
+    await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
     // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,
       readHeadlessLogins: readConfiguredHeadlessLogins, inspectModelActivation: inspectConfiguredModelActivation };

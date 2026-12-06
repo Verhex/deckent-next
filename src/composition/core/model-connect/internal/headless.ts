@@ -2,15 +2,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { DEFAULT_DELEGATED_CLASSES, executionRegistrySchema, type ModelConnectCommand, type ModelInvocationProfile } from '#domain/index.js';
+import { DEFAULT_DELEGATED_CLASSES, executionRegistrySchema, type ExecutionRegistry, type ModelConnectCommand, type ModelInvocationProfile } from '#domain/index.js';
 import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, modelInvocationProfileDigest, prepareSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
 import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConnectionAdapter, headlessOwnedLoginDir, localPrincipalChannel, localPrincipalPeer,
   bindCapacityResource, headlessCapacityBinding, invocationCapacityResource, nativeCliAgent, openSqliteLedger, openSqliteLedgerReadOnly, readHeadlessSealedVersion,
-  prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, nativeCodingTemplateWorker, type HeadlessLoginResult,
+  prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, rebindNativeCodingTemplate, type HeadlessLoginResult,
   type ProviderConnectKind } from '#adapters/index.js';
-import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
-import { snapshotConfiguredConfig } from '#composition/core/config/index.js';
-import { configureNativeCodingTemplate } from '#composition/core/native-coding/index.js';
+import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
 import { headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
   resolveGlobalScopePaths, resolveProductLayout, type ConfigLoadOptions } from '#platform/index.js';
@@ -152,33 +150,41 @@ export async function loginConfiguredHeadless(command: HeadlessLoginCommand, opt
   const stateDir = join(stateRoot(env), 'headless', `login-${createHash('sha256').update(configDir).digest('hex').slice(0, 16)}`);
   return runHeadlessLogin({ family, stateDir, configDir, owned: configDir === owned, executable: command.executable, sso: command.sso === true, loginMethod: command.loginMethod, env, now: Date.now, isolation: configuredBubblewrap(options) });
 }
-/** Each configured invocation profile's digest before a connect writes (id → digest), for `rebindConsentWorkers`. */
-export async function invocationProfileDigests(projectRoot: string, options: ConfigLoadOptions): Promise<ReadonlyMap<string, string>> {
-  const { effective } = await snapshotConfiguredConfig(projectRoot, { ...options, heal: false });
-  return new Map(configuredInvocationProfiles(effective).map(profile => [profile.id, modelInvocationProfileDigest(profile)]));
-}
+/** The profile fields a consent change may move: the consent itself, the profile's version, and the response limit every connect narrows again from
+ * the installation's current result frames. Everything else (reference, catalog binding, protocol, login, state dir, other limits) must be equal. */
+const consentBasis = (profile: ModelInvocationProfile, definition: NativeCliHeadlessDefinition) => ({ ...profile, version: 0, limits: { ...profile.limits, responseMaxBytes: 0 },
+  adapter: { ...profile.adapter, definition: { ...definition, delegatedUse: null } } });
 /**
- * Owner 2026-12-06: a reconnect that changed only a login's consent also moves each coding-template work kind bound to that rewritten profile
- * onto it, through the existing template writer (`coding template --connection <id> --apply`, same witness and registry write). A kind from an
- * authored profile, another login, or a profile whose definition changed beyond its consent is left as it is. The caller keeps its connect result
- * when this write is refused: the old binding still runs on the login's current profile (the Run pins that login's profile for its model).
+ * Owner 2026-12-06 (kept after REVISE 3999): the admission registry this connect's profile write also publishes, or null. A coding-template kind
+ * moves only when its binding names exactly a profile this write changes in its consent alone (same scope, login, catalog binding and fields);
+ * the template keeps its limits, invocation and dependency layout, and the kind keeps its own fields (`workspaceDelivery`). `document` is the
+ * layer the profiles are written to; the caller publishes both with that layer's digest, so a concurrent change refuses the whole write.
  */
-export async function rebindConsentWorkers(projectRoot: string, options: ConfigLoadOptions, before: ReadonlyMap<string, string>,
-  write: typeof configureNativeCodingTemplate = configureNativeCodingTemplate): Promise<void> {
-  const { effective } = await snapshotConfiguredConfig(projectRoot, { ...options, heal: false });
-  const registry = executionRegistrySchema.safeParse(effective.admission?.registry);
-  if (!registry.success) return;
-  const profiles = configuredInvocationProfiles(effective);
-  for (const kind of registry.data.kinds) {
+export function consentBindingRegistry(document: Readonly<Record<string, unknown>>, nextProfiles: unknown, scopeId: string): ExecutionRegistry | null {
+  const registry = executionRegistrySchema.safeParse((document['admission'] as { registry?: unknown } | undefined)?.registry);
+  if (!registry.success) return null;
+  const before = configuredInvocationProfiles(document as never), moved = new Map<string, Readonly<{ profile: ModelInvocationProfile; old: NativeCliHeadlessDefinition; next: NativeCliHeadlessDefinition }>>();
+  for (const profile of configuredInvocationProfiles({ provider_invocation_profiles: nextProfiles } as never)) {
+    const old = before.find(row => row.id === profile.id), was = old && nativeCliHeadlessDefinitionSchema.safeParse(old.adapter.definition).data;
+    const is = nativeCliHeadlessDefinitionSchema.safeParse(profile.adapter.definition).data;
+    if (!old || !was || !is || profile.scopeId !== scopeId || old.scopeId !== scopeId || isDeepStrictEqual(was.delegatedUse, is.delegatedUse)
+      || !isDeepStrictEqual(consentBasis(old, was), consentBasis(profile, is))) continue;
+    moved.set(modelInvocationProfileDigest(old), { profile, old: was, next: is });
+  }
+  if (!moved.size) return null;
+  const profiles = [...registry.data.profiles];
+  let changed = false;
+  const kinds = registry.data.kinds.map(kind => {
     const template = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const binding = template && isNativeCodingTemplate(template) ? nativeCliWorkerBindingSchema.safeParse(template.parameters['worker']).data : undefined;
-    const id = binding && [...before].find(([, digest]) => digest === binding.profileDigest)?.[0], now = profiles.find(row => row.id === id);
-    const parsed = now && nativeCliHeadlessDefinitionSchema.safeParse(now.adapter.definition).data;
-    if (!template || !binding || !now || !parsed || modelInvocationProfileDigest(now) === binding.profileDigest || now.protocol.family !== binding.protocolFamily) continue;
-    const { delegatedUse: was, ...kept } = binding.definition, { delegatedUse: is, ...current } = parsed;
-    if (isDeepStrictEqual(was, is) || !isDeepStrictEqual(kept, current)) continue;
-    const parameters = template.parameters as { invocation?: { discovery?: { mode?: 'disabled' | 'repository' } }; dependencyLayout?: unknown };
-    await write(projectRoot, { provider: nativeCodingTemplateWorker(template).provider, kind: kind.kind, connection: now.id, apply: true,
-      ...(parameters.invocation?.discovery?.mode ? { discovery: parameters.invocation.discovery.mode } : {}), ...(parameters.dependencyLayout ? { nodeDependencies: true } : {}) }, options);
-  }
+    const target = binding && moved.get(binding.profileDigest);
+    if (!template || !binding || !target || target.profile.protocol.family !== binding.protocolFamily || !isDeepStrictEqual(binding.definition, target.old)) return kind;
+    const rebound = rebindNativeCodingTemplate(template, { ...binding, profileDigest: modelInvocationProfileDigest(target.profile), definition: target.next });
+    if (!profiles.some(row => row.id === rebound.id && row.version === rebound.version)) profiles.push(rebound);
+    changed = true;
+    return { ...kind, profile: { id: rebound.id, version: rebound.version } };
+  });
+  if (!changed) return null;
+  const next = { ...registry.data, profiles, kinds };
+  return executionRegistrySchema.parse({ ...next, revision: `coding-template-${createHash('sha256').update(JSON.stringify(next)).digest('hex')}` });
 }

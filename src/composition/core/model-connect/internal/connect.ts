@@ -11,7 +11,7 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredModelInvocationDeliverySurfaces } from '#composition/core/model-invocation/index.js';
 import { activateConfiguredWorkerModel, carryConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelActivation, inspectConfiguredModelCatalog, inspectConfiguredStaleActivations } from '#composition/core/model-activation/index.js';
 import { listConfiguredConnectionModels, discoverConfiguredConnectionModel, type ModelDiscoveryHost } from './discovery.js';
-import { headlessConnectPorts, invocationProfileDigests, rebindConsentWorkers } from './headless.js';
+import { consentBindingRegistry, headlessConnectPorts } from './headless.js';
 import { connectAuthority } from './connect-authority.js';
 import { inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -142,7 +142,10 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
           currency: registry.profileDefaults.currency, existing: profile.adapter.definition }) : null;
         // submit can reject after publication (e.g. backup pruning); a rejection alone proves no rollback.
         if (change.keyPath === 'provider_invocation_profiles') connectPhase = 'profile-write-started';
+        // A consent rewrite and the work-kind bindings it moves are one governed publish of the written layer (all or nothing).
+        const bindings = cli && change.keyPath === 'provider_invocation_profiles' ? consentBindingRegistry(observed![change.layer], change.value, scopeId) : null;
         const outcome = target && profile ? await config.submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
+          : bindings ? await config.submitConsentBindings(input, { ...input, keyPath: 'admission.registry', value: bindings, commandId: `${input.commandId}.bindings` })
           : await config.submit('set', input);
         if (outcome.status === 'applied') own = { layer: change.layer, digest: outcome.result.afterDigest };
         if (change.keyPath === 'provider_invocation_profiles' && outcome.status === 'applied') connectPhase = 'profile-written';
@@ -177,9 +180,8 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
       async keyStored(name) { if (!host.listSecretNames) return null; try { return (await host.listSecretNames(projectRoot, options)).names.includes(name); } catch { return null; } },
       service: () => configServiceState(projectRoot, options, host.describeService),
     });
-    const before = cli ? await invocationProfileDigests(projectRoot, options) : null, result = await app.connect(input);
+    const result = await app.connect(input);
     if (result.status !== 'connected') return result;
-    if (before) await rebindConsentWorkers(projectRoot, options, before).catch(() => undefined); // a refused rebind keeps the connect and the old binding
     const stale = await staleActivations(projectRoot, result, options);
     return Object.freeze({ ...result, ...(stale.length ? { staleActivations: stale } : {}),
       ...(result.tariff === 'published' ? { budget: await connectBudget(projectRoot, result.scopeId, options) } : {}) });

@@ -72,7 +72,11 @@ function preparationShape(input: unknown, locale: Locale): void {
 
 /** The connection binding a coding profile names (a v2 template's `worker`, a connected worker's wrapper `binding`): one reader for list and template. */
 const workerBinding = (profile: ExecutionProfileDefinition | undefined) => (profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID
-  ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data?.binding : profile?.parameters['worker']) as { profileDigest?: string; connectionId?: string } | undefined;
+  ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data?.binding : profile?.parameters['worker']) as { profileDigest?: string; connectionId?: string; protocolFamily?: string;
+    definition?: { ownerUid?: unknown; configDir?: unknown; executable?: unknown } } | undefined;
+/** The login a binding or profile runs on (owner uid, login dir, executable): the rule a Run's pin uses to find the login's current profile. */
+const loginOf = (definition: unknown) => { const value = definition as { ownerUid?: unknown; configDir?: unknown; executable?: unknown } | null | undefined;
+  return value ? JSON.stringify([value.ownerUid, value.configDir, value.executable]) : null; };
 /** The coding profiles task kinds run on: kind, profile, provider and CLI pin, image. Read from the admission registry only. */
 function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly Connection[]) {
   const registry = executionRegistrySchema.safeParse(config.admission?.registry);
@@ -81,7 +85,9 @@ function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly
   return registry.data.kinds.map(kind => {
     const profile = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const worker = workerBinding(profile);
-    const connection = worker ? (worker.profileDigest ? byDigest.get(worker.profileDigest)?.id : undefined) ?? worker.connectionId ?? null : null;
+    // A binding older than its login's current profile still runs on that login (the Run pins it), so it names that login's connection.
+    const sameLogin = worker && connections.find(row => row.protocol.family === worker.protocolFamily && loginOf(row.adapter.definition) === loginOf(worker.definition))?.id;
+    const connection = worker ? (worker.profileDigest ? byDigest.get(worker.profileDigest)?.id : undefined) ?? sameLogin ?? worker.connectionId ?? null : null;
     const pin = pins.find(item => item.profile.id === kind.profile.id && item.profile.version === kind.profile.version);
     return { kind: kind.kind, profile: { id: kind.profile.id, version: kind.profile.version }, provider: pin?.provider ?? null, cliVersion: pin?.cliVersion ?? null,
       imageId: worker ? null : pin?.imageId ?? null, runtime: worker ? 'subscription' as const : 'container' as const, connection };

@@ -94,6 +94,13 @@ export class ConfigApplication {
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
     return this.submitChanges('set', [{ ...input, expect: snapshot.digest }, ...capabilityProfileChange(snapshot, input, target)]);
   }
+  /** Trusted connect composition only: a consent rewrite of the invocation profiles and the work-kind bindings it moves share one governed publish
+   * on one layer (every change is policy-checked, witnessed and audited; all apply or none). */
+  async submitConsentBindings(input: ConfigWriteInput, bindings: ConfigWriteInput): Promise<ConfigChangeOutcome> {
+    if (input.keyPath !== 'provider_invocation_profiles' || bindings.keyPath !== 'admission.registry' || bindings.layer !== input.layer || bindings.expect !== input.expect)
+      throw new ConfigApplicationError('CONFIG_LAYER_INVALID'); // a composition misuse: exactly this pair, one layer and one digest
+    return this.submitChanges('set', [input, bindings]);
+  }
   private async submitChanges(action: 'set' | 'unset', inputs: readonly ConfigWriteInput[], proposal = false): Promise<ConfigChangeOutcome> {
     const input = inputs[0]!;
     const unset = action === 'unset', approvals = this.authority.approvals;
