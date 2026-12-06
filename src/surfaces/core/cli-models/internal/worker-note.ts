@@ -1,12 +1,13 @@
 import { t, type Locale } from '#platform/index.js';
 import { executionRegistrySchema, nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID, type ModelConnectResult } from '#domain/index.js';
 import { isDeepStrictEqual } from 'node:util';
-import { ModelBindingApplication, affectedToolchainProfiles, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
+import { ModelBindingApplication, affectedToolchainProfiles, configuredInvocationProfiles, modelInvocationProfileDigest, templateConnectionScope } from '#engine/index.js';
 /** After a connect: `bound`, a work kind runs on the connected login; `pinned`, the admission registry holds any work kind's CLI pin; `stale`, the
  * kinds on the connected login whose recorded binding names an older profile of it (this connect did not move them), each with its proven targets. */
 export type ConnectWorkerFacts = Readonly<{ bound: boolean; pinned: boolean; stale?: readonly Readonly<{ kind: string; targets: readonly string[]; scope?: string; elsewhere?: boolean }>[];
-  /** The connected profile's own login executable and the exact model id, so a consent step names only that model (never every model). */
-  executable?: string; model?: string }>;
+  /** The consent step's source: ONE verified profile (the result's reference in its scope) with its exact model id, login (executable, login dir)
+   * and its own current consent classes; or what could not be verified, in which case no exact command is printed. */
+  consent?: Readonly<{ model: string; executable: string; configDir: string; owned: boolean; classes: readonly string[] }> | Readonly<{ missing: 'profile' | 'catalog' }> }>;
 /** Whether a registered work kind runs on this login dir (a coding template's `worker` binding or a connected worker's wrapper `binding`). */
 export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, configDir: string): boolean {
   const registry = executionRegistrySchema.safeParse((config['admission'] as { registry?: unknown } | undefined)?.registry);
@@ -22,11 +23,20 @@ export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, con
 export const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 /** The facts `connectWorkerNote` and `connectBindingNotes` need, read from the configuration after the connect. */
 export async function connectWorkerFacts(config: Readonly<Record<string, unknown>>, result: ModelConnectResult): Promise<ConnectWorkerFacts> {
-  const own = result.cli ? configuredInvocationProfiles(config as never).find(row => row.scopeId === result.scopeId && isDeepStrictEqual(row.reference, result.reference)) : undefined;
-  const executable = (own?.adapter.definition as { executable?: unknown } | undefined)?.executable;
-  const declared = own ? await new ModelBindingApplication({ read: async () => (config as { provider_catalog?: unknown }).provider_catalog as never }).inspect(own.reference).catch(() => null) : null;
   return { bound: result.cli ? workerKindOnLogin(config, result.cli.configDir) : false, pinned: affectedToolchainProfiles(config as never).length > 0, stale: await staleBindings(config, result),
-    ...(typeof executable === 'string' ? { executable } : {}), ...(declared?.status === 'declared' ? { model: declared.definition.model.nativeId } : {}) };
+    ...(result.cli ? { consent: await consentSource(config, result) } : {}) };
+}
+/** The consent step's single source: the profile of the result's own reference in its scope (a bulk connect rewrites a shared `cli` field per model,
+ * so it is never read), its catalog native id, its login and its own `delegatedUse.classes`, verified together. */
+async function consentSource(config: Readonly<Record<string, unknown>>, result: ModelConnectResult): Promise<NonNullable<ConnectWorkerFacts['consent']>> {
+  const own = configuredInvocationProfiles(config as never).find(row => row.scopeId === result.scopeId && isDeepStrictEqual(row.reference, result.reference));
+  const definition = own?.adapter.definition as { executable?: unknown; configDir?: unknown; delegatedUse?: { classes?: unknown } | null } | undefined;
+  if (!own || typeof definition?.executable !== 'string' || typeof definition.configDir !== 'string') return { missing: 'profile' };
+  const declared = await new ModelBindingApplication({ read: async () => (config as { provider_catalog?: unknown }).provider_catalog as never }).inspect(own.reference).catch(() => null);
+  if (declared?.status !== 'declared' || declared.binding.digest !== own.bindingDigest) return { missing: 'catalog' };
+  const classes = Array.isArray(definition.delegatedUse?.classes) ? definition.delegatedUse.classes.filter((value): value is string => typeof value === 'string') : [];
+  return { model: declared.definition.model.nativeId, executable: definition.executable, configDir: definition.configDir,
+    owned: result.cli?.configDir === definition.configDir && result.cli.owned === true, classes };
 }
 /**
  * The effective configuration (both layers) after the connect: the kinds on the connected login whose recorded binding names no current profile
@@ -45,7 +55,7 @@ async function staleBindings(config: Readonly<Record<string, unknown>>, result: 
   const login = (value: unknown) => { const definition = value as { ownerUid?: unknown; configDir?: unknown; executable?: unknown } | undefined;
     return JSON.stringify([definition?.ownerUid, definition?.configDir, definition?.executable]); };
   const stale: { kind: string; targets: string[]; scope?: string; elsewhere?: boolean }[] = [];
-  const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
+  const configured = templateConnectionScope(config as never); // the scope `coding template` resolves an id in
   for (const kind of registry.data.kinds) {
     const template = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const binding = template?.parameters['worker'] as { profileDigest?: unknown; protocolFamily?: unknown; definition?: { sourceBinding?: { scopeId?: unknown } } } | undefined;
@@ -75,10 +85,14 @@ export function connectBindingNotes(facts: ConnectWorkerFacts | null, locale: Lo
 /** What a subscription connect means for workers: one-shot only while no work kind has a CLI pin at all (and, without AI actors in the login's
  * consent, the consent step too), the existing pinned-CLI wording once one has, and a warning for a bound kind its consent now refuses. */
 export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWorkerFacts | null, locale: Locale): string | null {
-  // The step names this model and its login (executable, login dir), so it never changes another model's consent the way a pull would.
-  const cli = result.cli, consent = cli && !cli.delegate.includes('ai') ? t('headless.connect.workerConsent', { command: ['deckent', 'models', 'connect', '--scope', result.scopeId,
-    '--connection', result.connection, '--model', facts?.model ?? result.reference.modelId, ...(facts?.executable ? ['--executable', facts.executable] : []),
-    ...(cli.owned ? [] : ['--config-dir', cli.configDir]), '--delegate', ['ai', ...cli.delegate].join(',')].map(shellWord).join(' ') }, locale) : null;
+  // Every field of the step comes from ONE verified profile (model, login, its own current classes), so it never changes another model's consent.
+  // Unverified (unreadable configuration or catalog, no profile), no exact command is printed, only what is missing.
+  const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, missing = facts ? facts.consent && 'missing' in facts.consent ? facts.consent.missing : null : 'config';
+  const withoutAi = source ? !source.classes.includes('ai') : result.cli ? !result.cli.delegate.includes('ai') : false;
+  const consent = !withoutAi ? null : source ? t('headless.connect.workerConsent', { command: ['deckent', 'models', 'connect', '--scope', result.scopeId, '--connection', result.connection,
+    '--model', source.model, '--executable', source.executable, ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', [...new Set(['ai', ...source.classes])].join(',')]
+    .map(shellWord).join(' ') }, locale) : t('headless.connect.workerConsentUnverified', { missing: missing === 'config' ? t('headless.connect.consentMissing.config', {}, locale)
+      : missing === 'catalog' ? t('headless.connect.consentMissing.catalog', {}, locale) : t('headless.connect.consentMissing.profile', {}, locale) }, locale);
   // An unreadable configuration (null) makes no claim about work kinds: neither the one-shot steps nor the bound-kind warning.
   if (result.worker === 'image-required') return [!facts ? t('headless.connect.workerUnknown', {}, locale) : facts.bound || facts.pinned ? t('models.connect.workerImageRequired', {}, locale)
     : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ');

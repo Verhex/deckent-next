@@ -1499,7 +1499,8 @@
         "src/capabilities/core/native-agent-execution",
         "src/domain/core/run",
         "src/domain/core/worker-event",
-        "src/engine/core/toolchain-currency"
+        "src/engine/core/toolchain-currency",
+        "src/engine/core/model-use"
       ],
       "plan": "SURFACES",
       "ink": false

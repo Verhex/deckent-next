@@ -260,7 +260,12 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const crossLayer = await h.connect('k29-global', { delegate: ['ai', 'system'] });
     expect(JSON.parse(await readFile(globalPath, 'utf8')).provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai', 'system']);
     const crossFacts = await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer);
-    expect(crossFacts).toMatchObject({ stale: [{ kind: 'coding', targets: [profile.id] }] }); expect(connectBindingNotes(crossFacts, 'tr')[0]).toContain(`--connection ${profile.id} --kind coding --apply`);
+    expect(crossFacts).toMatchObject({ stale: [{ kind: 'coding', targets: [profile.id] }] }); expect(crossFacts.stale![0]).not.toHaveProperty('elsewhere');
+    // The repair command follows the writer's scope rule: the service identity's scope first, then the terminal's.
+    const loaded = await platform.loadConfig(h.f.project, { env: h.f.env }) as Record<string, unknown> & { service: { identity: object | null }; terminal: object };
+    const scoped = (identity: string, terminal: string) => ({ ...loaded, service: { ...loaded.service, identity: { ...loaded.service.identity, scopeId: identity } }, terminal: { ...loaded.terminal, scopeId: terminal } });
+    expect((await connectWorkerFacts(scoped('scope', 'other'), crossLayer)).stale![0]).not.toHaveProperty('elsewhere');
+    expect((await connectWorkerFacts(scoped('other', 'scope'), crossLayer)).stale![0]).toMatchObject({ elsewhere: true, scope: 'scope' }); expect(connectBindingNotes(crossFacts, 'tr')[0]).toContain(`--connection ${profile.id} --kind coding --apply`);
     // The named repair moves only the binding: the kind keeps its fields, the template its persona and limits; the note then disappears.
     await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person);
     const repaired = JSON.parse(await readFile(path, 'utf8')) as { admission: { registry: Registry } };
