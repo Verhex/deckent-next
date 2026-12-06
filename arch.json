@@ -2489,7 +2489,9 @@
         "src/composition/core/model-use",
         "src/engine/core/model-use",
         "src/adapters/core/native-cli-headless",
-        "src/adapters/core/setup-detect-coding"
+        "src/adapters/core/setup-detect-coding",
+        "src/engine/core/provider-catalog",
+        "src/composition/core/model-connect"
       ],
       "plan": "PROVIDERS"
     },

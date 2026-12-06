@@ -135,7 +135,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
 type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; apply: boolean; digest?: string };
 export type CodingTemplateHandler = (root: string, input: TemplateRequest,
   options: ConfigLoadOptions) => Promise<{ status: 'preview' | 'applied' | 'unchanged'; profile: ExecutionProfileDefinition; kind: unknown;
-    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } } }>;
+    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: { status: string; code?: string } }>;
 type TemplateResult = Awaited<ReturnType<CodingTemplateHandler>>;
 type DependencyDigests = Readonly<{ listDigest: string; lockfileDigest: string }>;
 type PreparedDependencies = { kind: 'prepared'; written?: string; project: string; workTarget: string; platform: string; layout: typeof NATIVE_NODE_DEPENDENCY_LAYOUT;
@@ -302,7 +302,7 @@ function unadmittedImage(error: unknown, config: DeckentConfig, request: { provi
     images: images.map(image => imageLabel(image, pins, request.provider)).join('; '), kind: request.kind, admitted: images[0]! } });
 }
 const output = (result: TemplateResult) => ({ schemaVersion: 1 as const, status: result.status, profile: result.profile, kind: result.kind,
-  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}) });
+  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) });
 function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf): string[] {
   const parameters = value.profile.parameters as { docker?: { imageId?: string }; invocation?: { provider?: string; cliVersion?: string; discovery?: { mode?: string } } };
   const worker = workerBinding(value.profile);
@@ -318,7 +318,8 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
       : discovery === 'repository' ? [t('clisetup.coding.result.discovery.repository', {}, locale)] : []),
     ...(dependencies ? [t('coding.dependencies.template', { ...NATIVE_NODE_DEPENDENCY_LAYOUT, target: config.execution?.workTargets?.targets[0]?.path ?? '.' }, locale)] : []),
     t('clisetup.coding.result.registry', { revision: value.registryRevision }, locale),
-    ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : [])];
+    ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : []),
+    ...(value.workerActivation?.status === 'failed' ? [t('setup.work.activationFailed', { code: value.workerActivation.code ?? '-' }, locale)] : [])];
 }
 function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean): string {
   const head = value.status === 'preview' ? t('cli.coding.template.preview', {}, locale)

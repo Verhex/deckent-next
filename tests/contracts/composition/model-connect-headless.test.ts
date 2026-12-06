@@ -282,8 +282,15 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(await readFile(path, 'utf8')).toBe(unbound);
     expect((await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).execution)
       .toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
+    // Owner 2026-12-06 (153): an apply without the person's witness (an AI or MCP actor) writes neither the binding nor any worker activation.
+    const channelActivation = async () => (await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope', channelId: codexSeed.providers[0]!.id }, options))
+      .channels.find(row => row.channelId === codexSeed.providers[0]!.id)?.activation ?? null;
+    await expect(initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...noDocker, witness: { attest: async () => false } })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect(await channelActivation()).toBeNull();
     const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker);
     expect(first.status).toBe('applied'); expect(first.profile.parameters['docker']).not.toHaveProperty('imageId');
+    // Owner 2026-12-06 (activation, 139): binding the kind to the connection also turns that login's connected model on for workers, through connect.
+    expect(first).toMatchObject({ workerActivation: { status: 'written' } }); expect(await channelActivation()).toMatchObject({ state: 'active' });
     expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ execution: first.execution, admission: { registry: first.registry } });
     // A current binding whose Git setting is missing (unset after the apply) is still work: written, never reported "current" over it.
     const { execution: _written, ...bare } = JSON.parse(await readFile(path, 'utf8')); void _written; await writeFile(path, JSON.stringify(bare)); platform.clearConfigCache();
@@ -310,7 +317,8 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'coding-template-proposal-changed' } });
     expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('execution');
     await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
-    // D2: registry setup is not worker activation. Observation never changes either catalog activation.
+    // The binding activates only the models this scope connected on that login: the small class's candidate was never connected, so it stays a
+    // named step. Observation never changes either catalog activation.
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });
     const stage = planSetup(observedWorker.observation, { schemaVersion: 2, values: {} }, observedWorker.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
     expect(stage.state).toBe('blocked');
