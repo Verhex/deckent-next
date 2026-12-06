@@ -26,6 +26,8 @@ export async function initRegistryCommand(argv: readonly string[], context: Inst
   let result;
   try { result = await context.initializeNativeCodingRegistry(root, input, { env, heal: false }); }
   catch (error) {
+    if (isCodedError(error, 'EXECUTION_NOT_CONFIGURED') && error.params?.['reason'] === 'git-missing')
+      throw ErrorRegistry.createError(error.code, { cause: error, locale, suggestion: t('setup.execution.gitMissingNext', {}, locale) });
     if (!input.apply && isCodedError(error, 'INITIAL_REGISTRY_EXISTS')) {
       emit({ schemaVersion: 1, status: 'exists' }, { json: flags.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}),
         render: () => t('cli.init.registry.exists', {}, locale) }); return;

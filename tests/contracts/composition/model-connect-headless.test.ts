@@ -275,12 +275,21 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     await expect(initializeNativeCodingRegistry(h.f.project, init, options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_IMAGE_REQUIRED' });
     // Owner 2026-12-06: on an install without `execution`, the connected kind's witnessed apply also writes the Git-only setting /setup writes, in one publish.
     const { execution: _gitOnly, ...noExecution } = config; void _gitOnly; await writeFile(path, JSON.stringify(noExecution)); platform.clearConfigCache();
-    const noDocker = { ...person, detect: async () => { throw new Error('no detection without Docker'); } };
+    const noDocker = { ...person, detect: async () => { throw new Error('no detection without Docker'); } }, unbound = await readFile(path, 'utf8');
+    // Without a detectable Git nothing is written (not a registry alone reported applied); the surface names the person step.
+    await expect(initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...noDocker, git: async () => null }))
+      .rejects.toMatchObject({ code: 'EXECUTION_NOT_CONFIGURED', params: { reason: 'git-missing' } });
+    expect(await readFile(path, 'utf8')).toBe(unbound);
     expect((await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).execution)
       .toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
     const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker);
     expect(first.status).toBe('applied'); expect(first.profile.parameters['docker']).not.toHaveProperty('imageId');
     expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ execution: first.execution, admission: { registry: first.registry } });
+    // A current binding whose Git setting is missing (unset after the apply) is still work: written, never reported "current" over it.
+    const { execution: _written, ...bare } = JSON.parse(await readFile(path, 'utf8')); void _written; await writeFile(path, JSON.stringify(bare)); platform.clearConfigCache();
+    expect(await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).toMatchObject({ status: 'preview', execution: first.execution });
+    expect(await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker)).toMatchObject({ status: 'applied', execution: first.execution });
+    expect(JSON.parse(await readFile(path, 'utf8')).execution).toEqual(first.execution);
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
@@ -293,6 +302,13 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(repairs.find(row => row.id === 'execution:worker-settings')).toMatchObject({ state: 'ready',
       operation: { id: 'config.set', input: { keyPath: 'execution', value: { git: { gitExecutable: expect.any(String) } } } } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'repair' }, options)).execution).toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
+    // The missing setting is work even when the binding is already in place: neither command reports "current"/"unchanged" over it.
+    const same = await configureNativeCodingTemplate(h.f.project, request, options);
+    expect(same).toMatchObject({ status: 'preview', execution: { git: {} } });
+    // The approved proposal binds the Git value too: another Git at apply time is a changed proposal (re-preview), and nothing is written.
+    await expect(configureNativeCodingTemplate(h.f.project, { ...request, apply: true, digest: same.digest }, options, { ...person, git: async () => '/opt/other/git' }))
+      .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'coding-template-proposal-changed' } });
+    expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('execution');
     await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
     // D2: registry setup is not worker activation. Observation never changes either catalog activation.
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });
