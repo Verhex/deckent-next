@@ -1600,3 +1600,30 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 - **Çıktı sonu, yalıtım alanında süreç ağacının çıkışıdır (238, 2026-12-06)**
 
   Üretimde çıktı sonu, yalıtım alanındaki süreç ağacının çıkması demektir. CLI'nin çıktısını kapatıp çalışmayı sürdürdüğü uç durum bilinen bir sınırdır: bekletilen çağrı tur zaman aşımında bilinmeyen sonuçla biter ve araç hiç çalışmaz. Ayrı bir çıktı kanalı seçilmedi.
+
+<a id="owner-kararlari-2026-12-07-beta22"></a>
+## Owner kararları — 2026-12-07: ilk işçi yolculuğu, ajan işletim sistemi yönü ve paralel işçiler
+
+- **Kabul yürüyüşünün bulguları bu turda kapanır (239, 2026-12-07)**
+
+  Temiz kurulumdan ilk işçi görevine giden yolculuğun kabul yürüyüşündeki bulgular beta.2.2'de düzeltilir; düzeltmelerden sonra iki kol yeni birleşimde yeniden yürünür. Bir işçinin araç onayı, o terminal oturumunun başlattığı bir Run'a aitse mevcut onay kartını kendiliğinden açar; kart, tanık ve karar yolu aynı kalır, yeni yetki eklenmez.
+
+- **Yön: deckent bir ajan işletim sistemidir (240, 2026-12-07)**
+
+  deckent tek işçi yürüten bir katman değildir. Hedef, 10–30 ajanın paralel çalıştığı, kendini geliştiren bir hafızası, göreve göre en iyi skill ve ajan eşleşmesi, başarı ve başarısızlık puanlaması ve kurum seviyesinde güvenliği olan bir yapıdır. Bunların hepsi kişiye düz sohbetle ulaşır. Kabul, 6, 8, 10 ve 15 işçilik havuzlarla ve aynı anda çalışan iki kişilik bir şirketle (8 ve 6 ajan, sistem yüküne göre) ölçülür. deckent, N1 ve ana yüzeyler üzerinden kendini geliştirir; kişi yetkiyi verir, yükü deckent taşır.
+
+- **beta.2.2 düzeltme turundan sonra çıkar (241, 2026-12-07)**
+
+  beta.2.2, ilk işçi düzeltme turu ve yeniden yürüyüşten sonra çıkar. Giriş başına paralel işçiler (P1) ve ölçek yürüyüşü (P2) beta.2.3'ün ilk işidir.
+
+- **Giriş başına işçi sınırı ölçerek artar (242, 2026-12-07)**
+
+  Bir abonelik girişinin aynı anda çalıştıracağı işçi sayısı girişe göre ayarlanır; yalnız kişi, işaretsiz bir terminalde değiştirir. Gerçek Codex girişi 4 ile başlar, kota ve hata izlenerek 6–8'e çıkar; 15'lik havuz sahte CLI ile sınanır. Ön koşul: aynı girişte N oturumun oturum yenilemesini bozmadığı gerçek CLI'de ölçülür; bozuyorsa kilit yalnız yenileme sırasında tutulur ya da P1 durur. Sohbet ve Brain tek yuvada kalır (141, 144).
+
+- **İki kişilik şirket için ara düzen şimdi (243, 2026-12-07)**
+
+  Aynı makinede ikinci bir işletim sistemi kullanıcısı açılır; her kişinin kendi kurulumu, havuzu ve girişi olur (A: Codex, 8 ajan; B: Claude Team ya da API anahtarı, 6 ajan). Kullanıcıyı açan sudo komutunu owner kendi terminalinde çalıştırır. Gerçek ortak kurulum (P3b: kişiler arası defter, Run sahibine göre giriş, kişi başına havuz payı) beta.2.3 ya da beta.2.4'te ayrı tasarım ve kanun denetimiyle gelir; Core sözleşmesi Enterprise paketinden ayrı tutulur.
+
+- **Önce öğrenme haritası, beta.2.3'te (244, 2026-12-07)**
+
+  Ajan çeşitliliği, puanların atamaya geri bağlanması ve evrilen hafıza (P4) beta.2.3'te, N1'in deckent'i paralel ajanlarla geliştirmesinden (P5) önce kartlara dökülür.
