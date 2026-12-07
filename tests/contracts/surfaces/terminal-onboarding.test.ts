@@ -532,6 +532,29 @@ it('A62: first work is never a setup step; the separate welcome routes describe,
       expect(intent).toMatchObject({ destination: 'chat', scopeId: 's', folder: 'orders', intent: choice === 'first' ? 'Faturaları özetle' : t(choice === 'scan' ? 'onboarding.welcome.scanPrompt' : 'onboarding.welcome.describePrompt', {}, 'tr') });
     } finally { stdin.destroy(); stdout.destroy(); }
   }
+  // Acceptance walk A3 (E6): on a real terminal the welcome's input wrapper pauses the TTY when it closes; the free-text card that opens next
+  // must still read every key (a reader attached in that same tick was never read again, and the terminal froze).
+  if (process.platform === 'win32') return;
+  const driver = String.raw`
+import json, os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+out, steps, end = b'', [(b"Let's start", b'\x1b[B'), (b'Briefly', b'\r'), (b'Write your own first task', b'Summarize the invoices'), (b'Summarize the invoices|', b'\r')], time.monotonic() + 15
+while time.monotonic() < end:
+    if steps and steps[0][0] in out: time.sleep(0.8); os.write(fd, steps.pop(0)[1])
+    if select.select([fd], [], [], 0.1)[0]:
+        try: chunk = os.read(fd, 65536)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+else: os.kill(pid, 9)
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode('utf8', 'replace'))
+`;
+  const { execFile } = await import('node:child_process'), { promisify } = await import('node:util'), { resolve } = await import('node:path');
+  const { stdout: screen } = await promisify(execFile)('python3', ['-c', driver, process.execPath, resolve('tests/fixtures/welcome-first-task.mjs')],
+    { timeout: 20_000, env: { ...process.env, TERM: 'xterm-256color', NO_COLOR: '1' } });
+  expect(screen).toContain('{"intent":{'); expect(screen).toContain('"intent":"Summarize the invoices","destination":"chat"');
 });
 it('A62: onboarding follows the exact scoped billingAxis; subscription/local need no budget and metered API keeps its gate', async () => {
   const { onboardingNeedsBudget } = await import('../../../src/composition/core/setup/internal/onboarding-budget.js');

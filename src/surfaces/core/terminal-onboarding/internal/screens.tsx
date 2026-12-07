@@ -8,6 +8,7 @@ import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingUi } f
 import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, workerReadyStages } from './session.js';
 import { askOnboardingQuestion, type QuestionAnswer } from './question.js';
 import { welcomeScreen } from './first-task.js';
+export { welcomeScreen };
 import { guideScreen } from './guides.js';
 import { settleOnboardingReady } from './ready.js';
 import { firstCommitScreen } from './first-commit.js';
