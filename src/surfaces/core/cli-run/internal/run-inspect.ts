@@ -15,7 +15,7 @@ const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale
 
 type TaskView = RunView['tasks'][number];
 type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
-type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean }>;
+type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; tool?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
   const phases: Readonly<Record<TaskView['phase'], () => string>> = {
@@ -58,6 +58,9 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     t('cli.run.inspect.stateLabel', { phase: task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : phaseText(task.phase, locale) }, locale),
     ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
       return row.expired ? t('cli.run.inspect.approvalExpired', { approval }, locale) : t('cli.run.inspect.approvalUnanswered', { approval }, locale); }) : []),
+    // A4: a running task waiting for the person's tool approval says so, with where to answer it.
+    ...(task.phase === 'active' ? approvals.filter(row => row.taskId === task.id && !row.expired).map(row => t('cli.run.inspect.approvalWaiting',
+      { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
     ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
     ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale)] : []),

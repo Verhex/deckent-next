@@ -134,6 +134,8 @@
   "doctor.check.run.unknownAttempt": "{run} işi bekletildi ({code}) ve denemesinin sonucu bilinmiyor; bir havuz yerini tutuyor ve henüz onu boşaltan bir adım yok (kayıp işçi satırına bakın).",
   "doctor.summary.installationAttention": "Kurulum sağlığı: ilgi bekliyor",
   "doctor.firstWorker.blocked": "İlk işçi hazır değil ({reason}).",
+  "doctor.firstWorker.approvalWaiting": "{count} onayınız bekliyor; bir iş siz cevaplayana kadar havuz yerini tutuyor",
+  "doctor.firstWorker.approvalNext": "deckent içinde /approvals ya da deckent approval list",
   "doctor.firstWorker.unmeasured": "İlk işçinin hazır olup olmadığı ölçülemedi.",
   "doctor.firstWorker.ready": "İlk işçi hazır.",
   "doctor.aiExecution.present": "{scope} kapsamında {actor} için yapay zekâ yürütme izni var.",

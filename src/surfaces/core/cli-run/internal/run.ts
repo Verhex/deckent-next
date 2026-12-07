@@ -213,7 +213,7 @@ async function inspectRunAction(values: ReadonlyMap<string, string>, json: boole
   const result = await context.inspectRun(context.root ?? process.cwd(), { schemaVersion: 1, scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
   if (!result.run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });
   // L2: a failed task's cause when a worker tool approval of this Run was left unanswered (display only; an unreadable list adds no line).
-  const approvals = !json && context.listApprovals && result.run.tasks.some(task => task.phase === 'failed')
+  const approvals = !json && context.listApprovals && result.run.tasks.some(task => task.phase === 'failed' || task.phase === 'active')
     ? await workerApprovalsLeft(context.listApprovals, context.root ?? process.cwd(), { env: context.env ?? process.env }, scope.scopeId, runId).catch(() => []) : [];
   emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => renderRunInspect(data, locale, verbose, scopeLine(scope, locale), approvals) });
 }

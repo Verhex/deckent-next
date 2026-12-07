@@ -63,6 +63,8 @@ export interface DoctorCheckFacts {
   readonly poolStatus: 'ready' | 'drift' | 'unavailable' | 'unconfigured' | 'missing';
   readonly poolHeld?: boolean | undefined;
   readonly poolHasRoom?: boolean | undefined;
+  /** A4: approvals waiting for the person in this scope (monitor), so a full pool held by them names /approvals, not a pool wait. */
+  readonly approvalsWaiting?: number | undefined;
   readonly firstWorkerImage?: 'configured' | 'kind' | 'unmeasured' | null;
   /** I-S7: whether an execution section (worker image) and an admission registry are configured; absent → the pool status alone decides. */
   /** `connection` (R8b): execution is configured without Docker, so work runs on a connected subscription. */
@@ -407,6 +409,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     setupPool ? setupPool.join(' ') : t('doctor.firstWorker.poolNext', {}, locale))
     : f.poolHeld ? blocked(t('monitor.blocker.poolHeld', {}, locale), poolStatus)
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
+    : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
     : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)

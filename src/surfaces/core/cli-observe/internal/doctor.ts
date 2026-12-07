@@ -99,6 +99,7 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     nativePlugins: context.inspectNativePlugins && scopeId ? await context.inspectNativePlugins(root, scopeId, DOCTOR_NATIVE_PLUGIN_SCAN, options).catch(() => null) : null,
     pendingRoleModels: roles === null ? null : roles.models.filter(entry => entry.state === 'pending').map(entry => ({ modelId: entry.modelId, channelId: entry.channelId })),
     siwcConnections: context.inspectSiwcConnections && scopeId ? await context.inspectSiwcConnections(root, scopeId, options).catch(() => null) : null,
+    approvalsWaiting: monitor?.installs.flatMap(install => install.approvals ?? []).filter(approval => approval?.status === 'pending').length,
     // BeUser D-05: Runs parked with a typed failure code (progression failures, the crash-loop breaker), read from the ledger without the service.
     stuckRuns: monitor?.installs.flatMap(install => install.runs)
       .flatMap(run => {

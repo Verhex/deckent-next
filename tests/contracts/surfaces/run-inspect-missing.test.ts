@@ -46,6 +46,10 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot; nothing frees it yet. `deckent runtime describe` shows the held slot");
   expect(heldTr).toContain('henüz onu boşaltan bir adım yok'); expect(heldEn).not.toContain('run cancel'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
   expect(renderRunInspect({ run: { ...held, pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false)).not.toContain('keeps a pool slot');
+  // A4: a running task waiting for the person's tool approval says so, with where to answer it.
+  const asking = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [],
+    [{ taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false, tool: 'run_shell' }]);
+  expect(asking).toContain('Waiting for your approval of run_shell (51bb0000): answer it with /approvals in deckent, or `deckent approval list` in a terminal.');
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
 });
