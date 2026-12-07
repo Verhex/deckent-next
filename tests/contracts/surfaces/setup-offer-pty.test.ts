@@ -269,6 +269,8 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(run.status, run.output.slice(-3000)).toBe(0);
     const complete = run.output.indexOf('Installation complete.');
     expect(complete).toBeGreaterThan(run.output.indexOf('Starting permissions: applied'));
+    // Walk A5 #6: "Installation complete" already says deckent sets up the first job when it opens; no stale "no worker pool … open /setup" after it.
+    expect(run.output.slice(complete, run.output.indexOf('deckent workline'))).not.toContain('no worker pool is set up');
     expect(run.output.indexOf('deckent workline')).toBeGreaterThan(complete);
     expect(run.output.indexOf('deckent workline')).toBeLessThan(run.output.indexOf('Step 1/'));
     expect(run.output.lastIndexOf('deckent workline')).toBeGreaterThan(run.output.indexOf('Project instructions'));
