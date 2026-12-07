@@ -189,6 +189,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   bind-worker-…`) opens a new approval and again reports that it waits for approval. If the layer changes while that run is writing, it
   stops with `CONFIG_APPROVAL_STALE`. The work kind stays bound and nothing else is written. *Workaround:* have the new approval allowed,
   then run the same continuation command again; it previews against the current configuration.
+- **A second mid-turn Codex notice in one turn still parks the Run (beta.2.2).** Precondition: a Codex worker's turn sends two non-fatal
+  `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped item:error`);
+  the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`, and if a call was pending its attempt's
+  outcome is unknown and keeps a pool slot. `run inspect`, `deckent doctor` and the status line name the cause and the step.
+  *Workaround:* `deckent run cancel --scope <scope> --id <run>` settles the attempt and frees the slot; then start the work again with /do.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until
