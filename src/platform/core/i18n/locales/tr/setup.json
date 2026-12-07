@@ -57,6 +57,7 @@
   "cli.init.registry.applied": "İlk kabul kaydı oluşturuldu. {next}",
   "cli.init.registry.current": "İlk kabul kaydı zaten var ve bu istekle aynı; hiçbir şey yazılmadı. {next}",
   "cli.init.registry.nextPool": "Sıradaki: deckent init pool --scope {scope} --preview, ardından --apply.",
+  "cli.init.registry.summary": "{kind} iş türü {profile} profilinde. Tam kayıt: aynı komut --json ile.",
   "setup.stage.environment": "Ortam",
   "setup.stage.language": "Dil",
   "setup.stage.folder": "Klasör ve kapsam",
