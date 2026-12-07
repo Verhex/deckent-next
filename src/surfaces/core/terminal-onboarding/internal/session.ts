@@ -60,7 +60,7 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
       .filter(row => !completed.includes(row.id) && !deferred.has(row.id) && (focus === 'model' ? row.id === 'core:model'
         : focus !== 'workers' || row.kind === 'work' || row.kind === 'ready' || /^(work|execution):/u.test(row.id)));
-    // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done: the total never shrinks.
+    // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done; the total comes down only by folded steps (below).
     // Acceptance walk A3 (E9): a work card that offers a connected subscription also confirms the ready writes (R8f, one card) and needs no image
     // card, so neither is counted as a step of its own that the counter then skips. "Change" to a host CLI adds them back (the total may grow).
     const offersSubscription = steps.some(row => row.kind === 'work') && !snapshot.admittedProviders?.length && (snapshot.connections ?? []).some(row => !row.governedUse);

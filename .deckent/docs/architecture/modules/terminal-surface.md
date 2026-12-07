@@ -338,8 +338,10 @@ Market notes live in the private proof record `TERMINAL-UI-LANDSCAPE`.
   EN/TR catalog prompts and enter the ordinary chat queue; they propose configuration, with no new write authority. A model-less
   opening names `/provider` in one line. An unsent normal message remains a draft; no model card opens automatically. A historical
   first-task marker also suppresses the new welcome on later opens. A welcome alone is never counted as a pending `/setup` step.
-  **Step counter:** a session's "Step N/M" total never shrinks; a step that leaves the list unseen (the image card counted ahead for a
-  deferred work card) counts as done, so the last card always reads M/M.
+  **Step counter (acceptance walk A3, 2026-12-07):** a step that leaves the list unseen (the image card counted ahead for a deferred work
+  card) counts as done, so the last card always reads M/M. The total comes down only once, by exactly the steps a connected subscription
+  folds: when the work card offers a subscription connected in this session, the ready step its choice confirms (R8f) and the image card
+  counted ahead are no longer counted (1/5, 2/5, 3/4, 4/4). "Change" to a host CLI brings them back; the total may then grow.
   **Welcome input (owner 2026-11-02, A62-FIX3):** only this choice card yields to a printable key or paste: it closes as Later and
   returns the triggering input and subsequent keys to the composer in order. Its choices, prompts and seen-marker owner stay the same.
   **Card input (owner 2026-11-02, A62-FIX4):** every onboarding card ignores arrows and Enter for `presentation.json`

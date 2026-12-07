@@ -176,8 +176,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(session.model().total).toBe(3);
   current = after; const answered = await session.finish(session.model().steps[0]!);
   expect(answered.total).toBe(3); expect(answered.steps[0]?.id).toBe('execution:worker');
-  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, so the counter never shrinks
-  // under the person ("Step 1/3" is followed by "Step 3/3", never by "Step 2/2").
+  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, not a shrinking total ("Step 1/3"
+  // is followed by "Step 3/3", never by "Step 2/2"); only steps a connected subscription folds bring the total down (below).
   const counted = createOnboardingSession({ ...port, defer: async () => {} }, before);
   expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 3]);
   const later = await counted.defer(counted.model().steps[0]!);
