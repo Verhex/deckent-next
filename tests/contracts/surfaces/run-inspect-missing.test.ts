@@ -52,6 +52,12 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(asking).toContain('Waiting for your approval of run_shell (51bb0000): answer it with /approvals in deckent, or `deckent approval list` in a terminal.');
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
+  // A4: a not-metered (subscription) Run shows the no-extra-cost line, not the API spending notice; a metered one keeps it (EN + TR).
+  const proposal = (semantics: 'not-metered' | 'admission-check-only') => ({ ...run, scopeId: 's', proposal: { admission: { budgetSemantics: semantics } } });
+  const subscription = renderRunInspect({ run: proposal('not-metered') } as never, 'en', false), api = renderRunInspect({ run: proposal('admission-check-only') } as never, 'en', false);
+  expect(subscription).toContain('Workers: subscription or local model — no extra cost; budget check does not apply.'); expect(subscription).not.toContain('API —');
+  expect(api).toContain('API — no total Run spending limit is enforced during execution.');
+  expect(renderRunInspect({ run: proposal('not-metered') } as never, 'tr', false)).not.toContain('API —');
 });
 
 

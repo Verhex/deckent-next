@@ -19,8 +19,8 @@ it('a Run cancelled before its only attempt was dispatched says no worker was st
   const prevented = preventRunAttempt(cancelling, cancelling.revision, requestAttemptCancellation(createAttempt(attemptIdentity), 0), 'none', timing);
   expect(prevented.state).toMatchObject({ kind: 'terminal', reason: 'cancelled' });
   const en = inspect(prevented), tr = inspect(prevented, 'tr');
-  expect(en).not.toContain(NOT_CONFIRMED); expect(en).toContain('Cancellation: request recorded; no worker was started');
-  expect(tr).not.toContain('işçi sonlanması doğrulanmadı'); expect(tr).toContain('hiçbir işçi başlatılmadı');
+  expect(en).not.toContain(NOT_CONFIRMED); expect(en).toContain('Cancellation: request recorded; no worker start was recorded'); // F-2 wording
+  expect(tr).not.toContain('işçi sonlanması doğrulanmadı'); expect(tr).toContain('kaydedilmiş bir işçi başlangıcı yok');
 });
 it('negative: a worker in flight or one that ran under the cancellation keeps the unconfirmed-termination line', () => {
   // A dispatched, running worker (started observation) with cancellation requested.

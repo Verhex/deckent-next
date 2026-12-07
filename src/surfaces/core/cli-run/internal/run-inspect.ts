@@ -112,7 +112,8 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
   return terminalSafeText([...notice,
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
     t('cli.run.inspect.request', { title: runTitle(run, locale) }, locale),
-    ...(run.proposal ? [t('proposal.budget.notice', {}, locale)] : []),
+    // A4: a not-metered (subscription or local) Run says so, as its plan card did, instead of the API spending notice.
+    ...(run.proposal ? [run.proposal.admission?.budgetSemantics === 'not-metered' ? t('proposal.budget.notMetered', {}, locale) : t('proposal.budget.notice', {}, locale)] : []),
     // F6: a dependency-failed park names the failed task (the state word) and carries no progression diagnosis (it cannot progress; its next step is below).
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
     ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
