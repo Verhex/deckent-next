@@ -19,9 +19,8 @@ const roots: string[] = [];
 /** alpha.55.1: an apply writes the protected `admission` root, so these cases run as the witnessed person at a terminal. */
 const person = { witness: { attest: async () => true } };
 /** alpha.55.1: `init registry --apply` writes the protected `admission` root — refused off a person's terminal (a pipe, `--json`), applied on one,
- * whose text output is the heading, then the result document. */
+ * whose text output is the heading and a one-line summary (the record: `--preview --json`). */
 const onTerminal = <T extends object>(context: T, write: (text: string) => void) => ({ ...context, stdin: { isTTY: true }, stdout: { isTTY: true, columns: 120, write } });
-const resultOf = (output: string) => JSON.parse(output.slice(output.indexOf('\n') + 1)) as Record<string, unknown>;
 const refusedOffTerminal = async (path: string, run: () => Promise<number>, stderr: () => string) => {
   const before = await readFile(path, 'utf8'); expect(await run()).not.toBe(0); expect(stderr()).toContain('AUTHORITY_WITNESS_REQUIRED'); expect(await readFile(path, 'utf8')).toBe(before);
 };
@@ -344,7 +343,9 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
     output = ''; expect(await main([...args, ...flags], context)).toBe(2); expect(output).toBe('');
   }
   const terminal = onTerminal(context, text => { output += text; }); await refusedOffTerminal(f.path, () => main([...args, '--apply', '--json'], context), () => error);
-  for (const status of ['applied', 'current']) { output = ''; expect(await main([...args, '--apply'], terminal), error).toBe(0); expect(resultOf(output)).toMatchObject({ status, ...(status === 'current' ? { write: null } : {}) }); }
+  // Acceptance walk A3 (E13): `--apply` runs only on a person's terminal, which gets the short summary; the record stays with `--preview --json`.
+  for (const said of ['First admission registry created.', 'already exists and matches this request; nothing was written']) { output = ''; expect(await main([...args, '--apply'], terminal), error).toBe(0);
+    expect(output).toContain(said); expect(output).toContain('Work kind feature on profile native-coding-template'); expect(output).not.toContain('"registry"'); }
   // I-S6 J1 delta: a person sees "already exists, nothing written" for `current`, never "created".
   for (const [locale, said, never] of [['en', 'already exists and matches this request', 'registry created'], ['tr', 'zaten var ve bu istekle aynı', 'kabul kaydı oluşturuldu']] as const) {
     output = ''; expect(await main([...args, '--apply', '--lang', locale], terminal), error).toBe(0); expect(output).toContain(said); expect(output).not.toContain(never);
@@ -355,6 +356,11 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
     expect([scopeId, apply]).toEqual(['s', false]); return { schemaVersion: 1, scopeId, status: 'current', configured: { poolId: 'customer', capacity: { executionSlots: 3, inFlightSlots: 5 } } }; } };
   output = ''; expect(await main([...args, '--apply', '--lang', 'en'], pooled), error).toBe(0);
   expect(output).toContain('Pool customer is already configured: execution slots 3, in-flight slots 5.'); expect(output).not.toContain('deckent init pool');
+  // Acceptance walk A3 (E13): a person's terminal (stdout a TTY) gets a short summary instead of the record; --json keeps the record on a TTY too.
+  const tty = { ...pooled, stdout: { isTTY: true, write(text: string) { output += text; } } };
+  output = ''; expect(await main([...args, '--apply', '--lang', 'en'], tty), error).toBe(0);
+  expect(output).toContain('Work kind feature on profile native-coding-template'); expect(output).not.toContain('"registry"');
+  output = ''; expect(await main([...args, '--preview', '--json', '--lang', 'en'], tty), error).toBe(0); expect(JSON.parse(output)).toMatchObject({ status: expect.any(String), registry: expect.any(Object) }); // --json on a TTY: the full record, unchanged
   const different = args.map(value => value === '3' ? '4' : value);
   output = ''; error = ''; expect(await main([...different, '--apply', '--lang', 'tr'], terminal)).toBe(78); expect(error).toContain('deckent coding template');
 });

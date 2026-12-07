@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { planSetup, planFirstWorkerImage, SetupStageRegistry, WORK_SETUP_FAMILY, WorkerImageSetupApplication, type SetupObservation, type WorkerImageCard, type WorkerImagePorts } from '#engine/index.js';
 import { nativeCliIds } from '#domain/index.js';
+import { ErrorRegistry } from '#platform/index.js';
 import { executionSetupFamily, type ExecutionFacts } from '#adapters/core/setup-detect-execution/index.js';
 import { buildWorkerImageInHome, observeWorkerImage, readNewestWorkerReceipt, readWorkerImageSources, workerImagePresence, workerImageSetupPorts, type WorkerImageBuildRunner } from '#adapters/index.js';
 import { doctorChecks, firstJobStages, firstJobSteps, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
@@ -314,6 +315,14 @@ describe('BR1 1b: the first work kind and the pool as setup stages (no all-flags
     const failing = { env: {}, initializeNativeCodingRegistry: async () => { throw Object.assign(new Error('x'), { code: 'INITIAL_REGISTRY_CLI_UNAVAILABLE' }); } } as unknown as SetupCommandContext;
     expect(await runForegroundStage(failing, '/x', stage('work.registry', input), 'erp-demo', 'en')).toMatchObject({ status: 'refused', code: 'INITIAL_REGISTRY_CLI_UNAVAILABLE' });
     expect(calls).toHaveLength(2);
+    // Acceptance walk B2 (R1): the refusal line carries the refusal's own next step, never only its code.
+    const printed: string[] = [], write = process.stdout.write.bind(process.stdout);
+    const reconnect = { env: {}, initializeNativeCodingRegistry: async () => { throw ErrorRegistry.createError('NATIVE_AGENT_RECONNECT_REQUIRED'); } } as unknown as SetupCommandContext;
+    process.stdout.write = ((chunk: string) => { printed.push(String(chunk)); return true; }) as typeof process.stdout.write;
+    try { expect(await runForegroundStage(reconnect, '/x', stage('work.registry', input), 'erp-demo', 'en')).toMatchObject({ status: 'refused', code: 'NATIVE_AGENT_RECONNECT_REQUIRED' }); }
+    finally { process.stdout.write = write; }
+    expect(printed.join('')).toContain('nothing more was applied. This subscription\'s sign-in belongs to another project or person');
+    expect(printed.join('')).toContain('run `deckent models connect` in the project where the subscription was connected');
   });
   it('negative: the composed apply port refuses the terminal-taking BR1 stages; the pool (R8b, onboarding confirms once) goes to its governed writer, which refuses here', async () => {
     const root = await temp('apply'), setup = configuredSetup({});

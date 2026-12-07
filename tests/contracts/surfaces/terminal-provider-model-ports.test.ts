@@ -511,6 +511,12 @@ describe('/model source', () => {
     const legacy = view.kinds.at(-1)!;
     expect(legacy).toMatchObject({ id: 'legacy:DECKENT_OPENAI_COMPATIBLE_KEY', label: 'Old key name DECKENT_OPENAI_COMPATIBLE_KEY', legacy: true });
     expect(providerPanelTree(view, terminalPanelLabels('en').provider, true).items.at(-1)!.children!.map(child => child.id)).toEqual(['disconnect']);
+    // Walk B2: a connected provider is listed first (the cursor starts there), and its existing sign-in is the first action.
+    const pick = view.kinds.findIndex(kind => !kind.blocked && !kind.legacy && kind.id !== 'chatgpt-login' && kind.id !== view.kinds[0]!.id);
+    const marked = { ...view, kinds: view.kinds.map((kind, index) => index === pick ? { ...kind, connected: true as const } : kind) };
+    const tree = providerPanelTree(marked, terminalPanelLabels('en').provider, true, undefined, { kinds: [view.kinds[pick]!.id], action: 'NEW', existing: 'EXISTING' });
+    expect(tree.items[0]!.id).toBe(view.kinds[pick]!.id); expect(tree.items[0]!.children!.slice(0, 2).map(child => child.id)).toEqual(['existing', 'login']);
+    expect(providerPanelTree(view, terminalPanelLabels('en').provider, true).items.map(item => item.id)).toEqual(view.kinds.map(kind => kind.id)); // none connected: order kept
     expect(await port.disconnect(legacy.id)).toEqual(['The stored key DECKENT_OPENAI_COMPATIBLE_KEY was removed.']);
     expect(store.deletes).toEqual([{ schemaVersion: 1, scopeId: 'scope', name: 'DECKENT_OPENAI_COMPATIBLE_KEY' }]);
   });

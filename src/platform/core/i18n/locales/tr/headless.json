@@ -94,7 +94,7 @@
   "models.invocation.observationVersion": "Bildirilen CLI sürümü: {version}",
   "models.invocation.observationPlugins": "Kaydedilen yerleşik eklentiler: {names}",
   "models.invocation.observationCount": "{count} ad; okumak için içerik izni gerekir",
-  "headless.agent.connection.reconnectRequired": "Bu aboneliği sahibinin terminalinden, özgün kurulum, şirket ve kapsam içinde yeniden bağlayın. Kaynak veya giriş dizini bağı eksik ya da kullanılamıyor.",
+  "headless.agent.connection.reconnectRequired": "Bu aboneliğin girişi başka bir projeye ya da kişiye ait, bu yüzden bu proje bu adımda onu kullanamaz (kaynak veya giriş dizini bağı burada eksik). Ya aboneliğin bağlandığı projede `deckent models connect` çalıştırın ya da bu projede yeniden giriş yapın: /provider, ardından abonelik, ardından \"CLI'ıyla yeni giriş yap ve bağla\".",
   "headless.agent.host.chatWarning": "Çalışma yeri doğrulanamadı; deckent durum klasörüne ulaşabilir. Host yalıtım alanı bir güvenlik sınırı değildir. Yalnız bu riski kabul ediyorsanız onaylayın.",
   "headless.agent.host.unresolved": "Host yalıtım alanı bir güvenlik sınırı değildir. Global durum kökü varken dizin değiştiren, yol üreten komutlar ve çözülemeyen kabuk açılımları onaydan önce reddedilir. Yalıtımı uygulayan bir yalıtım alanı kullanın.",
   "error.HEADLESS_CLI_UNAVAILABLE": "Abonelik CLI'ı bağlanan yolda yok.",

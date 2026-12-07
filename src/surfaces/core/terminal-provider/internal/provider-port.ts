@@ -315,7 +315,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           const row: ProviderPanelKind = { id: kind.id, billing: kind.billing ?? 'metered', label: kindLabel(kind, kind.id, locale), detail: kind.terminalTextChat ? detail : kind.presentation === 'beta' ? join(t('tui.provider.beta', {}, locale)) : kind.billing === 'subscription' && kind.available ? join(t('tui.provider.billing.subscription', {}, locale)) : detail,
             blocked: !kind.available ? `${t('tui.provider.unavailable', {}, locale)} ${t('siwc.card.apiKey', {}, locale)}` : kind.headlessLogin && isolation ? isolationReason : null, keyName, keyStored: stored, grantRequired,
             endpointEditable: kind.endpointEditable, endpointDefault: kind.endpointDefault, keyRequired: kind.keyRequired, endpointChoices: choicesOf(kind),
-            models: models.get(kind.id) ?? [], discoversModels: Boolean(kind.connectFamily && !kind.seeded && connect.discoverModels), ...(pending ? { pendingNote: pending } : {}),
+            models: models.get(kind.id) ?? [], discoversModels: Boolean(kind.connectFamily && !kind.seeded && connect.discoverModels), ...(pending ? { pendingNote: pending } : {}), ...(on || linked || stored ? { connected: true as const } : {}),
             // A vendor key must be stored before a model is bound to it (the generic row's name depends on the address chosen next: checked on connect).
             modelBlocked: kind.keyRequired && keyName !== null ? grantBlocked ?? (!stored ? t('tui.provider.model.needsKey', {}, locale) : null) : null };
           const at = checkingRows.findIndex(row => row.id === kind.id); checkingRows[at] = row;

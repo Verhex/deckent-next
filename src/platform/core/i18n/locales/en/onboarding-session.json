@@ -105,6 +105,7 @@
   "onboarding.ready.connectionBody": "Confirm the Git setting, the first work kind on your subscription and the worker pool. Each step keeps its policy and revision checks.",
   "onboarding.ready.connection": "Selected worker: your {provider} subscription, in deckent's sandbox on this computer",
   "onboarding.ready.result": "Coding work is set up on {cli}: the Git setting, the work kind and the worker pool are written.",
+  "onboarding.ready.working": "Setting up coding work on {cli}: the Git setting, the work kind and the worker pool. This can take about half a minute…",
   "onboarding.firstTask.folderIntent": "In folder {folder}: {request}",
   "onboarding.firstTask.projectFolder": "the project root",
   "onboarding.ready.title": "Confirm worker readiness",
