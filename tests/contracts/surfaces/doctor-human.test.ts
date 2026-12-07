@@ -769,7 +769,9 @@ it('parses every doctor next-step command from the generated warning rows throug
     installationBinding: { capability: 'source-invalid', strength: null, source: 'platform' }, auditIntegrity: { status: 'unknown', reason: 'unavailable' },
     modelInvocationDelivery: [{ profileId: 'fixture', reference: { modelId: 'fixture' }, surface: 'mcp' }, { profileId: 'fixture', reference: { modelId: 'fixture' }, surface: 'service' }] }];
   const commands = new Set(reports.flatMap(r => variants.flatMap(f => doctorChecks(r as never, f, 'en'))).flatMap(row => row.next?.match(/deckent [^;\n]+/gu) ?? []));
-  commands.add(t('error.HEADLESS_DELEGATION_REFUSED', {}, 'en').match(/`(deckent [^`]+)`/u)![1]!);
+  // Acceptance walk A3: the refusal's command is filled from the refused profile (engine delegation), never a `<placeholder>` template.
+  commands.add(ErrorRegistry.createError('HEADLESS_DELEGATION_REFUSED', { locale: 'en', params: { needed: 'ai', classes: 'system',
+    command: 'deckent models connect --scope s --connection fixture --model fixture --executable codex --config-dir /fixture/login --delegate ai,system' } }).message.match(/`(deckent [^`]+)`/u)![1]!);
   for (const command of commands) {
     const errors: string[] = [];
     const words = command.match(/'[^']*'|"[^"]*"|\S+/gu)!.map(word => word.replace(/^['"]|['"]$/gu, ''));

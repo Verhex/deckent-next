@@ -1,6 +1,6 @@
 import { delegatedUseOf, delegationOwner, delegationPrincipalClass, subscriptionDelegationRefusal, subscriptionRawUseRefusal, subscriptionConsent, readHeadlessRejection, verifiedPrincipalSchema, type JsonObject, type ModelInvocationProfile, type VerifiedPrincipal } from '#domain/index.js';
 import { modelInvocationBillingAxis } from '#engine/core/provider-spend/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, shellCommand } from '#platform/index.js';
 
 /**
  * Owner Q-H3 (2026-10-23), one rule for every caller of the invocation application: an AI/MCP actor or a system workload spends a subscription
@@ -8,9 +8,18 @@ import { ErrorRegistry } from '#platform/index.js';
  * on the connect path). Metered and local profiles are unchanged; the person is never refused here (the adapter's uid floor binds the login).
  */
 export function assertSubscriptionDelegation(principal: VerifiedPrincipal, profile: ModelInvocationProfile): void {
-  const refusal = subscriptionDelegationRefusal({ billing: modelInvocationBillingAxis(profile), principalClass: delegationPrincipalClass(principal),
-    owner: delegationOwner(principal), consent: delegatedUseOf(profile.adapter.definition) });
-  if (refusal) throw ErrorRegistry.createError(refusal);
+  const needed = delegationPrincipalClass(principal), consent = delegatedUseOf(profile.adapter.definition);
+  const refusal = subscriptionDelegationRefusal({ billing: modelInvocationBillingAxis(profile), principalClass: needed, owner: delegationOwner(principal), consent });
+  if (!refusal) return;
+  // Acceptance walk A3: the refusal says the consent as it is and the one pasteable command for this profile's own model (the bound one, never
+  // the first), keeping the classes already given; the same command the worker check prints (worker-readiness).
+  const classes: readonly string[] = ((consent as { classes?: unknown } | null)?.classes as readonly string[] | undefined)?.filter(value => value === 'ai' || value === 'system') ?? [];
+  if (classes.includes(needed)) throw ErrorRegistry.createError(refusal); // the class is given (by another person): no class to add, no command
+  const definition = profile.adapter.definition as { executable?: unknown; configDir?: unknown };
+  const command = shellCommand(['deckent', 'models', 'connect', '--scope', profile.scopeId, '--connection', profile.reference.providerId, '--model', profile.reference.modelId,
+    ...(typeof definition.executable === 'string' ? ['--executable', definition.executable] : []), ...(typeof definition.configDir === 'string' ? ['--config-dir', definition.configDir] : []),
+    '--delegate', ['ai', 'system'].filter(value => value === needed || classes.includes(value)).join(',')]);
+  throw ErrorRegistry.createError(refusal, { params: { needed, classes: classes.join(','), command } });
 }
 
 export function assertSubscriptionRawUse(principal: VerifiedPrincipal, profile: ModelInvocationProfile, entry: 'raw' | 'feature'): void {

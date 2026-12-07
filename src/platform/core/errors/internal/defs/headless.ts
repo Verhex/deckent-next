@@ -18,7 +18,16 @@ export const headlessErrors: ErrorDefinitions = errorTable('headless', plainErro
   NATIVE_AGENT_PLUGIN_UNEXPECTED: 'error', NATIVE_AGENT_BRIDGE_UNAVAILABLE: 'error', NATIVE_AGENT_ENVIRONMENT_REFUSED: 'error',
 }), diagnostic('HEADLESS_CLI_UNAVAILABLE'), diagnostic('HEADLESS_OWNER_MISMATCH'), diagnostic('HEADLESS_WORKER_RESULT'),
 diagnostic('HEADLESS_PREFLIGHT_FAILED'), diagnostic('HEADLESS_LOGIN_REQUIRED'),
-diagnostic('HEADLESS_REQUEST_INVALID'), diagnostic('HEADLESS_ISOLATION_UNAVAILABLE'), plainErrors('error.', { HEADLESS_DELEGATION_REFUSED: 'error' }), {
+diagnostic('HEADLESS_REQUEST_INVALID'), diagnostic('HEADLESS_ISOLATION_UNAVAILABLE'), {
+  // Acceptance walk A3: with the profile's facts the refusal says the real consent and one filled command; without them, no template.
+  HEADLESS_DELEGATION_REFUSED: { category: 'error', render: (p, l) => {
+    if (typeof p['command'] !== 'string') return { message: t('error.HEADLESS_DELEGATION_REFUSED', {}, l) };
+    const label = (value: string) => value === 'system' ? t('error.HEADLESS_DELEGATION_REFUSED.class.system', {}, l) : t('error.HEADLESS_DELEGATION_REFUSED.class.ai', {}, l);
+    const classes = typeof p['classes'] === 'string' && p['classes'] ? p['classes'].split(',') : [];
+    return { message: t('error.HEADLESS_DELEGATION_REFUSED.command', { consent: classes.length ? t('error.HEADLESS_DELEGATION_REFUSED.shared', { classes: classes.map(label).join(', ') }, l)
+      : t('error.HEADLESS_DELEGATION_REFUSED.onlyYou', {}, l), needed: label(String(p['needed'] ?? 'ai')), command: p['command'] }, l) };
+  } },
+}, {
   NATIVE_AGENT_RECONNECT_REQUIRED: { category: 'error', render: (p, l) => ({ message: t('headless.agent.connection.reconnectRequired', p, l) }) },
 }, plainErrors('error.', { HEADLESS_PERSON_REQUIRED: 'error', HEADLESS_GUARD_FAILED: 'error' }), diagnostic('HEADLESS_LIMIT_REACHED'), diagnostic('HEADLESS_LOGIN_BUSY'), plainErrors('error.', { HEADLESS_CREDITS_REQUIRED: 'error' }), {
   // S9 card texts reused read-only: a known reset time names when to ask again. f3: a Brain plan whose reset is within brain_planner.quotaWait waits
