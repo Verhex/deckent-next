@@ -11,7 +11,7 @@ const overlay = (extra: object) => workClassRegistrySchema.parse({ schemaVersion
   bindings: [], evidenceExtensions: [], candidatePolicies: [], ...extra });
 
 it('the Core seed is registry v5: every class names a declared list of exact catalog models in owner order, ending in one role selector', async () => {
-  expect(CORE_WORK_CLASSES.schemaVersion).toBe(5); expect(CORE_WORK_CLASSES.revision).toBe('work-classes-2026-11-09');
+  expect(CORE_WORK_CLASSES.schemaVersion).toBe(5); expect(CORE_WORK_CLASSES.revision).toBe('work-classes-2026-12-06');
   const policy = mergeWorkClassRegistries(CORE_WORK_CLASSES, []);
   const lists = Object.fromEntries(policy.classes.map(row => [row.id, resolveWorkClassCandidates(policy, row)?.id]));
   expect(lists).toEqual({ small: 'light', test: 'light', feature: 'standard', design: 'deep', architecture: 'deep', 'security-critical': 'deep' });
@@ -26,10 +26,10 @@ it('the Core seed is registry v5: every class names a declared list of exact cat
     expect(known.get(row.channelId)?.has(row.modelId), `${row.channelId}/${row.modelId}`).toBe(true);
   }
   expect(policy.candidatePolicies?.find(row => row.id === 'standard')?.candidates.map(row => [isCandidateSelector(row) ? row.role : row.modelId, row.effort ?? null]))
-    .toEqual([['claude-opus-5-5', null], ['gpt-6.1-sol', 'medium'], ['claude-opus-5-thinking-high', null], [WORK_CLASS_WORKER_ROLE, null]]);
+    .toEqual([['claude-opus-5-5', null], ['gpt-6.2-sol', 'medium'], ['gpt-6.1-sol', 'medium'], ['claude-opus-5-thinking-high', null], [WORK_CLASS_WORKER_ROLE, null]]);
   // M3: each Core list ends in exactly one selector of the worker role, so a model admitted as data (catalog + role row) joins it.
   expect(Object.fromEntries((policy.candidatePolicies ?? []).map(list => [list.id, [list.version, list.candidates.filter(isCandidateSelector)]]))).toEqual({
-    light: [2, [{ role: 'worker', maxTier: 'worker' }]], standard: [2, [{ role: 'worker', minTier: 'frontier' }]], deep: [3, [{ role: 'worker', minTier: 'frontier', effort: 'high' }]] });
+    light: [2, [{ role: 'worker', maxTier: 'worker' }]], standard: [3, [{ role: 'worker', minTier: 'frontier' }]], deep: [4, [{ role: 'worker', minTier: 'frontier', effort: 'high' }]] });
   for (const list of policy.candidatePolicies ?? []) expect(isCandidateSelector(list.candidates.at(-1)!)).toBe(true);
   // The pinned-model path keeps the class targets unchanged (a person's explicit pin; A1 retuning applies to the system assignment).
   expect(Object.fromEntries(CORE_WORK_CLASSES.classes.map(row => [row.id, row.defaultEffort]))).toEqual({ small: 'high', test: 'high', feature: 'xhigh',
@@ -57,14 +57,14 @@ it('an overlay adds its own list, replaces a Core list only against its exact ve
     candidatePolicies: [{ id: 'acme-list', version: 1, candidates: [{ channelId: 'erp-cli', modelId: 'erp-model' }] }] });
   const merged = mergeWorkClassRegistries(CORE_WORK_CLASSES, [own]);
   expect(resolveWorkClassCandidates(merged, merged.classes.find(row => row.id === 'acme'))?.candidates).toEqual([{ channelId: 'erp-cli', modelId: 'erp-model' }]);
-  const replace = (override?: object, version = 3) => overlay({ candidatePolicies: [{ id: 'standard', version, ...(override ? { override } : {}), candidates: [{ channelId: 'c', modelId: 'm' }] }] });
+  const replace = (override?: object, version = 4) => overlay({ candidatePolicies: [{ id: 'standard', version, ...(override ? { override } : {}), candidates: [{ channelId: 'c', modelId: 'm' }] }] });
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace()])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
-  expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 3 }, 4)])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
+  expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 4 }, 5)])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
   // M3 bumped the Core lists to version 2: an overlay written against the alpha.54 list (version 1) no longer applies silently.
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 1 })])).toThrow('WORK_CLASS_OVERRIDE_DENIED');
   // A v4 (exact-only) overlay still replaces a v5 Core list by compare-and-set.
-  const replaced = mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 2 })]);
-  expect(replaced.candidatePolicies?.find(row => row.id === 'standard')).toMatchObject({ version: 3, candidates: [{ channelId: 'c', modelId: 'm' }] });
+  const replaced = mergeWorkClassRegistries(CORE_WORK_CLASSES, [replace({ previousVersion: 3 })]);
+  expect(replaced.candidatePolicies?.find(row => row.id === 'standard')).toMatchObject({ version: 4, candidates: [{ channelId: 'c', modelId: 'm' }] });
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [overlay({ candidatePolicies: [{ id: 'fresh', version: 2, override: { previousVersion: 1 }, candidates: [{ channelId: 'c', modelId: 'm' }] }] })]))
     .toThrow('WORK_CLASS_OVERRIDE_DENIED');
   expect(() => mergeWorkClassRegistries(CORE_WORK_CLASSES, [overlay({ classes: [{ id: 'acme', candidatePolicyId: 'nobody', defaultEffort: 'high', acceptanceProfile: profile }] })]))
