@@ -64,14 +64,16 @@ it.skipIf(process.platform !== 'linux').each(['tr', 'en'] as const)('U4-2 PTY %s
   // screen first, before the model step (Esc = later, nothing written), then model, project instructions (no DECKENT.md yet), then Ready.
   const instructions = locale === 'tr' ? 'Proje yönergeleri' : 'Project instructions', second = locale === 'tr' ? 'Adım 2/' : 'Step 2/', third = locale === 'tr' ? 'Adım 3/' : 'Step 3/';
   // Waits name the step counter: the Workline's deferred note also names the screen titles. BeUser ZEY-02: step 2 is the person's management rights.
-  const rights = locale === 'tr' ? 'Yönetim haklarınız' : 'Your management rights';
+  // On this CLI-made install /setup (not the first open) also offers the AI execution permission as step 3, so the model card is step 4 there.
+  const rights = locale === 'tr' ? 'Yönetim haklarınız' : 'Your management rights', fourth = locale === 'tr' ? 'Adım 4/' : 'Step 4/';
+  const ai = locale === 'tr' ? 'Yapay zekâya işleri yürütme izni verilsin mi?' : 'Let AI carry out work?';
   const steps = [[step, '\u001b'], [rights, '\u001b'], [third, '\u001b'], [instructions, '\u001b'], [next, '/setup\r'], [step, '\u001b'],
-    [rights, '\u001b'], [third, '\u001b'], [instructions, '\u001b'], [hint, '/exit\r']];
+    [rights, '\u001b'], [third, '\u001b'], [fourth, '\u001b'], [instructions, '\u001b'], [hint, '/exit\r']];
   const result = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, cli]), JSON.stringify(steps), root], { env, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   const run = JSON.parse(result.stdout) as { code: number; output: string };
   expect(run.code).toBe(0); expect(run.output.indexOf(step)).toBeLessThan(run.output.indexOf(next));
   expect(run.output.indexOf(step)).toBeLessThan(run.output.indexOf(permission)); expect(run.output.indexOf(permission)).toBeLessThan(run.output.indexOf(second));
-  expect(run.output).not.toContain('^['); expect(await readFile(configPath, 'utf8')).toBe(before);
+  expect(run.output).not.toContain('^['); expect(await readFile(configPath, 'utf8')).toBe(before); expect(run.output.indexOf(ai)).toBeGreaterThan(run.output.indexOf(next));
   const history = JSON.parse(await readFile(join(root, '.deckent/state/onboarding.json'), 'utf8'));
   expect(history.schemaVersion).toBe(2); expect(history.entries.every((row: { folder: string }) => row.folder === '')).toBe(true);
   // walk19R: one live card region: every answered card erased its own frame, so no step card is left stacked on the main screen or its scrollback.
@@ -113,7 +115,7 @@ it.skipIf(process.platform !== 'linux')('107/N1 PTY: /help then Enter on Solo pe
   await writeFile(configPath, JSON.stringify(config));
   const steps = [['Step 1/', '\u001b'], ['Your management rights', '\u001b'], ['Step 3/', '\u001b'], ['Project instructions', '\u001b'], ['Connect a model with /provider', '/setup\r'],
     ['Step 1/', '/help', .7], ['', '\r'], ['Typing is not possible on this card.', '\u001b'],
-    ['Your management rights', '\u001b'], ['Step 3/', '\u001b'], ['Project instructions', '\u001b'], ['Enter send', '\r'], ['', '/exit\r']];
+    ['Your management rights', '\u001b'], ['Step 3/', '\u001b'], ['Step 4/', '\u001b'], ['Project instructions', '\u001b'], ['Enter send', '\r'], ['', '/exit\r']];
   const result = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, cli]), JSON.stringify(steps), root], { env, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   const run = JSON.parse(result.stdout) as { code: number; output: string };
   expect(run.code).toBe(0);
