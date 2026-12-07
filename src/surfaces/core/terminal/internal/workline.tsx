@@ -418,8 +418,9 @@ export function WorklineApp(props: WorklineProps) {
   }, [doPlan]);
   const handOff = useCallback(async (runs: readonly AdmittedRun[], execution: LocalExecution) => {
     for (const run of runs) completion.register(run);
-    if (runs.length && !execution.signal.aborted) await performRef.current('/tasks', [], execution);
-  }, [completion.register]);
+    // A5 #15: a Run already settled has nothing live to follow; its line is in the conversation, so no window opens by itself.
+    if (runs.length && !execution.signal.aborted && !runs.every(run => completion.settled(run.runId))) await performRef.current('/tasks', [], execution);
+  }, [completion.register, completion.settled]);
   const opening = useRef(props.openingNotices), later = useRef(props.opening?.notices), tools = useRef(props.modelTools);
   useEffect(() => {
     const said = (notices: WorklineProps['openingNotices']) => { if (notices?.length) push(notices.map(item => notice(item.level, item.text))); };
@@ -865,7 +866,8 @@ export function WorklineApp(props: WorklineProps) {
   };
 
   const localWindowOpen = slot.open;
-  const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || localWindowOpen;
+  // A5 #15: the project-instruction card holds the keys, so it covers the live window too (no window drawn over the card that Esc would close).
+  const othersOpen = planning || work.modalOpen || work.pickerOpen || resumePicker !== null || settings.openKind !== null || localWindowOpen || instructions.open;
   const deliveryShown = !othersOpen && deliveries.visible;
   // TERMINAL-SABIT slice 2: the strip is a view over this session's /do and completion records; its clock ticks at the inspection cadence.
   const activeLabels = labels.work?.activeWork, jobLabels = labels.work?.jobs;
