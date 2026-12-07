@@ -524,10 +524,13 @@ describe('/model in the workline: the pin rides on the next turn', () => {
 
   it('without the streamed turn (the only one that carries a pin) /model opens no window', async () => {
     const unchosen = { ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, configured: false })) };
+    let stale = false, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'chat' } | null = null;
     const { port } = modelPort(unchosen);
     // Acceptance walk B: setup connected a model in this session; after it the status row says to choose one, never "No model connected".
     const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, panels: { ports: { model: { inspect: port.inspect } }, labels: terminalPanelLabels('en') },
-      model: 'No model connected — /provider', modelUnchosen: 'select a model (/model)', onboarding: { modelDraft: 'unused', open: async () => null } });
+      model: 'No model connected — /provider', modelUnchosen: 'select a model (/model)', onboarding: { modelDraft: 'unused', open: async () => handed },
+      // Acceptance walk L5: setup's writes left the service on older restart-apply values; the governed restart card opens right after setup.
+      restartService: async () => 'RESTARTED', serviceStale: async () => stale });
     mounted.push(view.instance);
     await settleWorkline(40);
     view.stdin.write(`/model${ENTER}`);
@@ -535,7 +538,12 @@ describe('/model in the workline: the pin rides on the next turn', () => {
     expect(view.stdout.frame).not.toContain('Models · scope');
     view.stdin.write(`/setup${ENTER}`);
     await until(() => view.stdout.frame.includes('select a model (/model)'), 'status row after setup');
-    expect(view.stdout.frame).not.toContain('No model connected');
+    expect(view.stdout.frame).not.toContain('No model connected'); expect(view.stdout.frame).not.toContain('Restart the runtime service?');
+    // The task setup hands on waits behind the card and never answers it.
+    stale = true; handed = { commandId: 'setup-handed', scopeId: 's', folder: '/tmp', intent: '/help', destination: 'chat' }; view.stdin.write(`/setup${ENTER}`);
+    await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'restart card after setup');
+    await settleWorkline(150); expect(view.stdout.frame).toContain('1 queued'); expect(view.stdout.text).not.toContain('/help');
+    view.stdin.write('y'); await until(() => /RESTARTED[\s\S]*\/help/u.test(view.stdout.text), 'restart through the card, then the handed task');
   });
 
   it('Astra 2452 P1: a pin belongs to its conversation — /clear starts unpinned, /resume brings back that conversation\'s own pin, never another\'s', async () => {

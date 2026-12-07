@@ -137,6 +137,8 @@ export interface WorklineProps {
   readonly approvalPollMs?: number;
   /** Governed restart of the runtime service onto the current build; returns the line to show. */
   readonly restartService?: () => Promise<string>; readonly restartNotes?: () => Promise<readonly string[]>; // D-01: e.g. a running image build the restart stops
+  /** Whether the running service still uses older restart-apply values; after a setup open a true answer opens the /service-restart card. */
+  readonly serviceStale?: () => Promise<boolean>;
   readonly startService?: () => Promise<string>; readonly mcpGrants?: Readonly<{ keys: () => Promise<readonly Readonly<{ name: string; project: string }>[]>; given: (name: string) => string }>; readonly serviceLost?: (listener: (text: string) => void) => () => void; // BeUser M-09: starts the absent runtime service (the terminal's autostart, never a stop), returns the line; D-05: hears, once per absence, that it stopped under this terminal
   /** Shown once at the top of the ledger when the view opens. alpha.60 B (draw first): `opening` is what the launch settles after the frame — `ready` (the runtime service answered; rejects with the typed start failure), the later `notices` (service state; read once the view is mounted) and the one `wait` line of a line sent before it. */
   readonly openingNotices?: ReadonlyArray<{ readonly level: 'info' | 'warning' | 'error'; readonly text: string }>; readonly opening?: Readonly<{ ready: Promise<unknown>; notices: () => Promise<NonNullable<WorklineProps['openingNotices']>>; wait: string }>;
@@ -528,7 +530,9 @@ export function WorklineApp(props: WorklineProps) {
   const onboarding = useOnboardingHandoff({ port: props.onboarding, submit: (inputId, text) => (setRemember(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text: redactForRecord(text, props.knownSecrets), pastes: [] } })), panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] })), release: () => props.handover?.release(), reclaim: () => props.handover?.reclaim(), hold, typed: Boolean(props.initialDraft || props.queuedInputs?.length), say: (level, text) => push([notice(level, text)]),
     opened: async () => { await refreshMode(); const current = props.panels?.ports.model ? await props.panels.ports.model.inspect().catch(() => null) : null, configured = current?.choices.find(choice => choice.configured);
       if (configured) setConfiguredLabels({ model: configured.label, provider: configured.providerLabel ?? configured.group });
-      else if (current?.choices.length && props.modelUnchosen) setConfiguredLabels({ model: props.modelUnchosen }); } });
+      else if (current?.choices.length && props.modelUnchosen) setConfiguredLabels({ model: props.modelUnchosen });
+      // Acceptance walk L5: setup's writes (execution, admission) apply only after a restart; the same governed card asks before anything is handed on.
+      if (props.restartService && await props.serviceStale?.().catch(() => false)) panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `setup-restart-${Date.now()}`, text: '/service-restart', mentions: [] }); } });
   openSetup.current = onboarding.open;
   // Owner S4: removal runs in the shell with the service stopped and the person's confirmation; here only its explanation and the command.
   const uninstallWindow = async () => {
