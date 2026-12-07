@@ -24,7 +24,7 @@ export function modelPanelTree(view: ModelPanelView, pinned: ModelPanelReference
     const marks = [...(same(pinned, choice.reference) ? [labels.pinnedMark] : []), ...(choice.configured ? [labels.configuredMark] : []), ...(choice.brain && labels.brainMark ? [labels.brainMark] : [])];
     const provider = choice.providerLabel ?? choice.group, label = `${choice.label} (${provider})`;
     const fixes = (choice.fixes ?? []).map(fix => ({ id: `:fix:${fix.id}:${keyOf(choice.reference)}`, label: fix.label, unscoped: true }));
-    return { ...(fixes.length ? { children: [...(choice.blocked ? [] : [{ id: keyOf(choice.reference), label }]), ...fixes] } : {}), id: keyOf(choice.reference), label: marks.length ? `${label} · ${marks.join(' · ')}` : label, identity: { model: choice.label, provider }, detail: choice.detail,
+    return { ...(fixes.length ? { children: [...(choice.blocked ? [] : [{ id: keyOf(choice.reference), label: labels.chatChoice ?? label }]), ...fixes] } : {}), id: keyOf(choice.reference), label: marks.length ? `${label} · ${marks.join(' · ')}` : label, identity: { model: choice.label, provider }, detail: choice.detail,
       keywords: [choice.reference.modelId, choice.reference.providerId, choice.group], ...(choice.blocked && !fixes.length ? { blocked: { reason: choice.blocked } } : {}) };
   };
   const groups = [...new Set(view.choices.map(choice => choice.group))];

@@ -80,7 +80,7 @@ it('status is read-only, human in both languages and typed with --json; a bare `
   expect(en.text()).toContain('Work target n1 · /work/n1');
   expect(en.text()).toContain(`SHA-256 ${DIGEST}`);
   expect(en.text()).toContain('Not trusted for this content');
-  expect(en.text()).toContain('deckent coding instructions trust --scope <id>');
+  expect(en.text()).toContain('To trust it: deckent coding instructions trust (in this project'); expect(en.text()).not.toMatch(/<[a-z]+>/u); // walk A4: pasteable as printed
   const tr = capture();
   expect(await main(['coding', 'instructions', 'status', '--lang', 'tr'], { root: f.root, env: f.env, stdin: piped(), stdout: tr.sink, stderr: capture().sink, ...handlers('trusted', calls) })).toBe(0);
   expect(tr.text()).toContain('Güvenilir: buradaki işçiler');

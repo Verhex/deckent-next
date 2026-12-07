@@ -28,7 +28,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const ignoredTyping = useRef(false), [typingHint, setTypingHint] = useState(false);
   const size = useTerminalSize(), width = Math.max(8, size.columns - 4), height = Math.max(1, Math.min(question.choices.length || 1, Math.floor(size.rows / 3)));
   const bodyHeight = Math.max(1, size.rows - height - 9 - (question.text ? 3 : 0)), detail = question.choices[at]?.detail ?? [];
-  const bodyLines = [...(unavailable ? [t('onboarding.session.unavailableChoice', {}, locale)] : question.body), ...detail].flatMap(line => wrapCells(terminalSafeText(line), width));
+  const bodyLines = [...(unavailable ? [t('onboarding.session.unavailableChoice', {}, locale)] : question.body), ...detail].flatMap(line => line.split('\n')).flatMap(line => wrapCells(terminalSafeText(line), width)); // walk A4: a bullet never splits from its words
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };
   const yieldToTyping = () => { if (!done.current && welcome) { welcome.typed(); send({ id: 'later' }); } };
   const ignoreTyping = () => { ignoredTyping.current = true; setTypingHint(false); };

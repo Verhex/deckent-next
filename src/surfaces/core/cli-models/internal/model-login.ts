@@ -31,7 +31,8 @@ function parse(argv: readonly string[]) {
 const dirLine = (dir: Readonly<{ configDir: string; owned: boolean }>, locale: Locale) => dir.owned ? t('headless.login.dirOwned', { dir: terminalSafeText(dir.configDir) }, locale)
   : t('headless.login.dirOther', { dir: terminalSafeText(dir.configDir) }, locale);
 /** The sign-in's outcome in the person's words: signed in (kind and plan), not signed in, or stopped. */
-export function renderHeadlessLogin(view: HeadlessLoginView, locale: Locale, connection: string, localDetails = false): string {
+/** `connecting`: the connect follows in the same window (/provider), so the signed-in line names no connect command (walk A4). */
+export function renderHeadlessLogin(view: HeadlessLoginView, locale: Locale, connection: string, localDetails = false, connecting = false): string {
   const lines = [dirLine(view, locale)];
   const cleanup = blockingLoginCleanup(view);
   if (view.exit !== 'completed') lines.push(view.exit === 'cancelled' ? t('headless.login.cancelled', {}, locale) : t('headless.login.failed', {}, locale));
@@ -40,7 +41,7 @@ export function renderHeadlessLogin(view: HeadlessLoginView, locale: Locale, con
   if (view.statusIssue) lines.push(view.statusIssue.localize?.(locale).message ?? view.statusIssue.message);
   else if (!view.signedIn) lines.push(t('headless.login.notSignedIn', { connection: login.connection }, locale));
   else lines.push(view.exit === 'completed' && !cleanup
-    ? t('headless.login.signedIn', login, locale) : t('headless.login.stillSignedIn', login, locale));
+    ? connecting ? t('headless.login.signedInConnecting', login, locale) : t('headless.login.signedIn', login, locale) : t('headless.login.stillSignedIn', login, locale));
   if (cleanup) lines.push(cleanup.localize?.(locale).message ?? cleanup.message);
   const detail = localDetails && view.followUpFailed && view.statusIssue ? ErrorRegistry.localHeadlessPathDetail(view.statusIssue, locale) : undefined;
   if (detail) lines.push(detail);

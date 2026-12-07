@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import type { WorkerInstructionBinding, WorkerInstructionStatus, WorkerInstructionTrustResult } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
@@ -69,7 +71,7 @@ export async function codingInstructionsCommand(argv: readonly string[], context
   const row = (await inspectWorkerInstructions(root, options)).targets.find(item => target === undefined || item.target === target);
   if (!row) throw ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: 'target' } });
   if (row.state === 'off' || row.state === 'absent' || row.state === 'blocked') {
-    throw ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: row.state === 'off' ? row.off ?? 'no-execution' : row.state === 'absent' ? 'absent' : row.reason ?? 'unreadable' } });
+    throw ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: row.state === 'off' ? row.off ?? 'no-execution' : row.state === 'absent' ? 'absent' : row.reason ?? 'unreadable', ...(row.file ? { file: row.file, inFolder: existsSync(join(row.root, row.file)) ? 'yes' : 'no' } : {}) } });
   }
   emit(scopeNotice(resolved, locale), sinks);
   if ((row.state === 'trusted') === (action === 'trust')) {

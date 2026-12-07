@@ -54,8 +54,9 @@ describe('subscription prerequisite query', () => {
         ? 'Tools are not verified yet for this CLI version and profile. Your first message verifies them; text chat works meanwhile.'
         : 'Araçlar bu CLI sürümü ve profil için henüz doğrulanmadı. İlk mesajın onları doğrular; bu arada metin sohbeti çalışır.');
       // The state stays unknown (above) and the reason keeps its own words; only the terminal's row for a connection not verified yet for this
-      // scope and model says it is verified on first use (owner, beta.2.2); every other unknown reason is shown as unknown.
-      expect(subscriptionReadinessText({ state: 'unknown', reason: typedReason }, locale)).toBe(typedReason === 'NATIVE_AGENT_CLI_UNAVAILABLE'
+      // scope and model (no CLI, or its plugin set not observed yet) says it is verified on first use (owner, beta.2.2); every other unknown
+      // reason is shown as unknown. A plugin really found is `unavailable` and keeps its refusal (terminal-provider-model-ports).
+      expect(subscriptionReadinessText({ state: 'unknown', reason: typedReason }, locale)).toBe(['NATIVE_AGENT_CLI_UNAVAILABLE', 'NATIVE_AGENT_PLUGIN_UNEXPECTED'].includes(typedReason)
         ? t('headless.agent.readiness.firstUse', {}, locale) : t('headless.agent.readiness.unknown', { reason: text }, locale));
       expect(nativeChatReasonText(typedReason, locale, true)).toBe(text);
     }

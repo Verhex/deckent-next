@@ -651,7 +651,7 @@
   "config.select.invalidUrl": "Enter an HTTP(S) URL without credentials.",
   "config.select.summary": "Config: {text}",
   "instructions.trustTitle": "Project instruction trust",
-  "instructions.trustBody": "Use this file as model context? It grants no permissions. If you continue without it, this chat and workers do not see it and deckent asks again only when the file changes; to trust it later: deckent coding instructions trust --scope <scope>.",
+  "instructions.trustBody": "Use this file as model context? It grants no permissions. If you continue without it, this chat and workers do not see it and deckent asks again here only when the file changes.",
   "instructions.skip": "Continue without this file (not asked again until it changes)",
   "instructions.trust": "Trust this content",
   "instructions.source": "Project instructions: {path} · {bytes} bytes · SHA-256 {digest}",

@@ -18,6 +18,8 @@ export type OnboardingSnapshot = Readonly<{ configBasis: OnboardingConfigBasis; 
   ready?: Readonly<{ provider: string | null; connection?: string | null; imageId: string | null; fallbackBefore: string | null; fallbackAfter: string | null }>;
   pending: readonly RunIntentRecord[];
   rights?: Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; rules: number }>;
+  /** Walk A4: this project is attached to another project's installation (opened through "Open a session in this folder?"); no init window ran. */
+  attached?: boolean;
   /** Acceptance walk A3 (E12): the AI execution permission, previewed on the same route doctor names (`policy upgrade --only ai-execution`). */
   execution?: Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; actors: readonly string[]; scopes: readonly string[]; changes: readonly string[]; command: string }> }>; // BeUser ZEY-02/D-04: the founder card, previewed
 export interface OnboardingPort {

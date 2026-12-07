@@ -277,11 +277,14 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(boundTemplate(repaired.admission.registry).parameters).toMatchObject({ invocation: { composition: { persona } }, docker: { memoryBytes: 536870912 } });
     expect(await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [] });
     await writeFile(globalPath, globalBefore); await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
-    // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
+    // R8c: people see the connection by its CLI (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,
       readHeadlessLogins: readConfiguredHeadlessLogins, inspectModelActivation: inspectConfiguredModelActivation };
-    output = ''; expect(await main(['coding'], { root: h.f.project, env: h.f.env, stdout, ...host })).toBe(0);
-    expect(output).toContain(`claude · ${profile.reference.modelId}`); expect(output).not.toContain(profile.id);
+    // Through the real CLI host the table names the CLI only (the bound model is an anchor); the scope's active worker models follow it.
+    const real = (await import('#composition/core/cli/internal/host.js')).createCliHost({ root: h.f.project, locale: 'en', signal: new AbortController().signal });
+    output = ''; expect(await main(['coding'], { ...real, root: h.f.project, env: h.f.env, stdout })).toBe(0);
+    expect(output.split('\n').find(line => line.startsWith('coding '))).toMatch(/token-free\)\s+claude\s*$/u); expect(output).not.toContain(profile.id);
+    expect(output).toMatch(/^Coding work runs on your subscription\. Active worker models in this scope: claude-cli-subscription\/[^,\s]+\.$/mu);
     expect(output).toContain('Governed chat and workers are not ready');
     expect(output).toContain('deckent models login --connection claude-cli-subscription');
     output = ''; expect(await main(['coding', 'template', '--connection', profile.id, '--kind', 'coding', '--preview', '--json'], { root: h.f.project, env: h.f.env, stdout, ...host })).toBe(0);

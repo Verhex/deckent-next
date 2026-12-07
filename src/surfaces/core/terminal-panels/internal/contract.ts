@@ -221,6 +221,8 @@ export interface ModelPanelLabels {
   readonly session: string; readonly sessionAndDefault: string;
   /** Row marks: pinned for this session; the configured default; the chosen Brain model. */
   readonly pinnedMark: string; readonly configuredMark: string; readonly brainMark?: string;
+  /** Walk A4: the label of a model's chat row (its first action), so it is not mistaken for the Brain choice. */
+  readonly chatChoice?: string;
   /** `{model}`: the notice after a pin. */
   readonly pinned: string;
   /** T4-B shadow window: `{model}` the project's model; its two governed choices and "keep as it is". */

@@ -107,7 +107,7 @@
   "setup.work.poolWizardPicker": "İlk iş türünü belirlemek için bu kartta bir kodlama CLI seçin. Havuzu “{poolStep}” adımında kurun.",
   "setup.work.poolWizardSubscription": "İlk iş türünü onaylamak ve işçi havuzunu kurmak için bu kartta bir abonelik seçin.",
   "setup.reason.modelSelected": "Seçilen sohbet modeli: {model}.",
-  "setup.work.kindSubscription": "Abonelik işçisi şablonu: {template}. Bu kapsamdaki etkin işçi modelleri: {active}.",
+  "setup.work.kindSubscription": "Kodlama işi aboneliğiniz üzerinde çalışır. Bu kapsamdaki etkin işçi modelleri: {active}.",
   "setup.reason.modelChosen": "{model} modeli bağlanacak.",
   "setup.reason.checkReady": "Son kontrole hazır.",
   "setup.reason.checkPassed": "Son kontrol çalıştı; ilgi bekleyen madde yok.",

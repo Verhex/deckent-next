@@ -107,7 +107,7 @@
   "setup.work.poolWizardPicker": "Choose a coding CLI here to set the first work kind. Set up its pool at “{poolStep}”.",
   "setup.work.poolWizardSubscription": "Choose a subscription here to confirm the first work kind and set up its worker pool.",
   "setup.reason.modelSelected": "Chat model selected: {model}.",
-  "setup.work.kindSubscription": "Subscription worker template: {template}. Active worker models in this scope: {active}.",
+  "setup.work.kindSubscription": "Coding work runs on your subscription. Active worker models in this scope: {active}.",
   "setup.reason.modelChosen": "The model {model} will be connected.",
   "setup.reason.checkReady": "Ready for the final check.",
   "setup.reason.checkPassed": "The final check ran; no items need attention.",

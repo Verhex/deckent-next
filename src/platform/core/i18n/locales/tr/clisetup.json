@@ -88,7 +88,7 @@
   "cli.coding.instructions.state.blocked": "Dışarıda bırakıldı ({reason}): {file} boyut sınırı içinde okunabilen düz bir dosya değil.",
   "cli.coding.instructions.state.noExecution": "Kapalı: Git yürütmesi tanımlı değil; işçiler talimat dosyası almaz.",
   "cli.coding.instructions.state.sourceNone": "Kapalı: bu projede execution.workerInstructions.source değeri none.",
-  "cli.coding.instructions.next": "Güvenmek için: deckent coding instructions trust --scope <id> (kendi terminalinizde).",
+  "cli.coding.instructions.next": "Güvenmek için: deckent coding instructions trust (bu projenin klasöründe, kendi terminalinizde).",
   "cli.coding.instructions.card.trustTitle": "Bu işçi talimat dosyasına güvenilsin mi?",
   "cli.coding.instructions.card.trustBody": "Buradaki işçiler tam olarak bu içeriği proje bağlamı olarak alır. Hiçbir yetki vermez; dosyadaki her değişiklik yeniden güven ister. İlk satırlar:",
   "cli.coding.instructions.card.revokeTitle": "Bu işçi talimat dosyasına güven geri alınsın mı?",

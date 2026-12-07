@@ -221,6 +221,8 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         chooseModel = modelChooser(model.snapshot);
         await session.defer(step); continue;
       }
+      // Walk A4 / round 7: a chosen model's card (done) continues to the /model chooser too, never the provider list.
+      else if (stage?.id === 'core:model' && stage.state === 'done' && model.snapshot.observation.model.selection) chooseModel = modelChooser(model.snapshot);
       else if (stage?.id === 'core:model') {
         await ui.provider();
         // Leaving the provider choice without a usable model is the same persistent Later as on the model card. Acceptance walk A3 (E10): a model
@@ -229,7 +231,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (connectedNotChosen(after)) chooseModel = modelChooser(after);
         if (!after.modelUsable) { await session.defer(step); continue; }
       }
-      else if (stage?.id === 'instructions:bridges') await ui.instructions();
+      else if (stage?.id === 'instructions:bridges' && stage.state !== 'done') await ui.instructions(); // walk A4: existing files are kept; no empty preview card
       else if (step.kind === 'ready') {
         ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.working', { cli: model.snapshot.ready?.provider ?? '-' }, locale)}\n`);
         const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview =>

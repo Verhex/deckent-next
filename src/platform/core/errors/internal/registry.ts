@@ -126,7 +126,8 @@ function workerInstructionsUnavailable(p: Params, l: Locale): string {
     case 'target': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.target', p, l);
     case 'no-execution': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.noExecution', p, l);
     case 'source-none': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.sourceNone', p, l);
-    case 'absent': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent', p, l);
+    case 'absent': return typeof p['file'] !== 'string' ? t('error.WORKER_INSTRUCTIONS_UNAVAILABLE', p, l) // walk A4: names the file and its real step
+      : p['inFolder'] === 'no' ? t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.missing', p, l) : t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent', p, l);
     case 'store': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.store', p, l);
     case 'size': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.size', p, l);
     case 'unsafe': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.unsafe', p, l);
