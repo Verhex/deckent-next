@@ -171,6 +171,22 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yinelendiğinde hiçbir şey yazmaz. Adım `admission.registry`'yi doğrudan proje yapılandırmasına yazar; bu yüzden yalnız politika
   bu yazımı onaysız izin veriyorsa ve kayıt genel yapılandırmada tutulmuyorsa çalışır, aksi halde bağ kaydedildiği gibi kalır. `--json`, MCP
   `connect_model` ve SDK sonucu böyle bir not taşımaz.
+- **Modelleri farklı onay taşıyan toplu bir bağlantı tek bir modelin onayını gösterir (beta.2.2).** Ön koşul: tek bir `deckent models
+  connect` aynı abonelik girişinin birden çok modelini kapsar ve kayıtlı onayları farklıdır. İşçi uyarısı ve onay adımı başvuru modelinin
+  kendi profilinden gelir; altındaki özet satırı ise bağlantının tamamının onayını gösterir. Başvuru modeli `ai`'ye zaten izin veriyor ama bir
+  iş türünün çalıştığı model vermiyorsa uyarı çıkmaz; başvuru profili doğrulanamıyor ve bağlantı zaten `ai` veriyorsa eksik bilgi notu da
+  çıkmaz. *Etki:* yalnız gösterim. Onay adımı tek bir modeli adlandırır, başka bir modelin onayını değiştirmez ve hiçbir şey kendiliğinden
+  yazılmaz; bir işçinin çalışıp çalışamayacağına yine Run başlarken, iş türüne atanan model ve o modelin kendi onayı karar verir. *Yol:* ilgili
+  modeli tek başına bağlayın (`--model <kimlik>`); onayı ve kesin adımı görünür.
+- **Bir bağlamanın işçi etkinleştirmesi onay beklerken yapılan bir yapılandırma değişikliği yeni bir onay gerektirir (beta.2.2).** Ön
+  koşul: bir iş türünü abonelik bağlantısına bağlamak (`deckent init registry --connection …`, `deckent coding template --connection …
+  --apply` ya da /setup hazır kartı) o girişin modellerini `deckent models connect` ile işçiler için açar ve etkin politika bu bağlantının
+  yapılandırma yazımı için `require-approval` yanıtı verir. Onay tam olarak o komutu, anahtarı ve değeri, yapılandırma katmanının o anki
+  haline göre önizlenmiş biçimde kapsar; bildirim aynı komut kimliğinin onayı yeniden kullandığını söylese de, o katman yazımdan önce
+  değişirse onay artık eşleşmez. *Etki:* böyle bir değişiklikten sonra bildirimin gösterdiği devam komutu (`deckent models connect …
+  --command-id bind-worker-…`) yeni bir onay açar ve yine onay beklediğini bildirir. Katman bu çalıştırma yazarken değişirse
+  `CONFIG_APPROVAL_STALE` ile durur. İş türü bağlı kalır, başka hiçbir şey yazılmaz. *Yol:* yeni onayın verilmesini sağlayın, sonra aynı
+  devam komutunu yeniden çalıştırın; komut güncel yapılandırmaya göre önizler.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller

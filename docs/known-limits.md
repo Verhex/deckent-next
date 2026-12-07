@@ -172,6 +172,23 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   nothing when repeated. That step writes `admission.registry` directly in the project configuration, so it works
   only where the policy allows that write without approval and the registry is not kept in the global configuration; otherwise the binding
   stays as recorded. `--json`, MCP `connect_model` and the SDK result carry no such note.
+- **A bulk connect whose models carry different consents shows one model's consent (beta.2.2).** Precondition: one `deckent models connect`
+  covers several models of the same subscription login, and their recorded consents differ. The worker warning and its consent step come
+  from the reference model's own profile, while the summary line under them shows the consent of the whole connect. When the reference
+  model already allows `ai` but the model a work kind runs on does not, no warning appears; when the reference profile cannot be verified
+  and the connect already gives `ai`, the missing-information note does not appear either. *Impact:* display only. The consent step names
+  one model and never changes another model's consent, and nothing is written automatically; whether a worker may run is still decided when
+  the Run starts, from the kind's assigned model and that model's own consent. *Workaround:* connect the model in question on its own
+  (`--model <id>`) to see its consent and its exact step.
+- **A config change while a bind's worker activation waits for approval needs a new approval (beta.2.2).** Precondition: binding a work
+  kind to a subscription connection (`deckent init registry --connection …`, `deckent coding template --connection … --apply` or the
+  /setup ready card) turns that login's models on for workers through `deckent models connect`, and the active policy answers
+  `require-approval` for that connect's configuration write. The approval covers exactly that command, key and value, previewed against
+  the configuration layer as it was then; if that layer changes before the write, the approval no longer matches, although the notice says
+  the same command id reuses it. *Impact:* after such a change the continuation the notice shows (`deckent models connect … --command-id
+  bind-worker-…`) opens a new approval and again reports that it waits for approval. If the layer changes while that run is writing, it
+  stops with `CONFIG_APPROVAL_STALE`. The work kind stays bound and nothing else is written. *Workaround:* have the new approval allowed,
+  then run the same continuation command again; it previews against the current configuration.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until
