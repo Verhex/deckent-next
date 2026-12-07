@@ -430,7 +430,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     ? f.policyFileAbsent ? t('doctor.aiExecution.noScope', {}, locale) : t('doctor.aiExecution.noDefaultScope', {}, locale)
     : !permission ? t('doctor.aiExecution.unknown', { scope }, locale) : complete ? t('doctor.aiExecution.present', params, locale)
     : permission.restricted ? t('doctor.aiExecution.restricted', params, locale) : permission.allowed ? t('doctor.aiExecution.partial', params, locale)
-    // Lane E handoff: the absent row says what it gates, so "Status: ready" beside it is not a contradiction (a /do Run acts for the person who approved it).
+    // Lane E handoff: the absent row says what it gates (the setup card's own meaning), so "Status: ready" beside a warning reads as optional, not broken.
     : `${t('doctor.aiExecution.absent', params, locale)} ${t('doctor.aiExecution.absentMeaning', {}, locale)}`;
   const external = new Set(f.headlessLogins?.filter(login => login.governedUse).map(login => login.connection));
   if (first === workerRow && worker?.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION') external.delete(worker.cli.at(-1));

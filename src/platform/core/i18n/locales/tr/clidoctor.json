@@ -141,7 +141,7 @@
   "doctor.workerModels": "Bu kapsamda etkin işçi modelleri: {models}.",
   "doctor.aiExecution.present": "{scope} kapsamında {actor} için yapay zekâ yürütme izni var.",
   "doctor.aiExecution.absent": "{actor} için {scope} kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok.",
-  "doctor.aiExecution.absentMeaning": "/do ile onayladığınız işler buna ihtiyaç duymaz; bu izin olmadan yapay zekâ araçları (sohbet, MCP istemcileri) işi kendi başına başlatamaz veya ilerletemez.",
+  "doctor.aiExecution.absentMeaning": "Bu izin, bu kimliği kullanan yapay zekâ araçlarının (sohbet, MCP istemcileri) bu kapsamda işi kendi başına ayırmasını, başlatmasını ve ilerletmesini sağlar; başlatma onayları ve işçi araç onayları her durumda geçerlidir.",
   "doctor.aiExecution.partial": "{scope} kapsamında {actor} için yapay zekâ yürütme izni kısmi ({allowed}/{total} kalıcı eylem).",
   "doctor.aiExecution.restricted": "{scope} kapsamında {actor} için yapay zekâ yürütme iznini bir yasak veya onay koşulu sınırlıyor.",
   "doctor.aiExecution.unknown": "{scope} kapsamında yapay zekâ yürütme izni doğrulanamadı.",

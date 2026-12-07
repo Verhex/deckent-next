@@ -457,8 +457,8 @@ it.each(['held pool', 'missing image', 'narrow grant'] as const)('3349 doctor re
     expect(data.poolReadiness.status).toBe('ready');
     if (scenario === 'narrow grant') {
       expect(permission).toMatchObject({ id: 'work.aiExecution', state: 'warning',
-        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture. Runs you approve with /do do not need it; without it, AI tools (chat, MCP clients) cannot start or advance work on their own.'
-          : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok. /do ile onayladığınız işler buna ihtiyaç duymaz; bu izin olmadan yapay zekâ araçları (sohbet, MCP istemcileri) işi kendi başına başlatamaz veya ilerletemez.' });
+        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture. It lets AI tools using this identity (chat, MCP clients) reserve, start and advance work in this scope by themselves; start approvals and worker tool approvals apply either way.'
+          : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok. Bu izin, bu kimliği kullanan yapay zekâ araçlarının (sohbet, MCP istemcileri) bu kapsamda işi kendi başına ayırmasını, başlatmasını ve ilerletmesini sağlar; başlatma onayları ve işçi araç onayları her durumda geçerlidir.' });
       expect(human).toContain((permission as { text: string }).text);
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'untested' });
     } else {

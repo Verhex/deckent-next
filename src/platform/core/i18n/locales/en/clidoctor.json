@@ -141,7 +141,7 @@
   "doctor.workerModels": "Worker models active in this scope: {models}.",
   "doctor.aiExecution.present": "AI execution permission for {actor} in {scope}: present.",
   "doctor.aiExecution.absent": "No scope-wide standing AI execution permission for {actor} in {scope}.",
-  "doctor.aiExecution.absentMeaning": "Runs you approve with /do do not need it; without it, AI tools (chat, MCP clients) cannot start or advance work on their own.",
+  "doctor.aiExecution.absentMeaning": "It lets AI tools using this identity (chat, MCP clients) reserve, start and advance work in this scope by themselves; start approvals and worker tool approvals apply either way.",
   "doctor.aiExecution.partial": "AI execution permission for {actor} in {scope}: partial ({allowed}/{total} standing actions).",
   "doctor.aiExecution.restricted": "AI execution permission for {actor} in {scope}: limited by a denial or an approval requirement.",
   "doctor.aiExecution.unknown": "AI execution permission in {scope} could not be verified.",
