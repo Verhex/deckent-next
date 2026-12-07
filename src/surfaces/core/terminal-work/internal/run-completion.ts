@@ -1,12 +1,23 @@
 import { useCallback, useRef, useState } from 'react';
-import { isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/index.js';
+import { isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
-import { fillTemplate, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
+import { notAcceptedLabel } from '#surfaces/core/monitor/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
-import { runStateText, type JobWindowLabels } from './job-windows.js';
+import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import { systemSummaryEntry } from './system-summary.js';
 
+/** B3: a tracked Run that parks after a failure is said once in the conversation, with its cause and the step (close or inspect), or that a held unknown attempt has none yet. */
+export function runParkText(run: RunView, labels: JobWindowLabels): string | null {
+  if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
+  const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
+  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNext', params, locale)
+    : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
+  // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
+  const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale)] : []));
+  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...causes, next].join('\n');
+}
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 export function runCompletionText(run: RunView, labels: JobWindowLabels): string {
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
@@ -15,18 +26,21 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels): string
     if (task.phase === 'failed') counts.failed++;
     if (task.phase === 'cancelled') counts.cancelled++;
     if (task.resultBrief?.evaluation.verdict === 'rejected') counts.rejected++;
+    // A4: only an accepted, not yet delivered task owes a delivery; failed, rejected and cancelled tasks are not "unknown" deliveries.
+    if (task.phase !== 'accepted' || task.resultBrief?.runDelivery) continue;
     const outlook = task.resultBrief?.deliveryOutlook;
     if (outlook === 'none' || (outlook === 'awaiting-delivery' && task.resultBrief?.setAside)) counts.none++; // BeUser M-33: a set-aside patch is owed nothing more
     else if (outlook === 'patch-not-prepared') counts.patch++;
     else if (outlook === 'awaiting-delivery') counts.awaiting++;
-    else counts.unknown++;
+    // A failed or cancelled Run computes no delivery outlook, so its accepted task's is not "not known yet": it is no line at all.
+    else if (run.state.kind !== 'terminal' || run.state.outcome === 'completed') counts.unknown++;
   }
   // Same words as the CLI/monitor: what an accepted verdict rests on (law 1). Only tasks whose accepted verdict has criteria qualify.
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
   return [fillTemplate(labels.completed, { run: run.runId, state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, none: labels.unknown, patch: '', awaiting: labels.unknown })] : []),
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: run.runId })] : []),
     ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryNext, { run: run.runId })] : [])].join('\n');
 }
 
@@ -37,7 +51,7 @@ export type TrackedRun = Readonly<{ run: RunView; sinceMs: number }>;
 export function useRunCompletion(input: { readonly limit: number | undefined; readonly labels: JobWindowLabels | undefined;
   readonly ledger: WorklineLedgerPorts | undefined; readonly pollMs: number; readonly refused: boolean;
   readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string }) {
-  const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number }>());
+  const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number; parkedSince?: number }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
   const publish = useCallback(() => setTracked(Object.freeze([...records.current.values()].map(record => Object.freeze({ run: record.run, sinceMs: record.sinceMs })))), []);
@@ -54,6 +68,8 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
         input.push([systemSummaryEntry(runCompletionText(run, input.labels)),
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
       }
+      const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels) : null;
+      if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); }
       if (run.revision !== record.revision || terminal !== record.terminal || run !== record.run) changed = true;
       record.revision = run.revision; record.terminal = terminal; record.run = run;
     }

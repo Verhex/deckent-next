@@ -5,7 +5,7 @@ import {
   type ConfigLoadOptions,
 } from '#platform/index.js';
 import { executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID } from '#domain/index.js';
-import { configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
+import { activeWorkerModels, configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
 import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorReadinessChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 import { assessPoolReadiness, poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
 import { modelRetirementWarnings, scopeHasMeteredModel, spendPeriodLines } from '#surfaces/core/cli-models/index.js';
@@ -99,11 +99,16 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     nativePlugins: context.inspectNativePlugins && scopeId ? await context.inspectNativePlugins(root, scopeId, DOCTOR_NATIVE_PLUGIN_SCAN, options).catch(() => null) : null,
     pendingRoleModels: roles === null ? null : roles.models.filter(entry => entry.state === 'pending').map(entry => ({ modelId: entry.modelId, channelId: entry.channelId })),
     siwcConnections: context.inspectSiwcConnections && scopeId ? await context.inspectSiwcConnections(root, scopeId, options).catch(() => null) : null,
+    workerModels: catalog === null ? null : activeWorkerModels(catalog),
+    // A4: only a worker's tool approval (subject 'task') holds a pool slot while it waits; plan cards do not.
+    approvalsWaiting: monitor?.installs.flatMap(install => install.approvals ?? []).filter(approval => approval?.status === 'pending' && approval.subjectKind === 'task').length,
     // BeUser D-05: Runs parked with a typed failure code (progression failures, the crash-loop breaker), read from the ledger without the service.
     stuckRuns: monitor?.installs.flatMap(install => install.runs)
       .flatMap(run => {
         const code = run.blocker?.code === 'parked' ? run.blocker.detail : null;
-        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code }] : [];
+        // B3: a progression park whose task is still active with a started attempt: its outcome is unknown and it holds a pool slot.
+        const unknownAttempt = (run.tasks ?? []).some(task => task.phase === 'active' && task.lastAttempt?.startedAtMs != null);
+        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,
   };

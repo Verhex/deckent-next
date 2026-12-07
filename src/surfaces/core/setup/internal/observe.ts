@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { FIRST_RUN_POLICY_TEMPLATE_VERSION } from '#domain/index.js';
 import { optionalField, LOCALES, NODE_ENGINE_RANGE, assessNodeSupport, envValue, isWslHost, loadConfig, loadConfigLanguage, productResourcePath, type Locale } from '#platform/index.js';
-import { SETUP_PLAN_SCHEMA_VERSION, SetupStageRegistry, WORK_SETUP_FAMILY, setupProfileRefSchema, type SetupFamilyPackage, type SetupObservation } from '#engine/index.js';
+import { activeWorkerModels as activeWorkerModelIds, SETUP_PLAN_SCHEMA_VERSION, SetupStageRegistry, WORK_SETUP_FAMILY, setupProfileRefSchema, type SetupFamilyPackage, type SetupObservation } from '#engine/index.js';
 import { PROJECT_INSTRUCTION_SETUP_FAMILY, projectInstructionFacts, projectSkeleton } from '#surfaces/core/project-instructions/index.js';
 import { assessPoolReadiness } from '#surfaces/core/cli-admin/index.js';
 import { poolProvisioned, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
@@ -60,8 +60,7 @@ export async function observeCoreSetup(context: SetupCommandContext, root: strin
     ...(poolStatus ? { poolMissing: poolStatus === 'missing' || poolStatus === 'unconfigured' } : {}) };
   const catalog = scopeId && await context.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null);
   const channels = catalog ? catalog.channels.filter(channel => channel.access === 'allowed') : [];
-  const activeWorkerModels = channels.flatMap(channel => channel.activation?.state === 'active'
-    ? channel.models.filter(model => model.activation?.state === 'active').map(model => `${channel.channelId}/${model.modelId}`) : []);
+  const activeWorkerModels = catalog ? activeWorkerModelIds(catalog) : [];
   const chat = scopeId && await context.describeTerminalChatPlan?.(root, options, scopeId).catch(() => null);
   const selection = chat ? chat.status === 'ready' && chat.reference ? `${chat.reference.providerId}/${chat.reference.modelId}` : null : undefined;
   const externalConnections = new Set(channels.filter(channel => channel.models.some(model => model.governedUse)).map(channel => channel.channelId));

@@ -488,6 +488,8 @@
   "run.sessionCapacity.proposalNextStep": "Yer açıldıktan sonra öneriyi yeniden deneyin.",
   "run.sessionCapacity.approvalNextStep": "Kart hâlâ geçerliyse aynı kartı yeniden cevaplayın; süresi dolduysa yeniden önerin.",
   "run.control.noActionInState": "{run} işinin durumu: {state}. İşlem gönderilmedi.",
+  "run.control.heldUnknown": "Denemenin sonucu bilinmiyor ve bir havuz yerini tutuyor; henüz onu boşaltan bir adım yok. `deckent runtime describe` tutulan yeri gösterir; `deckent doctor` içindeki kayıp işçi satırı kayıp işçilerin burada nasıl ele alındığını söyler.",
+  "run.control.unknownAttemptShort": "deneme sonucu bilinmiyor; bir havuz yerini tutuyor",
   "run.control.closeNext": "Bu iş devam edemez. Sonraki adım: `deckent run close --scope {scope} --id {run}` ile kapatın, sonra işi yeni bir /do ile yeniden başlatın.",
   "run.control.closeNextTerminal": "Bu iş devam edemez. Sonraki adım: burada c ile kapatın, sonra işi yeni bir /do ile yeniden başlatın.",
   "run.progression.eligible": "Bu servis oturumunda otomatik ilerletmeye uygun; bu, başlamış olduğunun kanıtı değildir.",

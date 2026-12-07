@@ -137,9 +137,14 @@ it('K3: replay, foreign tools, orphan results, unfinished calls and conflicting 
   const conflict = create(); feed(conflict, [thread, turn, start()]); const line = finish(); line.item.result.structured_content = { ...envelope(), generation: 9 } as never;
   expect(conflict.line(JSON.stringify(line))).toMatchObject({ body: { field: 'mcp-result' } });
 });
-it('K3: only one exact startup code-mode notice; no malformed JSON, late item, extra thread/turn or unknown event', () => {
+it('K3: only one exact startup code-mode notice; one mid-turn Codex error notice (B3); no malformed JSON, extra thread/turn or unknown event', () => {
   const twice = create(); feed(twice, [thread, notice]); expect(twice.line(JSON.stringify(notice))).toMatchObject({ body: { field: 'notice' } });
-  const late = create(); feed(late, [thread, turn]); expect(late.line(JSON.stringify(notice))).toMatchObject({ body: { field: 'notice' } });
+  // B3 (seq 12): Codex sends a non-fatal `error` item mid-turn, any message, while a call is pending; the call stays pending and the turn completes.
+  // A second one in the same turn is refused (the same registry bound, counted apart from the start-up notice).
+  const midTurn = { type: 'item.completed', item: { id: 'item_err', type: 'error', message: 'a tool call failed' } };
+  const late = create(); feed(late, [thread, notice, turn, start()]); expect(late.line(JSON.stringify(midTurn))).toBeNull();
+  expect(late.line(JSON.stringify(finish()))).toBeNull(); expect(late.line(JSON.stringify(answer))).toBeNull(); expect(late.line(JSON.stringify(done))).toBeNull();
+  const again = create(); feed(again, [thread, turn, midTurn]); expect(again.line(JSON.stringify({ ...midTurn, item: { ...midTurn.item, id: 'item_err2' } }))).toMatchObject({ body: { field: 'notice' } });
   const changed = create(); feed(changed, [thread]); expect(changed.line(JSON.stringify({ ...notice, item: { ...notice.item, message: notice.item.message + 'other' } }))).toMatchObject({ body: { field: 'item' } });
   for (const invalid of ['{', '[]', 'null', '{"type":"unknown"}']) expect(create().line(invalid)).not.toBeNull();
   for (const event of [thread, turn]) { const driver = create(); feed(driver, [thread, turn]); expect(driver.line(JSON.stringify(event))).not.toBeNull(); }

@@ -69,6 +69,10 @@ describe('doctor rows (pure)', () => {
     expect.soft([parked('HEADLESS_CREDITS_REQUIRED', 'en'), parked('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([
       'Run run-fixture is parked (HEADLESS_CREDITS_REQUIRED). The subscription asks for extra credits for this request.',
       'run-fixture işi beklemede (HEADLESS_CREDITS_REQUIRED). Abonelik bu istek için ek kredi istiyor.']);
+    // B3: an attempt whose outcome is unknown keeps the pool slot; no step frees it yet, so the row names where to see it, not "inspect" again.
+    const held = doctorChecks(report, facts({ scopeId: 's', stuckRuns: [{ runId: 'run-fixture', code: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', unknownAttempt: true }] }), 'en').find(row => row.id === 'work.stuckRun');
+    expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot and nothing frees it yet (see the lost-worker row).",
+      next: 'deckent runtime describe' });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();
@@ -403,6 +407,17 @@ describe('first-worker health verdict', () => {
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);
+    // A4: a full pool with a worker's pending tool approval names it; a pending plan card (run-create) is not counted.
+    registerProviderConfig();
+    const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
+    const approval = (approvalId: string, subjectKind: string) => ({ scopeId: 'fixture', status: 'pending', approvalId, subjectKind });
+    let human = '';
+    await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: chunk => { human += chunk; } },
+      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [], approvals: [approval('plan', 'run-create'), approval('tool', 'task')],
+        pools: [{ poolId: 'fixture-pool', held: false, capacity: 1, inFlight: 1, executionCapacity: 1, executing: 1 }] }] }) as never,
+      inspectExecutionEnvironment: doctorDockerReady, inspectWorkerImage: async () => 'present' as const, inspectWorkerReadiness: async () => ({ ready: true, code: 'WORKER_READY', cli: [] }),
+      inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, poolId: 'fixture-pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, occupancy: { execution: 1, inFlight: 1 }, receipt: null }) } as never);
+    expect(human).toContain('1 of your approvals are waiting; a Run holds the pool slot until you answer');
   });
   it('reports an unknown first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check(null, 'degraded', 1);
@@ -435,15 +450,16 @@ it.each(['held pool', 'missing image', 'narrow grant'] as const)('3349 doctor re
       return output;
     };
     const data = JSON.parse(await run(['--json'])), human = await run([]);
-    const [first, permission] = data.summary.checks;
+    const checks = data.summary.checks as { id: string }[], first = checks.find(row => row.id === 'work.firstWorker'), permission = checks.find(row => row.id === 'work.aiExecution')!;
     const directory = process.env['DECKENT_I_S3_TRANSCRIPTS'];
     if (directory) await writeFile(join(directory, `3349-doctor-${scenario.replace(' ', '-')}-${locale}.json`),
       JSON.stringify({ text: human.split('\n').slice(1, 3), checks: data.summary.checks }, null, 2));
     expect(data.poolReadiness.status).toBe('ready');
     if (scenario === 'narrow grant') {
       expect(permission).toMatchObject({ id: 'work.aiExecution', state: 'warning',
-        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture.' : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok.' });
-      expect(human).toContain(permission.text);
+        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture. It lets AI tools using this identity (chat, MCP clients) reserve, start and advance work in this scope by themselves; start approvals and worker tool approvals apply either way.'
+          : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok. Bu izin, bu kimliği kullanan yapay zekâ araçlarının (sohbet, MCP istemcileri) bu kapsamda işi kendi başına ayırmasını, başlatmasını ve ilerletmesini sağlar; başlatma onayları ve işçi araç onayları her durumda geçerlidir.' });
+      expect(human).toContain((permission as { text: string }).text);
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'untested' });
     } else {
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'warning', next: expect.any(String) });
@@ -618,7 +634,9 @@ describe('deckent doctor (command)', () => {
       await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, inspectModelCatalog: async () => catalog,
         stdout: { write: (v: string) => { out.push(v); } }, stderr: { write() {} } } as never).catch((error: unknown) => out.push(`[${(error as { code?: string }).code}: ${(error as Error).message}]`));
       const text = out.join('');
-      if (warned) expect(text).toContain(`model-later (api-b)`); else expect(text).not.toContain('model-later');
+      if (warned) expect(text).toContain(`model-later (api-b)`); else expect(text).not.toContain('model-later (api-b)');
+      // Lane E handoff: doctor names the scope's active worker models (the /setup coding card's reading).
+      expect(text).toContain('Worker models active in this scope: api-b/model-later.');
       expect(text).toContain(warned ? 'warning' : 'No active model is being retired');
     }
     // BeUser r-rest 3: a scope without a budget is warned about only when it has a metered model connection; subscription or no model: no money row.
@@ -982,6 +1000,10 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   const closed = facts({ workerReadiness: null, poolHeld: false, poolHasRoom: true, workerKinds: [{ kind: firstJobKind, reason: null, rebind: false, notRunnable: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' }] });
   expect(doctorReadinessChecks(closed, doctorChecks(report, closed, 'en'), 'en').find(row => row.id === 'work.firstWorker'))
     .toMatchObject({ state: 'warning', text: expect.stringContaining(`Task kind ${firstJobKind} cannot run`) });
+  // A4: a full pool held by a Run that waits for the person's approval names /approvals, not a pool wait.
+  const waiting = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, approvalsWaiting: 1 });
+  expect(doctorReadinessChecks(waiting, doctorChecks(report, waiting, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
+    text: 'First worker is not ready (1 of your approvals are waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {

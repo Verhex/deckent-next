@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
 import { approvalCommandSchema, approvalListSchema, approvalQuerySchema, approvalRenewalSchema } from '#engine/index.js';
-import { approvalRecordSchema, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
+import { approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, resolveCommandScope, scopeLister, scopeNotice, standingCardOptions, type CliTableStyle, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import type { ApprovalCommandContext } from './context.js';
@@ -99,7 +99,8 @@ async function scan(list: (input: unknown) => Promise<unknown>, scopeId: string,
 export async function workerApprovalsLeft(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string, runId: string) {
   const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
   return records.flatMap(record => { const origin = 'origin' in record.request ? record.request.origin : undefined;
-    return origin?.identity.runId === runId && record.status !== 'decided' ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !isPending(record, now) }] : []; });
+    const subject = approvalSubject(record.request), tool = 'tool' in subject && typeof subject.tool === 'string' ? subject.tool : undefined;
+    return origin?.identity.runId === runId && record.status !== 'decided' ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !isPending(record, now), ...(tool ? { tool } : {}) }] : []; });
 }
 
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {

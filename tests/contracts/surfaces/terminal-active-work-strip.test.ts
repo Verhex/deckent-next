@@ -5,7 +5,7 @@ import { Text, render } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
 import type { RunView } from '#engine/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
-import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines } from '#surfaces/core/terminal-work/index.js';
+import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines, runParkText } from '#surfaces/core/terminal-work/index.js';
 import { formatDuration } from '#surfaces/core/terminal-ledger/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { cells } from '#surfaces/core/terminal-render/index.js';
@@ -110,6 +110,19 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const window = (run: RunView) => runDetailLines(run, labels).map(line => [...(line.label ?? []), ...line.spans].map(part => part.text).join('')).join('\n');
       expect(window(held)).toContain(labels.jobs!.parkReasons!['operator-hold']); expect(window(held)).toContain('waiting for the vendor');
       expect(window(failed)).toContain('RUN_STORE_CONFLICT');
+      // B3: the same park with its task still active and counted by the pool names the unknown attempt and its cancel key on the row.
+      const holding = { ...view('u', { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 0, deadline: 1 },
+        [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: holding, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['parked']} · ${labels.jobs!.parkReasons!['progression-failed']} · ${labels.jobs!.unknownAttempt}`);
+      // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, that nothing frees the slot yet.
+      const told = runParkText(holding, labels.jobs!)!;
+      expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent runtime describe'); expect(told).not.toContain('run cancel');
+      expect(runParkText(held, labels.jobs!)).toBeNull();
+      // A4: a dependency-failed park (task check rejected) says its typed cause and the close step in the conversation.
+      const checkFailed = view('c', { kind: 'parked', reason: 'dependency-failed', since: 0, deadline: 1 }, [{ id: 'check', kind: 'k', phase: 'failed', dependencies: [], acceptanceCriteria: [], taskBrief: brief('CHECK'),
+        resultBrief: { schemaVersion: 1, attemptId: 'a', claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'rejected', reason: 'no-change-produced' }, runDelivery: null, openIssues: null } }]);
+      const said = runParkText(checkFailed, labels.jobs!)!;
+      expect(said).toContain(labels === EN ? 'Not accepted: no change produced.' : 'Kabul edilmedi: değişiklik üretilmedi.'); expect(said).toContain('deckent run close --scope');
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }
   });
@@ -162,7 +175,7 @@ describe('active work strip on the real Workline', () => {
     await until(() => h.plans() === 2 && frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'admitted Run row');
   });
 
-  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened; a worker approval of this session\'s Run opens its card by itself after the open windows (L1)', async () => {
+  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened; a worker approval of this session\'s Run opens its card by itself, its /do result stepping aside (L1, A4)', async () => {
     const h = harness(); await settle(80);
     await press(h, '/do process order\r'); h.release();
     await until(() => frame(h).includes('Create proposed Run'), 'card');
@@ -173,12 +186,13 @@ describe('active work strip on the real Workline', () => {
     h.ask({ approvalId: 'worker-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000, worker });
     h.ask({ approvalId: 'other-ask', runId: 'other-run', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000,
       worker: { ...worker, identity: { ...worker.identity, runId: 'other-run' } } });
-    await settle(300); expect(frame(h)).toContain('PLAN-RESULT'); expect(frame(h)).not.toContain('worker-ask');
-    await press(h, CTRL_O); await press(h, ESC); // close the automatic /do result
-    await until(() => frame(h).includes('Approval: worker-ask'), 'the worker card opens by itself once the /do result closes');
+    // A4: the Run's own /do result window steps aside for its worker card (no key needed) and comes back after the decision.
+    await until(() => frame(h).includes('Approval: worker-ask'), 'the worker card takes the place of its own /do result');
     expect(frame(h)).toContain('Run r · task task'); expect(frame(h)).toMatch(/Time: +\d+:\d{2} left/u); // the Run and Task, and the time left
     await press(h, ESC);
     await until(() => h.decisions.includes('worker-ask:deny'), 'the person answers on the same card');
+    await until(() => frame(h).includes('PLAN-RESULT'), 'the /do result comes back after the decision');
+    await press(h, CTRL_O); await press(h, ESC); // close the /do result
     await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
     await press(h, CTRL_O); await press(h, ESC);
     await settle(300); expect(frame(h)).not.toContain('Approval: other-ask'); expect(frame(h)).not.toContain('Approval: worker-ask');

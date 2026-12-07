@@ -34,7 +34,7 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
   let proseEndsWithWhitespace = true, toolBetweenProse = false;
   // Reserve synchronously before either driver can delegate to its tool session.
   const reserved = new WeakMap<object, string>();
-  let thread = false, started = false, completed = false, notices = 0, refusal: Refusal | null = null;
+  let thread = false, started = false, completed = false, notices = 0, turnNotices = 0, refusal: Refusal | null = null;
   const fail = (field: string) => refusal ??= reject('invalid-response', { refusal: 'guard', field });
   return { refusal: () => refusal, accepts(call: Parameters<ToolSessionPort['propose']>[0]): boolean | null { // null: its proposal is not read yet
       if (refusal || completed) return false; if (!started) return null;
@@ -64,6 +64,7 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
         thread = true; threadId = data.thread_id; wire?.session(threadId);
       } else if (type === 'turn.started') { if (!thread || started) return fail('turn'); started = true; }
       else if (type.startsWith('item.')) {
+        if (started && type === 'item.completed' && item?.type === 'error') return ++turnNotices > maxNotices ? fail('notice') : null; // B3: a non-fatal mid-turn notice (fatal: turn.failed), apart from start-up, same bound
         if (nativeAgentItemReason(entry.agent, item)) return fail('item');
         if (item?.type === 'error') { if (!thread || started || type !== 'item.completed' || ++notices > maxNotices) return fail('notice'); return null; }
         if (!started || !item || typeof item.id !== 'string' || !item.id || !['item.started', 'item.updated', 'item.completed'].includes(type)) return fail('item-order');

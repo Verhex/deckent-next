@@ -7,7 +7,7 @@ import registry from './doctor.json' with { type: 'json' };
 export const DOCTOR_NATIVE_PLUGIN_SCAN = Object.freeze(registry.nativePluginScan);
 import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages, firstJobSteps, firstJobTitle, onboardingNext } from './first-job.js';
 import { isWorkerActivationGap } from '#domain/index.js';
-import { imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
+import { activeModelNames, imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
 import { countMismatchedAttachments } from '#domain/index.js';
 import { runProgressionLines, readRunProgressionDiagnostic, recoveryRolloutSummary, recoveryStateLines } from '#surfaces/core/recovery-text/index.js';
@@ -63,6 +63,10 @@ export interface DoctorCheckFacts {
   readonly poolStatus: 'ready' | 'drift' | 'unavailable' | 'unconfigured' | 'missing';
   readonly poolHeld?: boolean | undefined;
   readonly poolHasRoom?: boolean | undefined;
+  /** A4: approvals waiting for the person in this scope (monitor), so a full pool held by them names /approvals, not a pool wait. */
+  readonly approvalsWaiting?: number | undefined;
+  /** The scope's active worker models (`channel/model`), the /setup coding card's reading; null when the catalog was not read. */
+  readonly workerModels?: readonly string[] | null | undefined;
   readonly firstWorkerImage?: 'configured' | 'kind' | 'unmeasured' | null;
   /** I-S7: whether an execution section (worker image) and an admission registry are configured; absent → the pool status alone decides. */
   /** `connection` (R8b): execution is configured without Docker, so work runs on a connected subscription. */
@@ -84,7 +88,7 @@ export interface DoctorCheckFacts {
   readonly secretUse?: readonly DoctorSecretUse[] | null;
   /** BeUser D-05: this install's Runs parked after a failure, with the typed failure code (monitor snapshot); null or absent when not read. */
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
-  readonly stuckRuns?: readonly Readonly<{ runId: string; code: string }>[] | null;
+  readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
   /** BeUser S-11: where data can leave this machine, read from configuration (hosts and names only, never a path, key or value). */
   readonly egress?: DoctorEgress | null;
 }
@@ -219,8 +223,10 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       : row('work', 'work.pool', 'error', f.poolStatus === 'drift' ? t('doctor.check.pool.drift', {}, l) : t('doctor.check.pool.unavailable', {}, l), scoped('deckent pool status', f)));
   // BeUser D-05: a Run the crash-loop breaker or the bounded failure path parked waits for the person; DISPATCH_PREPARATION_ABORTED means the
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
-  for (const { runId, code } of f.stuckRuns ?? []) {
+  for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {
     const run = runId.slice(0, 12), diagnosis = readFailureReasonText(code, l);
+    // B3: an attempt whose outcome is unknown keeps the pool slot; no step frees it yet (lead ruling), so the row names where to see it, never "inspect" again.
+    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), 'deckent runtime describe')); continue; }
     const text = code === 'DISPATCH_PREPARATION_ABORTED' ? t('doctor.check.run.crashLoop', { run, code }, l)
       : t('doctor.check.run.parked', { run, code }, l) + (diagnosis ? ' ' + diagnosis : '');
     rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${run}`, f)));
@@ -405,6 +411,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     setupPool ? setupPool.join(' ') : t('doctor.firstWorker.poolNext', {}, locale))
     : f.poolHeld ? blocked(t('monitor.blocker.poolHeld', {}, locale), poolStatus)
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
+    : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
     : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)
@@ -423,10 +430,13 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     ? f.policyFileAbsent ? t('doctor.aiExecution.noScope', {}, locale) : t('doctor.aiExecution.noDefaultScope', {}, locale)
     : !permission ? t('doctor.aiExecution.unknown', { scope }, locale) : complete ? t('doctor.aiExecution.present', params, locale)
     : permission.restricted ? t('doctor.aiExecution.restricted', params, locale) : permission.allowed ? t('doctor.aiExecution.partial', params, locale)
-    : t('doctor.aiExecution.absent', params, locale);
+    // Lane E handoff: the absent row says what it gates (the setup card's own meaning), so "Status: ready" beside a warning reads as optional, not broken.
+    : `${t('doctor.aiExecution.absent', params, locale)} ${t('doctor.aiExecution.absentMeaning', {}, locale)}`;
   const external = new Set(f.headlessLogins?.filter(login => login.governedUse).map(login => login.connection));
   if (first === workerRow && worker?.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION') external.delete(worker.cli.at(-1));
-  return [first, row('work', 'work.aiExecution', complete ? 'ok' : permission ? 'warning' : 'untested', text,
+  // Lane E handoff: doctor names the scope's active worker models, as the /setup coding card does (no per-work-class choice is claimed).
+  const models = f.workerModels?.length ? [row('work', 'work.workerModels', 'ok', t('doctor.workerModels', { models: terminalSafeText(activeModelNames(f.workerModels)) }, locale))] : [];
+  return [first, ...models, row('work', 'work.aiExecution', complete ? 'ok' : permission ? 'warning' : 'untested', text,
     complete ? undefined : f.scopeId ? `deckent policy upgrade --template current --only ai-execution --scope ${scope} --preview` : f.policyFileAbsent ? 'deckent init' : undefined),
   ...[...external].map(connection => { const limit = headlessGovernedUseText(locale, connection); return row('work', 'work.governedSubscription', 'warning', limit.text, limit.next); })];
 }

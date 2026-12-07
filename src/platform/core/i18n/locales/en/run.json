@@ -488,6 +488,8 @@
   "run.sessionCapacity.proposalNextStep": "Try the proposal again after capacity becomes available.",
   "run.sessionCapacity.approvalNextStep": "Answer the same card again if it is still valid; if it expired, propose again.",
   "run.control.noActionInState": "Run {run} is {state}. No action was sent.",
+  "run.control.heldUnknown": "The attempt's outcome is unknown and it keeps a pool slot; nothing frees it yet. `deckent runtime describe` shows the held slot; `deckent doctor`'s lost-worker row says how lost workers are handled here.",
+  "run.control.unknownAttemptShort": "attempt outcome unknown; it keeps a pool slot",
   "run.control.closeNext": "This Run cannot continue. Next: close it with `deckent run close --scope {scope} --id {run}`, then start the work again with a new /do.",
   "run.control.closeNextTerminal": "This Run cannot continue. Next: c closes it here, then start the work again with a new /do.",
   "run.progression.eligible": "Eligible for automatic progression in this service session; this is not proof of a start.",
