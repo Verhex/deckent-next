@@ -229,7 +229,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (connectedNotChosen(after)) chooseModel = modelChooser(after);
         if (!after.modelUsable) { await session.defer(step); continue; }
       }
-      else if (stage?.id === 'instructions:bridges') await ui.instructions();
+      else if (stage?.id === 'instructions:bridges' && stage.state !== 'done') await ui.instructions(); // walk A4: existing files are kept; no empty preview card
       else if (step.kind === 'ready') {
         ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.working', { cli: model.snapshot.ready?.provider ?? '-' }, locale)}\n`);
         const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview =>
