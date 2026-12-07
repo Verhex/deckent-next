@@ -439,15 +439,16 @@ it.each(['held pool', 'missing image', 'narrow grant'] as const)('3349 doctor re
       return output;
     };
     const data = JSON.parse(await run(['--json'])), human = await run([]);
-    const [first, permission] = data.summary.checks;
+    const checks = data.summary.checks as { id: string }[], first = checks.find(row => row.id === 'work.firstWorker'), permission = checks.find(row => row.id === 'work.aiExecution')!;
     const directory = process.env['DECKENT_I_S3_TRANSCRIPTS'];
     if (directory) await writeFile(join(directory, `3349-doctor-${scenario.replace(' ', '-')}-${locale}.json`),
       JSON.stringify({ text: human.split('\n').slice(1, 3), checks: data.summary.checks }, null, 2));
     expect(data.poolReadiness.status).toBe('ready');
     if (scenario === 'narrow grant') {
       expect(permission).toMatchObject({ id: 'work.aiExecution', state: 'warning',
-        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture.' : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok.' });
-      expect(human).toContain(permission.text);
+        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture. Runs you approve with /do do not need it; without it, AI tools (chat, MCP clients) cannot start or advance work on their own.'
+          : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok. /do ile onayladığınız işler buna ihtiyaç duymaz; bu izin olmadan yapay zekâ araçları (sohbet, MCP istemcileri) işi kendi başına başlatamaz veya ilerletemez.' });
+      expect(human).toContain((permission as { text: string }).text);
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'untested' });
     } else {
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'warning', next: expect.any(String) });
