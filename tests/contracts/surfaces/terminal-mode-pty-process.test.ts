@@ -379,7 +379,7 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
     await startRuntime(g.projectRoot, g.env);
     const denied = await inPty(g.projectRoot, g.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/exit\r']]);
     expect(denied.timeout, denied.output).toBeUndefined();
-    expect(plain(denied.output)).toContain('this session runs as standart');
+    expect(plain(denied.output)).toContain('this session runs in standard mode');
     expect(plain(denied.output)).not.toContain('Full access is on');
   }, 180_000);
 });
