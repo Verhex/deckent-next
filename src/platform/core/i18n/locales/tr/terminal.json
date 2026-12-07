@@ -269,6 +269,7 @@
   "terminal.window.approvalsTitle": "Bekleyen onaylar",
   "terminal.window.resumeTitle": "Önceki konuşmalar",
   "terminal.window.restartTitle": "deckent servisi yeniden başlatılsın mı?",
+  "terminal.window.restartSetupReason": "Kurulum sırasında ayarlar değişti; çalışan servis yeniden başlayana kadar eski değerleri kullanıyor.",
   "terminal.window.restartDetail": "deckent servisi durur ve bu sürümden yeniden başlar. Şu anda yürüttüğü bir tur ya da komut yarıda kesilir.",
   "terminal.window.restartPrompt": "y yeniden başlat · n/Enter/Esc çalışmaya devam etsin",
   "terminal.window.restartKept": "Servis yeniden başlatılmadı; hiçbir şey değişmedi.",

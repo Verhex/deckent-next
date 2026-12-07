@@ -269,6 +269,7 @@
   "terminal.window.approvalsTitle": "Pending approvals",
   "terminal.window.resumeTitle": "Earlier conversations",
   "terminal.window.restartTitle": "Restart the runtime service?",
+  "terminal.window.restartSetupReason": "Settings changed during setup; the running service still uses the old values until it restarts.",
   "terminal.window.restartDetail": "The runtime service stops and starts again from the current build. A turn or command it is running now is interrupted.",
   "terminal.window.restartPrompt": "y restart · n/Enter/Esc keep it running",
   "terminal.window.restartKept": "Service restart cancelled; nothing changed.",
