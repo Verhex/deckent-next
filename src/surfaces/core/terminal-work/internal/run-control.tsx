@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { RunView } from '#engine/index.js';
 import { shortId, t } from '#platform/index.js';
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLabels, DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
-import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, type RunControlAction, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
@@ -169,7 +169,8 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     if (execution.signal.aborted) break;
     if (!fresh) { status = fillTemplate(words.gone, { run: shortId(chosen.runId) }); results.push(status); continue; }
     if (!runControlActions(fresh).includes(action)) {
-      status = t('run.control.noActionInState', { run: shortId(fresh.runId), state: runStateText(fresh, jobs) }, jobs.locale);
+      status = t('run.control.noActionInState', { run: shortId(fresh.runId), state: runStateText(fresh, jobs) }, jobs.locale)
+        + (runNeedsClose(fresh) ? ` ${t('run.control.closeNextTerminal', {}, jobs.locale)}` : '');
       results.push(status); continue;
     }
     const answer = await panel.pick(execution, { kind: 'run-control', run: fresh, action }, ['allow', 'deny']);

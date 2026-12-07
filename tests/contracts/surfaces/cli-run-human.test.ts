@@ -170,19 +170,24 @@ it('TTY control: the picker offers only Runs whose state allows it; declined or 
   expect(printed).toEqual(["No Run in scope s can take 'deckent run cancel' now."]);
 });
 
-it('TTY cancel and close show a named cancelled Run without a card or write', async () => {
+it('TTY cancel, close and resume show a named Run they cannot act on without a card or write; a dependency-failed park names close then /do (L3)', async () => {
   const root = await project();
-  for (const [action, locale, notice] of [
-    ['cancel', 'en', 'Run a1b2c3d4 is cancelled. No action was sent.'],
-    ['close', 'tr', 'a1b2c3d4 işinin durumu: iptal edildi. İşlem gönderilmedi.'],
+  const cancelled = { state: { kind: 'terminal', outcome: 'cancelled', reason: 'cancelled' } }, failed = { state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 } };
+  for (const [action, locale, state, notice] of [
+    ['cancel', 'en', cancelled, ['Run a1b2c3d4 is cancelled. No action was sent.']],
+    ['close', 'tr', cancelled, ['a1b2c3d4 işinin durumu: iptal edildi. İşlem gönderilmedi.']],
+    ['resume', 'en', failed, ['Run a1b2c3d4 is parked (a dependency failed). No action was sent.',
+      'This Run cannot continue. Next: close it with `deckent run close --scope s --id a1b2c3d4`, then start the work again with a new /do.']],
+    ['resume', 'tr', failed, [expect.stringContaining('İşlem gönderilmedi.'),
+      'Bu iş devam edemez. Sonraki adım: `deckent run close --scope s --id a1b2c3d4` ile kapatın, sonra işi yeni bir /do ile yeniden başlatın.']],
   ] as const) {
-    const s = store([view([], { state: { kind: 'terminal', outcome: 'cancelled', reason: 'cancelled' } })]);
+    const s = store([view([], state as never)]);
     const printed: string[] = [], cards = scripted(['yes']);
     const code = await runControlFlow(action, s.context as never, { locale, root, options: { env: {} }, ask: cards.ask as never, print: text => printed.push(text) }, { scopeId: 's', runId: LONG });
     expect.soft(code, action).toBe(1);
     expect.soft(cards.asked, action).toHaveLength(0);
     expect.soft(s.calls, action).toEqual(['ids:s', 'inspect:a1b2c3']);
-    expect.soft(printed, action).toEqual([notice]);
+    expect.soft(printed, action).toEqual(notice);
   }
 });
 
