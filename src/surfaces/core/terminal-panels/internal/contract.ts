@@ -247,7 +247,9 @@ export type ProviderPanelKind = Readonly<{ billing?: 'subscription' | 'local' | 
   /** K6: shown on the row (muted) when the kind stores a key but no model can be connected to it yet. */
   pendingNote?: string;
   /** (c) A key under a name no row uses any more: listed with a warning, its only action is removal. */
-  legacy?: true }>;
+  legacy?: true;
+  /** Walk B2: connected here (active or linked models, or a stored key): listed first, and its existing sign-in is offered first. */
+  connected?: true }>;
 export type ProviderPanelView = Readonly<{ title: string; kinds: readonly ProviderPanelKind[]; notes: readonly string[];
   invocableModels?: readonly import('#engine/index.js').InvocableModel[] }>;
 export type ProviderConnectRequest = Readonly<{ kind: string; endpoint: string | null; key: string | null; grant?: boolean }>;

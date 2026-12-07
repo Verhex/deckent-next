@@ -102,7 +102,8 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         const state = failureState ?? 'unknown';
         const summary = state === 'not-applied' ? t('tui.provider.login.notApplied', {}, locale)
           : state === 'applied-unverified' ? t('tui.provider.login.appliedUnverified', {}, locale) : t('tui.provider.login.unknown', {}, locale);
-        return { ...outcome, delegationBlocked: blocked, title: summary, summary, state, delegate: null,
+        // Walk B2 (R2): the summary is said once (its line), under the provider's name as the title, then its cause.
+        return { ...outcome, delegationBlocked: blocked, title: outcome.title, summary, state, delegate: null,
           lines: [{ label: '', text: summary, tone: 'warning' }, ...outcome.lines, ...(blocked ? [{ label: words.configPolicy, text: blocked, tone: 'warning' as const }] : [])] };
       }
       if (result.status === 'approval-pending') return { ...outcome, delegationBlocked: blocked, state: 'approval-pending', delegate: null };
