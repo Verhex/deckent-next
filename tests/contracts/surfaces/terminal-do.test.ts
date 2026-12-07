@@ -239,6 +239,10 @@ it('A62: nothing set up runs directly in the terminal every time, with no worker
   expect(view.stdout.text.indexOf('REFUSED RUN_ADMISSION_NOT_CONFIGURED')).toBeLessThan(view.stdout.text.indexOf('RUNS HERE'));
   expect(view.stdout.text).toContain('NO DELIVERY CARD'); expect(view.stdout.text).toContain('RUNS HERE');
   await until(() => view.stdout.text.includes('UNREAD'), 'honest folder observation');
+  // The person's own error text may hide codes: the refusal line then names the code itself.
+  const plain = mountWorkline({ ...windowLabels, errorText: () => 'NOT SET UP: use /setup', completeTurn: async () => 'LOCAL ANSWER',
+    doPlan: { ...words, localFallback: 'RUNS HERE', offerHere, here: HERE, lines: () => [], plan: async () => { throw new DeckentError('RUN_ADMISSION_NOT_CONFIGURED', 'x'); } } }); mounted.push(plain);
+  await settle(40); plain.stdin.write('/do Third\r'); await until(() => plain.stdout.text.includes('NOT SET UP: use /setup (RUN_ADMISSION_NOT_CONFIGURED)'), 'code named');
   view.stdin.write('/do Second\r'); await until(() => asked.length === 2, 'second direct turn'); expect(asked).toEqual(['First', 'Second']);
 });
 it('A62: direct terminal work preserves the effect explanation and reports the observed changed paths', async () => {
