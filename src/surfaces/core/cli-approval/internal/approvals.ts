@@ -102,6 +102,11 @@ export async function workerApprovalsLeft(list: (input: unknown) => Promise<unkn
     const subject = approvalSubject(record.request), tool = 'tool' in subject && typeof subject.tool === 'string' ? subject.tool : undefined;
     return origin?.identity.runId === runId && record.status !== 'decided' ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !isPending(record, now), ...(tool ? { tool } : {}) }] : []; });
 }
+/** A5: a worker's pending tool approvals in a scope (origin `worker-tool-call`, the same records `run inspect` reads); doctor names them. */
+export async function workerApprovalsWaiting(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string): Promise<number> {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.filter(record => 'origin' in record.request && record.request.origin?.kind === 'worker-tool-call' && isPending(record, now)).length;
+}
 
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {
   if (args.action === 'inspect' || args.action === 'renew') throw missingInput(args.action, locale);

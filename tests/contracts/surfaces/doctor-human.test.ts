@@ -407,17 +407,17 @@ describe('first-worker health verdict', () => {
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);
-    // A4: a full pool with a worker's pending tool approval names it; a pending plan card (run-create) is not counted.
+    // A4/A5: doctor reads the scope's worker approvals from the approval records (the monitor view has no origin); the count itself is K23's.
     registerProviderConfig();
     const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
-    const approval = (approvalId: string, subjectKind: string) => ({ scopeId: 'fixture', status: 'pending', approvalId, subjectKind });
-    let human = '';
+    let human = ''; const listed: unknown[] = [];
     await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: chunk => { human += chunk; } },
-      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [], approvals: [approval('plan', 'run-create'), approval('tool', 'task')],
+      listApprovals: async (input: unknown) => { listed.push(input); return []; },
+      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [],
         pools: [{ poolId: 'fixture-pool', held: false, capacity: 1, inFlight: 1, executionCapacity: 1, executing: 1 }] }] }) as never,
       inspectExecutionEnvironment: doctorDockerReady, inspectWorkerImage: async () => 'present' as const, inspectWorkerReadiness: async () => ({ ready: true, code: 'WORKER_READY', cli: [] }),
       inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, poolId: 'fixture-pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, occupancy: { execution: 1, inFlight: 1 }, receipt: null }) } as never);
-    expect(human).toContain('1 of your approvals are waiting; a Run holds the pool slot until you answer');
+    expect(listed[0]).toMatchObject({ scopeId: 'fixture' }); expect(human).toContain('waiting for a pool slot');
   });
   it('reports an unknown first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check(null, 'degraded', 1);
