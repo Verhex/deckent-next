@@ -86,7 +86,9 @@ describe('session /do completion and shared /run briefs', () => {
   });
   it('announces a completion racing with admission only after its authorized snapshot', async () => {
     const h = harness(); h.finish(); await until(() => h.reads() > 0, 'opening terminal snapshot');
-    expect(completions()).toHaveLength(0); await admit(h); await until(() => completions().length === 1, 'raced completion');
+    expect(completions()).toHaveLength(0); await settle(); h.view.stdin.write('/do process order\r');
+    // A5 #11: a Run settled by the time its /do window would show gets no stale "Admitted" window (skipped, or closed once the line is said).
+    await until(() => completions().length === 1, 'raced completion'); await until(() => !h.view.stdout.frame.includes('ADMITTED-PREVIEW'), 'no stale /do window');
     h.pulse(); await settle(); expect(completions()).toHaveLength(1);
   });
   it('keeps the first open Run tracked and visibly warns when config capacity is full', async () => {

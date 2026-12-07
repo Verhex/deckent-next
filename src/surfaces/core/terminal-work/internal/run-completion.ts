@@ -50,7 +50,9 @@ export type TrackedRun = Readonly<{ run: RunView; sinceMs: number }>;
 /** Session-only ownership: admission registers identity/state, snapshots supply authorized result data. */
 export function useRunCompletion(input: { readonly limit: number | undefined; readonly labels: JobWindowLabels | undefined;
   readonly ledger: WorklineLedgerPorts | undefined; readonly pollMs: number; readonly refused: boolean;
-  readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string }) {
+  readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string;
+  /** A5 #11: the Run is settled for the conversation (its completion or failure park was said); the /do window of that Run steps aside. */
+  readonly onSettled?: (runId: string) => void }) {
   const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number; parkedSince?: number }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
@@ -67,15 +69,16 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
         record.notified = true;
         input.push([systemSummaryEntry(runCompletionText(run, input.labels)),
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
+        input.onSettled?.(run.runId);
       }
       const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels) : null;
-      if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); }
+      if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); input.onSettled?.(run.runId); }
       if (run.revision !== record.revision || terminal !== record.terminal || run !== record.run) changed = true;
       record.revision = run.revision; record.terminal = terminal; record.run = run;
     }
     setPending([...records.current.values()].some(record => !record.notified));
     if (changed) publish();
-  }, [input.labels, input.ledger?.scopeId, input.push, publish]);
+  }, [input.labels, input.ledger?.scopeId, input.push, input.onSettled, publish]);
   const register = useCallback((run: RunView) => {
     if (!input.labels || !input.limit || run.scopeId !== input.ledger?.scopeId || records.current.has(run.runId)) return;
     if (records.current.size >= input.limit) {
@@ -109,5 +112,7 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       if (typeof code === 'string' && isCodedError(error, code) && isAuthorizationRefusal(code, { include: PERSON_AUTHORIZATION_REFUSALS })) setDenied(true);
       input.push([systemSummaryEntry(input.errorText(error), 'error')]);
     });
-  return { register, observe, generation, tracked, dismiss };
+  /** Whether this session already said the Run's completion or failure park (the /do window is then not shown stale). */
+  const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined); }, []);
+  return { register, observe, generation, tracked, dismiss, settled };
 }

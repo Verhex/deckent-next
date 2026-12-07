@@ -223,10 +223,11 @@ describe('active work strip on the real Workline', () => {
     await until(() => frame(h).includes('Create proposed Run'), 'card');
     await press(h, 'y'); // slice 2: the card holds the keyboard by itself
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
-    await press(h, CTRL_O); await press(h, ESC);
+    // A5 #11: the Run settles while its /do window is open: the window closes by itself (no Ctrl+O, Esc) and the completion line shows.
+    h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
+    await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r [${EN.jobs!.runStates['completed']}]`), 'the settled Run closes its /do window');
     await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
     await press(h, CTRL_O); await press(h, ESC);
-    h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['completed']}`), 'completed row');
     await press(h, `${command}\r`, 120);
     if (command === '/run') { await until(() => frame(h).includes(EN.live!.runsTitle), 'run picker'); await press(h, '\r', 120); }

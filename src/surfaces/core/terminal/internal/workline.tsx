@@ -283,10 +283,18 @@ export function WorklineApp(props: WorklineProps) {
   const approvalOfferRef = useRef<(pending: readonly WorklineApproval[], complete: boolean) => void>(() => undefined), approvalOpens = useRef(new Map<string, string>());
   const approvalsOffered = useRef(new Set<string>()), offerApprovals = useCallback((pending: readonly WorklineApproval[], complete: boolean) => approvalOfferRef.current(pending, complete), []);
   // A4: the /do result window of a Run steps aside for that Run's own worker card and comes back after it (same card, same witness).
-  const doResult = useRef<{ runId: string; body: readonly string[]; yielded: boolean } | null>(null), resultReopens = useRef(new Map<string, readonly string[]>());
+  const doResult = useRef<{ runId: string; body: readonly string[]; yielded: boolean } | null>(null), resultReopens = useRef(new Map<string, { runId: string; body: readonly string[]; settled?: boolean }>());
+  // A5 #11: the /do window on screen (first or reopened) and its Run; when the Run settles the window closes, so the completion or park line and
+  // its step (/deliver, close) are what the person sees, and a queued /deliver is not held behind a stale "Admitted" window.
+  const doWindow = useRef<{ runId: string; inputId: string } | null>(null);
+  const onRunSettled = useCallback((runId: string) => {
+    for (const entry of resultReopens.current.values()) if (entry.runId === runId) entry.settled = true;
+    const open = doWindow.current, snapshot = panel.controller.snapshot();
+    if (open?.runId === runId && snapshot.active?.inputId === open.inputId && snapshot.picker) panel.choose(snapshot.picker.pickerHandle, 'close');
+  }, [panel]);
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
-  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText });
+  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled });
   const trackedRuns = useMemo(() => completion.tracked.map(item => item.run), [completion.tracked]);
   const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: trackedRuns, summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
@@ -606,7 +614,11 @@ export function WorklineApp(props: WorklineProps) {
         }
         setActiveDo(null);
         const body = props.doPlan.lines(result); doResult.current = result.run ? { runId: result.run.runId, body, yielded: false } : null;
-        try { await show(body); } finally { doResult.current = null; }
+        // A5 #11: a Run already settled (its line is in the conversation) gets no stale "Admitted" window.
+        if (!result.run || !completion.settled(result.run.runId)) {
+          if (result.run) doWindow.current = { runId: result.run.runId, inputId: execution.input.inputId };
+          try { await show(body); } finally { doResult.current = null; if (doWindow.current?.inputId === execution.input.inputId) doWindow.current = null; }
+        } else doResult.current = null;
         await handOff(result.run ? [result.run] : [], execution);
       } catch (error) {
         setPlanning(false); setActiveDo(null); // a refused /do is no longer active work (BeUser M-02)
@@ -769,7 +781,13 @@ export function WorklineApp(props: WorklineProps) {
     const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);
     taskActions.current.delete(execution.input.inputId); approvalOpens.current.delete(execution.input.inputId);
     const reopened = resultReopens.current.get(execution.input.inputId); resultReopens.current.delete(execution.input.inputId);
-    if (reopened) { await panel.pick(execution, { kind: 'window', title: '/do', body: reopened, hints: labels.work?.jobs?.hints ?? props.doPlan?.cancelHint ?? '', confirm: false }, ['close']); return; }
+    if (reopened) {
+      if (reopened.settled || completion.settled(reopened.runId)) return; // A5 #11: the Run settled while its worker card was open
+      doWindow.current = { runId: reopened.runId, inputId: execution.input.inputId };
+      try { await panel.pick(execution, { kind: 'window', title: '/do', body: reopened.body, hints: labels.work?.jobs?.hints ?? props.doPlan?.cancelHint ?? '', confirm: false }, ['close']); }
+      finally { if (doWindow.current?.inputId === execution.input.inputId) doWindow.current = null; }
+      return;
+    }
     if (approvalId !== undefined) {
       try { if (await waitForOpening('/approvals', execution)) await work.openApproval(approvalId, execution, true); } catch (error) { push([notice('error', errorText(error))]); }
       return;
@@ -805,7 +823,7 @@ export function WorklineApp(props: WorklineProps) {
       const open = doResult.current;
       if (open && !open.yielded && open.runId === (item.worker?.identity.runId ?? item.runId) && snapshot.picker) {
         open.yielded = true;
-        const reopen = `input-${++inputSequence.current}`; resultReopens.current.set(reopen, open.body);
+        const reopen = `input-${++inputSequence.current}`; resultReopens.current.set(reopen, { runId: open.runId, body: open.body });
         if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId: reopen, text: '/do', mentions: [] })) resultReopens.current.delete(reopen);
         panel.choose(snapshot.picker.pickerHandle, 'close');
       }
