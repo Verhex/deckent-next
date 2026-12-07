@@ -1627,3 +1627,40 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 - **Önce öğrenme haritası, beta.2.3'te (244, 2026-12-07)**
 
   Ajan çeşitliliği, puanların atamaya geri bağlanması ve evrilen hafıza (P4) beta.2.3'te, N1'in deckent'i paralel ajanlarla geliştirmesinden (P5) önce kartlara dökülür.
+
+<a id="owner-kararlari-2026-12-08-beta22"></a>
+## Owner kararları — 2026-12-08: ilk işçi kapısı, ikinci tur
+
+Kaynak: yürüyüş kolları A5 ve B4 (birleşim b41bc72eb). Aday, iki tur temiz bağlamlı kanun denetiminden geçti.
+
+- **Düz istek işçiye yönlenir, beta.2.2'de (245, 2026-12-08)**
+
+  `/do` olmadan yazılan bir istek bir etki üretecekse, örneğin kod projesinde bir dosya yazımı ya da ERP'de bir işlem, sohbet modeli bu etkiyi doğrudan uygulamaz; istek işçi plan kartına gider. Plan kartı, kişinin onayı ve teslim adımı `/do` ile aynıdır. Ölçüt genel etki sözleşmesinden gelir, dosyaya özgü değildir (kanun 10, karar 232, 240). Bu karar, ipucuyla başlayıp yönlendirmeyi beta.2.3'e bırakan öneriyi reddeder.
+
+- **Sonucu bilinmeyen deneme, sonlanma kanıtıyla yerini bırakır, beta.2.2'de (246, 2026-12-08)**
+
+  Bir işçinin süreci sonuç yazamadan biterse, yerel CLI gözetmeni süreç grubunun bittiğini kanıtlar ve havuz yeri ancak bu kanıtla boşalır. İşin sonucu "bilinmiyor" kalır ve kişiye gösterilir; kendiliğinden yeniden deneme yapılmaz. Bu kararla kanun 5'e istisna tanınmaz. Bilinen sınırlar belgesindeki "iptal yeri boşaltır" satırı yanlıştır ve sürümden önce düzeltilir.
+
+- **Giriş başına ortak işçi sayımı beta.2.3'te (247, 2026-12-08)**
+
+  Aynı girişin işçi sınırı bugün her proje defterinde ayrı sayılır. Kurulum genelinde ortak sayım, paylaşılan kurulum (P3b) ve ölçülü artışla (P2) birlikte beta.2.3'te tasarlanır. beta.2.2'de bu sınır, EN ve TR known-limits satırıyla belgelenir. Bu karar 239'u daraltır.
+
+- **Komut satırından tek adımda teslim beta.2.3'te (248, 2026-12-08)**
+
+  `deckent task deliver --run <id>`, `/deliver` ile aynı akışı tek kartla açar. beta.2.2'de komut satırında teslim üç adım kalır. Bu karar 239'u daraltır.
+
+- **deckent'in yazdığı AGENTS.md, kurulumun Uygula kartında açıkça onaylanır (249, 2026-12-08; AYSE-19'u değiştirir)**
+
+  Kurulumun Uygula kartı şu satırı taşır: "AGENTS.md (digest …) model bağlamı olarak kullanılacak". Kişi bu satırı aynı tanıkla onaylar. Güven yalnız deckent'in yazdığı tam baytları kapsar. Önceden var olan bir dosya, `@` içe aktarmaları ve her içerik değişikliği yine güven penceresine gelir.
+
+- **Kurulum seçimleri tek Uygula kartında (250, 2026-12-08)**
+
+  Dil, profil ve izin seçimleri sonda tek bir "Bu seçimleri uygula" kartında toplanır. İzin satırları kartta ayrı bir bölümde durur. Her satır kendi politika yolundan geçer ve digest bütün listeyi kapsar. Sonuç ve audit madde başına tutulur. Bir satır, dayandığı satır reddedilirse uygulanmaz.
+
+- **Bitmiş kurulumda /setup tek ekran (251, 2026-12-08)**
+
+  Kurulum tamamsa `/setup` tek bir "her şey kurulu" ekranı gösterir. Ekrandan "bir adımı gözden geçir" ve "başka bir CLI ekle" seçilebilir.
+
+- **Süresi dolan işçi onayından sonra iş sürdürülebilir, beta.2.3'te (252, 2026-12-08)**
+
+  Süresi dolan bir işçi onayı Run'ı sürdürülebilir bir beklemeye alır; iş sürdürülünce yeni bir onay istenir. beta.2.2'de Run nedenini ve kapatma adımını gösterir. Bu karar 239'u daraltır.
