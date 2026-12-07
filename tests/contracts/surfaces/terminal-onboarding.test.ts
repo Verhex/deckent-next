@@ -102,6 +102,15 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { thirdIn.destroy(); thirdOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
+  // Acceptance walk A3 (E10): the first-open path connects a model in the provider list without choosing one; the same flow then opens /model.
+  const connectedAfter = current; frame = ''; deferred.length = 0; current = chatOnly;
+  const fourthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const fourthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fourthIn; }, ref() { return fourthIn; }, unref() { return fourthIn; } });
+  const connecting = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; current = connectedAfter; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fourthIn as never, stdout: fourthOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'Enter · Continue'); fourthIn.write('\r'); expect(await connecting).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { fourthIn.destroy(); fourthOut.destroy(); }
+  expect(providers).toBe(2); expect(deferred).toEqual(['core:model']);
 });
 
 it('U4C: a relaunched ready card skips settled owners, refuses a refused write and reobserves before the next owner', async () => {

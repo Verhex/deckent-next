@@ -4,7 +4,7 @@ import type { WorkerImageState } from '#engine/index.js';
 import { onboardingMessage } from './message.js';
 import { headlessGovernedUseText, t, ErrorRegistry } from '#platform/index.js';
 import { type CliCardIo } from '#surfaces/core/cli-human/index.js';
-import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingUi } from './contract.js';
+import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingSnapshot, OnboardingUi } from './contract.js';
 import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, workerReadyStages } from './session.js';
 import { askOnboardingQuestion, type QuestionAnswer } from './question.js';
 import { welcomeScreen } from './first-task.js';
@@ -40,6 +40,9 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
   };
   // A model connected but not chosen: Continue on the model card leads to the /model chooser once the session's cards end (the Workline holds it).
   let chooseModel: FirstTaskIntent | null = null;
+  const connectedNotChosen = (snapshot: OnboardingSnapshot) => snapshot.observation.model.connections > 0 && !snapshot.observation.model.selection;
+  const modelChooser = (snapshot: OnboardingSnapshot): FirstTaskIntent => ({ commandId: `setup-model-${randomUUID()}`, scopeId: snapshot.observation.folder.configuredScope ?? '',
+    folder: snapshot.folder, intent: '/model', destination: 'command' });
   while (!io.signal?.aborted) {
     const model = session.model(), step = model.steps[0], locale = io.locale;
     if (!step) {
@@ -206,14 +209,16 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (result === 'exit') return null;
         if (result === 'later') { await session.defer(step); continue; }
       }
-      else if (stage?.id === 'core:model' && model.snapshot.observation.model.connections > 0 && !model.snapshot.observation.model.selection) {
-        chooseModel = { commandId: `setup-model-${randomUUID()}`, scopeId: model.snapshot.observation.folder.configuredScope ?? '', folder: model.snapshot.folder, intent: '/model', destination: 'command' };
+      else if (stage?.id === 'core:model' && connectedNotChosen(model.snapshot)) {
+        chooseModel = modelChooser(model.snapshot);
         await session.defer(step); continue;
       }
       else if (stage?.id === 'core:model') {
         await ui.provider();
-        // Leaving the provider choice without a usable model is the same persistent Later as on the model card.
-        if (!(await session.refresh()).snapshot.modelUsable) { await session.defer(step); continue; }
+        // Leaving the provider choice without a usable model is the same persistent Later as on the model card. Acceptance walk A3 (E10): a model
+        // connected there but not chosen yet is chosen in the same flow: the /model chooser opens when the cards end.
+        const after = (await session.refresh()).snapshot;
+        if (!after.modelUsable) { if (connectedNotChosen(after)) chooseModel = modelChooser(after); await session.defer(step); continue; }
       }
       else if (stage?.id === 'instructions:bridges') await ui.instructions();
       else if (step.kind === 'ready') {
