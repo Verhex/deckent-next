@@ -138,6 +138,7 @@
   "doctor.firstWorker.approvalNext": "deckent içinde /approvals ya da deckent approval list",
   "doctor.firstWorker.unmeasured": "İlk işçinin hazır olup olmadığı ölçülemedi.",
   "doctor.firstWorker.ready": "İlk işçi hazır.",
+  "doctor.workerModels": "Bu kapsamda etkin işçi modelleri: {models}.",
   "doctor.aiExecution.present": "{scope} kapsamında {actor} için yapay zekâ yürütme izni var.",
   "doctor.aiExecution.absent": "{actor} için {scope} kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok.",
   "doctor.aiExecution.absentMeaning": "/do ile onayladığınız işler buna ihtiyaç duymaz; bu izin olmadan yapay zekâ araçları (sohbet, MCP istemcileri) işi kendi başına başlatamaz veya ilerletemez.",

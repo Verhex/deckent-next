@@ -138,6 +138,7 @@
   "doctor.firstWorker.approvalNext": "/approvals in deckent, or deckent approval list",
   "doctor.firstWorker.unmeasured": "First worker readiness was not measured.",
   "doctor.firstWorker.ready": "First worker is ready.",
+  "doctor.workerModels": "Worker models active in this scope: {models}.",
   "doctor.aiExecution.present": "AI execution permission for {actor} in {scope}: present.",
   "doctor.aiExecution.absent": "No scope-wide standing AI execution permission for {actor} in {scope}.",
   "doctor.aiExecution.absentMeaning": "Runs you approve with /do do not need it; without it, AI tools (chat, MCP clients) cannot start or advance work on their own.",

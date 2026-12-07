@@ -7,7 +7,7 @@ import registry from './doctor.json' with { type: 'json' };
 export const DOCTOR_NATIVE_PLUGIN_SCAN = Object.freeze(registry.nativePluginScan);
 import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages, firstJobSteps, firstJobTitle, onboardingNext } from './first-job.js';
 import { isWorkerActivationGap } from '#domain/index.js';
-import { imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
+import { activeModelNames, imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
 import { countMismatchedAttachments } from '#domain/index.js';
 import { runProgressionLines, readRunProgressionDiagnostic, recoveryRolloutSummary, recoveryStateLines } from '#surfaces/core/recovery-text/index.js';
@@ -65,6 +65,8 @@ export interface DoctorCheckFacts {
   readonly poolHasRoom?: boolean | undefined;
   /** A4: approvals waiting for the person in this scope (monitor), so a full pool held by them names /approvals, not a pool wait. */
   readonly approvalsWaiting?: number | undefined;
+  /** The scope's active worker models (`channel/model`), the /setup coding card's reading; null when the catalog was not read. */
+  readonly workerModels?: readonly string[] | null | undefined;
   readonly firstWorkerImage?: 'configured' | 'kind' | 'unmeasured' | null;
   /** I-S7: whether an execution section (worker image) and an admission registry are configured; absent → the pool status alone decides. */
   /** `connection` (R8b): execution is configured without Docker, so work runs on a connected subscription. */
@@ -432,7 +434,9 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     : `${t('doctor.aiExecution.absent', params, locale)} ${t('doctor.aiExecution.absentMeaning', {}, locale)}`;
   const external = new Set(f.headlessLogins?.filter(login => login.governedUse).map(login => login.connection));
   if (first === workerRow && worker?.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION') external.delete(worker.cli.at(-1));
-  return [first, row('work', 'work.aiExecution', complete ? 'ok' : permission ? 'warning' : 'untested', text,
+  // Lane E handoff: doctor names the scope's active worker models, as the /setup coding card does (no per-work-class choice is claimed).
+  const models = f.workerModels?.length ? [row('work', 'work.workerModels', 'ok', t('doctor.workerModels', { models: terminalSafeText(activeModelNames(f.workerModels)) }, locale))] : [];
+  return [first, ...models, row('work', 'work.aiExecution', complete ? 'ok' : permission ? 'warning' : 'untested', text,
     complete ? undefined : f.scopeId ? `deckent policy upgrade --template current --only ai-execution --scope ${scope} --preview` : f.policyFileAbsent ? 'deckent init' : undefined),
   ...[...external].map(connection => { const limit = headlessGovernedUseText(locale, connection); return row('work', 'work.governedSubscription', 'warning', limit.text, limit.next); })];
 }

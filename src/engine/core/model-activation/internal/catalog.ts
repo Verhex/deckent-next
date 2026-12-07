@@ -168,6 +168,11 @@ export type ModelCatalogChannelView = Readonly<{ channelId: string; access: 'den
     activation: Readonly<{ state: 'active' | 'inactive'; revision: number }> | null; chatState?: 'active' | 'inactive' | null; activationConflict?: boolean;
     governedUse?: 'outside-installation' }>[] }>;
 export interface ModelCatalogInspection { readonly schemaVersion: 1; readonly scopeId: string; readonly channels: readonly ModelCatalogChannelView[] }
+/** The scope's active worker models (`channel/model`): an allowed, active channel's active models. One reading for /setup's coding card and doctor. */
+export function activeWorkerModels(inspection: Pick<ModelCatalogInspection, 'channels'>): string[] {
+  return inspection.channels.flatMap(channel => channel.access === 'allowed' && channel.activation?.state === 'active'
+    ? channel.models.filter(model => model.activation?.state === 'active').map(model => `${channel.channelId}/${model.modelId}`) : []);
+}
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Read-only catalog listing with the scope's activation state; each channel needs the scoped `inspect` decision on its target. */
 export class ModelCatalogInspectionApplication {
   constructor(private readonly verifier: PrincipalVerifier, private readonly authorizer: ModelCatalogAuthorizer,

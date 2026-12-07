@@ -623,7 +623,9 @@ describe('deckent doctor (command)', () => {
       await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, inspectModelCatalog: async () => catalog,
         stdout: { write: (v: string) => { out.push(v); } }, stderr: { write() {} } } as never).catch((error: unknown) => out.push(`[${(error as { code?: string }).code}: ${(error as Error).message}]`));
       const text = out.join('');
-      if (warned) expect(text).toContain(`model-later (api-b)`); else expect(text).not.toContain('model-later');
+      if (warned) expect(text).toContain(`model-later (api-b)`); else expect(text).not.toContain('model-later (api-b)');
+      // Lane E handoff: doctor names the scope's active worker models (the /setup coding card's reading).
+      expect(text).toContain('Worker models active in this scope: api-b/model-later.');
       expect(text).toContain(warned ? 'warning' : 'No active model is being retired');
     }
     // BeUser r-rest 3: a scope without a budget is warned about only when it has a metered model connection; subscription or no model: no money row.
