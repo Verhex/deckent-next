@@ -188,10 +188,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `CONFIG_APPROVAL_STALE` ile durur. İş türü bağlı kalır, başka hiçbir şey yazılmaz. *Yol:* yeni onayın verilmesini sağlayın, sonra aynı
   devam komutunu yeniden çalıştırın; komut güncel yapılandırmaya göre önizler.
 - **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül
-  olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her beklenmeyen
-  öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir; bir çağrı beklemedeyse denemenin sonucu bilinmez ve bir havuz yerini
-  tutar. `run inspect`, `deckent doctor` ve durum satırı nedeni ve adımı söyler. *Çözüm:* `deckent run cancel --scope <kapsam> --id <iş>`
-  denemeyi kapatır ve yeri boşaltır; ardından işi /do ile yeniden başlatın.
+  olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her
+  beklenmeyen öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir. Bir çağrı beklemedeyse başlatılmış denemenin sonucu
+  bilinmez ve o projenin defterinde havuz yerini tutar; beta.2.2'de bu yeri hiçbir şey boşaltmaz. Diğer projelerin havuzları etkilenmez.
+  `run inspect`, `deckent doctor` ve konuşma, sonucun bilinmediğini ve yeri henüz hiçbir şeyin boşaltmadığını söyler; durum satırı sonucun
+  bilinmediğini ve yerin tutulduğunu söyler; `deckent runtime describe` tutulan yeri gösterir. `deckent run cancel` yalnız hiç gönderilmemiş
+  bir denemenin yerini boşaltır; bu denemede isteği kaydeder, sonlanma doğrulanmamış kalır. *Çözüm:* beta.2.2'de yok.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller
