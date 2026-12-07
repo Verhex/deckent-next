@@ -170,6 +170,9 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(onboardingSteps(after).map(row => row.id)).toEqual(['execution:worker', 'coding:first-commit']);
   // FIX9: a deferred image card stays in the "Deferred" note while its work choice is open again (that answer lived in the closed session).
   expect(deferredOnboardingNotice({ ...before, deferred: ['execution:worker'] }, 'en')).not.toBeNull();
+  // Walk B2: a deferred worker-ready card is named by the title it showed ("Execution settings"), never an unseen "Confirm worker readiness".
+  const readyDeferred = { ...before, deferred: ['onboarding:worker-ready'], plan: { ...before.plan, stages: [stage('execution:worker', 'done'), { ...stage('execution:worker-settings', 'ready'), title: 'setup.execution.settingsTitle' }] } };
+  expect(deferredOnboardingNotice(readyDeferred, 'en')).toContain('Execution settings'); expect(deferredOnboardingNotice(readyDeferred, 'en')).not.toContain('Confirm worker readiness');
   let current: OnboardingSnapshot = before; const settled: string[][] = [];
   const port = { observe: async () => current, assertPerson: async () => {}, settle: async (ids: readonly string[]) => { settled.push([...ids]); } } as OnboardingPort;
   const session = createOnboardingSession(port, before);

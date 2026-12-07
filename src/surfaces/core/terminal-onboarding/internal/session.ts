@@ -104,6 +104,8 @@ export function deferredOnboardingNotice(input: OnboardingSnapshot, locale: Loca
   if (!snapshot.deferred.length) return null;
   const presentationTitles: Readonly<Record<string, string>> = { 'onboarding:budget': 'onboarding.budget.question', 'permissions:start-mode': 'onboarding.permissions.title',
     'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title', 'permissions:ai-execution': 'setup.aiExecution.title' };
-  const stages = snapshot.deferred.map(id => onboardingMessage(snapshot.plan.stages.find(stage => stage.id === id)?.title ?? presentationTitles[id] ?? (id.startsWith('parked:') ? 'onboarding.parked.title' : id), {}, locale)).join(', ');
+  const stages = snapshot.deferred.map(id => onboardingMessage(snapshot.plan.stages.find(stage => stage.id === id)?.title
+    // Walk B2: the worker-ready card is titled by its first stage ("Execution settings"); the notice names the card the person saw.
+    ?? (id === presentation.workerReady.id ? workerReadyStages(snapshot.plan.stages)[0]?.title : undefined) ?? presentationTitles[id] ?? (id.startsWith('parked:') ? 'onboarding.parked.title' : id), {}, locale)).join(', ');
   return t('onboarding.deferredLine', { stages }, locale);
 }
