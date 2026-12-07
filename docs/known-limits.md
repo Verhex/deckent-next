@@ -158,6 +158,20 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (`HEADLESS_OUTCOME_UNKNOWN`); meanwhile the worker slot stays held and the CLI's allowed provider traffic may continue. The tool never
   runs and nothing reaches the target system. This case was not observed with the real Codex CLI. The owner declared it a limit
   (2026-12-06); no separate output channel was added. *Workaround:* none needed; cancelling the turn frees the slot earlier.
+- **A subscription consent change that a policy sends to approval cannot complete (beta.2.2; planned for beta.2.3).** Precondition: the
+  person's connect changes a subscription login's consent (`deckent models connect … --delegate …` or the /provider consent card) and the
+  active policy answers `require-approval` for writing `provider_invocation_profiles`. The consent records the time it was given, so each
+  retry of the same command plans a new value: the first card's approval never matches, and every retry opens a new card. *Impact:* under
+  such a policy the consent change does not complete. *Workaround:* let the policy allow that write for the person, then connect again.
+- **A consent change does not move every bound work kind, and only the CLI and the terminal say so (beta.2.2).** A consent-only reconnect
+  moves the coding-template kinds bound to that profile in the same write, but not when the profiles and the kind's registry sit in
+  different config layers, or when the registry write would need approval (the consent is then written alone). The kind keeps running on
+  the login's current profile. `deckent models connect` and /provider name each such recorded binding with its repair step (`deckent coding
+  template --connection <profile-id> --kind <kind> --apply`, one line per choice when several profiles qualify; a binding of another scope gets
+  no command, only that scope and `/setup` there), which moves only that binding, keeps the template's persona, skills and limits, and writes
+  nothing when repeated. That step writes `admission.registry` directly in the project configuration, so it works
+  only where the policy allows that write without approval and the registry is not kept in the global configuration; otherwise the binding
+  stays as recorded. `--json`, MCP `connect_model` and the SDK result carry no such note.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until

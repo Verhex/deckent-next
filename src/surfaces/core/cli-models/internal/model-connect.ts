@@ -4,6 +4,7 @@ import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
 import { modelConnectCommandSchema, type ModelConnectCommand, type ModelConnectResult } from '#domain/index.js';
+import { connectBindingNotes, connectWorkerFacts, connectWorkerNote, shellWord, type ConnectWorkerFacts } from './worker-note.js';
 import type { ModelCommandContext } from './context.js';
 import { SCOPE_BUDGET_CHOICES } from './budget.js';
 
@@ -32,7 +33,8 @@ function parse(argv: readonly string[]) {
 const stepWord = (state: string, locale: Locale) => state === 'written' ? t('models.connect.step.written', {}, locale)
   : state === 'present' ? t('models.connect.step.present', {}, locale) : t('models.connect.step.skipped', {}, locale);
 /** The person's summary: what is connected, under which key name, what each governed step did and what (if anything) still waits. */
-export function renderModelConnect(result: ModelConnectResult, locale: Locale, resume?: ModelConnectCommand, billing?: 'subscription' | 'local' | 'metered'): string {
+export function renderModelConnect(result: ModelConnectResult, locale: Locale, resume?: ModelConnectCommand, billing?: 'subscription' | 'local' | 'metered',
+  facts: ConnectWorkerFacts | null = null): string {
   const reference = `${result.reference.providerId}@${result.reference.providerVersion}/${result.reference.modelId}@${result.reference.modelVersion}`;
   // BeUser alpha.56.1 (Ayşe): a pull leads with the human result (each model and its state), then the scope and reference, the key, the bookkeeping
   // steps. A single `--model`/`--reference` connect has no per-model rows and still opens with the reference line.
@@ -56,7 +58,8 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   if (result.budget?.state === 'missing') lines.push(t('models.connect.budgetMissing', { scope: result.scopeId, usd: SCOPE_BUDGET_CHOICES.defaultPresetUsd }, locale));
   if (result.budget?.state === 'unknown') lines.push(t('models.connect.budgetUnknown', { scope: result.scopeId, code: result.budget.code ?? '-' }, locale));
   if (result.service === 'stale') lines.push(t('models.connect.restart', {}, locale));
-  if (result.worker === 'image-required') lines.push(t('models.connect.workerImageRequired', {}, locale));
+  const worker = connectWorkerNote(result, facts, locale); if (worker) lines.push(worker);
+  lines.push(...connectBindingNotes(facts, locale));
   // S3-3: the CLI login it uses and who besides the person may spend it (the consent the person wrote), in the consent card's words (R1b).
   if (result.cli) lines.push(result.cli.owned ? t('headless.connect.loginOwned', { dir: result.cli.configDir }, locale) : t('headless.connect.login', { dir: result.cli.configDir }, locale), result.cli.delegate.length
     ? t('headless.connect.delegated', { classes: result.cli.delegate.map(id => id === 'ai' ? t('tui.provider.login.ai', {}, locale) : t('tui.provider.login.system', {}, locale)).join('; ') }, locale) : t('headless.connect.personOnly', {}, locale));
@@ -67,7 +70,7 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   return lines.join('\n');
 }
 
-const word = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
+const word = shellWord;
 /** Astra R3: the exact command that resumes this connection after its approval (same command id, so the same approval applies).
  * F4: argv from fixed tokens; the catalog's `climodels.budget.command` is in-sentence prose ("… komutu" in Turkish), never a runnable command. */
 function resumeCommand(command: ModelConnectCommand): string {
@@ -98,8 +101,8 @@ export async function modelConnectCommand(argv: readonly string[], context: Mode
     endpoint: value('--endpoint') ?? null, model: exact ? { reference: { providerId: exact[1], providerVersion: Number(exact[2]), modelId: exact[3], modelVersion: Number(exact[4]) } }
       : value('--model') ? { nativeId: value('--model') } : { pull: 'available' } });
   if (!command.success) throw ErrorRegistry.createError('MODEL_CONNECT_INVALID');
-  const result = await context.connectModel(root, command.data, { env });
-  emit(result, { ...sinks, json: parsed.json, render: item => renderModelConnect(item, locale, command.data, billingOf(context, item.connection)) });
+  const result = await context.connectModel(root, command.data, { env }), facts = await workerFacts(root, { env }, result);
+  emit(result, { ...sinks, json: parsed.json, render: item => renderModelConnect(item, locale, command.data, billingOf(context, item.connection), facts) });
   if (result.status === 'approval-pending') return EXIT_CODES.error;
 }
 
@@ -107,6 +110,9 @@ export async function modelConnectCommand(argv: readonly string[], context: Mode
 type ConnectKinds = Readonly<{ kinds: readonly Readonly<{ id: string; labelKey: string; available: boolean; seeded?: boolean; pull?: 'available' | 'pick'; connectFamily?: string | null;
   billing?: 'subscription' | 'local' | 'metered' }>[];
   seedModels?(kind: string): Promise<readonly Readonly<{ nativeId: string; displayName: string }>[]> }>;
+/** The worker facts read after the connect (unreadable configuration: null, no claim). */
+const workerFacts = (root: string, options: ConfigLoadOptions, result: ModelConnectResult) =>
+  loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result)).catch(() => null);
 const billingOf = (context: ModelCommandContext, connection: string) => (context as { providerConnect?: ConnectKinds }).providerConnect?.kinds.find(kind => kind.id === connection)?.billing;
 function connectPickOnly(argv: readonly string[]): { scope?: string; language?: string } | null {
   const picked: { scope?: string; language?: string } = {};
@@ -151,8 +157,8 @@ async function connectByChoice(picked: { scope?: string; language?: string }, co
   if (answer !== 'apply') return cancelled();
   const command = modelConnectCommandSchema.parse({ schemaVersion: 1, commandId: `connect-${randomUUID()}`, scopeId: scope.scopeId, connection: kind.id, endpoint: null, model: pull ? { pull: 'available' } : { nativeId } });
   emit(scopeNotice(scope, locale), modelsSinks(context));
-  const result = await context.connectModel(root, command, options);
-  emit(result, { ...modelsSinks(context), render: item => [renderModelConnect(item, locale, command, kind.billing),
+  const result = await context.connectModel(root, command, options), facts = await workerFacts(root, options, result);
+  emit(result, { ...modelsSinks(context), render: item => [renderModelConnect(item, locale, command, kind.billing, facts),
     ...(item.credentialRef && item.keyStored === false ? [t('climodels.models.connect.storeKey', { name: terminalSafeText(item.credentialRef) }, locale)] : [])].join('\n') });
   if (result.status === 'approval-pending') return EXIT_CODES.error;
 }

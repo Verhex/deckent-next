@@ -337,7 +337,7 @@ it('bare runtime: build, configuration, running work and socket from what v29 ca
   const text = bare.out.text();
   expect(text).toContain('Runtime service: running · build cccccccccccc'); expect(text).toContain('Configuration: cannot tell');
   expect(text).toContain('Now: 1 running, 2 being evaluated (scope live)'); expect(text).toContain('Socket: /tmp/dk-1000-x/s');
-  expect(text).toContain('Service local · instance 9d934110 · started automatically by a terminal'); expect(text).toMatch(/Stops by itself after/u);
+  expect(text).toContain('Service local · instance 9d934110 · started automatically by deckent'); expect(text).toMatch(/Stops by itself after/u);
   expect(text).not.toMatch(/startedAt|uptime|Uptime|\{/u);
   const json = io(f, runtimeHandlers(calls));
   expect(await main(['runtime', 'describe', '--json'], json.context)).toBe(0);

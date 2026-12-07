@@ -1,4 +1,4 @@
-import { createNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
+import { createNativeCodingTemplate, rebindNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
 import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
@@ -12,7 +12,7 @@ type Dependencies = { readonly beforeWrite?: () => void | Promise<void>; readonl
 function ports(root: string, options: ConfigLoadOptions, dependencies: Dependencies): NativeTemplatePorts {
   return { snapshot: () => snapshotConfiguredConfig(root, { ...options, heal: false }),
     principal: scope => resolveConfiguredConfigPrincipal(root, scope, options),
-    writer: guard => createConfiguredConfigApplication(root, options, guard), template: createNativeCodingTemplate,
+    writer: guard => createConfiguredConfigApplication(root, options, guard), template: createNativeCodingTemplate, rebind: rebindNativeCodingTemplate,
     connection: (snapshot, id, provider) => resolveNativeTemplateConnection(root, snapshot.effective, id, provider, modelUseReadPorts(options), nativeCliAgent, async (context, definition) => {
       const reader = await openSqliteInventoryReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs });
       try { return await reader.findCapacityResource(headlessCapacityBinding(definition)); } finally { reader.close(); }

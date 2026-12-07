@@ -21,6 +21,8 @@ export interface NativeTemplatePorts {
   /** alpha.55.1: the person's terminal witness (`ConfigAuthorityPort.witness`): `admission` is a protected root, so an apply asks it right after
    * input validation, before any snapshot, discovery, principal or write; absent, an apply is refused (fail closed). */
   witness?: (operation: string) => Promise<void>;
+  /** The same template with only its connection's binding moved (the adapter's `rebindNativeCodingTemplate`): a stale-binding repair keeps the rest. */
+  rebind?(template: ExecutionProfileDefinition, worker: NativeCliWorkerBinding): ExecutionProfileDefinition;
 }
 
 const discoveryModeSchema = z.enum(['disabled', 'repository']);
@@ -65,7 +67,8 @@ function dependencyLayout(snapshot: ConfigSnapshot, request: CodingTemplateReque
   const profile = registry?.profiles.find(entry => entry.id === bound?.id && entry.version === bound?.version);
   return request.nodeDependencies || profile?.parameters['dependencyLayout'] === NATIVE_NODE_DEPENDENCY_LAYOUT.id ? NATIVE_NODE_DEPENDENCY_LAYOUT.id : undefined;
 }
-function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding) {
+function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding,
+  rebind?: NativeTemplatePorts['rebind']) {
   const admission = snapshot.effective.admission;
   if (!admission?.poolId || !admission.executionSlots || !admission.inFlightSlots) refuse('CODING_TEMPLATE_ADMISSION_REQUIRED');
   const hold = registryLayerHold(snapshot);
@@ -74,6 +77,8 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   if (!registry.success) refuse('CODING_TEMPLATE_REGISTRY_INVALID');
   const resourceLimits = limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), imageId = resourceLimits?.imageId;
   const bound = registry.data.kinds.find(entry => entry.kind === request.kind);
+  const repair = worker && rebind && bound ? staleBindingRepair(registry.data, bound, request, worker, rebind) : null;
+  if (repair) return repair;
   const discoveryMode = request.discovery ?? (worker ? 'disabled' : undefined);
   if (worker && discoveryMode !== 'disabled') refuse('CODING_TEMPLATE_CONNECTION_DISCOVERY_UNSUPPORTED');
   const pins = affectedToolchainProfiles({ admission: { registry: registry.data } }).filter(pin => pin.provider === request.provider && pin.imageId === imageId
@@ -94,12 +99,32 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   const same = (profile: typeof candidate) => JSON.stringify(profile) === JSON.stringify(candidate);
   const existing = registry.data.profiles.find(profile => profile.id === candidate.id && profile.version === candidate.version);
   if (existing && !same(existing)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
-  const kind = { kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
+  // A rebound kind keeps its own fields (`workspaceDelivery`); only its profile reference moves.
+  const kind = { ...bound, kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
   const replacing = bound && (bound.profile.id !== kind.profile.id || bound.profile.version !== kind.profile.version);
   if (bound && replacing && (!(request.connection || request.detach) || !registry.data.profiles.some(profile => profile.id === bound.profile.id
     && profile.version === bound.profile.version && profile.adapter.id === NATIVE_CODING_TEMPLATE_ADAPTER_ID))) refuse('CODING_TEMPLATE_KIND_CONFLICT');
   if (bound && !replacing) return { status: 'ready' as const, profile: candidate, kind: bound, registry: registry.data, changed: false };
   const next = { ...registry.data, profiles: existing ? registry.data.profiles : [...registry.data.profiles, candidate], kinds: bound ? registry.data.kinds.map(row => row.kind === request.kind ? kind : row) : [...registry.data.kinds, kind] };
+  return { status: 'ready' as const, profile: candidate, kind, registry: executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` }), changed: true };
+}
+/** REVISE 4005 (owner 2026-12-06): a kind whose coding template is bound to an older profile of this same connection (same family, capacity and
+ * login) and no other change asked (image, discovery, dependencies) is repaired by moving only the binding: the template keeps its limits,
+ * invocation (persona, skills) and dependency layout, and the kind its own fields, as the connect's own rebind does. A kind already on the current
+ * profile is left unchanged (no write), so repeating the repair changes nothing. Null when it does not apply. */
+function staleBindingRepair(registry: ExecutionRegistry, bound: ExecutionRegistry['kinds'][number], request: CodingTemplateRequest, worker: NativeCliWorkerBinding,
+  rebind: NonNullable<NativeTemplatePorts['rebind']>) {
+  const current = registry.profiles.find(row => row.id === bound.profile.id && row.version === bound.profile.version);
+  const old = current?.parameters['worker'] as NativeCliWorkerBinding | undefined;
+  const login = (definition: NativeCliWorkerBinding['definition'] | undefined) => JSON.stringify([definition?.ownerUid, definition?.configDir, definition?.executable]);
+  if (!current || current.adapter.id !== NATIVE_CODING_TEMPLATE_ADAPTER_ID || !old || request.image !== undefined || request.discovery !== undefined || request.nodeDependencies
+    || old.protocolFamily !== worker.protocolFamily || old.resourceKey !== worker.resourceKey || login(old.definition) !== login(worker.definition)) return null;
+  // REVISE 4009: already bound to this connection's current profile: nothing to write (same kind reference, fields and registry revision).
+  if (old.profileDigest === worker.profileDigest) return { status: 'ready' as const, profile: current, kind: bound, registry, changed: false };
+  const candidate = rebind(current, worker), existing = registry.profiles.find(row => row.id === candidate.id && row.version === candidate.version);
+  if (existing && JSON.stringify(existing) !== JSON.stringify(candidate)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+  const kind = { ...bound, profile: { id: candidate.id, version: candidate.version } };
+  const next = { ...registry, profiles: existing ? registry.profiles : [...registry.profiles, candidate], kinds: registry.kinds.map(row => row.kind === request.kind ? kind : row) };
   return { status: 'ready' as const, profile: candidate, kind, registry: executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` }), changed: true };
 }
 function proposalDigest(read: ConfigSnapshot, plan: Pick<CodingTemplateResult, 'profile' | 'registry'>): string {
@@ -162,7 +187,7 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
     try { return ports.template(limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), { provider: request.provider, cliVersion: cliVersion!,
       discovery: { schemaVersion: 1, mode: request.discovery ?? 'disabled' }, permissionMode: 'unattended' }, worker, dependencyLayout(snapshot, request, worker)); } catch (error) { discoveryRefusal(error, request.provider, 'EXECUTION_PROFILE_INVALID'); } };
   const planFor = (snapshot: ConfigSnapshot) => {
-    const found = proposal(snapshot, request, ports.template, undefined, worker),
+    const found = proposal(snapshot, request, ports.template, undefined, worker, ports.rebind),
       plan = found.status === 'no-toolchain' && worker ? proposal(snapshot, request, ports.template, own(snapshot), worker) : found;
     if (plan.status === 'no-toolchain') refuse('CODING_TEMPLATE_TOOLCHAIN_REQUIRED');
     return plan;

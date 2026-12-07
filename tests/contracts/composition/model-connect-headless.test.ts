@@ -46,7 +46,8 @@ import { inspectConfiguredModelCatalog } from '#composition/core/model-activatio
 import seed from '../../../assets/model-catalog/claude-cli-subscription.json' with { type: 'json' };
 import workClasses from '../../../assets/native-coding/work-classes.json' with { type: 'json' };
 import codexSeed from '../../../assets/model-catalog/codex-cli-subscription.json' with { type: 'json' };
-import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup, modelInvocationTargetId, ModelActivationStoreError } from '#engine/index.js';
+import { textOnlyModelInvocationRequest, roleModelInvocationReference, planSetup, modelInvocationTargetId, ModelActivationStoreError, modelInvocationProfileDigest, ConfigApplication } from '#engine/index.js';
+import { connectBindingNotes, connectWorkerFacts } from '#surfaces/core/cli-models/index.js';
 import { CODEX_FAMILY, fakeCodexNpm, writeFakeCodexCli } from '../../fixtures/native-headless/codex.js';
 import { initLine, assistantLine, resultLine, rateLimitLine, writeFakeCli } from '../../fixtures/native-headless/stream.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
@@ -183,6 +184,99 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     let output = ''; const stdout = new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } });
     expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
     expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
+    // Owner 2026-12-06 (kept after REVISE 3999): a consent-only reconnect moves the bound kind onto the rewritten profile in the profile write's own
+    // publish; the kind keeps its fields (workspaceDelivery), the template everything but its binding, and `coding` keeps naming the connection.
+    type Registry = { kinds: { kind: string; profile: { id: string; version: number }; workspaceDelivery?: string }[]; profiles: { id: string; version: number; parameters: Record<string, unknown> }[] };
+    const marked = JSON.parse(await readFile(path, 'utf8')) as { admission: { registry: Registry } };
+    marked.admission.registry.kinds[0]!.workspaceDelivery = 'none'; await writeFile(path, JSON.stringify(marked)); platform.clearConfigCache();
+    const boundTemplate = (registry: Registry) => registry.profiles.find(row => row.id === registry.kinds[0]!.profile.id && row.version === registry.kinds[0]!.profile.version)!;
+    const { worker: oldWorker, ...kept } = boundTemplate(marked.admission.registry).parameters;
+    await h.connect('k29-consent', { delegate: ['ai', 'system'] });
+    const rebound = JSON.parse(await readFile(path, 'utf8')), current = rebound.provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id);
+    const { worker, ...after } = boundTemplate(rebound.admission.registry).parameters;
+    expect(rebound.admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' }); expect(after).toEqual(kept);
+    expect(worker).toMatchObject({ ...(oldWorker as object), profileDigest: modelInvocationProfileDigest(current), definition: { delegatedUse: { classes: ['ai', 'system'] } } });
+    const ledger = new DatabaseSync(h.f.ledger, { readOnly: true }), writes = (() => { try { return ledger.prepare('SELECT record FROM audit_events').all(); } finally { ledger.close(); } })()
+      .map(row => (JSON.parse(String(row['record'])) as { event: { subject: { kind: string; keyPath?: string; commandId?: string; afterDigest?: string } } }).event.subject)
+      .filter(subject => subject.kind === 'config-change' && subject.commandId?.startsWith('k29-consent'));
+    const pair = ['provider_invocation_profiles', 'admission.registry'].map(keyPath => writes.filter(row => row.keyPath === keyPath).at(-1)!.afterDigest);
+    expect(pair[0]).toBeDefined(); expect(pair[1]).toBe(pair[0]); // one governed publish: both changes carry the same resulting layer digest
+    // REVISE 4001: the version moves exactly +1 and the response limit only narrows; an existing target id/version with other content refuses the
+    // whole write (the template writer's conflict guard), so neither change is published.
+    const { consentBindingRegistry } = await import('../../../src/composition/core/model-connect/internal/headless.js');
+    type Row = { id: string; version: number; limits: { responseMaxBytes: number }; adapter: { definition: { delegatedUse: object } } };
+    const widened = (over: (row: Row) => object = () => ({})) => ({ ...rebound.provider_invocation_profiles, profiles: (rebound.provider_invocation_profiles.profiles as Row[]).map(row => row.id !== profile.id ? row
+      : { ...row, version: row.version + 1, adapter: { ...row.adapter, definition: { ...row.adapter.definition, delegatedUse: { ...row.adapter.definition.delegatedUse, classes: ['ai'] } } }, ...over(row) }) });
+    const moved = consentBindingRegistry(rebound, widened(), 'scope')!;
+    // The old row is the same (scope, id) pair: a same-id profile of another scope listed first does not hide it.
+    const elsewhere = { ...structuredClone(rebound), provider_invocation_profiles: { ...rebound.provider_invocation_profiles, profiles: [{ ...current, scopeId: 'other' }, ...rebound.provider_invocation_profiles.profiles] } };
+    expect(consentBindingRegistry(elsewhere, { ...widened(), profiles: [{ ...current, scopeId: 'other' }, ...widened().profiles] }, 'scope')).toEqual(moved);
+    expect(moved.kinds[0]).toMatchObject({ workspaceDelivery: 'none' });
+    expect([consentBindingRegistry(rebound, widened(row => ({ version: row.version + 2 })), 'scope'),
+      consentBindingRegistry(rebound, widened(row => ({ limits: { ...row.limits, responseMaxBytes: row.limits.responseMaxBytes + 1 } })), 'scope')]).toEqual([null, null]);
+    const target = moved.profiles.find(row => row.id === moved.kinds[0]!.profile.id)!, clash = structuredClone(rebound);
+    clash.admission.registry.profiles.push({ ...target, parameters: { ...target.parameters, invocation: { ...(target.parameters['invocation'] as object), cliVersion: '0.0.1' } } });
+    let conflict: unknown; try { consentBindingRegistry(clash, widened(), 'scope'); } catch (error) { conflict = error; }
+    expect(conflict).toMatchObject({ code: 'CODING_TEMPLATE_KIND_CONFLICT' });
+    output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
+    expect(JSON.parse(output).profiles[0]).toMatchObject({ runtime: 'subscription', connection: profile.id });
+    // A binding left stale by an older build still names its login's connection (the login rule a Run's pin uses), never "-".
+    const staleRegistry = structuredClone(rebound) as { admission: { registry: Registry } };
+    (boundTemplate(staleRegistry.admission.registry).parameters['worker'] as { profileDigest: string }).profileDigest = 'f'.repeat(64);
+    await writeFile(path, JSON.stringify(staleRegistry)); platform.clearConfigCache();
+    output = ''; expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0);
+    expect(JSON.parse(output).profiles[0]).toMatchObject({ connection: profile.id });
+    // The same login in another scope is never named; a same-scope profile whose catalog binding is not the current one is not provable, so only
+    // the login identity is shown.
+    const listed = async (value: unknown) => { await writeFile(path, JSON.stringify(value)); platform.clearConfigCache(); output = '';
+      expect(await main(['coding', '--json'], { root: h.f.project, env: h.f.env, stdout })).toBe(0); return JSON.parse(output).profiles[0].connection as string; };
+    const profilesWith = (rows: unknown[]) => ({ ...staleRegistry, provider_invocation_profiles: { ...rebound.provider_invocation_profiles, profiles: rows } });
+    expect(await listed(profilesWith([...rebound.provider_invocation_profiles.profiles, { ...current, id: `${current.id}-other`, scopeId: 'other' }]))).toBe(profile.id);
+    expect(await listed(profilesWith([{ ...current, bindingDigest: 'e'.repeat(64) }]))).toBe((worker as { connectionId: string }).connectionId);
+    output = ''; expect(await main(['coding'], { root: h.f.project, env: h.f.env, stdout })).toBe(0); expect(output).toContain(`claude · ${h.configDir}`); // the login, never "-"
+    // A profile is the pair (scope, id): the same id in another scope, listed first, is never the one named.
+    expect(await listed(profilesWith([{ ...current, scopeId: 'other', reference: { ...current.reference, modelId: 'other-model' } }, ...rebound.provider_invocation_profiles.profiles]))).toBe(profile.id);
+    await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
+    // Owner 2026-12-06 (REVISE 4001): when the pair cannot be one publish, the consent is written alone and the connect's surfaces name the kind
+    // left on the older profile with its repair step. (1) A registry write that would need approval: no registry card is opened.
+    const notMoved = platform.t('headless.connect.bindingNotMoved', { kind: 'coding', command: `deckent coding template --connection ${profile.id} --kind coding --apply`, condition: platform.t('headless.connect.bindingRepairCondition', {}, 'en') }, 'en');
+    const cards = () => { const db = new DatabaseSync(h.f.ledger, { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM approvals WHERE subject_kind = 'config-change'").get()!['n']; } finally { db.close(); } };
+    // The engine's own decision (registry not allowed outright: the consent goes alone, proven in config-application) stands in here.
+    const cardsBefore = cards(), asks = vi.spyOn(ConfigApplication.prototype, 'submitConsentBindings').mockImplementation(function (this: ConfigApplication, input) { return this.submit('set', input); });
+    const approvalCase = await h.connect('k29-registry-approval', { delegate: ['ai'] }); asks.mockRestore();
+    const afterApproval = JSON.parse(await readFile(path, 'utf8'));
+    expect(afterApproval.admission.registry).toEqual(rebound.admission.registry); expect(cards()).toBe(cardsBefore);
+    expect(afterApproval.provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai']);
+    const approvalFacts = await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), approvalCase);
+    expect(approvalFacts).toMatchObject({ stale: [{ kind: 'coding', targets: [profile.id] }] }); expect(connectBindingNotes(approvalFacts, 'en')).toEqual([notMoved]);
+    // (2) The profiles authored in the global layer and the kind in the project: one document per publish, so the same note.
+    const globalPath = await platform.resolveGlobalConfigReadPath(h.f.env), globalBefore = await readFile(globalPath, 'utf8').catch(() => '{}');
+    const { provider_invocation_profiles: section, ...projectOnly } = afterApproval;
+    // The worker's own instructions and limits on the stale template: the repair must keep them (only the binding moves).
+    const persona = { id: 'fixture-persona', version: 1, text: 'Fixture persona.' }, staleKind = projectOnly.admission.registry.kinds[0];
+    const staleTemplate = projectOnly.admission.registry.profiles.find((row: { id: string; version: number }) => row.id === staleKind.profile.id && row.version === staleKind.profile.version);
+    staleTemplate.parameters.invocation.composition = { persona }; staleTemplate.parameters.docker.memoryBytes = 536870912;
+    await mkdir(dirname(globalPath), { recursive: true }); await writeFile(globalPath, JSON.stringify({ ...JSON.parse(globalBefore), provider_invocation_profiles: section }));
+    await writeFile(path, JSON.stringify(projectOnly)); platform.clearConfigCache();
+    const crossLayer = await h.connect('k29-global', { delegate: ['ai', 'system'] });
+    expect(JSON.parse(await readFile(globalPath, 'utf8')).provider_invocation_profiles.profiles.find((row: { id: string }) => row.id === profile.id).adapter.definition.delegatedUse.classes).toEqual(['ai', 'system']);
+    const crossFacts = await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer);
+    expect(crossFacts).toMatchObject({ stale: [{ kind: 'coding', targets: [profile.id] }] }); expect(crossFacts.stale![0]).not.toHaveProperty('elsewhere');
+    // The repair command follows the writer's scope rule: the service identity's scope first, then the terminal's.
+    const loaded = await platform.loadConfig(h.f.project, { env: h.f.env }) as Record<string, unknown> & { service: { identity: object | null }; terminal: object };
+    const scoped = (identity: string, terminal: string) => ({ ...loaded, service: { ...loaded.service, identity: { ...loaded.service.identity, scopeId: identity } }, terminal: { ...loaded.terminal, scopeId: terminal } });
+    expect((await connectWorkerFacts(scoped('scope', 'other'), crossLayer)).stale![0]).not.toHaveProperty('elsewhere');
+    expect((await connectWorkerFacts(scoped('other', 'scope'), crossLayer)).stale![0]).toMatchObject({ elsewhere: true, scope: 'scope' }); expect(connectBindingNotes(crossFacts, 'tr')[0]).toContain(`--connection ${profile.id} --kind coding --apply`);
+    // The named repair moves only the binding: the kind keeps its fields, the template its persona and limits; the note then disappears.
+    await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person);
+    const repaired = JSON.parse(await readFile(path, 'utf8')) as { admission: { registry: Registry } };
+    // Repeating the repair writes nothing: same kind reference, template and registry revision.
+    expect(await configureNativeCodingTemplate(h.f.project, { provider: 'claude', kind: 'coding', connection: profile.id, apply: true }, options, person)).toMatchObject({ status: 'unchanged', write: null });
+    expect(JSON.parse(await readFile(path, 'utf8')).admission.registry).toEqual(repaired.admission.registry);
+    expect(repaired.admission.registry.kinds[0]).toMatchObject({ kind: 'coding', workspaceDelivery: 'none' });
+    expect(boundTemplate(repaired.admission.registry).parameters).toMatchObject({ invocation: { composition: { persona } }, docker: { memoryBytes: 536870912 } });
+    expect(await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [] });
+    await writeFile(globalPath, globalBefore); await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
     // R8c: people see the connection as CLI · model (its id only in --json); R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,
       readHeadlessLogins: readConfiguredHeadlessLogins, inspectModelActivation: inspectConfiguredModelActivation };
@@ -309,6 +403,17 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
+    // Owner 2026-12-06, the #192 order on these `init registry` / template kinds: consent-only reconnects (system only, then ai,system) move every
+    // kind bound to the rewritten Codex profile onto it in the same connect.
+    for (const [commandId, delegate] of [['codex-system', ['system']], ['codex-widen', ['ai', 'system']]] as const) {
+      await connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId, scopeId: 'scope', connection: 'codex-cli-subscription',
+        model: { nativeId: codexSeed.recommendedActivations[0]!.modelIds[0]! }, cli: { executable, configDir }, delegate: [...delegate] }, options);
+      const reread = JSON.parse(await readFile(path, 'utf8')) as { provider_invocation_profiles: { profiles: { id: string }[] }; admission: { registry: { kinds: { profile: { id: string; version: number } }[];
+        profiles: { id: string; version: number; parameters: { worker: { profileDigest: string; definition: { delegatedUse: { classes: string[] } } } } }[] } } };
+      const digest = modelInvocationProfileDigest(reread.provider_invocation_profiles.profiles.find(row => row.id === profile.id));
+      const bound = reread.admission.registry.kinds.map(kind => reread.admission.registry.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version)!.parameters.worker);
+      expect(bound.map(row => [row.profileDigest, row.definition.delegatedUse.classes])).toEqual([[digest, delegate], [digest, delegate]]);
+    }
     // A connect that returns normally is not "on": an approval still pending or the worker gate's own blocker is the outcome the person sees.
     const later = vi.spyOn(modelConnect, 'connectConfiguredModel');
     later.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4003', keyPath: 'provider_catalog', layer: 'project' } } as never);

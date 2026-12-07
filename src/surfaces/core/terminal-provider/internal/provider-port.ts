@@ -1,5 +1,6 @@
 import type { SecretProjectTarget } from '#engine/index.js';
 import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
+import { connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { randomUUID } from 'node:crypto';
 import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
@@ -109,6 +110,11 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
   const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
+  /** The connect's worker note from the facts read after the connect (unreadable configuration: null, no claim about work kinds). */
+  const workerNote = async (result: ModelConnectResult) => {
+    const facts = await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result)).catch(() => null), note = connectWorkerNote(result, facts, locale);
+    return [...(note ? [note] : []), ...connectBindingNotes(facts, locale)];
+  };
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
     Promise<Readonly<{ connected: boolean; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {
@@ -119,7 +125,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       if (workspaceRequired && !workspaces.length) { lines.push({ label: '', text: t('tui.workspace.required', {}, locale), tone: 'warning' }); return { connected: false }; }
       const result = await host.connectModel(root, { schemaVersion: 1, commandId: `provider-${randomUUID()}`, scopeId, connection: kind.id, endpoint,
         model: { pull: 'available' }, ...(workspaces[0] ? { workspaceId: workspaces[0].id } : {}) }, options);
-      lines.push(...modelConnectLines(result, kindLabel(kind, kind.id, locale), locale, kind.billing).filter(row => row.text !== t('tui.provider.model.next', {}, locale))); for (const model of result.models ?? []) if (model.reference) answered.add(model.reference.providerId);
+      lines.push(...modelConnectLines(result, kindLabel(kind, kind.id, locale), locale, kind.billing, await workerNote(result)).filter(row => row.text !== t('tui.provider.model.next', {}, locale))); for (const model of result.models ?? []) if (model.reference) answered.add(model.reference.providerId);
       const reading = await host.inspectInvocableModels?.(root, scopeId, options);
       const usable = reading?.models.find(row => row.availability.invocable && result.models?.some(model => model.reference && referenceKey(model.reference) === referenceKey(row.reference)));
       const done = { connected: result.status === 'connected' };
@@ -161,7 +167,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     }
     if (result.status === 'approval-pending') pendingConnections.set(pendingKey, command.commandId); else pendingConnections.delete(pendingKey);
     while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
-    const lines = modelConnectLines(result, `${label} · ${shown}`, locale, kind?.billing);
+    const lines = modelConnectLines(result, `${label} · ${shown}`, locale, kind?.billing, await workerNote(result));
     let reading;
     try { reading = result.status === 'connected' ? await host.inspectInvocableModels?.(root, scopeId, options) : null; }
     catch (error) {

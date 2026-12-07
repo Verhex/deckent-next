@@ -1,7 +1,7 @@
 export { compileNativeCodingDockerProfile, nativeCodingInvocationSchema, NativeCodingProfileError } from './internal/command.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NativeCodingInvocation } from './internal/command.js';
 export { assertNativeWorkerBinding, NativeWorkerBindingError } from './internal/binding.js';
-export { createNativeCodingTemplate, nativeWorkerEffortCapability, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NATIVE_CODING_TEMPLATE_ADAPTER, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeCodingTemplateBase, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit } from './internal/template.js';
+export { createNativeCodingTemplate, rebindNativeCodingTemplate, nativeWorkerEffortCapability, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NATIVE_CODING_TEMPLATE_ADAPTER, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeCodingTemplateBase, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit } from './internal/template.js';
 export { nativeCodingDependencyLayout } from './internal/template.js';
 export { nativeCliCommand, parseNativeCliRegistry, NativeCliRegistryError, nativeCliIds, nativeCliIdSchema } from '#adapters/core/native-cli-registry/index.js';
 export { bindNativeWorkerEffort } from './internal/effort.js';

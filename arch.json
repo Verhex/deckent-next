@@ -1496,7 +1496,11 @@
         "src/surfaces/core/cli-human",
         "src/platform/core/config-fields",
         "src/surfaces/core/siwc",
-        "src/capabilities/core/native-agent-execution"
+        "src/capabilities/core/native-agent-execution",
+        "src/domain/core/run",
+        "src/domain/core/worker-event",
+        "src/engine/core/toolchain-currency",
+        "src/engine/core/model-use"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -2069,7 +2073,9 @@
         "src/adapters/core/sqlite-ledger",
         "src/adapters/core/native-cli-registry",
         "src/composition/core/policy",
-        "src/engine/core/provider-catalog"
+        "src/engine/core/provider-catalog",
+        "src/domain/core/run",
+        "src/adapters/core/native-coding"
       ],
       "plan": "PROVIDERS"
     },

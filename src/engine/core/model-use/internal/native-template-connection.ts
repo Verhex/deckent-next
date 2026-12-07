@@ -8,11 +8,15 @@ import { pinCurrentModelUse } from './read.js';
 import type { ModelUseReadPorts, ModelUseContext } from './ports.js';
 import { modelInvocationProfileDigest } from '#engine/core/model-invocation/index.js';
 
+/** The scope a template connection id is resolved in (the service identity's, else the terminal's): the one rule `coding template` and its hints share. */
+export function templateConnectionScope(config: DeckentConfig): string | undefined {
+  return config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+}
 /** A profile selector is not a raw worker binding. Reuse source/person/policy/activation checks before reading the capacity identity. */
 export async function resolveNativeTemplateConnection(root: string, config: DeckentConfig, id: string, provider: string,
   reads: ModelUseReadPorts, agent: (family: string) => { id: string } | null,
   resource: (context: ModelUseContext, definition: NativeCliHeadlessDefinition) => Promise<{ resourceKey: string } | null>) {
-  const scopeId = config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+  const scopeId = templateConnectionScope(config);
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const profiles = configuredInvocationProfiles(config).filter(profile => profile.id === id && profile.scopeId === scopeId);
   const profile = profiles.length === 1 ? profiles[0] : null;
