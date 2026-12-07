@@ -350,7 +350,7 @@ it('REVISE 2695: A cancelled during a probe that then meets ends cancelled: no h
     // PRE7FU (c): `run inspect` (the CLI path) says no worker was started, not that its termination is unconfirmed.
     const output: string[] = [];
     await runCommand(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'en'], { root: f.project, env: f.options.env, stdout: { write(text: string) { output.push(text); } }, inspectRun: inspectConfiguredRun });
-    expect(output.join('')).toContain('no worker was started for the cancelled work'); expect(output.join('')).not.toContain('worker termination is not confirmed');
+    expect(output.join('')).toContain('no worker start was recorded for the cancelled work'); expect(output.join('')).not.toContain('worker termination is not confirmed');
     await expect(reserveB()).resolves.toBeTruthy();
   } finally { gate.resolve(); await running?.catch(() => undefined); f.store.close(); }
 }, 120_000);

@@ -7,7 +7,7 @@ import { hasLiveWork } from '#domain/index.js';
 import { briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
 import { runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
-import { runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
+import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
@@ -112,7 +112,7 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(run.proposal ? [t('proposal.budget.notice', {}, locale)] : []),
     // F6: a dependency-failed park names the failed task (the state word) and carries no progression diagnosis (it cannot progress; its next step is below).
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
-    ...(runNeedsClose(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
+    ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-exhausted' ? [quotaWaitText(run.state.deadline, (run.quotaWaits ?? []).every(wait => wait.resetsAtMs !== null), locale, (run.quotaWaits ?? []).some(wait => wait.retryLimitReached))] : []),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-ask' ? quotaAskLines((run.quotaWaits ?? []).map(wait => wait.resetsAtMs), locale) : []),
@@ -129,6 +129,8 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...holdLines(run, locale),
     // L3: a dependency-failed park cannot resume; its next step is close, then a new /do.
     ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
+    // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
+    ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
     !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),

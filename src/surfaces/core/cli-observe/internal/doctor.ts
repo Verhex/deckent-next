@@ -103,7 +103,9 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     stuckRuns: monitor?.installs.flatMap(install => install.runs)
       .flatMap(run => {
         const code = run.blocker?.code === 'parked' ? run.blocker.detail : null;
-        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code }] : [];
+        // B3: a progression park whose task is still active with a started attempt: its outcome is unknown and it holds a pool slot.
+        const unknownAttempt = (run.tasks ?? []).some(task => task.phase === 'active' && task.lastAttempt?.startedAtMs != null);
+        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,
   };

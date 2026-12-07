@@ -110,6 +110,10 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const window = (run: RunView) => runDetailLines(run, labels).map(line => [...(line.label ?? []), ...line.spans].map(part => part.text).join('')).join('\n');
       expect(window(held)).toContain(labels.jobs!.parkReasons!['operator-hold']); expect(window(held)).toContain('waiting for the vendor');
       expect(window(failed)).toContain('RUN_STORE_CONFLICT');
+      // B3: the same park with its task still active and counted by the pool names the unknown attempt and its cancel key on the row.
+      const holding = { ...view('u', { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 0, deadline: 1 },
+        [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: holding, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['parked']} · ${labels.jobs!.parkReasons!['progression-failed']} · ${labels.jobs!.unknownAttempt}`);
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }
   });

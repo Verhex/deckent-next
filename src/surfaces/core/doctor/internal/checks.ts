@@ -84,7 +84,7 @@ export interface DoctorCheckFacts {
   readonly secretUse?: readonly DoctorSecretUse[] | null;
   /** BeUser D-05: this install's Runs parked after a failure, with the typed failure code (monitor snapshot); null or absent when not read. */
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
-  readonly stuckRuns?: readonly Readonly<{ runId: string; code: string }>[] | null;
+  readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
   /** BeUser S-11: where data can leave this machine, read from configuration (hosts and names only, never a path, key or value). */
   readonly egress?: DoctorEgress | null;
 }
@@ -219,8 +219,10 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       : row('work', 'work.pool', 'error', f.poolStatus === 'drift' ? t('doctor.check.pool.drift', {}, l) : t('doctor.check.pool.unavailable', {}, l), scoped('deckent pool status', f)));
   // BeUser D-05: a Run the crash-loop breaker or the bounded failure path parked waits for the person; DISPATCH_PREPARATION_ABORTED means the
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
-  for (const { runId, code } of f.stuckRuns ?? []) {
+  for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {
     const run = runId.slice(0, 12), diagnosis = readFailureReasonText(code, l);
+    // B3: an attempt whose outcome is unknown keeps the pool slot; no step frees it yet (lead ruling), so the row names where to see it, never "inspect" again.
+    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), 'deckent runtime describe')); continue; }
     const text = code === 'DISPATCH_PREPARATION_ABORTED' ? t('doctor.check.run.crashLoop', { run, code }, l)
       : t('doctor.check.run.parked', { run, code }, l) + (diagnosis ? ' ' + diagnosis : '');
     rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${run}`, f)));

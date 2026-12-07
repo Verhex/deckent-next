@@ -69,6 +69,10 @@ describe('doctor rows (pure)', () => {
     expect.soft([parked('HEADLESS_CREDITS_REQUIRED', 'en'), parked('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([
       'Run run-fixture is parked (HEADLESS_CREDITS_REQUIRED). The subscription asks for extra credits for this request.',
       'run-fixture işi beklemede (HEADLESS_CREDITS_REQUIRED). Abonelik bu istek için ek kredi istiyor.']);
+    // B3: an attempt whose outcome is unknown keeps the pool slot; no step frees it yet, so the row names where to see it, not "inspect" again.
+    const held = doctorChecks(report, facts({ scopeId: 's', stuckRuns: [{ runId: 'run-fixture', code: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', unknownAttempt: true }] }), 'en').find(row => row.id === 'work.stuckRun');
+    expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot and nothing frees it yet (see the lost-worker row).",
+      next: 'deckent runtime describe' });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();

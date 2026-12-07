@@ -1,5 +1,7 @@
 {
   "en": {
+    "cli.run.inspect.cancelNoWorker": {"before": "  Cancellation: request recorded; no worker was started for the cancelled work (stopped before launch).", "after": "  Cancellation: request recorded; no worker start was recorded for the cancelled work."},
+    "cli.run.cancel.notDispatched": {"before": "not dispatched; no worker delivery needed", "after": "no recorded dispatch; no worker delivery needed"},
     "terminal.jobs.parked.dependency-failed": {"before": "a dependency failed", "after": "task {tasks} failed"},
     "terminal.delivery.next.ADOPTION_TARGET_DENIED": {"before": "Next: the delivery stays at its reference. Add the branch to execution.adoption.targets (/config) to adopt it here.", "after": "Next: file delivery needs no adoption and makes no commit. Branch delivery needs separate configuration in execution.adoption.targets (/config) and approval."},
     "monitor.delivery.integrated": {"before": "integrated", "after": "candidate ready; not delivered"},
@@ -919,9 +921,9 @@
     "error.BRAIN_GRAPH_INVALID": {"before": "Model planı {rule} graph kuralını ihlal ediyor. İsteği veya model planını düzeltin. Run oluşturulmadı.","after": "Model planı {rule} graph kuralını ihlal ediyor. İsteği veya model planını düzeltin. İş oluşturulmadı."},
     "cli.run.inspect.heading": {"before": "Run {run} | kayıtlı revizyon {revision} (canlı durum değil)","after": "İş {run} | kayıtlı revizyon {revision} (canlı durum değil)"},
     "cli.run.inspect.cancelRequested": {"before": "  İptal: istek kaydedilmiş; worker sonlanması doğrulanmadı.","after": "  İptal: istek kaydedilmiş; işçi sonlanması doğrulanmadı."},
-    "cli.run.inspect.cancelNoWorker": {"before": "  İptal: istek kaydedilmiş; iptal edilen iş için hiçbir worker başlatılmadı (başlatılmadan durduruldu).","after": "  İptal: istek kaydedilmiş; iptal edilen iş için hiçbir işçi başlatılmadı (başlatılmadan durduruldu)."},
+    "cli.run.inspect.cancelNoWorker": {"before": "  İptal: istek kaydedilmiş; iptal edilen iş için hiçbir worker başlatılmadı (başlatılmadan durduruldu).","after": "  İptal: istek kaydedilmiş; iptal edilen iş için kaydedilmiş bir işçi başlangıcı yok."},
     "cli.run.cancel.heading": {"before": "Run {run} | iptal isteği kaydedildi | komut {command}","after": "İş {run} | iptal isteği kaydedildi | komut {command}"},
-    "cli.run.cancel.notDispatched": {"before": "çalıştırılmamış; worker teslimi gerekmiyor","after": "çalıştırılmamış; işçi teslimi gerekmiyor"},
+    "cli.run.cancel.notDispatched": {"before": "çalıştırılmamış; worker teslimi gerekmiyor","after": "kaydedilmiş çalıştırma yok; işçi teslimi gerekmiyor"},
     "cli.run.lifecycle.result": {"before": "Run {run} | revizyon {revision} | durum: {state} | neden: {reason}","after": "İş {run} | revizyon {revision} | durum: {state} | neden: {reason}"},
     "cli.run.list.empty": {"before": "{scope} kapsamında Run yok. Başlatmak için: deckent do --request <metin>","after": "{scope} kapsamında iş yok. Başlatmak için: deckent do --request <metin>"},
     "cli.run.list.footer": {"before": "{total} Run'dan {shown} tanesi gösterildi (bekleyenler önce, sonra en yeni). Ayrıntı: deckent run inspect --id <kısa kimlik>","after": "{total} işten {shown} tanesi gösterildi (bekleyenler önce, sonra en yeni). Ayrıntı: deckent run inspect --id <kısa kimlik>"},

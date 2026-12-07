@@ -5,7 +5,7 @@ import { readWorkerToolCard } from '#capabilities/index.js';
 import { renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
-import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, ledgerEntriesForWorkers, fillTemplate, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
+import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -23,7 +23,7 @@ export interface JobWindowLabels {
   readonly opening: string;
   readonly runStates: Readonly<Record<string, string>>;
   /** Owner 2026-10-17: why a parked Run waits (`parked` state reasons), and the window's `{code}` / `{note}` lines. */
-  readonly parkReasons?: Readonly<Record<string, string>>; readonly parkCode?: string; readonly parkNote?: string;
+  readonly parkReasons?: Readonly<Record<string, string>>; readonly parkCode?: string; readonly parkNote?: string; readonly unknownAttempt?: string;
   /** alpha.54 g: a hold laid over another park (`operatorHold`), said next to the park's own reason. */
   readonly heldOver?: string;
 }
@@ -45,7 +45,8 @@ export function runTitle(run: RunView, labels: JobWindowLabels): string {
 /** A parked Run's reason in the catalog's words, or null when the Run is not parked or the words are absent. */
 /** A dependency-failed park names the failed task (`{tasks}` in its words). */
 export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | null => run.state?.kind === 'parked' && labels.parkReasons?.[run.state.reason]
-  ? fillTemplate(labels.parkReasons[run.state.reason]!, { tasks: (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-' }) : null;
+  ? fillTemplate(labels.parkReasons[run.state.reason]!, { tasks: (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-' })
+    + (run.tasks && runHoldsUnknownAttempt(run) && labels.unknownAttempt ? ` · ${labels.unknownAttempt}` : '') : null;
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
 export function runStateText(run: RunView, labels: JobWindowLabels): string {

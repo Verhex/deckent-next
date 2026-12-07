@@ -38,6 +38,14 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   // The service gives no diagnosis for a person's own running Run: no "diagnosis unavailable" and no self-pointing inspect line (follow-up item 1).
   const running = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false);
   expect(running).toContain('State: running'); expect(running).not.toMatch(/service diagnosis|Inspect again/u);
+  // B3: parked after a progression failure while its task is still active and counted by the pool: the attempt's outcome is unknown; the step
+  // is said plainly (no step frees it yet; never "inspect again"), and nothing settles it automatically.
+  const held = { ...failed, state: { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 1, deadline: 2 },
+    tasks: [{ ...failed.tasks[0], phase: 'active' }], pool: { poolId: 'workers', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } };
+  const heldEn = renderRunInspect({ run: held } as never, 'en', false), heldTr = renderRunInspect({ run: held } as never, 'tr', false);
+  expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot; nothing frees it yet. `deckent runtime describe` shows the held slot");
+  expect(heldTr).toContain('henüz onu boşaltan bir adım yok'); expect(heldEn).not.toContain('run cancel'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
+  expect(renderRunInspect({ run: { ...held, pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false)).not.toContain('keeps a pool slot');
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
 });

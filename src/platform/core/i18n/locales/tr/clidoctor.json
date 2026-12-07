@@ -131,6 +131,7 @@
   "doctor.firstWorker.pool": "İşçi havuzu kurulmadığı için ilk işçi başlatılamıyor.",
   "doctor.firstWorker.poolNext": "deckent komutunu çalıştırın, ardından /setup açın.",
   "doctor.summary.installationReady": "Kurulum sağlığı: hazır",
+  "doctor.check.run.unknownAttempt": "{run} işi bekletildi ({code}) ve denemesinin sonucu bilinmiyor; bir havuz yerini tutuyor ve henüz onu boşaltan bir adım yok (kayıp işçi satırına bakın).",
   "doctor.summary.installationAttention": "Kurulum sağlığı: ilgi bekliyor",
   "doctor.firstWorker.blocked": "İlk işçi hazır değil ({reason}).",
   "doctor.firstWorker.unmeasured": "İlk işçinin hazır olup olmadığı ölçülemedi.",
