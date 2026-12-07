@@ -1,4 +1,4 @@
-import { resolveTaskWorkClass, resolveWorkClassCandidates, isCandidateSelector, type ExecutionRegistry, type ExecutionProfileDefinition, type CatalogPinModelEvidence, type WorkInput, type WorkerAssignmentSkip, type WorkerReadiness } from '#domain/index.js';
+import { resolveTaskWorkClass, resolveWorkClassCandidates, isCandidateSelector, isWorkerActivationGap, type ExecutionRegistry, type ExecutionProfileDefinition, type CatalogPinModelEvidence, type WorkInput, type WorkerAssignmentSkip, type WorkerReadiness } from '#domain/index.js';
 import { assignTaskWorker, type WorkerAssignmentContext } from './worker-assignment.js';
 import { WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
 
@@ -28,10 +28,11 @@ export async function inspectWorkerReadiness(registry: ExecutionRegistry, templa
     return { ready: true, code: '', cli: [] };
   } catch (error) {
     if (!(error instanceof WorkerModelAdmissionError)) throw error;
-    const cause = skipped.find(row => channels.some(channel => channel.channelId === row.channelId && channel.channel.kind === 'native-cli' && channel.channel.cli === provider));
-    const cli = cause?.reason === 'WORKER_MODEL_ROLE_REFUSED' ? ['deckent', 'models', 'roles', 'set', '--scope', scopeId, '--channel', cause.channelId, '--model', cause.modelId, '--tier', '<tier>', '--roles', '<roles>']
+    const cause = skipped.find(row => channels.some(channel => channel.channelId === row.channelId && channel.channel.kind === 'native-cli' && channel.channel.cli === provider)), code = cause?.reason ?? error.code, channel = cause?.channelId ?? (candidate && !isCandidateSelector(candidate) ? candidate.channelId : undefined); // owner 139: no model picked for the person
+    const cli = template.parameters['worker'] && channel && isWorkerActivationGap(code) ? ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', channel]
+      : cause?.reason === 'WORKER_MODEL_ROLE_REFUSED' ? ['deckent', 'models', 'roles', 'set', '--scope', scopeId, '--channel', cause.channelId, '--model', cause.modelId, '--tier', '<tier>', '--roles', '<roles>']
       : cause?.reason === 'WORKER_MODEL_CLI_TOO_OLD' ? ['deckent', 'toolchains', 'update']
       : cause && ['WORKER_MODEL_UNKNOWN', 'WORKER_MODEL_RETIRED', 'WORKER_MODEL_NOT_CURRENT', 'WORKER_MODEL_ALIAS_REFUSED'].includes(cause.reason) ? ['deckent', 'models', '--scope', scopeId] : next;
-    return missing(cause?.reason ?? error.code, cli);
+    return missing(code, cli);
   }
 }

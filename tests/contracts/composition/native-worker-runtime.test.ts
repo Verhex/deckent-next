@@ -288,6 +288,21 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
       const unstartedRow = (await store.loadWorkerEventLog('s', 'unstarted'))!; expect(unstartedRow).toMatchObject({ identity: unstarted, eventCount: 1, events: expect.any(Object) });
       expect((await store.loadSealedWorkerEvents(unstartedRow.identity, artifactReader))?.map(event => event.kind)).toEqual(['model.verification']);
       await finish(unstarted);
+      // An install whose connected worker has no `execution` parks the Run with that code (run inspect names it and its next step) instead of
+      // failing the task; once the Git setting is written the same Attempt resumes and runs.
+      const unconfigured = await reserveRun('unconfigured'), configPath = join(project, '.deckent/config.json'), configured = await readFile(configPath, 'utf8');
+      await writeFile(configPath, JSON.stringify({ layout: { root: data } })); clearConfigCache();
+      const quiet = own(async () => ({ termination: 'confirmed' as const, status: 'completed' as const, text: done }));
+      expect((await executeConfiguredTask(project, unconfigured, { ...options, nativeCliWorker: { projectionRetired: true, ports: quiet } })).execution)
+        .toMatchObject({ status: 'unresolved', terminal: null, waiting: { reason: 'EXECUTION_NOT_CONFIGURED' } });
+      const parked = (await store.loadRun('s', 'unconfigured'))!;
+      expect(parked.state).toMatchObject({ kind: 'parked', reason: 'progression-failed', failureCode: 'EXECUTION_NOT_CONFIGURED' });
+      expect(parked.progress[0]!.phase).not.toBe('failed'); expect(await store.loadBoundDispatch(unconfigured)).toBeNull(); expect(quiet.driver).not.toHaveBeenCalled();
+      await writeFile(configPath, configured); clearConfigCache();
+      await applyConfiguredRunLifecycle(project, { schemaVersion: 1, scopeId: 's', runId: 'unconfigured', commandId: 'resume-unconfigured', action: 'resume', expectedRevision: parked.revision }, options);
+      expect((await executeConfiguredTask(project, unconfigured, { ...options, nativeCliWorker: { projectionRetired: true, ports: quiet } })).execution)
+        .toMatchObject({ status: 'terminal', terminal: { exitCode: 0 } });
+      await finish(unconfigured);
       // A rejecting earlier clean-up (the supervisor's close) still closes the opened sink and the caller keeps that same rejection. The hold's scope
       // above: this Attempt first waited for capacity and was resumed, so its wait leaves no readable row; its terminal, offer-less end whose close
       // fails before the seal leaves no readable seal, and (owner decision) the failure row records that its log could not be verified.

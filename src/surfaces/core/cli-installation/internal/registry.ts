@@ -1,4 +1,4 @@
-import { isCodedError, ErrorRegistry, emit, loadConfigLanguage, resolveLocale, t } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, activationLine, emit, loadConfigLanguage, resolveLocale, t } from '#platform/index.js';
 import { configWriteOperation, type InitialRegistryRequest } from '#engine/index.js';
 import { cliMode } from '#surfaces/core/cli-human/index.js';
 import type { InstallationCommandContext } from './context.js';
@@ -26,6 +26,8 @@ export async function initRegistryCommand(argv: readonly string[], context: Inst
   let result;
   try { result = await context.initializeNativeCodingRegistry(root, input, { env, heal: false }); }
   catch (error) {
+    if (isCodedError(error, 'EXECUTION_NOT_CONFIGURED') && error.params?.['reason'] === 'git-missing')
+      throw ErrorRegistry.createError(error.code, { cause: error, locale, suggestion: t('setup.execution.gitMissingNext', {}, locale) });
     if (!input.apply && isCodedError(error, 'INITIAL_REGISTRY_EXISTS')) {
       emit({ schemaVersion: 1, status: 'exists' }, { json: flags.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}),
         render: () => t('cli.init.registry.exists', {}, locale) }); return;
@@ -33,7 +35,7 @@ export async function initRegistryCommand(argv: readonly string[], context: Inst
     throw error;
   }
   emit({ schemaVersion: result.schemaVersion, status: result.status, profile: result.profile, kind: result.kind,
-    registry: result.registry, expect: result.expect, write: result.write }, { json: flags.has('--json'),
+    registry: result.registry, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) }, { json: flags.has('--json'),
     ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}),
-    render: value => `${value.status === 'preview' ? t('cli.init.registry.preview', {}, locale) : value.status === 'current' ? t('cli.init.registry.current', {}, locale) : t('cli.init.registry.applied', {}, locale)}\n${JSON.stringify(value, null, 2)}` });
+    render: value => `${value.status === 'preview' ? t('cli.init.registry.preview', {}, locale) : value.status === 'current' ? t('cli.init.registry.current', {}, locale) : t('cli.init.registry.applied', {}, locale)}\n${value.execution ? `${t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)}\n` : ''}${value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? `${activationLine(value.workerActivation, locale)}\n` : ''}${JSON.stringify(value, null, 2)}` });
 }

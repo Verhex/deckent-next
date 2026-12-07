@@ -24,4 +24,4 @@ export type { ModelTier, ModelRoleRegistry, ModelRolePolicy, ModelRoleErrorCode,
   RoleModelRow } from './internal/model-role.js';
 export { MODEL_MAKERS, canonicalModelMaker, makersIndependent, independentMakerRows } from './internal/model-maker.js';
 
-export { workerReadinessSchema, type WorkerReadiness } from './internal/worker-readiness.js';
+export { workerReadinessSchema, isWorkerActivationGap, type WorkerReadiness } from './internal/worker-readiness.js';

@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
 import { affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -135,7 +135,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
 type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; apply: boolean; digest?: string };
 export type CodingTemplateHandler = (root: string, input: TemplateRequest,
   options: ConfigLoadOptions) => Promise<{ status: 'preview' | 'applied' | 'unchanged'; profile: ExecutionProfileDefinition; kind: unknown;
-    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown }>;
+    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 type TemplateResult = Awaited<ReturnType<CodingTemplateHandler>>;
 type DependencyDigests = Readonly<{ listDigest: string; lockfileDigest: string }>;
 type PreparedDependencies = { kind: 'prepared'; written?: string; project: string; workTarget: string; platform: string; layout: typeof NATIVE_NODE_DEPENDENCY_LAYOUT;
@@ -283,6 +283,8 @@ async function template(context: AdminCommandContext, root: string, env: NodeJS.
   request: TemplateRequest, locale: Locale): Promise<TemplateResult> {
   try { return await context.configureCodingTemplate!(root, request, { env, heal: false }); }
   catch (error) {
+    if (isCodedError(error, 'EXECUTION_NOT_CONFIGURED') && error.params?.['reason'] === 'git-missing')
+      throw ErrorRegistry.createError(error.code, { cause: error, locale, suggestion: t('setup.execution.gitMissingNext', {}, locale) });
     if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD') && error.params?.['reason'] === 'coding-template-proposal-changed') {
       throw ErrorRegistry.createError(error.code, { cause: error, locale, suggestion: t('clisetup.coding.card.changed', {}, locale) });
     }
@@ -300,7 +302,7 @@ function unadmittedImage(error: unknown, config: DeckentConfig, request: { provi
     images: images.map(image => imageLabel(image, pins, request.provider)).join('; '), kind: request.kind, admitted: images[0]! } });
 }
 const output = (result: TemplateResult) => ({ schemaVersion: 1 as const, status: result.status, profile: result.profile, kind: result.kind,
-  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write });
+  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) });
 function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf): string[] {
   const parameters = value.profile.parameters as { docker?: { imageId?: string }; invocation?: { provider?: string; cliVersion?: string; discovery?: { mode?: string } } };
   const worker = workerBinding(value.profile);
@@ -315,7 +317,9 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
     ...(discovery === 'disabled' ? [t('clisetup.coding.result.discovery.disabled', {}, locale)]
       : discovery === 'repository' ? [t('clisetup.coding.result.discovery.repository', {}, locale)] : []),
     ...(dependencies ? [t('coding.dependencies.template', { ...NATIVE_NODE_DEPENDENCY_LAYOUT, target: config.execution?.workTargets?.targets[0]?.path ?? '.' }, locale)] : []),
-    t('clisetup.coding.result.registry', { revision: value.registryRevision }, locale)];
+    t('clisetup.coding.result.registry', { revision: value.registryRevision }, locale),
+    ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : []),
+    ...(value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? [activationLine(value.workerActivation, locale)] : [])];
 }
 function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean): string {
   const head = value.status === 'preview' ? t('cli.coding.template.preview', {}, locale)

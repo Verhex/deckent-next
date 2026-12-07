@@ -48,6 +48,18 @@ it.each(['en', 'tr'] as const)('shows the durable progression failure code and d
   expect.soft(credits.join('')).toContain(locale === 'en' ? 'Progression failure: HEADLESS_CREDITS_REQUIRED.\nThe subscription asks for extra credits for this request.'
     : 'İlerleme hatası: HEADLESS_CREDITS_REQUIRED.\nAbonelik bu istek için ek kredi istiyor.');
   expect(credits.join('')).not.toMatch(/specific cause could not be determined|kesin nedeni belirlenemedi/u);
+  // A connected worker without `execution`: the cause and the next step (/setup or the exact config line, then resume), never the undetermined cause.
+  const unconfigured: string[] = [];
+  expect(await main(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', locale], {
+    env: { NO_COLOR: '1', TERM: 'dumb' }, stdout: { write(text: string) { unconfigured.push(text); } }, stderr: { write() {} },
+    async inspectRun() { return { schemaVersion: 1, layout, run: { ...run, scopeId: 's', state: { ...state, failureCode: 'EXECUTION_NOT_CONFIGURED' } } }; },
+  } as never)).toBe(0);
+  expect(unconfigured.join('')).toContain(locale === 'en' ? 'no execution settings for its worker. A person at their own terminal opens deckent and uses /setup' : 'işçisi için yürütme ayarı yok. Kendi terminalindeki kişi deckent\'i açar ve /setup');
+  expect(unconfigured.join('')).toContain(`deckent config set execution '{"git":{"gitExecutable":`); expect(unconfigured.join('')).toContain('deckent run resume --id ');
+  // The short resume form is a person's terminal form; the AI and script form carries the scope, a new command id and the revision.
+  expect(unconfigured.join('')).toContain(locale === 'en' ? 'A person at their own terminal' : 'Kendi terminalindeki kişi');
+  expect(unconfigured.join('')).toContain(`deckent run resume --scope s --id ${run.runId} --command-id <`); expect(unconfigured.join('')).toContain(`--expected-revision ${run.revision}`);
+  expect(unconfigured.join('')).not.toMatch(/specific cause could not be determined|kesin nedeni belirlenemedi/u);
 });
 
 it('119-C4: EN/TR inspect preserves missing reserve and cancel, the person preview and separate recovery; stale observation is unknown', async () => {

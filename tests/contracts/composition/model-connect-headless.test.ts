@@ -24,6 +24,7 @@ import { producedSandboxRefusal, UNPRODUCIBLE_SANDBOX_REFUSAL } from '../../fixt
 import { argumentCountRefusal } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
 import { connectConfiguredModel, loginConfiguredHeadless, readConfiguredHeadlessLogins, inspectConfiguredModelReadiness } from '#composition/core/model-connect/index.js';
+import * as modelConnect from '#composition/core/model-connect/index.js';
 import { configureNativeCodingTemplate, initializeNativeCodingRegistry } from '#composition/core/native-coding/index.js';
 import { inspectConfiguredWorkerReadiness } from '#composition/core/runs/index.js';
 import { setupMessage } from '#surfaces/core/setup/index.js';
@@ -273,29 +274,108 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       .toMatchObject({ state: 'ready', operation: { id: 'work.registry', input: { connection: profile.id, provider: 'codex' } } });
     const person = { witness: { attest: async () => true } }, init = { schemaVersion: 1, scopeId: 'scope', provider: 'codex', kind: 'coding', poolId: 'k29-pool', executionSlots: 1, inFlightSlots: 1, apply: true };
     await expect(initializeNativeCodingRegistry(h.f.project, init, options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_IMAGE_REQUIRED' });
-    const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...person, detect: async () => { throw new Error('no detection without Docker'); } });
+    // Owner 2026-12-06: on an install without `execution`, the connected kind's witnessed apply also writes the Git-only setting /setup writes, in one publish.
+    const { execution: _gitOnly, ...noExecution } = config; void _gitOnly; await writeFile(path, JSON.stringify(noExecution)); platform.clearConfigCache();
+    const noDocker = { ...person, detect: async () => { throw new Error('no detection without Docker'); } }, unbound = await readFile(path, 'utf8');
+    // Without a detectable Git nothing is written (not a registry alone reported applied); the surface names the person step.
+    await expect(initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...noDocker, git: async () => null }))
+      .rejects.toMatchObject({ code: 'EXECUTION_NOT_CONFIGURED', params: { reason: 'git-missing' } });
+    expect(await readFile(path, 'utf8')).toBe(unbound);
+    expect((await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).execution)
+      .toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
+    // Owner 2026-12-06 (153): an apply without the person's witness (an AI or MCP actor) writes neither the binding nor any worker activation.
+    const channelActivation = async () => (await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope', channelId: codexSeed.providers[0]!.id }, options))
+      .channels.find(row => row.channelId === codexSeed.providers[0]!.id)?.activation ?? null;
+    await expect(initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...noDocker, witness: { attest: async () => false } })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    expect(await channelActivation()).toBeNull();
+    // REVISE 4003: the same login connected in another scope is never activated from this scope's card.
+    const withOther = JSON.parse(await readFile(path, 'utf8'));
+    withOther.provider_invocation_profiles.profiles.push({ ...profile, scopeId: 'other' }); await writeFile(path, JSON.stringify(withOther)); platform.clearConfigCache();
+    const connects = vi.spyOn(modelConnect, 'connectConfiguredModel');
+    const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker);
     expect(first.status).toBe('applied'); expect(first.profile.parameters['docker']).not.toHaveProperty('imageId');
+    // Owner 2026-12-06 (activation, 139): binding the kind to the connection also turns that login's connected model on for workers, through connect.
+    expect(first).toMatchObject({ workerActivation: { status: 'written', written: 1, targets: 1 } }); expect(await channelActivation()).toMatchObject({ state: 'active' });
+    expect(connects.mock.calls.map(call => call[1].scopeId)).toEqual(['scope']); connects.mockRestore();
+    const { provider_invocation_profiles: otherRemoved } = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), provider_invocation_profiles: { ...otherRemoved,
+      profiles: otherRemoved.profiles.filter((row: { scopeId: string }) => row.scopeId !== 'other') } })); platform.clearConfigCache();
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ execution: first.execution, admission: { registry: first.registry } });
+    // A current binding whose Git setting is missing (unset after the apply) is still work: written, never reported "current" over it.
+    const { execution: _written, ...bare } = JSON.parse(await readFile(path, 'utf8')); void _written; await writeFile(path, JSON.stringify(bare)); platform.clearConfigCache();
+    expect(await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).toMatchObject({ status: 'preview', execution: first.execution });
+    expect(await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker)).toMatchObject({ status: 'applied', execution: first.execution });
+    expect(JSON.parse(await readFile(path, 'utf8')).execution).toEqual(first.execution);
     const proved = (JSON.parse(await readFile(join(profile.adapter.definition.stateDir, 'preflight.json'), 'utf8')) as { version: string }).version;
     expect(proved).not.toBe(profile.adapter.definition.minCliVersion); expect(first.profile.parameters['invocation']).toMatchObject({ cliVersion: proved, discovery: { mode: 'disabled' } });
     expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'review', apply: true }, options, person)).registry.kinds.map(row => row.kind)).toEqual(['coding', 'review']);
-    // D2: registry setup is not worker activation. Observation never changes either catalog activation.
+    // A connect that returns normally is not "on": an approval still pending or the worker gate's own blocker is the outcome the person sees.
+    const later = vi.spyOn(modelConnect, 'connectConfiguredModel');
+    later.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4003', keyPath: 'provider_catalog', layer: 'project' } } as never);
+    const reference = `${profile.reference.providerId}@${profile.reference.providerVersion}/${profile.reference.modelId}@${profile.reference.modelVersion}`;
+    const pending = (await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'pending', apply: true }, options, person)).workerActivation!;
+    // REVISE 4007: the person gets the approval, the target and the exact continuing connect (same request and command id, so the same approval applies).
+    expect(pending).toEqual({ status: 'approval-pending', written: 0, targets: 1, results: [{ reference, status: 'approval-pending', approvalId: 'approval-4003',
+      continuation: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', profile.reference.providerId, '--reference', reference, '--executable', executable,
+        '--config-dir', configDir, '--command-id', later.mock.calls[0]![1].commandId] }] });
+    later.mockResolvedValueOnce({ status: 'connected', worker: 'image-required' } as never);
+    expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'gated', apply: true }, options, person)).workerActivation)
+      .toEqual({ status: 'blocked', written: 0, targets: 1, results: [{ reference, status: 'blocked', code: 'image-required' }] });
+    // REVISE 4011: each bind operation has its own id (derived per model from it): a later bind of the same login and model never reuses a finished receipt.
+    expect(later.mock.calls[1]![1].commandId).not.toBe(later.mock.calls[0]![1].commandId); expect(later.mock.calls[0]![1].commandId).toMatch(/^bind-worker-[a-f0-9]{64}$/u);
+    later.mockRestore();
+    // A kind bound by `init registry --connection` on an install without `execution`: /setup offers the Git setting, not the Docker image route.
+    const bound = JSON.parse(await readFile(path, 'utf8')), { execution: _git, ...unset } = bound; void _git;
+    await writeFile(path, JSON.stringify(unset)); platform.clearConfigCache();
+    const repaired = await wired.observeSetup(h.f.project, { ...options, person: true });
+    const repairs = planSetup(repaired.observation, { schemaVersion: 2, values: {} }, repaired.registry, { phase: 'onboarding' }).stages;
+    expect(repairs.find(row => row.id === 'execution:worker')).toMatchObject({ state: 'done', reason: { code: 'setup.execution.workerConnection' } });
+    expect(repairs.find(row => row.id === 'execution:worker-settings')).toMatchObject({ state: 'ready',
+      operation: { id: 'config.set', input: { keyPath: 'execution', value: { git: { gitExecutable: expect.any(String) } } } } });
+    expect((await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'repair' }, options)).execution).toEqual({ git: { gitExecutable: expect.stringMatching(/\/git$/u) } });
+    // The missing setting is work even when the binding is already in place: neither command reports "current"/"unchanged" over it.
+    const same = await configureNativeCodingTemplate(h.f.project, request, options);
+    expect(same).toMatchObject({ status: 'preview', execution: { git: {} } });
+    // The approved proposal binds the Git value too: another Git at apply time is a changed proposal (re-preview), and nothing is written.
+    await expect(configureNativeCodingTemplate(h.f.project, { ...request, apply: true, digest: same.digest }, options, { ...person, git: async () => '/opt/other/git' }))
+      .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'coding-template-proposal-changed' } });
+    expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('execution');
+    await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
+    // The binding activates only the models this scope connected on that login: the small class's candidate was never connected, so it stays a
+    // named step. Observation never changes either catalog activation.
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });
     const stage = planSetup(observedWorker.observation, { schemaVersion: 2, values: {} }, observedWorker.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
     expect(stage.state).toBe('blocked');
     expect(stage.reason.code).toBe('setup.work.workerMissing');
-    expect(stage.cli).toEqual(['deckent', 'models', 'connect', '--scope', 'scope', '--connection', codexSeed.providers[0]!.id, '--model',
-      workClasses.candidatePolicies.find(row => row.id === workClasses.classes.find(row => row.id === 'small')!.candidatePolicyId)!.candidates.find(row => 'channelId' in row && row.channelId === codexSeed.providers[0]!.id)!.modelId]);
+    // Owner 139: the repair is connecting the existing sign-in again, never a model the person did not choose.
+    const smallModel = workClasses.candidatePolicies.find(row => row.id === workClasses.classes.find(row => row.id === 'small')!.candidatePolicyId)!.candidates.find(row => 'channelId' in row && row.channelId === codexSeed.providers[0]!.id)!.modelId!;
+    expect(stage.cli).toEqual(['deckent', 'models', 'connect', '--scope', 'scope', '--connection', codexSeed.providers[0]!.id]);
+    expect(setupMessage(stage.reason.code, stage.reason.params, 'en')).toContain('/provider → your subscription → Connect the existing sign-in');
     const beforeRead = await readFile(path, 'utf8');
     const catalogBefore = await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope' }, options);
     await wired.observeSetup(h.f.project, options);
     expect(await readFile(path, 'utf8')).toBe(beforeRead);
     expect(await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope' }, options)).toEqual(catalogBefore);
     await connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId: 'd2-reconnect', scopeId: 'scope', connection: stage.cli![6]!,
-      model: { nativeId: stage.cli![8]! }, cli: { executable, configDir } }, options);
+      model: { nativeId: smallModel }, cli: { executable, configDir } }, options);
     const ready = await wired.observeSetup(h.f.project, options);
     expect(planSetup(ready.observation, { schemaVersion: 2, values: {} }, ready.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'done' });
+    // #192 gap 2: a consent without `ai` is not "ready" (a worker would be refused); readiness names the consent step, keeping `system`.
+    const consent = (delegate: ('ai' | 'system')[]) => connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId: `d2-consent-${delegate.join('-')}`, scopeId: 'scope',
+      connection: stage.cli![6]!, model: { nativeId: smallModel }, cli: { executable, configDir }, delegate }, options);
+    await consent(['system']);
+    const systemOnly = await wired.observeSetup(h.f.project, options);
+    expect(planSetup(systemOnly.observation, { schemaVersion: 2, values: {} }, systemOnly.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked',
+      reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--model', smallModel,
+        '--executable', executable, '--config-dir', configDir, '--delegate', 'ai,system'] });
+    await consent(['ai', 'system']);
+    // REVISE 4011: one waiting model does not stop the others: every selected target reaches its own result, and each open one keeps its own step.
+    const both = vi.spyOn(modelConnect, 'connectConfiguredModel');
+    both.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4011', keyPath: 'provider_catalog', layer: 'project' } } as never);
+    const multi = (await configureNativeCodingTemplate(h.f.project, { ...request, kind: 'multi', apply: true }, options, person)).workerActivation!;
+    expect(both).toHaveBeenCalledTimes(2); both.mockRestore();
+    expect(multi).toMatchObject({ status: 'approval-pending', targets: 2, results: [{ status: 'approval-pending', approvalId: 'approval-4011' }, { status: expect.stringMatching(/^(written|present)$/u) }] });
     // An active small model without its worker role needs a role decision, not another reconnect.
-    const smallModel = stage.cli![8]!;
     const role = CORE_MODEL_ROLES.models.find(row => row.channelId === stage.cli![6] && row.modelId === smallModel)!;
     const rolePath = await platform.resolveGlobalConfigReadPath(h.f.env), globalBefore = await readFile(rolePath, 'utf8').catch(() => '{}');
     await mkdir(join(rolePath, '..'), { recursive: true });

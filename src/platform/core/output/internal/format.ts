@@ -1,7 +1,7 @@
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import type { OutputMode } from '#platform/core/common/index.js';
 import { t, resolveLocale, type Locale } from '#platform/core/i18n/index.js';
-import { stripAnsi } from './color.js';
+import { shellCommand, stripAnsi } from './color.js';
 export function formatValue(value: unknown): string {
   if (typeof value === 'string') return value;
   return JSON.stringify(value, null, 2) ?? 'null';
@@ -30,3 +30,14 @@ export async function readMemoryKnowledge(read: () => Promise<number>): Promise<
   try { const count = await read(); return Number.isSafeInteger(count) && count >= 0 ? { state: 'known', count } : { state: 'unknown' }; }
   catch { return { state: 'unknown' }; }
 }
+type WorkerActivationTargetOutcome = { readonly reference: string; readonly status: string; readonly code?: string; readonly approvalId?: string; readonly continuation?: readonly string[] };
+export type WorkerActivationOutcome = { readonly status: string; readonly code?: string; readonly results?: readonly WorkerActivationTargetOutcome[] };
+/** Every target still open, one line each in the person's words: a pending approval with its id, its target and its own exact continuing connect; a
+ * blocked or failed target with its real code and the repair. An outcome that failed before any target names that code. */
+export const activationLine = (activation: WorkerActivationOutcome, locale: Locale) => {
+  const open = (activation.results ?? []).filter(row => row.status !== 'written' && row.status !== 'present');
+  const lines = open.map(row => row.status === 'approval-pending' && row.continuation
+    ? t('setup.work.activationPending', { reference: row.reference, approval: row.approvalId ?? '-', command: shellCommand(row.continuation) }, locale)
+    : t('setup.work.activationFailed', { code: `${row.reference} ${row.code ?? row.status}` }, locale));
+  return (lines.length ? lines : [t('setup.work.activationFailed', { code: activation.code ?? activation.status }, locale)]).join('\n');
+};

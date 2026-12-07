@@ -388,6 +388,18 @@ describe('first-worker health verdict', () => {
   }
   it('reports a measured not-ready first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE', cli: ['deckent', 'models', 'connect', '--scope', 'fixture'] }, 'degraded', 1);
+    // Owner 139: a subscription worker that waits for its models (or its consent) names that /provider repair, not the pool, even before a pool exists.
+    for (const code of ['WORKER_CHANNEL_NOT_ACTIVE', 'HEADLESS_DELEGATION_REFUSED']) {
+      const cli = ['deckent', 'models', 'connect', '--scope', 'live', '--connection', 'codex-cli-subscription'];
+      const gap = facts({ poolStatus: 'unconfigured', workerReadiness: { ready: false, code, cli } });
+      const row = doctorReadinessChecks(gap, doctorChecks(report, gap, 'en'), 'en').find(check => check.id === 'work.firstWorker')!;
+      expect(row).toMatchObject({ state: 'warning', next: cli.join(' ') }); expect(row.text).toContain('/provider → your subscription');
+    }
+    // REVISE 4007: the shown command keeps each argument one shell word (a login directory with spaces is quoted, never split).
+    const spaced = facts({ poolStatus: 'unconfigured', workerReadiness: { ready: false, code: 'HEADLESS_DELEGATION_REFUSED',
+      cli: ['deckent', 'models', 'connect', '--config-dir', '/srv/Deckent Login', '--delegate', 'ai'] } });
+    expect(doctorReadinessChecks(spaced, doctorChecks(report, spaced, 'en'), 'en').find(check => check.id === 'work.firstWorker')!.next)
+      .toBe("deckent models connect --config-dir '/srv/Deckent Login' --delegate ai");
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);

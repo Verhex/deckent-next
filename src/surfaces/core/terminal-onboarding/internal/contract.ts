@@ -25,7 +25,7 @@ export interface OnboardingPort {
   defer(stageId: string, planDigest: string): Promise<void>;
   /** R18: forgets this person's deferrals of steps that are no longer open (settled elsewhere); absent → only the notice skips them. */
   settle?(stageIds: readonly string[]): Promise<void>;
-  apply(stage: SetupStage, basis: OnboardingConfigBasis): Promise<Readonly<{ status: string; code?: string }>>;
+  apply(stage: SetupStage, basis: OnboardingConfigBasis): Promise<Readonly<{ status: string; code?: string; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>>;
   previewConsent(provider: string): Promise<Readonly<{ digest: string; providers: readonly string[]; sources: readonly string[]; proxy: string | null;
     baseRef: string; recipeDigest: string; sizeGigabytes: number | null; referenceMs?: number | null; buildTimeoutMs: number; previousMs?: number | null; images?: readonly Readonly<{ imageId: string; tag: string; ready: boolean }>[] }>>;
   consent(provider: string, digest: string, imageId?: string): Promise<void>;

@@ -1,5 +1,5 @@
 import { WORK_DEFAULTS, WORK_SETUP_FAMILY, SetupStageRegistry, type SetupStage, type SetupStageState } from '#engine/index.js';
-import { headlessGovernedUseText, messageText, t, type Locale } from '#platform/index.js';
+import { headlessGovernedUseText, messageText, shellCommand, t, type Locale } from '#platform/index.js';
 
 /** Configuration and pool-ledger facts; the work family's own evaluators interpret them. Never run a registry preview here. */
 export type FirstJobFacts = Readonly<{ execution: boolean; registry: boolean; pool: boolean; poolMissing?: boolean; workerReadiness?: import('#domain/index.js').WorkerReadiness | null }>;
@@ -33,5 +33,5 @@ export function workerReadinessText(code: string, locale: Locale): string {
 
 export function workerReadinessNext(worker: NonNullable<FirstJobFacts['workerReadiness']>, locale: Locale): string {
   return worker.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION'
-    ? headlessGovernedUseText(locale, worker.cli.at(-1)).next : worker.cli.join(' ');
+    ? headlessGovernedUseText(locale, worker.cli.at(-1)).next : shellCommand(worker.cli);
 }

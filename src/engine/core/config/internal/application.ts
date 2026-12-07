@@ -9,6 +9,8 @@ import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPo
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
 import { planConfigChange, validateConfigLayers } from './planner.js';
 /** One configuration application contract shared by every surface; no filesystem or policy document ownership here. */
+/** One key of a multi-key write: the document context (layer, principal, scope, expected digest) is the call's, never the entry's. */
+type ConfigWriteEntry = Pick<ConfigWriteInput, 'keyPath' | 'value' | 'commandId'>;
 export class ConfigApplication {
   constructor(private readonly documents: ConfigDocumentPort, private readonly authority: ConfigAuthorityPort) {}
   async inspect(input: { readonly keyPath?: string; readonly layer?: 'project' | 'global'; readonly include?: readonly string[] } = {}) {
@@ -73,6 +75,15 @@ export class ConfigApplication {
   }
   /** Allow-only write (unchanged contract): a policy `require-approval` is `POLICY_APPROVAL_UNSUPPORTED`. */
   async set(input: ConfigWriteInput) { return this.change(input, false); }
+  /** Several keys of ONE document in one governed publish: one layer, principal, scope and expected digest taken once (`context`), at least one key;
+   * one lock and digest check, one audit event per key. For a composition writer that must not leave half a change. */
+  async setAll(context: Omit<ConfigWriteInput, 'keyPath' | 'value' | 'commandId'>,
+    entries: readonly [ConfigWriteEntry, ...ConfigWriteEntry[]]) {
+    if (!entries.length) throw new ConfigApplicationError('CONFIG_KEY_UNKNOWN', { key: '' });
+    const inputs = entries.map(entry => ({ ...context, keyPath: entry.keyPath, value: entry.value, commandId: entry.commandId }));
+    for (const input of inputs) { this.admitInput(input); await this.authority.authorize(input); }
+    return this.write(inputs, false, null, []);
+  }
   async unset(input: ConfigWriteInput) { return this.change(input, true); }
   /**
    * The approval-aware write of every human surface (T3 L2 CONFIG-APPROVAL, Jev 9181d2be). `allow`: the same write as `set`/`unset`.

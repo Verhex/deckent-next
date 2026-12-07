@@ -369,6 +369,7 @@
   "error.CANCELLATION_NOT_CONFIGURED.init": "For a fresh project run `deckent init policy --scope <id> --apply`, then `deckent runtime serve`. For an existing installation select cancellation and cancellationRuntime in `deckent config`.",
   "remedy.RUN_STORE_CONFLICT": "Read state with run inspect --scope <id> --id <run>. For a changed cancellation command, use a new --command-id and the current --expected-revision. If the previous response was uncertain, retry the unchanged command ID and input first.",
   "error.EXECUTION_NOT_CONFIGURED": "An explicit execution profile is required to manage the recorded worker.",
+  "error.EXECUTION_NOT_CONFIGURED.next": "No worker was started: this installation has no execution settings for its worker. A person at their own terminal opens deckent and uses /setup, which writes the Git setting (or runs deckent config set execution '{\"git\":{\"gitExecutable\":\"<path to git>\"}}'), then resumes the Run there with deckent run resume --id {run}. AI tools and scripts resume it with deckent run resume --scope {scope} --id {run} --command-id <new id> --expected-revision {revision}.",
   "error.EXECUTION_HOST_UNSUPPORTED": "Task execution requires a non-root host user with a valid primary group.",
   "error.EXECUTION_PROFILE_INVALID": "The selected execution profile is not supported or has invalid parameters.",
   "error.TASK_EVALUATOR_INVALID": "The selected evaluator is not supported or has invalid parameters.",

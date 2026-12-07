@@ -33,6 +33,12 @@ describe('registry config application', () => {
   it('set produces one validated document and one value-free audit event', async () => {
     const f = fixture(); await f.app.set(command); expect(f.published()).toMatchObject({ max_workers: 2 }); expect(f.events).toHaveLength(1);
     expect(JSON.stringify(f.events)).not.toContain('"value"'); validateConfig({ ...createDefaultConfig(), ...f.published() as object });
+    // setAll: several keys of one document in one publish, one audit event each, from one context; no keys is refused.
+    const many = fixture(), { keyPath: _k, value: _v, commandId: _c, ...context } = command; void _k; void _v; void _c;
+    await many.app.setAll(context, [{ keyPath: 'max_workers', value: 3, commandId: 'config-a' }, { keyPath: 'language', value: 'tr', commandId: 'config-b' }]);
+    expect(many.published()).toMatchObject({ max_workers: 3, language: 'tr' }); expect(many.events).toHaveLength(2);
+    expect(many.events.map(event => (event as { subject: { keyPath: string; layer: string } }).subject)).toMatchObject([{ keyPath: 'max_workers', layer: 'project' }, { keyPath: 'language', layer: 'project' }]);
+    const empty = fixture(); await expect(empty.app.setAll(context, [] as never)).rejects.toMatchObject({ code: 'CONFIG_KEY_UNKNOWN' }); expect(empty.published()).toBeUndefined();
   });
   it('PROPFIX: a proposal needs an exact approval under allow, again under the write lock; ordinary writes keep allow', async () => {
     let allow = false, deny = false, withdraw = false, admissions = 0;

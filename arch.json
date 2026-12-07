@@ -1517,7 +1517,8 @@
         "src/domain/core/recovery",
         "src/surfaces/core/monitor-view",
         "src/platform/core/errors",
-        "src/surfaces/core/cli-identity"
+        "src/surfaces/core/cli-identity",
+        "src/domain/core/provider-catalog"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -2488,7 +2489,13 @@
         "src/adapters/core/attempt-store",
         "src/composition/core/model-use",
         "src/engine/core/model-use",
-        "src/adapters/core/native-cli-headless"
+        "src/adapters/core/native-cli-headless",
+        "src/adapters/core/setup-detect-coding",
+        "src/engine/core/provider-catalog",
+        "src/composition/core/model-connect",
+        "src/engine/core/model-invocation",
+        "src/capabilities/core/native-agent-execution",
+        "src/domain/core/model-invocation"
       ],
       "plan": "PROVIDERS"
     },
@@ -5059,7 +5066,8 @@
         "src/surfaces/core/cli-identity",
         "src/surfaces/core/terminal-provider",
         "src/platform/core/config",
-        "src/surfaces/core/terminal-render-ink"
+        "src/surfaces/core/terminal-render-ink",
+        "src/domain/core/provider-catalog"
       ],
       "plan": "SURFACES",
       "ink": true

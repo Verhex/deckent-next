@@ -1,4 +1,4 @@
-import { emit, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { activationLine, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupStage } from '#engine/index.js';
 import { askCliCard, lendHeldInput, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import { runKernelCommand, type KernelCommandContext } from '#surfaces/core/cli-observe/index.js';
@@ -33,7 +33,12 @@ async function declareWorkKind(context: SetupCommandContext, root: string, stage
   if (!await confirmed(io, t('setup.work.card.title', params, locale), [t('setup.work.card.body', params, locale), t('setup.work.card.write', {}, locale)], t('setup.work.card.yes', {}, locale))) {
     return result('declined');
   }
-  const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options);
+  const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options), activation = applied.workerActivation;
+  // The kind is bound either way; a worker activation that did not complete is named with its repair, and the stage carries its state.
+  if (activation && activation.status !== 'written' && activation.status !== 'present') {
+    emit(activationLine(activation, locale), { stdout: process.stdout });
+    return { ...result('applied', activation.code ?? `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`), workerActivation: activation };
+  }
   return applied.status === 'applied' || applied.status === 'current' ? result('applied') : result('refused', `INITIAL_REGISTRY_${applied.status.toUpperCase()}`);
 }
 
