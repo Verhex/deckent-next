@@ -170,6 +170,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(onboardingSteps(after).map(row => row.id)).toEqual(['execution:worker', 'coding:first-commit']);
   // FIX9: a deferred image card stays in the "Deferred" note while its work choice is open again (that answer lived in the closed session).
   expect(deferredOnboardingNotice({ ...before, deferred: ['execution:worker'] }, 'en')).not.toBeNull();
+  // Walk A4: the done work card names the subscription and the active models, never the 64-hex template id.
+  expect((await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js')).onboardingMessage('setup.work.kindSubscription', { template: `native-coding-template-${'a'.repeat(64)}`, active: 'codex-cli-subscription/gpt-6-luna' }, 'en')).not.toContain('native-coding-template');
   // Walk B2: a deferred worker-ready card is named by the title it showed ("Execution settings"), never an unseen "Confirm worker readiness".
   const readyDeferred = { ...before, deferred: ['onboarding:worker-ready'], plan: { ...before.plan, stages: [stage('execution:worker', 'done'), { ...stage('execution:worker-settings', 'ready'), title: 'setup.execution.settingsTitle' }] } };
   expect(deferredOnboardingNotice(readyDeferred, 'en')).toContain('Execution settings'); expect(deferredOnboardingNotice(readyDeferred, 'en')).not.toContain('Confirm worker readiness');
