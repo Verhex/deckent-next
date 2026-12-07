@@ -75,7 +75,8 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 N19 delegated us
       if (given.includes(needed)) { expect(message).not.toContain('deckent models connect'); return; } // consent by another person: nothing to add
       expect(message).toContain(given.length ? 'Besides you, this subscription sign-in may be used by:' : 'connected for you only');
       expect(message).toContain(`deckent models connect --scope scope --connection ${profile.reference.providerId} --model ${profile.reference.modelId}`);
-      expect(message).toContain(`--delegate ${['ai', 'system'].filter(value => value === needed || given.includes(value)).join(',')}\``);
+      expect(message).toContain(`--model ${profile.reference.modelId} --delegate ${['ai', 'system'].filter(value => value === needed || given.includes(value)).join(',')}\``);
+      expect(message).not.toContain('--config-dir'); expect(message).not.toContain('--executable'); // no host path enters the params or the transport
     }
   });
 });

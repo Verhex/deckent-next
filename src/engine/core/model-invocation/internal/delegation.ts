@@ -14,16 +14,15 @@ export function assertSubscriptionDelegation(principal: VerifiedPrincipal, profi
 }
 /**
  * Acceptance walk A3: the delegation refusal says the consent as it is and the one pasteable command for this profile's own model (the bound one,
- * never the first), keeping the classes already given; the same command the worker check prints (worker-readiness). A consent that already names
- * the class (given by another person) has no class to add: the refusal carries no command.
+ * never the first), keeping the classes already given. A consent that already names the class (given by another person) has no class to add: the
+ * refusal carries no command. Host paths (the executable, the login directory) never enter error params, which cross the service transport to
+ * AI and MCP callers; the connect command finds the connection's own login without them.
  */
 export function subscriptionDelegationError(needed: string, profile: ModelInvocationProfile) {
   const consent = delegatedUseOf(profile.adapter.definition);
   const classes: readonly string[] = ((consent as { classes?: unknown } | null)?.classes as readonly string[] | undefined)?.filter(value => value === 'ai' || value === 'system') ?? [];
   if (classes.includes(needed)) return ErrorRegistry.createError('HEADLESS_DELEGATION_REFUSED');
-  const definition = profile.adapter.definition as { executable?: unknown; configDir?: unknown };
   const command = shellCommand(['deckent', 'models', 'connect', '--scope', profile.scopeId, '--connection', profile.reference.providerId, '--model', profile.reference.modelId,
-    ...(typeof definition.executable === 'string' ? ['--executable', definition.executable] : []), ...(typeof definition.configDir === 'string' ? ['--config-dir', definition.configDir] : []),
     '--delegate', ['ai', 'system'].filter(value => value === needed || classes.includes(value)).join(',')]);
   return ErrorRegistry.createError('HEADLESS_DELEGATION_REFUSED', { params: { needed, classes: classes.join(','), command } });
 }
