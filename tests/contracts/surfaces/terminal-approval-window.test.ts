@@ -58,6 +58,13 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
         // (A hyphenated cell is a code; `edit` is also an ordinary word, so only codes are checked.)
         lines.forEach((line, index) => { if (index < details) { expect(line).not.toContain('0123456789ab'); if (fixture.approval.risk!.includes('-')) expect(line).not.toContain(fixture.approval.risk!); } });
         expect(lines.slice(details).join('\n')).toContain('0123456789ab');
+        // B2: a `>` redirect (even under noclobber) is not called a delete; it says it can replace a file's contents.
+        if (kind === 'shell') {
+          const redirect = approvalCardLines({ ...fixture.approval, call: { kind: 'shell', command: "mkdir -p notes && (set -o noclobber; printf x > notes/a.txt)", tier: 'destructive', reason: 'shell.destructive.output-truncation' } },
+            work, undefined, null, {}, NOW).join('\n');
+          expect(redirect).toContain(w.risk['shell-output-truncation']!); expect(redirect).not.toContain(w.risk['shell-destructive']!);
+          expect(w.risk['shell-output-truncation']).toBe({ en: "Can replace an existing file's contents (a > redirect; cannot be undone)", tr: 'Var olan bir dosyanın içeriğini değiştirebilir (> yönlendirmesi; geri alınamaz)' }[locale]);
+        }
       });
     }
   }

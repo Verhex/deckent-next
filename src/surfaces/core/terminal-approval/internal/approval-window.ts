@@ -236,7 +236,9 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
   // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.
   const named = call || cell || setting || input.runId === '-';
-  if (named) rows.push(lineOf([span(riskText(cell, labels), { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
+  // B2: a `>` redirect is "destructive" because it can replace a file, not because it deletes one; the words say what it can do.
+  const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
+  if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
   // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
   if (named || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
   const left = input.expiresAt - now;
@@ -264,7 +266,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   if (input.previewNotice) rows.push(lineOf([span(input.previewNotice, { role: 'warning' })]));
   if (call) detail(labels.detail.binding, { summary: p(input.summary) });
   if (input.runId !== '-') detail(labels.detail.run, { run: p(shortId(input.runId)), task: p(input.taskId) });
-  if (cell) detail(labels.detail.cell, { risk: p(riskText(cell, labels)), cell: p(cell) }); // F2-10: the rule in words, its id beside it
+  if (cell) detail(labels.detail.cell, { risk: p(risk), cell: p(cell) }); // F2-10: the rule in words, its id beside it
   if (input.undo && input.undo !== 'none' && !TOOL_UNDO.has(input.undo)) detail(labels.detail.compensation, { operation: p(input.undo) });
   if (card?.kind === 'shell') detail(labels.detail.classifier, { classifier: p(`${card.tier} (${card.reason})`) });
   if (cut) { detail(labels.detail.digest, { digest: cut.digest }); detail(cut.kept ? labels.detail.kept : labels.detail.notKept, { path: p(cut.kept ?? '') }); }

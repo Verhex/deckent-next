@@ -367,6 +367,7 @@
   "terminal.approval.window.risk.shell-read-low": "Alışılmış kümenin dışını okur",
   "terminal.approval.window.risk.shell-narrow-mutating": "Proje dosyalarını değiştirir",
   "terminal.approval.window.risk.shell-destructive": "Silme içeriyor (geri alınamaz)",
+  "terminal.approval.window.risk.shell-output-truncation": "Var olan bir dosyanın içeriğini değiştirebilir (> yönlendirmesi; geri alınamaz)",
   "terminal.approval.window.risk.shell-always-ask": "Etkisini deckent'in önceden göremediği bir program ya da betik çalıştırır (örneğin npm run, make)",
   "terminal.approval.window.risk.shell-other-modify": "Dosyaları ya da ayarları değiştirebilir",
   "terminal.approval.window.risk.fetch-listed": "İnternete bağlanır; sayfa modele gider",
