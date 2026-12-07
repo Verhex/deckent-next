@@ -182,6 +182,13 @@ describe('active work strip on the real Workline', () => {
     await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
     await press(h, CTRL_O); await press(h, ESC);
     await settle(300); expect(frame(h)).not.toContain('Approval: other-ask'); expect(frame(h)).not.toContain('Approval: worker-ask');
+    // An unanswered card that expires decides nothing, and Esc closes it: a card opened by itself never traps the terminal.
+    h.ask({ approvalId: 'late-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 1500, worker });
+    await until(() => frame(h).includes('Approval: late-ask'), 'the next worker card opens by itself');
+    await until(() => frame(h).includes('Time is up'), 'it expires unanswered', 500);
+    await press(h, ESC);
+    await until(() => !frame(h).includes('Approval: late-ask'), 'Esc closes the expired card');
+    expect(h.decisions.filter(item => item.startsWith('late-ask'))).toEqual([]);
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'running row');
     h.set({ ...run(NEEDS, { phase: 'pending' }), revision: 2 });
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.activeWork!.needsYou}`), 'needs-you row');

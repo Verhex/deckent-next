@@ -180,7 +180,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       onDecide={(yes, standing, reason) => {
         if (state.approval) panel.decide(state.approval.cardHandle, yes, standing, reason ?? '');
         else { pickedReason.current = reason; panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }
-      }} />;
+      }} onClose={() => { if (!state.approval) panel.choose(state.picker?.pickerHandle, null); }} />;
   } else if (work?.runControl && modal?.kind === 'runs-window') {
     card = <RunsControlWindow key={state.picker?.pickerHandle} value={modal} labels={work.runControl} position={work.window.position} onSelect={runId => { runSelection.current = runId; }} onAnswer={choice => { panel.choose(state.picker?.pickerHandle, choice); }} />;
   } else if (work?.runControl && modal?.kind === 'run-control') {
