@@ -16,7 +16,7 @@ import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphs
 import { optionalField, ErrorRegistry, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
-import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
+import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
@@ -273,6 +273,9 @@ export function WorklineApp(props: WorklineProps) {
   const [watchStatusLines, setWatchStatusLines] = useState<readonly string[]>([]);
   const liveRef = useRef<ReturnType<typeof useLiveWindows> | null>(null);
   const taskActionRef = useRef<(action: TaskWindowAction) => void>(() => undefined), taskActions = useRef(new Map<string, TaskWindowAction>());
+  // L1: pending approvals of the Runs this session admitted open their existing card by themselves (queued behind an open card), once each.
+  const approvalOfferRef = useRef<(pending: readonly WorklineApproval[], complete: boolean) => void>(() => undefined), approvalOpens = useRef(new Map<string, string>());
+  const approvalsOffered = useRef(new Set<string>()), offerApprovals = useCallback((pending: readonly WorklineApproval[], complete: boolean) => approvalOfferRef.current(pending, complete), []);
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
   const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText });
@@ -342,7 +345,7 @@ export function WorklineApp(props: WorklineProps) {
   const mode = useWorklineMode(permissionMode, push, errorText, labels.work?.unavailable ?? labels.ledgerUnavailable, labels.mode, props.fullAccess === true, sessionId, props.opening?.ready);
   const work = useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, pushLive, watchingWorkers: watch.workers,
     context: { ...(props.projectRoot ? { project: props.projectRoot } : {}), ...(props.homeDirectory ? { home: props.homeDirectory } : {}), ...(mode.stop ? { mode: mode.stop } : {}) },
-    ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }) });
+    ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }), onPending: offerApprovals });
   workRef.current = work; decide.current = work.decideApproval;
   const liveWin = useLiveWindows({ work: labels.work, workers: work.workers, watch, watchRef, setWatch, push, errorText, monitorWindow: props.monitorWindow, status: humanRecordText(watchStatus, props.knownSecrets), statusLines: watchStatusLines.map(text => humanRecordText(text, props.knownSecrets)), positionLabel: labels.work?.window.position ?? '{from}-{to}/{total}', onTaskAction: action => taskActionRef.current(action) });
   liveRef.current = liveWin;
@@ -744,8 +747,12 @@ export function WorklineApp(props: WorklineProps) {
   execute.current = async execution => {
     queuedListOpening.current = execution.openedByQueue === true;
     executionTiming.current = currentTiming();
-    const action = taskActions.current.get(execution.input.inputId);
-    taskActions.current.delete(execution.input.inputId);
+    const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);
+    taskActions.current.delete(execution.input.inputId); approvalOpens.current.delete(execution.input.inputId);
+    if (approvalId !== undefined) {
+      try { if (await waitForOpening('/approvals', execution)) await work.openApproval(approvalId, execution, true); } catch (error) { push([notice('error', errorText(error))]); }
+      return;
+    }
     if (action && ledger && labels.work) {
       if (!await waitForOpening(`/${action.action}`, execution)) return;
       try {
@@ -763,6 +770,18 @@ export function WorklineApp(props: WorklineProps) {
     const inputId = `input-${++inputSequence.current}`, snapshot = panel.controller.snapshot();
     taskActions.current.set(inputId, action);
     if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId, text: `/${action.action}`, mentions: [] })) taskActions.current.delete(inputId);
+  };
+  approvalOfferRef.current = (pending, complete) => {
+    const runs = new Set(completion.tracked.map(item => item.run.runId)), offered = approvalsOffered.current;
+    // A decided or expired approval never becomes pending again: a complete read forgets it, so the memory stays bounded.
+    if (complete) for (const id of offered) if (!pending.some(item => item.approvalId === id)) offered.delete(id);
+    for (const item of pending) {
+      if (offered.has(item.approvalId) || !runs.has(item.worker?.identity.runId ?? item.runId)) continue;
+      offered.add(item.approvalId);
+      const inputId = `input-${++inputSequence.current}`, snapshot = panel.controller.snapshot();
+      approvalOpens.current.set(inputId, item.approvalId);
+      if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId, text: '/approvals', mentions: [] })) approvalOpens.current.delete(inputId);
+    }
   };
   // I-1 (Astra 2456): in the rich terminal a slash argument is dropped before the line is queued, shown as queued or remembered in the
   // input history; only `/command` travels on, and the input id carries the fact that an argument was typed (for the window's one-time note).

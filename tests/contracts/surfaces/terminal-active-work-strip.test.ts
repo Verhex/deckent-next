@@ -117,19 +117,21 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
 
 /** A real Workline with a /do whose run-create approval is pending until the person decides it on the card. */
 function harness(decisionArmMs = 0) {
-  let current: RunView = run(RUNNING), release: (() => void) | undefined, decided = false, plans = 0;
+  let current: RunView = run(RUNNING), release: (() => void) | undefined, decided = false, plans = 0, asks: WorklineApproval[] = [];
   const decisions: string[] = [], pending = pendingBrainFixture(), gate = new Promise<void>(resolve => { release = resolve; });
   const approval: WorklineApproval = { approvalId: pending.proposal.approval!.approvalId, runId: 'r', taskId: '-', requester: 'owner', revision: 0,
     status: 'pending', decision: null, summary: 'Create proposed Run', expiresAt: pending.proposal.approval!.expiresAt };
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
-    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: decided ? [] : [approval], nextAfter: null }),
-    decideApproval: async (target: WorklineApproval, answer: 'allow' | 'deny') => { decisions.push(answer); decided = true; return { ...target, revision: 1, status: 'decided', decision: answer }; } } as unknown as WorklineLedgerPorts;
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN }, ledger, pollMs: 25, maxTrackedRuns: 4, decisionArmMs,
+    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [...decided ? [] : [approval], ...asks], nextAfter: null }),
+    decideApproval: async (target: WorklineApproval, answer: 'allow' | 'deny') => {
+      if (target.approvalId === approval.approvalId) { decisions.push(answer); decided = true; } else { decisions.push(`${target.approvalId}:${answer}`); asks = asks.filter(item => item !== target); }
+      return { ...target, revision: 1, status: 'decided', decision: answer }; } } as unknown as WorklineLedgerPorts;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN }, ledger, pollMs: 25, approvalPollMs: 40, maxTrackedRuns: 4, decisionArmMs,
     doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
       plan: async () => { plans++; if (!decided) { await gate; return pending; }
         return { ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }; } } }, 160, { rows: 40 });
   mounted.push(view.instance);
-  return { view, decisions, plans: () => plans, release: () => release!(), set: (next: RunView) => { current = next; } };
+  return { view, decisions, plans: () => plans, release: () => release!(), set: (next: RunView) => { current = next; }, ask: (item: WorklineApproval) => { asks = [...asks, item]; } };
 }
 const frame = (h: ReturnType<typeof harness>) => h.view.stdout.frame;
 const press = async (h: ReturnType<typeof harness>, keys: string, ms = 60) => { h.view.stdin.write(keys); await settle(ms); };
@@ -160,15 +162,26 @@ describe('active work strip on the real Workline', () => {
     await until(() => h.plans() === 2 && frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'admitted Run row');
   });
 
-  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened', async () => {
+  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened; a worker approval of this session\'s Run opens its card by itself after the open windows (L1)', async () => {
     const h = harness(); await settle(80);
     await press(h, '/do process order\r'); h.release();
     await until(() => frame(h).includes('Create proposed Run'), 'card');
     await press(h, 'y'); // slice 2: the card holds the keyboard by itself
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
+    // L1: a worker tool call of the admitted Run asks while the /do result is open; another session's Run only counts in the status line.
+    const worker = { identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'att', generation: 1, layoutRevision: 'l' }, tool: 'run_shell', resource: 'git status --short', argsDigest: 'c'.repeat(64) };
+    h.ask({ approvalId: 'worker-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000, worker });
+    h.ask({ approvalId: 'other-ask', runId: 'other-run', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000,
+      worker: { ...worker, identity: { ...worker.identity, runId: 'other-run' } } });
+    await settle(300); expect(frame(h)).toContain('PLAN-RESULT'); expect(frame(h)).not.toContain('worker-ask');
     await press(h, CTRL_O); await press(h, ESC); // close the automatic /do result
+    await until(() => frame(h).includes('Approval: worker-ask'), 'the worker card opens by itself once the /do result closes');
+    expect(frame(h)).toContain('Run r · task task'); expect(frame(h)).toMatch(/Time: +\d+:\d{2} left/u); // the Run and Task, and the time left
+    await press(h, ESC);
+    await until(() => h.decisions.includes('worker-ask:deny'), 'the person answers on the same card');
     await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
     await press(h, CTRL_O); await press(h, ESC);
+    await settle(300); expect(frame(h)).not.toContain('Approval: other-ask'); expect(frame(h)).not.toContain('Approval: worker-ask');
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'running row');
     h.set({ ...run(NEEDS, { phase: 'pending' }), revision: 2 });
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.activeWork!.needsYou}`), 'needs-you row');
