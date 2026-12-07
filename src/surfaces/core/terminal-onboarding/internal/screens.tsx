@@ -106,7 +106,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         body.push(limit.text, limit.next);
       }
     }
-    const question = { title, body, step: model.completed + 1, total: model.total,
+    const question = { title, body, step: step.kind === 'ready' && session.folding() ? 0 : model.completed + 1, total: model.total,
       choices: pending ? [...(pending.status === 'released' ? [{ id: 'start', label: t('onboarding.parked.start', {}, locale) }] : []),
         ...(pending.status === 'starting' ? [{ id: 'reconcile', label: t('onboarding.parked.reconcile', {}, locale) }] : [{ id: 'cancel', label: t('onboarding.parked.cancel', {}, locale) }])]
         : [{ id: 'continue', label: t('onboarding.session.continue', {}, locale) }] };
@@ -158,7 +158,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
           // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
           ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.result', { cli: connection.provider }, locale)}\n`);
           await session.finishFolded(ready);
-        } else session.unfold();
+        }
         continue;
       }
       const changing = choice.id === 'change';

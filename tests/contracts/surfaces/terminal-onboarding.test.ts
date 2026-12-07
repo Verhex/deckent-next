@@ -264,7 +264,7 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
       input.write(key);
       if (outcome === 'exit') expect(await session).toBeNull();
       else { // the written kind stays and no pool was written: the session moves to its next card (the ready step stays open); Ctrl+C then ends it
-        await waitForCard(() => plain(), 'Step 2/2'); input.write('\u0003'); expect(await session).toBeNull(); } // the open ready card is the second and last card (no image card on a subscription)
+        await waitForCard(() => plain(), 'A work kind and its admission registry'); expect(plain()).not.toMatch(/Step 2\//u); input.write('\u0003'); expect(await session).toBeNull(); } // walk B2: the ready card left open continues the choice; no number of its own, the total never grows
     } finally { input.destroy(); out.destroy(); }
     expect(wrote).toEqual(['execution:worker-settings', 'work:kind']);
   }

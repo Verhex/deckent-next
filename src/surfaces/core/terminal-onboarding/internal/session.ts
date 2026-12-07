@@ -83,16 +83,18 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
     snapshot = { ...snapshot, pending }; answers = { ...snapshot.answers, ...answers }; return model();
   };
   const refresh = async () => { snapshot = await port.observe(answers); return settle(); };
+  const closeFold = (step: OnboardingStep) => { if (!pendingFold || step.kind !== 'ready') return false; folded += 1; pendingFold = false; return true; };
   return { model, refresh, settle,
     answer: async (stage: string, value: unknown) => { answers[stage] = value; return refresh(); },
     /** `foldsNext`: this card's answer also confirms the ready step that follows (a subscription choice), which stays uncounted until it settles. */
-    finish: async (step: OnboardingStep, foldsNext = false) => { completed = [...completed, step.id]; pendingFold = foldsNext; return refresh(); },
+    finish: async (step: OnboardingStep, foldsNext = false) => { completed = [...completed, step.id]; pendingFold = closeFold(step) ? false : foldsNext; return refresh(); },
     /** A step settled by the card before it (the ready writes a subscription choice confirms): done, but not a step of its own in the count. */
-    finishFolded: async (step: OnboardingStep) => { completed = [...completed, step.id]; folded += 1; pendingFold = false; return refresh(); },
-    /** The folded step did not settle (the person stopped at a notice): it is a card of its own again and counts (the total may grow). */
-    unfold: () => { pendingFold = false; return model(); },
+    finishFolded: async (step: OnboardingStep) => { completed = [...completed, step.id]; closeFold(step); return refresh(); },
+    /** Walk B2: a folded ready step whose writes did not settle with the choice shows its own card as the continuation of that choice (no number of
+     * its own) and stays folded until it is finished or put off, so the total never grows back. */
+    folding: () => pendingFold,
     defer: async (step: OnboardingStep) => {
-      await port.assertPerson(); await port.defer(step.id, snapshot.plan.planDigest); deferred.add(step.id); completed = [...completed, step.id]; return model();
+      await port.assertPerson(); await port.defer(step.id, snapshot.plan.planDigest); deferred.add(step.id); completed = [...completed, step.id]; closeFold(step); return model();
     },
   };
 }
