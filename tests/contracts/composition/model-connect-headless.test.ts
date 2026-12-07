@@ -380,14 +380,21 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     // Owner 2026-12-06 (153): an apply without the person's witness (an AI or MCP actor) writes neither the binding nor any worker activation.
     const channelActivation = async () => (await inspectConfiguredModelCatalog(h.f.project, { schemaVersion: 1, scopeId: 'scope', channelId: codexSeed.providers[0]!.id }, options))
       .channels.find(row => row.channelId === codexSeed.providers[0]!.id)?.activation ?? null;
+    // B2/R1: a ledger with no login resource yet (an attached project's own) follows chat's one first-use rule: no write without the witness,
+    // a preview names the connection, and the witnessed apply binds the resource whose key the template records.
+    const resources = () => { const db = new DatabaseSync(h.f.ledger, { readOnly: true }); try { return db.prepare('SELECT resource_key FROM capacity_resources').all().map(row => String(row['resource_key'])); } finally { db.close(); } };
+    { const db = new DatabaseSync(h.f.ledger); try { db.exec(`DROP TRIGGER capacity_resources_no_delete; DELETE FROM capacity_resources;
+      CREATE TRIGGER capacity_resources_no_delete BEFORE DELETE ON capacity_resources BEGIN SELECT RAISE(ABORT,'immutable capacity resource'); END;`); } finally { db.close(); } }
     await expect(initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, { ...noDocker, witness: { attest: async () => false } })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-    expect(await channelActivation()).toBeNull();
+    expect(await channelActivation()).toBeNull(); expect(resources()).toEqual([]);
+    expect(await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id, apply: false }, options, noDocker)).toMatchObject({ status: 'preview' }); expect(resources()).toEqual([]);
     // REVISE 4003: the same login connected in another scope is never activated from this scope's card.
     const withOther = JSON.parse(await readFile(path, 'utf8'));
     withOther.provider_invocation_profiles.profiles.push({ ...profile, scopeId: 'other' }); await writeFile(path, JSON.stringify(withOther)); platform.clearConfigCache();
     const connects = vi.spyOn(modelConnect, 'connectConfiguredModel');
     const first = await initializeNativeCodingRegistry(h.f.project, { ...init, connection: profile.id }, options, noDocker);
     expect(first.status).toBe('applied'); expect(first.profile.parameters['docker']).not.toHaveProperty('imageId');
+    expect(resources()).toEqual([(first.profile.parameters['worker'] as { resourceKey: string }).resourceKey]);
     // Owner 2026-12-06 (activation, 139): binding the kind to the connection also turns that login's connected model on for workers, through connect.
     expect(first).toMatchObject({ workerActivation: { status: 'written', written: 1, targets: 1 } }); expect(await channelActivation()).toMatchObject({ state: 'active' });
     expect(connects.mock.calls.map(call => call[1].scopeId)).toEqual(['scope']); connects.mockRestore();

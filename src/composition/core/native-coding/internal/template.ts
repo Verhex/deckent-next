@@ -1,4 +1,4 @@
-import { createNativeCodingTemplate, rebindNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
+import { createNativeCodingTemplate, rebindNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, openSqliteLedger, ensureLoginCapacityResource, loginCapacityFirstUse, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
 import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
@@ -9,13 +9,23 @@ import { configPersonWitness, createConfiguredConfigApplication, resolveConfigur
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
 type Dependencies = { readonly beforeWrite?: () => void | Promise<void>; readonly detect?: NativeTemplatePorts['detect']; readonly witness?: { attest(): Promise<boolean> };
   readonly git?: NativeTemplatePorts['git'] };
+/** A preview's stand-in key for a login resource the apply will bind (UUID-shaped, stable per login); the apply records the bound key. */
+const firstUseKey = (id: string) => { const h = createHash('sha256').update(`first-use\0${id}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 function ports(root: string, options: ConfigLoadOptions, dependencies: Dependencies): NativeTemplatePorts {
   return { snapshot: () => snapshotConfiguredConfig(root, { ...options, heal: false }),
     principal: scope => resolveConfiguredConfigPrincipal(root, scope, options),
     writer: guard => createConfiguredConfigApplication(root, options, guard), template: createNativeCodingTemplate, rebind: rebindNativeCodingTemplate,
-    connection: (snapshot, id, provider) => resolveNativeTemplateConnection(root, snapshot.effective, id, provider, modelUseReadPorts(options), nativeCliAgent, async (context, definition) => {
+    // B2/R1: an attached project's ledger holds no login resource yet; chat's first-use rule decides (one adapter helper): a preview only
+    // checks it, the person-witnessed apply binds it before the template records its key. Otherwise the refusal stays a reconnect.
+    connection: (snapshot, id, provider, bind) => resolveNativeTemplateConnection(root, snapshot.effective, id, provider, modelUseReadPorts(options), nativeCliAgent, async (context, definition, profile) => {
+      if (bind) {
+        const db = openSqliteLedger(await context.path(), context.config.storage.sqlite, 'forbid');
+        try { return ensureLoginCapacityResource(db, profile); } finally { db.close(); }
+      }
       const reader = await openSqliteInventoryReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs });
-      try { return await reader.findCapacityResource(headlessCapacityBinding(definition)); } finally { reader.close(); }
+      try { return await reader.findCapacityResource(headlessCapacityBinding(definition)) ?? (loginCapacityFirstUse(profile) ? { resourceKey: firstUseKey(headlessCapacityBinding(definition).id) } : null); }
+      finally { reader.close(); }
     }), observed: worker => readHeadlessSealedVersion(worker.definition, worker.protocolFamily), git: dependencies.git ?? (async () => (await detectCodingFacts({ root, env: options.env ?? process.env })).gitPath), detect: dependencies.detect ?? detectNativeCliVersion, witness: configPersonWitness(dependencies.witness),
     ...(dependencies.beforeWrite ? { beforeWrite: dependencies.beforeWrite } : {}) };
 }

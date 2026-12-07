@@ -15,7 +15,7 @@ export function templateConnectionScope(config: DeckentConfig): string | undefin
 /** A profile selector is not a raw worker binding. Reuse source/person/policy/activation checks before reading the capacity identity. */
 export async function resolveNativeTemplateConnection(root: string, config: DeckentConfig, id: string, provider: string,
   reads: ModelUseReadPorts, agent: (family: string) => { id: string } | null,
-  resource: (context: ModelUseContext, definition: NativeCliHeadlessDefinition) => Promise<{ resourceKey: string } | null>) {
+  resource: (context: ModelUseContext, definition: NativeCliHeadlessDefinition, profile: ReturnType<typeof configuredInvocationProfiles>[number]) => Promise<{ resourceKey: string } | null>) {
   const scopeId = templateConnectionScope(config);
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const profiles = configuredInvocationProfiles(config).filter(profile => profile.id === id && profile.scopeId === scopeId);
@@ -27,7 +27,7 @@ export async function resolveNativeTemplateConnection(root: string, config: Deck
   if (profile.adapter.id !== NATIVE_CLI_HEADLESS_ADAPTER_ID || !definition.success || !definition.data.sourceBinding) throw ErrorRegistry.createError('NATIVE_AGENT_RECONNECT_REQUIRED');
   const context = await reads.context(root, profile.scopeId);
   await pinCurrentModelUse(reads, root, profile, context.principal, context);
-  const capacity = await resource(context, definition.data);
+  const capacity = await resource(context, definition.data, profile);
   if (!capacity) throw ErrorRegistry.createError('NATIVE_AGENT_RECONNECT_REQUIRED');
   // K6b's persisted UUID identifies this login connection across profiles; it is not a new random identity or a credential.
   return nativeCliWorkerBindingSchema.parse({ schemaVersion: 1, connectionId: capacity.resourceKey, resourceKey: capacity.resourceKey,
