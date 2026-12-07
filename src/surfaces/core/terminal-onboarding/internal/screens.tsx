@@ -147,6 +147,8 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       if (choice.id === 'keep') { await session.finish(step); continue; }
       const connection = connections.find(row => choice.id === `connection:${row.id}`);
       if (connection) {
+        // Walk B2: the writes behind this choice take 20-30 s; one progress line says what runs (never a blank screen).
+        ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.working', { cli: connection.provider }, locale)}\n`);
         const answered = await session.answer('work:kind', { connection: connection.id });
         if (answered.snapshot.plan.stages.some(row => row.id === 'work:kind' && row.reason.code === 'setup.work.governedUseBlocked')) continue;
         await session.finish(step, true);
@@ -229,6 +231,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       }
       else if (stage?.id === 'instructions:bridges') await ui.instructions();
       else if (step.kind === 'ready') {
+        ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.working', { cli: model.snapshot.ready?.provider ?? '-' }, locale)}\n`);
         const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview =>
           (await askOnboardingQuestion({ ...question, title: t('onboarding.profile.title', {}, locale),
             body: [t('onboarding.profile.body', { profile: preview.profile, image: preview.image, provider: preview.provider, kind: preview.kind }, locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] }, io)).id === 'apply',

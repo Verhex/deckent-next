@@ -210,6 +210,7 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
   // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
   expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
+  expect(shown().indexOf('Setting up coding work on claude')).toBeGreaterThan(-1); // walk B2: a progress line while the writes run (no blank screen)
   // Acceptance walk B2 (R1): a refused worker-ready write is not a finished setup: the session ends, and no "Let's start" welcome follows.
   frame = ''; applied.length = 0;
   const refusing = { ...pick, observe: async (values: Readonly<Record<string, unknown>>) => ({ ...(await pick.observe(values)), deferred: [], modelUsable: true }),
