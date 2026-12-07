@@ -36,6 +36,7 @@
   "recovery.grant.missing": "yok",
   "recovery.grant.unknown": "okunamadı",
   "recovery.state.line": "Kaybolan işçi kurtarma: güvenlik sistemi {nervous} · kurtarma {recovery} · her seferinde sormadan kurtarma izni {grant}.",
+  "recovery.state.lineOff": "Kaybolan işçi kurtarma: güvenlik sistemi {nervous} · kurtarma {recovery}.",
   "recovery.state.none": "Kaybolan işçiler otomatik kurtarılmaz; işleri bir kişiyi bekler.",
   "recovery.state.recorded": "Kurtarma kararları yalnız kaydedilir; hiçbir şey değişmez.",
   "recovery.state.automatic": "Kaybolan bir işçinin görevi sınırları içinde yeni bir denemeyle sürebilir.",

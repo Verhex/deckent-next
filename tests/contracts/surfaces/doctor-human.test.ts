@@ -386,7 +386,7 @@ describe('first-worker health verdict', () => {
         expect(human.split('\n').slice(1, 3).join('\n')).toContain(row.text);
         expect(model.sections[0]?.notes?.join('\n')).toContain(row.text);
       }
-      expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('doctor.summary.untested', { n: result.summary.untested }, locale)}`);
+      expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('terminal.info.doctor.untestedWhere', { n: result.summary.untested }, locale)}`); // A5 #16: says where they are named
     }
     expect(await doctorVerdict(root, context, { env })).toEqual({ state: pending ? 'warnings' : 'ok', pending });
   }

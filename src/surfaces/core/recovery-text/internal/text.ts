@@ -61,7 +61,9 @@ const effectText = (continuation: RecoveryContinuation, l: Locale): string => ({
   unknown: () => t('recovery.state.unknown', {}, l) } satisfies Record<RecoveryContinuation, () => string>)[continuation]();
 /** S6R-6: the lost-worker recovery state (doctor, monitor): both protected modes and the standing grant, then what that means for a lost worker. */
 export function recoveryStateLines(state: RecoveryModeState, locale: Locale): readonly [string, string] {
-  return [t('recovery.state.line', { nervous: modeWord(state.nervous, locale), recovery: modeWord(state.recovery, locale), grant: grantWord(state.grant, locale) }, locale),
+  // A5 #16: the standing grant matters only while recovery is live; off or shadow, "grant missing" beside an ok row only confuses.
+  const modes = { nervous: modeWord(state.nervous, locale), recovery: modeWord(state.recovery, locale) };
+  return [state.recovery === 'live' ? t('recovery.state.line', { ...modes, grant: grantWord(state.grant, locale) }, locale) : t('recovery.state.lineOff', modes, locale),
     effectText(state.continuation, locale)];
 }
 /** alpha.56 G4: the rollout counts in one line (doctor, monitor): measured rules ready, blind-reviewed agreement and decisions waiting for a person. */

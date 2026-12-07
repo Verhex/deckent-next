@@ -66,8 +66,8 @@ describe('session /do completion and shared /run briefs', () => {
     await until(() => completions().length === 1, 'completion');
     expect(completions()[0]).toMatchObject({ kind: 'notice', id: 'system-summary', level: 'info' });
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain(`[${EN.jobs!.runStates['completed']}]`); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run ${runId}`);
-    await until(() => h.view.stdout.text.includes(text), 'completion scrollback');
+    expect(text).toContain(`[${EN.jobs!.runStates['completed']}]`); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run, then choose Run ${runId}`); // A5 #16: /run takes no id in the rich terminal
+    await until(() => h.view.stdout.text.includes(text.split('\n')[0]!.slice(0, 60)), 'completion scrollback'); // the longer line wraps in the frame
     if (process.env['DONGU_FRAME_PROOF']) appendFileSync(process.env['DONGU_FRAME_PROOF'], `\n## Completion, tasks closed\n${h.view.stdout.frame}\n`);
     const before = h.reads(); h.pulse(); await until(() => h.reads() > before, 'repeated snapshot'); await settle();
     expect(completions()).toHaveLength(1); expect(captured.entries.some(entry => entry.kind === 'notice' && entry.text.startsWith('Run foreign ['))).toBe(false);
@@ -101,7 +101,7 @@ describe('session /do completion and shared /run briefs', () => {
   it('keeps state/counts and an explicit unavailable line without read-output details or invented delivery totals', async () => {
     const h = harness(false); await admit(h); h.finish(); await until(() => completions().length === 1, 'redacted completion');
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain('accepted 1'); expect(text).toContain(`Delivery: not known yet for 1 accepted task(s); details: /run ${runId}.`); expect(text).not.toContain('Not observed, awaiting');
+    expect(text).toContain('accepted 1'); expect(text).toContain(`Delivery: not known yet for 1 accepted task(s); details: /run, then choose Run ${runId}.`); expect(text).not.toContain('Not observed, awaiting');
     expect(captured.entries.filter(entry => entry.kind === 'notice' && entry.text === EN.jobs!.detailsUnavailable)).toHaveLength(1);
     for (const secret of ['TASK-SENTINEL', 'CLAIM-SENTINEL', 'ISSUE-SENTINEL', 'TEST-SENTINEL']) expect(text).not.toContain(secret);
     expect(text).not.toContain('Delivery is pending');

@@ -149,6 +149,11 @@ it('the approval card: once / no only (a hard floor never "always"), system ids,
   const token = 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
   const label = approvalPickLabel(approval('secret-1', { summary: `curl -H "x-api-key: ${token}" https://api.example` }), 'en');
   expect(label).not.toContain('sk-ant-api03-AAAA'); expect(label).toContain('curl');
+  // A5 #16: a worker call's option names its Run and task, not the origin JSON its summary carries.
+  const raw = approval('worker-1', { summary: '{"schemaVersion":1,"kind":"worker-tool-call"}' });
+  const worker = { ...raw, request: { ...raw.request, origin: { kind: 'worker-tool-call', identity: { scopeId: 'live', runId: 'ab12'.repeat(16), taskId: 'check', attemptId: 'a', generation: 1, layoutRevision: 'l' },
+    turnId: 't', resourceDigest: digest, argsDigest: digest } } } as never;
+  expect(approvalPickLabel(worker, 'en')).toContain('worker of Run ab12ab12 · task check'); expect(approvalPickLabel(worker, 'en')).not.toContain('schemaVersion');
   expect(requests[0]!.body!.join('\n')).not.toContain('sk-ant');
 
   const pending = approval('packages'), heading = 'Review worker inputs';
