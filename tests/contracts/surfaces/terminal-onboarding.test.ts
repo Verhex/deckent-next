@@ -92,7 +92,16 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'Enter · Continue'); secondIn.write('\r'); expect(await choosing).toBeNull(); }
   finally { secondIn.destroy(); secondOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
-
+  // Acceptance walk B 20-21: a model connected but not chosen. Continue leads to the /model chooser (handed to the Workline), never the provider list.
+  const connectedOnly = { ...observation, model: { connections: 9, selection: null } };
+  frame = ''; deferred.length = 0; current = { ...snapshot, observation: connectedOnly, plan: planSetup(connectedOnly, undefined, new SetupStageRegistry(), { phase: 'onboarding' }), modelUsable: false };
+  const thirdOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const thirdIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return thirdIn; }, ref() { return thirdIn; }, unref() { return thirdIn; } });
+  const toModel = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: thirdIn as never, stdout: thirdOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'chat' }); }
+  finally { thirdIn.destroy(); thirdOut.destroy(); }
+  expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
 });
 
 it('U4C: a relaunched ready card skips settled owners, refuses a refused write and reobserves before the next owner', async () => {

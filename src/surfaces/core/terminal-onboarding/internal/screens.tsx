@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { workerImageQuestion, workerImageProgress } from './worker-image.js';
 import type { WorkerImageState } from '#engine/index.js';
 import { onboardingMessage } from './message.js';
@@ -36,10 +37,13 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
     const answer = await askOnboardingQuestion({ ...question, title: t('setup.work.kindTitle', {}, io.locale), body: [...lines], choices: [{ id: 'continue', label: t('onboarding.session.continue', {}, io.locale) }] }, io);
     return answer.id === 'exit' ? 'exit' : answer.id === 'later' ? 'later' : 'continue';
   };
+  // A model connected but not chosen: Continue on the model card leads to the /model chooser once the session's cards end (the Workline holds it).
+  let chooseModel: FirstTaskIntent | null = null;
   while (!io.signal?.aborted) {
     const model = session.model(), step = model.steps[0], locale = io.locale;
     if (!step) {
       if (!shown) ui.observed?.(model.snapshot);
+      if (chooseModel && !io.signal?.aborted) return chooseModel;
       if (!welcome || io.signal?.aborted) return null;
       const result = await welcomeScreen(model, io, conversationNotice);
       // R3d: the marker records a welcome that was shown (a usable model); a welcome marker never discards the person's explicit choice.
@@ -196,6 +200,10 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         const result = await firstCommitScreen(port, model, io, stage.operation?.id === 'coding.first-commit-recovery');
         if (result === 'exit') return null;
         if (result === 'later') { await session.defer(step); continue; }
+      }
+      else if (stage?.id === 'core:model' && model.snapshot.observation.model.connections > 0 && !model.snapshot.observation.model.selection) {
+        chooseModel = { commandId: `setup-model-${randomUUID()}`, scopeId: model.snapshot.observation.folder.configuredScope ?? '', folder: model.snapshot.folder, intent: '/model', destination: 'chat' };
+        await session.defer(step); continue;
       }
       else if (stage?.id === 'core:model') {
         await ui.provider();
