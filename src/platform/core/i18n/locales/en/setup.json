@@ -69,7 +69,7 @@
   "setup.question.language": "Continue in {language}?",
   "setup.question.folder": "Install deckent in this folder with the scope \"{scope}\"?",
   "setup.question.profile": "Who will use this installation?",
-  "setup.question.policy": "Install the first-run permissions? (you administer; in standard mode edits inside the project run without a card and are recorded, shell commands ask first; in the /mode window, \"careful\" makes edits ask as well)",
+  "setup.question.policy": "Install the first-run permissions? (you administer this installation; the \"Starting permissions\" step names the mode your profile starts in, and /mode changes it later)",
   "setup.question.policyUpgrade": "Upgrade to the current first-run rules? (each added rule is shown on a card first)",
   "setup.question.model": "Connect a model now?",
   "setup.reason.waitsFor": "Waits for the {stage} stage to finish first.",

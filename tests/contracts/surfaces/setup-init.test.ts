@@ -31,6 +31,8 @@ it('F5: profile choices use registry labels and presentation order, with the sam
   expect(choices.map(row => row.label)).toEqual(['Bireysel', 'Ekip', 'Kurumsal', 'Özel', 'Şimdi değil']);
   expect(choices[1]!.answer).toEqual({ id: 'core:team', version: 1 });
   expect(MESSAGE_REGISTRY.catalogs.tr['setup.question.profile']).toBe('Bu kurulumu kimler kullanacak?');
+  // Walks A5/B4: the permissions question after it names no mode; the next step names the one the chosen profile starts in (Solo: full auto).
+  for (const locale of ['en', 'tr'] as const) expect(MESSAGE_REGISTRY.catalogs[locale]['setup.question.policy']).not.toMatch(/standard|standart|full auto|tam otomatik/iu);
 });
 /** The operations `--yes` must never reach (INIT-D5): registry, pool, provider/model, upgrade, identity, Docker and the bridges write. */
 const NEVER_UNATTENDED = ['installation.policy-upgrade', 'model.connect', 'identity-profile.preview', 'project-instructions.initialize', 'shell-realm.inspect'];
