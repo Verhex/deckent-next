@@ -40,7 +40,8 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
   };
   // A model connected but not chosen: Continue on the model card leads to the /model chooser once the session's cards end (the Workline holds it).
   let chooseModel: FirstTaskIntent | null = null;
-  const connectedNotChosen = (snapshot: OnboardingSnapshot) => snapshot.observation.model.connections > 0 && !snapshot.observation.model.selection;
+  // Right after the provider step the model observation may still count no connection while the subscription list already holds it (walk A3).
+  const connectedNotChosen = (snapshot: OnboardingSnapshot) => (snapshot.observation.model.connections > 0 || (snapshot.connections ?? []).length > 0) && !snapshot.observation.model.selection;
   const modelChooser = (snapshot: OnboardingSnapshot): FirstTaskIntent => ({ commandId: `setup-model-${randomUUID()}`, scopeId: snapshot.observation.folder.configuredScope ?? '',
     folder: snapshot.folder, intent: '/model', destination: 'command' });
   while (!io.signal?.aborted) {

@@ -111,11 +111,11 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'Enter · Continue'); fourthIn.write('\r'); expect(await connecting).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { fourthIn.destroy(); fourthOut.destroy(); }
   expect(providers).toBe(2); expect(deferred).toEqual(['core:model']);
-  // The same when the connection already counts as usable (the first-open path goes on to the next card): /model still opens when the cards end.
+  // The first-open path: the model observation still counts no connection while the subscription list holds it; /model still opens when the cards end.
   frame = ''; deferred.length = 0; current = chatOnly;
   const fifthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
   const fifthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fifthIn; }, ref() { return fifthIn; }, unref() { return fifthIn; } });
-  const usableAfter = runOnboardingSession(counting, { locale: 'en', provider: async () => { current = { ...connectedAfter, modelUsable: true }; } } as never,
+  const usableAfter = runOnboardingSession(counting, { locale: 'en', provider: async () => { current = { ...chatOnly, connections: [{ id: 'codex-subscription', provider: 'codex' }], modelUsable: true }; } } as never,
     { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fifthIn as never, stdout: fifthOut as never }, true, 'model');
   try { await waitForCard(() => frame, 'Enter · Continue'); fifthIn.write('\r'); expect(await usableAfter).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { fifthIn.destroy(); fifthOut.destroy(); }
