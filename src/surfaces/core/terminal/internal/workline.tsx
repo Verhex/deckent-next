@@ -287,14 +287,23 @@ export function WorklineApp(props: WorklineProps) {
   // A5 #11: the /do window on screen (first or reopened) and its Run; when the Run settles the window closes, so the completion or park line and
   // its step (/deliver, close) are what the person sees, and a queued /deliver is not held behind a stale "Admitted" window.
   const doWindow = useRef<{ runId: string; inputId: string } | null>(null);
+  // A5 #14: worker calls this terminal denied, by Run (bounded by the tracked Runs; dropped once the Run settles), named with the park.
+  const denials = useRef(new Map<string, { tool: string; approvalId: string }[]>());
+  const onDenied = useCallback((approval: WorklineApproval) => {
+    if (!approval.worker) return;
+    const list = denials.current.get(approval.worker.identity.runId) ?? [];
+    if (!list.some(row => row.approvalId === approval.approvalId)) denials.current.set(approval.worker.identity.runId, [...list, { tool: approval.worker.tool, approvalId: approval.approvalId }]);
+  }, []);
+  const deniedFor = useCallback((runId: string) => denials.current.get(runId) ?? [], []);
   const onRunSettled = useCallback((runId: string) => {
+    denials.current.delete(runId);
     for (const entry of resultReopens.current.values()) if (entry.runId === runId) entry.settled = true;
     const open = doWindow.current, snapshot = panel.controller.snapshot();
     if (open?.runId === runId && snapshot.active?.inputId === open.inputId && snapshot.picker) panel.choose(snapshot.picker.pickerHandle, 'close');
   }, [panel]);
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
-  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled });
+  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor });
   const trackedRuns = useMemo(() => completion.tracked.map(item => item.run), [completion.tracked]);
   const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: trackedRuns, summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
@@ -361,7 +370,7 @@ export function WorklineApp(props: WorklineProps) {
   const mode = useWorklineMode(permissionMode, push, errorText, labels.work?.unavailable ?? labels.ledgerUnavailable, labels.mode, props.fullAccess === true, sessionId, props.opening?.ready);
   const work = useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, pushLive, watchingWorkers: watch.workers,
     context: { ...(props.projectRoot ? { project: props.projectRoot } : {}), ...(props.homeDirectory ? { home: props.homeDirectory } : {}), ...(mode.stop ? { mode: mode.stop } : {}) },
-    ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }), onPending: offerApprovals });
+    ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }), onPending: offerApprovals, onDenied });
   workRef.current = work; decide.current = work.decideApproval;
   const liveWin = useLiveWindows({ work: labels.work, workers: work.workers, watch, watchRef, setWatch, push, errorText, monitorWindow: props.monitorWindow, status: humanRecordText(watchStatus, props.knownSecrets), statusLines: watchStatusLines.map(text => humanRecordText(text, props.knownSecrets)), positionLabel: labels.work?.window.position ?? '{from}-{to}/{total}', onTaskAction: action => taskActionRef.current(action) });
   liveRef.current = liveWin;

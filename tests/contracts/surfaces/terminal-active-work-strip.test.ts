@@ -122,6 +122,8 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const checkFailed = view('c', { kind: 'parked', reason: 'dependency-failed', since: 0, deadline: 1 }, [{ id: 'check', kind: 'k', phase: 'failed', dependencies: [], acceptanceCriteria: [], taskBrief: brief('CHECK'),
         resultBrief: { schemaVersion: 1, attemptId: 'a', claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'rejected', reason: 'no-change-produced' }, runDelivery: null, openIssues: null } }]);
       const said = runParkText(checkFailed, labels.jobs!)!;
+      // A5 #14: a worker call this terminal denied is named with the park (it never ran).
+      expect(runParkText(checkFailed, labels.jobs!, [{ tool: 'run_shell', approvalId: '3779df00-0000-4000-8000-000000000004' }])).toContain(labels === EN ? 'You denied its run_shell call (3779df00); it did not run' : 'run_shell çağrısını (3779df00) reddettiniz');
       expect(said).toContain(labels === EN ? 'Not accepted: no change produced.' : 'Kabul edilmedi: değişiklik üretilmedi.'); expect(said).toContain('deckent run close --scope');
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }

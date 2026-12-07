@@ -50,6 +50,10 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   const asking = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [],
     [{ taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false, tool: 'run_shell' }]);
   expect(asking).toContain('Waiting for your approval of run_shell (51bb0000): answer it with /approvals in deckent, or `deckent approval list` in a terminal.');
+  // A5 #14: a denied worker call is named on the failed task, with its command, and the claims are marked unverified (EN + TR).
+  const denied = [{ taskId: 't', approvalId: '3779df00-0000-4000-8000-000000000004', expired: false, tool: 'run_shell', denied: true as const, resource: 'python3 -c "print(1)"' }];
+  expect(renderRunInspect({ run: failed } as never, 'en', false, [], denied)).toContain("Cause: you denied the worker's run_shell call (3779df00): `python3 -c \"print(1)\"`. It did not run, so a check the worker reports with that command did not run either; its claims above are unverified.");
+  expect(renderRunInspect({ run: failed } as never, 'tr', false, [], denied)).toContain('reddettiniz');
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
   // A4: a not-metered (subscription) Run shows the no-extra-cost line, not the API spending notice; a metered one keeps it (EN + TR).

@@ -776,6 +776,7 @@
   "terminal.jobs.state.rolled-back": "geri alındı",
   "terminal.jobs.parked.dependency-failed": "{tasks} görevi başarısız oldu",
   "terminal.jobs.parkedNotice": "{run} · {title} işi bekletildi: {reason}.",
+  "terminal.jobs.parkedDenied": "{tool} çağrısını ({approval}) reddettiniz; çalışmadı ve işçinin bununla ilgili iddiaları doğrulanmamıştır.",
   "terminal.jobs.parked.dependency-cancelled": "bağımlı olduğu iş iptal edildi",
   "terminal.jobs.parked.awaiting-decision": "kararınızı bekliyor",
   "terminal.jobs.parked.evaluation-not-ready": "değerlendirme hazır değil",

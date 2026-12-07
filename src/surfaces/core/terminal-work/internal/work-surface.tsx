@@ -33,6 +33,8 @@ interface WorkSurfaceInput {
   readonly context?: ApprovalWindowContext;
   /** L1: every observed set of pending approvals (complete: no page was left unread), so the host can open its own Runs' cards. */
   readonly onPending?: (pending: readonly WorklineApproval[], complete: boolean) => void;
+  /** A5 #14: a worker tool call this terminal denied (recorded); the host names it with its Run's park. */
+  readonly onDenied?: (approval: WorklineApproval) => void;
 }
 /** A tool call of the running turn waiting for the owner (T-L4): its preview is shown; the decision goes through `decideApproval`. */
 export type TurnApprovalRequest = Readonly<{ approvalId: string; revision: number; summary: string; preview: string; expiresAt: number;
@@ -47,7 +49,7 @@ function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
 }
-export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending }: WorkSurfaceInput) {
+export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending, onDenied }: WorkSurfaceInput) {
   const work = labels.work;
   const [workers, setWorkers] = useState<readonly WorkLedgerWorkerEntry[]>([]);
   const presentation = panel.presentation(state);
@@ -147,6 +149,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       setApprovalStatus(work!.approvalCountUnknown ?? work!.approvalPollFailed);
       const decision = record.decision ?? (yes ? 'allow' : 'deny');
       result.push(identified(decision === 'allow' ? work!.approvalAllowed : work!.approvalDenied, record.approvalId));
+      if (decision === 'deny') onDenied?.(approval);
       if (record.deciderLabel) result.push(record.deciderLabel);
       if (standing && work!.approvalStanding) result.push(standingAnswerNotice(shortId(record.approvalId), standing, record.standing, work!.approvalStanding).text);
       if (remaining > 0) result.push(fillTemplate(work!.approvalMore, { count: remaining }));
@@ -157,7 +160,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       if (!['APPROVAL_ASSURANCE_INSUFFICIENT', 'APPROVAL_SURFACE_RESTRICTED'].some(code => isCodedError(error, code))) result.push(identified(work!.approvalUnsettled, approval.approvalId));
       output(result.join(' · ')); throw error;
     }
-  }, [errorText, identified, ledger, output, work]);
+  }, [errorText, identified, ledger, onDenied, output, work]);
   const cancelRun = useCallback(async (view: RunView, yes: boolean) => {
     try {
       if (!yes) { output(fillTemplate(work!.cancelKept, { run: shortId(view.runId) })); return; }

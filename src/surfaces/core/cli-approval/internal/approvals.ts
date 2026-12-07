@@ -100,7 +100,10 @@ export async function workerApprovalsLeft(list: (input: unknown) => Promise<unkn
   const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
   return records.flatMap(record => { const origin = 'origin' in record.request ? record.request.origin : undefined;
     const subject = approvalSubject(record.request), tool = 'tool' in subject && typeof subject.tool === 'string' ? subject.tool : undefined;
-    return origin?.identity.runId === runId && record.status !== 'decided' ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !isPending(record, now), ...(tool ? { tool } : {}) }] : []; });
+    // A5 #14: a denied call is part of the Run's record too (it never ran); an allowed one is not a cause.
+    const denied = record.status === 'decided' && record.decision?.decision === 'deny', resource = 'resource' in subject && typeof subject.resource === 'string' ? subject.resource : undefined;
+    return origin?.identity.runId === runId && (record.status !== 'decided' || denied) ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !denied && !isPending(record, now),
+      ...(tool ? { tool } : {}), ...(denied ? { denied: true as const, ...(resource ? { resource } : {}) } : {}) }] : []; });
 }
 /** A5: a worker's pending tool approvals in a scope (origin `worker-tool-call`, the same records `run inspect` reads); doctor names them. */
 export async function workerApprovalsWaiting(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string): Promise<number> {

@@ -9,14 +9,16 @@ import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './
 import { systemSummaryEntry } from './system-summary.js';
 
 /** B3: a tracked Run that parks after a failure is said once in the conversation, with its cause and the step (close or inspect), or that a held unknown attempt has none yet. */
-export function runParkText(run: RunView, labels: JobWindowLabels): string | null {
+export function runParkText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNext', params, locale)
     : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale)] : []));
-  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...causes, next].join('\n');
+  // A5 #14: a worker call this terminal denied is named with the park; it never ran.
+  const refusals = denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, locale));
+  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...refusals, ...causes, next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 export function runCompletionText(run: RunView, labels: JobWindowLabels): string {
@@ -52,7 +54,9 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
   readonly ledger: WorklineLedgerPorts | undefined; readonly pollMs: number; readonly refused: boolean;
   readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string;
   /** A5 #11: the Run is settled for the conversation (its completion or failure park was said); the /do window of that Run steps aside. */
-  readonly onSettled?: (runId: string) => void }) {
+  readonly onSettled?: (runId: string) => void;
+  /** A5 #14: the worker calls this terminal denied for a Run, named with its park. */
+  readonly denied?: (runId: string) => readonly Readonly<{ tool: string; approvalId: string }>[] }) {
   const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number; parkedSince?: number }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
@@ -71,14 +75,14 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
         input.onSettled?.(run.runId);
       }
-      const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels) : null;
+      const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels, input.denied?.(run.runId)) : null;
       if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); input.onSettled?.(run.runId); }
       if (run.revision !== record.revision || terminal !== record.terminal || run !== record.run) changed = true;
       record.revision = run.revision; record.terminal = terminal; record.run = run;
     }
     setPending([...records.current.values()].some(record => !record.notified));
     if (changed) publish();
-  }, [input.labels, input.ledger?.scopeId, input.push, input.onSettled, publish]);
+  }, [input.labels, input.ledger?.scopeId, input.push, input.onSettled, input.denied, publish]);
   const register = useCallback((run: RunView) => {
     if (!input.labels || !input.limit || run.scopeId !== input.ledger?.scopeId || records.current.has(run.runId)) return;
     if (records.current.size >= input.limit) {

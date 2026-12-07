@@ -184,6 +184,10 @@ it('K23 witnessed worker approval writes only its Attempt; denial and unattended
     expect(f.port.recordedError?.({ id: 'denied-output', name: 'write_file', argumentsJson: JSON.stringify({ path: 'src/denied.ts', content: 'denied-output' }) }, deniedResult)).toBe('ordinary');
     expect(deniedResult.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('denied-by-owner') });
     await expect(readFile(join(f.attempt, 'src/denied.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A5 #14: run inspect reads the denied call from the same records: denied, with its tool and the call it refused (it never ran).
+    const { workerApprovalsLeft } = await import('#surfaces/core/cli-approval/index.js');
+    expect((await workerApprovalsLeft(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope', 'worker-run'))
+      .find(row => row.approvalId === deniedCard.request.approvalId)).toMatchObject({ denied: true, expired: false, tool: 'write_file', resource: expect.stringContaining('denied.ts') });
     // KG4 F1 (X3): the worker settles like the chat. Policy denies the call after the owner allowed it: the policy's refusal, in the turn's audit record.
     const revoked = f.propose('revoked-output', 'src/revoked.ts'), revokedCard = await f.pending();
     const policyPath = join(f.data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
