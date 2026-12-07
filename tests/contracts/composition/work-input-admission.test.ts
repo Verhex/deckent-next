@@ -17,7 +17,7 @@ import { admittedToolchains } from '../../../src/engine/core/toolchain-currency/
 import { assertNativeWorkerBinding, compileNativeCodingDockerProfile, FileArtifactStore, gitRefFileSource, nativeCodingTemplateBase, openHostProjectInstructionReader, openSqliteAttemptStore,
   resolveNativeCliWorkerProfile } from '#adapters/index.js';
 import { bindTaskAcceptance, encodeExecutionProfileDefinition, readWorkerModelPin, validateTaskGraph, workerTaskParameters, TASK_GRAPH_SCHEMA_VERSION, type AttemptIdentity } from '#domain/index.js';
-import { clearConfigCache, prepareProductDirectory } from '#platform/index.js';
+import { ErrorRegistry, clearConfigCache, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -537,8 +537,10 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     const forged = { target: null, root: f.project, rootDev: 0, rootIno: 0, source: 'worker-md', file: '.deckent/worker-instructions.md', ref: null, path: file, commit: null, blobOid: null,
       fileDev: 0, fileIno: 0, digest: 'ab'.repeat(32) };
     const absent = await change('trust', forged).then(() => null, (error: Error) => error);
-    expect(absent).toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent', file: '.deckent/worker-instructions.md' } });
-    expect(absent!.message).toContain('git add .deckent/worker-instructions.md'); expect(absent!.message).toContain('then run the same command again'); // walk A4: the step
+    expect(absent).toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent', file: '.deckent/worker-instructions.md', inFolder: 'no' } });
+    // Walk A4: a file that does not exist names creating it or reading AGENTS.md instead; one only uncommitted names the commit step.
+    expect(absent!.message).toContain('.deckent/worker-instructions.md does not exist'); expect(absent!.message).toContain("execution.workerInstructions.source '\"agents-md\"'");
+    expect(ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: 'absent', file: 'AGENTS.md', inFolder: 'yes' } }).message).toContain('git add AGENTS.md');
     await writeFile(file, 'Run npm test before reporting.\nKeep changes small.');
     const shown = await status();
     expect(shown).toMatchObject({ state: 'untrusted', bytes: 50, preview: ['Run npm test before reporting.', 'Keep changes small.'] });

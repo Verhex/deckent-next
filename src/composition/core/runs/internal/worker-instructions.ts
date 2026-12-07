@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, openHostProjectInstructionReader,
   openWorkerInstructionTrust, selectWorkTarget, workerInstructionFile, workerInstructionSelection, workTargetRefFileSource } from '#adapters/index.js';
@@ -33,7 +35,8 @@ export async function inspectConfiguredWorkerInstructions(projectRoot: string, o
   const reader = place.off ? null : await readerOf(place, config, options);
   return { schemaVersion: 1 as const, targets: [workerInstructionStatus(place, place.off ? null : reader ? await reader.inspect() : { status: 'blocked', reason: 'unreadable' }, reader)] };
 }
-const unavailable = (reason: string, file?: string | null) => ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason, ...(file ? { file } : {}) } });
+const unavailable = (reason: string, file?: string | null, root?: string) => ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason,
+  ...(file ? { file, ...(root ? { inFolder: existsSync(join(root, file)) ? 'yes' : 'no' } : {}) } : {}) } });
 const changed = (why: 'place' | 'content') => ErrorRegistry.createError('WORKER_INSTRUCTIONS_CHANGED', why === 'place' ? { params: { reason: 'place' } } : {});
 /** `deckent coding instructions trust|revoke`: the person's terminal witness, then the exact place the card showed (REVISE 2734 R1) read again from
  * the current configuration — for the no-op answer, just before the decision is sealed and in the adapter's read just before the record changes.
@@ -47,7 +50,7 @@ export async function changeConfiguredWorkerInstructionTrust(projectRoot: string
   const reader = await openWorkerInstructionTrust(place.root, options.env ?? process.env, getConfigKnownSecrets(context.config), place.file!, committedOf(context.config)).catch(() => { throw unavailable('store'); });
   const verify = async () => {
     const view = await reader.inspect();
-    if (view.status === 'absent' || view.status === 'blocked') throw unavailable(view.status === 'absent' ? 'absent' : view.reason, place.file);
+    if (view.status === 'absent' || view.status === 'blocked') throw unavailable(view.status === 'absent' ? 'absent' : view.reason, place.file, place.root);
     const change = workerInstructionBindingChange(shown, workerInstructionBinding(place, reader, view));
     if (change) throw changed(change); return view;
   };

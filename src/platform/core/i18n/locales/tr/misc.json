@@ -651,7 +651,7 @@
   "config.select.invalidUrl": "Kimlik bilgisi içermeyen bir HTTP(S) URL girin.",
   "config.select.summary": "Ayarlar: {text}",
   "instructions.trustTitle": "Proje talimatına güven",
-  "instructions.trustBody": "Bu dosya model bağlamına eklensin mi? Dosya yetki vermez. Onsuz devam ederseniz bu sohbet ve işçiler dosyayı görmez ve deckent yalnız dosya değişince yeniden sorar; sonra güvenmek için bu projenin klasöründe `deckent coding instructions trust` çalıştırın.",
+  "instructions.trustBody": "Bu dosya model bağlamına eklensin mi? Dosya yetki vermez. Onsuz devam ederseniz bu sohbet ve işçiler dosyayı görmez ve deckent burada yalnız dosya değişince yeniden sorar.",
   "instructions.skip": "Bu dosyayı eklemeden devam et (dosya değişene kadar yeniden sorulmaz)",
   "instructions.trust": "Bu içeriğe güven",
   "instructions.source": "Proje talimatı: {path} · {bytes} bayt · SHA-256 {digest}",
