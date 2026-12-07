@@ -118,6 +118,11 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const told = runParkText(holding, labels.jobs!)!;
       expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent runtime describe'); expect(told).not.toContain('run cancel');
       expect(runParkText(held, labels.jobs!)).toBeNull();
+      // A4: a dependency-failed park (task check rejected) says its typed cause and the close step in the conversation.
+      const checkFailed = view('c', { kind: 'parked', reason: 'dependency-failed', since: 0, deadline: 1 }, [{ id: 'check', kind: 'k', phase: 'failed', dependencies: [], acceptanceCriteria: [], taskBrief: brief('CHECK'),
+        resultBrief: { schemaVersion: 1, attemptId: 'a', claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'rejected', reason: 'no-change-produced' }, runDelivery: null, openIssues: null } }]);
+      const said = runParkText(checkFailed, labels.jobs!)!;
+      expect(said).toContain(labels === EN ? 'Not accepted: no change produced.' : 'Kabul edilmedi: değişiklik üretilmedi.'); expect(said).toContain('deckent run close --scope');
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }
   });

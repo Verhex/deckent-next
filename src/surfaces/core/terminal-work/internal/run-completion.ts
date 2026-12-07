@@ -3,6 +3,7 @@ import { isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, sh
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
+import { notAcceptedLabel } from '#surfaces/core/monitor/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
 import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import { systemSummaryEntry } from './system-summary.js';
@@ -13,7 +14,9 @@ export function runParkText(run: RunView, labels: JobWindowLabels): string | nul
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNext', params, locale)
     : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
-  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), next].join('\n');
+  // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
+  const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale)] : []));
+  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...causes, next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 export function runCompletionText(run: RunView, labels: JobWindowLabels): string {
