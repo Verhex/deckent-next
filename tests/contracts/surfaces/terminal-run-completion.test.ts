@@ -165,7 +165,8 @@ it('D2 refreshes an open Runs window on push and removes hold on completion', as
   await until(() => h.reads() > 0, 'opening snapshot');
   h.view.stdin.write('/runs\r');
   await until(() => h.view.stdout.frame.includes(EN.runControl!.keyHold), 'running window');
-  expect(h.view.stdout.frame).toContain(`[running] · ${unknownProgression} · do-run`);
+  // Follow-up item 1: a person's own running Run has no service diagnosis, so no "unavailable" line either.
+  expect(h.view.stdout.frame).toContain(`[running] · do-run`); expect(h.view.stdout.frame).not.toContain(unknownProgression);
   h.view.stdin.write('\u001b[B'); await settle();
   const before = h.reads(); h.pulse();
   await until(() => h.reads() > before, 'push refresh with second row selected'); await settle();
@@ -195,10 +196,10 @@ it('D2 F2 keeps the selected identity across insertion/reorder and resets a vani
   expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [completed] · foreign`);
   ids = ['foreign', 'new', runId]; h.pulse(); await settle(80);
   expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [completed] · foreign`);
-  ids = [runId, 'new']; h.pulse(); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [running] · ${unknownProgression} · do-run`), 'vanished reset');
+  ids = [runId, 'new']; h.pulse(); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [running] · do-run`), 'vanished reset');
   h.view.stdin.write('\u001b[B'); await settle(); h.view.stdin.write('\u001b'); await settle();
-  h.view.stdin.write('/runs\r'); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [running] · ${unknownProgression} · do-run`), 'new window reset');
-  h.pulse(); await settle(80); expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [running] · ${unknownProgression} · do-run`);
+  h.view.stdin.write('/runs\r'); await until(() => h.view.stdout.frame.includes(`› TASK-SENTINEL [running] · do-run`), 'new window reset');
+  h.pulse(); await settle(80); expect(h.view.stdout.frame).toContain(`› TASK-SENTINEL [running] · do-run`);
 });
 
 

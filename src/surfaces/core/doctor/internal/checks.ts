@@ -220,7 +220,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);
-    const lines = runProgressionLines(entry.run, diagnostic, l);
+    const lines = runProgressionLines(entry.run, entry.progression, l); // a stale diagnosis stays "unknown"; none given is no row
     if (lines.length) rows.push(row('work', 'work.progression', !diagnostic || diagnostic.state === 'unknown' ? 'untested' : diagnostic.state === 'eligible' ? 'ok' : 'warning',
       lines.join(' ')));
   }

@@ -35,6 +35,9 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   // F6: the failed task is named (a graph may have no edges) and no progression diagnosis or self-pointing inspect line is shown.
   expect(en).toContain('State: parked (task t failed)'); expect(tr).toContain('Durum: bekletildi (t görevi başarısız oldu)');
   expect(en).not.toMatch(/service diagnosis|Inspect again/u); expect(tr).not.toContain('deckent run inspect');
+  // The service gives no diagnosis for a person's own running Run: no "diagnosis unavailable" and no self-pointing inspect line (follow-up item 1).
+  const running = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false);
+  expect(running).toContain('State: running'); expect(running).not.toMatch(/service diagnosis|Inspect again/u);
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
 });
@@ -112,12 +115,12 @@ it('119-C4: EN/TR inspect preserves missing reserve and cancel, the person previ
   }
 });
 
-it('119-C4: recovery command arguments cannot become shell syntax', () => {
+it('119-C4: recovery command arguments cannot become shell syntax (an unreadable diagnosis still names the inspect command)', () => {
   for (const locale of ['en', 'tr'] as const) {
-    const lines = runProgressionLines({ scopeId: 'scope;false', runId: 'run$(false)', revision: 0 }, undefined, locale).join('\n');
+    const lines = runProgressionLines({ scopeId: 'scope;false', runId: 'run$(false)', revision: 0 }, {}, locale).join('\n');
     expect(lines).toContain("deckent run inspect --scope 'scope;false' --id 'run$(false)'");
     expect(lines).not.toContain('--scope scope;false');
-    expect(runProgressionLines({ scopeId: "s'cope", runId: 'r', revision: 0 }, undefined, locale).join('\n')).toContain("--scope 's'\\''cope' --id r");
+    expect(runProgressionLines({ scopeId: "s'cope", runId: 'r', revision: 0 }, {}, locale).join('\n')).toContain("--scope 's'\\''cope' --id r");
   }
 });
 
