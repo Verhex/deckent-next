@@ -144,6 +144,9 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   const current = run(runId, true), jobs = workSurfaceLabels(locale).jobs!;
   const generic = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'none' as const } })) };
   const text = runCompletionText(generic, jobs); expect(text).not.toMatch(/patch|yama/); expect(text).not.toMatch(/Delivery:|Teslim:/);
+  // A5 #12: a generated 64-hex Run id shows its 8-character head in the conversation line.
+  const hex = 'ab12'.repeat(16); expect(runCompletionText({ ...current, runId: hex }, jobs)).not.toContain(hex);
+  expect(runCompletionText({ ...current, runId: hex }, jobs)).toContain(hex.slice(0, 8));
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');
