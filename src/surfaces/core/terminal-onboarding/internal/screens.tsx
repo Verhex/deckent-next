@@ -218,7 +218,8 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         // Leaving the provider choice without a usable model is the same persistent Later as on the model card. Acceptance walk A3 (E10): a model
         // connected there but not chosen yet is chosen in the same flow: the /model chooser opens when the cards end.
         const after = (await session.refresh()).snapshot;
-        if (!after.modelUsable) { if (connectedNotChosen(after)) chooseModel = modelChooser(after); await session.defer(step); continue; }
+        if (connectedNotChosen(after)) chooseModel = modelChooser(after);
+        if (!after.modelUsable) { await session.defer(step); continue; }
       }
       else if (stage?.id === 'instructions:bridges') await ui.instructions();
       else if (step.kind === 'ready') {

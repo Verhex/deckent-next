@@ -111,6 +111,14 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'Enter · Continue'); fourthIn.write('\r'); expect(await connecting).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { fourthIn.destroy(); fourthOut.destroy(); }
   expect(providers).toBe(2); expect(deferred).toEqual(['core:model']);
+  // The same when the connection already counts as usable (the first-open path goes on to the next card): /model still opens when the cards end.
+  frame = ''; deferred.length = 0; current = chatOnly;
+  const fifthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const fifthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fifthIn; }, ref() { return fifthIn; }, unref() { return fifthIn; } });
+  const usableAfter = runOnboardingSession(counting, { locale: 'en', provider: async () => { current = { ...connectedAfter, modelUsable: true }; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fifthIn as never, stdout: fifthOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'Enter · Continue'); fifthIn.write('\r'); expect(await usableAfter).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { fifthIn.destroy(); fifthOut.destroy(); }
 });
 
 it('U4C: a relaunched ready card skips settled owners, refuses a refused write and reobserves before the next owner', async () => {
@@ -199,6 +207,10 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
   // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
   expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
+  // A subscription connected in this session (after the counter showed the image card ahead) brings the total down by exactly that card.
+  const midway = createOnboardingSession({ ...port, observe: async () => offered } as OnboardingPort, before);
+  expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 3]);
+  const connectedNow = await midway.refresh(); expect([connectedNow.completed + 1, connectedNow.total]).toEqual([1, 2]);
   // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
   // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and
   // writes no pool and completes nothing in this interaction; Ctrl+C ends the session the same way.

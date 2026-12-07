@@ -54,7 +54,7 @@ const awaitedImage = (snapshot: OnboardingSnapshot, steps: readonly OnboardingSt
 export const firstSignedInHost = (snapshot: OnboardingSnapshot): string | null => snapshot.hosts.find(row => row.cli === 'found' && row.login === 'found')?.id ?? null;
 /** One answer/apply at a time. Reobserve changes applicability, while the answered prefix remains counted. */
 export function createOnboardingSession(port: OnboardingPort, initial: OnboardingSnapshot, revisit = false, focus?: OnboardingFocus, signal?: AbortSignal) {
-  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0;
+  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0, folding = 0;
   const deferred = new Set<string>();
   const model = (): OnboardingPresentation => {
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
@@ -64,8 +64,10 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
     // Acceptance walk A3 (E9): a work card that offers a connected subscription also confirms the ready writes (R8f, one card) and needs no image
     // card, so neither is counted as a step of its own that the counter then skips. "Change" to a host CLI adds them back (the total may grow).
     const offersSubscription = steps.some(row => row.kind === 'work') && !snapshot.admittedProviders?.length && (snapshot.connections ?? []).some(row => !row.governedUse);
-    const foldsReady = Number(offersSubscription && steps.some(row => row.kind === 'ready'));
-    const remaining = steps.length - foldsReady + (offersSubscription ? 0 : awaitedImage(snapshot, steps)), total = Math.max(shown, completed.length - folded + remaining);
+    const foldsReady = Number(offersSubscription && steps.some(row => row.kind === 'ready')), image = awaitedImage(snapshot, steps);
+    // A subscription connected during this session (the model card's provider step) folds steps already counted: the total comes down by exactly them.
+    const fold = foldsReady + (offersSubscription ? image : 0); shown = Math.max(0, shown - Math.max(0, fold - folding)); folding = fold;
+    const remaining = steps.length - foldsReady + (offersSubscription ? 0 : image), total = Math.max(shown, completed.length - folded + remaining);
     shown = total;
     return { schemaVersion: 1, steps, completed: total - remaining, total, snapshot };
   };
