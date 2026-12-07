@@ -228,12 +228,15 @@ it.each(['BRAIN_TIER_REFUSED', 'WORKER_CHANNEL_NOT_ACTIVE', 'WORKER_ASSIGNMENT_N
   await until(() => view.stdout.text.includes(`REFUSED ${code}`), 'refusal shown'); await settle(80);
   expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUNS HERE');
 });
-it('A62: nothing set up runs directly in the terminal every time, with no worker card or raw admission error', async () => {
+it('A62: nothing set up runs directly in the terminal every time, with no worker card; the refusal and its next step come first (B2)', async () => {
   const asked: string[] = [];
   const view = mountWorkline({ ...windowLabels, errorText: error => `REFUSED ${(error as DeckentError).code}`, completeTurn: async messages => { asked.push(String(messages.at(-1)?.content).split('\n')[0]!); return 'LOCAL ANSWER'; },
     doPlan: { ...words, localFallback: 'RUNS HERE', offerHere, here: HERE, lines: () => [], plan: async () => { throw new DeckentError('RUN_ADMISSION_NOT_CONFIGURED', 'x'); } } }); mounted.push(view);
   await settle(40); view.stdin.write('/do First\r'); await until(() => view.stdout.text.includes('LOCAL ANSWER'), 'direct local turn');
-  expect(asked).toEqual(['First']); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUN_ADMISSION_NOT_CONFIGURED');
+  expect(asked).toEqual(['First']); expect(view.stdout.text).not.toContain('RUN HERE?');
+  // B2: the fallback is never silent: the admission refusal (its code and next step, through the shared error text) precedes the run-here notice.
+  expect(view.stdout.text).toContain('REFUSED RUN_ADMISSION_NOT_CONFIGURED');
+  expect(view.stdout.text.indexOf('REFUSED RUN_ADMISSION_NOT_CONFIGURED')).toBeLessThan(view.stdout.text.indexOf('RUNS HERE'));
   expect(view.stdout.text).toContain('NO DELIVERY CARD'); expect(view.stdout.text).toContain('RUNS HERE');
   await until(() => view.stdout.text.includes('UNREAD'), 'honest folder observation');
   view.stdin.write('/do Second\r'); await until(() => asked.length === 2, 'second direct turn'); expect(asked).toEqual(['First', 'Second']);
@@ -248,12 +251,12 @@ it('A62: direct terminal work preserves the effect explanation and reports the o
   await until(() => view.stdout.text.includes('CHANGED a.txt, b.txt'), 'two tree reads'); expect(asked).toEqual(['First']);
   expect(view.stdout.text.replace(/\s+/gu, ' ')).toContain(effect); expect(view.stdout.text).not.toContain('RUN HERE?');
 });
-it('A62: no chat model gives one next step without a card, admission code or effect', async () => {
+it('A62: no chat model gives its next step without a card or effect, after the admission refusal (B2)', async () => {
   const asked: string[] = [];
   const view = mountWorkline({ ...windowLabels, errorText: error => `REFUSED ${(error as DeckentError).code}`, completeTurn: async messages => { asked.push(String(messages.at(-1)?.content)); return 'LOCAL ANSWER'; },
     doPlan: { ...words, localFallback: 'RUNS HERE', offerHere, chatReady: async () => false, here: HERE, lines: () => [], plan: async () => { throw new DeckentError('RUN_ADMISSION_NOT_CONFIGURED', 'x'); } } }); mounted.push(view);
   await settle(40); view.stdin.write('/do First\r'); await until(() => view.stdout.text.includes('NO MODEL: use /model'), 'next step');
-  expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUN_ADMISSION_NOT_CONFIGURED');
+  expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).toContain('REFUSED RUN_ADMISSION_NOT_CONFIGURED');
 });
 it('A62: the separate welcome hands a prompt to normal chat, keeps history and never plans a worker Run', async () => {
   const asked: string[] = [], plans: string[] = [];

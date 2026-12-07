@@ -604,6 +604,8 @@ export function WorklineApp(props: WorklineProps) {
         setPlanning(false); setActiveDo(null); // a refused /do is no longer active work (BeUser M-02)
         const { code: refused, next } = turnRefusal(error);
         if (!execution.signal.aborted && props.doPlan.localFallback && props.doPlan.here && await props.doPlan.offerHere?.(refused)) { // owner option A: K1 data, K4 card, K5 every time
+          // B2: the refusal and its next step are on screen before any offer to run here; the fallback is never silent.
+          push([notice('warning', errorText(error))]);
           onboarding.settled(execution.input.inputId); setDoRunning(false); workNote.current = { ...workNote.current, active: null }; const here = props.doPlan.here, tools = await props.panels?.ports.model?.toolsDeclared?.(sessionModel.pinned()).catch(() => null) ?? null;
           const chat = Boolean(sessionModel.pinned()) || (await props.doPlan.chatReady?.().catch(() => false) ?? true);
           if (!chat) { push([notice('info', here.noModel)]); return true; }
