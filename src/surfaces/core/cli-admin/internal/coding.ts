@@ -105,7 +105,8 @@ function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly
     const connection = worker ? resolved?.id ?? worker.connectionId ?? null : null;
     const pin = pins.find(item => item.profile.id === kind.profile.id && item.profile.version === kind.profile.version);
     const login = typeof worker?.definition?.configDir === 'string' ? worker.definition.configDir : null;
-    if (labels && worker) labels.into.set(kind.kind, resolved ? connectionLabel(labels.cli, resolved) : login ? `${pin?.provider ?? '-'} · ${login}` : '-');
+    // The CLI only: its model is the binding's anchor, not what workers run on (the scope's active worker models, listed under the table).
+    if (labels && worker) labels.into.set(kind.kind, resolved ? labels.cli(resolved) ?? resolved.reference.providerId : login ? `${pin?.provider ?? '-'} · ${login}` : '-');
     return { kind: kind.kind, profile: { id: kind.profile.id, version: kind.profile.version }, provider: pin?.provider ?? null, cliVersion: pin?.cliVersion ?? null,
       imageId: worker ? null : pin?.imageId ?? null, runtime: worker ? 'subscription' as const : 'container' as const, connection };
   });
@@ -120,6 +121,10 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const profiles = codingProfiles(config, affectedToolchainProfiles(config), all, await currentlyBound(config, all), { cli: cliOf(context), into: labels }), configured = config.execution?.docker?.imageId ?? null;
   const scopeId = (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
   const pool = await assessPoolReadiness(root, context, options, config.admission, scopeId);
+  // The same source and wording as the /setup coding card: the scope's allowed channels' active models, the activation worker admission enforces.
+  const catalog = scopeId ? await context.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null) : null;
+  const activeWorkerModels = catalog ? catalog.channels.filter(channel => channel.access === 'allowed')
+    .flatMap(channel => channel.activation?.state !== 'active' ? [] : channel.models.filter(model => model.activation?.state === 'active').map(model => `${channel.channelId}/${model.modelId}`)) : null;
   // The configured image runs none of the admitted CLIs: `coding template` without `--image` would find no toolchain there.
   const subscriptions: { profile: Connection; governedUse: 'outside-installation' | 'unverified' | undefined }[] = [];
   for (const profile of all.filter(row => row.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID)) {
@@ -147,6 +152,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
     return [t('clisetup.coding.title', { count: data.profiles.length }, locale),
       renderCliTable(columns, data.profiles.map(row => [row.kind, `${row.profile.id}@${row.profile.version}`, row.provider ?? '-', row.cliVersion ?? '-', shortImage(row.imageId), runtimeLabel(row.runtime === 'subscription', locale), labels.get(row.kind) ?? '-']),
         cliTableStyle(context)),
+      ...(activeWorkerModels && data.profiles.some(row => row.runtime === 'subscription') ? [t('setup.work.kindSubscription', { active: activeWorkerModels.join(', ') || '—' }, locale)] : []),
       t('clisetup.coding.configuredImage', { image: shortImage(configured) }, locale), ...(unused ? [t('clisetup.coding.imageUnused', {}, locale)] : []),
       ...(data.workerKinds ?? []).flatMap(row => row.notRunnable ? [t('worker.kind.docker-login-closed', { kind: row.kind }, locale), ...(row.rebind ? [t('worker.kind.rebind', { kind: row.kind }, locale)] : [])] // owner 114, as doctor
         : row.reason ? [row.reason === 'image-missing' ? t('worker.kind.image-missing', { kind: row.kind }, locale) : t('worker.kind.image-unverified', { kind: row.kind }, locale),
