@@ -19,7 +19,7 @@ it.each([['en', 'No recorded Run found: nope.'], ['tr', 'Kayıtlı iş bulunamad
   expect(await main(['run', 'inspect', '--scope', 's', '--id', 'nope', '--lang', lang, '--json'], j.context)).toBe(1);
   expect(j.out.join('')).toBe(''); expect(j.err.join('')).toContain('RUN_NOT_FOUND'); expect(j.err.join('')).toContain(message);
 });
-it('still prints an existing Run with exit 0; a dependency-failed Run names the cause of an unanswered worker approval and close, then /do (L2, L3)', async () => {
+it('still prints an existing Run with exit 0; a dependency-failed Run names the cause of an unanswered worker approval and close, then /do, with the failed task and no self-pointing inspect line (L2, L3, F6)', async () => {
   const h = harness(run);
   expect(await main(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'en'], h.context)).toBe(0);
   expect(h.out.join('')).toContain('recorded revision'); expect(h.err.join('')).toBe('');
@@ -32,6 +32,9 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then start the work again with a new /do.');
   expect(tr).toContain('Neden: 42ada168 araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.');
   expect(tr).toContain('`deckent run close --scope s --id 9c7f9e72` ile kapatın');
+  // F6: the failed task is named (a graph may have no edges) and no progression diagnosis or self-pointing inspect line is shown.
+  expect(en).toContain('State: parked (task t failed)'); expect(tr).toContain('Durum: bekletildi (t görevi başarısız oldu)');
+  expect(en).not.toMatch(/service diagnosis|Inspect again/u); expect(tr).not.toContain('deckent run inspect');
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
 });

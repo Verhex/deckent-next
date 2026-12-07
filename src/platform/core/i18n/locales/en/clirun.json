@@ -112,6 +112,7 @@
   "cli.run.control.holdDetail": "While it is held no new task starts; work already running continues and is not stopped. deckent run resume lifts the hold.",
   "cli.do.command": "Command id: {command}",
   "cli.run.inspect.status": "State: {state}",
+  "cli.run.inspect.statusTaskFailed": "State: parked (task {tasks} failed)",
   "cli.run.report.channelHeading": "Usage by channel (this Run)",
   "cli.run.report.channelColumns": "Channel|Attempts|Measured API (USD)|API unmeasured|Measured subscription calls",
   "cli.run.report.channelEvidence": "Visible attempts only; measured tariff cost is not provider billing. Missing subscription counts stay unknown. No billing period or reset is inferred.",
