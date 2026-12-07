@@ -209,7 +209,7 @@
   "error.SECRET_STORE_PROTECTION_REQUIRED": "Renewable credentials require encrypted storage. This secret store cannot accept them.",
   "error.WORKER_INSTRUCTIONS_TOO_LARGE": "The project's worker instruction file does not fit the worker prompt budget. Shorten it, or set execution.workerInstructions.source to none for this project.",
   "run.warning.WORKER_INSTRUCTIONS_WITHHELD.absent": "Warning: the selected worker instruction source {source} has no file at the work target root; workers run without project instructions.",
-  "run.warning.WORKER_INSTRUCTIONS_WITHHELD.untrusted": "Warning: worker instructions ({source}, digest {digest}) are not trusted on this host, so workers run without them. Review and trust the file at your own terminal: deckent coding instructions trust --scope <id>.",
+  "run.warning.WORKER_INSTRUCTIONS_WITHHELD.untrusted": "Warning: worker instructions ({source}, digest {digest}) are not trusted on this host, so workers run without them. Review and trust the file at your own terminal, in this project's folder: deckent coding instructions trust.",
   "run.warning.WORKER_INSTRUCTIONS_WITHHELD.unsafe": "Warning: worker instructions ({source}) were left out because the file is not a plain regular file (link or special file).",
   "run.warning.WORKER_INSTRUCTIONS_WITHHELD.unreadable": "Warning: worker instructions ({source}) were left out because the file could not be read.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE": "There is no worker instruction file to trust or revoke here. Nothing was changed.",

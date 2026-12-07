@@ -209,7 +209,7 @@
   "error.SECRET_STORE_PROTECTION_REQUIRED": "Yenilenebilir kimlik bilgileri şifreli saklanmalıdır. Bu sır deposu bunları kabul edemez.",
   "error.WORKER_INSTRUCTIONS_TOO_LARGE": "Projenin işçi talimat dosyası işçi istem bütçesine sığmıyor. Dosyayı kısaltın ya da bu proje için execution.workerInstructions.source değerini none yapın.",
   "run.warning.WORKER_INSTRUCTIONS_WITHHELD.absent": "Uyarı: seçilen işçi talimat kaynağı {source} için çalışma hedefinin kökünde dosya yok; işçiler proje talimatı olmadan çalışır.",
-  "run.warning.WORKER_INSTRUCTIONS_WITHHELD.untrusted": "Uyarı: işçi talimatları ({source}, özet {digest}) bu makinede güvenilir olarak işaretlenmedi; işçiler bunlar olmadan çalışır. Dosyayı kendi terminalinizde inceleyip güvenin: deckent coding instructions trust --scope <id>.",
+  "run.warning.WORKER_INSTRUCTIONS_WITHHELD.untrusted": "Uyarı: işçi talimatları ({source}, özet {digest}) bu makinede güvenilir olarak işaretlenmedi; işçiler bunlar olmadan çalışır. Dosyayı kendi terminalinizde, bu projenin klasöründe inceleyip güvenin: deckent coding instructions trust.",
   "run.warning.WORKER_INSTRUCTIONS_WITHHELD.unsafe": "Uyarı: işçi talimatları ({source}) dışarıda bırakıldı; dosya düz bir dosya değil (bağlantı ya da özel dosya).",
   "run.warning.WORKER_INSTRUCTIONS_WITHHELD.unreadable": "Uyarı: işçi talimatları ({source}) dışarıda bırakıldı; dosya okunamadı.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE": "Burada güvenilecek ya da güveni geri alınacak bir işçi talimat dosyası yok. Hiçbir şey değiştirilmedi.",

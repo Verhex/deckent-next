@@ -106,7 +106,7 @@ describe('models.connect surface parity', () => {
     // No readable configuration here: one-shot only and no claim about work kinds (neither the /setup steps nor a worker image).
     expect(out[0]).toContain('whether a work kind uses this subscription is not known'); expect(out[0]).not.toContain('worker image'); expect(out[0]).not.toContain('open /setup');
     // No work kind and no CLI pin: the step that makes it a worker.
-    expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en')).toContain('open /setup and choose this subscription for coding work');
+    expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en')).toContain('open /setup and choose this subscription for coding work'); expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en')).not.toMatch(/BeUser|<[a-z-]+>/u); // walk A4
     expect(modelConnectLines(cli, 'x', 'tr', 'subscription', [connectWorkerNote(cli, { bound: false, pinned: false }, 'tr')!]).map(row => row.text)).toContain(t('headless.connect.workerKindRequired', {}, 'tr'));
     // A kind bound to this login, or any kind's CLI pin (a Docker template), keeps the pinned-CLI wording; both are read from the registry.
     const template = createNativeCodingTemplate(undefined, { provider: 'claude', cliVersion: '2.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' },

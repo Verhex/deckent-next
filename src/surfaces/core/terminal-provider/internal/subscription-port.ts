@@ -80,7 +80,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         const followUp = !refused && view.cleanupIssue;
         return { signedIn, refused, title,
           lines: [...(signedIn && view.statusIssue ? [{ label: '', text: title, tone: 'warning' as const }] : []),
-            ...renderHeadlessLogin(view, locale, kind, process.stdin.isTTY && process.stdout.isTTY).split('\n').map((text, index) => ({ label: '', text, ...(index === 0 ? { tone: 'muted' as const } : signedIn ? {} : { tone: 'warning' as const }) })),
+            ...renderHeadlessLogin(view, locale, kind, process.stdin.isTTY && process.stdout.isTTY, true).split('\n').map((text, index) => ({ label: '', text, ...(index === 0 ? { tone: 'muted' as const } : signedIn ? {} : { tone: 'warning' as const }) })),
             ...(followUp ? [{ label: '', tone: 'warning' as const, text: followUp.params?.['check'] === 'realm-gateway-close'
               ? t('headless.login.gatewayDirectoryCleanup', {}, locale) : followUp.localize?.(locale).message ?? followUp.message },
               { label: '', tone: 'warning' as const, text: t('headless.login.followUpCleanupNext', {}, locale) }] : [])] };
