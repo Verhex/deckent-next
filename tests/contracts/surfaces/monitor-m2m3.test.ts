@@ -53,6 +53,9 @@ describe('M2 delivery outlook of an accepted Run', () => {
     expect(renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery', setAside: true }, 'tr', ids).join('\n')).toContain('yama kenara kondu');
     const unread = renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery', dismissalUnread: 'AUDIT_UNAVAILABLE' }, 'en', ids).join('\n');
     expect(unread).toContain('awaiting delivery'); expect(unread).toContain('Set-aside records could not be read (AUDIT_UNAVAILABLE)');
+    // A4: an undelivered accepted result names /deliver and a filled review command, with no placeholder (EN + TR).
+    expect(renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery' }, 'en', ids).join('\n')).toContain('awaiting delivery: nothing has been delivered yet. Deliver it with /deliver in deckent; to review the change first: `deckent task patch-preview --scope s --run r --task t`');
+    expect(renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery' }, 'tr', ids).join('\n')).toContain('deckent içinde /deliver ile teslim edin');
   });
 });
 
