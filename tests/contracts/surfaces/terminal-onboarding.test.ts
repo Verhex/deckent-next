@@ -252,6 +252,12 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
     } finally { input.destroy(); out.destroy(); }
     expect(wrote).toEqual(['execution:worker-settings', 'work:kind']);
   }
+  // B2: an attached project's inactive leased models are one line naming the source project and the step there, never /provider here.
+  const { activationLine } = await import('#platform/index.js');
+  const source = activationLine({ status: 'source', results: [{ reference: 'gpt-6-luna, gpt-6.2-sol', status: 'source', source: '/home/u/p1',
+    continuation: ['deckent', 'models', 'connect', '--scope', 'p1', '--connection', 'codex-cli-subscription', '--delegate', 'ai'] }, { reference: 'x', status: 'present' }] }, 'en');
+  expect(source).toBe('The work kind is bound. Its models gpt-6-luna, gpt-6.2-sol come from the source project /home/u/p1 and are not on for workers there; run this in /home/u/p1, then reopen deckent here: deckent models connect --scope p1 --connection codex-cli-subscription --delegate ai');
+  expect(source).not.toContain('/provider');
 });
 
 it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (EN/TR)', async () => {

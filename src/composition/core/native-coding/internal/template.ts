@@ -1,4 +1,4 @@
-import { createNativeCodingTemplate, rebindNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
+import { createNativeCodingTemplate, rebindNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, openSqliteLedger, ensureLoginCapacityResource, loginCapacityFirstUse, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
 import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
@@ -9,13 +9,23 @@ import { configPersonWitness, createConfiguredConfigApplication, resolveConfigur
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
 type Dependencies = { readonly beforeWrite?: () => void | Promise<void>; readonly detect?: NativeTemplatePorts['detect']; readonly witness?: { attest(): Promise<boolean> };
   readonly git?: NativeTemplatePorts['git'] };
+/** A preview's stand-in key for a login resource the apply will bind (UUID-shaped, stable per login); the apply records the bound key. */
+const firstUseKey = (id: string) => { const h = createHash('sha256').update(`first-use\0${id}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 function ports(root: string, options: ConfigLoadOptions, dependencies: Dependencies): NativeTemplatePorts {
   return { snapshot: () => snapshotConfiguredConfig(root, { ...options, heal: false }),
     principal: scope => resolveConfiguredConfigPrincipal(root, scope, options),
     writer: guard => createConfiguredConfigApplication(root, options, guard), template: createNativeCodingTemplate, rebind: rebindNativeCodingTemplate,
-    connection: (snapshot, id, provider) => resolveNativeTemplateConnection(root, snapshot.effective, id, provider, modelUseReadPorts(options), nativeCliAgent, async (context, definition) => {
+    // B2/R1: an attached project's ledger holds no login resource yet; chat's first-use rule decides (one adapter helper): a preview only
+    // checks it, the person-witnessed apply binds it before the template records its key. Otherwise the refusal stays a reconnect.
+    connection: (snapshot, id, provider, bind) => resolveNativeTemplateConnection(root, snapshot.effective, id, provider, modelUseReadPorts(options), nativeCliAgent, async (context, definition, profile) => {
+      if (bind) {
+        const db = openSqliteLedger(await context.path(), context.config.storage.sqlite, 'forbid');
+        try { return ensureLoginCapacityResource(db, profile); } finally { db.close(); }
+      }
       const reader = await openSqliteInventoryReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs });
-      try { return await reader.findCapacityResource(headlessCapacityBinding(definition)); } finally { reader.close(); }
+      try { return await reader.findCapacityResource(headlessCapacityBinding(definition)) ?? (loginCapacityFirstUse(profile) ? { resourceKey: firstUseKey(headlessCapacityBinding(definition).id) } : null); }
+      finally { reader.close(); }
     }), observed: worker => readHeadlessSealedVersion(worker.definition, worker.protocolFamily), git: dependencies.git ?? (async () => (await detectCodingFacts({ root, env: options.env ?? process.env })).gitPath), detect: dependencies.detect ?? detectNativeCliVersion, witness: configPersonWitness(dependencies.witness),
     ...(dependencies.beforeWrite ? { beforeWrite: dependencies.beforeWrite } : {}) };
 }
@@ -24,8 +34,8 @@ const prohibited = (input: unknown) => { const request = input as { provider?: u
   try { return typeof request?.provider === 'string' && request.connection === undefined && nativeDockerCredential(request.provider as Parameters<typeof nativeDockerCredential>[0]) === 'prohibited'; } catch { return false; } };
 /** One selected model's own outcome: on now (`written`), already on (`present`), waiting for its approval (its id and the exact connect that continues
  * it: the same request and command id, so the same approval applies), stopped by the worker gate (`blocked`) or `failed` with its typed code. */
-type WorkerActivationTarget = Readonly<{ reference: string; status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed'; code?: string; approvalId?: string;
-  continuation?: readonly string[] }>;
+type WorkerActivationTarget = Readonly<{ reference: string; status: 'written' | 'present' | 'approval-pending' | 'blocked' | 'failed' | 'source'; code?: string; approvalId?: string;
+  continuation?: readonly string[]; source?: string }>;
 /** `written`/`present` only when every target is on; otherwise the first non-done target's state. `results`: every target, so none is hidden. */
 type WorkerActivation = Readonly<{ status: WorkerActivationTarget['status']; written: number; targets: number; results: readonly WorkerActivationTarget[]; code?: string }>;
 const loginOf = (value: unknown) => { const parsed = nativeCliHeadlessDefinitionSchema.safeParse(value);
@@ -55,8 +65,15 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
     && profile.protocol.family === binding.protocolFamily && loginOf(profile.adapter.definition) === login);
   // One id per bind operation: each model's connect is derived from it, so the continuation names exactly this operation's command, and a later
   // bind of the same login and model is a new operation (never a finished earlier receipt).
-  const operation = randomUUID();
+  const operation = randomUUID(), reads = modelUseReadPorts(options), leasedOff: typeof same = [];
   for (const profile of same) {
+    // B2: a leased (attached, v3) model is the source project's; connect here cannot change it. An active one needs nothing; inactive ones are
+    // named once below with the step in the source project.
+    if (profile.schemaVersion === 3) {
+      const active = await reads.context(root, scopeId).then(context => reads.activation(context, scopeId, profile.reference)).catch(() => null);
+      if (active?.state !== 'active') leasedOff.push(profile);
+      continue;
+    }
     const { providerId, providerVersion, modelId, modelVersion } = profile.reference, reference = `${providerId}@${providerVersion}/${modelId}@${modelVersion}`;
     const commandId = `bind-worker-${createHash('sha256').update(JSON.stringify([operation, profile.reference])).digest('hex')}`;
     try {
@@ -68,6 +85,14 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
         : connected.worker === 'image-required' ? { reference, status: 'blocked', code: 'image-required' }
         : { reference, status: connected.worker === 'written' ? 'written' : 'present' });
     } catch (error) { results.push({ reference, status: 'failed', code: String((error as { code?: unknown } | null)?.code ?? 'MODEL_ACTIVATION_FAILED') }); }
+  }
+  if (leasedOff.length) {
+    const source = (await reads.store(await loadConfig(root, { ...options, force: true } as ConfigLoadOptions)).registration().catch(() => null))?.source;
+    if (!source) return { ...result, workerActivation: outcome('PROJECT_ATTACHMENT_UNAVAILABLE') };
+    const classes = (leasedOff[0]!.adapter.definition as { delegatedUse?: { classes?: readonly string[] } }).delegatedUse?.classes ?? [];
+    results.push({ reference: leasedOff.map(profile => profile.reference.modelId).join(', '), status: 'source', source: source.projectRoot,
+      continuation: ['deckent', 'models', 'connect', '--scope', source.scopeId, '--connection', leasedOff[0]!.reference.providerId,
+        '--delegate', [...new Set(['ai', ...classes])].join(',')] });
   }
   return { ...result, workerActivation: outcome() };
 }

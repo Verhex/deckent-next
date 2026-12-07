@@ -15,7 +15,8 @@ export interface NativeTemplatePorts {
   /** The Git the coding detection finds (the same fact /setup's worker-settings stage writes), or null when none is on the PATH. */
   git?(): Promise<string | null>;
   template(resources: unknown, invocation: unknown, worker?: NativeCliWorkerBinding, dependencyLayout?: typeof NATIVE_NODE_DEPENDENCY_LAYOUT.id): ExecutionProfileDefinition;
-  connection?(snapshot: ConfigSnapshot, id: string, provider: string): Promise<NativeCliWorkerBinding>; observed?(worker: NativeCliWorkerBinding): Promise<string | null>; // R8: last proved CLI
+  /** B2: `bind` (a witnessed apply) binds the login's capacity resource on first use; a preview only checks that rule. */
+  connection?(snapshot: ConfigSnapshot, id: string, provider: string, bind?: boolean): Promise<NativeCliWorkerBinding>; observed?(worker: NativeCliWorkerBinding): Promise<string | null>; // R8: last proved CLI
   detect(provider: string, settings: NonNullable<NonNullable<DeckentConfig['execution']>['docker']>): Promise<string>;
   beforeWrite?: () => void | Promise<void>;
   /** alpha.55.1: the person's terminal witness (`ConfigAuthorityPort.witness`): `admission` is a protected root, so an apply asks it right after
@@ -181,7 +182,7 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
     }
     throw error;
   });
-  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
+  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider, request.apply === true) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
   const cliVersion = worker ? await ports.observed?.(worker) ?? worker.definition.minCliVersion : undefined; // Owner R8: the CLI its connection last proved, read once
   const own = (snapshot: ConfigSnapshot) => {
     try { return ports.template(limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), { provider: request.provider, cliVersion: cliVersion!,
@@ -268,7 +269,7 @@ export async function initializeNativeRegistry(input: unknown, ports: NativeTemp
   if (request.apply) await assertConfigPersonWitness('set', 'admission', ports.witness);
   const read = await ports.snapshot();
   if (request.expect !== undefined && request.expect !== read.digest) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
-  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
+  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider, request.apply === true) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
   const current = currentRegistry(read, request, ports.template, worker), pending = current ? await missingExecution(read, worker, ports) : undefined;
   if (current && !pending) return { schemaVersion: 1 as const, ...current, expect: read.digest, status: 'current' as const, write: null };
   if (current) { // the bound registry is in place; only its missing Git setting is the work left

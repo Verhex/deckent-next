@@ -206,7 +206,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       'shell-read-none': t('terminal.approval.window.risk.shell-read-none', {}, locale),
       'shell-read-low': t('terminal.approval.window.risk.shell-read-low', {}, locale),
       'shell-narrow-mutating': t('terminal.approval.window.risk.shell-narrow-mutating', {}, locale),
-      'shell-destructive': t('terminal.approval.window.risk.shell-destructive', {}, locale),
+      'shell-destructive': t('terminal.approval.window.risk.shell-destructive', {}, locale), 'shell-output-truncation': t('terminal.approval.window.risk.shell-output-truncation', {}, locale),
       'shell-always-ask': t('terminal.approval.window.risk.shell-always-ask', {}, locale),
       'shell-other-modify': t('terminal.approval.window.risk.shell-other-modify', {}, locale),
       'fetch-listed': t('terminal.approval.window.risk.fetch-listed', {}, locale),

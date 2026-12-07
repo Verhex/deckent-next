@@ -2484,6 +2484,8 @@
     },
     "src/composition/core/native-coding": {
       "dependencies": [
+        "src/adapters/core/sqlite-ledger",
+        "src/adapters/core/sqlite-model-invocation",
         "src/adapters/core/native-connection",
         "src/engine/core/installation",
         "src/domain/core/run",
