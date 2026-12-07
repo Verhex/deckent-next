@@ -100,7 +100,8 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     pendingRoleModels: roles === null ? null : roles.models.filter(entry => entry.state === 'pending').map(entry => ({ modelId: entry.modelId, channelId: entry.channelId })),
     siwcConnections: context.inspectSiwcConnections && scopeId ? await context.inspectSiwcConnections(root, scopeId, options).catch(() => null) : null,
     workerModels: catalog === null ? null : activeWorkerModels(catalog),
-    approvalsWaiting: monitor?.installs.flatMap(install => install.approvals ?? []).filter(approval => approval?.status === 'pending').length,
+    // A4: only a worker's tool approval (subject 'task') holds a pool slot while it waits; plan cards do not.
+    approvalsWaiting: monitor?.installs.flatMap(install => install.approvals ?? []).filter(approval => approval?.status === 'pending' && approval.subjectKind === 'task').length,
     // BeUser D-05: Runs parked with a typed failure code (progression failures, the crash-loop breaker), read from the ledger without the service.
     stuckRuns: monitor?.installs.flatMap(install => install.runs)
       .flatMap(run => {
