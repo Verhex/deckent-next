@@ -99,7 +99,7 @@ describe('session /do completion and shared /run briefs', () => {
   it('keeps state/counts and an explicit unavailable line without read-output details or invented delivery totals', async () => {
     const h = harness(false); await admit(h); h.finish(); await until(() => completions().length === 1, 'redacted completion');
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain('accepted 1'); expect(text).toContain('unknown 1');
+    expect(text).toContain('accepted 1'); expect(text).toContain(`Delivery: not known yet for 1 accepted task(s); details: /run ${runId}.`); expect(text).not.toContain('Not observed, awaiting');
     expect(captured.entries.filter(entry => entry.kind === 'notice' && entry.text === EN.jobs!.detailsUnavailable)).toHaveLength(1);
     for (const secret of ['TASK-SENTINEL', 'CLAIM-SENTINEL', 'ISSUE-SENTINEL', 'TEST-SENTINEL']) expect(text).not.toContain(secret);
     expect(text).not.toContain('Delivery is pending');
@@ -145,6 +145,9 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');
+  // A4: a failed Run's rejected task owes no delivery: no garbled "none Not observed, awaiting delivery Not observed, unknown 1" line.
+  const failed = { ...current, state: { kind: 'terminal', outcome: 'failed', reason: 'failed' }, tasks: current.tasks.map(task => ({ ...task, phase: 'failed', resultBrief: { ...task.resultBrief!, deliveryOutlook: undefined, evaluation: { verdict: 'rejected' as const } } })) } as unknown as RunView;
+  expect(runCompletionText(failed, jobs)).not.toMatch(/Delivery:|Teslim:/);
 });
 
 it.each(['en', 'tr'] as const)('%s completion line names what an accepted verdict rests on, and omits it without criteria', locale => {

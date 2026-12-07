@@ -23,6 +23,8 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels): string
     if (task.phase === 'failed') counts.failed++;
     if (task.phase === 'cancelled') counts.cancelled++;
     if (task.resultBrief?.evaluation.verdict === 'rejected') counts.rejected++;
+    // A4: only an accepted, not yet delivered task owes a delivery; failed, rejected and cancelled tasks are not "unknown" deliveries.
+    if (task.phase !== 'accepted' || task.resultBrief?.runDelivery) continue;
     const outlook = task.resultBrief?.deliveryOutlook;
     if (outlook === 'none' || (outlook === 'awaiting-delivery' && task.resultBrief?.setAside)) counts.none++; // BeUser M-33: a set-aside patch is owed nothing more
     else if (outlook === 'patch-not-prepared') counts.patch++;
@@ -34,7 +36,7 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels): string
   const details = run.tasks.some(task => !task.resultBrief);
   return [fillTemplate(labels.completed, { run: run.runId, state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, none: labels.unknown, patch: '', awaiting: labels.unknown })] : []),
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: run.runId })] : []),
     ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryNext, { run: run.runId })] : [])].join('\n');
 }
 
