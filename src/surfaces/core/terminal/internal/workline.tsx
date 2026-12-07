@@ -282,6 +282,8 @@ export function WorklineApp(props: WorklineProps) {
   // L1: pending approvals of the Runs this session admitted open their existing card by themselves (queued behind an open card), once each.
   const approvalOfferRef = useRef<(pending: readonly WorklineApproval[], complete: boolean) => void>(() => undefined), approvalOpens = useRef(new Map<string, string>());
   const approvalsOffered = useRef(new Set<string>()), offerApprovals = useCallback((pending: readonly WorklineApproval[], complete: boolean) => approvalOfferRef.current(pending, complete), []);
+  // A4: the /do result window of a Run steps aside for that Run's own worker card and comes back after it (same card, same witness).
+  const doResult = useRef<{ runId: string; body: readonly string[]; yielded: boolean } | null>(null), resultReopens = useRef(new Map<string, readonly string[]>());
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
   const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText });
@@ -603,7 +605,8 @@ export function WorklineApp(props: WorklineProps) {
           if (result.run) completion.register(result.run);
         }
         setActiveDo(null);
-        await show(props.doPlan.lines(result));
+        const body = props.doPlan.lines(result); doResult.current = result.run ? { runId: result.run.runId, body, yielded: false } : null;
+        try { await show(body); } finally { doResult.current = null; }
         await handOff(result.run ? [result.run] : [], execution);
       } catch (error) {
         setPlanning(false); setActiveDo(null); // a refused /do is no longer active work (BeUser M-02)
@@ -765,6 +768,8 @@ export function WorklineApp(props: WorklineProps) {
     executionTiming.current = currentTiming();
     const action = taskActions.current.get(execution.input.inputId), approvalId = approvalOpens.current.get(execution.input.inputId);
     taskActions.current.delete(execution.input.inputId); approvalOpens.current.delete(execution.input.inputId);
+    const reopened = resultReopens.current.get(execution.input.inputId); resultReopens.current.delete(execution.input.inputId);
+    if (reopened) { await panel.pick(execution, { kind: 'window', title: '/do', body: reopened, hints: labels.work?.jobs?.hints ?? props.doPlan?.cancelHint ?? '', confirm: false }, ['close']); return; }
     if (approvalId !== undefined) {
       try { if (await waitForOpening('/approvals', execution)) await work.openApproval(approvalId, execution, true); } catch (error) { push([notice('error', errorText(error))]); }
       return;
@@ -796,7 +801,14 @@ export function WorklineApp(props: WorklineProps) {
       offered.add(item.approvalId);
       const inputId = `input-${++inputSequence.current}`, snapshot = panel.controller.snapshot();
       approvalOpens.current.set(inputId, item.approvalId);
-      if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId, text: '/approvals', mentions: [] })) approvalOpens.current.delete(inputId);
+      if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId, text: '/approvals', mentions: [] })) { approvalOpens.current.delete(inputId); continue; }
+      const open = doResult.current;
+      if (open && !open.yielded && open.runId === (item.worker?.identity.runId ?? item.runId) && snapshot.picker) {
+        open.yielded = true;
+        const reopen = `input-${++inputSequence.current}`; resultReopens.current.set(reopen, open.body);
+        if (!panel.controller.send({ kind: 'submit', context: snapshot.context, inputId: reopen, text: '/do', mentions: [] })) resultReopens.current.delete(reopen);
+        panel.choose(snapshot.picker.pickerHandle, 'close');
+      }
     }
   };
   // I-1 (Astra 2456): in the rich terminal a slash argument is dropped before the line is queued, shown as queued or remembered in the

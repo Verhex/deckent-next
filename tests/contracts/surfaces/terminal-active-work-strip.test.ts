@@ -170,7 +170,7 @@ describe('active work strip on the real Workline', () => {
     await until(() => h.plans() === 2 && frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'admitted Run row');
   });
 
-  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened; a worker approval of this session\'s Run opens its card by itself after the open windows (L1)', async () => {
+  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened; a worker approval of this session\'s Run opens its card by itself, its /do result stepping aside (L1, A4)', async () => {
     const h = harness(); await settle(80);
     await press(h, '/do process order\r'); h.release();
     await until(() => frame(h).includes('Create proposed Run'), 'card');
@@ -181,12 +181,13 @@ describe('active work strip on the real Workline', () => {
     h.ask({ approvalId: 'worker-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000, worker });
     h.ask({ approvalId: 'other-ask', runId: 'other-run', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000,
       worker: { ...worker, identity: { ...worker.identity, runId: 'other-run' } } });
-    await settle(300); expect(frame(h)).toContain('PLAN-RESULT'); expect(frame(h)).not.toContain('worker-ask');
-    await press(h, CTRL_O); await press(h, ESC); // close the automatic /do result
-    await until(() => frame(h).includes('Approval: worker-ask'), 'the worker card opens by itself once the /do result closes');
+    // A4: the Run's own /do result window steps aside for its worker card (no key needed) and comes back after the decision.
+    await until(() => frame(h).includes('Approval: worker-ask'), 'the worker card takes the place of its own /do result');
     expect(frame(h)).toContain('Run r · task task'); expect(frame(h)).toMatch(/Time: +\d+:\d{2} left/u); // the Run and Task, and the time left
     await press(h, ESC);
     await until(() => h.decisions.includes('worker-ask:deny'), 'the person answers on the same card');
+    await until(() => frame(h).includes('PLAN-RESULT'), 'the /do result comes back after the decision');
+    await press(h, CTRL_O); await press(h, ESC); // close the /do result
     await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
     await press(h, CTRL_O); await press(h, ESC);
     await settle(300); expect(frame(h)).not.toContain('Approval: other-ask'); expect(frame(h)).not.toContain('Approval: worker-ask');
