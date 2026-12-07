@@ -26,7 +26,7 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
   const enqueue = (intent: FirstTaskIntent | null) => {
     if (!intent || queued.current.has(intent.commandId)) return;
     queued.current.set(intent.commandId, intent);
-    if (!latest.current.submit(intent.commandId, intent.destination === 'chat' ? intent.intent : `/do ${intent.intent}`)) queued.current.delete(intent.commandId);
+    if (!latest.current.submit(intent.commandId, intent.destination ? intent.intent : `/do ${intent.intent}`)) queued.current.delete(intent.commandId);
   };
   // Ink draws nothing while a card holds the terminal: rows pushed just before are drawn first, rows pushed meanwhile are held and drawn after it.
   // Node stops reading the TTY one tick after the host's hold pauses it; a card that attached its reader before that tick would never be read again.

@@ -202,7 +202,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (result === 'later') { await session.defer(step); continue; }
       }
       else if (stage?.id === 'core:model' && model.snapshot.observation.model.connections > 0 && !model.snapshot.observation.model.selection) {
-        chooseModel = { commandId: `setup-model-${randomUUID()}`, scopeId: model.snapshot.observation.folder.configuredScope ?? '', folder: model.snapshot.folder, intent: '/model', destination: 'chat' };
+        chooseModel = { commandId: `setup-model-${randomUUID()}`, scopeId: model.snapshot.observation.folder.configuredScope ?? '', folder: model.snapshot.folder, intent: '/model', destination: 'command' };
         await session.defer(step); continue;
       }
       else if (stage?.id === 'core:model') {

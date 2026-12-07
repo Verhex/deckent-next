@@ -99,7 +99,7 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   const thirdIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return thirdIn; }, ref() { return thirdIn; }, unref() { return thirdIn; } });
   const toModel = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
     { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: thirdIn as never, stdout: thirdOut as never }, true, 'model');
-  try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'chat' }); }
+  try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { thirdIn.destroy(); thirdOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
 });
