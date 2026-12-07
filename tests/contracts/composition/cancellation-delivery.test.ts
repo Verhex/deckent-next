@@ -112,7 +112,7 @@ it.skipIf(process.platform === 'win32').each(['both', 'cancellation', 'execution
     expect(result.delivery.outcomes).toEqual([{ attemptId: f.identity.attemptId, taskId: 't', status: 'not-dispatched', settlement: { status: 'already-cancelled', phase: 'cancelled' } }]);
     expect((await f.store.loadRun('s', 'r'))!.cancelRequested).toBe(true);
   } else {
-    await expect(deliverRunCancellation(f.project, f.command, f.options)).rejects.toMatchObject({ code: 'CANCELLATION_NOT_CONFIGURED', params: { missing: 'cancellation' } });
+    await expect(deliverRunCancellation(f.project, f.command, f.options)).rejects.toMatchObject({ code: 'CANCELLATION_NOT_CONFIGURED', params: { missing: 'cancellation', init: 'deckent init' } }); // an installed scope: the guided setup, never a template
     expect((await f.store.loadRun('s', 'r'))!.cancelRequested).toBe(false);
   }
   await expect(lstat(productResourcePath(f.layout, 'workspaces'))).rejects.toMatchObject({ code: 'ENOENT' });

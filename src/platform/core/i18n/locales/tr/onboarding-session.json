@@ -104,6 +104,7 @@
   "onboarding.ready.fallback": "Kurulum yedek imajı: {before} → {after}",
   "onboarding.ready.connectionBody": "Git ayarını, aboneliğinle ilk iş türünü ve işçi havuzunu onayla. Her adım kendi politika ve revizyon kontrollerini uygular.",
   "onboarding.ready.connection": "Seçilen işçi: {provider} aboneliğin, bu bilgisayarda deckent'in korumalı alanında",
+  "onboarding.ready.result": "Kodlama işi {cli} üzerinde kuruldu: Git ayarı, iş türü ve işçi havuzu yazıldı.",
   "onboarding.firstTask.folderIntent": "{folder} klasöründe: {request}",
   "onboarding.firstTask.projectFolder": "proje kökü",
   "onboarding.ready.title": "İşçi hazırlığını onayla",

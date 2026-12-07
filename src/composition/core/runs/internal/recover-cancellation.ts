@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SystemTrustedClock, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { SystemTrustedClock, ErrorRegistry, setupInitStep, type ConfigLoadOptions } from '#platform/index.js';
 import { verifiedPrincipal, authenticate, cancellationRecoveryCommandSchema, CancellationRecoveryApplication, DispatchInventoryPolicyAuthorization,
   RunPolicyAuthorization, type CancellationRecoveryCommand } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -18,7 +18,7 @@ export async function recoverConfiguredCancellations(projectRoot: string, input:
     const scope = new DispatchInventoryPolicyAuthorization(source);
     const actor = await authenticate(verifier, undefined, command.scopeId);
     await scope.authorize(command.scopeId, actor);
-    if (!config.cancellation) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', { params: { missing: 'cancellation' } });
+    if (!config.cancellation) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', { params: { missing: 'cancellation', init: await setupInitStep(layout, command.scopeId) } });
     const store = await openConfiguredLedger({ config, path: () => path() }, { migration: 'forbid' });
 
     try {

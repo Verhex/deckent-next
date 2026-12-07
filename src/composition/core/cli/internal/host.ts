@@ -296,7 +296,8 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     deliverRunCancellation: (_root, input) => runtime.deliverRunCancellation(input),
     reserveRunTasks: (_root, input) => runtime.reserveRunTasks(input),
     proposeRun: (_root, input) => runtime.proposeRun(input), inspectRunProposal: (_root, input) => runtime.inspectRunProposal(input),
-    createRun: (root, input, options) => withConfiguredRuntimeService(root, options, () => runtime.createRun(input), () => ensureConfiguredRuntimeService(root, options, undefined, serviceEntry)),
+    createRun: (root, input, options) => withConfiguredRuntimeService(root, options, () => runtime.createRun(input), () => ensureConfiguredRuntimeService(root, options, undefined, serviceEntry),
+      input.scopeId),
     createDeliveryRun: createConfiguredDeliveryRun,
     executeTask: (_root, input) => runtime.executeTask(input), evaluateTask: (_root, input) => runtime.evaluateTask(input),
   };

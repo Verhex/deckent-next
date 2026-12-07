@@ -2,7 +2,7 @@ import { loadComposedConfig } from '#composition/core/root/index.js';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isCodedError, ErrorRegistry, CONFIG_ENVIRONMENT_KEYS, serviceEnvironment, getConfigKnownSecrets, prepareProductDirectory, prepareProductFile, detectServiceManager, serviceManagerRestartCommand, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ConfigLoadOptions } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, setupInitStep, CONFIG_ENVIRONMENT_KEYS, serviceEnvironment, getConfigKnownSecrets, prepareProductDirectory, prepareProductFile, detectServiceManager, serviceManagerRestartCommand, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ConfigLoadOptions } from '#platform/index.js';
 import { launchDetachedRuntimeService, DOCKER_CLIENT_ENV_NAMES, mcpEnvironmentNames, nativeHomeOverrideNames, readTerminalShellConfig, querySystemdMainPid, openTerminalHistoryFile, openTerminalSessionStore, readTerminalConfig, readLocalOsIdentity, runtimeSocketHealable } from '#adapters/index.js';
 import { randomUUID } from 'node:crypto';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
@@ -57,11 +57,16 @@ export async function ensureConfiguredRuntimeService(projectRoot: string, option
 }
 /** A CLI call that needs the service (run create): before it is sent, the service is made sure of as the terminal does at open
  * (`terminal.autostartService`: a describe, and a start as auto-started with the same idle stop only when none answers). The call is sent
- * once; any refusal it gets, LOCAL_RUNTIME_UNAVAILABLE included, is its own and is never sent again. */
+ * once; any refusal it gets, LOCAL_RUNTIME_UNAVAILABLE included, is its own and is never sent again. A start that fails while the
+ * cancellation settings the service refuses without are missing names the setup step for the call's scope (acceptance walk A3). */
 export async function withConfiguredRuntimeService<T>(projectRoot: string, options: ConfigLoadOptions, call: () => Promise<T>,
-  start: () => Promise<unknown> = () => ensureConfiguredRuntimeService(projectRoot, options)): Promise<T> {
+  start: () => Promise<unknown> = () => ensureConfiguredRuntimeService(projectRoot, options), scopeId?: string): Promise<T> {
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
-  if ((config as { terminal?: { autostartService?: unknown } }).terminal?.autostartService !== false) await start();
+  if ((config as { terminal?: { autostartService?: unknown } }).terminal?.autostartService !== false) await start().catch(async (error: unknown) => {
+    if (!isCodedError(error, 'RUNTIME_AUTOSTART_FAILED') || (config.cancellation && config.cancellationRuntime)) throw error;
+    throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { ...(error as { params?: Record<string, unknown> }).params,
+      init: await setupInitStep(config.productLayout, scopeId ?? (config as { terminal?: { scopeId?: string } }).terminal?.scopeId) } });
+  });
   return await call();
 }
 /** Governed stop of this project's service without hand-written command fields: the durable command is built from the

@@ -63,6 +63,14 @@ it('D1 CLI do warns before planning, also in JSON, and never offers permission r
     if (!command) expect(errors.join('')).not.toContain('chmod');
     expect(JSON.parse(output.join(''))).toEqual(result);
   }
+  // Acceptance walk B (L6): no saved default model (one chosen for a session only): the refusal keeps its code and the step is named.
+  for (const locale of ['en', 'tr'] as const) {
+    const errors: string[] = [];
+    const context = { root, env: { HOME: join(root, 'home') }, stdout: { write: () => true }, stderr: { write: (text: string) => { errors.push(text); return true; } },
+      planRun: async () => { throw ErrorRegistry.createError('TERMINAL_CHAT_NOT_CONFIGURED'); } };
+    expect(await main(['do', '--scope', 's', '--request', 'Write the file', '--lang', locale], context)).not.toBe(0);
+    expect(errors.join('')).toContain('TERMINAL_CHAT_NOT_CONFIGURED'); expect(errors.join('')).toContain(t('tui.panel.model.sessionAndDefault', {}, locale));
+  }
 });
 
 it('attributes a same-turn draft to its chat sign-in and keeps a separate Brain card distinct in both languages', () => {

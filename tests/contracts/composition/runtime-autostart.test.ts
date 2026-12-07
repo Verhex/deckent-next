@@ -49,6 +49,16 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
   const off = await fixture({ autostartService: false });
   expect(await withConfiguredRuntimeService(off.project, off.options, async () => { order.push('call'); return 'created'; }, start)).toBe('created');
   expect(order).toEqual(['start', 'call', 'start', 'call', 'call']);
+  // Acceptance walk A3: a start that fails while the cancellation settings are missing names the setup step, never the foreground start that
+  // fails the same way: the first-run policy command for the call's scope where it writes them (no config, no policy), otherwise `deckent init`.
+  const failing = async () => { throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: '/state/runtime-service.log' } }); };
+  const bare = join(dirname(f.project), 'proje-r2'); await mkdir(bare, { mode: 0o700 });
+  for (const [root, init] of [[bare, 'deckent init policy --scope proje-r2 --apply'], [f.project, 'deckent init']] as const) {
+    const error = await withConfiguredRuntimeService(root, f.options, async () => 'never', failing, 'proje-r2').then(() => null, (thrown: unknown) => thrown as Error);
+    expect(error).toMatchObject({ code: 'RUNTIME_AUTOSTART_FAILED', params: { log: '/state/runtime-service.log', init } });
+    expect(error!.message).toContain(`\`${init}\``); expect(error!.message).not.toMatch(/<id>|\{init\}|\{next\}/u);
+  }
+  expect(ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: '-' } }).message).toContain('in the foreground, run `deckent runtime serve`');
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] never starts a service over an endpoint that fails ownership checks', async () => {

@@ -28,7 +28,8 @@ export function welcomeInput(source: NodeJS.ReadStream) {
   return {
     stdin: input as unknown as NodeJS.ReadStream,
     typed() { typing = true; source.unpipe(input); source.pause(); },
-    close() {
+    /** Resolves one turn after the pause: Node stops reading a paused TTY a tick later, and a reader attached before that is never read again. */
+    async close() {
       source.unpipe(input); source.pause();
       // Unshift only after Ink detached, ahead of keys still in the source; the next owner reads each byte once.
       if (typing) {
@@ -38,6 +39,7 @@ export function welcomeInput(source: NodeJS.ReadStream) {
         if (current) source.unshift(current);
       }
       input.destroy();
+      await new Promise(resolve => setImmediate(resolve));
     },
   };
 }

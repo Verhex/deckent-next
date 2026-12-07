@@ -23,7 +23,8 @@ it.skipIf(process.platform !== 'linux')('doctor is non-zero with typed EN/TR nex
     const report = JSON.parse(output.join(''));
     expect(report).toMatchObject({ status: 'degraded', startability: { status: 'blocked' } });
     expect(report.startability.checks.map((check: { code: string }) => check.code)).toEqual(expect.arrayContaining(['DOCTOR_CONFIG_INCOMPLETE', 'DOCTOR_LEDGER_UNAVAILABLE', 'DOCTOR_POLICY_UNREADABLE']));
-    expect(report.startability.checks[0].message).toContain('deckent init policy --scope <id> --apply');
+    // Acceptance walk A3: no scope is known here, so the next step is the guided setup that asks it, never a `<id>` template.
+    for (const check of report.startability.checks.slice(0, 3)) { expect(check.message).toContain('`deckent init`'); expect(check.message).not.toMatch(/<id>|\{init\}/u); }
     expect(report.startability.checks[0].message).toContain(language === 'tr' ? 'Eksik yapılandırma' : 'Missing configuration');
     expect(errors.join('')).toContain('INSTALLATION_NOT_STARTABLE');
     expect(await readdir(root)).toEqual([]);
