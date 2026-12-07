@@ -575,7 +575,7 @@ pid, fd = pty.fork()
 if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
 out, steps, end = b'', [(b"Let's start", b'\x1b[B'), (b'Briefly', b'\r'), (b'Write your own first task', b'Summarize the invoices'), (b'Summarize the invoices|', b'\r')], time.monotonic() + 15
 while time.monotonic() < end:
-    if steps and steps[0][0] in out: time.sleep(0.8); os.write(fd, steps.pop(0)[1])
+    if steps and steps[0][0] in out: time.sleep(1.5); os.write(fd, steps.pop(0)[1])
     if select.select([fd], [], [], 0.1)[0]:
         try: chunk = os.read(fd, 65536)
         except OSError: break
