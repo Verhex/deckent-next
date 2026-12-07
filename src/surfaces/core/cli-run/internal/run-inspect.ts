@@ -105,13 +105,13 @@ function cancelledBeforeLaunch(run: RunView): boolean {
 export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = [], approvals: readonly ApprovalLeft[] = []): string {
   const run = data.run;
   if (!run) return '';
-  const runShown = verbose ? run.runId : shownId(run.runId), failed = run.tasks.filter(task => task.phase === 'failed').map(task => task.id);
+  const runShown = verbose ? run.runId : shownId(run.runId);
   return terminalSafeText([...notice,
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
     t('cli.run.inspect.request', { title: runTitle(run, locale) }, locale),
     ...(run.proposal ? [t('proposal.budget.notice', {}, locale)] : []),
-    // F6: a dependency-failed park names the failed task and carries no progression diagnosis (it cannot progress; its next step is below).
-    runNeedsClose(run) && failed.length ? t('cli.run.inspect.statusTaskFailed', { tasks: failed.join(', ') }, locale) : t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
+    // F6: a dependency-failed park names the failed task (the state word) and carries no progression diagnosis (it cannot progress; its next step is below).
+    t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
     ...(runNeedsClose(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-exhausted' ? [quotaWaitText(run.state.deadline, (run.quotaWaits ?? []).every(wait => wait.resetsAtMs !== null), locale, (run.quotaWaits ?? []).some(wait => wait.retryLimitReached))] : []),

@@ -33,7 +33,7 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(tr).toContain('Neden: 42ada168 araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.');
   expect(tr).toContain('`deckent run close --scope s --id 9c7f9e72` ile kapatın');
   // F6: the failed task is named (a graph may have no edges) and no progression diagnosis or self-pointing inspect line is shown.
-  expect(en).toContain('State: parked (task t failed)'); expect(tr).toContain('Durum: bekletildi (t görevi başarısız oldu)');
+  expect(en).toContain('State: parked (task t failed)'); expect(tr).toContain('Durum: bekletildi: t görevi başarısız oldu');
   expect(en).not.toMatch(/service diagnosis|Inspect again/u); expect(tr).not.toContain('deckent run inspect');
   // The service gives no diagnosis for a person's own running Run: no "diagnosis unavailable" and no self-pointing inspect line (follow-up item 1).
   const running = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false);

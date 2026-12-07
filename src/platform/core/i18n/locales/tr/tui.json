@@ -773,7 +773,7 @@
   "terminal.jobs.state.adopted": "uygulandı",
   "terminal.jobs.state.rolling-back": "geri alınıyor",
   "terminal.jobs.state.rolled-back": "geri alındı",
-  "terminal.jobs.parked.dependency-failed": "bağımlı olduğu iş başarısız",
+  "terminal.jobs.parked.dependency-failed": "{tasks} görevi başarısız oldu",
   "terminal.jobs.parked.dependency-cancelled": "bağımlı olduğu iş iptal edildi",
   "terminal.jobs.parked.awaiting-decision": "kararınızı bekliyor",
   "terminal.jobs.parked.evaluation-not-ready": "değerlendirme hazır değil",

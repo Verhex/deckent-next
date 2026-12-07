@@ -1,5 +1,6 @@
 {
   "en": {
+    "terminal.jobs.parked.dependency-failed": {"before": "a dependency failed", "after": "task {tasks} failed"},
     "terminal.delivery.next.ADOPTION_TARGET_DENIED": {"before": "Next: the delivery stays at its reference. Add the branch to execution.adoption.targets (/config) to adopt it here.", "after": "Next: file delivery needs no adoption and makes no commit. Branch delivery needs separate configuration in execution.adoption.targets (/config) and approval."},
     "monitor.delivery.integrated": {"before": "integrated", "after": "candidate ready; not delivered"},
     "error.CONFIG_KEY_UNKNOWN": {"before": "Unknown configuration key: {key}.", "after": "Unknown configuration key: {key}. Every key and what it is: deckent config explain."},
@@ -302,6 +303,7 @@
     "tui.inbox_time_minutes_ago": {"before": "{n} min ago","after": null}
   },
   "tr": {
+    "terminal.jobs.parked.dependency-failed": {"before": "bağımlı olduğu iş başarısız", "after": "{tasks} görevi başarısız oldu"},
     "monitor.delivery.integrated": {"before": "birleştirildi", "after": "aday hazır; teslim edilmedi"},
     "config.surface.reopenTerminal": {"before": "terminali kapatıp yeniden açınca; /exit yazın, sonra deckent komutunu yeniden çalıştırın", "after": "yeniden aç"},
     "error.CONFIG_KEY_UNKNOWN": {"before": "Bilinmeyen config anahtarı: {key}.", "after": "Bilinmeyen config anahtarı: {key}. Tüm anahtarlar ve ne oldukları: deckent config explain."},

@@ -176,12 +176,12 @@ it('TTY cancel, close and resume show a named Run they cannot act on without a c
   for (const [action, locale, state, notice] of [
     ['cancel', 'en', cancelled, ['Run a1b2c3d4 is cancelled. No action was sent.']],
     ['close', 'tr', cancelled, ['a1b2c3d4 işinin durumu: iptal edildi. İşlem gönderilmedi.']],
-    ['resume', 'en', failed, ['Run a1b2c3d4 is parked (a dependency failed). No action was sent.',
+    ['resume', 'en', failed, ['Run a1b2c3d4 is parked (task t0 failed). No action was sent.',
       'This Run cannot continue. Next: close it with `deckent run close --scope s --id a1b2c3d4`, then start the work again with a new /do.']],
-    ['resume', 'tr', failed, [expect.stringContaining('İşlem gönderilmedi.'),
+    ['resume', 'tr', failed, ['a1b2c3d4 işinin durumu: bekletildi: t0 görevi başarısız oldu. İşlem gönderilmedi.',
       'Bu iş devam edemez. Sonraki adım: `deckent run close --scope s --id a1b2c3d4` ile kapatın, sonra işi yeni bir /do ile yeniden başlatın.']],
   ] as const) {
-    const s = store([view([], state as never)]);
+    const s = store([view(state === failed ? [{ phase: 'failed' }] : [], state as never)]);
     const printed: string[] = [], cards = scripted(['yes']);
     const code = await runControlFlow(action, s.context as never, { locale, root, options: { env: {} }, ask: cards.ask as never, print: text => printed.push(text) }, { scopeId: 's', runId: LONG });
     expect.soft(code, action).toBe(1);

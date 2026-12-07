@@ -43,7 +43,9 @@ export function runTitle(run: RunView, labels: JobWindowLabels): string {
   return task ? task.trim().split(/\r?\n/u)[0]!.replace(/\s+/gu, ' ').trim() : labels.runFallback;
 }
 /** A parked Run's reason in the catalog's words, or null when the Run is not parked or the words are absent. */
-export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | null => run.state?.kind === 'parked' ? labels.parkReasons?.[run.state.reason] ?? null : null;
+/** A dependency-failed park names the failed task (`{tasks}` in its words). */
+export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | null => run.state?.kind === 'parked' && labels.parkReasons?.[run.state.reason]
+  ? fillTemplate(labels.parkReasons[run.state.reason]!, { tasks: (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-' }) : null;
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
 export function runStateText(run: RunView, labels: JobWindowLabels): string {
