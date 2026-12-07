@@ -527,13 +527,13 @@ describe('/model in the workline: the pin rides on the next turn', () => {
 
   it('without the streamed turn (the only one that carries a pin) /model opens no window', async () => {
     const unchosen = { ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, configured: false })) };
-    let stale = false, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'command' } | null = null;
+    let stale = false, idle = true, restarts = 0, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'command' } | null = null;
     const { port } = modelPort(unchosen);
     // Acceptance walk B: setup connected a model in this session; after it the status row says to choose one, never "No model connected".
     const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, panels: { ports: { model: { inspect: port.inspect } }, labels: terminalPanelLabels('en') },
       model: 'No model connected — /provider', modelUnchosen: 'select a model (/model)', onboarding: { modelDraft: 'unused', open: async () => handed },
       // Acceptance walk L5: setup's writes left the service on older restart-apply values; the governed restart card opens right after setup.
-      restartService: async () => 'RESTARTED', serviceStale: async () => stale, serviceStaleReason: 'SETUP-REASON' });
+      restartService: async () => `RESTARTED-${++restarts}`, serviceStale: async () => stale, serviceIdle: async () => idle, serviceStaleReason: 'SETUP-REASON' });
     mounted.push(view.instance);
     await settleWorkline(40);
     view.stdin.write(`/model${ENTER}`);
@@ -542,12 +542,16 @@ describe('/model in the workline: the pin rides on the next turn', () => {
     view.stdin.write(`/setup${ENTER}`);
     await until(() => view.stdout.frame.includes('select a model (/model)'), 'status row after setup');
     expect(view.stdout.frame).not.toContain('No model connected'); expect(view.stdout.frame).not.toContain('Restart the runtime service?');
-    // The line setup hands on waits behind the card and never answers it.
+    // Walk A5/B4: setup left the service stale with no work in flight: it restarts as setup's last step, one result line and no card, then the
+    // line setup hands on (E1 hands on `/model`) runs as that command, never as a chat turn.
     stale = true; handed = { commandId: 'setup-handed', scopeId: 's', folder: '/tmp', intent: '/help', destination: 'command' }; view.stdin.write(`/setup${ENTER}`);
-    await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'restart card after setup'); expect(view.stdout.frame).toContain('SETUP-REASON'); // walk B2: why it asks
-    await settleWorkline(150); expect(view.stdout.frame).toContain('1 queued'); expect(view.stdout.text).not.toContain('/help');
-    // A slash line setup hands on (E1 hands on `/model`) runs as that command, never as a chat turn.
-    view.stdin.write('y'); await until(() => /RESTARTED[\s\S]*\/service-restart/u.test(view.stdout.text), 'restart through the card, then the handed command');
+    await until(() => /RESTARTED-1[\s\S]*\/service-restart/u.test(view.stdout.text), 'restart without a card, then the handed command');
+    expect(view.stdout.text).not.toContain('Restart the runtime service?');
+    // Work in flight keeps the card (walk B2: it says why); it opens behind the composer, so keys typed meanwhile stay in the input and never answer it.
+    idle = false; handed = null; view.stdin.write(`/setup${ENTER}`);
+    await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'restart card after setup'); expect(view.stdout.frame).toContain('SETUP-REASON');
+    view.stdin.write('y'); await settleWorkline(150); expect(restarts).toBe(1); expect(view.stdout.frame).toContain('Restart the runtime service?');
+    view.stdin.write('\u007f\u000f'); await settleWorkline(80); view.stdin.write('y'); await until(() => restarts === 2, 'restart through the card after Ctrl+O');
     expect(view.stdout.text).not.toContain('unused');
   });
 

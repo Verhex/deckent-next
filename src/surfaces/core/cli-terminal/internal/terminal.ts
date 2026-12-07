@@ -532,7 +532,9 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     }, restartNotes: async () => await context.runningImageBuild?.(root, options).catch(() => false) === true ? [t('cli.runtime.card.imageBuild', {}, locale)] : [],
     // Acceptance walk L5: after setup, whether the running service still uses older restart-apply values (its own fingerprint against the configuration now).
     ...(context.describeRuntimeService ? { serviceStaleReason: t('terminal.window.restartSetupReason', {}, locale), serviceStale: async () => runtimeConfigFreshness((await context.describeRuntimeService!(root, options)).configDigest,
-      await loadConfig(root, { ...options, force: true, heal: false })) === 'stale' } : {}) } : {}),
+      await loadConfig(root, { ...options, force: true, heal: false })) === 'stale' } : {}),
+    // No work in flight in the terminal's scope pool (the ledger read `runtime shutdown` shows): setup's own restart then needs no card.
+    ...(context.inspectPoolHold && scopeId ? { serviceIdle: async () => (await context.inspectPoolHold!(root, { schemaVersion: 1, scopeId }, options)).occupancy.inFlight === 0 } : {}) } : {}),
     palette: palette(), theme, ascii, startup,
     ...(ledger ? { ledger } : {}), ...(deliveryPort && !pickerNeedsTextFallback(env, true) ? { delivery: { port: deliveryPort, confirmTimeoutMs: config.approvals.sessionTtlMs } } : {}),
     ...(context.stdin ? { stdin: context.stdin as NodeJS.ReadStream } : {}),
