@@ -5,8 +5,13 @@ import type { CliCardIo } from '#surfaces/core/cli-human/index.js';
 import type { OnboardingPort, OnboardingPresentation } from './contract.js';
 import type { SetupPermissionPreview } from '#engine/index.js';
 import { askOnboardingQuestion, type OnboardingQuestion } from './question.js';
-export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights', locale: Locale): OnboardingQuestion {
-  const { budget, permissions, rights } = model.snapshot;
+export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights' | 'execution', locale: Locale): OnboardingQuestion {
+  const { budget, permissions, rights, execution } = model.snapshot;
+  // Acceptance walk A3 (E12): the same AI execution card as the init window, on the policy upgrade route doctor names.
+  if (kind === 'execution') return { title: t('setup.aiExecution.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
+    body: [t('setup.aiExecution.absent', {}, locale), t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale),
+      t('setup.aiExecution.change', { changes: execution?.changes.join(', ') || '-', held: '-', conflicts: '-' }, locale), `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`],
+    choices: [{ id: 'apply', label: t('setup.aiExecution.grant', {}, locale) }] };
   if (kind === 'rights') return { title: t('onboarding.rights.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
     body: [t('onboarding.rights.body', { count: rights?.rules ?? 0, scope: model.snapshot.scopeId }, locale), t('onboarding.rights.grants', {}, locale), t('onboarding.rights.later', {}, locale)],
     choices: [{ id: 'apply', label: t('onboarding.rights.apply', {}, locale) }] };
@@ -17,7 +22,7 @@ export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'p
     ...(kind === 'budget' ? { initial: String(budget.presetUsd) } : {}) };
 }
 /** Each write (and the preview and person check before it) runs behind the card that asked for it, which says so while it runs (walk19R). */
-export async function guideScreen(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights', port: OnboardingPort, io: CliCardIo): Promise<'applied' | 'later' | 'exit'> {
+export async function guideScreen(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights' | 'execution', port: OnboardingPort, io: CliCardIo): Promise<'applied' | 'later' | 'exit'> {
   let current = model;
   if (kind === 'permissions' && model.snapshot.permissions.state === 'needs-profile') {
     const profiles = model.snapshot.permissions.profiles ?? [];
@@ -30,6 +35,19 @@ export async function guideScreen(model: OnboardingPresentation, kind: 'budget' 
     current = { ...model, snapshot: { ...model.snapshot, permissions: { ...preview, state: preview.state === 'needs-profile' ? 'needs-confirmation' : preview.state } } };
   }
   const question = guideQuestion(current, kind, io.locale);
+  if (kind === 'execution') {
+    let result = null as Readonly<{ status: string }> | null;
+    const picked = await askOnboardingQuestion(question, io, async answer => {
+      await port.assertPerson();
+      if (answer.id === 'apply' && port.execution && current.snapshot.execution?.digest) result = await port.execution(current.snapshot.execution.digest);
+    });
+    if (picked.id === 'later' || picked.id === 'exit') return picked.id;
+    const given = result?.status === 'applied' || result?.status === 'current';
+    const scopes = current.snapshot.execution?.scopes.join(', ') || current.snapshot.scopeId, command = current.snapshot.execution?.command ?? '-';
+    if ((await askOnboardingQuestion({ ...question, body: [given ? t('setup.aiExecution.added', { scopes }, io.locale) : result?.status === 'conflict'
+      ? t('setup.aiExecution.drift', { command }, io.locale) : t('setup.aiExecution.unknown', { command }, io.locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, io.locale) }] }, io)).id === 'exit') return 'exit';
+    return given ? 'applied' : 'later';
+  }
   if (kind === 'rights') {
     let result = null as Readonly<{ status: string }> | null;
     const picked = await askOnboardingQuestion(question, io, async answer => {

@@ -11,6 +11,7 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
   const add = (step: OnboardingStep) => { if (!deferred.has(step.id)) steps.push(step); }; // owner 2026-10-30: Later on the model card holds; /setup reopens it
   if (!['applied', 'not-applicable'].includes(snapshot.permissions.state)) add({ id: 'permissions:start-mode', stages: [], kind: 'permissions' });
   if (snapshot.rights?.state === 'needed' && snapshot.rights.digest) add({ id: 'permissions:owner-rights', stages: [], kind: 'rights' });
+  if (snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
   let workAt = -1;
   for (const stage of snapshot.plan.stages) {
     if (stage.id === 'work:kind') workAt = steps.length;
@@ -99,7 +100,7 @@ export function deferredOnboardingNotice(input: OnboardingSnapshot, locale: Loca
   const done = input.deferred.includes(FIRST_TASK_DONE), snapshot = { ...input, deferred: openDeferrals(input).filter(id => id !== FIRST_TASK_DONE && !(done && id === 'onboarding:first-task')) }; // AYSE-R2-04
   if (!snapshot.deferred.length) return null;
   const presentationTitles: Readonly<Record<string, string>> = { 'onboarding:budget': 'onboarding.budget.question', 'permissions:start-mode': 'onboarding.permissions.title',
-    'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title' };
+    'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title', 'permissions:ai-execution': 'setup.aiExecution.title' };
   const stages = snapshot.deferred.map(id => onboardingMessage(snapshot.plan.stages.find(stage => stage.id === id)?.title ?? presentationTitles[id] ?? (id.startsWith('parked:') ? 'onboarding.parked.title' : id), {}, locale)).join(', ');
   return t('onboarding.deferredLine', { stages }, locale);
 }
