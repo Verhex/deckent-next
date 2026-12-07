@@ -11,7 +11,8 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
   const add = (step: OnboardingStep) => { if (!deferred.has(step.id)) steps.push(step); }; // owner 2026-10-30: Later on the model card holds; /setup reopens it
   if (!['applied', 'not-applicable'].includes(snapshot.permissions.state)) add({ id: 'permissions:start-mode', stages: [], kind: 'permissions' });
   if (snapshot.rights?.state === 'needed' && snapshot.rights.digest) add({ id: 'permissions:owner-rights', stages: [], kind: 'rights' });
-  if (snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
+  // /setup offers the AI execution permission (E12); first open does not ask again what the init window asked moments before.
+  if (revisit && snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
   let workAt = -1;
   for (const stage of snapshot.plan.stages) {
     if (stage.id === 'work:kind') workAt = steps.length;
