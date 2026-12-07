@@ -147,6 +147,8 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   // A5 #12: a generated 64-hex Run id shows its 8-character head in the conversation line.
   const hex = 'ab12'.repeat(16); expect(runCompletionText({ ...current, runId: hex }, jobs)).not.toContain(hex);
   expect(runCompletionText({ ...current, runId: hex }, jobs)).toContain(hex.slice(0, 8));
+  // A5 #14: a worker call this terminal denied is named on a completed Run as well.
+  expect(runCompletionText(current, jobs, [{ tool: 'run_shell', approvalId: '3779df00-0000-4000-8000-000000000004' }])).toContain(locale === 'en' ? 'You denied its run_shell call (3779df00)' : 'run_shell çağrısını (3779df00) reddettiniz');
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');

@@ -293,6 +293,7 @@ export function WorklineApp(props: WorklineProps) {
     if (!approval.worker) return;
     const list = denials.current.get(approval.worker.identity.runId) ?? [];
     if (!list.some(row => row.approvalId === approval.approvalId)) denials.current.set(approval.worker.identity.runId, [...list, { tool: approval.worker.tool, approvalId: approval.approvalId }]);
+    while (denials.current.size > Math.max(1, props.maxTrackedRuns ?? 1)) denials.current.delete(denials.current.keys().next().value!); // bounded like the tracked Runs
   }, []);
   const deniedFor = useCallback((runId: string) => denials.current.get(runId) ?? [], []);
   const onRunSettled = useCallback((runId: string) => {

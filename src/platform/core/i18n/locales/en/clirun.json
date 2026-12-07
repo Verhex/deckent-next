@@ -15,6 +15,7 @@
   "cli.run.inspect.approvalExpired": "  Cause: tool approval {approval} expired before anyone answered it; nothing ran.",
   "cli.run.inspect.approvalUnanswered": "  Cause: tool approval {approval} was not answered before the worker stopped waiting.",
   "cli.run.inspect.approvalDenied": "  Cause: you denied the worker's {tool} call ({approval}): `{command}`. It did not run, so a check the worker reports with that command did not run either; its claims above are unverified.",
+  "cli.run.inspect.approvalDeniedNote": "  Note: you denied the worker's {tool} call ({approval}): `{command}`. It did not run, so a check the worker reports with that command did not run either; its claims above are unverified.",
   "cli.run.inspect.approvalWaiting": "  Waiting for your approval of {tool} ({approval}): answer it with /approvals in deckent, or `deckent approval list` in a terminal.",
   "cli.run.cancel.heading": "Run {run} | cancellation request recorded | command {command}",
   "cli.run.cancel.outcome": "  Task {task} / attempt {attempt}: {status}",

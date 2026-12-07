@@ -54,6 +54,9 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   const denied = [{ taskId: 't', approvalId: '3779df00-0000-4000-8000-000000000004', expired: false, tool: 'run_shell', denied: true as const, resource: 'python3 -c "print(1)"' }];
   expect(renderRunInspect({ run: failed } as never, 'en', false, [], denied)).toContain("Cause: you denied the worker's run_shell call (3779df00): `python3 -c \"print(1)\"`. It did not run, so a check the worker reports with that command did not run either; its claims above are unverified.");
   expect(renderRunInspect({ run: failed } as never, 'tr', false, [], denied)).toContain('reddettiniz');
+  // An accepted task with a denied call gets the same line as a note, not a cause.
+  const accepted = renderRunInspect({ run: { ...failed, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' }, tasks: [{ ...failed.tasks[0], phase: 'accepted' }] } } as never, 'en', false, [], denied);
+  expect(accepted).toContain("Note: you denied the worker's run_shell call (3779df00)"); expect(accepted).not.toContain('Cause: you denied');
   // A running task's waiting approval is not a cause.
   expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
   // A4: a not-metered (subscription) Run shows the no-extra-cost line, not the API spending notice; a metered one keeps it (EN + TR).

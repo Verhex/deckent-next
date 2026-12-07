@@ -15,6 +15,7 @@
   "cli.run.inspect.approvalExpired": "  Neden: {approval} araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.",
   "cli.run.inspect.approvalUnanswered": "  Neden: {approval} araç onayı, işçi beklemeyi bırakmadan önce cevaplanmadı.",
   "cli.run.inspect.approvalDenied": "  Neden: işçinin {tool} çağrısını ({approval}) reddettiniz: `{command}`. Çalışmadı; işçinin bu komutla bildirdiği bir kontrol de çalışmadı, yukarıdaki iddiaları doğrulanmamıştır.",
+  "cli.run.inspect.approvalDeniedNote": "  Not: işçinin {tool} çağrısını ({approval}) reddettiniz: `{command}`. Çalışmadı; işçinin bu komutla bildirdiği bir kontrol de çalışmadı, yukarıdaki iddiaları doğrulanmamıştır.",
   "cli.run.inspect.approvalWaiting": "  {tool} için onayınızı bekliyor ({approval}): deckent içinde /approvals ile ya da bir terminalde `deckent approval list` ile cevaplayın.",
   "cli.run.cancel.heading": "İş {run} | iptal isteği kaydedildi | komut {command}",
   "cli.run.cancel.outcome": "  Görev {task} / deneme {attempt}: {status}",

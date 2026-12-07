@@ -50,9 +50,9 @@ describe('M2 delivery outlook of an accepted Run', () => {
     const landed = { ...result, deliveryOutlook: undefined, failedTests: undefined, runDelivery: { ...delivered, receipts: [candidate, delivered] } } as never;
     const shown = renderBriefLines(undefined, landed, 'en').join('\n');
     expect(shown).toContain('Run receipt · delivered'); expect(shown).not.toContain('candidate ready'); expect(shown).not.toContain('not proven by this receipt alone');
-    expect(shown).toContain("Delivered: this receipt is this task's own delivery"); expect(renderBriefLines(undefined, landed, 'tr').join('\n')).toContain('Teslim edildi: bu makbuz');
+    expect(shown).toContain('Delivered: the receipt above records that delivery; later edits to those files are not tracked here.'); expect(renderBriefLines(undefined, landed, 'tr').join('\n')).toContain('Teslim edildi: yukarıdaki makbuz');
     const brief = { schemaVersion: 1, task: 'T', scopePaths: [], acceptance: null, criteria: [], profile: null, model: null, effort: null, contextRefs: [] } as never;
-    expect(renderBriefLines(brief, undefined, 'en').join('\n')).toContain('Requested reasoning effort: none; the work class default applies');
+    expect(renderBriefLines(brief, undefined, 'en').join('\n')).toContain('Requested reasoning effort: none requested; an attempt line names the level that applied when one was recorded.');
   });
   it('BeUser M-33: a set-aside result names its restore command; an unread set-aside record keeps "awaiting delivery" and says why (EN + TR)', () => {
     const result = { schemaVersion: 1 as const, attemptId: 'a', claimLabel: 'CLAIM' as const, report: null, evaluation: { verdict: 'accepted' as const }, runDelivery: null, openIssues: null };

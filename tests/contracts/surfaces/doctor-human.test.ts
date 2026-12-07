@@ -1003,7 +1003,7 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   // A4: a full pool held by a Run that waits for the person's approval names /approvals, not a pool wait.
   const waiting = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, approvalsWaiting: 1 });
   expect(doctorReadinessChecks(waiting, doctorChecks(report, waiting, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
-    text: 'First worker is not ready (1 of your approvals are waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
+    text: 'First worker is not ready (your approval is waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {

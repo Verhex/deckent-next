@@ -33,7 +33,7 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
       t('monitor.brief.acceptance', { value: task.acceptance ? safe(task.acceptance) : missing }, locale),
       t('monitor.brief.profile', { value: task.profile ? short(`${safe(task.profile.id)}@${task.profile.version}`) : missing }, locale),
       t('monitor.brief.model', { value: task.model ? `${safe(task.model.channelId)}/${safe(task.model.modelId)}` : missing }, locale),
-      task.effort ? t('monitor.brief.effort', { value: safe(task.effort) }, locale) : t('monitor.brief.effortDefault', {}, locale), // B4 F5: none requested is the class default, not a gap
+      task.effort ? t('monitor.brief.effort', { value: safe(task.effort) }, locale) : t('monitor.brief.effortDefault', {}, locale), // B4 F5: none requested is not a missing record
       t('monitor.brief.context', { value: task.contextRefs.length ? task.contextRefs.map(ref => short(`${safe(ref.id)}@${ref.version} (${ref.sha256})`)).join(', ') : missing }, locale));
     // S4B-5: the memory part frozen at admission (only when one was sent), recognised by the id admission gives it (a template's own part could share the prefix).
     const memory = task.contextRefs.filter(ref => MEMORY_PART.test(ref.id));

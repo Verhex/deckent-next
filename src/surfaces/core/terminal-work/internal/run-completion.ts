@@ -21,7 +21,7 @@ export function runParkText(run: RunView, labels: JobWindowLabels, denied: reado
   return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...refusals, ...causes, next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
-export function runCompletionText(run: RunView, labels: JobWindowLabels): string {
+export function runCompletionText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string {
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
   for (const task of run.tasks) {
     if (task.phase === 'accepted') counts.accepted++;
@@ -42,6 +42,8 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels): string
   const details = run.tasks.some(task => !task.resultBrief);
   return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
+    // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
+    ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
     ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
     ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
 }
@@ -71,7 +73,7 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       const terminal = run.state.kind === 'terminal';
       if (terminal && !record.terminal && !record.notified && input.labels) {
         record.notified = true;
-        input.push([systemSummaryEntry(runCompletionText(run, input.labels)),
+        input.push([systemSummaryEntry(runCompletionText(run, input.labels, input.denied?.(run.runId))),
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
         input.onSettled?.(run.runId);
       }
