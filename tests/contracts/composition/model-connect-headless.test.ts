@@ -623,7 +623,11 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       copied.provider_invocation_profiles.profiles.find((p: Profile) => p.adapter.id === 'native-cli-headless').adapter.definition.sourceBinding = changed;
       await writeFile(path, JSON.stringify(copied)); platform.clearConfigCache();
       const unchanged = await readFile(path, 'utf8');
-      await expect(h.connect('k18-copied')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+      const refused = await h.connect('k18-copied').then(() => null, (error: Error & { code?: string }) => error);
+      expect(refused).toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' }); expect(refused!.message).not.toMatch(/<[a-z]+>/u);
+      // Walk B2 (R2): a sign-in bound in another project's scope names that project and the step there; any other mismatch keeps the general text.
+      if (changed.scopeId === 'another-scope') expect(refused!.message).toContain('This project uses the sign-in of project another-scope');
+      else expect(refused!.message).toContain('does not match the installation, company, scope or person');
       expect(await readFile(path, 'utf8')).toBe(unchanged);
     }
   });

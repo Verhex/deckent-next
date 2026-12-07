@@ -363,6 +363,7 @@
   "setup.attach.body": "Folder: {path}\nScope / project: {scope}\nThis prepares an isolated project context. Model access is configured separately.",
   "setup.attach.saved": "Project connection record saved.",
   "setup.attach.preview": "Project connection preview (nothing written).",
+  "setup.attach.summary": "Source project: {source} (scope {sourceScope}) → this folder {target} (scope {scope}); {count} model connection(s) come from the source project. The full record: the same command with --json.",
   "setup.attach.help": "terminal attach --scope <id> --preview [--register] [--json]\nterminal attach --scope <id> --apply --expect <digest> --command-id <uuid>\nterminal attach --register --scope <id> --apply [--expect <digest>]\nSelect an existing installation explicitly with --register from its folder. Apply requires a person at a terminal and the unchanged preview digest. --revoke <project-id> --apply revokes a project connection.",
   "setup.session.title": "Open a session in this folder?",
   "setup.session.body": "Folder: {path}\nScope: {scope}\nConnection: {connections}\nCost type: {costs}\nWrites to: {writeRoot}\nCreates separate project policy, ledger and session state with revocable connection use. Tokens are not copied.",

@@ -363,6 +363,7 @@
   "setup.attach.body": "Klasör: {path}\nKapsam / proje: {scope}\nBu işlem ayrı bir proje bağlamı hazırlar. Model erişimi ayrıca yapılandırılır.",
   "setup.attach.saved": "Proje bağlantı kaydı saklandı.",
   "setup.attach.preview": "Proje bağlantısı önizlemesi (hiçbir şey yazılmadı).",
+  "setup.attach.summary": "Kaynak proje: {source} (kapsam {sourceScope}) → bu klasör {target} (kapsam {scope}); {count} model bağlantısı kaynak projeden geliyor. Tam kayıt: aynı komut --json ile.",
   "setup.attach.help": "terminal attach --scope <id> --preview [--register] [--json]\nterminal attach --scope <id> --apply --expect <özet> --command-id <uuid>\nterminal attach --register --scope <id> --apply [--expect <özet>]\nMevcut kurulumu kendi klasöründe --register ile açıkça seçin. Uygulama, terminalde kişi tanığı ve değişmemiş önizleme özeti gerektirir. --revoke <project-id> --apply proje bağlantısını geri alır.",
   "setup.session.title": "Bu klasörde oturum aç?",
   "setup.session.body": "Klasör: {path}\nScope: {scope}\nBağlantı: {connections}\nMaliyet türü: {costs}\nYazılacak alan: {writeRoot}\nAyrı proje politikası, defter ve oturum oluşturulur; bağlantı kullanım izni geri alınabilir. Token kopyalanmaz.",

@@ -392,7 +392,7 @@ it.skipIf(process.platform !== 'linux')('ATTACHDOC: the copied preview command a
       if (command.action === 'apply') return target.app.apply(command.scopeId, command.expect, command.commandId);
       throw new Error('unexpected fixture action');
     } };
-  expect(await surfaceCli(['terminal', 'attach', '--scope', 'target', '--preview'], attachCliContext), errors).toBe(0);
+  expect(await surfaceCli(['terminal', 'attach', '--scope', 'target', '--preview'], attachCliContext), errors).toBe(0); expect(output).toContain(`Source project: ${f.a}`); expect(output).toContain(`this folder ${f.b}`); expect(output).not.toContain('"planDigest"'); // walk B2: a summary on a TTY
   const args = output.trimEnd().split('\n').at(-1)!.split(' ').slice(1), commandId = args.at(-1)!;
   const confirm = vi.spyOn(cliHuman, 'askCliCard').mockResolvedValue('yes');
   try {

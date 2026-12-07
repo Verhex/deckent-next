@@ -99,13 +99,18 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
         scopeId === command.scopeId && target.providers.some(provider => provider.id === reference.providerId && provider.version === reference.providerVersion
           && provider.models.some(model => model.nativeId === value.nativeId && model.id === reference.modelId && model.version === reference.modelVersion)))
         .map(profile => profile.adapter.definition)];
-      if (existing.some(definition => {
-        if (definition?.['sourceBinding'] === undefined) return false;
+      const foreign = existing.map(definition => {
+        if (definition?.['sourceBinding'] === undefined) return null;
         const parsed = nativeCliHeadlessDefinitionSchema.safeParse(definition);
         if (!parsed.success) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_DENIED', { params: { reason: 'source-binding-unverified' } });
-        return !isDeepStrictEqual(parsed.data.sourceBinding, sourceBinding);
-      }))
-        throw ErrorRegistry.createError('PROJECT_ATTACHMENT_DENIED');
+        return isDeepStrictEqual(parsed.data.sourceBinding, sourceBinding) ? null : parsed.data.sourceBinding;
+      }).find(binding => binding !== null);
+      // Walk B2 (R2): the refusal names the project whose sign-in this one uses (its connection is managed there).
+      if (foreign !== undefined) {
+        const sourceScope = (foreign as { scopeId?: unknown } | null)?.scopeId;
+        throw ErrorRegistry.createError('PROJECT_ATTACHMENT_DENIED', typeof sourceScope === 'string' && sourceScope !== command.scopeId
+          ? { params: { source: sourceScope, scope: command.scopeId, connection: command.connection } } : {});
+      }
       let preparation = prepared.get(value.nativeId);
       if (!preparation) { preparation = prepare(target); prepared.set(value.nativeId, preparation); }
       const { base, protocol, owned } = await preparation, consent = prepareSubscriptionConsent(value.existing as never,
