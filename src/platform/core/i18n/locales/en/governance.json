@@ -358,6 +358,7 @@
   "error.RUN_STORE_CONFLICT": "The Run changed or is unavailable. Reload its recorded state.",
   "error.RUN_CONTROL_BINDING_CHANGED": "The target or authority facts read for this operation changed. Read the work again in the project you mean and confirm.",
   "error.RUN_NOT_FOUND": "No recorded Run found: {run}.",
+  "remedy.RUN_NOT_FOUND.planWaiting": "This Run is not created yet: its plan card (approval {approval}) waits for your answer, and the Run exists only after you approve it. Answer it in deckent (/approvals) or with `deckent approval list`.",
   "error.RUN_COMMAND_CONFLICT": "This command identity is already bound to different Run input.",
   "error.RUN_POOL_REQUIRED": "No worker pool is set up for this scope yet, so no background work runs in it (nothing to hold, resume or size). Background workers do coding work in a Git project: open `deckent` in that project and use /setup (First work kind, Worker image, Worker pool). `deckent init --phase onboarding --json` lists the remaining setup steps with their exact commands.",
   "error.RUN_POOL_CONFLICT": "The execution pool already has different capacity settings.",

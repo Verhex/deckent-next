@@ -103,6 +103,15 @@ it('person path: `approval list` reads the default scope, names it, waiting firs
   expect(calls).toEqual([{ schemaVersion: 1, scopeId: 'live', afterId: null, limit: 100 }]);
   const json = await run(['approval', 'list', '--json'], handlers, root);
   expect(JSON.parse(json.text)).toHaveLength(3);
+  // B4 F6: `run inspect` with the id a waiting plan card shows: not a Run yet; the refusal names the card (EN + TR).
+  const plan = approval('plan-card-1234567', {}), card = { ...plan, request: { ...plan.request, subject: { kind: 'run-create', runId: 'baf2fbc3'.padEnd(64, '0'), commandId: 'c',
+    inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' } } };
+  for (const [lang, text] of [['en', 'This Run is not created yet: its plan card (approval plan-car'], ['tr', 'Bu iş henüz oluşturulmadı: plan kartı (onay plan-car']] as const) {
+    const refused = await run(['run', 'inspect', '--scope', 'live', '--id', 'baf2fbc3', '--lang', lang], { listApprovals: async () => [card], inspectRun: async () => ({ run: null }), listRuns: async () => [] }, root);
+    expect(refused.code).toBe(1); expect(refused.err).toContain('RUN_NOT_FOUND'); expect(refused.err).toContain(text);
+  }
+  const unrelated = await run(['run', 'inspect', '--scope', 'live', '--id', 'ffffffff', '--lang', 'en'], { listApprovals: async () => [card], inspectRun: async () => ({ run: null }), listRuns: async () => [] }, root);
+  expect(unrelated.err).toContain('RUN_NOT_FOUND'); expect(unrelated.err).not.toContain('plan card');
 });
 
 it('decide without --input: off a terminal (pipe, AI agent) nothing is asked or decided; the missing --input is named with an example', async () => {

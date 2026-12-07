@@ -358,6 +358,7 @@
   "error.RUN_STORE_CONFLICT": "İş değişti veya mevcut değil. Kayıtlı durumunu yeniden okuyun.",
   "error.RUN_CONTROL_BINDING_CHANGED": "Bu işlem için okunan hedef veya yetki bilgileri değişti. İstediğiniz projede işi yeniden okuyup onaylayın.",
   "error.RUN_NOT_FOUND": "Kayıtlı iş bulunamadı: {run}.",
+  "remedy.RUN_NOT_FOUND.planWaiting": "Bu iş henüz oluşturulmadı: plan kartı (onay {approval}) cevabınızı bekliyor; iş ancak onu onayladıktan sonra var olur. deckent içinde (/approvals) ya da `deckent approval list` ile cevaplayın.",
   "error.RUN_COMMAND_CONFLICT": "Bu komut kimliği farklı iş girdisine bağlı.",
   "error.RUN_POOL_REQUIRED": "Bu kapsam için henüz işçi havuzu kurulmadı; bu yüzden içinde arka plan işi çalışmıyor (bekletilecek, sürdürülecek ya da boyutlandırılacak bir şey yok). Arka plan işçileri bir Git projesinde kodlama işi yapar: o projede `deckent` açıp /setup kullanın (İlk iş türü, İşçi imajı, İşçi havuzu). `deckent init --phase onboarding --json` kalan kurulum adımlarını tam komutlarıyla listeler.",
   "error.RUN_POOL_CONFLICT": "Yürütme havuzunun farklı kapasite ayarları mevcut.",

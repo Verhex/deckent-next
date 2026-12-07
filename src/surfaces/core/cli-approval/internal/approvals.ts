@@ -111,6 +111,12 @@ export async function workerApprovalsWaiting(list: (input: unknown) => Promise<u
   return records.filter(record => 'origin' in record.request && record.request.origin?.kind === 'worker-tool-call' && isPending(record, now)).length;
 }
 
+/** B4 F6: the pending plan card (run-create approval) of a Run id the person typed, whole or by its head; null when none waits. */
+export async function waitingPlanCard(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string, typed: string): Promise<string | null> {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.find(record => { const subject = approvalSubject(record.request); return subject.kind === 'run-create' && subject.runId.startsWith(typed) && isPending(record, now); })?.request.approvalId ?? null;
+}
+
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {
   if (args.action === 'inspect' || args.action === 'renew') throw missingInput(args.action, locale);
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, sinks = sinksOf(context), list = context.listApprovals;
