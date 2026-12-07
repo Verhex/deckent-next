@@ -145,7 +145,11 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         const ready = session.model().steps[0];
         const settled = ready?.kind === 'ready' ? await settleOnboardingReady(port, ui, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
         if (settled === 'exit') return null;
-        if (settled === true && ready) await session.finish(ready);
+        if (settled === true && ready) {
+          // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
+          ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.result', { cli: connection.provider }, locale)}\n`);
+          await session.finishFolded(ready);
+        }
         continue;
       }
       const changing = choice.id === 'change';

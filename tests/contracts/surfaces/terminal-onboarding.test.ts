@@ -185,9 +185,11 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   // F2-13: one row per subscription CLI (two Claude model profiles are one row), so each row is distinguishable; the first profile answers it.
   // eslint-disable-next-line no-control-regex
   const shown = () => frame.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '');
-  try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
+  try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).toContain('Step 1/2'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
   finally { stdin.destroy(); stdout.destroy(); }
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
+  // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
+  expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
   // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
   // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and
   // writes no pool and completes nothing in this interaction; Ctrl+C ends the session the same way.
@@ -214,7 +216,7 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
       input.write(key);
       if (outcome === 'exit') expect(await session).toBeNull();
       else { // the written kind stays and no pool was written: the session moves to its next card (the ready step stays open); Ctrl+C then ends it
-        await waitForCard(() => plain(), 'Step 3/3'); input.write('\u0003'); expect(await session).toBeNull(); }
+        await waitForCard(() => plain(), 'Step 2/2'); input.write('\u0003'); expect(await session).toBeNull(); } // the open ready card is the second and last card (no image card on a subscription)
     } finally { input.destroy(); out.destroy(); }
     expect(wrote).toEqual(['execution:worker-settings', 'work:kind']);
   }
