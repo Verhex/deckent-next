@@ -966,7 +966,7 @@ it('D2 a recorded pool does not mean the small worker is ready (EN/TR)', () => {
     const rows = doctorChecks(report, facts({ poolStatus: 'ready', workerReadiness } as never), locale);
     const pool = rows.find(row => row.id === 'work.pool')!;
     expect(pool.state).toBe('warning'); expect(pool.next).toBe(workerReadiness.cli.join(' '));
-    expect(pool.text).toContain(locale === 'en' ? 'Small worker is not ready' : 'Küçük iş çalışanı hazır değil');
+    expect(pool.text).toContain(locale === 'en' ? 'The worker is not ready' : 'İş çalışanı hazır değil'); expect(pool.text).not.toMatch(/Small worker|Küçük iş/u);
   }
 });
 

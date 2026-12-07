@@ -125,7 +125,7 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   expect(real(false).find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } }, cli: gapCli });
   // The card shows the reason in words (the walk showed the bare `{reason}` template).
   const { onboardingMessage } = await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js');
-  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, locale)).toMatch(locale === 'en' ? /^Small worker is not ready\. The subscription's models .*\/provider/u : /\/provider/u);
+  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, locale)).toMatch(locale === 'en' ? /^The worker is not ready\. The subscription's models .*\/provider/u : /\/provider/u);
   expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, 'en')).not.toContain('{reason}');
   expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true);
   expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: true });
