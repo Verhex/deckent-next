@@ -50,7 +50,7 @@
   "cli.worker.model.evidence.live": "canlı, henüz mühürlenmedi",
   "cli.worker.model.evidence.none": "işçi olayı yok",
   "cli.worker.model.evidence.denied": "işçi çıktısını okuma yetkiniz yok",
-  "cli.worker.model.notice": "Model kararı, işçinin bildirdiği modelleri (Claude kullanım verisi) bu makinede işin sabitlediği modelle karşılaştırır; sağlayıcı onayı değildir. Model kanıtı vermeyen CLI doğrulanmamış kalır; yalnız oturum başında model adını bildiren CLI ‘başlangıç adı eşleşti’ ya da ‘sağlayıcıya bırakıldı’ alır, modeli kendi oturum günlüğünde adlandıran CLI ‘istemci beyanı’ alır (işçi bu günlüğü değiştirebilir); hiçbiri doğrulandı almaz.",
+  "cli.worker.model.notice": "Model kararı, işçinin kullanım olaylarında bildirdiği modelleri bu makinede işin sabitlediği modelle karşılaştırır; sağlayıcı onayı değildir. Model kanıtı vermeyen CLI doğrulanmamış kalır; yalnız oturum başında model adını bildiren CLI ‘başlangıç adı eşleşti’ ya da ‘sağlayıcıya bırakıldı’ alır, modeli kendi oturum günlüğünde adlandıran CLI ‘istemci beyanı’ alır (işçi bu günlüğü değiştirebilir); hiçbiri doğrulandı almaz.",
   "monitor.state.parked": "park edildi",
   "monitor.state.incomplete": "eksik tamamlandı",
   "monitor.blocker.parked": "İş park edildi; insan kararı veya süre dolumu",

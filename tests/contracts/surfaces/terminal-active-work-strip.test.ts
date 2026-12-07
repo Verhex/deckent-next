@@ -5,7 +5,7 @@ import { Text, render } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
 import type { RunView } from '#engine/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
-import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines } from '#surfaces/core/terminal-work/index.js';
+import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines, runParkText } from '#surfaces/core/terminal-work/index.js';
 import { formatDuration } from '#surfaces/core/terminal-ledger/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { cells } from '#surfaces/core/terminal-render/index.js';
@@ -114,6 +114,10 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const holding = { ...view('u', { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 0, deadline: 1 },
         [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
       expect(items(labels, [{ run: holding, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['parked']} · ${labels.jobs!.parkReasons!['progression-failed']} · ${labels.jobs!.unknownAttempt}`);
+      // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, that nothing frees the slot yet.
+      const told = runParkText(holding, labels.jobs!)!;
+      expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent runtime describe'); expect(told).not.toContain('run cancel');
+      expect(runParkText(held, labels.jobs!)).toBeNull();
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }
   });
