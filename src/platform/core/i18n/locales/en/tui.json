@@ -1138,6 +1138,7 @@
   "terminal.delivery.check": "Integration check: affected files match base {base} · source {source}",
   "terminal.delivery.outOfScope": "Outside the task's declared scope ({count}): {paths}",
   "terminal.delivery.summary": "{count} files changed; +{added} / -{removed} lines",
+  "terminal.delivery.summaryOne": "1 file changed; +{added} / -{removed} lines",
   "terminal.delivery.file": "{path} | +{added} -{removed}",
   "terminal.delivery.moreFiles": "+{count} more files",
   "terminal.delivery.where": "Writes only a dedicated reference under refs/deckent/deliveries/; branches, index and working tree stay unchanged.",

@@ -1138,6 +1138,7 @@
   "terminal.delivery.check": "Uyum kontrolü: etkilenen dosyalar {base} tabanıyla aynı · kaynak {source}",
   "terminal.delivery.outOfScope": "Görevin bildirilen kapsamı dışında ({count}): {paths}",
   "terminal.delivery.summary": "{count} dosya değişti; +{added} / -{removed} satır",
+  "terminal.delivery.summaryOne": "1 dosya değişti; +{added} / -{removed} satır",
   "terminal.delivery.file": "{path} | +{added} -{removed}",
   "terminal.delivery.moreFiles": "+{count} dosya daha",
   "terminal.delivery.where": "Yalnız refs/deckent/deliveries/ altında ayrı bir referans yazılır; dallar, index ve çalışma ağacı değişmez.",

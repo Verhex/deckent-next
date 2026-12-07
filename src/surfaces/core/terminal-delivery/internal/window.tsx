@@ -11,6 +11,10 @@ import { awaitingDeliveryTargets, consentMatches, deliveredTargets, ticketOf, ty
 import WINDOW from './window.json' with { type: 'json' };
 
 /** Catalog words of the delivery window (terminal.delivery.*); `next` maps a typed error code to its next-step sentence. */
+/** A5 #12: one changed file is singular ("1 file changed"). */
+const changeSummary = (labels: Readonly<{ summary: string; summaryOne?: string }>, view: Readonly<{ files: readonly unknown[]; added: number; removed: number }>) =>
+  fillTemplate(view.files.length === 1 && labels.summaryOne ? labels.summaryOne : labels.summary, { count: view.files.length, added: view.added, removed: view.removed });
+
 export interface DeliveryWindowLabels {
   readonly permissionHints?: string; readonly permissionCard?: (path: string, before: string, after: string, command: string) => CliCardRequest;
   /** DW: `result` names every ticket of a confirmed batch with its own outcome (published, settled/refused/unknown, reason). */
@@ -21,7 +25,7 @@ export interface DeliveryWindowLabels {
   /** TESLIM-KARTI-OZET (shared renderer): a ticket's or Attempt's summary lines (`brief` leaves out what the window shows itself: title, operation,
    * files) and the block placed ABOVE an exact consent card. No shadow line exists here. */
   readonly cardSummary?: { lines(summary: DeliverySummary | null, brief: boolean, ownActions?: boolean): readonly string[]; consent(summaries: readonly (DeliverySummary | null)[]): readonly string[] };
-  readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string;
+  readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string; readonly summaryOne?: string;
   readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
   readonly working: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
@@ -701,7 +705,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   if (stage.kind === 'confirm') {
     const view = stage.waiting.view;
     rows.push(line(labels.confirmBody, { role: 'warning' }), line(view.title, { bold: true }), exact(fillTemplate(view.changes ? labels.confirmFiles : labels.confirmRef, { ref: view.resource, from: view.from, to: view.to })),
-      line(fillTemplate(labels.summary, { count: view.files.length, added: view.added, removed: view.removed })),
+      line(changeSummary(labels, view)),
       ...view.files.slice(0, WINDOW.maxFiles).map(path => exact(path)));
     if (view.files.length > WINDOW.maxFiles) rows.push(line(fillTemplate(labels.moreFiles, { count: view.files.length - WINDOW.maxFiles }), { role: 'muted' }));
     return rows;
@@ -729,7 +733,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     if (earlier.patch) rows.push(line(fillTemplate(labels.earlierPatch, { attempt, count: view.files.length, added: view.added, removed: view.removed }), { bold: true }), ...fileRows(view));
     else rows.push(line(fillTemplate(labels.heldSummary, { attempt }), { role: 'muted' }),
       ...view.outOfScope.length ? [line(fillTemplate(labels.outOfScope, { count: view.outOfScope.length, paths: view.outOfScope.join(', ') }), { role: 'warning' })] : [],
-      line(fillTemplate(labels.summary, { count: view.files.length, added: view.added, removed: view.removed })), ...fileRows(view),
+      line(changeSummary(labels, view)), ...fileRows(view),
       ...(view.summary !== undefined && labels.cardSummary ? labels.cardSummary.lines(view.summary, true, true) : []).map(value => line(value)));
   // DW round 7: once a ticket exists or an enqueue is held, the direct preview's consent and "where" never show.
   } else if (preview && !entry.queue && !request) {
@@ -737,7 +741,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     // R9p: only a preview that ran the integration check has a base and source to name (an already-delivered one does not).
     if (preview.source) rows.push(line(fillTemplate(labels.check, { base: preview.base.slice(0, 12), source: preview.source }), { role: 'success' }));
     if (preview.outOfScope.length) rows.push(line(fillTemplate(labels.outOfScope, { count: preview.outOfScope.length, paths: preview.outOfScope.join(', ') }), { role: 'warning' }));
-    rows.push(line(fillTemplate(labels.summary, { count: preview.files.length, added: preview.added, removed: preview.removed })), ...fileRows(preview));
+    rows.push(line(changeSummary(labels, preview)), ...fileRows(preview));
     // DW: a fresh step's yes/no (what a yes writes, that a no writes nothing) is never a held command's: its effect may already have happened.
     if (!delivered && !entry.uncertain) {
       // A queue preview's y prepares a queue ticket only (its Attempt, branch and re-attempt setting read again when it starts); publication and adoption ask their own cards.
@@ -750,7 +754,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     }
   }
   if (stage.kind === 'working' || stage.kind === 'adopting') rows.push(line(stage.kind === 'working' ? labels.working : labels.adopting, { role: 'accent' }));
-  if (delivered) rows.push(exact(fillTemplate(preview?.workingTree || delivered.application === 'working-tree' ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId, scope: target.scopeId, run: target.runId, task: target.taskId }), { role: 'success' }));
+  if (delivered) rows.push(exact(fillTemplate(preview?.workingTree || delivered.application === 'working-tree' ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId, scope: target.scopeId, run: shortId(target.runId), task: target.taskId }), { role: 'success' })); // A5 #12: the Run's 8-character head
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {
     rows.push(line(adoption ? labels.heldAdopt : fillTemplate(labels.adoptPrompt, { commit: delivered.commit.slice(0, 12) }), { bold: true }));
