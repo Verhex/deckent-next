@@ -7,6 +7,7 @@ import { hasLiveWork } from '#domain/index.js';
 import { briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
 import { runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
+import { runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
@@ -14,6 +15,7 @@ const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale
 
 type TaskView = RunView['tasks'][number];
 type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
+type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
   const phases: Readonly<Record<TaskView['phase'], () => string>> = {
@@ -48,12 +50,14 @@ function exclusionLines(exclusions: Exclusions, locale: Locale, verbose: boolean
 /** f3: what happens to a lost worker's task follows the recovery mode the Run froze at admission (absent: none frozen, recovery off). */
 const unresolvedRecoveryText = (mode: RunView['recoveryMode'], locale: Locale) => mode === 'live' ? t('recovery.unresolved.live', {}, locale)
   : mode === 'shadow' ? t('recovery.unresolved.shadow', {}, locale) : t('recovery.unresolved.off', {}, locale);
-function taskLines(run: RunView, task: TaskView, models: InspectData['models'], locale: Locale, verbose: boolean): string[] {
+function taskLines(run: RunView, task: TaskView, models: InspectData['models'], locale: Locale, verbose: boolean, approvals: readonly ApprovalLeft[]): string[] {
   const brief = renderBriefLines(task.taskBrief, task.resultBrief, locale, { scope: run.scopeId, run: run.runId, task: task.id });
   // With a result, the brief's last line is its delivery line: it closes the task block (request → result → acceptance evidence → delivery).
   const delivery = task.resultBrief ? brief.splice(-1) : [];
   return [t('cli.run.inspect.task', { task: task.id, kind: task.kind }, locale), ...brief,
     t('cli.run.inspect.stateLabel', { phase: task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : phaseText(task.phase, locale) }, locale),
+    ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
+      return row.expired ? t('cli.run.inspect.approvalExpired', { approval }, locale) : t('cli.run.inspect.approvalUnanswered', { approval }, locale); }) : []),
     ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
     ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale)] : []),
@@ -98,7 +102,7 @@ function cancelledBeforeLaunch(run: RunView): boolean {
   return run.tasks.some(task => task.phase === 'cancelled') && run.tasks.every(task => !hasLiveWork(task)
     && (task.phase !== 'cancelled' || (task.cancellation?.reason === 'prevented-before-launch' && !waiting.has(task.id))));
 }
-export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = []): string {
+export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = [], approvals: readonly ApprovalLeft[] = []): string {
   const run = data.run;
   if (!run) return '';
   const runShown = verbose ? run.runId : shownId(run.runId);
@@ -122,10 +126,12 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_NOT_CONFIGURED' ? [t('error.EXECUTION_NOT_CONFIGURED.next', { run: runShown, scope: run.scopeId, revision: run.revision }, locale)] : []),
     // S6R-6: the hold (own park or overlay) in words — a system note is its catalog text with the case reference and next step, never the raw code.
     ...holdLines(run, locale),
+    // L3: a dependency-failed park cannot resume; its next step is close, then a new /do.
+    ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
     !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),
-    ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose)),
+    ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose, approvals)),
     ...(verbose ? [
       ...(run.authority ? [t('cli.run.inspect.authority', { record: run.authority.decision.eventId, sequence: run.authority.decision.sequence, approval: run.authority.approval?.approvalId ?? '-' }, locale)] : []),
       ...(run.costReport ? [renderCostSummary(run.costReport, locale)] : []),

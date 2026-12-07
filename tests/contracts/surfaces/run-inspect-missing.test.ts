@@ -1,4 +1,5 @@
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
 import { expect, it } from 'vitest';
 import { main } from '#surfaces/index.js';
 import { resolveProductPaths } from '#platform/index.js';
@@ -18,10 +19,21 @@ it.each([['en', 'No recorded Run found: nope.'], ['tr', 'Kayıtlı iş bulunamad
   expect(await main(['run', 'inspect', '--scope', 's', '--id', 'nope', '--lang', lang, '--json'], j.context)).toBe(1);
   expect(j.out.join('')).toBe(''); expect(j.err.join('')).toContain('RUN_NOT_FOUND'); expect(j.err.join('')).toContain(message);
 });
-it('still prints an existing Run with exit 0', async () => {
+it('still prints an existing Run with exit 0; a dependency-failed Run names the cause of an unanswered worker approval and close, then /do (L2, L3)', async () => {
   const h = harness(run);
   expect(await main(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'en'], h.context)).toBe(0);
   expect(h.out.join('')).toContain('recorded revision'); expect(h.err.join('')).toBe('');
+  const failed = { ...run, runId: '9c7f9e72-0000-4000-8000-000000000001', scopeId: 's', state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 },
+    tasks: [{ id: 't', kind: 'custom', phase: 'failed', profile: { id: 'p', version: 1 }, acceptanceCriteria: [], unresolvedEffects: false }] };
+  const left = [{ taskId: 't', approvalId: '42ada168-0000-4000-8000-000000000002', expired: true }, { taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false }, { taskId: 'other', approvalId: '6', expired: true }];
+  const en = renderRunInspect({ run: failed } as never, 'en', false, [], left), tr = renderRunInspect({ run: failed } as never, 'tr', false, [], left);
+  expect(en).toContain('Cause: tool approval 42ada168 expired before anyone answered it; nothing ran.');
+  expect(en).toContain('Cause: tool approval 51bb0000 was not answered before the worker stopped waiting.'); expect(en).not.toContain('tool approval 6 ');
+  expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then start the work again with a new /do.');
+  expect(tr).toContain('Neden: 42ada168 araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.');
+  expect(tr).toContain('`deckent run close --scope s --id 9c7f9e72` ile kapatın');
+  // A running task's waiting approval is not a cause.
+  expect(renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [], left)).not.toMatch(/Cause:|run close/u);
 });
 
 

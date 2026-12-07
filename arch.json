@@ -4152,7 +4152,8 @@
         "src/platform/core/common",
         "src/surfaces/core/recovery-text",
         "src/engine/core/config",
-        "src/surfaces/core/terminal-ledger"
+        "src/surfaces/core/terminal-ledger",
+        "src/surfaces/core/cli-approval"
       ],
       "plan": "SURFACES",
       "ink": false

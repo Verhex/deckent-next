@@ -12,6 +12,8 @@
   "cli.run.inspect.cancelNoWorker": "  Cancellation: request recorded; no worker was started for the cancelled work (stopped before launch).",
   "cli.run.inspect.cancelAbsent": "  Cancellation: no request recorded.",
   "cli.run.inspect.unresolved": "  Worker outcome not confirmed: deckent could not confirm whether the worker stopped or what it changed. The task stays held; nothing is accepted or released on its word. While it runs, the runtime service checks the worker again.",
+  "cli.run.inspect.approvalExpired": "  Cause: tool approval {approval} expired before anyone answered it; nothing ran.",
+  "cli.run.inspect.approvalUnanswered": "  Cause: tool approval {approval} was not answered before the worker stopped waiting.",
   "cli.run.cancel.heading": "Run {run} | cancellation request recorded | command {command}",
   "cli.run.cancel.outcome": "  Task {task} / attempt {attempt}: {status}",
   "cli.run.cancel.terminal": "process exit recorded",

@@ -94,6 +94,14 @@ async function scan(list: (input: unknown) => Promise<unknown>, scopeId: string,
   return { records: readableApprovals(raw, Date.now()), truncated: true, raw };
 }
 
+/** L2: the undecided worker tool approvals of one Run's tasks (the same bounded scan as `approvals list`), each with whether it expired:
+ * an expired record has no decision, so its call never ran; one still waiting proves nothing about the call. */
+export async function workerApprovalsLeft(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string, runId: string) {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.flatMap(record => { const origin = 'origin' in record.request ? record.request.origin : undefined;
+    return origin?.identity.runId === runId && record.status !== 'decided' ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !isPending(record, now) }] : []; });
+}
+
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {
   if (args.action === 'inspect' || args.action === 'renew') throw missingInput(args.action, locale);
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, sinks = sinksOf(context), list = context.listApprovals;

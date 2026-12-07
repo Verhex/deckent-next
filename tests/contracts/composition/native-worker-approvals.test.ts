@@ -206,9 +206,14 @@ it('K23 the bridge deadline before the card TTL still expires durably and overri
   try {
     const deadline = new AbortController(), write = f.propose('expired-output', 'src/expired.ts', deadline.signal), card = await f.pending();
     expect(card.request.expiresAt).toBeGreaterThan(Date.now());
+    // L2: `run inspect` reads the Run's undecided worker approvals from the store; only an expired record proves its call never ran.
+    const { workerApprovalsLeft } = await import('#surfaces/core/cli-approval/index.js');
+    const left = () => workerApprovalsLeft(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope', 'worker-run');
+    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: false }]);
     deadline.abort(new DOMException('bridge deadline', 'TimeoutError'));
     expect((await write).outcome).toMatchObject({ status: 'error', text: expect.stringContaining('cancelled') });
     expect(await f.client.inspectApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: card.request.approvalId })).toMatchObject({ status: 'expired' });
+    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: true }]);
     expect(f.port.terminalFailure?.()).toBe('approval-expired');
     const gate = nativeWorkerToolGate(f.port, new AbortController().signal);
     expect(nativeWorkerProcessResult({ reason: 'exit', limit: null, stdoutTruncated: false, stderrTruncated: false }, false, false,

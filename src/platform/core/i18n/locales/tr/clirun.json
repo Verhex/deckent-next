@@ -12,6 +12,8 @@
   "cli.run.inspect.cancelNoWorker": "  İptal: istek kaydedilmiş; iptal edilen iş için hiçbir işçi başlatılmadı (başlatılmadan durduruldu).",
   "cli.run.inspect.cancelAbsent": "  İptal: istek kaydedilmemiş.",
   "cli.run.inspect.unresolved": "  işçi sonucu doğrulanmadı: deckent işçinin durup durmadığını ya da neyi değiştirdiğini doğrulayamadı. Görev bekletiliyor; onun sözüyle hiçbir şey kabul edilmez ya da serbest bırakılmaz. Çalışırken deckent servisi işçiyi yeniden kontrol eder.",
+  "cli.run.inspect.approvalExpired": "  Neden: {approval} araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.",
+  "cli.run.inspect.approvalUnanswered": "  Neden: {approval} araç onayı, işçi beklemeyi bırakmadan önce cevaplanmadı.",
   "cli.run.cancel.heading": "İş {run} | iptal isteği kaydedildi | komut {command}",
   "cli.run.cancel.outcome": "  Görev {task} / deneme {attempt}: {status}",
   "cli.run.cancel.terminal": "süreç çıkışı kaydedildi",
