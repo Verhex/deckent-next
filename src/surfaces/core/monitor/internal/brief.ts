@@ -33,7 +33,7 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
       t('monitor.brief.acceptance', { value: task.acceptance ? safe(task.acceptance) : missing }, locale),
       t('monitor.brief.profile', { value: task.profile ? short(`${safe(task.profile.id)}@${task.profile.version}`) : missing }, locale),
       t('monitor.brief.model', { value: task.model ? `${safe(task.model.channelId)}/${safe(task.model.modelId)}` : missing }, locale),
-      t('monitor.brief.effort', { value: task.effort ? safe(task.effort) : missing }, locale),
+      task.effort ? t('monitor.brief.effort', { value: safe(task.effort) }, locale) : t('monitor.brief.effortDefault', {}, locale), // B4 F5: none requested is the class default, not a gap
       t('monitor.brief.context', { value: task.contextRefs.length ? task.contextRefs.map(ref => short(`${safe(ref.id)}@${ref.version} (${ref.sha256})`)).join(', ') : missing }, locale));
     // S4B-5: the memory part frozen at admission (only when one was sent), recognised by the id admission gives it (a template's own part could share the prefix).
     const memory = task.contextRefs.filter(ref => MEMORY_PART.test(ref.id));
@@ -47,7 +47,8 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
     else {
       lines.push(t('monitor.human.reportMissing', {}, locale), t('monitor.brief.openIssues', { value: missing }, locale));
     }
-    const receipts = result.runDelivery?.receipts ?? (result.runDelivery ? [result.runDelivery] : []);
+    // A5 #16, B4 F5: the settled delivery once: the latest receipt by stage (the aggregate), not the candidate step it came through.
+    const receipts = result.runDelivery ? [result.runDelivery] : [], landed = ['delivered', 'adopted'].includes(result.runDelivery?.state ?? '');
     for (const receipt of receipts) lines.push(t('monitor.brief.runReceipt', { state: deliveryLabel(receipt.state, locale), command: receipt.commandId ? short(safe(receipt.commandId)) : missing,
       target: receipt.targetRef ? short(safe(receipt.targetRef)) : missing, commit: receipt.commit ? short(receipt.commit) : missing }, locale));
     if (result.failedTests) {
@@ -59,7 +60,7 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
       // A4: an accepted, undelivered result names /deliver and a filled read-only review command (the CLI delivery itself takes three id-chained steps).
       : result.deliveryOutlook === 'awaiting-delivery' ? (ids ? t('monitor.brief.deliveryAwaitingNext', { scope: safe(ids.scope), run: short(safe(ids.run)), task: safe(ids.task) }, locale) : t('monitor.brief.deliveryAwaiting', {}, locale)) : null;
     if (result.dismissalUnread && !receipts.length) lines.push(t('monitor.brief.dismissalUnread', { code: result.dismissalUnread }, locale));
-    lines.push(receipts.length ? t('monitor.brief.attribution', {}, locale) : outlook ?? t('monitor.brief.deliveryMissing', {}, locale));
+    lines.push(landed ? t('monitor.brief.attributionLanded', {}, locale) : receipts.length ? t('monitor.brief.attribution', {}, locale) : outlook ?? t('monitor.brief.deliveryMissing', {}, locale));
   }
   return lines;
 }
