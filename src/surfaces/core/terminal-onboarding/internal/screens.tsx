@@ -143,7 +143,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       if (connection) {
         const answered = await session.answer('work:kind', { connection: connection.id });
         if (answered.snapshot.plan.stages.some(row => row.id === 'work:kind' && row.reason.code === 'setup.work.governedUseBlocked')) continue;
-        await session.finish(step);
+        await session.finish(step, true);
         // R8f: choosing the subscription also confirms the worker-ready writes (one card, not two in a row); a refusal leaves the ready card to show.
         const ready = session.model().steps[0];
         const settled = ready?.kind === 'ready' ? await settleOnboardingReady(port, ui, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
@@ -152,7 +152,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
           // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
           ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.result', { cli: connection.provider }, locale)}\n`);
           await session.finishFolded(ready);
-        }
+        } else session.unfold();
         continue;
       }
       const changing = choice.id === 'change';

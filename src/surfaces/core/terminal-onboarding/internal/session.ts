@@ -54,7 +54,7 @@ const awaitedImage = (snapshot: OnboardingSnapshot, steps: readonly OnboardingSt
 export const firstSignedInHost = (snapshot: OnboardingSnapshot): string | null => snapshot.hosts.find(row => row.cli === 'found' && row.login === 'found')?.id ?? null;
 /** One answer/apply at a time. Reobserve changes applicability, while the answered prefix remains counted. */
 export function createOnboardingSession(port: OnboardingPort, initial: OnboardingSnapshot, revisit = false, focus?: OnboardingFocus, signal?: AbortSignal) {
-  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0, folding = 0;
+  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0, folding = 0, pendingFold = false;
   const deferred = new Set<string>();
   const model = (): OnboardingPresentation => {
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
@@ -64,7 +64,7 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
     // Acceptance walk A3 (E9): a work card that offers a connected subscription also confirms the ready writes (R8f, one card) and needs no image
     // card, so neither is counted as a step of its own that the counter then skips. "Change" to a host CLI adds them back (the total may grow).
     const offersSubscription = steps.some(row => row.kind === 'work') && !snapshot.admittedProviders?.length && (snapshot.connections ?? []).some(row => !row.governedUse);
-    const foldsReady = Number(offersSubscription && steps.some(row => row.kind === 'ready')), image = awaitedImage(snapshot, steps);
+    const foldsReady = Number((offersSubscription || pendingFold) && steps.some(row => row.kind === 'ready')), image = awaitedImage(snapshot, steps);
     // A subscription connected during this session (the model card's provider step) folds steps already counted: the total comes down by exactly them.
     const fold = foldsReady + (offersSubscription ? image : 0); shown = Math.max(0, shown - Math.max(0, fold - folding)); folding = fold;
     const remaining = steps.length - foldsReady + (offersSubscription ? 0 : image), total = Math.max(shown, completed.length - folded + remaining);
@@ -83,9 +83,12 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
   const refresh = async () => { snapshot = await port.observe(answers); return settle(); };
   return { model, refresh, settle,
     answer: async (stage: string, value: unknown) => { answers[stage] = value; return refresh(); },
-    finish: async (step: OnboardingStep) => { completed = [...completed, step.id]; return refresh(); },
+    /** `foldsNext`: this card's answer also confirms the ready step that follows (a subscription choice), which stays uncounted until it settles. */
+    finish: async (step: OnboardingStep, foldsNext = false) => { completed = [...completed, step.id]; pendingFold = foldsNext; return refresh(); },
     /** A step settled by the card before it (the ready writes a subscription choice confirms): done, but not a step of its own in the count. */
-    finishFolded: async (step: OnboardingStep) => { completed = [...completed, step.id]; folded += 1; return refresh(); },
+    finishFolded: async (step: OnboardingStep) => { completed = [...completed, step.id]; folded += 1; pendingFold = false; return refresh(); },
+    /** The folded step did not settle (the person stopped at a notice): it is a card of its own again and counts (the total may grow). */
+    unfold: () => { pendingFold = false; return model(); },
     defer: async (step: OnboardingStep) => {
       await port.assertPerson(); await port.defer(step.id, snapshot.plan.planDigest); deferred.add(step.id); completed = [...completed, step.id]; return model();
     },

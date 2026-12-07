@@ -211,6 +211,17 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   const midway = createOnboardingSession({ ...port, observe: async () => offered } as OnboardingPort, before);
   expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 3]);
   const connectedNow = await midway.refresh(); expect([connectedNow.completed + 1, connectedNow.total]).toEqual([1, 2]);
+  // The subscription choice keeps the ready step it confirms folded until it settles: no recount in between raises the total (no 3/4 then 5/5).
+  const op = (id: string, operation: string) => ({ ...stage(id, 'ready'), operation: { id: operation, version: 1, input: {} } });
+  const both = { ...offered, plan: { ...offered.plan, stages: [stage('execution:worker', 'done'), stage('work:kind', 'needs-answer'), op('execution:worker-settings', 'config.set'), op('work:pool', 'work.pool'), stage('coding:first-commit', 'ready')] } };
+  let now: OnboardingSnapshot = both; const folding = createOnboardingSession({ ...port, observe: async () => now } as OnboardingPort, both);
+  const start = folding.model(), work = start.steps.find(row => row.kind === 'work')!;
+  expect(start.steps.map(row => row.kind)).toEqual(expect.arrayContaining(['work', 'ready']));
+  now = { ...both, plan: { ...both.plan, stages: both.plan.stages.map(row => row.id === 'work:kind' ? stage('work:kind', 'done') : row) } };
+  const afterWork = await folding.finish(work, true); expect(afterWork.total).toBe(start.total);
+  now = { ...now, plan: { ...now.plan, stages: now.plan.stages.map(row => ['execution:worker-settings', 'work:pool'].includes(row.id) ? stage(row.id, 'done') : row) } };
+  const afterReady = await folding.finishFolded(afterWork.steps.find(row => row.kind === 'ready')!);
+  expect([afterReady.completed + 1, afterReady.total]).toEqual([start.total, start.total]);
   // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
   // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and
   // writes no pool and completes nothing in this interaction; Ctrl+C ends the session the same way.
