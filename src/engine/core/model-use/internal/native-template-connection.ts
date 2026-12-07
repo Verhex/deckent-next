@@ -1,6 +1,6 @@
 import { configuredInvocationProfiles } from '#engine/core/provider-catalog/index.js';
 import { isDeepStrictEqual } from 'node:util';
-import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
+import { NATIVE_CLI_HEADLESS_ADAPTER_ID, isCandidateSelector, resolveTaskWorkClass, resolveWorkClassCandidates, type ExecutionRegistry } from '#domain/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition, type NativeCliWorkerBinding } from '#capabilities/index.js';
 import { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
 import { ErrorRegistry, type DeckentConfig } from '#platform/index.js';
@@ -46,4 +46,13 @@ export async function connectedModelProfile(config: DeckentConfig, scopeId: stri
       return { profileDigest: modelInvocationProfileDigest(profile), definition: nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition) };
   }
   return null;
+}
+/** F4 (BeUser A3): the models a native kind may run on this login: its bound model first, then every work class's candidate on the channel. */
+export async function nativeWorkerModels(config: DeckentConfig, scopeId: string, binding: NativeCliWorkerBinding, registry: ExecutionRegistry, channelId: string) {
+  const bound = configuredInvocationProfiles(config).find(profile => profile.scopeId === scopeId && modelInvocationProfileDigest(profile) === binding.profileDigest);
+  const catalog = bound?.reference.providerId === channelId ? await new ModelBindingApplication({ read: async () => config.provider_catalog }).inspect(bound.reference) : null;
+  const { policy } = resolveTaskWorkClass('small', undefined, registry.workClasses);
+  const candidates = policy.classes.flatMap(workClass => resolveWorkClassCandidates(policy, workClass)?.candidates ?? [])
+    .flatMap(row => !isCandidateSelector(row) && row.channelId === channelId ? [row.modelId] : []);
+  return [...new Set([...catalog?.status === 'declared' ? [catalog.definition.model.nativeId] : [], ...candidates])].map(modelId => ({ channelId, modelId }));
 }

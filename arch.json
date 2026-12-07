@@ -5574,6 +5574,7 @@
     },
     "src/engine/core/model-use": {
       "dependencies": [
+        "src/domain/core/run",
         "src/capabilities/core/native-agent-execution",
         "src/platform/core/errors",
         "src/domain/core/project-attachment",

@@ -1,5 +1,5 @@
 import { executionRegistrySchema } from '#domain/index.js';
-import { inspectWorkerReadiness, composeModelRolePolicy, connectedModelProfile } from '#engine/index.js';
+import { inspectWorkerReadiness, composeModelRolePolicy, connectedModelProfile, nativeWorkerModels } from '#engine/index.js';
 import { compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -20,11 +20,15 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
         const connection = await connectedModelProfile(config, scopeId, binding.data, model);
         if (!connection) return false;
         // #192 gap 2: a worker spends the login as the person's AI actor, so a consent without `ai` would refuse the Run (HEADLESS_DELEGATION_REFUSED).
-        const classes: readonly string[] = (connection.definition.delegatedUse as { classes?: readonly string[] } | null)?.classes ?? [];
-        if (!classes.includes('ai')) return { ready: false, code: 'HEADLESS_DELEGATION_REFUSED',
-          // Only the examined model on this login changes (its own consent plus `ai`); another model's consent is not rewritten by a pull.
-          cli: ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', model.channelId, '--model', model.modelId, '--executable', connection.definition.executable,
-            '--config-dir', connection.definition.configDir, '--delegate', ['ai', 'system'].filter(value => value === 'ai' || classes.includes(value)).join(',')] };
+        // F4: every model the kind may run needs it (the bound model first), and the repair names that model; another model's consent is never rewritten by it.
+        const models = await nativeWorkerModels(config, scopeId, binding.data, registry.data, model.channelId);
+        for (const examined of models.some(row => row.modelId === model.modelId) ? models : [...models, model]) {
+          const found = examined.modelId === model.modelId ? connection : await connectedModelProfile(config, scopeId, binding.data, examined);
+          const classes: readonly string[] = (found?.definition.delegatedUse as { classes?: readonly string[] } | null)?.classes ?? [];
+          if (found && !classes.includes('ai')) return { ready: false, code: 'HEADLESS_DELEGATION_REFUSED',
+            cli: ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', examined.channelId, '--model', examined.modelId, '--executable', found.definition.executable,
+              '--config-dir', found.definition.configDir, '--delegate', ['ai', 'system'].filter(value => value === 'ai' || classes.includes(value)).join(',')] };
+        }
         return await inspectNativeStateCustody(connection.definition, options.env) === 'outside-installation'
           ? { ready: false, code: 'HEADLESS_STATE_OUTSIDE_INSTALLATION', cli: ['deckent', 'models', 'login', '--connection', model.channelId] } : true;
       }, targetKind);

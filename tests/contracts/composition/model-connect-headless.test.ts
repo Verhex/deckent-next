@@ -474,6 +474,17 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--model', smallModel,
         '--executable', executable, '--config-dir', configDir, '--delegate', 'ai,system'] });
     await consent(['ai', 'system']);
+    // F4 (BeUser A3): the bound model the kind runs needs `ai` too; the repair names that model, never only the small candidate.
+    const boundModel = codexSeed.recommendedActivations[0]!.modelIds[0]!;
+    expect(boundModel).not.toBe(smallModel);
+    const boundConsent = (delegate: ('ai' | 'system')[]) => connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId: `f4-bound-${delegate.join('-')}`, scopeId: 'scope',
+      connection: stage.cli![6]!, model: { nativeId: boundModel }, cli: { executable, configDir }, delegate }, options);
+    await boundConsent(['system']);
+    const boundOnly = await wired.observeSetup(h.f.project, options);
+    expect(planSetup(boundOnly.observation, { schemaVersion: 2, values: {} }, boundOnly.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked',
+      reason: { params: { code: 'HEADLESS_DELEGATION_REFUSED' } }, cli: ['deckent', 'models', 'connect', '--scope', 'scope', '--connection', stage.cli![6], '--model', boundModel,
+        '--executable', executable, '--config-dir', configDir, '--delegate', 'ai,system'] });
+    await boundConsent(['ai', 'system']);
     // REVISE 4011: one waiting model does not stop the others: every selected target reaches its own result, and each open one keeps its own step.
     const both = vi.spyOn(modelConnect, 'connectConfiguredModel');
     both.mockResolvedValueOnce({ status: 'approval-pending', approval: { approvalId: 'approval-4011', keyPath: 'provider_catalog', layer: 'project' } } as never);
