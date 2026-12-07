@@ -19,7 +19,7 @@ const roots: string[] = [];
 /** alpha.55.1: an apply writes the protected `admission` root, so these cases run as the witnessed person at a terminal. */
 const person = { witness: { attest: async () => true } };
 /** alpha.55.1: `init registry --apply` writes the protected `admission` root — refused off a person's terminal (a pipe, `--json`), applied on one,
- * whose text output is the heading, then the result document. */
+ * whose text output is the heading and a one-line summary (the record: `--preview --json`). */
 const onTerminal = <T extends object>(context: T, write: (text: string) => void) => ({ ...context, stdin: { isTTY: true }, stdout: { isTTY: true, columns: 120, write } });
 const refusedOffTerminal = async (path: string, run: () => Promise<number>, stderr: () => string) => {
   const before = await readFile(path, 'utf8'); expect(await run()).not.toBe(0); expect(stderr()).toContain('AUTHORITY_WITNESS_REQUIRED'); expect(await readFile(path, 'utf8')).toBe(before);
