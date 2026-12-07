@@ -117,5 +117,6 @@
   "cli.run.report.channelColumns": "Kanal|Deneme|Ölçülen API (USD)|API ölçülmedi|Ölçülen abonelik çağrısı",
   "cli.run.report.channelEvidence": "Yalnız görülebilen denemeler; ölçülen tarife maliyeti sağlayıcı faturası değildir. Eksik abonelik sayıları bilinmiyor kalır. Fatura dönemi veya sıfırlama varsayılmaz.",
   "cli.run.refused.title": "Reddedilen istekler (en yeni {count}, iş oluşturulmadı):",
-  "cli.run.refused.row": "  {ago} · {code} · {title}"
+  "cli.run.refused.row": "  {ago} · {code} · {title}",
+  "cli.run.refused.outcomeUnknownNext": "  BRAIN_OUTCOME_UNKNOWN: planlama çağrısı doğrulanmış bir yanıt almadı; iş oluşturulmadı ve hiçbir şey çalışmadı. İsteği /do (ya da deckent do) ile yeniden gönderin."
 }

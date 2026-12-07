@@ -698,6 +698,7 @@
   "error.BRAIN_OUTPUT_INVALID": "The model's plan failed validation at stage {stage}. No Run was created. Next: send the request again in shorter, plainer words, or choose a stronger Brain model in /model.",
   "error.BRAIN_OUTPUT_TRUNCATED": "Planning used its completion budget ({maxCompletionTokens} tokens) without an answer. Increase brain_planner.maxCompletionTokens within the model profile and context limits, or select brain_planner.reasoning=off if the model supports it. Submit a new request. No Run was created.",
   "error.BRAIN_OUTCOME_UNKNOWN": "The planning invocation has no confirmed response. Inspect its receipt before continuing; no automatic retry.",
+  "error.BRAIN_OUTCOME_UNKNOWN.receipt": "The planning call {invocation} got no confirmed answer, so no plan was made and nothing ran; deckent does not retry it by itself. Read its record: {command}. Then send the request again with /do.",
   "error.BRAIN_CANCELLED": "Planning was cancelled. No Run was admitted. Provider effects remain subject to invocation settlement.",
   "error.BRAIN_SAME_TURN_REFUSED": "The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.",
   "brain.sameTurn.readRefused": "The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.",

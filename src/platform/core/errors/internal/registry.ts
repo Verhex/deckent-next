@@ -184,7 +184,15 @@ function siwcCustodyMessage(p: Params, l: Locale): string {
   return reason === 'profile-unresolved' ? t('siwc.custody.profileRequired', p, l) : reason === 'cleanup-pending' ? t('siwc.custody.cleanupPending', p, l)
     : reason === 'non-person-owner' ? t('siwc.custody.nonPersonOwner', p, l) : t('error.SIWC_STORE_NOT_PERSONAL', p, l);
 }
+/** F5: a planning call with no confirmed response names the exact read of its receipt and the next step; a record without its identity keeps the plain text. */
+function brainOutcomeUnknownMessage(p: Params, l: Locale): string {
+  const { scope, invocation, provider, providerVersion, model, modelVersion } = p;
+  if (![scope, invocation, provider, model].every(value => typeof value === 'string') || typeof providerVersion !== 'number' || typeof modelVersion !== 'number') return t('error.BRAIN_OUTCOME_UNKNOWN', p, l);
+  const query = JSON.stringify({ schemaVersion: 2, scopeId: scope, invocationId: invocation, reference: { providerId: provider, providerVersion, modelId: model, modelVersion } });
+  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' '${query.replaceAll("'", "'\\''")}' | deckent models invocation --input -` }, l);
+}
 const coreDefinitions: ErrorDefinitions = errorTable('core', {
+  BRAIN_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: brainOutcomeUnknownMessage(p, l) }) },
   SIWC_ACCOUNT_STILL_CONNECTED: { category: 'error', render: (p, l) => ({ message: t('siwc.account.signOutFirst', p, l) }) },
   SIWC_USAGE_UNAVAILABLE: { category: 'error', render: (p, l) => ({ message: t('siwc.usageUnavailable', p, l) }) },
   SIWC_SERVICE_UNAVAILABLE: { category: 'error', render: (p, l) => ({ message: t('siwc.serviceUnavailable', p, l) }) },
@@ -494,7 +502,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     ? t('error.BRAIN_GRAPH_INVALID.unusableKind', { ...p, detail: workerKindIssues(p, l) }, l)
     : p['rule'] === 'TASK_KIND_NOT_REGISTERED' && typeof p['kinds'] === 'string' ? t('error.BRAIN_GRAPH_INVALID.kind', p, l) : t('error.BRAIN_GRAPH_INVALID', p, l) }) },
 }, plainErrors('error.', {
-  BRAIN_PROVIDER_REJECTED: 'error', BRAIN_OUTCOME_UNKNOWN: 'error', BRAIN_CANCELLED: 'error', RUN_ADMISSION_NOT_CONFIGURED: 'error', RUN_STORE_CORRUPT: 'error',
+  BRAIN_PROVIDER_REJECTED: 'error', BRAIN_CANCELLED: 'error', RUN_ADMISSION_NOT_CONFIGURED: 'error', RUN_STORE_CORRUPT: 'error',
   RUN_PROPOSAL_BUDGET_SCOPE: 'error', RUN_PROPOSAL_BUDGET_CURRENCY: 'error', RUN_PROPOSAL_VERSION: 'error', RUN_PROPOSAL_GRAPH_INVALID: 'error',
   RUN_PROPOSAL_INVALID: 'error', RUN_PROPOSAL_PERMISSION_UNKNOWN: 'error', RUN_PROPOSAL_BUDGET_MISSING: 'error',
 }), {

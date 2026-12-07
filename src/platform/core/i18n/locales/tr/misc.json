@@ -698,6 +698,7 @@
   "error.BRAIN_OUTPUT_INVALID": "Model planı {stage} aşamasında doğrulanamadı. İş oluşturulmadı. Sonraki adım: isteği daha kısa ve sade sözlerle yeniden gönderin ya da /model içinde daha güçlü bir Brain modeli seçin.",
   "error.BRAIN_OUTPUT_TRUNCATED": "Planlama, yanıt üretmeden tamamlama bütçesini ({maxCompletionTokens} token) tüketti. Model profili ve bağlam sınırları içinde brain_planner.maxCompletionTokens değerini artırın veya model destekliyorsa brain_planner.reasoning=off seçin. Yeni bir istek gönderin. İş oluşturulmadı.",
   "error.BRAIN_OUTCOME_UNKNOWN": "Planlama çağrısının doğrulanmış yanıtı yok. Devam etmeden makbuzunu inceleyin; otomatik tekrar yapılmaz.",
+  "error.BRAIN_OUTCOME_UNKNOWN.receipt": "{invocation} planlama çağrısı doğrulanmış bir yanıt almadı; plan yapılmadı ve hiçbir şey çalışmadı. deckent bunu kendiliğinden tekrarlamaz. Kaydını okuyun: {command}. Sonra isteği /do ile yeniden gönderin.",
   "error.BRAIN_CANCELLED": "Planlama iptal edildi. Hiçbir iş başlatılmadı. Sağlayıcı etkileri çağrı uzlaştırmasına tabidir.",
   "error.BRAIN_SAME_TURN_REFUSED": "Bu sohbet turunda plan tamamlanamadı. Bu öneriyle iş başlatılmadı. İsteğinizi sohbette yeniden yazın veya ayrı bir plan için /do kullanın.",
   "brain.sameTurn.readRefused": "Sistem bu sohbetin kayıtlı yanıtına erişimi doğrulayamadı. Plan onaya sunulmadı ve iş başlamadı. Ayrı bir plan istemek için /do kullanın.",

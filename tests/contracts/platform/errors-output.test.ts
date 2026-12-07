@@ -61,6 +61,11 @@ describe('errors, output and locale public contracts', () => {
     expect(exitCodeFor(ErrorRegistry.createError('CLI_USAGE'))).toBe(2);
     expect(exitCodeFor(ErrorRegistry.createError('CONFIG_FILE_INVALID'))).toBe(78);
     expect(exitCodeFor(new DeckentError('CUSTOM', 'detail'))).toBe(1);
+    // F5 (BeUser A3): a planning call with no confirmed response names the exact receipt read and the next step; without its identity the plain text stays.
+    const unknown = ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN', { params: { scope: 'proje', invocation: "inv-1'x", provider: 'codex-cli-subscription', providerVersion: 1, model: 'gpt-6.2-sol', modelVersion: 1 } });
+    expect(unknown.localize?.('en').message).toBe(`The planning call inv-1'x got no confirmed answer, so no plan was made and nothing ran; deckent does not retry it by itself. Read its record: printf '%s' '{"schemaVersion":2,"scopeId":"proje","invocationId":"inv-1'\\''x","reference":{"providerId":"codex-cli-subscription","providerVersion":1,"modelId":"gpt-6.2-sol","modelVersion":1}}' | deckent models invocation --input -. Then send the request again with /do.`);
+    expect(unknown.localize?.('tr').message).toContain('| deckent models invocation --input -. Sonra isteği /do ile yeniden gönderin.');
+    expect(ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN').localize?.('en').message).toBe(t('error.BRAIN_OUTCOME_UNKNOWN', {}, 'en'));
   });
   it('KG14 H1: the coded-error brand passes both twins, a subclass and a separately distributed copy; a wire or spoofed { code } does not', () => {
     class Twin extends DomainCodedError<'TWIN_REFUSED'> {}
