@@ -348,7 +348,13 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
   // I-S6 J1 delta: a person sees "already exists, nothing written" for `current`, never "created".
   for (const [locale, said, never] of [['en', 'already exists and matches this request', 'registry created'], ['tr', 'zaten var ve bu istekle aynı', 'kabul kaydı oluşturuldu']] as const) {
     output = ''; expect(await main([...args, '--apply', '--lang', locale], terminal), error).toBe(0); expect(output).toContain(said); expect(output).not.toContain(never);
+    expect(output).toContain('deckent init pool --scope s --preview'); expect(output).not.toContain('<id>'); // acceptance walk A3 (E8): the real scope
   }
+  // A pool that is already set up is said (read-only pool preview), never offered again.
+  const pooled = { ...terminal, installConfiguredExecutionPool: async (_root: string, scopeId: string, apply: boolean) => {
+    expect([scopeId, apply]).toEqual(['s', false]); return { schemaVersion: 1, scopeId, status: 'current', configured: { poolId: 'customer', capacity: { executionSlots: 3, inFlightSlots: 5 } } }; } };
+  output = ''; expect(await main([...args, '--apply', '--lang', 'en'], pooled), error).toBe(0);
+  expect(output).toContain('Pool customer is already configured: execution slots 3, in-flight slots 5.'); expect(output).not.toContain('deckent init pool');
   const different = args.map(value => value === '3' ? '4' : value);
   output = ''; error = ''; expect(await main([...different, '--apply', '--lang', 'tr'], terminal)).toBe(78); expect(error).toContain('deckent coding template');
 });

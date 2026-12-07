@@ -1,4 +1,4 @@
-import { isCodedError, ErrorRegistry, activationLine, emit, loadConfigLanguage, resolveLocale, t } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, activationLine, emit, loadConfigLanguage, resolveLocale, t, terminalSafeText } from '#platform/index.js';
 import { configWriteOperation, type InitialRegistryRequest } from '#engine/index.js';
 import { cliMode } from '#surfaces/core/cli-human/index.js';
 import type { InstallationCommandContext } from './context.js';
@@ -34,8 +34,12 @@ export async function initRegistryCommand(argv: readonly string[], context: Inst
     }
     throw error;
   }
+  // Acceptance walk A3 (E8): the next step names this scope, and a pool that is already set up is said, not offered again (a read-only pool preview).
+  const pool = result.status !== 'preview' && context.installConfiguredExecutionPool ? await context.installConfiguredExecutionPool(root, input.scopeId, false).catch(() => null) : null;
+  const next = pool?.status === 'current' && pool.configured ? t('cli.init.pool.current', { pool: terminalSafeText(pool.configured.poolId), execution: pool.configured.capacity.executionSlots,
+    inFlight: pool.configured.capacity.inFlightSlots }, locale) : t('cli.init.registry.nextPool', { scope: terminalSafeText(input.scopeId) }, locale);
   emit({ schemaVersion: result.schemaVersion, status: result.status, profile: result.profile, kind: result.kind,
     registry: result.registry, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) }, { json: flags.has('--json'),
     ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}),
-    render: value => `${value.status === 'preview' ? t('cli.init.registry.preview', {}, locale) : value.status === 'current' ? t('cli.init.registry.current', {}, locale) : t('cli.init.registry.applied', {}, locale)}\n${value.execution ? `${t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)}\n` : ''}${value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? `${activationLine(value.workerActivation, locale)}\n` : ''}${JSON.stringify(value, null, 2)}` });
+    render: value => `${value.status === 'preview' ? t('cli.init.registry.preview', {}, locale) : value.status === 'current' ? t('cli.init.registry.current', { next }, locale) : t('cli.init.registry.applied', { next }, locale)}\n${value.execution ? `${t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)}\n` : ''}${value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? `${activationLine(value.workerActivation, locale)}\n` : ''}${JSON.stringify(value, null, 2)}` });
 }
