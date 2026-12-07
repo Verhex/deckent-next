@@ -165,6 +165,9 @@ describe('/model window', () => {
     const labels = terminalPanelLabels('en').model;
     const tree = modelPanelTree({ ...MODELS, defaultBlocked: 'DECISION-PENDING' }, null, labels, 'T', false);
     expect(tree.scopes).toEqual([{ id: 'session', label: labels.session }, { id: 'default', label: labels.sessionAndDefault, blocked: { reason: 'DECISION-PENDING' } }]);
+    // Walk A4: a model with actions labels its chat row, so it is not mistaken for the Brain choice next to it.
+    const withActions = modelPanelTree({ ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, blocked: null, fixes: [{ id: 'brain-global', label: 'BRAIN' }] })) }, null, labels, 'T', false);
+    expect(withActions.items.flatMap(item => item.children ?? [])[0]!.label).toBe('Use as chat model (this session, or also as your default)');
     // R2d: an offered default comes first while no model is chosen; once one is (a configured choice), this session comes first again.
     expect(modelPanelTree({ ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, configured: false })) }, null, labels, 'T', true).scopes.map(scope => scope.id)).toEqual(['default', 'session']);
     expect(modelPanelTree(MODELS, null, labels, 'T', true).scopes.map(scope => scope.id)).toEqual(['session', 'default']);

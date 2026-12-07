@@ -463,6 +463,7 @@ describe('/model source', () => {
     // J1: the chosen Brain model is marked on its row (`brain`), not in the detail line the list does not show.
     const brainRow = after.choices.find(choice => choice.reference.modelId === 'chat')!; expect(brainRow.brain).toBe(true); expect(brainRow.detail).not.toContain('plans /do work');
     expect(after.notes.some(note => note.startsWith('No Brain model chosen'))).toBe(false);
+    expect(view.notes).toContain('No chat model is chosen yet: open a model and choose "Use as chat model".'); // walk A4: the chat choice is named
     // Owner 2026-11-06 ("can be Brain", default on): a runnable row offers "Don't offer as Brain"; a switched-off row is not offered as Brain (no
     // "Use as Brain", no recommendation) and offers "Offer as Brain", written to brain_planner.excluded on the layer that holds it.
     expect(row('coder').fixes!.map(fix => fix.id)).toContain('brain-off');
