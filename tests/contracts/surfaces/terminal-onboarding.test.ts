@@ -176,8 +176,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(session.model().total).toBe(3);
   current = after; const answered = await session.finish(session.model().steps[0]!);
   expect(answered.total).toBe(3); expect(answered.steps[0]?.id).toBe('execution:worker');
-  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, so the counter never shrinks
-  // under the person ("Step 1/3" is followed by "Step 3/3", never by "Step 2/2").
+  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, not a shrinking total ("Step 1/3"
+  // is followed by "Step 3/3", never by "Step 2/2"); only steps a connected subscription folds bring the total down (below).
   const counted = createOnboardingSession({ ...port, defer: async () => {} }, before);
   expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 3]);
   const later = await counted.defer(counted.model().steps[0]!);
@@ -444,6 +444,10 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(onboardingSteps({ ...needed, rights: { state: 'current', rules: 0 } }).some(row => row.kind === 'rights')).toBe(false);
   expect(onboardingSteps({ ...needed, deferred: ['permissions:owner-rights'] }).some(row => row.kind === 'rights')).toBe(false);
   expect(onboardingSteps({ ...needed, deferred: ['permissions:owner-rights'] }, true).some(row => row.kind === 'rights')).toBe(true);
+  // Acceptance walk A3 (E12): a CLI-made install that lacks the AI execution permission gets its card; once it is held, no card.
+  const withExecution = { ...needed, execution: { state: 'needed' as const, digest: 'e'.repeat(64), actors: [], scopes: ['s'], changes: ['r'], command: 'c' } };
+  expect(onboardingSteps(withExecution).some(row => row.id === 'permissions:ai-execution' && row.kind === 'execution')).toBe(true);
+  expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }).some(row => row.kind === 'execution')).toBe(false);
   const question = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: needed }, 'rights', 'en');
   expect(question.body.join('\n')).toContain('pause and resume them in an emergency'); expect(question.body.join('\n')).not.toMatch(/rules|deckent init|owner-baseline/u); expect(question.choices.map(row => row.id)).toEqual(['apply']);
   // walk19R: the profile card stays up while its preview runs and says so; Enter pressed then is visibly not used and never answers the next

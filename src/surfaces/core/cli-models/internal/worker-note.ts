@@ -7,24 +7,35 @@ import { ModelBindingApplication, affectedToolchainProfiles, configuredInvocatio
 export type ConnectWorkerFacts = Readonly<{ bound: boolean; pinned: boolean; stale?: readonly Readonly<{ kind: string; targets: readonly string[]; scope?: string; elsewhere?: boolean }>[];
   /** The consent step's source: ONE verified profile (the result's reference in its scope) with its exact model id, login (executable, login dir)
    * and its own current consent classes; or what could not be verified, in which case no exact command is printed. */
-  consent?: Readonly<{ model: string; executable: string; configDir: string; owned: boolean; classes: readonly string[] }> | Readonly<{ missing: 'profile' | 'catalog' }> }>;
+  consent?: Readonly<{ model: string; executable: string; configDir: string; owned: boolean; classes: readonly string[] }> | Readonly<{ missing: 'profile' | 'catalog' }>;
+  /** Acceptance walk A3 (E11): the work kinds on the connected login and the other models of this scope on that login whose consent still lacks `ai`. */
+  lacking?: Readonly<{ kinds: readonly string[]; models: readonly string[]; scope: string; connection: string }> }>;
 /** Whether a registered work kind runs on this login dir (a coding template's `worker` binding or a connected worker's wrapper `binding`). */
 export function workerKindOnLogin(config: Readonly<Record<string, unknown>>, configDir: string): boolean {
+  return workerKindsOnLogin(config, configDir).length > 0;
+}
+/** The registered work kinds that run on this login dir. */
+function workerKindsOnLogin(config: Readonly<Record<string, unknown>>, configDir: string): string[] {
   const registry = executionRegistrySchema.safeParse((config['admission'] as { registry?: unknown } | undefined)?.registry);
-  if (!registry.success) return false;
-  return registry.data.kinds.some(kind => {
+  if (!registry.success) return [];
+  return registry.data.kinds.filter(kind => {
     const profile = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const binding = (profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data?.binding : profile?.parameters['worker']) as
       { definition?: { configDir?: unknown } } | undefined;
     return binding?.definition?.configDir === configDir;
-  });
+  }).map(kind => kind.kind);
 }
 /** One shell word: plain when safe, else single-quoted. */
 export const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 /** The facts `connectWorkerNote` and `connectBindingNotes` need, read from the configuration after the connect. */
 export async function connectWorkerFacts(config: Readonly<Record<string, unknown>>, result: ModelConnectResult): Promise<ConnectWorkerFacts> {
-  return { bound: result.cli ? workerKindOnLogin(config, result.cli.configDir) : false, pinned: affectedToolchainProfiles(config as never).length > 0, stale: await staleBindings(config, result),
-    ...(result.cli ? { consent: await consentSource(config, result) } : {}) };
+  const kinds = result.cli ? workerKindsOnLogin(config, result.cli.configDir) : [];
+  // A `--model` connect writes only that model's consent; a work kind may run on any model of the login, so the others still lacking `ai` are named.
+  const models = result.cli ? configuredInvocationProfiles(config as never).filter(row => row.scopeId === result.scopeId && !isDeepStrictEqual(row.reference, result.reference)
+    && (row.adapter.definition as { configDir?: unknown }).configDir === result.cli!.configDir
+    && !((row.adapter.definition as { delegatedUse?: { classes?: unknown } | null }).delegatedUse?.classes as readonly unknown[] | undefined ?? []).includes('ai')).map(row => row.reference.modelId) : [];
+  return { bound: kinds.length > 0, pinned: affectedToolchainProfiles(config as never).length > 0, stale: await staleBindings(config, result),
+    ...(result.cli ? { consent: await consentSource(config, result) } : {}), ...(kinds.length && models.length ? { lacking: { kinds, models: [...new Set(models)].sort(), scope: result.scopeId, connection: result.connection } } : {}) };
 }
 /** The consent step's single source: the profile of the result's own reference in its scope (a bulk connect rewrites a shared `cli` field per model,
  * so it is never read), its catalog native id, its login and its own `delegatedUse.classes`, verified together. */
@@ -76,11 +87,17 @@ async function staleBindings(config: Readonly<Record<string, unknown>>, result: 
 export function connectBindingNotes(facts: ConnectWorkerFacts | null, locale: Locale): string[] {
   const repair = (kind: string, target: string) => ['deckent', 'coding', 'template', '--connection', target, '--kind', kind, '--apply'].map(shellWord).join(' ');
   const condition = t('headless.connect.bindingRepairCondition', {}, locale);
-  return (facts?.stale ?? []).flatMap(({ kind, targets, scope, elsewhere }) => elsewhere ? [t('headless.connect.bindingNotMovedOtherScope', { kind, scope: scope ?? '-' }, locale)]
+  // Acceptance walk A3 (E11): the connected model has `ai` now, but a work kind on this login may still pick one that lacks it. A connect without
+  // `--model` rewrites every model's consent on the connection, so one command covers them all.
+  const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, lacking = facts?.lacking;
+  const others = source && lacking && source.classes.includes('ai') ? [t('headless.connect.kindsLackConsent', { kinds: lacking.kinds.join(', '), models: lacking.models.join(', '),
+    command: ['deckent', 'models', 'connect', '--scope', lacking.scope, '--connection', lacking.connection, '--executable', source.executable,
+      ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', source.classes.join(',')].map(shellWord).join(' ') }, locale)] : [];
+  return [...others, ...(facts?.stale ?? []).flatMap(({ kind, targets, scope, elsewhere }) => elsewhere ? [t('headless.connect.bindingNotMovedOtherScope', { kind, scope: scope ?? '-' }, locale)]
     : targets.length === 1 ? [t('headless.connect.bindingNotMoved', { kind, command: repair(kind, targets[0]!), condition }, locale)]
       // Several targets: each command is its own line, one choice each (never joined into one shell line).
       : targets.length ? [t('headless.connect.bindingNotMovedChoice', { kind, condition }, locale), ...targets.map(target => repair(kind, target))]
-        : [t('headless.connect.bindingNotMovedUnknown', { kind }, locale)]);
+        : [t('headless.connect.bindingNotMovedUnknown', { kind }, locale)])];
 }
 /** What a subscription connect means for workers: one-shot only while no work kind has a CLI pin at all (and, without AI actors in the login's
  * consent, the consent step too), the existing pinned-CLI wording once one has, and a warning for a bound kind its consent now refuses. */

@@ -11,6 +11,7 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
   const add = (step: OnboardingStep) => { if (!deferred.has(step.id)) steps.push(step); }; // owner 2026-10-30: Later on the model card holds; /setup reopens it
   if (!['applied', 'not-applicable'].includes(snapshot.permissions.state)) add({ id: 'permissions:start-mode', stages: [], kind: 'permissions' });
   if (snapshot.rights?.state === 'needed' && snapshot.rights.digest) add({ id: 'permissions:owner-rights', stages: [], kind: 'rights' });
+  if (snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
   let workAt = -1;
   for (const stage of snapshot.plan.stages) {
     if (stage.id === 'work:kind') workAt = steps.length;
@@ -60,7 +61,7 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
       .filter(row => !completed.includes(row.id) && !deferred.has(row.id) && (focus === 'model' ? row.id === 'core:model'
         : focus !== 'workers' || row.kind === 'work' || row.kind === 'ready' || /^(work|execution):/u.test(row.id)));
-    // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done: the total never shrinks.
+    // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done; the total comes down only by folded steps (below).
     // Acceptance walk A3 (E9): a work card that offers a connected subscription also confirms the ready writes (R8f, one card) and needs no image
     // card, so neither is counted as a step of its own that the counter then skips. "Change" to a host CLI adds them back (the total may grow).
     const offersSubscription = steps.some(row => row.kind === 'work') && !snapshot.admittedProviders?.length && (snapshot.connections ?? []).some(row => !row.governedUse);
@@ -99,7 +100,7 @@ export function deferredOnboardingNotice(input: OnboardingSnapshot, locale: Loca
   const done = input.deferred.includes(FIRST_TASK_DONE), snapshot = { ...input, deferred: openDeferrals(input).filter(id => id !== FIRST_TASK_DONE && !(done && id === 'onboarding:first-task')) }; // AYSE-R2-04
   if (!snapshot.deferred.length) return null;
   const presentationTitles: Readonly<Record<string, string>> = { 'onboarding:budget': 'onboarding.budget.question', 'permissions:start-mode': 'onboarding.permissions.title',
-    'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title' };
+    'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title', 'permissions:ai-execution': 'setup.aiExecution.title' };
   const stages = snapshot.deferred.map(id => onboardingMessage(snapshot.plan.stages.find(stage => stage.id === id)?.title ?? presentationTitles[id] ?? (id.startsWith('parked:') ? 'onboarding.parked.title' : id), {}, locale)).join(', ');
   return t('onboarding.deferredLine', { stages }, locale);
 }

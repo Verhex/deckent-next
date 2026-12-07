@@ -141,6 +141,13 @@ describe('models.connect surface parity', () => {
     expect(notes.slice(1, 3)).toEqual(['deckent coding template --connection p-a --kind coding --apply', 'deckent coding template --connection p-b --kind coding --apply']);
     expect(notes.slice(3)).toEqual([t('headless.connect.bindingNotMovedUnknown', { kind: 'review' }, 'en'), t('headless.connect.bindingNotMovedOtherScope', { kind: 'audit', scope: 'other' }, 'en')]);
     expect([connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: false, pinned: true, consent: source }, 'en'), connectWorkerNote({ ...cli, worker: 'written' }, { bound: true, pinned: true, consent: { ...source, classes: ['ai'] } }, 'en')]).toEqual([null, null]);
+    // Acceptance walk A3 (E11): a `--model` connect gave this model `ai`, but a kind on this login may pick another model that still lacks it.
+    // A connect without --model rewrites every model's consent on the connection, so one command covers them (no per-model line, no guessed model).
+    const lacking = { kinds: ['code'], models: ['m-2', 'm-3'], scope: 'scope', connection: 'claude-cli-subscription' };
+    const wide = connectBindingNotes({ bound: true, pinned: true, consent: { ...source, owned: true, classes: ['ai', 'system'] }, lacking }, 'en');
+    expect(wide).toEqual([t('headless.connect.kindsLackConsent', { kinds: 'code', models: 'm-2, m-3',
+      command: "deckent models connect --scope scope --connection claude-cli-subscription --executable '/opt/my cli' --delegate ai,system" }, 'en')]);
+    expect(connectBindingNotes({ bound: true, pinned: true, consent: source, lacking }, 'en')).toEqual([]); // still without ai: the worker note says it
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];
     await modelsCommand(['models', 'connect', '--help', '--lang', 'tr'], { root: '/p', env: {}, stdout: { write: (text: string) => { help.push(text); return true; } } as never, connectModel: async () => cli });
