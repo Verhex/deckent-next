@@ -5,6 +5,7 @@ import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths
 import { DeckentError } from './error.js';
 import { errorTable, plainErrors, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
 import { mergeErrorDefinitions } from './merge.js';
+import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
 export type { ErrorEntry } from './definition.js';
 const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unverified'] as const).flatMap(reason => {
@@ -347,7 +348,10 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   RUNTIME_SERVICE_EXTERNALLY_MANAGED: { category: 'error', render: (p, l) => ({ message: p['action'] === 'stop' ? t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED.stop', p, l)
     : p['action'] === 'stop-via-manager' ? t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED.stopViaManager', p, l) : t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED', p, l) }) },
-}, plainErrors('error.', { RUNTIME_AUTOSTART_FAILED: 'error', TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
+  // Acceptance walk A3: a service that cannot start because the project is not set up names the setup step, not the foreground start that fails the same way.
+  RUNTIME_AUTOSTART_FAILED: { category: 'error', render: (p, l) => ({ message: t('error.RUNTIME_AUTOSTART_FAILED', { log: p['log'] ?? '-',
+    next: typeof p['init'] === 'string' ? t('error.CANCELLATION_NOT_CONFIGURED.init', { init: p['init'] }, l) : t('error.RUNTIME_AUTOSTART_FAILED.foreground', {}, l) }, l) }) },
+}, plainErrors('error.', { TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
   LOCAL_RUNTIME_ENDPOINT_UNSAFE: { category: 'error', render: (p, l) => ({ message: runtimeEndpointUnsafe(p, l) }) },
 }, plainErrors('error.', {
   LOCAL_RUNTIME_ALREADY_RUNNING: 'error', LOCAL_RUNTIME_TRANSPORT: 'error', RUNTIME_SERVICE_TRANSPORT: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
@@ -365,7 +369,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   CANCELLATION_NOT_CONFIGURED: { category: 'error', render: (p, l) => ({
     message: t('error.CANCELLATION_NOT_CONFIGURED', { ...p, missing: p['missing'] ?? t('output.unknown', {}, l) }, l),
-    suggestion: t('error.CANCELLATION_NOT_CONFIGURED.init', {}, l),
+    suggestion: t('error.CANCELLATION_NOT_CONFIGURED.init', { init: typeof p['init'] === 'string' ? p['init'] : setupInitCommand(null) }, l),
   }) },
   EXECUTION_PROFILE_INVALID: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.EXECUTION_PROFILE_INVALID', p, l) }) },
 }, plainErrors('error.', { EXECUTION_RESOURCE_CEILING: 'config' }), {
