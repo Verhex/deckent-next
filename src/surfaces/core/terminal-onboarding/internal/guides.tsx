@@ -42,7 +42,7 @@ export async function guideScreen(model: OnboardingPresentation, kind: 'budget' 
       if (answer.id === 'apply' && port.execution && current.snapshot.execution?.digest) result = await port.execution(current.snapshot.execution.digest);
     });
     if (picked.id === 'later' || picked.id === 'exit') return picked.id;
-    const given = result?.status === 'applied' || result?.status === 'current';
+    const given = result?.status === 'upgraded' || result?.status === 'current'; // the policy upgrade's own words (as the init window reads them)
     const scopes = current.snapshot.execution?.scopes.join(', ') || current.snapshot.scopeId, command = current.snapshot.execution?.command ?? '-';
     if ((await askOnboardingQuestion({ ...question, body: [given ? t('setup.aiExecution.added', { scopes }, io.locale) : result?.status === 'conflict'
       ? t('setup.aiExecution.drift', { command }, io.locale) : t('setup.aiExecution.unknown', { command }, io.locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, io.locale) }] }, io)).id === 'exit') return 'exit';
