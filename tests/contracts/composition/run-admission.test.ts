@@ -143,7 +143,8 @@ describe.skipIf(process.platform === 'win32')('configured SDK Run admission', ()
     await f.policy(true, false); expect(await createRun(f.project, command, f.options)).toEqual(first);
     await expect(createRun(f.project, { ...command, commandId: 'second', runId: 'r2' }, f.options)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     const config = JSON.parse(await readFile(f.configPath, 'utf8')); config.admission = null; await writeFile(f.configPath, JSON.stringify(config)); clearConfigCache();
-    await expect(createRun(f.project, { ...command, commandId: 'second', runId: 'r2' }, f.options)).rejects.toMatchObject({ code: 'RUN_ADMISSION_NOT_CONFIGURED' });
+    const unset = await createRun(f.project, { ...command, commandId: 'second', runId: 'r2' }, f.options).then(() => null, (error: Error & { code?: string }) => error);
+    expect(unset).toMatchObject({ code: 'RUN_ADMISSION_NOT_CONFIGURED' }); expect(unset!.message).toContain('use /setup'); expect(unset!.message).not.toContain('Worker image'); // walk B2: /setup, not the Docker route
   });
   it('rejects zero-capacity profiles instead of creating permanently pending work', async () => {
     const f = await fixture(); await f.policy(true, true);
