@@ -32,7 +32,8 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels): string
     if (outlook === 'none' || (outlook === 'awaiting-delivery' && task.resultBrief?.setAside)) counts.none++; // BeUser M-33: a set-aside patch is owed nothing more
     else if (outlook === 'patch-not-prepared') counts.patch++;
     else if (outlook === 'awaiting-delivery') counts.awaiting++;
-    else counts.unknown++;
+    // A failed or cancelled Run computes no delivery outlook, so its accepted task's is not "not known yet": it is no line at all.
+    else if (run.state.kind !== 'terminal' || run.state.outcome === 'completed') counts.unknown++;
   }
   // Same words as the CLI/monitor: what an accepted verdict rests on (law 1). Only tasks whose accepted verdict has criteria qualify.
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);

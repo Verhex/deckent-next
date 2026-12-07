@@ -148,6 +148,9 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   // A4: a failed Run's rejected task owes no delivery: no garbled "none Not observed, awaiting delivery Not observed, unknown 1" line.
   const failed = { ...current, state: { kind: 'terminal', outcome: 'failed', reason: 'failed' }, tasks: current.tasks.map(task => ({ ...task, phase: 'failed', resultBrief: { ...task.resultBrief!, deliveryOutlook: undefined, evaluation: { verdict: 'rejected' as const } } })) } as unknown as RunView;
   expect(runCompletionText(failed, jobs)).not.toMatch(/Delivery:|Teslim:/);
+  // A failed Run with one accepted task (no outlook is computed for a failed Run) still prints no delivery line.
+  const mixed = { ...failed, tasks: [...failed.tasks, { ...current.tasks[0]!, id: 'ok', phase: 'accepted', resultBrief: { ...current.tasks[0]!.resultBrief!, deliveryOutlook: undefined } }] } as unknown as RunView;
+  expect(runCompletionText(mixed, jobs)).not.toMatch(/Delivery:|Teslim:/);
 });
 
 it.each(['en', 'tr'] as const)('%s completion line names what an accepted verdict rests on, and omits it without criteria', locale => {
