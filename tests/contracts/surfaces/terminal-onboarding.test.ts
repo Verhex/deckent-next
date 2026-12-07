@@ -489,6 +489,10 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(onboardingSteps(withExecution).some(row => row.kind === 'execution')).toBe(false); // first open: the init window just asked
   expect(onboardingSteps({ ...withExecution, attached: true }).some(row => row.kind === 'execution')).toBe(true); // walk A4: an attached project had no init window
   expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }, true).some(row => row.kind === 'execution')).toBe(false);
+  // Walks A5/B4: the card says /do workers need it, labels its undo line and shows no digest, rule id or withdrawal wording.
+  const card = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: withExecution }, 'execution', 'en').body;
+  expect(card).toContain('/do workers need this permission to run your requests.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();
+  expect(card.join('\n')).not.toMatch(/[0-9a-f]{40}|grant first-run|will be withdrawn/u);
   const question = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: needed }, 'rights', 'en');
   expect(question.body.join('\n')).toContain('pause and resume them in an emergency'); expect(question.body.join('\n')).not.toMatch(/rules|deckent init|owner-baseline/u); expect(question.choices.map(row => row.id)).toEqual(['apply']);
   // walk19R: the profile card stays up while its preview runs and says so; Enter pressed then is visibly not used and never answers the next

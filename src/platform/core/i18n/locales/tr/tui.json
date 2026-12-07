@@ -937,7 +937,7 @@
   "tui.provider.login.ai": "Yapay zekâ aktörleri (ai): sizin için çalışan ajanlar, kodlama işçileri dahil (işçiler bunu gerektirir)",
   "tui.provider.login.aiShared": "Bu girişi sen ve bu sohbetteki yapay zekâ kullanabilir; bağlı MCP istemcileri de aynı yapay zekâ kimliğini kullanır. İstersen yalnız kendine kısıtla: yapay zekâ aktörlerinin işaretini kaldırıp onayla.",
   "tui.provider.login.mcp": "MCP istemcileri",
-  "tui.provider.login.mcpBlocked": "Asla: bir MCP istemcisine abonelik girişiniz verilemez.",
+  "tui.provider.login.mcpBlocked": "ayrı izin yok: bağlı MCP istemcileri yapay zekâ kimliğiyle çalışır, onlar için yapay zekâ aktörleri işareti karar verir",
   "tui.provider.login.question": "{classes} {kind} girişinizi kullanabilsin mi?",
   "tui.provider.login.questionKeys": "y: evet, izin ver · n: hayır, karta dön",
   "tui.provider.login.what": "{kind} girişi burada, bu terminalde çalışır; tarayıcınızı açabilir. Ctrl+C durdurur, giriş süre sınırında kendiliğinden biter. deckent hiçbir belirteç görmez.",

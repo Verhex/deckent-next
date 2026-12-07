@@ -995,7 +995,7 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions loaded');
     await enterWhenStill(ui, action, () => ui.frame().includes(t('tui.provider.login.dirTitle', {}, locale)), 'login directory loaded'); await ui.press(ENTER);
     await until(() => ui.frame().includes(subscription.words.configPolicy), 'consent with the config policy loaded');
-    expect(ui.frame()).toContain(subscription.words.configPolicy);
+    expect(ui.frame()).toContain(subscription.words.configPolicy); expect(ui.frame()).toContain(`[ ] ${subscription.words.mcp} · ${subscription.words.mcpBlocked}`); // walk A5: its reason
     await armed(ui.frame, t('tui.picker.hint_confirm', {}, locale));
     const reason = policy === 'unknown' ? t('tui.provider.login.policyUnread', {}, locale)
       : t('tui.provider.login.policyBlocked', { policy: 'company-profile-write', layer: 'project' }, locale);

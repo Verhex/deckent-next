@@ -85,7 +85,8 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
     labels={labels.picker} position={labels.position} pickerKey={`consent:${ticked.join(',')}`} initial={{ ...PICKER_INITIAL, pos: step.pos }}
     tree={{ title: words.consentTitle, items: [{ id: 'confirm', label: fillTemplate(words.consentConfirm, { who: who(ticked) }) },
       ...CLASSES.map(id => ({ id, label: `${box(id)}${words[id]}`, ...(outcome.delegationBlocked ? { blocked: { reason: outcome.delegationBlocked } } : {}) })),
-      { id: 'mcp', label: `[ ] ${words.mcp}`, blocked: { reason: words.mcpBlocked } }] }}
+      // Walk A5: the row says why it cannot be ticked, not only "[blocked]".
+      { id: 'mcp', label: `[ ] ${words.mcp} · ${words.mcpBlocked}`, blocked: { reason: words.mcpBlocked } }] }}
     onResult={result => {
       // Esc keeps the consent as it is now; Enter on a class ticks or unticks it; the first row confirms what is ticked (nothing: only you).
       if (result.kind !== 'selected') { onDone(outcome); return; }

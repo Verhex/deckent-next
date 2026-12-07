@@ -9,9 +9,10 @@ export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'p
   const { budget, permissions, rights, execution } = model.snapshot;
   // Acceptance walk A3 (E12): the same AI execution card as the init window, on the policy upgrade route doctor names.
   if (kind === 'execution') return { title: t('setup.aiExecution.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
-    body: [t('setup.aiExecution.absent', {}, locale), t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale),
-      // Walk B2: human words only; the internal rule ids stay in `deckent policy upgrade … --preview`.
-      t('setup.aiExecution.revoke', { scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale), `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`],
+    body: [t('setup.aiExecution.absent', {}, locale), t('setup.aiExecution.workers', {}, locale),
+      t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale),
+      // Walk B2: human words only; the internal rule ids stay in `deckent policy upgrade … --preview`. The undo line says what it is.
+      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`, scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale)],
     choices: [{ id: 'apply', label: t('setup.aiExecution.grant', {}, locale) }] };
   if (kind === 'rights') return { title: t('onboarding.rights.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
     body: [t('onboarding.rights.body', { count: rights?.rules ?? 0, scope: model.snapshot.scopeId }, locale), t('onboarding.rights.grants', {}, locale), t('onboarding.rights.later', {}, locale)],

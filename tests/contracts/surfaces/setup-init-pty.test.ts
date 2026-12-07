@@ -340,6 +340,8 @@ it.skipIf(process.platform !== 'linux')('walk 119: the inline wizard yields its 
   expect(result.timeout, result.output?.slice(-2500)).toBeUndefined(); expect(result.status).toBe(1);
   const frame = terminalBuffers(result.output.slice(0, result.marks[5]), 60, 24).text;
   expect(frame).toContain('Grant permission and continue'); expect(frame.match(/[›>] [12]\./gu)).toHaveLength(1);
+  // Walks A5/B4: the policy grant lines and the revision digest wait behind "Show the permission lines".
+  expect(frame).toContain('Show the permission lines'); expect(result.output.slice(0, result.marks[5])).not.toMatch(/a-[0-9a-f]{40}|\+ grant first-run/u);
   expect(frame).not.toContain('Apply now');
   const transcripts = process.env['DECKENT_I_S3_TRANSCRIPTS'];
   if (transcripts) await writeFile(join(transcripts, '119-handoff-frame.txt'), frame);
