@@ -57,7 +57,7 @@
   "cli.init.registry.applied": "First admission registry created. {next}",
   "cli.init.registry.current": "The first admission registry already exists and matches this request; nothing was written. {next}",
   "cli.init.registry.nextPool": "Next: deckent init pool --scope {scope} --preview, then --apply.",
-  "cli.init.registry.summary": "Work kind {kind} on profile {profile}. The full record: the same command with --json.",
+  "cli.init.registry.summary": "Work kind {kind} on profile {profile}. The full record: the same command with --preview --json in place of --apply or --preview.",
   "setup.stage.environment": "Environment",
   "setup.stage.language": "Language",
   "setup.stage.folder": "Folder and scope",
