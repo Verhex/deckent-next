@@ -122,6 +122,8 @@ export interface WorklineProps {
   readonly historyMessages: number;
   readonly maxTrackedRuns?: number | undefined;
   readonly model?: string;
+  /** The status row's words for a connected model not chosen yet ("select a model (/model)"), set again after setup connected one in this session. */
+  readonly modelUnchosen?: string;
   readonly provider?: string;
   readonly completeTurn: WorklineCompleteTurn;
   readonly errorText: WorklineErrorText;
@@ -524,7 +526,9 @@ export function WorklineApp(props: WorklineProps) {
     return allowed;
   }, [gate, props.opening, push, errorText]);
   const onboarding = useOnboardingHandoff({ port: props.onboarding, submit: (inputId, text) => (setRemember(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text: redactForRecord(text, props.knownSecrets), pastes: [] } })), panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId, text, mentions: [] })), release: () => props.handover?.release(), reclaim: () => props.handover?.reclaim(), hold, typed: Boolean(props.initialDraft || props.queuedInputs?.length), say: (level, text) => push([notice(level, text)]),
-    opened: async () => { await refreshMode(); const configured = props.panels?.ports.model ? (await props.panels.ports.model.inspect().catch(() => null))?.choices.find(choice => choice.configured) : undefined; if (configured) setConfiguredLabels({ model: configured.label, provider: configured.providerLabel ?? configured.group }); } });
+    opened: async () => { await refreshMode(); const current = props.panels?.ports.model ? await props.panels.ports.model.inspect().catch(() => null) : null, configured = current?.choices.find(choice => choice.configured);
+      if (configured) setConfiguredLabels({ model: configured.label, provider: configured.providerLabel ?? configured.group });
+      else if (current?.choices.length && props.modelUnchosen) setConfiguredLabels({ model: props.modelUnchosen }); } });
   openSetup.current = onboarding.open;
   // Owner S4: removal runs in the shell with the service stopped and the person's confirmation; here only its explanation and the command.
   const uninstallWindow = async () => {

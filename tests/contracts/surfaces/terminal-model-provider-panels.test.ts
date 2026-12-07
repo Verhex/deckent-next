@@ -523,13 +523,19 @@ describe('/model in the workline: the pin rides on the next turn', () => {
   });
 
   it('without the streamed turn (the only one that carries a pin) /model opens no window', async () => {
-    const { port } = modelPort(MODELS);
-    const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, panels: { ports: { model: { inspect: port.inspect } }, labels: terminalPanelLabels('en') } });
+    const unchosen = { ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, configured: false })) };
+    const { port } = modelPort(unchosen);
+    // Acceptance walk B: setup connected a model in this session; after it the status row says to choose one, never "No model connected".
+    const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, panels: { ports: { model: { inspect: port.inspect } }, labels: terminalPanelLabels('en') },
+      model: 'No model connected — /provider', modelUnchosen: 'select a model (/model)', onboarding: { modelDraft: 'unused', open: async () => null } });
     mounted.push(view.instance);
     await settleWorkline(40);
     view.stdin.write(`/model${ENTER}`);
     await settleWorkline(150);
     expect(view.stdout.frame).not.toContain('Models · scope');
+    view.stdin.write(`/setup${ENTER}`);
+    await until(() => view.stdout.frame.includes('select a model (/model)'), 'status row after setup');
+    expect(view.stdout.frame).not.toContain('No model connected');
   });
 
   it('Astra 2452 P1: a pin belongs to its conversation — /clear starts unpinned, /resume brings back that conversation\'s own pin, never another\'s', async () => {

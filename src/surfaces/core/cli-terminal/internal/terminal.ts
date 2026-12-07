@@ -461,7 +461,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       ...(pickerNeedsTextFallback(env, true) ? {} : { windows: slashWindowLabels(locale), delivery: deliveryWindowLabels(locale) }) },
     ...(instructionPort && !pickerNeedsTextFallback(env, true) ? { projectInstructions: { port: instructionPort, labels: instructionLabels } } : {}),
     // Owner 2026-10-30: in a person's terminal (setup cards at hand) the status row says a missing model is set up with /setup.
-    target, model: shownName ?? chat?.reference?.modelId ?? (onboarding && !await connected() ? t('onboarding.model.status', {}, locale) : chatTarget(chat, locale)),
+    target, model: shownName ?? chat?.reference?.modelId ?? (onboarding && !await connected() ? t('onboarding.model.status', {}, locale) : chatTarget(chat, locale)), modelUnchosen: t('terminal.chat.notConfigured', {}, locale),
     ...(chat?.reference ? { provider: providerDisplayName(chat.reference.providerId, context.providerConnect, locale) } : {}),
     // QW 16b: the plan's tool state (available | none | unknown) reaches the workline once, beside the model name.
     ...(chat?.tools && !chat.governedUse ? { modelTools: chat.tools } : {}),
