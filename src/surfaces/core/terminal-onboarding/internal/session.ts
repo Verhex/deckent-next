@@ -12,7 +12,8 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
   if (!['applied', 'not-applicable'].includes(snapshot.permissions.state)) add({ id: 'permissions:start-mode', stages: [], kind: 'permissions' });
   if (snapshot.rights?.state === 'needed' && snapshot.rights.digest) add({ id: 'permissions:owner-rights', stages: [], kind: 'rights' });
   // /setup offers the AI execution permission (E12); first open does not ask again what the init window asked moments before.
-  if (revisit && snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
+  // Walk A4: an attached project's first open had no init window, so it offers the card too.
+  if ((revisit || snapshot.attached) && snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
   let workAt = -1;
   for (const stage of snapshot.plan.stages) {
     if (stage.id === 'work:kind') workAt = steps.length;

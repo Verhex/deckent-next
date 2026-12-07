@@ -476,6 +476,7 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   const withExecution = { ...needed, execution: { state: 'needed' as const, digest: 'e'.repeat(64), actors: [], scopes: ['s'], changes: ['r'], command: 'c' } };
   expect(onboardingSteps(withExecution, true).some(row => row.id === 'permissions:ai-execution' && row.kind === 'execution')).toBe(true);
   expect(onboardingSteps(withExecution).some(row => row.kind === 'execution')).toBe(false); // first open: the init window just asked
+  expect(onboardingSteps({ ...withExecution, attached: true }).some(row => row.kind === 'execution')).toBe(true); // walk A4: an attached project had no init window
   expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }, true).some(row => row.kind === 'execution')).toBe(false);
   const question = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: needed }, 'rights', 'en');
   expect(question.body.join('\n')).toContain('pause and resume them in an emergency'); expect(question.body.join('\n')).not.toMatch(/rules|deckent init|owner-baseline/u); expect(question.choices.map(row => row.id)).toEqual(['apply']);

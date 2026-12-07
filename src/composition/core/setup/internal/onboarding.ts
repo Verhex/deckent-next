@@ -73,7 +73,7 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
         pending.push(intent);
       }
     } finally { reader.close(); }
-    return { configBasis, plan: planned, observation: observed.observation, answers: values, deferred: (await store.list(principal, folder)).map(row => row.stageId),
+    return { configBasis, plan: planned, observation: observed.observation, answers: values, attached: Boolean((config as { installation?: { sharedRegistrationId?: unknown } }).installation?.sharedRegistrationId), deferred: (await store.list(principal, folder)).map(row => row.stageId),
       modelUsable, localRun: await terminal.localRunOffer?.(root, scopeId, options).catch(() => false) ?? false, folder, folderFacts: { kind, entries: visible }, scopeId,
       connections: work?.connections ?? [], ready: { provider: typeof values['work:kind'] === 'string' ? values['work:kind'] : work?.connection?.provider ?? null, connection: work?.connection?.id ?? null, imageId: selectedImage, fallbackBefore: config.execution?.docker?.imageId ?? null, fallbackAfter: stages.find(row => row.id === 'execution:worker-settings')?.operation ? selectedImage : config.execution?.docker?.imageId ?? selectedImage },
       admittedProviders: work?.providers ?? [],
