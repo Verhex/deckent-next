@@ -139,6 +139,20 @@ function setupChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Doct
   return rows;
 }
 
+/** The ChatGPT sign-in custody row (security.siwcCustody): one source for `deckent doctor` and the terminal's /doctor (B2). An open root
+ * folder is named once, by the secrets-root row. */
+export function personalCustodyCheck(store: NonNullable<DoctorRenderInput['secretStore']>, l: Locale): DoctorCheck | null {
+  const custody = store.personalCustody, backend = secretBackendWord(store.backend, l);
+  const open = store.globalRoot && (parseInt(store.globalRoot.mode, 8) & 0o077) ? store.globalRoot : null;
+  if (custody?.status === 'ready') return row('security', 'security.siwcCustody', 'ok', t('siwc.doctor.custodyReady', {}, l));
+  if (custody?.status === 'store') return row('security', 'security.siwcCustody', 'warning', t('siwc.doctor.custodyStore', { backend }, l), `deckent secret store --to ${ENCRYPTED_STORE}`);
+  if (custody?.status === 'untested') return row('security', 'security.siwcCustody', 'untested', t('siwc.doctor.custodyUntested', { reason: custody.reason ?? '-' }, l));
+  if (custody?.status !== 'refused' || open && custody.folder === 'root') return null;
+  return row('security', 'security.siwcCustody', 'warning',
+    ErrorRegistry.createError('SIWC_STORE_NOT_PERSONAL', { params: Object.fromEntries(Object.entries({ reason: custody.reason, path: custody.path, mode: custody.mode, folder: custody.folder })
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }).localize?.(l).message ?? custody.reason ?? '',
+    custody.folder === 'root' && custody.path ? `chmod 700 ${custody.path}` : t('doctor.check.custody.next', {}, l));
+}
 function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
   const rows: DoctorCheck[] = [], fix = (check: string) => registry.fixes.find(entry => entry.checks.includes(check))?.id;
   for (const diagnostic of describeDiagnostics(f.catalogDiagnostics ?? [], l).filter(item => item.code === 'catalog-aggregator-unsigned')) rows.push(row('security', 'security.catalogSigner', 'warning', diagnostic.text, diagnostic.action));
@@ -163,14 +177,8 @@ function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): D
     // E01 (ssh-style): an open installation secret folder is named with its mode and the exact fix; Deckent never changes it.
     const open = store.globalRoot && (parseInt(store.globalRoot.mode, 8) & 0o077) ? store.globalRoot : null;
     if (open) rows.push(row('security', 'security.secretsRoot', 'warning', t('doctor.secretStore.globalRootUnsafe', { path: open.path, mode: open.mode }, l), `chmod 700 ${open.path}`));
-    const custody = store.personalCustody;
-    if (custody?.status === 'ready') rows.push(row('security', 'security.siwcCustody', 'ok', t('siwc.doctor.custodyReady', {}, l)));
-    else if (custody?.status === 'store') rows.push(row('security', 'security.siwcCustody', 'warning', t('siwc.doctor.custodyStore', { backend }, l), `deckent secret store --to ${ENCRYPTED_STORE}`));
-    else if (custody?.status === 'untested') rows.push(row('security', 'security.siwcCustody', 'untested', t('siwc.doctor.custodyUntested', { reason: custody.reason ?? '-' }, l)));
-    else if (custody?.status === 'refused' && !(open && custody.folder === 'root')) rows.push(row('security', 'security.siwcCustody', 'warning',
-      ErrorRegistry.createError('SIWC_STORE_NOT_PERSONAL', { params: Object.fromEntries(Object.entries({ reason: custody.reason, path: custody.path, mode: custody.mode, folder: custody.folder })
-        .filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }).localize?.(l).message ?? custody.reason ?? '',
-      custody.folder === 'root' && custody.path ? `chmod 700 ${custody.path}` : t('doctor.check.custody.next', {}, l)));
+    const custody = personalCustodyCheck(store, l);
+    if (custody) rows.push(custody);
   }
   // PRE-8 v2: one row per key a profile uses that this project cannot read now, with the exact next command (names only).
   for (const use of f.secretUse ?? []) {
@@ -439,9 +447,11 @@ export function doctorHealthText(attention: boolean, locale: Locale, nameInstall
   return attention ? t('doctor.summary.attention', {}, locale) : t('doctor.summary.ready', {}, locale);
 }
 
-export function doctorSummary(checks: readonly DoctorCheck[], locale: Locale, nameInstallation = false): string {
+/** B2: a first worker that cannot start is never summarised as "ready" next to it (JSON status keeps its own rule). */
+export const doctorWorkerBlocked = (readiness: readonly Readonly<{ id?: string; state?: string }>[]) => readiness.some(check => check.id === 'work.firstWorker' && check.state !== 'ok');
+export function doctorSummary(checks: readonly DoctorCheck[], locale: Locale, nameInstallation = false, readiness: readonly DoctorCheck[] = []): string {
   const { failed: errors, check: warnings, untested } = doctorCounts(checks);
-  return [doctorHealthText(doctorNeedsAttention(checks), locale, nameInstallation),
+  return [doctorHealthText(doctorNeedsAttention(checks) || doctorWorkerBlocked(readiness), locale, nameInstallation),
     ...(errors ? [t('doctor.summary.errors', { n: errors }, locale)] : []), ...(warnings ? [t('doctor.summary.warnings', { n: warnings }, locale)] : []),
     ...(untested ? [t('doctor.summary.untested', { n: untested }, locale)] : []), ...(!errors && !warnings ? [t('doctor.summary.clean', {}, locale)] : [])].join(' · ');
 }
@@ -450,7 +460,7 @@ export function doctorSummary(checks: readonly DoctorCheck[], locale: Locale, na
 export function renderDoctorChecks(checks: readonly DoctorCheck[], locale: Locale, readiness: readonly DoctorCheck[] = [], nameInstallation = false): string {
   const marks = { ok: markWord('ok', locale), warning: markWord('warning', locale), error: markWord('error', locale), untested: markWord('untested', locale) };
   const width = Math.max(...Object.values(marks).map(mark => mark.length));
-  const lines = [doctorSummary(checks, locale, nameInstallation), ...readiness.map(check => [check.text, check.next].filter(Boolean).join(' · '))];
+  const lines = [doctorSummary(checks, locale, nameInstallation, readiness), ...readiness.map(check => [check.text, check.next].filter(Boolean).join(' · '))];
   for (const group of registry.groups as DoctorGroup[]) {
     const rows = checks.filter(check => check.group === group);
     if (!rows.length) continue;
