@@ -40,8 +40,9 @@ async function invokeAs(principal: VerifiedPrincipal, delegatedUse: unknown, raw
     { resolve() { return c.port; }, async admit(profile, signal) { await c.port.preflight(profile, signal); } },
     async () => openSqliteModelInvocationStore(path, sqlite, 'forbid'), { invocationId: () => 'invocation', ownerId: () => 'owner', now: () => 10 });
   const command = { schemaVersion: 1, commandId: 'plan-1', scopeId: 'scope', reference, catalogRevision: 'catalog', expectedBinding, nativeRequest: request() };
-  const outcome = await app.invoke(command).then(result => ({ state: result.receipt.outcome?.state }), (error: { code?: string }) => ({ code: error.code }));
-  return { outcome, spawns: (await c.log()).length };
+  let message = '';
+  const outcome = await app.invoke(command).then(result => ({ state: result.receipt.outcome?.state }), (error: { code?: string; message?: string }) => { message = error.message ?? ''; return { code: error.code }; });
+  return { outcome, spawns: (await c.log()).length, message, profile: c.profile };
 }
 
 describe('S3-3 principal classes and the person a workload acts for', () => {
@@ -63,9 +64,20 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 N19 delegated us
     ['another person acting through MCP, even with consent', { ...mcp, ...stranger }, consent(['ai', 'system']), 'HEADLESS_DELEGATION_REFUSED'],
     ['an MCP actor under consent written by another person', mcp, consent(['ai'], { issuer: 'local-os:host', subject: '1001' }), 'HEADLESS_DELEGATION_REFUSED'],
   ] as const)('%s', async (_label, principal, delegatedUse, expected) => {
-    const { outcome, spawns } = await invokeAs(principal as VerifiedPrincipal, delegatedUse);
+    const { outcome, spawns, message, profile } = await invokeAs(principal as VerifiedPrincipal, delegatedUse);
     if (expected === 'responded') expect(outcome).toEqual({ state: 'responded' });
-    else { expect(outcome).toEqual({ code: expected }); expect(spawns).toBe(0); } // refused before the preflight, so no process ever starts
+    else {
+      expect(outcome).toEqual({ code: expected }); expect(spawns).toBe(0); // refused before the preflight, so no process ever starts
+      // Acceptance walk A3: the real consent and one pasteable command for this profile's own model, keeping the classes already given.
+      const given = (delegatedUse as { classes?: readonly string[] } | null)?.classes ?? [];
+      const needed = principal === recovery || principal === evaluator ? 'system' : 'ai';
+      expect(message).not.toMatch(/<[a-z]+>/u); expect(message).toContain('sign in again from /provider');
+      if (given.includes(needed)) { expect(message).not.toContain('deckent models connect'); return; } // consent by another person: nothing to add
+      expect(message).toContain(given.length ? 'Besides you, this subscription sign-in may be used by:' : 'connected for you only');
+      expect(message).toContain(`deckent models connect --scope scope --connection ${profile.reference.providerId} --model ${profile.reference.modelId}`);
+      expect(message).toContain(`--model ${profile.reference.modelId} --delegate ${['ai', 'system'].filter(value => value === needed || given.includes(value)).join(',')}\``);
+      expect(message).not.toContain('--config-dir'); expect(message).not.toContain('--executable'); // no host path enters the params or the transport
+    }
   });
 });
 
@@ -105,7 +117,7 @@ it('keeps connected-app raw use separate from revocable background consent', () 
 
 it('refuses a raw MCP invocation despite ai consent before native admission, claim or spawn', async () => {
   const result = await invokeAs(mcp, consent(['ai', 'system']), 'person');
-  expect(result).toEqual({ outcome: { code: 'SUBSCRIPTION_RAW_USE_REFUSED' }, spawns: 0 });
+  expect(result).toMatchObject({ outcome: { code: 'SUBSCRIPTION_RAW_USE_REFUSED' }, spawns: 0 });
 });
 
 it('refuses the raw operation even when the same AI caller replays its prior feature invocation', async () => {

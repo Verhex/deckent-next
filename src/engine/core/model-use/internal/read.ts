@@ -4,7 +4,7 @@ import { ErrorRegistry } from '#platform/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, delegatedUseOf, subscriptionDelegationRefusal, modelInvocationProfileSchema, type ModelInvocationProfile, type VerifiedPrincipal } from '#domain/index.js';
 import { attachmentFailure, sameAttachmentPerson } from '#engine/core/project-attachment/index.js';
-import { modelInvocationProfileDigest, subscriptionActor } from '#engine/core/model-invocation/index.js';
+import { modelInvocationProfileDigest, subscriptionActor, subscriptionDelegationError } from '#engine/core/model-invocation/index.js';
 import { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
 import { ModelInvocationPolicyAuthorization } from '#engine/core/policy/index.js';
 import { modelInvocationBillingAxis } from '#engine/core/provider-spend/index.js';
@@ -99,7 +99,7 @@ function assertModelUsePerson(context: ModelUseContext, profile: ModelInvocation
       || !sameAttachmentPerson(bound.principal, owner)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
   }
   const refusal = subscriptionDelegationRefusal({ billing: 'subscription', ...caller, consent: delegatedUseOf(definition) });
-  if (refusal) throw ErrorRegistry.createError(refusal);
+  if (refusal) throw subscriptionDelegationError(caller.principalClass, profile);
 }
 
 async function assertFreshModelUse(ports: ModelUseReadPorts, target: ModelUseContext, profile: ModelInvocationProfile, actor: VerifiedPrincipal, requireActive: boolean) {

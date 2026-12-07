@@ -67,6 +67,11 @@ it('checks current delegation before native send and refuses changed consent wit
   await expect(port.send({})).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' }); expect(send).not.toHaveBeenCalled();
   await expect(resolveModelUse(f.ports, 'target-root', { ...f.profile, adapter: { ...f.profile.adapter, definition: { ...f.profile.adapter.definition, delegatedUse: null } } }, ai))
     .rejects.toMatchObject({ code: 'HEADLESS_DELEGATION_REFUSED', message: expect.stringContaining('/provider') }); // NF-3: a typed refusal with its next step
+  // Acceptance walk A3 (E7): a worker's model use is refused with the real consent and one filled command for this profile's own model.
+  const refused = await resolveModelUse(f.ports, 'target-root', { ...f.profile, adapter: { ...f.profile.adapter, definition: { ...f.profile.adapter.definition, delegatedUse: null } } }, ai)
+    .then(() => null, (error: Error) => error);
+  expect(refused?.message).toContain('connected for you only'); expect(refused?.message).not.toMatch(/<[a-z]+>/u);
+  expect(refused?.message).toContain(`deckent models connect --scope ${f.profile.scopeId} --connection ${f.profile.reference.providerId} --model ${f.profile.reference.modelId}`);
 });
 describe('an admitted ONCE connection never grants a revoked or pending job an effect', () => {
   it('refuses a pending lease before an effect', async () => {

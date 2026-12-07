@@ -92,7 +92,33 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'Enter · Continue'); secondIn.write('\r'); expect(await choosing).toBeNull(); }
   finally { secondIn.destroy(); secondOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
-
+  // Acceptance walk B 20-21: a model connected but not chosen. Continue leads to the /model chooser (handed to the Workline), never the provider list.
+  const connectedOnly = { ...observation, model: { connections: 9, selection: null } };
+  frame = ''; deferred.length = 0; current = { ...snapshot, observation: connectedOnly, plan: planSetup(connectedOnly, undefined, new SetupStageRegistry(), { phase: 'onboarding' }), modelUsable: false };
+  const thirdOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const thirdIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return thirdIn; }, ref() { return thirdIn; }, unref() { return thirdIn; } });
+  const toModel = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: thirdIn as never, stdout: thirdOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { thirdIn.destroy(); thirdOut.destroy(); }
+  expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
+  // Acceptance walk A3 (E10): the first-open path connects a model in the provider list without choosing one; the same flow then opens /model.
+  const connectedAfter = current; frame = ''; deferred.length = 0; current = chatOnly;
+  const fourthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const fourthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fourthIn; }, ref() { return fourthIn; }, unref() { return fourthIn; } });
+  const connecting = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; current = connectedAfter; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fourthIn as never, stdout: fourthOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'Enter · Continue'); fourthIn.write('\r'); expect(await connecting).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { fourthIn.destroy(); fourthOut.destroy(); }
+  expect(providers).toBe(2); expect(deferred).toEqual(['core:model']);
+  // The first-open path: the model observation still counts no connection while the subscription list holds it; /model still opens when the cards end.
+  frame = ''; deferred.length = 0; current = chatOnly;
+  const fifthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const fifthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fifthIn; }, ref() { return fifthIn; }, unref() { return fifthIn; } });
+  const usableAfter = runOnboardingSession(counting, { locale: 'en', provider: async () => { current = { ...chatOnly, connections: [{ id: 'codex-subscription', provider: 'codex' }], modelUsable: true }; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fifthIn as never, stdout: fifthOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'Enter · Continue'); fifthIn.write('\r'); expect(await usableAfter).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { fifthIn.destroy(); fifthOut.destroy(); }
 });
 
 it('U4C: a relaunched ready card skips settled owners, refuses a refused write and reobserves before the next owner', async () => {
@@ -150,8 +176,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(session.model().total).toBe(3);
   current = after; const answered = await session.finish(session.model().steps[0]!);
   expect(answered.total).toBe(3); expect(answered.steps[0]?.id).toBe('execution:worker');
-  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, so the counter never shrinks
-  // under the person ("Step 1/3" is followed by "Step 3/3", never by "Step 2/2").
+  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, not a shrinking total ("Step 1/3"
+  // is followed by "Step 3/3", never by "Step 2/2"); only steps a connected subscription folds bring the total down (below).
   const counted = createOnboardingSession({ ...port, defer: async () => {} }, before);
   expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 3]);
   const later = await counted.defer(counted.model().steps[0]!);
@@ -176,9 +202,26 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   // F2-13: one row per subscription CLI (two Claude model profiles are one row), so each row is distinguishable; the first profile answers it.
   // eslint-disable-next-line no-control-regex
   const shown = () => frame.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '');
-  try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
+  try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).toContain('Step 1/2'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
   finally { stdin.destroy(); stdout.destroy(); }
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
+  // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
+  expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
+  // A subscription connected in this session (after the counter showed the image card ahead) brings the total down by exactly that card.
+  const midway = createOnboardingSession({ ...port, observe: async () => offered } as OnboardingPort, before);
+  expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 3]);
+  const connectedNow = await midway.refresh(); expect([connectedNow.completed + 1, connectedNow.total]).toEqual([1, 2]);
+  // The subscription choice keeps the ready step it confirms folded until it settles: no recount in between raises the total (no 3/4 then 5/5).
+  const op = (id: string, operation: string) => ({ ...stage(id, 'ready'), operation: { id: operation, version: 1, input: {} } });
+  const both = { ...offered, plan: { ...offered.plan, stages: [stage('execution:worker', 'done'), stage('work:kind', 'needs-answer'), op('execution:worker-settings', 'config.set'), op('work:pool', 'work.pool'), stage('coding:first-commit', 'ready')] } };
+  let now: OnboardingSnapshot = both; const folding = createOnboardingSession({ ...port, observe: async () => now } as OnboardingPort, both);
+  const start = folding.model(), work = start.steps.find(row => row.kind === 'work')!;
+  expect(start.steps.map(row => row.kind)).toEqual(expect.arrayContaining(['work', 'ready']));
+  now = { ...both, plan: { ...both.plan, stages: both.plan.stages.map(row => row.id === 'work:kind' ? stage('work:kind', 'done') : row) } };
+  const afterWork = await folding.finish(work, true); expect(afterWork.total).toBe(start.total);
+  now = { ...now, plan: { ...now.plan, stages: now.plan.stages.map(row => ['execution:worker-settings', 'work:pool'].includes(row.id) ? stage(row.id, 'done') : row) } };
+  const afterReady = await folding.finishFolded(afterWork.steps.find(row => row.kind === 'ready')!);
+  expect([afterReady.completed + 1, afterReady.total]).toEqual([start.total, start.total]);
   // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
   // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and
   // writes no pool and completes nothing in this interaction; Ctrl+C ends the session the same way.
@@ -205,7 +248,7 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
       input.write(key);
       if (outcome === 'exit') expect(await session).toBeNull();
       else { // the written kind stays and no pool was written: the session moves to its next card (the ready step stays open); Ctrl+C then ends it
-        await waitForCard(() => plain(), 'Step 3/3'); input.write('\u0003'); expect(await session).toBeNull(); }
+        await waitForCard(() => plain(), 'Step 2/2'); input.write('\u0003'); expect(await session).toBeNull(); } // the open ready card is the second and last card (no image card on a subscription)
     } finally { input.destroy(); out.destroy(); }
     expect(wrote).toEqual(['execution:worker-settings', 'work:kind']);
   }
@@ -401,6 +444,10 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(onboardingSteps({ ...needed, rights: { state: 'current', rules: 0 } }).some(row => row.kind === 'rights')).toBe(false);
   expect(onboardingSteps({ ...needed, deferred: ['permissions:owner-rights'] }).some(row => row.kind === 'rights')).toBe(false);
   expect(onboardingSteps({ ...needed, deferred: ['permissions:owner-rights'] }, true).some(row => row.kind === 'rights')).toBe(true);
+  // Acceptance walk A3 (E12): a CLI-made install that lacks the AI execution permission gets its card; once it is held, no card.
+  const withExecution = { ...needed, execution: { state: 'needed' as const, digest: 'e'.repeat(64), actors: [], scopes: ['s'], changes: ['r'], command: 'c' } };
+  expect(onboardingSteps(withExecution).some(row => row.id === 'permissions:ai-execution' && row.kind === 'execution')).toBe(true);
+  expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }).some(row => row.kind === 'execution')).toBe(false);
   const question = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: needed }, 'rights', 'en');
   expect(question.body.join('\n')).toContain('pause and resume them in an emergency'); expect(question.body.join('\n')).not.toMatch(/rules|deckent init|owner-baseline/u); expect(question.choices.map(row => row.id)).toEqual(['apply']);
   // walk19R: the profile card stays up while its preview runs and says so; Enter pressed then is visibly not used and never answers the next
@@ -523,6 +570,29 @@ it('A62: first work is never a setup step; the separate welcome routes describe,
       expect(intent).toMatchObject({ destination: 'chat', scopeId: 's', folder: 'orders', intent: choice === 'first' ? 'Faturaları özetle' : t(choice === 'scan' ? 'onboarding.welcome.scanPrompt' : 'onboarding.welcome.describePrompt', {}, 'tr') });
     } finally { stdin.destroy(); stdout.destroy(); }
   }
+  // Acceptance walk A3 (E6): on a real terminal the welcome's input wrapper pauses the TTY when it closes; the free-text card that opens next
+  // must still read every key (a reader attached in that same tick was never read again, and the terminal froze).
+  if (process.platform === 'win32') return;
+  const driver = String.raw`
+import json, os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+out, steps, end = b'', [(b"Let's start", b'\x1b[B'), (b'Briefly', b'\r'), (b'Write your own first task', b'Summarize the invoices'), (b'Summarize the invoices|', b'\r')], time.monotonic() + 15
+while time.monotonic() < end:
+    if steps and steps[0][0] in out: time.sleep(1.5); os.write(fd, steps.pop(0)[1])
+    if select.select([fd], [], [], 0.1)[0]:
+        try: chunk = os.read(fd, 65536)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+else: os.kill(pid, 9)
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode('utf8', 'replace'))
+`;
+  const { execFile } = await import('node:child_process'), { promisify } = await import('node:util'), { resolve } = await import('node:path');
+  const { stdout: screen } = await promisify(execFile)('python3', ['-c', driver, process.execPath, resolve('tests/fixtures/welcome-first-task.mjs')],
+    { timeout: 20_000, env: { ...process.env, TERM: 'xterm-256color', NO_COLOR: '1' } });
+  expect(screen).toContain('{"intent":{'); expect(screen).toContain('"intent":"Summarize the invoices","destination":"chat"');
 });
 it('A62: onboarding follows the exact scoped billingAxis; subscription/local need no budget and metered API keeps its gate', async () => {
   const { onboardingNeedsBudget } = await import('../../../src/composition/core/setup/internal/onboarding-budget.js');

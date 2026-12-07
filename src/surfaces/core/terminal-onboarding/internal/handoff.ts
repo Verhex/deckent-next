@@ -19,14 +19,14 @@ export type OnboardingHandoff = Readonly<{ initial?: FirstTaskIntent | null; ope
  * itself only while the person has typed nothing since the frame; after any key or paste the line is said instead, so typed-ahead keys never answer
  * a card that opened by itself. `opened` follows every open (the status row re-reads the configured model). */
 export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff | undefined; submit(id: string, line: string): boolean;
-  release?(): void; reclaim?(): void; hold?(): () => void; /** Keys already typed before this view (the launch shell's draft or sent lines). */ typed?: boolean; say?(level: 'info' | 'warning', text: string): void; opened?(): void }>) {
+  release?(): void; reclaim?(): void; hold?(): () => void; /** Keys already typed before this view (the launch shell's draft or sent lines). */ typed?: boolean; say?(level: 'info' | 'warning', text: string): void; opened?(): void | Promise<void> }>) {
   const { suspendTerminal } = useApp(), latest = useRef(input), queued = useRef(new Map<string, FirstTaskIntent>()), typed = useRef(input.typed === true);
   latest.current = input;
   useInput(() => { typed.current = true; }); usePaste(() => { typed.current = true; });
   const enqueue = (intent: FirstTaskIntent | null) => {
     if (!intent || queued.current.has(intent.commandId)) return;
     queued.current.set(intent.commandId, intent);
-    if (!latest.current.submit(intent.commandId, intent.destination === 'chat' ? intent.intent : `/do ${intent.intent}`)) queued.current.delete(intent.commandId);
+    if (!latest.current.submit(intent.commandId, intent.destination ? intent.intent : `/do ${intent.intent}`)) queued.current.delete(intent.commandId);
   };
   // Ink draws nothing while a card holds the terminal: rows pushed just before are drawn first, rows pushed meanwhile are held and drawn after it.
   // Node stops reading the TTY one tick after the host's hold pauses it; a card that attached its reader before that tick would never be read again.
@@ -52,7 +52,8 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
       if (!opening.total && !opening.welcome) return;
       const shown = await suspended(() => opening.show(stop.signal), () => !typed.current && !stop.signal.aborted, () => !latest.current.port?.pending?.());
       if (shown === DECLINED) { if (waiting && opening.total && !stop.signal.aborted) say({ level: 'info', text: waiting(opening.total) }); return; }
-      say(shown?.notice ?? null); enqueue(shown?.intent ?? null); latest.current.opened?.();
+      // `opened` (which may queue the restart card) runs before the handed task, so that card comes first.
+      say(shown?.notice ?? null); await Promise.resolve(latest.current.opened?.()).catch(() => undefined); enqueue(shown?.intent ?? null);
     }).catch(() => undefined);
     return () => stop.abort();
   }, []);
@@ -64,8 +65,8 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
     async open(signal: AbortSignal, focus?: OnboardingFocus) {
       if (!latest.current.port) return;
       const intent = await suspended(() => latest.current.port!.open(signal, focus));
+      await Promise.resolve(latest.current.opened?.()).catch(() => undefined);
       enqueue(intent === DECLINED ? null : intent);
-      latest.current.opened?.();
     },
   };
 }

@@ -13,3 +13,4 @@ export { PERSON_AUTHORIZATION_REFUSALS } from './internal/definition.js';
 export { mergeErrorDefinitions } from './internal/merge.js';
 export { ERROR_DEFINITION_FRAGMENTS } from './internal/defs/index.js';
 export * from './internal/coded-error.js';
+export { initPolicyArgv, setupInitCommand } from './internal/setup-step.js';

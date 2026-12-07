@@ -15,7 +15,7 @@ export async function welcomeScreen(model: OnboardingPresentation, io: CliCardIo
   const input = welcomeInput((io.stdin ?? process.stdin) as NodeJS.ReadStream);
   const picked = await (async () => {
     try { return await askOnboardingQuestion(question, { ...io, stdin: input.stdin }, undefined, 'applying', { typed: input.typed }); }
-    finally { input.close(); }
+    finally { await input.close(); } // acceptance walk A3: the free-text card that opens next must read the terminal
   })();
   if (!['describe', 'scan', 'first'].includes(picked.id) || io.signal?.aborted) return null;
   const free = picked.id === 'first' ? await askOnboardingQuestion({ ...question, title: t('onboarding.welcome.first', {}, locale), choices: [], text: true }, io) : null;

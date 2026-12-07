@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SystemTrustedClock, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { SystemTrustedClock, ErrorRegistry, setupInitStep, type ConfigLoadOptions } from '#platform/index.js';
 import { verifiedPrincipal, authenticate, RunApplication, runCommandSchema, RunPolicyAuthorization, RunCancellationCoordinator, type RunCommand } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -15,7 +15,7 @@ export async function deliverConfiguredRunCancellation(projectRoot: string, inpu
     const actor = await authenticate(verifier, undefined, command.scopeId);
     await authorization.authorize('cancel', command, actor);
     if (!config.cancellation) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', {
-      params: { missing: 'cancellation' },
+      params: { missing: 'cancellation', init: await setupInitStep(layout, command.scopeId) },
     });
     const store = await openConfiguredLedger({ config, path: () => path() }, { migration: 'forbid' });
 

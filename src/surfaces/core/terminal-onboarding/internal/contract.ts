@@ -2,7 +2,7 @@ import type { SetupPlan, SetupStage, SetupObservation, RunIntentRecord, RunPlann
 import type { Locale } from '#platform/index.js';
 /** The folder's kind and its visible top-level names (bounded by the observer); first-task facts are derived from them by registry data. */
 export type FolderFacts = Readonly<{ kind: 'coding' | 'documents' | 'empty' | 'unknown'; entries: readonly string[] }>;
-export type FirstTaskIntent = Readonly<{ commandId: string; scopeId: string; folder: string; intent: string; destination?: 'chat'; pending?: RunIntentRecord }>;
+export type FirstTaskIntent = Readonly<{ commandId: string; scopeId: string; folder: string; intent: string; /** `chat`: the text as typed, never a slash command; `command`: a slash line setup hands on (its window opens); absent: a `/do` plan. */ destination?: 'chat' | 'command'; pending?: RunIntentRecord }>;
 type OnboardingConfigBasis = Readonly<{ projectDigest: string | null; globalDigest: string }>;
 type OnboardingCommitPreview = Readonly<{ state: 'has-commits' }> | Readonly<{ state: 'staged' }> | Readonly<{ state: 'offered'; identity: boolean; sign: boolean; hooks: 'not-run';
   total: number; selected: number; flagged: number; rows: readonly Readonly<{ path: string; bytes: number; flag: string | null }>[]; more: number; digest: string }>;
@@ -17,7 +17,9 @@ export type OnboardingSnapshot = Readonly<{ configBasis: OnboardingConfigBasis; 
     selectedProfile?: SetupPermissionPreview['selectedProfile']; profiles?: SetupPermissionPreview['profiles'] }>;
   ready?: Readonly<{ provider: string | null; connection?: string | null; imageId: string | null; fallbackBefore: string | null; fallbackAfter: string | null }>;
   pending: readonly RunIntentRecord[];
-  rights?: Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; rules: number }> }>; // BeUser ZEY-02/D-04: the founder card, previewed
+  rights?: Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; rules: number }>;
+  /** Acceptance walk A3 (E12): the AI execution permission, previewed on the same route doctor names (`policy upgrade --only ai-execution`). */
+  execution?: Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; actors: readonly string[]; scopes: readonly string[]; changes: readonly string[]; command: string }> }>; // BeUser ZEY-02/D-04: the founder card, previewed
 export interface OnboardingPort {
   /** `signal` (alpha.60 B): the opening's observation ends when the terminal closes; an aborted observe yields no outcome. */
   observe(answers: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<OnboardingSnapshot>;
@@ -32,6 +34,8 @@ export interface OnboardingPort {
   budget(usd: number): Promise<void>;
   /** The existing person-only founder card (owner baseline, MCP-delegable family) applied at the previewed digest; absent → the step is not offered. */
   rights?(digest: string): Promise<Readonly<{ status: string }>>;
+  /** Applies the previewed AI execution permission (the expected revision), after the person check. */
+  execution?(digest: string): Promise<Readonly<{ status: string }>>;
   /** U5 alone owns this operation; an absent carrier is unavailable, never an implicit grant. */
   previewPermissions?(profile?: Readonly<{ id: string; version: number }>): Promise<SetupPermissionPreview>;
   permissions?(digest: string, profile?: Readonly<{ id: string; version: number }>): Promise<void>;
@@ -44,7 +48,7 @@ export interface OnboardingPort {
   start(intent: RunIntentRecord, signal?: AbortSignal): Promise<RunPlanningResult>;
   cancel(intent: RunIntentRecord): Promise<void>;
 }
-export type OnboardingStep = Readonly<{ id: string; stages: readonly SetupStage[]; kind: 'stage' | 'work' | 'ready' | 'budget' | 'permissions' | 'rights' | 'first-task' | 'parked'; pending?: RunIntentRecord }>;
+export type OnboardingStep = Readonly<{ id: string; stages: readonly SetupStage[]; kind: 'stage' | 'work' | 'ready' | 'budget' | 'permissions' | 'rights' | 'execution' | 'first-task' | 'parked'; pending?: RunIntentRecord }>;
 export type OnboardingPresentation = Readonly<{ schemaVersion: 1; steps: readonly OnboardingStep[]; completed: number; total: number; snapshot: OnboardingSnapshot }>;
 export type OnboardingUi = Readonly<{ locale: Locale; provider(): Promise<void>; instructions(): Promise<void>;
   foreground(stage: SetupStage): Promise<Readonly<{ status: string; code?: string }>>;

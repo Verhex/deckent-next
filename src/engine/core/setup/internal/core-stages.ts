@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { identitySchema } from '#domain/index.js';
-import { LOCALES, ErrorRegistry, type MessageKey } from '#platform/index.js';
+import { LOCALES, ErrorRegistry, initPolicyArgv, type MessageKey } from '#platform/index.js';
 import { setupProfileRefSchema, type CoreSetupStageId, type SetupDecision, type SetupObservationFacts, type SetupPhase, type SetupStageState } from './contract.js';
 
 /** Inputs every Core evaluator reads; `states` holds the states decided so far (stage order); `phases` the phase of every stage; `unattendedProfile`
@@ -92,7 +92,7 @@ function policy(input: CoreStageInput): CoreStageResult {
       : { state: 'needs-answer', reason: reason('setup.reason.policyUpgrade'), question: question('setup.question.policyUpgrade'), default: false, operation, cli });
   }
   const fresh = state === 'absent', code = fresh ? 'setup.reason.policyFresh' : 'setup.reason.policyPending';
-  const operation = { id: 'installation.policy-template', version: 1, input: { scopeId } }, cli = ['deckent', 'init', 'policy', '--scope', scopeId, '--apply'];
+  const operation = { id: 'installation.policy-template', version: 1, input: { scopeId } }, cli = [...initPolicyArgv(scopeId)];
   // D5: only a fresh first-run policy is eligible for `--yes`; a pending journal is resumed by a human answer.
   return result(chosen ? { state: 'ready', reason: reason(code), operation, cli }
     : { state: 'needs-answer', reason: reason(code), question: question('setup.question.policy'), default: true, operation, cli }, fresh);

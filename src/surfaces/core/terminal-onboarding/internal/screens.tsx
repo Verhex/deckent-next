@@ -1,12 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { workerImageQuestion, workerImageProgress } from './worker-image.js';
 import type { WorkerImageState } from '#engine/index.js';
 import { onboardingMessage } from './message.js';
 import { headlessGovernedUseText, t, ErrorRegistry } from '#platform/index.js';
 import { type CliCardIo } from '#surfaces/core/cli-human/index.js';
-import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingUi } from './contract.js';
+import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingSnapshot, OnboardingUi } from './contract.js';
 import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, workerReadyStages } from './session.js';
 import { askOnboardingQuestion, type QuestionAnswer } from './question.js';
 import { welcomeScreen } from './first-task.js';
+export { welcomeScreen };
 import { guideScreen } from './guides.js';
 import { settleOnboardingReady } from './ready.js';
 import { firstCommitScreen } from './first-commit.js';
@@ -36,10 +38,17 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
     const answer = await askOnboardingQuestion({ ...question, title: t('setup.work.kindTitle', {}, io.locale), body: [...lines], choices: [{ id: 'continue', label: t('onboarding.session.continue', {}, io.locale) }] }, io);
     return answer.id === 'exit' ? 'exit' : answer.id === 'later' ? 'later' : 'continue';
   };
+  // A model connected but not chosen: Continue on the model card leads to the /model chooser once the session's cards end (the Workline holds it).
+  let chooseModel: FirstTaskIntent | null = null;
+  // Right after the provider step the model observation may still count no connection while the subscription list already holds it (walk A3).
+  const connectedNotChosen = (snapshot: OnboardingSnapshot) => (snapshot.observation.model.connections > 0 || (snapshot.connections ?? []).length > 0) && !snapshot.observation.model.selection;
+  const modelChooser = (snapshot: OnboardingSnapshot): FirstTaskIntent => ({ commandId: `setup-model-${randomUUID()}`, scopeId: snapshot.observation.folder.configuredScope ?? '',
+    folder: snapshot.folder, intent: '/model', destination: 'command' });
   while (!io.signal?.aborted) {
     const model = session.model(), step = model.steps[0], locale = io.locale;
     if (!step) {
       if (!shown) ui.observed?.(model.snapshot);
+      if (chooseModel && !io.signal?.aborted) return chooseModel;
       if (!welcome || io.signal?.aborted) return null;
       const result = await welcomeScreen(model, io, conversationNotice);
       // R3d: the marker records a welcome that was shown (a usable model); a welcome marker never discards the person's explicit choice.
@@ -47,7 +56,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       return result;
     }
     shown = true;
-    if (step.kind === 'budget' || step.kind === 'permissions' || step.kind === 'rights') {
+    if (step.kind === 'budget' || step.kind === 'permissions' || step.kind === 'rights' || step.kind === 'execution') {
       try {
         const result = await guideScreen(model, step.kind, port, io);
         if (result === 'exit') return null;
@@ -135,12 +144,16 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       if (connection) {
         const answered = await session.answer('work:kind', { connection: connection.id });
         if (answered.snapshot.plan.stages.some(row => row.id === 'work:kind' && row.reason.code === 'setup.work.governedUseBlocked')) continue;
-        await session.finish(step);
+        await session.finish(step, true);
         // R8f: choosing the subscription also confirms the worker-ready writes (one card, not two in a row); a refusal leaves the ready card to show.
         const ready = session.model().steps[0];
         const settled = ready?.kind === 'ready' ? await settleOnboardingReady(port, ui, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
         if (settled === 'exit') return null;
-        if (settled === true && ready) await session.finish(ready);
+        if (settled === true && ready) {
+          // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
+          ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.result', { cli: connection.provider }, locale)}\n`);
+          await session.finishFolded(ready);
+        } else session.unfold();
         continue;
       }
       const changing = choice.id === 'change';
@@ -197,10 +210,17 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (result === 'exit') return null;
         if (result === 'later') { await session.defer(step); continue; }
       }
+      else if (stage?.id === 'core:model' && connectedNotChosen(model.snapshot)) {
+        chooseModel = modelChooser(model.snapshot);
+        await session.defer(step); continue;
+      }
       else if (stage?.id === 'core:model') {
         await ui.provider();
-        // Leaving the provider choice without a usable model is the same persistent Later as on the model card.
-        if (!(await session.refresh()).snapshot.modelUsable) { await session.defer(step); continue; }
+        // Leaving the provider choice without a usable model is the same persistent Later as on the model card. Acceptance walk A3 (E10): a model
+        // connected there but not chosen yet is chosen in the same flow: the /model chooser opens when the cards end.
+        const after = (await session.refresh()).snapshot;
+        if (connectedNotChosen(after)) chooseModel = modelChooser(after);
+        if (!after.modelUsable) { await session.defer(step); continue; }
       }
       else if (stage?.id === 'instructions:bridges') await ui.instructions();
       else if (step.kind === 'ready') {

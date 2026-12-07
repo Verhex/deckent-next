@@ -275,5 +275,6 @@
   "climodels.budget.usdRange": "The amount is whole US dollars from {min} to {max}: a monthly limit for every API provider of the scope.",
   "climodels.budget.command": "deckent models {action}",
   "climodels.roles.pendingFooter.filled": "New model: role pending ({count}). No tier-based role may use these models until you assign one, for example:\n  deckent models roles set --channel {channel} --model {model} --tier worker --roles <one or more of {roles}>\n--tier takes worker or frontier; --roles a comma-separated list.",
-  "climodels.roles.tierMeaning": "Tiers: worker runs ordinary tasks; frontier marks a top-capability model you trust for planning and review roles (Brain, recovery decisions). A role takes its tier or higher; the tier you set is your judgement, not a measurement."
+  "climodels.roles.tierMeaning": "Tiers: worker runs ordinary tasks; frontier marks a top-capability model you trust for planning and review roles (Brain, recovery decisions). A role takes its tier or higher; the tier you set is your judgement, not a measurement.",
+  "climodels.do.defaultModel": "deckent do plans with your default model, and a model chosen in the terminal for that session only is not saved: in the deckent terminal open /model, choose the model and then \"{choice}\"."
 }

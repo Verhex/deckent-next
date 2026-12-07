@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { BUBBLEWRAP_BUNDLED, BUBBLEWRAP_BUNDLED_MAX_BYTES } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { LocalRuntimeSocketError, runtimeSocketLocation, runtimeSocketHealable, prepareRuntimeSocket } from '#adapters/core/local-runtime-socket/index.js';
 import { openSqliteLedgerReadOnly, requireLedgerVersion, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
-import { ErrorRegistry, inspectProductFile, productResourcePath, resolveLocale, type ConfigLoadOptions, type loadConfig } from '#platform/index.js';
+import { ErrorRegistry, setupInitStep, inspectProductFile, productResourcePath, resolveLocale, type ConfigLoadOptions, type loadConfig } from '#platform/index.js';
 import { FilePolicySource } from '#adapters/core/file-policy/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface InstallationStartability {
@@ -15,11 +15,11 @@ import { FilePolicySource } from '#adapters/core/file-policy/index.js';
 export async function inspectInstallationStartabilityFiles(config: Awaited<ReturnType<typeof loadConfig>>, options: ConfigLoadOptions = {}): Promise<InstallationStartability> {
   const locale = resolveLocale(undefined, options.env, config.language);
   const checks: { code: string; message: string }[] = [];
+  const terminal = config.terminal as { scopeId?: string; chat?: unknown } | undefined, init = await setupInitStep(config.productLayout, terminal?.scopeId);
   const add = (code: string, detail: string) => {
-    const error = ErrorRegistry.createError(code, { locale, params: { detail } });
+    const error = ErrorRegistry.createError(code, { locale, params: { detail, init } });
     checks.push({ code, message: error.message });
   };
-  const terminal = config.terminal as { scopeId?: string; chat?: unknown } | undefined;
   const missing = [...(!config.cancellation ? ['cancellation'] : []), ...(!config.cancellationRuntime ? ['cancellationRuntime'] : []),
     ...(!terminal?.scopeId ? ['terminal.scopeId'] : []), ...(!terminal?.chat ? ['terminal.chat'] : [])];
   if (missing.length) add('DOCTOR_CONFIG_INCOMPLETE', missing.join(', '));

@@ -12,7 +12,7 @@ export { isHeadlessDiagnosticCode, headlessDiagnosticIdentifier, isHeadlessDiagn
 export { readHeadlessDiagnosticCase, readHeadlessDiagnosticRecord, readFailureReasonText, isSandboxViewDiagnostic } from '#platform/core/errors/index.js';
 export type { ErrorCategory, HeadlessDiagnosticIdentifier, HeadlessPreflightParams, NpmCheckReason } from '#platform/core/errors/index.js';
 export { ErrorRegistry, ERROR_CODES, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
-export { EXIT_CODES, exitCodeFor } from '#platform/core/errors/index.js';
+export { EXIT_CODES, exitCodeFor, initPolicyArgv, setupInitCommand } from '#platform/core/errors/index.js';
 export type { ExitCode } from '#platform/core/errors/index.js';
 export { lintErrorRegistry, assertErrorRegistry } from '#platform/core/errors/index.js';
 export { mergeErrorDefinitions, ERROR_DEFINITION_FRAGMENTS } from '#platform/core/errors/index.js';
@@ -78,7 +78,7 @@ export { CORE_TURN_ASSURANCE_REFERENCE, getConfigFieldDefault, CONFIG_FIELDS, CO
 export { mergeConfigFields } from '#platform/core/config-fields/index.js';
 export type { ResourceObservationSettings } from '#platform/core/config-fields/index.js';
 export { RESOURCE_OBSERVATION_SETTINGS } from '#platform/core/config-fields/index.js';
-export { resolveProductLayout, productResourcePath, productDataRootIgnorePath, PRODUCT_DATA_ROOT_IGNORE, LayoutError } from '#platform/core/host/index.js';
+export { resolveProductLayout, productResourcePath, setupInitStep, productDataRootIgnorePath, PRODUCT_DATA_ROOT_IGNORE, LayoutError } from '#platform/core/host/index.js';
 export type { ProductLayout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ProductLayoutInput, ProductResource } from '#platform/core/host/index.js';
 export type { SecretResolver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolution } from '#platform/core/config/index.js';
 export { inspectProductLayout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ProductPathInspection } from '#platform/core/host/index.js';
