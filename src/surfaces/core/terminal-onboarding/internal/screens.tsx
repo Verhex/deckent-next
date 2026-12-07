@@ -40,6 +40,11 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
   };
   // A model connected but not chosen: Continue on the model card leads to the /model chooser once the session's cards end (the Workline holds it).
   let chooseModel: FirstTaskIntent | null = null;
+  // Acceptance walk B2 (R1): a refused worker-ready write is not a finished setup: the session ends without the "Let's start" welcome.
+  let readyRefused = false;
+  const watched = <T extends Readonly<{ status: string }>>(result: T): T => { if (result.status === 'refused') readyRefused = true; return result; };
+  const readyPort: OnboardingPort = { ...port, apply: async (...args: Parameters<OnboardingPort['apply']>) => watched(await port.apply(...args)) };
+  const readyUi: OnboardingUi = { ...ui, foreground: async stage => watched(await ui.foreground(stage)) };
   // Right after the provider step the model observation may still count no connection while the subscription list already holds it (walk A3).
   const connectedNotChosen = (snapshot: OnboardingSnapshot) => (snapshot.observation.model.connections > 0 || (snapshot.connections ?? []).length > 0) && !snapshot.observation.model.selection;
   const modelChooser = (snapshot: OnboardingSnapshot): FirstTaskIntent => ({ commandId: `setup-model-${randomUUID()}`, scopeId: snapshot.observation.folder.configuredScope ?? '',
@@ -49,7 +54,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
     if (!step) {
       if (!shown) ui.observed?.(model.snapshot);
       if (chooseModel && !io.signal?.aborted) return chooseModel;
-      if (!welcome || io.signal?.aborted) return null;
+      if (!welcome || readyRefused || io.signal?.aborted) return null;
       const result = await welcomeScreen(model, io, conversationNotice);
       // R3d: the marker records a welcome that was shown (a usable model); a welcome marker never discards the person's explicit choice.
       if (!io.signal?.aborted && model.snapshot.modelUsable) await port.defer(FIRST_TASK_DONE, model.snapshot.plan.planDigest).catch(() => undefined);
@@ -147,7 +152,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         await session.finish(step, true);
         // R8f: choosing the subscription also confirms the worker-ready writes (one card, not two in a row); a refusal leaves the ready card to show.
         const ready = session.model().steps[0];
-        const settled = ready?.kind === 'ready' ? await settleOnboardingReady(port, ui, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
+        const settled = ready?.kind === 'ready' ? await settleOnboardingReady(readyPort, readyUi, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
         if (settled === 'exit') return null;
         if (settled === true && ready) {
           // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
@@ -224,7 +229,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       }
       else if (stage?.id === 'instructions:bridges') await ui.instructions();
       else if (step.kind === 'ready') {
-        const settled = await settleOnboardingReady(port, ui, session.refresh, async preview =>
+        const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview =>
           (await askOnboardingQuestion({ ...question, title: t('onboarding.profile.title', {}, locale),
             body: [t('onboarding.profile.body', { profile: preview.profile, image: preview.image, provider: preview.provider, kind: preview.kind }, locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] }, io)).id === 'apply',
           false, activationNotice(question));

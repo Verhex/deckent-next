@@ -207,6 +207,22 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
   // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
   expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
+  // Acceptance walk B2 (R1): a refused worker-ready write is not a finished setup: the session ends, and no "Let's start" welcome follows.
+  frame = ''; applied.length = 0;
+  const refusing = { ...pick, observe: async (values: Readonly<Record<string, unknown>>) => ({ ...(await pick.observe(values)), deferred: [], modelUsable: true }),
+    apply: async (row: SetupStage) => { applied.push(row.id); return row.id === 'work:kind' ? { status: 'refused', code: 'NATIVE_AGENT_RECONNECT_REQUIRED' } : { status: 'applied' }; } } as unknown as OnboardingPort;
+  const refusedOut = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 140, rows: 40 });
+  const refusedIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return refusedIn; }, ref() { return refusedIn; }, unref() { return refusedIn; } });
+  const opening = await (await loadOnboardingScreens()).prepareOnboardingSession(refusing);
+  const refusedRun = opening.show({ locale: 'en' } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: refusedIn as never, stdout: refusedOut as never });
+  try {
+    await waitForCard(() => frame, 'Use my codex subscription'); refusedIn.write('\r');
+    let ended = false; void refusedRun.then(() => { ended = true; });
+    for (let tries = 0; !ended && tries < 40; tries++) { await settle(700); if (!ended) refusedIn.write('\u001b'); } // Later on every card that is left
+    expect(await refusedRun).toBeNull();
+  }
+  finally { refusedIn.destroy(); refusedOut.destroy(); }
+  expect(applied).toContain('work:kind'); expect(frame).not.toContain("Let's start");
   // A subscription connected in this session (after the counter showed the image card ahead) brings the total down by exactly that card.
   const midway = createOnboardingSession({ ...port, observe: async () => offered } as OnboardingPort, before);
   expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 3]);
