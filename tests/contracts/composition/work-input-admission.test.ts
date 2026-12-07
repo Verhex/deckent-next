@@ -539,7 +539,7 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     const absent = await change('trust', forged).then(() => null, (error: Error) => error);
     expect(absent).toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent', file: '.deckent/worker-instructions.md', inFolder: 'no' } });
     // Walk A4: a file that does not exist names creating it or reading AGENTS.md instead; one only uncommitted names the commit step.
-    expect(absent!.message).toContain('.deckent/worker-instructions.md does not exist'); expect(absent!.message).toContain("execution.workerInstructions.source '\"agents-md\"'");
+    expect(absent!.message).toContain('.deckent/worker-instructions.md does not exist'); expect(absent!.message).toContain(`deckent config set execution.workerInstructions '{"schemaVersion":1,"source":"agents-md"}'`);
     expect(ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: 'absent', file: 'AGENTS.md', inFolder: 'yes' } }).message).toContain('git add AGENTS.md');
     await writeFile(file, 'Run npm test before reporting.\nKeep changes small.');
     const shown = await status();
