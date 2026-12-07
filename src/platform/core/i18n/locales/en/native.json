@@ -216,7 +216,7 @@
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.target": "That work target is not the one workers use here (see deckent coding instructions status). Nothing was changed.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.noExecution": "Workers get no instruction file: no Git execution is configured. Nothing was changed.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.sourceNone": "Worker instructions are off for this project (execution.workerInstructions.source is none). Nothing was changed.",
-  "error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent": "The selected worker instruction file does not exist at the work target root. Nothing was changed.",
+  "error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent": "{file} is not committed in the work target: workers read its committed files, never uncommitted changes in your folder. Commit it (`git add {file}`, then `git commit`), then run the same command again. Nothing was changed.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.store": "The private trust folder for project instructions is unavailable or unsafe, so trust cannot be saved (see deckent paths --global). Nothing was changed.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.size": "The worker instruction file is larger than the instruction file limit; shorten it. Nothing was changed.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.unsafe": "The worker instruction file is a link or special file and cannot be trusted. Nothing was changed.",

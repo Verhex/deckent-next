@@ -536,7 +536,9 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     expect(await status()).toMatchObject({ target: null, source: 'worker-md', state: 'absent', off: null });
     const forged = { target: null, root: f.project, rootDev: 0, rootIno: 0, source: 'worker-md', file: '.deckent/worker-instructions.md', ref: null, path: file, commit: null, blobOid: null,
       fileDev: 0, fileIno: 0, digest: 'ab'.repeat(32) };
-    await expect(change('trust', forged)).rejects.toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent' } });
+    const absent = await change('trust', forged).then(() => null, (error: Error) => error);
+    expect(absent).toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent', file: '.deckent/worker-instructions.md' } });
+    expect(absent!.message).toContain('git add .deckent/worker-instructions.md'); expect(absent!.message).toContain('then run the same command again'); // walk A4: the step
     await writeFile(file, 'Run npm test before reporting.\nKeep changes small.');
     const shown = await status();
     expect(shown).toMatchObject({ state: 'untrusted', bytes: 50, preview: ['Run npm test before reporting.', 'Keep changes small.'] });

@@ -69,7 +69,7 @@ export async function codingInstructionsCommand(argv: readonly string[], context
   const row = (await inspectWorkerInstructions(root, options)).targets.find(item => target === undefined || item.target === target);
   if (!row) throw ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: 'target' } });
   if (row.state === 'off' || row.state === 'absent' || row.state === 'blocked') {
-    throw ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: row.state === 'off' ? row.off ?? 'no-execution' : row.state === 'absent' ? 'absent' : row.reason ?? 'unreadable' } });
+    throw ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: row.state === 'off' ? row.off ?? 'no-execution' : row.state === 'absent' ? 'absent' : row.reason ?? 'unreadable', ...(row.file ? { file: row.file } : {}) } });
   }
   emit(scopeNotice(resolved, locale), sinks);
   if ((row.state === 'trusted') === (action === 'trust')) {

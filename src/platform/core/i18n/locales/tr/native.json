@@ -216,7 +216,7 @@
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.target": "Bu çalışma hedefi buradaki işçilerin kullandığı hedef değil (bkz. deckent coding instructions status). Hiçbir şey değiştirilmedi.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.noExecution": "İşçi'lar talimat dosyası almaz: Git yürütmesi tanımlı değil. Hiçbir şey değiştirilmedi.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.sourceNone": "Bu projede işçi talimatları kapalı (execution.workerInstructions.source değeri none). Hiçbir şey değiştirilmedi.",
-  "error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent": "Seçilen işçi talimat dosyası çalışma hedefinin kökünde yok. Hiçbir şey değiştirilmedi.",
+  "error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent": "{file} çalışma hedefinde commit edilmemiş: işçiler commit edilmiş dosyaları okur, klasörünüzdeki commit edilmemiş değişiklikleri asla okumaz. Dosyayı commit edin (`git add {file}`, ardından `git commit`), sonra aynı komutu yeniden çalıştırın. Hiçbir şey değiştirilmedi.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.store": "Proje talimatları için özel güven klasörü kullanılamıyor ya da güvenli değil; güven kaydedilemez (bkz. deckent paths --global). Hiçbir şey değiştirilmedi.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.size": "İşçi talimat dosyası talimat dosyası sınırından büyük; dosyayı kısaltın. Hiçbir şey değiştirilmedi.",
   "error.WORKER_INSTRUCTIONS_UNAVAILABLE.unsafe": "İşçi talimat dosyası bir bağlantı ya da özel dosya; güvenilemez. Hiçbir şey değiştirilmedi.",
