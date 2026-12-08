@@ -298,7 +298,9 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     const declined = await f.pty('attachment-esc', [[offer, '\u001b']], {}, [], target);
     expect(declined.timeout, declined.output).toBeUndefined();
     expect.soft(declined.status, 'declined session offer').toBe(1);
-    const declinedScope = /Scope: ([a-f0-9-]{36})/u.exec(declined.output)?.[1];
+    // Walk A5 #13: the card names the folder, never the new scope's UUID; the decline's command carries the exact id.
+    expect(declined.output).toContain('Scope: new, for this folder (attached)'); expect(declined.output).not.toMatch(/Scope: [a-f0-9-]{36}/u);
+    const declinedScope = /--scope ([a-f0-9-]{36}) --preview/u.exec(declined.output)?.[1];
     const cancelled = (scope: string | undefined) => `Connection cancelled. No new connection was made in this step. To see the connection plan again, run \`deckent terminal attach --scope ${scope} --preview\` in this folder. \`deckent init\` starts a new, separate installation here.`;
     expect.soft(declined.output.replaceAll('\r', ''), 'declined session offer').toContain(cancelled(declinedScope));
     expect(declined.output).not.toMatch(/deckent workline|Start setup\?/u);
@@ -310,7 +312,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await readdir(target), 'declines write nothing').toEqual([]);
     const pending = await f.pty('attachment-pending', [[offer, 'y']], { NODE_ENV: 'production' }, [], target, PENDING_ENTRY);
     expect(pending.timeout, pending.output).toBeUndefined();
-    const scope = /Scope: ([a-f0-9-]{36})/u.exec(pending.output)?.[1];
+    const scope = /--scope ([a-f0-9-]{36}) --preview/u.exec(pending.output)?.[1];
     expect(scope, pending.output).toBeDefined();
     expect(pending.output).toContain(`The attachment did not complete. Preview the current plan with \`deckent terminal attach --scope ${scope} --preview\`. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]`);
     expect.soft(pending.status, 'unfinished attachment').toBe(1);

@@ -367,6 +367,7 @@
   "setup.attach.help": "terminal attach --scope <id> --preview [--register] [--json]\nterminal attach --scope <id> --apply --expect <özet> --command-id <uuid>\nterminal attach --register --scope <id> --apply [--expect <özet>]\nMevcut kurulumu kendi klasöründe --register ile açıkça seçin. Uygulama, terminalde kişi tanığı ve değişmemiş önizleme özeti gerektirir. --revoke <project-id> --apply proje bağlantısını geri alır.",
   "setup.session.title": "Bu klasörde oturum aç?",
   "setup.session.body": "Klasör: {path}\nScope: {scope}\nBağlantı: {connections}\nMaliyet türü: {costs}\nYazılacak alan: {writeRoot}\nAyrı proje politikası, defter ve oturum oluşturulur; bağlantı kullanım izni geri alınabilir. Token kopyalanmaz.",
+  "setup.session.newScope": "yeni, bu klasör için ({name})",
   "setup.session.noConnection": "Henüz yapılandırılmadı",
   "setup.session.attachmentIncomplete": "Proje bağlantısı tamamlanmadı. Güncel planı `deckent terminal attach --scope {scope} --preview` ile önizleyin. Klasörde zaten bekleyen veya etkin bir bağlantı varsa yeni önizlemenin uygulama komutu reddedilir. Bu durumda özgün attach komutuyla sürdürün veya kurulum yöneticisinden yardım isteyin.",
   "setup.session.attachmentIncomplete.originalScope": "Proje bağlantısı tamamlanmadı. Güncel planı bu klasörde özgün kapsamla yeniden önizleyin. Klasörde zaten bekleyen veya etkin bir bağlantı varsa yeni önizlemenin uygulama komutu reddedilir. Bu durumda özgün attach komutuyla sürdürün veya kurulum yöneticisinden yardım isteyin.",

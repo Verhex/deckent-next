@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { onboardingMessage } from './message.js';
 import { t, ErrorRegistry, type Locale } from '#platform/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
@@ -5,20 +6,24 @@ import type { CliCardIo } from '#surfaces/core/cli-human/index.js';
 import type { OnboardingPort, OnboardingPresentation } from './contract.js';
 import type { SetupPermissionPreview } from '#engine/index.js';
 import { askOnboardingQuestion, type OnboardingQuestion } from './question.js';
+/** Walk A5 #13: an attached project's scope id is a generated UUID; a card names its folder instead (commands keep the exact id). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const shownScopes = (snapshot: OnboardingPresentation['snapshot'], ids?: readonly string[]) =>
+  (ids?.length ? ids : [snapshot.scopeId]).map(id => UUID.test(id) && snapshot.folder ? basename(snapshot.folder) : id).join(', ');
 export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights' | 'execution', locale: Locale): OnboardingQuestion {
   const { budget, permissions, rights, execution } = model.snapshot;
   // Acceptance walk A3 (E12): the same AI execution card as the init window, on the policy upgrade route doctor names.
   if (kind === 'execution') return { title: t('setup.aiExecution.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
     body: [t('setup.aiExecution.absent', {}, locale), t('setup.aiExecution.workers', {}, locale),
-      t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale),
+      t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: shownScopes(model.snapshot, execution?.scopes) }, locale),
       // Walk B2: human words only; the internal rule ids stay in `deckent policy upgrade … --preview`. The undo line says what it is.
-      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`, scopes: execution?.scopes.join(', ') || model.snapshot.scopeId }, locale)],
+      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`, scopes: shownScopes(model.snapshot, execution?.scopes) }, locale)],
     choices: [{ id: 'apply', label: t('setup.aiExecution.grant', {}, locale) }] };
   if (kind === 'rights') return { title: t('onboarding.rights.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
-    body: [t('onboarding.rights.body', { count: rights?.rules ?? 0, scope: model.snapshot.scopeId }, locale), t('onboarding.rights.grants', {}, locale), t('onboarding.rights.later', {}, locale)],
+    body: [t('onboarding.rights.body', { count: rights?.rules ?? 0, scope: shownScopes(model.snapshot) }, locale), t('onboarding.rights.grants', {}, locale), t('onboarding.rights.later', {}, locale)],
     choices: [{ id: 'apply', label: t('onboarding.rights.apply', {}, locale) }] };
   return { title: kind === 'budget' ? t('onboarding.budget.question', {}, locale) : t('onboarding.permissions.title', {}, locale), step: model.completed + 1, total: model.total,
-    body: [kind === 'budget' ? budget.reason ? ErrorRegistry.createError(budget.reason, { locale }).message : t('onboarding.budget.zero', {}, locale) : onboardingMessage(permissions.reason, { profile: permissions.profile ? profileName(permissions.profile, locale) : '-', mode: onboardingMessage(`terminal.mode.stop.${permissions.mode ?? 'standart'}`, {}, locale), principal: permissions.principal ?? '-', scope: model.snapshot.scopeId }, locale)],
+    body: [kind === 'budget' ? budget.reason ? ErrorRegistry.createError(budget.reason, { locale }).message : t('onboarding.budget.zero', {}, locale) : onboardingMessage(permissions.reason, { profile: permissions.profile ? profileName(permissions.profile, locale) : '-', mode: onboardingMessage(`terminal.mode.stop.${permissions.mode ?? 'standart'}`, {}, locale), principal: permissions.principal ?? '-', scope: shownScopes(model.snapshot) }, locale)],
     choices: kind === 'budget' ? budget.currentUsd === null ? [] : budget.presetsUsd.map(usd => ({ id: String(usd), label: t('onboarding.budget.preset', { usd }, locale) }))
       : permissions.state === 'needs-confirmation' ? [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] : [],
     ...(kind === 'budget' ? { initial: String(budget.presetUsd) } : {}) };
@@ -45,7 +50,7 @@ export async function guideScreen(model: OnboardingPresentation, kind: 'budget' 
     });
     if (picked.id === 'later' || picked.id === 'exit') return picked.id;
     const given = result?.status === 'upgraded' || result?.status === 'current'; // the policy upgrade's own words (as the init window reads them)
-    const scopes = current.snapshot.execution?.scopes.join(', ') || current.snapshot.scopeId, command = current.snapshot.execution?.command ?? '-';
+    const scopes = shownScopes(current.snapshot, current.snapshot.execution?.scopes), command = current.snapshot.execution?.command ?? '-';
     if ((await askOnboardingQuestion({ ...question, body: [given ? t('setup.aiExecution.added', { scopes }, io.locale) : result?.status === 'conflict'
       ? t('setup.aiExecution.drift', { command }, io.locale) : t('setup.aiExecution.unknown', { command }, io.locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, io.locale) }] }, io)).id === 'exit') return 'exit';
     return given ? 'applied' : 'later';

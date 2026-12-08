@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { projectAttachmentOfferSchema } from '#domain/index.js';
 import { ErrorRegistry, isCodedError, redactSensitive, reportFatal, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { askCliCard } from '#surfaces/core/cli-human/index.js';
@@ -16,8 +17,9 @@ export async function offerAttachedSession(context: CommandContext, locale: Loca
   const connections = offer.preparation.connections.map(row => `${row.reference.providerId} / ${row.reference.modelId}`).join(', ');
   const billing = { subscription: t('billing.subscription', {}, locale), metered: t('billing.metered', {}, locale), local: t('billing.local', {}, locale) };
   const costs = [...new Set(offer.preparation.connections.map(row => billing[row.billing]))].join(', ');
+  // Walk A5 #13: the new scope's id is a generated UUID; the card names the folder it is for (the commands after a decline keep the id).
   const answer = await askCliCard({ title: t('setup.session.title', {}, locale), body: [
-    t('setup.session.body', { path: terminalSafeText(offer.path), scope: terminalSafeText(offer.scopeId),
+    t('setup.session.body', { path: terminalSafeText(offer.path), scope: t('setup.session.newScope', { name: terminalSafeText(basename(offer.path)) }, locale),
       connections: terminalSafeText(connections || t('setup.session.noConnection', {}, locale)), costs: terminalSafeText(costs || t('setup.session.noConnection', {}, locale)),
       writeRoot: terminalSafeText(offer.writeRoot) }, locale)],
     options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
