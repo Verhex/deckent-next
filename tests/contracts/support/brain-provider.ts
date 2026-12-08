@@ -25,6 +25,8 @@ export async function brainProviderFixture(options: { standing?: boolean; budget
   jsonOutput?: boolean;
   thinking?: 'supported' | 'unsupported' | 'unknown' | 'wrong-version' | 'wrong-protocol';
   noCharge?: boolean; subscription?: boolean; template?: boolean; contextWindow?: number; tokenCount?: { count: number; max_model_len?: number } | null; rejectStatus?: number;
+  /** D1 (owner 245): `false` leaves the worker registry unconfigured (an empty record), so the chat keeps its change tools. */
+  workerRegistry?: false;
   /** S2 tier/role registry overlay for the fixture Brain (installation layer): a frontier Brain row by default; `null` writes none. */
   modelRoles?: unknown;
   /** Same-turn capacity counterexample: the connection and allocation start with this fixture-only capacity. */
@@ -149,6 +151,7 @@ export async function brainProviderFixture(options: { standing?: boolean; budget
     else config.admission.registry.profiles[0] = workers.template(workerRegistry.profiles[0]!.id) as never;
     await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
   }
+  if (options.workerRegistry === false) { config.admission.registry = {} as never; await writeFile(join(project, '.deckent', 'config.json'), JSON.stringify(config)); clearConfigCache(); }
   return { project, data, path, options: loadOptions, reference, config, bodies, counterBodies, get posts() { return posts; }, setOutput(value: string | ((body: string) => string)) { output = value; },
     async close() { clearConfigCache(); transport.mockRestore(); await rm(root, { recursive: true, force: true }); } };
 }

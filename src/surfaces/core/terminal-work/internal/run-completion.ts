@@ -9,17 +9,19 @@ import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './
 import { systemSummaryEntry } from './system-summary.js';
 
 /** B3: a tracked Run that parks after a failure is said once in the conversation, with its cause and the step (close or inspect), or that a held unknown attempt has none yet. */
-export function runParkText(run: RunView, labels: JobWindowLabels): string | null {
+export function runParkText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNext', params, locale)
     : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale)] : []));
-  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...causes, next].join('\n');
+  // A5 #14: a worker call this terminal denied is named with the park; it never ran.
+  const refusals = denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, locale));
+  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...refusals, ...causes, next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
-export function runCompletionText(run: RunView, labels: JobWindowLabels): string {
+export function runCompletionText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string {
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
   for (const task of run.tasks) {
     if (task.phase === 'accepted') counts.accepted++;
@@ -38,10 +40,12 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels): string
   // Same words as the CLI/monitor: what an accepted verdict rests on (law 1). Only tasks whose accepted verdict has criteria qualify.
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
-  return [fillTemplate(labels.completed, { run: run.runId, state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
+  return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: run.runId })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryNext, { run: run.runId })] : [])].join('\n');
+    // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
+    ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
 }
 
 /** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */
@@ -50,7 +54,11 @@ export type TrackedRun = Readonly<{ run: RunView; sinceMs: number }>;
 /** Session-only ownership: admission registers identity/state, snapshots supply authorized result data. */
 export function useRunCompletion(input: { readonly limit: number | undefined; readonly labels: JobWindowLabels | undefined;
   readonly ledger: WorklineLedgerPorts | undefined; readonly pollMs: number; readonly refused: boolean;
-  readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string }) {
+  readonly push: (entries: readonly WorkLedgerEntry[]) => void; readonly errorText: (error: unknown) => string;
+  /** A5 #11: the Run is settled for the conversation (its completion or failure park was said); the /do window of that Run steps aside. */
+  readonly onSettled?: (runId: string) => void;
+  /** A5 #14: the worker calls this terminal denied for a Run, named with its park. */
+  readonly denied?: (runId: string) => readonly Readonly<{ tool: string; approvalId: string }>[] }) {
   const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number; parkedSince?: number }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
@@ -65,17 +73,18 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       const terminal = run.state.kind === 'terminal';
       if (terminal && !record.terminal && !record.notified && input.labels) {
         record.notified = true;
-        input.push([systemSummaryEntry(runCompletionText(run, input.labels)),
+        input.push([systemSummaryEntry(runCompletionText(run, input.labels, input.denied?.(run.runId))),
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
+        input.onSettled?.(run.runId);
       }
-      const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels) : null;
-      if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); }
+      const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels, input.denied?.(run.runId)) : null;
+      if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); input.onSettled?.(run.runId); }
       if (run.revision !== record.revision || terminal !== record.terminal || run !== record.run) changed = true;
       record.revision = run.revision; record.terminal = terminal; record.run = run;
     }
     setPending([...records.current.values()].some(record => !record.notified));
     if (changed) publish();
-  }, [input.labels, input.ledger?.scopeId, input.push, publish]);
+  }, [input.labels, input.ledger?.scopeId, input.push, input.onSettled, input.denied, publish]);
   const register = useCallback((run: RunView) => {
     if (!input.labels || !input.limit || run.scopeId !== input.ledger?.scopeId || records.current.has(run.runId)) return;
     if (records.current.size >= input.limit) {
@@ -109,5 +118,7 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       if (typeof code === 'string' && isCodedError(error, code) && isAuthorizationRefusal(code, { include: PERSON_AUTHORIZATION_REFUSALS })) setDenied(true);
       input.push([systemSummaryEntry(input.errorText(error), 'error')]);
     });
-  return { register, observe, generation, tracked, dismiss };
+  /** Whether this session already said the Run's completion or failure park (the /do window is then not shown stale). */
+  const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined); }, []);
+  return { register, observe, generation, tracked, dismiss, settled };
 }

@@ -14,7 +14,8 @@ export function deliveryOperationLabel(operation: EffectConfirmationView['operat
 export function deliveryCardText(view: EffectConfirmationView, locale: Locale, files: readonly string[], omitted: number, clean: (value: string) => string = text): string {
   return t('cli.task.delivery.card', { operation: deliveryOperationLabel(view.operation, locale),
     title: clean(view.title), run: clean(shortId(view.runId)), task: clean(view.taskId), ref: view.changes ? t('cli.task.delivery.files', {}, locale) : clean(view.resource),
-    from: clean(shortId(view.from)), to: clean(shortId(view.to)), count: view.files.length, added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale);
+    from: clean(shortId(view.from)), to: clean(shortId(view.to)), count: view.files.length,
+    changed: view.files.length === 1 ? t('cli.task.delivery.fileCountOne', {}, locale) : t('cli.task.delivery.fileCount', { count: view.files.length }, locale), added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale);
 }
 /** One window, one explicit y. EOF, cancellation, blank input and every other answer decline. The question names what a yes does. */
 export async function askDeliveryConfirmation(view: EffectConfirmationView, locale: Locale,

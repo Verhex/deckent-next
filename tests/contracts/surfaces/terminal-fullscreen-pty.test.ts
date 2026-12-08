@@ -102,7 +102,7 @@ describe.skipIf(process.platform === 'win32')('full window on a real PTY (produc
     const dragged = /\u001b\]52;c;([A-Za-z0-9+/=]+)\u0007/u.exec(run.output.slice(run.marks[4], run.marks[5]));
     expect(dragged, run.output.slice(run.marks[4], run.marks[4]! + 600)).not.toBeNull();
     const selected = Buffer.from(dragged![1]!, 'base64').toString('utf8');
-    expect(selected).toMatch(/^What: +A shell command will run\nCommand: +rm -rf build\n +Detailed fields are not available from this service version; the producer's/u); expect(selected).not.toMatch(/Yes, once|Approval needed|│/u);
+    expect(selected).toMatch(/^What: +A shell command will run\nCommand: +rm -rf build\n +This request carries no separate fields; its own preview is shown whole below/u); expect(selected).not.toMatch(/Yes, once|Approval needed|│/u);
     // The child writes its decisions to stderr (the same PTY): none before the deliberate n, a deny after it.
     expect(run.output.slice(0, run.marks[5]).includes('DECIDED'), run.output.slice(Math.max(0, run.output.indexOf('DECIDED') - 600), run.output.indexOf('DECIDED') + 40)).toBe(false); expect(run.output.slice(run.marks[5])).toContain('DECIDED deny');
     expect(run.screen(6).join('\n')).not.toContain('Approval needed');

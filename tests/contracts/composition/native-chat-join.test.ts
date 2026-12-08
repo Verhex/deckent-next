@@ -44,10 +44,12 @@ async function unsupportedPeer() {
     variant: 'native-chat-linux-PTY', reason: 'platform-unsupported', platform: process.platform }));
   return true;
 }
-async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }) {
+async function fixture(askEdits = true, headless?: { executable: string; configDir: string; stateDir: string; protocolFamily: string }, routed = false) {
   const owner = readLocalOsIdentity();
   const f = await brainProviderFixture({ headless: { executable: process.execPath, configDir: '/fixture-login', stateDir: '/fixture-state', ...headless,
-    delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } } });
+    delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } },
+    // D1 (owner 245): with a worker registry the chat routes changes to the plan card; these rows test the chat's own write, so unless `routed` the registry is unconfigured.
+    ...(routed ? {} : { workerRegistry: false as const }) });
   cleanups.push(f.close);
   // No CLI/preflight/login runs: a code-only fake native port exercises the real composition, facade and durable stores.
   const profile = modelInvocationProfileSchema.parse(f.config.provider_invocation_profiles.profiles[0]);
@@ -64,7 +66,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   clearConfigCache();
   const peer = await terminalRuntimePeer(createTerminalRuntimeClient(f.project, f.options));
   const state = { limitAfterTool: null as null | 'credits-required' | 'quota', quotaWindow: null as null | { field: string; subtype: string; resetsAtMs: number },
-    paidExtraUsage: null as null | { kind: string; status: string; window: string; resetsAtMs: number | null }, builtinPlugins: [] as string[], cliVersion: '2.1.322', servers: [] as Server[], calls: 0, closes: 0, revoked: false, result: '', token: '', prompt: '', channels: [] as (string | undefined)[] };
+    paidExtraUsage: null as null | { kind: string; status: string; window: string; resetsAtMs: number | null }, builtinPlugins: [] as string[], cliVersion: '2.1.322', servers: [] as Server[], calls: 0, closes: 0, revoked: false, result: '', token: '', prompt: '', tools: [] as string[], channels: [] as (string | undefined)[] };
   const pin = Object.freeze({ scopeId: 's', fixture: true });
   const resolveModelUse = vi.fn<NativeChatRuntime['resolveModelUse']>(async (_profile, actor, check) => {
     expect(actor.issuer).toBe(ai.issuer);
@@ -74,7 +76,7 @@ async function fixture(askEdits = true, headless?: { executable: string; configD
   });
   const call: AgentToolCall = { id: 'unused', name: 'write_file', argumentsJson: JSON.stringify({ path: 'result.txt', content: 'approved business result\n' }) };
   const runtime: NativeChatRuntime = { readiness, limits: { idleMs: 30_000, maxConnections: 4, replayMaxEntries: 8, replayMaxBytes: 16 * entry.bridge.frameMaxBytes }, resolveModelUse,
-    driver: async ({ session, paidExtraUsage, onPaidUsage }) => { expect(paidExtraUsage).toBe('continue'); return { port: session, admit: async () => undefined,
+    driver: async ({ session, paidExtraUsage, onPaidUsage }) => { expect(paidExtraUsage).toBe('continue'); state.tools = session.session.tools.map(tool => tool.name); return { port: session, admit: async () => undefined,
       native: (bridge, secrets) => ({ billingAxis: 'subscription', prepare: async (_profile, _definition, request) => { state.prompt = JSON.stringify(request); return {}; },
         async send(_prepared, signal) {
           state.calls++; state.token = bridge.turnToken;
@@ -196,6 +198,12 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
     expect(JSON.stringify(records[0])).toMatch(/"mode":"standart","cell":"edit-non-floor"/u);
     expect(JSON.stringify(records[0])).toContain('"company":"first-run-mcp-edit-shell-tools"');
   } finally { db.close(); }
+  // D1 (owner 245, 245a): with the worker registry configured, the CLI's tool list has no write, shell or MCP tool, a write_file call is refused by the
+  // bridge as unknown and nothing is written; the prompt is v14 and routes changes to propose_work or /do.
+  const r = await fixture(false, undefined, true), routedRun = await r.run('k11-routed');
+  expect(r.state.tools.length).toBeGreaterThan(0); expect(r.state.tools.filter(name => ['write_file', 'edit_file', 'run_shell'].includes(name) || name.startsWith('mcp'))).toEqual([]);
+  expect(r.state.result).toContain('NATIVE_BRIDGE_TOOL_UNKNOWN'); expect(routedRun.toolCalls ?? 0).toBe(0);
+  expect(await readFile(join(r.f.project, 'result.txt'), 'utf8').catch(() => null)).toBeNull(); expect(r.state.prompt).toContain('[Deckent runtime instructions v14]');
   Object.assign(h.f.options.env, { DECKENT_LANGUAGE: 'en' });
   h.state.limitAfterTool = 'credits-required';
   const failed = await h.run('credits-after-tool');

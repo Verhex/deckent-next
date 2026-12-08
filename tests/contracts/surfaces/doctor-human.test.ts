@@ -386,7 +386,7 @@ describe('first-worker health verdict', () => {
         expect(human.split('\n').slice(1, 3).join('\n')).toContain(row.text);
         expect(model.sections[0]?.notes?.join('\n')).toContain(row.text);
       }
-      expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('doctor.summary.untested', { n: result.summary.untested }, locale)}`);
+      expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('terminal.info.doctor.untestedWhere', { n: result.summary.untested }, locale)}`); // A5 #16: says where they are named
     }
     expect(await doctorVerdict(root, context, { env })).toEqual({ state: pending ? 'warnings' : 'ok', pending });
   }
@@ -407,17 +407,17 @@ describe('first-worker health verdict', () => {
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);
-    // A4: a full pool with a worker's pending tool approval names it; a pending plan card (run-create) is not counted.
+    // A4/A5: doctor reads the scope's worker approvals from the approval records (the monitor view has no origin); the count itself is K23's.
     registerProviderConfig();
     const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
-    const approval = (approvalId: string, subjectKind: string) => ({ scopeId: 'fixture', status: 'pending', approvalId, subjectKind });
-    let human = '';
+    let human = ''; const listed: unknown[] = [];
     await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: chunk => { human += chunk; } },
-      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [], approvals: [approval('plan', 'run-create'), approval('tool', 'task')],
+      listApprovals: async (input: unknown) => { listed.push(input); return []; },
+      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [],
         pools: [{ poolId: 'fixture-pool', held: false, capacity: 1, inFlight: 1, executionCapacity: 1, executing: 1 }] }] }) as never,
       inspectExecutionEnvironment: doctorDockerReady, inspectWorkerImage: async () => 'present' as const, inspectWorkerReadiness: async () => ({ ready: true, code: 'WORKER_READY', cli: [] }),
       inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, poolId: 'fixture-pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, occupancy: { execution: 1, inFlight: 1 }, receipt: null }) } as never);
-    expect(human).toContain('1 of your approvals are waiting; a Run holds the pool slot until you answer');
+    expect(listed[0]).toMatchObject({ scopeId: 'fixture' }); expect(human).toContain('waiting for a pool slot');
   });
   it('reports an unknown first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check(null, 'degraded', 1);
@@ -1003,7 +1003,7 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   // A4: a full pool held by a Run that waits for the person's approval names /approvals, not a pool wait.
   const waiting = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, approvalsWaiting: 1 });
   expect(doctorReadinessChecks(waiting, doctorChecks(report, waiting, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
-    text: 'First worker is not ready (1 of your approvals are waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
+    text: 'First worker is not ready (your approval is waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {

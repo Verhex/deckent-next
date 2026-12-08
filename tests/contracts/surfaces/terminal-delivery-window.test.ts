@@ -1131,7 +1131,7 @@ it('routes a registered target into the queue and asks each exact batch card wit
   state = 'awaiting-confirmation'; await press(h, 'r'); await press(h, 'y');
   // The refused confirmation names the next step; the ticket survives, r reads it again and a fresh y asks the cards.
   await until(() => frame(h).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)) && phase === 0, 'refused confirmation, ticket kept');
-  expect(squeeze(frame(h))).toContain(squeeze('From the earlier preview of Attempt a#1 (not read again): 1 files changed')); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.where)); // DW round 8
+  expect(squeeze(frame(h))).toContain(squeeze('From the earlier preview of Attempt a#1 (not read again): 1 file changed')); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.where)); // DW round 8
   await press(h, 'r'); await press(h, 'y');
   await until(() => frame(h).includes('Publish delivery references'), 'exact publication card');
   await press(h, 'yy'); await press(h, '\u0019'); expect(phase).toBe(0);
@@ -1478,7 +1478,7 @@ function permissionTransition(workingTree = true) {
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATIVE: separately read held y keys cannot answer the new permission question', async () => {
   const fixture = permissionTransition(), { h } = fixture;
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     // Each write is a separate read, inside the production quiet period; no paste/burst is involved.
@@ -1494,7 +1494,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATI
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition POSITIVE: a fresh y after quiet narrows the pinned root and delivery proceeds once', async () => {
   const fixture = permissionTransition(), { h } = fixture;
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     await press(h, 'y'); // carried-over single key, before the new question has armed
@@ -1513,7 +1513,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 delayed adoption 
   const work = new Promise<void>(resolve => { finishWork = resolve; });
   h.port.deliver = async (...args) => { const outcome = await deliver(...args); await work; return outcome; };
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     await settle(DECISION_ARM_DEFAULT + 60); await press(h, 'y');
@@ -1541,7 +1541,7 @@ it('D1 the delivery permission card requires its own explicit answer; no leaves 
       if (!await permission!("/project's/.git", '0775', '0755', command)) throw ErrorRegistry.createError('PATCH_UNSAFE', { params: { reason: 'git-directory-declined', path: "/project's/.git", command } });
       return original(preview, ids, answer);
     };
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     expect(frame(h)).toContain("/project's/.git"); expect(frame(h)).toContain('0775 → 0755');

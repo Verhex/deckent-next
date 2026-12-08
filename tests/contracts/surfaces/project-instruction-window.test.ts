@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openProjectInstructionReader, previewProjectInstructions, registerProviderConfig } from '#adapters/index.js';
 import type { ProjectInstructionPort } from '#engine/index.js';
 import { lineInstructionContext, instructionModelContext, projectInstructionLabels, projectSkeleton, InstructionInitWindow } from '#surfaces/core/project-instructions/index.js';
-import { mountWorkline, settle, until } from '../support/workline-harness.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
+import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { main } from '#surfaces/index.js';
 import { clearConfigCache } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
@@ -46,6 +47,18 @@ describe('project instruction trust on the real Ink workline', () => {
     expect(view.stdout.frame).toContain('outside.md'); expect(calls).toHaveLength(1);
     view.stdin.write('\u001b'); await until(() => calls.length === 2, 'declined external turn');
     expect(calls[1]).not.toContain('EXTERNAL-CONTEXT');
+    // A5 #15: with the live /tasks window open, the trust card covers it (it holds the keys), so Esc answers the card the person sees.
+    const work = workSurfaceLabels('en'), ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => [], inspectRun: async () => null,
+      listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as never;
+    const g = await fixture(), later: string[] = [];
+    const both = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work }, ledger, pollMs: 25, projectInstructions: { port: g.port, labels: projectInstructionLabels('en') },
+      completeTurn: async messages => { later.push(JSON.stringify(messages)); return 'done'; } }); mounted.push(both);
+    await settle(60); both.stdin.write('/tasks\r'); await until(() => both.stdout.frame.includes(work.live!.tasksTitle), 'live window');
+    both.stdin.write('\u000f'); await settle(40); both.stdin.write('hello\r');
+    await until(() => both.stdout.frame.includes('Project instruction trust'), 'trust card over the live window');
+    expect(both.stdout.frame).not.toContain(work.live!.tasksTitle);
+    both.stdin.write('\u001b'); await until(() => later.length === 1, 'Esc answered the visible card');
+    await until(() => both.stdout.frame.includes(work.live!.tasksTitle), 'the live window comes back');
   });
   it.skipIf(process.platform === 'win32')('[unsupported on Windows: project instruction trust cache] Down then Enter accepts exact content, persists its digest and changed content asks again before the next model turn', async () => {
     const f = await fixture(), calls: string[] = [];

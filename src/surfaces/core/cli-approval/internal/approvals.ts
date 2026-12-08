@@ -100,7 +100,21 @@ export async function workerApprovalsLeft(list: (input: unknown) => Promise<unkn
   const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
   return records.flatMap(record => { const origin = 'origin' in record.request ? record.request.origin : undefined;
     const subject = approvalSubject(record.request), tool = 'tool' in subject && typeof subject.tool === 'string' ? subject.tool : undefined;
-    return origin?.identity.runId === runId && record.status !== 'decided' ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !isPending(record, now), ...(tool ? { tool } : {}) }] : []; });
+    // A5 #14: a denied call is part of the Run's record too (it never ran); an allowed one is not a cause.
+    const denied = record.status === 'decided' && record.decision?.decision === 'deny', resource = 'resource' in subject && typeof subject.resource === 'string' ? subject.resource : undefined;
+    return origin?.identity.runId === runId && (record.status !== 'decided' || denied) ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !denied && !isPending(record, now),
+      ...(tool ? { tool } : {}), ...(denied ? { denied: true as const, ...(resource ? { resource } : {}) } : {}) }] : []; });
+}
+/** A5: a worker's pending tool approvals in a scope (origin `worker-tool-call`, the same records `run inspect` reads); doctor names them. */
+export async function workerApprovalsWaiting(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string): Promise<number> {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.filter(record => 'origin' in record.request && record.request.origin?.kind === 'worker-tool-call' && isPending(record, now)).length;
+}
+
+/** B4 F6: the pending plan card (run-create approval) of a Run id the person typed, whole or by its head; null when none waits. */
+export async function waitingPlanCard(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string, typed: string): Promise<string | null> {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.find(record => { const subject = approvalSubject(record.request); return subject.kind === 'run-create' && subject.runId.startsWith(typed) && isPending(record, now); })?.request.approvalId ?? null;
 }
 
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {

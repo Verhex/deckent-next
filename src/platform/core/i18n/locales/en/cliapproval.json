@@ -182,6 +182,7 @@
   "cli.policy.recovery.applied": "Changed.",
   "cli.policy.recovery.current": "Already so; nothing changed.",
   "cli.approval.tableDetails": "Full details: deckent approval inspect --input <file|->; input fields: deckent approval inspect --schema. Use the full id shown above.",
+  "cli.approval.pickWorker": "worker of Run {run} · task {task}",
   "cli.policy.recovery.rule.named": "Act by itself when {when} ({rule})",
   "cli.policy.recovery.when.container-gone": "a worker's container has disappeared",
   "cli.policy.recovery.when.launcher-dead-orphan": "a worker's launcher died but the worker still runs",

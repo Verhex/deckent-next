@@ -15,7 +15,7 @@ const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale
 
 type TaskView = RunView['tasks'][number];
 type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
-type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; tool?: string }>;
+type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; tool?: string; denied?: true; resource?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
   const phases: Readonly<Record<TaskView['phase'], () => string>> = {
@@ -50,6 +50,7 @@ function exclusionLines(exclusions: Exclusions, locale: Locale, verbose: boolean
 /** f3: what happens to a lost worker's task follows the recovery mode the Run froze at admission (absent: none frozen, recovery off). */
 const unresolvedRecoveryText = (mode: RunView['recoveryMode'], locale: Locale) => mode === 'live' ? t('recovery.unresolved.live', {}, locale)
   : mode === 'shadow' ? t('recovery.unresolved.shadow', {}, locale) : t('recovery.unresolved.off', {}, locale);
+const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 function taskLines(run: RunView, task: TaskView, models: InspectData['models'], locale: Locale, verbose: boolean, approvals: readonly ApprovalLeft[]): string[] {
   const brief = renderBriefLines(task.taskBrief, task.resultBrief, locale, { scope: run.scopeId, run: run.runId, task: task.id });
   // With a result, the brief's last line is its delivery line: it closes the task block (request → result → acceptance evidence → delivery).
@@ -57,9 +58,14 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
   return [t('cli.run.inspect.task', { task: task.id, kind: task.kind }, locale), ...brief,
     t('cli.run.inspect.stateLabel', { phase: task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : phaseText(task.phase, locale) }, locale),
     ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
+      // A5 #14: a denied call names itself; the worker's claims above may report it as a passed check, but it never ran.
+      if (row.denied) return t('cli.run.inspect.approvalDenied', { tool: row.tool ?? '-', approval, command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale);
       return row.expired ? t('cli.run.inspect.approvalExpired', { approval }, locale) : t('cli.run.inspect.approvalUnanswered', { approval }, locale); }) : []),
+    // A5 #14: on a task that did not fail (accepted), a denied call is a note beside the claims, not the cause.
+    ...(task.phase !== 'failed' ? approvals.filter(row => row.taskId === task.id && row.denied).map(row => t('cli.run.inspect.approvalDeniedNote', { tool: row.tool ?? '-',
+      approval: verbose ? row.approvalId : shownId(row.approvalId), command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale)) : []),
     // A4: a running task waiting for the person's tool approval says so, with where to answer it.
-    ...(task.phase === 'active' ? approvals.filter(row => row.taskId === task.id && !row.expired).map(row => t('cli.run.inspect.approvalWaiting',
+    ...(task.phase === 'active' ? approvals.filter(row => row.taskId === task.id && !row.expired && !row.denied).map(row => t('cli.run.inspect.approvalWaiting',
       { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
     ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),

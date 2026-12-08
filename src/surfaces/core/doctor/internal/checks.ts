@@ -411,7 +411,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     setupPool ? setupPool.join(' ') : t('doctor.firstWorker.poolNext', {}, locale))
     : f.poolHeld ? blocked(t('monitor.blocker.poolHeld', {}, locale), poolStatus)
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
-    : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
+    : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(f.approvalsWaiting === 1 ? t('doctor.firstWorker.approvalWaitingOne', {}, locale) : t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
     : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)

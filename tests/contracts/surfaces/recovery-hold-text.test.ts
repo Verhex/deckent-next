@@ -97,6 +97,9 @@ it('the recovery state line (doctor, monitor map) names both protected modes, th
   expect(recoveryStateLines(state('live', 'missing'), 'en')).toEqual(['Lost-worker recovery: safety system live · recovery live · standing grant missing.',
     'Without the standing grant every lost-worker case goes to a person.']);
   expect(recoveryStateLines(state('live', 'present'), 'tr')[0]).toContain('her seferinde sormadan kurtarma izni var');
+  // A5 #16: with recovery off the grant does not matter, so the ok row does not name a missing grant (EN + TR).
+  expect(recoveryStateLines(state('off', 'missing'), 'en')[0]).toBe('Lost-worker recovery: safety system live · recovery off.');
+  expect(recoveryStateLines(state('off', 'missing'), 'tr')[0]).not.toContain('izni');
   const install = { id: 'current', path: '/p', status: 'ok', scopeIds: ['s'], service: null, ledgerVersion: 66, runs: [], workers: [], approvals: [], pools: [], diagnostics: [],
     map: { config: [], registry: { profiles: [], kinds: [] }, models: [], policy: null, memory: { available: false }, recovery: state('live', 'missing') } };
   const text = mapBlocks([install as never], 'en', { ok: '+', off: 'o', warn: '!', next: '->', sep: '|' })

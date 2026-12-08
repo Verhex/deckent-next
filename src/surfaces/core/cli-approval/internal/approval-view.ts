@@ -46,7 +46,12 @@ function approvalState(record: ApprovalRecord, nowMs: number, locale: Locale): s
 }
 
 /** A picker row for one waiting approval: what and the request, redacted like a table cell (card option labels are drawn as given). */
-export const approvalPickLabel = (record: ApprovalRecord, locale: Locale) => safeCell(`${approvalWhat(record, locale)} · ${record.request.summary}`);
+/** A5 #16: a worker call's request summary is its machine origin (JSON); the chooser names its Run and task instead. */
+export const approvalPickLabel = (record: ApprovalRecord, locale: Locale) => {
+  const origin = 'origin' in record.request ? record.request.origin : undefined;
+  const detail = origin?.kind === 'worker-tool-call' ? t('cli.approval.pickWorker', { run: origin.identity.runId.replace(/^[0-9a-f]{32,}$/iu, hex => hex.slice(0, 8)), task: origin.identity.taskId }, locale) : record.request.summary;
+  return safeCell(`${approvalWhat(record, locale)} · ${detail}`);
+};
 
 /** Full inspectable ids and one description per row; detailed summaries remain in inspect and the decision card. */
 export function approvalTable(records: readonly ApprovalRecord[], nowMs: number, locale: Locale, style: CliTableStyle): string {

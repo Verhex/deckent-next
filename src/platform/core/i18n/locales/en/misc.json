@@ -705,6 +705,7 @@
   "brain.sameTurn.prepared": "Planning information was prepared for this chat.",
   "brain.sameTurn.admitted": "Work was accepted. You can follow it in /tasks.",
   "brain.sameTurn.declined": "You declined the plan. No Run started.",
+  "brain.sameTurn.refusedDo": "Planning in this turn failed; run `/do {request}` to plan it as a worker task.",
   "brain.sameTurn.author": "{model} from {provider} drafted this plan using the subscription sign-in for this chat.",
   "brain.sameTurn.choice": "Your selected Brain model {model} was not used because it shares this sign-in. To use it, decline this plan and enter /do with your request.",
   "brain.sameTurn.checks": "The system checked the draft against the saved reply and evaluated the permissions required for these tasks. It did not verify that the plan will achieve your goal. Earlier messages and tool results may have influenced the plan. Review the tasks and acceptance criteria before approving.",

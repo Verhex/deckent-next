@@ -36,14 +36,15 @@ export function renderDeliverySummary(summary: DeliverySummary, locale: Locale, 
   if (omit.has('change')) { /* the card lists its own exact changes */ }
   else if (change.state !== 'available') lines.push(change.state === 'withheld' ? t('delivery.change.withheld', {}, locale) : t('delivery.change.unavailable', {}, locale));
   else {
-    lines.push(t('delivery.change', { files: change.files, added: change.added, removed: change.removed }, locale));
+    lines.push(change.files === 1 ? t('delivery.changeOne', { added: change.added, removed: change.removed }, locale) : t('delivery.change', { files: change.files, added: change.added, removed: change.removed }, locale));
     const shown = change.topPaths.map(safe).join(', ');
     if (shown) lines.push(t('delivery.change.paths', { paths: change.topPathsOmitted > 0 ? t('delivery.change.pathsMore', { paths: shown, more: change.topPathsOmitted }, locale) : shown }, locale));
     if (change.outOfScopeCount > 0) lines.push(t('delivery.change.outOfScope', { count: change.outOfScopeCount,
       paths: change.outOfScope.length < change.outOfScopeCount ? t('delivery.change.pathsMore', { paths: change.outOfScope.map(safe).join(', '), more: change.outOfScopeCount - change.outOfScope.length }, locale) : change.outOfScope.map(safe).join(', ') }, locale));
     if (change.scope === 'unscoped') lines.push(t('delivery.change.unscoped', {}, locale));
   }
-  lines.push(t('delivery.accepted', { verdict: verdictLabels(locale)[acceptance.verdict], criteria: acceptance.criteriaCount, evidence: evidenceWords(acceptance.evidence, locale) }, locale));
+  const accepted = { verdict: verdictLabels(locale)[acceptance.verdict], criteria: acceptance.criteriaCount, evidence: evidenceWords(acceptance.evidence, locale) };
+  lines.push(acceptance.criteriaCount === 1 ? t('delivery.acceptedOne', accepted, locale) : t('delivery.accepted', accepted, locale));
   lines.push(tests.worker.state === 'available' ? t('delivery.tests.worker', { passed: tests.worker.passed, failed: tests.worker.failed, notRun: tests.worker.notRun, unknown: tests.worker.unknown }, locale)
     : tests.worker.state === 'withheld' ? t('delivery.tests.worker.withheld', {}, locale) : t('delivery.tests.worker.unavailable', {}, locale));
   lines.push(tests.verification.state === 'available' ? t('delivery.tests.verification', { run: safe(tests.verification.runId),

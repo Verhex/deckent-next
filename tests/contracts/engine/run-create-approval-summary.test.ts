@@ -23,11 +23,13 @@ it('119-rev F1: Docker and mixed cards attribute tool protection only to the nat
     expect(only).not.toContain(locale === 'en' ? 'destructive commands always ask' : 'yıkıcı komutlar her zaman sorulur');
     const graph = { ...command.graph, tasks: [task, { ...task, id: 'native-task' }] };
     const mixed = renderRunCreateApprovalSummary({ ...command, graph }, { ...create, graph, execution: { ...create.execution, tasks: [docker, native], workerMode: { mode: 'standart', askEdits: false } } }, verdict, locale);
-    expect(mixed).toContain(locale === 'en' ? 'native-profile: per-tool mode check; lowering your mode applies; full access never passes; destructive commands always ask.' : 'native-profile: araç başına mod denetimi; modunuzu düşürmeniz uygulanır; tam erişim aktarılmaz; yıkıcı komutlar her zaman sorulur.');
+    // A5 #12: the native line sits under its own task and names no template id.
+    expect(mixed).toContain(locale === 'en' ? 'The worker: per-tool mode check; lowering your mode applies; full access never passes; destructive commands always ask.' : 'İşçi: araç başına mod denetimi; modunuzu düşürmeniz uygulanır; tam erişim aktarılmaz; yıkıcı komutlar her zaman sorulur.');
+    expect(mixed).not.toContain('native-profile');
     expect(mixed).toContain('docker-profile');
     const generated = renderRunCreateApprovalSummary({ ...command, graph }, { ...create, graph, execution: { ...create.execution,
       tasks: [docker, { ...native, profile: { ...native.profile, id: 'native-profile-' + 'a'.repeat(64) } }], workerMode: { mode: 'standart', askEdits: false } } }, verdict, locale);
-    expect(generated).toContain('native-profile-aaaaaaaa:'); expect(generated).not.toContain('a'.repeat(64));
+    expect(generated).not.toContain('native-profile-'); expect(generated).not.toContain('a'.repeat(64));
   }
 });
 for (const locale of ['en', 'tr'] as const) it(`${locale}: durable summary uses titles/classes, permissions, ceiling and the exact asking rule`, () => {
@@ -62,7 +64,7 @@ it('raw create reports undeclared permissions/ceiling/class; a registry gate is 
   const text = renderRunCreateApprovalSummary({ ...raw, graph }, { ...create, graph, execution: fixtureExecution(graph) }, noRule);
   expect(text).toContain('work class: not declared'); expect(text).toContain('Also mentioned by the proposal (advisory, not evaluated, grants nothing): not declared');
   expect(text).not.toContain('Checked by policy at the start');
-  expect(text).toContain('Declared budget ceiling: not declared'); expect(text).toContain('work-class registry');
+  expect(text).toContain('Declared budget ceiling: not declared'); expect(text).toContain('no standing permission covers this work, so it asks you first'); // A5 #12: no internal registry words
 });
 it('redacts complete fields before cutting and again after ANSI/control reconstruction, including known secrets', () => {
   const task = command.graph.tasks[0]!;

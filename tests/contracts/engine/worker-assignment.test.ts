@@ -169,7 +169,7 @@ it('assignTaskWorker reads only: it compiles candidates onto the template and re
   expect(compiled).toEqual([standard.model]);
 });
 
-it('the approval card shows the assigned worker, its effort and the list position, and names each skipped candidate (EN/TR)', async () => {
+it('the approval card shows the assigned worker, its effort and the list position, and counts the skipped candidates in plain words (EN/TR)', async () => {
   const { reader } = await catalog({ 's/claude-cli-subscription': ['claude-fable-5-2'] });
   const planned = graph('coding', input(), 'design'), execution = await resolveWorkerEffortExecution(planned, registry(), reader, validation, compiler, context());
   // FABLE52: an active model still refuses an older Claude Code; the catalog's new minimum is enforced, never bypassed.
@@ -182,11 +182,11 @@ it('the approval card shows the assigned worker, its effort and the list positio
   const verdict = { decision: 'require-approval', revision: 'p1', reason: 'APPROVAL_REQUIRED' } as const;
   const en = renderRunCreateApprovalSummary(command, create, verdict, 'en'), tr = renderRunCreateApprovalSummary(command, create, verdict, 'tr');
   // F2-12: the head names the worker; how it was chosen (reasoning level, list, choice) stands under the details.
-  expect(en).toContain('worker: claude-fable-5-2 (claude-cli-subscription)'); expect(en).toContain('chosen with reasoning level high · from the design list deep@4, choice 2');
+  expect(en).toContain('worker: claude-fable-5-2 (claude-cli-subscription)'); expect(en).toContain('chosen with reasoning level high · the first model on the design-task list that can run here');
   expect(en.indexOf('chosen with')).toBeGreaterThan(en.indexOf('Details:'));
-  expect(en).toContain('skipped before it: claude-opus-5-5 (WORKER_MODEL_NOT_ACTIVE)');
-  expect(tr).toContain('işçi: claude-fable-5-2 (claude-cli-subscription)'); expect(tr).toContain('seçim: akıl yürütme düzeyi high · design listesinden (deep@4), 2. seçenek');
-  expect(tr).toContain('ondan önce atlananlar: claude-opus-5-5 (WORKER_MODEL_NOT_ACTIVE)');
+  expect(en).toContain('skipped before it: 1 listed model(s) that cannot run here'); expect(en).not.toMatch(/deep@4|WORKER_MODEL_NOT_ACTIVE|claude-opus-5-5/u); // A5 #12
+  expect(tr).toContain('işçi: claude-fable-5-2 (claude-cli-subscription)'); expect(tr).toContain('seçim: akıl yürütme düzeyi high · design iş listesinde burada çalışabilen ilk model');
+  expect(tr).toContain('ondan önce atlananlar: listede burada çalışamayan 1 model');
   // A pinned task's card is byte-identical to before: no worker line.
   const pinned = graph('coding', input({ model: { channelId: standard.channel, modelId: 'claude-fable-5-2', auxiliaryModelIds: [] } }));
   const pinnedExecution = await resolveWorkerEffortExecution(pinned, registry(), reader, validation, compiler, context());
