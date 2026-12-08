@@ -26,6 +26,8 @@ export interface OnboardingPort {
   /** `signal` (alpha.60 B): the opening's observation ends when the terminal closes; an aborted observe yields no outcome. */
   observe(answers: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<OnboardingSnapshot>;
   assertPerson(): Promise<void>;
+  /** Walk A5 #10: the worker instruction file workers would read when it is in the folder but not committed where they read it (null: none). */
+  uncommittedInstructions?(): Promise<string | null>;
   defer(stageId: string, planDigest: string): Promise<void>;
   /** R18: forgets this person's deferrals of steps that are no longer open (settled elsewhere); absent → only the notice skips them. */
   settle?(stageIds: readonly string[]): Promise<void>;

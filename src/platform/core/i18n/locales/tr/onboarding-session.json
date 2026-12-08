@@ -2,6 +2,8 @@
   "onboarding.session.step": "Adım {n}/{total}",
   "onboarding.session.continue": "Enter · Devam",
   "onboarding.session.later": "Esc · Sonra",
+  "onboarding.instructions.uncommitted": "{file} henüz commit edilmedi: işçiler yalnızca commit edilmiş dosyaları okur, bu yüzden onu görmezler. Şununla commit edin:",
+  "onboarding.instructions.commitMessage": "{file} ekle",
   "onboarding.session.laterRow": "Sonra bağla (/setup ile geri dönülür)",
   "onboarding.session.applying": "Uygulanıyor…",
   "onboarding.session.preparing": "Hazırlanıyor…",

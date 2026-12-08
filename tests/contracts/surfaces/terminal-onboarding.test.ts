@@ -103,15 +103,23 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   finally { thirdIn.destroy(); thirdOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
   { // Round 7: a done model card (a model chosen) in /setup continues to the /model chooser as well, never the provider list, and is not deferred.
-    const chosen = { ...observation, model: { connections: 9, selection: 'codex/gpt-6-luna' } }, kept = current;
-    frame = ''; deferred.length = 0; current = { ...snapshot, observation: chosen, plan: planSetup(chosen, undefined, new SetupStageRegistry(), { phase: 'onboarding' }), modelUsable: true };
+    const chosen = { ...observation, model: { connections: 9, selection: 'codex/gpt-6-luna' } }, kept = current, chosenPlan = planSetup(chosen, undefined, new SetupStageRegistry(), { phase: 'onboarding' });
+    // Walk A5 #10: the done first-commit card says the instruction file setup wrote is uncommitted, with the exact commit line.
+    const firstCommit: SetupStage = { id: 'coding:first-commit', namespace: 'coding', title: 'setup.coding.firstCommit.title', phase: 'onboarding', state: 'done',
+      reason: { code: 'setup.coding.firstCommit.done', params: {} }, operation: null, question: null, default: null, cli: null, autoEligible: false };
+    (counting as { uncommittedInstructions?: () => Promise<string | null> }).uncommittedInstructions = async () => 'AGENTS.md';
+    frame = ''; deferred.length = 0; current = { ...snapshot, observation: chosen, plan: { ...chosenPlan, stages: [...chosenPlan.stages, firstCommit] }, modelUsable: true };
     const doneOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
     const doneIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return doneIn; }, ref() { return doneIn; }, unref() { return doneIn; } });
     const reopened = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
-      { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: doneIn as never, stdout: doneOut as never }, true, 'model');
-    try { await waitForCard(() => frame, 'Enter · Continue'); doneIn.write('\r'); expect(await reopened).toMatchObject({ intent: '/model', destination: 'command' }); }
-    finally { doneIn.destroy(); doneOut.destroy(); }
-    expect(providers).toBe(1); expect(deferred).toEqual([]); current = kept;
+      { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: doneIn as never, stdout: doneOut as never }, true);
+    try {
+      await waitForCard(() => frame, 'Enter · Continue'); doneIn.write('\r');
+      await waitForCard(() => frame, 'Set a spending limit'); doneIn.write('\u001b');
+      await waitForCard(() => frame, 'git add AGENTS.md && git commit -m'); expect(frame).toContain('AGENTS.md is not committed yet'); doneIn.write('\u001b');
+      expect(await reopened).toMatchObject({ intent: '/model', destination: 'command' });
+    } finally { doneIn.destroy(); doneOut.destroy(); }
+    expect(providers).toBe(1); expect(deferred).toEqual(['onboarding:budget', 'coding:first-commit']); current = kept; delete (counting as { uncommittedInstructions?: unknown }).uncommittedInstructions;
   }
   // Acceptance walk A3 (E10): the first-open path connects a model in the provider list without choosing one; the same flow then opens /model.
   const connectedAfter = current; frame = ''; deferred.length = 0; current = chatOnly;

@@ -1,6 +1,6 @@
 import { previewFirstCommit, observeFirstCommitRecovery } from '#adapters/index.js';
 import { randomUUID } from 'node:crypto';
-import { opendir, realpath } from 'node:fs/promises';
+import { opendir, realpath, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { onboardingNeedsBudget } from './onboarding-budget.js';
 import { OWNER_BASELINE_DEFAULT_FAMILIES } from '#domain/index.js';
@@ -120,6 +120,12 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
       await store.defer({ principal, folder, stageId, planDigest, deferredAt: Date.now() }); }, async settle(stageIds: readonly string[]) { await assertPerson(); await store.settle(principal, folder, stageIds); },
     async apply(stage: SetupStage, basis: Readonly<{ projectDigest: string | null; globalDigest: string }>) { await assertPerson(); return setup.applySetupStage(root, stage, { ...options, scopeId, expectedConfig: basis }); },
     async previewConsent(provider: string) { await assertPerson(); return previewOnboardingConsent(root, provider, options); },
+    // Read-only: `coding instructions status` (the host's read); a work target reads its committed tree, so a file absent there but in the folder is uncommitted.
+    async uncommittedInstructions() {
+      const read = (host as { inspectWorkerInstructions?: (root: string, options: ConfigLoadOptions) => Promise<{ targets: readonly { state: string; ref: string | null; file: string | null }[] }> }).inspectWorkerInstructions;
+      const status = read ? await read(root, options).catch(() => null) : null, target = status?.targets.find(row => row.state === 'absent' && row.ref !== null && row.file);
+      return target?.file && await stat(join(base, target.file)).then(entry => entry.isFile(), () => false) ? target.file : null;
+    },
     async consent(provider: string, digest: string, imageId?: string) {
       await assertPerson();
       const offered = imageId ? await previewOnboardingConsent(root, provider, options) : null;
