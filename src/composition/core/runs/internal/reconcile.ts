@@ -75,5 +75,7 @@ export async function releaseProvenCancelledAttempt(projectRoot: string, input: 
   const { config, layout, principal } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'read');
   const authorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config })), actor = await authenticate(verifiedPrincipal(principal), undefined, identity.scopeId);
   try { await authorization.authorizeIdentity('reconcile', identity, actor); await authorization.authorizeIdentity('release', identity, actor); } catch { return null; }
-  return (await reconcileAttemptFor(projectRoot, identity, options, 'fence', 'require')).reconciliation;
+  // Only a `release` decision freed the slot; a held outcome (no incarnation, a live or reused process) is not a release (192 walk, 4935eefb).
+  const { reconciliation } = await reconcileAttemptFor(projectRoot, identity, options, 'fence', 'require');
+  return 'disposition' in reconciliation && reconciliation.disposition.kind === 'release' ? reconciliation : null;
 }
