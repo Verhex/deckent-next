@@ -1664,3 +1664,16 @@ Kaynak: yürüyüş kolları A5 ve B4 (birleşim b41bc72eb). Aday, iki tur temiz
 - **Süresi dolan işçi onayından sonra iş sürdürülebilir, beta.2.3'te (252, 2026-12-08)**
 
   Süresi dolan bir işçi onayı Run'ı sürdürülebilir bir beklemeye alır; iş sürdürülünce yeni bir onay istenir. beta.2.2'de Run nedenini ve kapatma adımını gösterir. Bu karar 239'u daraltır.
+
+- **245a: routed chat also gives up its shell and MCP tools (2026-12-08)**
+
+  In a project with a worker path, the chat offers no tool that produces a change: write and edit tools, the shell and MCP tools are all removed. Reading, search, the scratch area and reading from the web stay. Today deckent cannot tell whether a shell command only reads, so the shell is removed too. This narrowing is recorded in the EN and TR known-limits. A closed sandbox shell that discards what it writes is a candidate for beta.2.3.
+
+- **246a: the slot is freed through cancel plus a termination proof (2026-12-08; changes S6R-3)**
+
+  The stored worker identity is widened to the process form the domain already carries (pid, start-time identity). The engine schema and the adapter change and get a version bump.
+  - When the person cancels a Run whose outcome is unknown, the slot is freed only after a machine proof that the process tree has ended in its isolation.
+  - The proof follows decision 238: the recorded pid is the realm's namespace init or launcher, and it is gone together with its start-time identity. The process group is only an extra check.
+  - The freeing step is authorised separately from `run.cancel`, against `attempt.reconcile` and `attempt.release`. A principal without those permissions (MCP, AI) only cancels; the slot stays held.
+  - The S6R-3 rule "only the safety system writes the fence; no manual release" is relaxed only for a machine proof that no caller can supply.
+  - With no proof, nothing is freed. The outcome stays "unknown", it is shown to the person, and nothing is retried.
