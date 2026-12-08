@@ -83,6 +83,14 @@ describe.skipIf(process.platform !== 'linux')('permission modes through the runt
     expect(events[0]!.event.subject.call).toMatchObject({ round: 1, index: 0, callId: 'call_1' });
     // The audit event precedes the effect it admits: one event per settled write, none for the carded call.
     expect(f.rows("SELECT state FROM effect_intents WHERE target_kind='workspace-file'")).toEqual([{ state: 'settled' }, { state: 'settled' }]);
+    // D1 (owner 245, 245a): the same grants in full auto, but with the worker registry configured (a plan port): the chat offers no change tool, so a
+    // write_file call runs nothing and writes nothing (no card, no effect intent).
+    const routed = await modeRuntime({ ...HOST, grants: edit('require-approval', 'allow', { tool: true }), mode: 'full-auto', planWork: (async () => { throw new Error('unused'); }) as never });
+    const refused = await routed.call('write_file', { path: 'src/routed.ts', content: 'export const routed = 1;\n' });
+    // The OpenAI-chat adapter rejects a call to an undeclared tool as an invalid response before the loop (the loop's own AGENT_TOOL_NOT_OFFERED is the next line of defence).
+    expect(refused).toMatchObject({ card: false, result: { finish: 'error', toolCalls: 0 } }); expect(String((refused.result as { note: string }).note)).toContain('No tool call ran');
+    await expect(readFile(join(routed.project, 'src/routed.ts'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(routed.rows("SELECT state FROM effect_intents WHERE target_kind='workspace-file'")).toEqual([]);
   }, 90_000);
 
   it('never lowers a require-approval the company did not mark mode-eligible, nor lets a second allow grant pass it (M6, M7)', async () => {

@@ -187,6 +187,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   --command-id bind-worker-…`) yeni bir onay açar ve yine onay beklediğini bildirir. Katman bu çalıştırma yazarken değişirse
   `CONFIG_APPROVAL_STALE` ile durur. İş türü bağlı kalır, başka hiçbir şey yazılmaz. *Yol:* yeni onayın verilmesini sağlayın, sonra aynı
   devam komutunu yeniden çalıştırın; komut güncel yapılandırmaya göre önizler.
+- **Değişiklik yapan düz bir sohbet isteği işçi plan kartına gider (beta.2.2, owner 245 ve 245a).** Önkoşul: işçi kaydı kurulu (`deckent
+  setup` kodlama işini tamamlamış). *Etki:* sohbet artık hiçbir izin modunda ve sohbet turunu kullanan hiçbir yüzeyde (sohbet turunu servis
+  üzerinden çalıştıran her istemci; terminal ve satır modu dahil) proje dosyalarını kendisi düzenlemez, shell komutu çalıştırmaz ve MCP
+  araçlarını çağırmaz. Projeyi okumayı ve aramayı, kendi geçici alanını ve `fetch_url`'yi korur; bir değişiklik isteği `propose_work` plan
+  kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. Satır modunda plan
+  kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
+  adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
 - **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül
   olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her
   beklenmeyen öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir. Bir çağrı beklemedeyse başlatılmış denemenin sonucu
