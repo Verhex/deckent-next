@@ -263,6 +263,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
       ['Your management rights', '\u001b'], ['Model connection', '\u001b'],
       ['No coding CLI is installed', '\u001b'], ['First Git commit', '\u001b'], ['Project instructions', '\u001b'], ['Connect a model with /provider', '/exit\r']]);
     const pid = /Runtime service started in the background \(pid (\d+)/u.exec(run.output)?.[1];
+    expect(run.output).toContain('it outlives this terminal'); // walk A5: never "keeps running" against the idle stop
     if (pid) services.push({ pid: Number(pid), root: f.home });
     expect(run.timeout, run.output.slice(-3000)).toBeUndefined();
     expect(run.output).toContain(`Folder: ${f.root}`);

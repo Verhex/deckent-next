@@ -80,6 +80,8 @@
   },
   "changed": {
     "en": {
+      "coding.columns": {"before": "Task kind|Profile|Provider|CLI|Image|Worker path|Connection", "after": "Task kind|Profile|Provider|CLI pinned when set up|Image|Worker path|Connection"},
+      "terminal.service.started": {"before": "Runtime service started in the background (pid {pid}); it keeps running after the terminal closes. deckent runtime describe shows it; deckent runtime --help says how to stop it.", "after": "Runtime service started in the background (pid {pid}); it outlives this terminal and may stop by itself after a time without work. deckent runtime describe shows when; deckent runtime --help says how to stop it."},
       "tui.provider.login.mcpBlocked": {"before": "Never: an MCP client cannot be given your subscription login.", "after": "no separate grant: connected MCP clients act as the AI identity, so the AI actors tick decides for them"},
       "setup.aiExecution.revoke": {"before": "Managed execution permission lines will be withdrawn in: {scopes}. Other permissions may remain.", "after": "To undo later: {command} (it removes only the permission lines this adds in {scopes}; other permissions stay)."},
       "setup.aiExecution.change": {"before": "Permissions to add: {changes}. Already held: {held}. Conflicts: {conflicts}. To revoke:", "after": "Permissions to add: {changes}. Already held: {held}. Conflicts: {conflicts}."},
@@ -117,6 +119,7 @@
       "recovery.state.line": {"before": "Lost-worker recovery: safety system {nervous} · recovery {recovery} · standing grant {grant}", "after": "Lost-worker recovery: safety system {nervous} · recovery {recovery} · standing grant {grant}."}
     },
     "tr": {
+      "coding.columns": {"before": "Görev türü|Profil|Sağlayıcı|CLI|İmaj|İşçi yolu|Bağlantı", "after": "Görev türü|Profil|Sağlayıcı|Kurulumda sabitlenen CLI|İmaj|İşçi yolu|Bağlantı"},
       "tui.provider.login.mcpBlocked": {"before": "Asla: bir MCP istemcisine abonelik girişiniz verilemez.", "after": "ayrı izin yok: bağlı MCP istemcileri yapay zekâ kimliğiyle çalışır, onlar için yapay zekâ aktörleri işareti karar verir"},
       "setup.aiExecution.revoke": {"before": "Yönetilen yürütme izni satırları şu kapsamlarda kaldırılacak: {scopes}. Diğer izinler kalabilir.", "after": "Sonra geri almak için: {command} ({scopes} içinde yalnızca bunun eklediği izin satırlarını kaldırır; diğer izinler kalır)."},
       "setup.aiExecution.change": {"before": "Yeni eklenecek izinler: {changes}. Zaten verilen izinler: {held}. Çakışmalar: {conflicts}. Geri almak için:", "after": "Yeni eklenecek izinler: {changes}. Zaten verilen izinler: {held}. Çakışmalar: {conflicts}."},
@@ -696,7 +699,7 @@
       "terminal.workline.ledgerUnavailable": {"before": "İş/işçi ledger için composition CLI gerekir (inspectWorkers + inspectRun).", "after": "İş/işçi defteri için composition CLI gerekir (inspectWorkers + inspectRun)."},
       "terminal.render.toolSandboxNone": {"before": "sandbox: yok", "after": "yalıtım alanı: yok"},
       "terminal.render.toolSandboxDegraded": {"before": "sandbox: kısmi", "after": "yalıtım alanı: kısmi"},
-      "terminal.service.started": {"before": "Runtime servisi arka planda başlatıldı (pid {pid}); terminal kapansa da çalışmaya devam eder. deckent runtime describe onu gösterir; nasıl durdurulacağını deckent runtime --help söyler.", "after": "deckent servisi arka planda başlatıldı (pid {pid}); terminal kapansa da çalışmaya devam eder. deckent runtime describe onu gösterir; nasıl durdurulacağını deckent runtime --help söyler."},
+      "terminal.service.started": {"before": "Runtime servisi arka planda başlatıldı (pid {pid}); terminal kapansa da çalışmaya devam eder. deckent runtime describe onu gösterir; nasıl durdurulacağını deckent runtime --help söyler.", "after": "deckent servisi arka planda başlatıldı (pid {pid}); bu terminalden sonra da çalışır ve bir süre iş olmazsa kendiliğinden durabilir. Ne zaman duracağını deckent runtime describe gösterir; nasıl durdurulacağını deckent runtime --help söyler."},
       "terminal.service.connected": {"before": "Runtime servisine bağlanıldı ({instance}). {stop}", "after": "deckent servisine bağlanıldı ({instance}). {stop}"},
       "terminal.service.configStale": {"before": "Runtime servisi, yeniden başlatma gerektiren bir yapılandırma değişikliğinden önce başladı ve eski değerleri kullanıyor. Yeniden başlatmak için /service-restart.", "after": "deckent servisi, yeniden başlatma gerektiren bir yapılandırma değişikliğinden önce başladı ve eski değerleri kullanıyor. Yeniden başlatmak için /service-restart."},
       "terminal.service.buildSkew": {"before": "Runtime servisi bu terminalden farklı bir derlemeyle çalışıyor ({service} ≠ {terminal}); yanıtlar o derlemeden gelir. Bu derlemeye geçirmek için /service-restart.", "after": "deckent servisi bu terminalden farklı bir derlemeyle çalışıyor ({service} ≠ {terminal}); yanıtlar o derlemeden gelir. Bu derlemeye geçirmek için /service-restart."},

@@ -1231,7 +1231,7 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
       siwc: { locale, connection: 'fixture-plan', execute: async () => { attempts++;
         throw ErrorRegistry.createError('SIWC_STORE_NOT_PERSONAL', { params: { reason: 'unknown-locality' } }); } } };
     const { calls } = panel('provider', { provider }, locale);
-    const later = t('onboarding.session.later', {}, locale);
+    const later = t('onboarding.session.laterRow', {}, locale);
     const ui = mount(createElement(ProviderPanel, { port: provider, labels: terminalPanelLabels(locale), laterLabel: later,
       push: notices => { calls.notices.push(...notices); }, onClose: () => { calls.closed++; }, onError: error => { calls.errors.push(error); } }));
     // Each Enter waits until its list is drawn and still (enterWhenStill): a second Enter sent as the kind's list first drew was lost on hosted CI.
@@ -1241,9 +1241,11 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
     await until(() => ui.frame().includes(t('siwc.custody.localDisk', {}, locale).slice(0, 25)), 'refusal with choices');
     expect(calls.closed).toBe(0); expect(calls.errors).toEqual([]);
     expect(ui.frame()).toContain('Fixture local model'); expect(ui.frame()).toContain(later);
+    // Walk A5: leaving is the last provider row in words, never "Esc · Later" drawn between two providers.
+    expect(ui.frame().indexOf(later)).toBeGreaterThan(ui.frame().indexOf('Fixture local model')); expect(ui.frame()).not.toContain(t('onboarding.session.later', {}, locale));
     const refusedAttempts = attempts;
     await ui.press(ENTER); expect(attempts).toBe(refusedAttempts);
-    await ui.press(`${DOWN}${DOWN}`); await ui.press(ENTER); await ui.press(ENTER);
+    await ui.press(DOWN); await ui.press(ENTER); await ui.press(ENTER);
     await until(() => ui.frame().includes('Connected: X'), 'local route connected');
     expect(requests).toEqual([{ kind: 'fixture-local', endpoint: null, key: null }]);
     expect(attempts).toBe(refusedAttempts);

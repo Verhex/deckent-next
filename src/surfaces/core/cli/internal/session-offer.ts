@@ -14,7 +14,10 @@ export async function offerAttachedSession(context: CommandContext, locale: Loca
   const options = { env, heal: false }, scopeId = randomUUID();
   const offer = projectAttachmentOfferSchema.parse(await context.projectAttachment(root, { action: 'offer', scopeId }, options));
   if (offer.kind === 'none') return null;
-  const connections = offer.preparation.connections.map(row => `${row.reference.providerId} / ${row.reference.modelId}`).join(', ');
+  // Walk B4 F10: one provider with its models, not the provider repeated before each model.
+  const byProvider = new Map<string, string[]>();
+  for (const row of offer.preparation.connections) byProvider.set(row.reference.providerId, [...byProvider.get(row.reference.providerId) ?? [], row.reference.modelId]);
+  const connections = [...byProvider].map(([provider, models]) => `${provider}: ${models.join(', ')}`).join('; ');
   const billing = { subscription: t('billing.subscription', {}, locale), metered: t('billing.metered', {}, locale), local: t('billing.local', {}, locale) };
   const costs = [...new Set(offer.preparation.connections.map(row => billing[row.billing]))].join(', ');
   // Walk A5 #13: the new scope's id is a generated UUID; the card names the folder it is for (the commands after a decline keep the id).
