@@ -1,13 +1,17 @@
 import { useState } from 'react';
 import { useApp } from 'ink';
-import { ErrorRegistry, emit, resolveLocale, colorCapability, loadConfigTerminalLaunch, type ConfigLoadOptions, type Locale, type OutputSink } from '#platform/index.js';
-import type { ProjectInstructionPort, InstructionInitPreview } from '#engine/index.js';
+import { ErrorRegistry, emit, resolveLocale, colorCapability, loadConfigTerminalLaunch, sha256, type ConfigLoadOptions, type Locale, type OutputSink } from '#platform/index.js';
+import { instructionImports, type ProjectInstructionPort, type InstructionInitPreview, type InstructionFileChange } from '#engine/index.js';
 import { DecisionArmLabelsContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
-import { humanRecordText } from '#surfaces/core/terminal-render/index.js';
+import { fillTemplate, humanRecordText } from '#surfaces/core/terminal-render/index.js';
 import { terminalPalette, TERMINAL_THEME_SETTINGS } from '#surfaces/core/terminal-kit/index.js';
 import { runTerminalHost } from '#surfaces/core/terminal-host/index.js';
 import { InstructionChoiceWindow } from './window.js';
 import { projectInstructionLabels, projectSkeleton, type ProjectInstructionLabels } from './labels.js';
+
+/** Owner 249 (changes AYSE-19): a file this card writes whole, with no `@` import, is trusted as model context by the same Confirm, for exactly
+ * these bytes. A file that existed before, an import, or any later change still goes to the trust window. */
+const trustedOnApply = (change: InstructionFileChange) => change.before === null && instructionImports(change.after).length === 0 ? sha256(change.after) : null;
 
 export function InstructionInitWindow(props: { readonly port: ProjectInstructionPort; readonly initial: InstructionInitPreview; readonly labels: ProjectInstructionLabels;
   readonly skeleton: (name: string, commands: readonly string[]) => string; readonly finish: (result: unknown, error?: unknown) => void }) {
@@ -17,9 +21,15 @@ export function InstructionInitWindow(props: { readonly port: ProjectInstruction
     if (applying) return;
     if (index !== 1) { done(null); return; }
     setApplying(true);
-    try { done(await props.port.initialize(props.initial)); } catch (error) { done(null, error); }
+    try {
+      const result = await props.port.initialize(props.initial);
+      // The reader reads the file again and records trust only when its digest is still the written one; otherwise the trust window asks later.
+      for (const digest of props.initial.changes.map(trustedOnApply)) if (digest) await props.port.trust(digest).catch(() => undefined);
+      done(result);
+    } catch (error) { done(null, error); }
   };
-  const body = props.initial.changes.flatMap(change => [change.path, ...humanRecordText(change.append).split('\n')]);
+  const body = props.initial.changes.flatMap(change => { const digest = trustedOnApply(change);
+    return [change.path, ...(digest ? [fillTemplate(props.labels.trustOnApply, { path: change.path, digest })] : []), ...humanRecordText(change.append).split('\n')]; });
   return <DecisionArmLabelsContext.Provider value={props.labels.decisionArm}><WindowStackProvider><InstructionChoiceWindow title={props.labels.initTitle}
     labels={props.labels} choices={applying ? [] : [props.labels.cancel, props.labels.confirm]} body={body} onChoice={index => { void onChoice(index); }} /></WindowStackProvider></DecisionArmLabelsContext.Provider>;
 }

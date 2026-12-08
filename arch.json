@@ -3774,6 +3774,7 @@
       "dependencies": [
         "src/engine/core/project-instructions",
         "src/platform/core/i18n",
+        "src/platform/core/integrity",
         "src/platform/core/errors",
         "src/platform/core/output",
         "src/platform/core/config",

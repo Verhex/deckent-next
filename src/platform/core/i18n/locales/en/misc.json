@@ -665,6 +665,7 @@
   "instructions.confirm": "Confirm these changes",
   "instructions.cancel": "Cancel",
   "instructions.done": "Project instruction changes settled.",
+  "instructions.trustOnApply": "{path} (digest {digest}) will be used as model context; it grants no permissions. Confirming also trusts exactly this content; any later change asks again.",
   "instructions.skeleton": "# {name}\n\n## Project instructions\n\nProject context only. Permissions and policy are enforced by deckent.\n\n## Detected commands\n\n{commands}\n",
   "instructions.noCommands": "No project commands detected.",
   "instructions.lineTrustRequired": "Instructions withheld. To trust this content in line mode:\n  --trust-instructions {digest}",

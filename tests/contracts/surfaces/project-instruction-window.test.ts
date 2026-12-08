@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,24 +107,39 @@ describe('project instruction trust on the real Ink workline', () => {
     output = ''; expect(await invoke(source.source.digest)).toBe(0); expect(calls[1]).toContain('PROJECT-ONLY-CONTEXT');
     expect(output).toContain(join(await realpath(f.root), 'DECKENT.md')); expect(output).toContain('20 bytes'); expect(calls).toHaveLength(2);
   });
-  it('init renders a generated preview before confirmation and Esc performs no write', async () => {
+  it('init renders a generated preview before confirmation, Esc performs no write, and Confirm trusts exactly the written bytes (owner 249)', async () => {
     const f = await fixture(); await rm(join(f.root, 'DECKENT.md'));
     await writeFile(join(f.root, 'package.json'), JSON.stringify({ name: 'init-derived', scripts: { test: 'never execute this' } }));
-    const skeleton = projectSkeleton('en'), initial = await previewProjectInstructions(f.root, [], skeleton);
+    const skeleton = projectSkeleton('en'), initial = await previewProjectInstructions(f.root, [], skeleton), [change] = initial.changes;
+    const digest = createHash('sha256').update(change!.after).digest('hex');
+    const mount = (port: ProjectInstructionPort) => {
+      let frame = '', finished = false;
+      const stdout = Object.assign(new Writable({ write(chunk: Buffer, _encoding, done) { frame = chunk.toString(); done(); } }), { isTTY: true, columns: 180, rows: 50 });
+      const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+      const view = render(createElement(InstructionInitWindow, { port, initial, skeleton, labels: projectInstructionLabels('en'), finish: () => { finished = true; } }),
+        { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, interactive: true, exitOnCtrlC: false, patchConsole: false });
+      cleanup.push(() => { view.unmount(); stdin.end(); });
+      return { stdin, frame: () => frame, finished: () => finished };
+    };
     const written: unknown[] = [];
-    const port: ProjectInstructionPort = { ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async preview => { written.push(preview); return []; } };
-    let frame = '', finished = false;
-    const stdout = Object.assign(new Writable({ write(chunk: Buffer, _encoding, done) { frame = chunk.toString(); done(); } }), { isTTY: true, columns: 180, rows: 50 });
-    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
-    const view = render(createElement(InstructionInitWindow, { port, initial, skeleton, labels: projectInstructionLabels('en'), finish: () => { finished = true; } }),
-      { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, interactive: true, exitOnCtrlC: false, patchConsole: false });
-    cleanup.push(() => { view.unmount(); stdin.end(); });
-    await until(() => frame.includes('Preview project instructions'), 'init preview');
-    expect(frame).toContain('init-derived'); expect(frame).toContain('npm run test'); expect(written).toEqual([]);
+    const escaped = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async preview => { written.push(preview); return []; } });
+    await until(() => escaped.frame().includes('Preview project instructions'), 'init preview');
+    expect(escaped.frame()).toContain('init-derived'); expect(escaped.frame()).toContain('npm run test'); expect(written).toEqual([]);
+    // The card where setup writes the file names it, its digest and that it becomes model context on the same Confirm.
+    expect(escaped.frame()).toContain(`AGENTS.md (digest ${digest}) will be used as model context`);
     // The standalone window is a decision card too: once its keys count, text typed here and its Enter are not "cancel" (the highlighted row).
-    const labels = projectInstructionLabels('en'); await until(() => frame.includes(labels.hints), 'init window armed');
-    stdin.write('x'); await until(() => frame.includes(labels.decisionArm.typedText), 'typed text row'); stdin.write('\r');
-    await until(() => frame.includes(labels.decisionArm.unchosen), 'nothing chosen'); expect(finished).toBe(false);
-    stdin.write('\u001b'); await until(() => finished, 'init escaped'); expect(written).toEqual([]);
+    const labels = projectInstructionLabels('en'); await until(() => escaped.frame().includes(labels.hints), 'init window armed');
+    escaped.stdin.write('x'); await until(() => escaped.frame().includes(labels.decisionArm.typedText), 'typed text row'); escaped.stdin.write('\r');
+    await until(() => escaped.frame().includes(labels.decisionArm.unchosen), 'nothing chosen'); expect(escaped.finished()).toBe(false);
+    escaped.stdin.write('\u001b'); await until(() => escaped.finished(), 'init escaped'); expect(written).toEqual([]);
+    expect(await f.port.inspect()).toMatchObject({ status: 'absent' });
+    // Confirm: the written bytes are trusted; bytes that differ from the preview (a change before the read) are not, and go to the trust window.
+    for (const bytes of ['changed after the preview', change!.after]) {
+      const confirmed = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async () => { await writeFile(join(f.root, 'AGENTS.md'), bytes); return [{ path: 'AGENTS.md', status: 'settled' }]; } });
+      await until(() => confirmed.frame().includes(labels.hints), 'confirm window armed');
+      confirmed.stdin.write('\u001b[B'); await settle(80); confirmed.stdin.write('\r'); await until(() => confirmed.finished(), 'init confirmed');
+      expect(await f.port.inspect()).toMatchObject({ status: bytes === change!.after ? 'ready' : 'trust-required' });
+    }
+    if (persistedTrust) expect(await (await openProjectInstructionReader(f.root, f.trust)).inspect()).toMatchObject({ status: 'ready', source: { digest } });
   });
 });
