@@ -928,7 +928,7 @@
   "tui.provider.login.retryKeys": "y: yeniden dene · n ya da Esc: listeye dön",
   "tui.provider.login.consentTitle": "{kind}: sizden başka kim bu girişi kullanabilir?",
   "tui.provider.login.consentConfirm": "Onayla: {who}",
-  "tui.provider.login.configPolicy": "Mevcut config yazma politikası (sınıfa özel değil); gönderimde yeniden denetlenir.",
+  "tui.provider.login.configPolicy": "Kaydetmek ayarları değiştirir; hakkınız onayda, tüm satırlar için bir kez denetlenir.",
   "tui.provider.login.policyBlocked": "Delege kullanım, {layer} katmanındaki {policy} politikasıyla engelleniyor.",
   "tui.provider.login.policyUnread": "Politika okunamadı. Delege sınıflar seçilemez; config politikasını inceleyip bu bağlantıyı yeniden açın.",
   "tui.provider.login.policyUnnamed": "(kimlik okunamadı)",

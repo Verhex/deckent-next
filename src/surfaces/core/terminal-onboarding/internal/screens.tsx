@@ -13,6 +13,9 @@ import { guideScreen } from './guides.js';
 import { settleOnboardingReady } from './ready.js';
 import { firstCommitScreen } from './first-commit.js';
 import presentation from './presentation.json' with { type: 'json' };
+const PARTS: Readonly<Record<string, (locale: CliCardIo['locale']) => string>> = { 'execution:worker-settings': locale => t('onboarding.ready.part.settings', {}, locale),
+  'work:kind': locale => t('onboarding.ready.part.kind', {}, locale), 'work:pool': locale => t('onboarding.ready.part.pool', {}, locale) };
+const partWritten = (io: CliCardIo) => (id: string) => { const line = PARTS[id]?.(io.locale); if (line) ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${line}\n`); };
 /** The same session drives first open and /setup; no Workline/composer is mounted in this loop. */
 export async function runOnboardingSession(port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, revisit = false, focus?: OnboardingFocus, conversationNotice?: string): Promise<FirstTaskIntent | null> {
   if (io.signal?.aborted) return null;
@@ -176,7 +179,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         await session.finish(step, true);
         // R8f: choosing the subscription also confirms the worker-ready writes (one card, not two in a row); a refusal leaves the ready card to show.
         const ready = session.model().steps[0];
-        const settled = ready?.kind === 'ready' ? await settleOnboardingReady(readyPort, readyUi, session.refresh, async () => false, true, activationNotice(question)).catch(() => false) : false;
+        const settled = ready?.kind === 'ready' ? await settleOnboardingReady(readyPort, readyUi, session.refresh, async () => false, true, activationNotice(question), partWritten(io)).catch(() => false) : false;
         if (settled === 'exit') return null;
         if (settled === true && ready) {
           // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
@@ -259,7 +262,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         const settled = await settleOnboardingReady(readyPort, readyUi, session.refresh, async preview =>
           (await askOnboardingQuestion({ ...question, title: t('onboarding.profile.title', {}, locale),
             body: [t('onboarding.profile.body', { profile: preview.profile, image: preview.image, provider: preview.provider, kind: preview.kind }, locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, locale) }] }, io)).id === 'apply',
-          false, activationNotice(question));
+          false, activationNotice(question), partWritten(io));
         if (settled === 'exit') return null;
         if (!settled) { await session.defer(step); continue; }
       } else if (stage?.operation) {

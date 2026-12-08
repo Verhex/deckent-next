@@ -13,7 +13,9 @@ export async function settleOnboardingReady(port: OnboardingPort, ui: Onboarding
   confirmProfile: (preview: Awaited<ReturnType<NonNullable<OnboardingPort['previewProfile']>>>) => Promise<boolean>, confirmed = false,
   /** REVISE 4007/4011: a bound kind whose worker activation waits or failed is shown to the person (every open target, its approval or code and step).
    * The person's answer decides: `later` leaves the written kind and stops here (no pool write, no completion); `exit` ends the session. */
-  notify: (lines: readonly string[]) => Promise<'continue' | 'later' | 'exit'> = async () => 'continue'): Promise<boolean | 'exit'> {
+  notify: (lines: readonly string[]) => Promise<'continue' | 'later' | 'exit'> = async () => 'continue',
+  /** Walk B6 F5: each part names itself once it is written, so a long wait shows progress instead of a duration promise. */
+  written: (id: string) => void = () => undefined): Promise<boolean | 'exit'> {
   for (const id of ['execution:worker-settings', 'work:kind', 'work:pool']) {
     const fresh = await refresh(), current = fresh.snapshot.plan.stages.find(row => row.id === id);
     if (current?.state === 'done' && !current.operation || id !== 'execution:worker-settings' && repairable(current)) continue;
@@ -38,6 +40,7 @@ export async function settleOnboardingReady(port: OnboardingPort, ui: Onboarding
     const after = await refresh(), settled = after.snapshot.plan.stages.find(row => row.id === id);
     if (id !== 'execution:worker-settings' && repairable(settled)) continue;
     if (settled?.state !== 'done' || settled.operation) throw ErrorRegistry.createError('WORKER_SETUP_PENDING', { params: { phase: 'awaiting-confirmation' } });
+    written(id);
   }
   return true;
 }

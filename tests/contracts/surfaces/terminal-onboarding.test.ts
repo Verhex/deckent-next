@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stripVTControlCharacters } from 'node:util';
 import { onboardingSteps, settleOnboardingReady, loadOnboardingScreens, deferredOnboardingNotice, guideQuestion, FirstTaskRegistry, firstTaskIntent, firstSignedInHost, createOnboardingSession, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
 import { planSetup, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupStage } from '#engine/index.js';
+import { t } from '#platform/index.js';
 import { personEnv, unsetRunnerMarkers } from '../support/person-env.js';
 import { until, settle } from '../support/workline-harness.js';
 // M1: in-process person journeys: the runner's own markers are not this person's.
@@ -237,6 +238,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
   expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
   expect(shown().indexOf('Setting up coding work on claude')).toBeGreaterThan(-1); // walk B2: a progress line while the writes run (no blank screen)
+  // Walk B6 F5: no promised duration; each part is listed as it is written.
+  expect(shown()).not.toContain('half a minute'); for (const part of ['The Git setting is written.', 'The work kind is written.', 'The worker pool is written.']) expect(shown()).toContain(part);
   // Acceptance walk B2 (R1): a refused worker-ready write is not a finished setup: the session ends, and no "Let's start" welcome follows.
   frame = ''; applied.length = 0;
   const refusing = { ...pick, observe: async (values: Readonly<Record<string, unknown>>) => ({ ...(await pick.observe(values)), deferred: [], modelUsable: true }),
@@ -506,6 +509,11 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }, true).some(row => row.kind === 'execution')).toBe(false);
   // Walks A5/B4: the card says /do workers need it, labels its undo line and shows no digest, rule id or withdrawal wording.
   const card = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: withExecution }, 'execution', 'en').body;
+  // Walk B6 F5 / A6: the consent facts stay, in plain words, one per line; the login consent card has no policy jargon.
+  expect(card.filter(line => line.startsWith('• '))).toHaveLength(5); expect(card.join('\n')).not.toMatch(/Cancellation is not limited to expiry|not class-specific/u);
+  for (const fact of ['not only work the AI proposed', 'not only when it expires', "only this identity's own work", 'does not restart old stuck work', 'approvals for worker tools', 'propose it again', 'does not undo what already happened', 'its own switch'])
+    expect(card.join(' ')).toContain(fact);
+  expect(t('tui.provider.login.configPolicy', {}, 'en')).toBe('Saving changes settings; one check of your right to do so, for all rows, when you confirm.');
   // Walk A6 8: the missing permission is named for this project's scope, never the whole installation (each scope has its own).
   expect(card[0]).toBe('s has no AI execution permission yet: each project scope has its own, and this one has none.');
   expect(card).toContain('/do workers need this permission to run your requests.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();

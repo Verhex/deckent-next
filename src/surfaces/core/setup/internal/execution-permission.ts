@@ -25,7 +25,7 @@ export async function offerExecutionPermission(context: SetupCommandContext, roo
     // Walks A5/B4: what it is for, the person's words and a labelled undo; the rule ids and grant lines only on request (never the revision digest).
     const body = [...(held.length ? [] : [t('setup.aiExecution.absent', { scopes: scopes.join(', ') }, locale)]),
       ...(decision.reason ? [decision.reason] : []), t('setup.aiExecution.workers', {}, locale),
-      t('setup.aiExecution.body', { actor: actors.join(', '), scopes: scopes.join(', ') }, locale),
+      ...t('setup.aiExecution.body', { actor: actors.join(', '), scopes: scopes.join(', ') }, locale).split('\n'),
       t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${scopeId} --rollback`, scopes: scopes.join(', ') }, locale)];
     const details = [t('setup.aiExecution.change', { changes: preview.rules.map(rule => rule.id).join(', '), held: held.join(', ') || '-', conflicts: preview.conflicts?.join(', ') || '-' }, locale),
       ...(preview.summary ?? '').split(/\r?\n/u).filter(line => line.trim())];
