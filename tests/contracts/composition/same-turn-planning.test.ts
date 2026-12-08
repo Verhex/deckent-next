@@ -386,9 +386,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   }
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
-    expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.' });
-    // D1 (owner 245): the refused routing is not a silent dead end: one deterministic line names /do with the request.
-    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/Planning in this turn failed; run `\/do [^`]+` to plan it as a worker task\./u);
+    // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
+    expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn: the plan was not admitted in this turn. No Run was started.' });
+    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/To plan it as a worker task, run:\n`\/do [^`\n]+`\n/u);
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
   if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);

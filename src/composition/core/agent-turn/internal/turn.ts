@@ -424,7 +424,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         if (fresh?.localize) return { status: 'failed', state: 'unknown', diagnosis: fresh.localize(language).message };
         if (!outcome) return { status: 'failed', state: 'pending' };
         if (outcome.state !== 'responded') {
-          if (sameTurn?.planning.active) return { status: 'failed', state: 'BRAIN_SAME_TURN_REFUSED' };
+          if (sameTurn?.planning.active) {
+            // B6: a message over the per-message cap ends planning with its own cause (the plan was longer than this turn allows).
+            if (outcome.state === 'rejected' && outcome.evidence.reason === 'response-limit' && sameTurn.planning.pin) sameTurn.planning.abandon(sameTurn.planning.pin, 'output-truncated');
+            return { status: 'failed', state: 'BRAIN_SAME_TURN_REFUSED' };
+          }
           const evidence = outcome.state === 'rejected' || outcome.state === 'unknown' ? outcome.evidence : null;
           const retainedDiagnosis = await subscriptionDiagnosis();
           // A provider quota rejection of the CLI subscription keeps its typed reason (the tool-call limit does not replace it).
