@@ -702,7 +702,7 @@
   "error.BRAIN_OUTCOME_UNKNOWN.receipt": "The planning call {invocation} got no confirmed answer, so no plan was made and nothing ran; deckent does not retry it by itself. Read its record: {command}. Then send the request again with /do.",
   "error.BRAIN_CANCELLED": "Planning was cancelled. No Run was admitted. Provider effects remain subject to invocation settlement.",
   "error.BRAIN_SAME_TURN_REFUSED": "The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.",
-  "brain.sameTurn.readRefused": "The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.",
+  "brain.sameTurn.readRefused": "The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started.",
   "brain.sameTurn.prepared": "Planning information was prepared for this chat.",
   "brain.sameTurn.admitted": "Work started (Run {run}). Follow it in /tasks; the task outcome is decided when the worker finishes.",
   "brain.sameTurn.declined": "You declined the plan. No Run started.",

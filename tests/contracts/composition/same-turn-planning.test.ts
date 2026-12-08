@@ -330,10 +330,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   expect(selected).toBe(shouldCard || decision === 'corrupt' ? 1 : 0);
   expect(settledResponse).toBe(true);
   if (decision === 'refuse' || decision === 'fresh-refusal' || decision === 'corrupt') {
-    expect(result).toMatchObject({ finish: 'error', note: [
-      'The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.',
-      ...((variant === 'sign-failure' || variant === 'append-failure') ? ['This turn’s access-refusal audit summary could not be saved.'] : []),
-    ].join(' ') });
+    // F-R1: the cause, then the one next step (`/do` on its own line); an audit loss is said after them.
+    expect(result.finish).toBe('error');
+    expect(result.note).toMatch(new RegExp('^The system could not verify access to the saved reply for this chat\\. No plan was sent for approval and no Run started\\.\\nTo plan it as a worker task, run:\\n`/do [^`\\n]+`'
+      + ((variant === 'sign-failure' || variant === 'append-failure') ? ' This turn’s access-refusal audit summary could not be saved\\.$' : '$'), 'u'));
   }
   snapshot(f.path, db => {
     const proposals = db.prepare('SELECT record FROM run_proposals').all();
@@ -388,8 +388,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
     // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
-    expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn: the plan was not admitted in this turn. No Run was started.' });
-    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/To plan it as a worker task, run:\n`\/do [^`\n]+`\n/u);
+    // F-R1: one block, the cause first and the one next step last (never streamed above the cause).
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n`\/do [^`\n]+`$/u);
+    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).not.toContain('/do ');
     expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
