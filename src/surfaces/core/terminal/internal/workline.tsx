@@ -489,7 +489,9 @@ export function WorklineApp(props: WorklineProps) {
           }
           if (delta.kind === 'approval' && delta.phase === 'requested' && proposed.has(delta.callId)) {
             setPlanning(false); setPlanWait(null);
-            const line = await proposed.get(delta.callId); if (line) delta = { ...delta, preview: `${delta.preview}\n${line}` };
+            // B5 F4 (decision 245): a proposal's card is the plan card /do opens: no tool framing, the plan's own summary first.
+            const line = await proposed.get(delta.callId), { tool, target, ...plan } = delta; void tool; void target;
+            delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
           if (delta.kind === 'message') appended.push(delta.message);

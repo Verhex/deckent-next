@@ -63,6 +63,7 @@ export interface ApprovalWindowLabels {
 /** What the window knows of one approval (display copies only; no capability, revision or authority DTO). */
 type ApprovalWindowInput = Readonly<{
   approvalId: string; summary: string; requester: string; runId: string; taskId: string; expiresAt: number;
+  /** B5 F4: a chat proposal's Run plan card: no tool rule, risk or undo to name, like /do's Run-create card. */ plan?: true | undefined;
   tool?: string | undefined; target?: string | null | undefined; preview?: string | undefined; risk?: string | null | undefined; undo?: string | null | undefined;
   requiredAssurance?: string | undefined; assuranceLine?: ApprovalDecisionLine | null;
   standing?: Readonly<{ scopes: readonly StandingScope[]; pattern: string }> | null;
@@ -235,7 +236,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   }
   // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
   // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.
-  const named = call || cell || setting || input.runId === '-';
+  const named = call || cell || setting || (input.runId === '-' && !input.plan);
   // B2: a `>` redirect is "destructive" because it can replace a file, not because it deletes one; the words say what it can do.
   const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
   if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
@@ -255,7 +256,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     if (cut) rows.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
     if (preview) {
       // A chat proposal can carry a combined plan and package review as one preview.
-      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' }));
+      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' && !input.plan }));
       rows.push(...(kind === 'edit' || kind === 'write' ? diffRows(shown) : shown));
     }
     if (input.packagePreview) rows.push(...projectedRows(input.packagePreview));

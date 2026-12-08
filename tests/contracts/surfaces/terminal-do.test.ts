@@ -350,6 +350,8 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
   await until(() => view.stdout.frame.includes('WAITING 2/3'), 'the /do quota wait window'); waited();
   await until(() => view.stdout.frame.includes('UNCOMMITTED. STARTS FROM LAST COMMIT'), 'the line on the one Run card');
   expect(view.stdout.frame).toContain('Proposed by the AI'); expect(view.stdout.frame).not.toContain('WAITING 2/3');
+  // B5 F4: the same plan card /do opens: the plan's own summary as the sentence, no tool framing.
+  expect(view.stdout.frame).toContain('Plan · tasks: 1'); expect(view.stdout.frame).not.toMatch(/tool propose_work|not classified by the tool/);
   for (const line of packageReview) expect(view.stdout.frame.split(line)).toHaveLength(2);
   expect(view.stdout.frame).toContain('Yes, once');
   await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
