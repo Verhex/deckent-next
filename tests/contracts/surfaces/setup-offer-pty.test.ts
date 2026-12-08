@@ -298,9 +298,9 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     const declined = await f.pty('attachment-esc', [[offer, '\u001b']], {}, [], target);
     expect(declined.timeout, declined.output).toBeUndefined();
     expect.soft(declined.status, 'declined session offer').toBe(1);
-    // Walk A5 #13: the card names the folder, never the new scope's UUID; the decline's command carries the exact id.
-    expect(declined.output).toContain('Scope: new, for this folder (attached)'); expect(declined.output).not.toMatch(/Scope: [a-f0-9-]{36}/u);
+    // Walk A6 #2: the card names the new scope's real id with its folder, the same id the decline's command carries.
     const declinedScope = /--scope ([a-f0-9-]{36}) --preview/u.exec(declined.output)?.[1];
+    expect(declined.output.replace(/[│\r]/gu, ' ').replace(/\s+/gu, ' ')).toContain(`Scope: new, ${declinedScope} (for this folder, attached); commands use this id`);
     const cancelled = (scope: string | undefined) => `Connection cancelled. No new connection was made in this step. To see the connection plan again, run \`deckent terminal attach --scope ${scope} --preview\` in this folder. \`deckent init\` starts a new, separate installation here.`;
     expect.soft(declined.output.replaceAll('\r', ''), 'declined session offer').toContain(cancelled(declinedScope));
     expect(declined.output).not.toMatch(/deckent workline|Start setup\?/u);

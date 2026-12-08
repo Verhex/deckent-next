@@ -20,9 +20,9 @@ export async function offerAttachedSession(context: CommandContext, locale: Loca
   const connections = [...byProvider].map(([provider, models]) => `${provider}: ${models.join(', ')}`).join('; ');
   const billing = { subscription: t('billing.subscription', {}, locale), metered: t('billing.metered', {}, locale), local: t('billing.local', {}, locale) };
   const costs = [...new Set(offer.preparation.connections.map(row => billing[row.billing]))].join(', ');
-  // Walk A5 #13: the new scope's id is a generated UUID; the card names the folder it is for (the commands after a decline keep the id).
+  // Walk A5 #13 / A6 #2: the new scope's id is a generated UUID; the card names it with the folder it is for, since every command uses the id.
   const answer = await askCliCard({ title: t('setup.session.title', {}, locale), body: [
-    t('setup.session.body', { path: terminalSafeText(offer.path), scope: t('setup.session.newScope', { name: terminalSafeText(basename(offer.path)) }, locale),
+    t('setup.session.body', { path: terminalSafeText(offer.path), scope: t('setup.session.newScope', { id: terminalSafeText(offer.scopeId), name: terminalSafeText(basename(offer.path)) }, locale),
       connections: terminalSafeText(connections || t('setup.session.noConnection', {}, locale)), costs: terminalSafeText(costs || t('setup.session.noConnection', {}, locale)),
       writeRoot: terminalSafeText(offer.writeRoot) }, locale)],
     options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },

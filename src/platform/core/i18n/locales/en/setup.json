@@ -375,7 +375,7 @@
   "setup.attach.help": "terminal attach --scope <id> --preview [--register] [--json]\nterminal attach --scope <id> --apply --expect <digest> --command-id <uuid>\nterminal attach --register --scope <id> --apply [--expect <digest>]\nSelect an existing installation explicitly with --register from its folder. Apply requires a person at a terminal and the unchanged preview digest. --revoke <project-id> --apply revokes a project connection.",
   "setup.session.title": "Open a session in this folder?",
   "setup.session.body": "Folder: {path}\nScope: {scope}\nConnection: {connections}\nCost type: {costs}\nWrites to: {writeRoot}\nCreates separate project policy, ledger and session state with revocable connection use. Tokens are not copied.",
-  "setup.session.newScope": "new, for this folder ({name})",
+  "setup.session.newScope": "new, {id} (for this folder, {name}); commands use this id",
   "setup.session.noConnection": "Not configured yet",
   "setup.session.attachmentIncomplete": "The attachment did not complete. Preview the current plan with `deckent terminal attach --scope {scope} --preview`. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help.",
   "setup.session.attachmentIncomplete.originalScope": "The attachment did not complete. Preview the current plan again in this folder with the original scope. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help.",

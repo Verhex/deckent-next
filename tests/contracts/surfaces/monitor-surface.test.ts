@@ -132,6 +132,8 @@ describe('monitor text snapshot', () => {
     expect(surface.filterSnapshot(emptySnapshot, { scope: 'mine', registered: ['mine'] }).installs.flatMap(install => install.runs)).toEqual([]);
     const refused = (() => { try { surface.filterSnapshot(emptySnapshot, { scope: 'nope', registered: ['mine'] }); } catch (error) { return error as { code: string; message: string }; } throw new Error('expected'); })();
     expect(refused.code).toBe('SCOPE_UNKNOWN'); expect(refused.message).toContain('nope'); expect(refused.message).toContain('deckent policy scopes');
+    // Walk A6 #2: the listing step comes first and fits a solo administrator; asking an administrator is only the company case.
+    expect(refused.message).toMatch(/^Scope nope is not registered to your company\. List the scopes you can use: deckent policy scopes .*; in a company installation, an administrator registers new scopes\.$/u);
   });
   it('states every empty view in a sentence and points at the observation sources config', async () => {
     for (const locale of ['en', 'tr'] as const) {
