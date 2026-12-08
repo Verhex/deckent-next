@@ -15,4 +15,4 @@ export const runNeedsClose = (run: RunView): boolean => run.state.kind === 'park
 export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'progression-failed'
   && run.tasks.some(task => task.phase === 'active') && (run.pool?.occupancy?.execution ?? 0) > 0;
 /** 246a: a Run whose attempt slot the person's cancel freed on a machine proof: its outcome stays unknown. Display only. */
-export const runReleasedUnknownAttempt = (run: RunView): boolean => run.state.kind !== 'terminal' && (run.tasks ?? []).some(task => task.custodyDisposition === 'released');
+export const runReleasedUnknownAttempt = (run: RunView): boolean => run.state?.kind !== 'terminal' && (run.tasks ?? []).some(task => task.custodyDisposition === 'released');
