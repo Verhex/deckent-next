@@ -703,7 +703,7 @@
   "error.BRAIN_SAME_TURN_REFUSED": "The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.",
   "brain.sameTurn.readRefused": "The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.",
   "brain.sameTurn.prepared": "Planning information was prepared for this chat.",
-  "brain.sameTurn.admitted": "Work was accepted. You can follow it in /tasks.",
+  "brain.sameTurn.admitted": "Work started (Run {run}). Follow it in /tasks; the task outcome is decided when the worker finishes.",
   "brain.sameTurn.declined": "You declined the plan. No Run started.",
   "brain.sameTurn.refusedDo": "Planning in this turn failed; run `/do {request}` to plan it as a worker task.",
   "brain.sameTurn.author": "{model} from {provider} drafted this plan using the subscription sign-in for this chat.",

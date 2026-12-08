@@ -206,7 +206,7 @@
   "terminal.worker.ago": "{duration} önce",
   "terminal.worker.tokens": "{tokens} token",
   "terminal.worker.tokensCache": "{tokens} token (önbellek %{ratio})",
-  "terminal.worker.reported": "{phase} (işçi bildirdi)",
+  "terminal.worker.reported": "{phase} (işçinin bildirimi; görev sonucu ayrıca belirlenir)",
   "terminal.worker.eventsTruncated": "olaylar kırpıldı",
   "terminal.worker.dropped": "{count} olay düşürüldü",
   "terminal.worker.unmapped": "{count} sağlayıcı olayı henüz ayrıştırılmıyor",

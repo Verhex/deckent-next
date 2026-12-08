@@ -206,7 +206,7 @@
   "terminal.worker.ago": "{duration} ago",
   "terminal.worker.tokens": "{tokens} tokens",
   "terminal.worker.tokensCache": "{tokens} tokens (cache {ratio}%)",
-  "terminal.worker.reported": "{phase} (worker reported)",
+  "terminal.worker.reported": "{phase} (worker reported; the task outcome is decided separately)",
   "terminal.worker.eventsTruncated": "events truncated",
   "terminal.worker.dropped": "{count} events dropped",
   "terminal.worker.unmapped": "{count} provider events not itemized yet",
