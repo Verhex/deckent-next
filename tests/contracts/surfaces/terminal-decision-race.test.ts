@@ -266,7 +266,7 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
       const [open, setOpen] = useState(['A', 'B']);
       const onAnswer = (id: string, input: string) => { answers.push(`${id}:${input}`); setOpen(value => value.filter(item => item !== id)); };
       // B5 F10: the read-only result window that opens after the last card never takes the keyboard on its own; it says Ctrl+O reads it.
-      const result = open.length ? [] : [createElement(Window, { key: 'result', title: [{ text: 'RESULT' }], body: [{ spans: [{ text: 'done' }] }], hints: 'ESC', position: '{from}-{to}/{total}', onClose: () => undefined })];
+      const result = open.length ? [] : [createElement(Window, { key: 'result', title: [{ text: 'RESULT' }], body: [{ spans: [{ text: 'done' }] }], hints: 'ESC', position: '{from}-{to}/{total}', readOnly: true, onInput: () => false, onClose: () => undefined })];
       return createElement(WindowReadHintContext.Provider, { value: 'READ-HINT' }, createElement(WindowStackProvider, { composerDefault: true }, createElement(Text, null, 'BASE'), createElement(Probe),
         ...open.map(id => createElement(Card, { key: id, id, onAnswer })), ...result));
     }

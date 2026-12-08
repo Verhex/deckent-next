@@ -135,6 +135,7 @@ export function PanelWindow({ window: value, labels, pending, position, onAnswer
   const title = approvalTemplateLine('{text}', { text: projectApprovalDecisionText(value.title, known) });
   if (value.confirm) return <DecisionCard title={title} projectedLines={lines} decisionLabels={labels} prompt={value.hints} pendingText={value.hints} pending={pending}
     {...(position ? { position } : {})} onDecide={yes => onAnswer(yes ? 'allow' : 'deny')} />;
-  return <Window title={title.spans} body={decisionWindowLines(lines, labels)} hints={value.hints} position={position ?? '{from}-{to}/{total}'}
+  // B5 F10: a result or error window (Enter, q or Esc only close it) is read-only: after a card it never takes the keyboard on its own.
+  return <Window title={title.spans} body={decisionWindowLines(lines, labels)} hints={value.hints} position={position ?? '{from}-{to}/{total}'} readOnly
     onInput={(input, key) => { if (key.return || input === 'q') { onAnswer('close'); return true; } return false; }} onClose={() => onAnswer('close')} />;
 }

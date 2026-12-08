@@ -178,6 +178,8 @@ interface WindowProps {
   readonly reveal?: number;
   /** A decision window: while it is on top but the composer keeps focus, it says how to reach the decision (Ctrl+O). */
   readonly decision?: boolean;
+  /** B5 F10: a window that only shows a result (its keys just close it); default: no choices, no decision, no keys of its own. */
+  readonly readOnly?: boolean;
   /** Told when this window starts or stops owning the keyboard (a question arms from that moment). */
   readonly onFocusChange?: (focused: boolean) => void;
 }
@@ -186,13 +188,13 @@ interface WindowProps {
  * A bounded modal window in the live area (owner 2026-10-07): frame, title left and status right, a body capped to the terminal's rows
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
-export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false,
+export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false, readOnly: readOnlyGiven,
   onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
   const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
-  const readOnly = !footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput;
+  const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
   const focused = useWindowLayer(id, interactive, priority, readOnly), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
   // Card copy (card-copy.ts): Ctrl+Y sends the drawn, redacted title, body and option labels; it never reaches the owner, decides or touches the arming.
