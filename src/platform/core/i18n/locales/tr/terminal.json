@@ -476,6 +476,7 @@
   "terminal.session.previous": "Bu klasörde kayıtlı bir konuşmanız var. Devam etmek için /resume açın.",
   "terminal.opening.wait": "Göndermeden önce deckent servisi bekleniyor; servis yanıt verince iletiniz gider. Ctrl+C iptal eder.",
   "terminal.opening.setupWaiting": "Kurulum: {count} adım bekliyor — /setup",
+  "terminal.opening.setupPreparing": "Bu projenin kurulumu hazırlanıyor; adımları birazdan burada açılır. Önce yazarsanız /setup ile açılırlar.",
   "terminal.shell.preparing": "Hazırlanıyor…",
   "terminal.shell.modelPending": "okunuyor…",
   "terminal.shell.queued": "{count} ileti gönderilmeyi bekliyor",

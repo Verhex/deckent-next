@@ -297,7 +297,9 @@ it('alpha.60 B (rule b): the waiting setup card opens by itself only before any 
     let prepared!: (opening: unknown) => void; const shown: string[] = [], typed = variant !== 'none';
     const opening = new Promise(resolve => { prepared = resolve; });
     const view = mountWorkline({ completeTurn: async () => 'x', ...(variant === 'carried' ? { initialDraft: { text: 'carried', pastes: [] } } : {}),
-      onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, open: async () => null, ...(variant === 'buffered' ? { pending: () => true } : {}) } as never }); mounted.push(view);
+      onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, preparing: 'SETUP PREPARING', open: async () => null, ...(variant === 'buffered' ? { pending: () => true } : {}) } as never }); mounted.push(view);
+    // Walk B5: an opening still preparing after the frame says that setup is coming (and that typing first leaves it for /setup).
+    if (variant === 'none') await until(() => view.stdout.text.includes('SETUP PREPARING'), 'preparing line');
     await settle(40); if (variant === 'before') { view.stdin.write('ab'); await settle(40); }
     prepared({ total: 3, notice: null, show: async () => { shown.push('card'); return { intent: null, notice: { level: 'info', text: 'AFTER THE CARD' } }; } });
     // The gap: the opening's own reaction has run (the old check point) before this key is written; the key still keeps the card closed.

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useApp, useInput, usePaste } from 'ink';
 import type { FirstTaskIntent, OnboardingFocus } from './contract.js';
+import presentation from './presentation.json' with { type: 'json' };
 type OpeningNotice = Readonly<{ level: 'info' | 'warning'; text: string }>;
 const DECLINED = Symbol('declined');
 /** alpha.60 B: the opening's setup, prepared after the first frame. `total`: the steps waiting (0: none); `notice`: the line said when no card opens
@@ -13,6 +14,8 @@ export type OnboardingHandoff = Readonly<{ initial?: FirstTaskIntent | null; ope
   modelDraft: string;
   /** Owner 2026-10-31 (rule b): the one line said instead of opening the waiting card once the person has typed ("N steps waiting — /setup"). */
   waiting?: (count: number) => string;
+  /** Walk B5: said once when the opening has not settled shortly after the frame, so a new project's person knows its setup is coming. */
+  preparing?: string;
   /** Astra 2858 B-R2: input the card's reader would take first although the person typed it before the card (bytes already buffered on its stream). */
   pending?: () => boolean }>;
 /** Selected intent is submitted once to the ordinary Workline input queue, preserving its /do command identity. The opening's waiting card opens by
@@ -45,7 +48,10 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
   useEffect(() => {
     enqueue(latest.current.port?.initial ?? null); // a remount (StrictMode) finds it queued already
     const stop = new AbortController(), say = (notice: OpeningNotice | null) => { if (notice) latest.current.say?.(notice.level, notice.text); };
+    const preparing = latest.current.port?.opening && latest.current.port.preparing, early = preparing
+      ? setTimeout(() => { if (!stop.signal.aborted) say({ level: 'info', text: preparing }); }, presentation.openingPreparingMs) : undefined;
     void latest.current.port?.opening?.then(async opening => {
+      clearTimeout(early);
       if (!opening || stop.signal.aborted) return;
       say(opening.notice);
       const waiting = latest.current.port?.waiting;
@@ -55,7 +61,7 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
       // `opened` (which may queue the restart card) runs before the handed task, so that card comes first.
       say(shown?.notice ?? null); await Promise.resolve(latest.current.opened?.()).catch(() => undefined); enqueue(shown?.intent ?? null);
     }).catch(() => undefined);
-    return () => stop.abort();
+    return () => { clearTimeout(early); stop.abort(); };
   }, []);
   return {
     intent: (inputId: string) => queued.current.get(inputId),
