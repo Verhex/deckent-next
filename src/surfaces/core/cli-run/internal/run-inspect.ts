@@ -141,6 +141,8 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
     // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
     ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),
+    // 246a: a released slot after the machine proof; the outcome stays unknown.
+    ...(run.tasks.some(task => task.custodyDisposition === 'released') ? [t('task.custody.released', {}, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
     !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),

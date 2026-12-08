@@ -11,7 +11,7 @@ import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from 
  * Observation may settle an exited process, never launch/retry it or accept a Task's business result.
  */
 export const reconcileConfiguredAttempt = (projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') => reconcileAttemptFor(projectRoot, input, options, null, firstUse);
-/** S6R-3 `step` (the Nervous broker's executors only; no public entry passes it): write the first fence (MARK-LOST-ATOMIC) after one fresh
+/** S6R-3 `step` (the Nervous broker's executors and, 246a, the person's cancel on a machine proof only; no public entry passes it): write the first fence (MARK-LOST-ATOMIC) after one fresh
  * observation that retains a running incarnation; `stop` then issues the authorized cancellation. A fenced exit settles nothing (stop issued, proof pending). */
 export async function reconcileAttemptFor(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions, step: 'fence' | 'stop' | null, firstUse: FirstUse = 'create') {
   try {
@@ -63,4 +63,17 @@ export async function reconcileAttemptFor(projectRoot: string, input: AttemptIde
       }) });
     } finally { store.close(); }
   } catch (error) { throw queryFailure(error); }
+}
+/**
+ * 246a (changes S6R-3): after the person's `run cancel`, an attempt whose outcome is unknown frees its pool slot only on the supervisor's machine proof
+ * that the recorded realm launcher is gone (decision 238; no caller can supply it). The fence and the release are authorised on their own
+ * (`attempt.reconcile`, `attempt.release`), not by `run.cancel`: a principal without them (an MCP or AI actor) only cancels and the slot stays held.
+ * No retry; the outcome stays unknown. Returns null when not authorised.
+ */
+export async function releaseProvenCancelledAttempt(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions) {
+  const identity = attemptIdentitySchema.parse(input);
+  const { config, layout, principal } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'read');
+  const authorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config })), actor = await authenticate(verifiedPrincipal(principal), undefined, identity.scopeId);
+  try { await authorization.authorizeIdentity('reconcile', identity, actor); await authorization.authorizeIdentity('release', identity, actor); } catch { return null; }
+  return (await reconcileAttemptFor(projectRoot, identity, options, 'fence', 'require')).reconciliation;
 }

@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { DeckentError, headlessDiagnosticIdentifier, type KnownSecretSnapshot, type JsonRecordFile } from '#platform/index.js';
+import { DeckentError, headlessDiagnosticIdentifier, processExists, processGroupGone, processStartedAtMs, type KnownSecretSnapshot, type JsonRecordFile } from '#platform/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, nativeWorkerGuardRefusal, toolSessionSchema, type ToolSessionPort } from '#capabilities/index.js';
 import { executionProfileDefinitionSchema, type ExecutionProfileDefinition, type WorkerEvent } from '#domain/index.js';
-import { sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, supervisorProfileSchema, sandboxInterruptCause, SupervisorError, protectedWorkerObservation,
-  type ExecutionSupervisor, type SandboxRequest, type SandboxResult, type SupervisorProfile, type SupervisorProfileSource } from '#engine/index.js';
+import { sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, workerIncarnationSchema, supervisorProfileSchema, sandboxInterruptCause, SupervisorError, protectedWorkerObservation,
+  type ExecutionSupervisor, type SupervisorLaunchHooks, type SandboxRequest, type SandboxResult, type SupervisorProfile, type SupervisorProfileSource } from '#engine/index.js';
 import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
 import { nativeAgentCorrelationKind } from '#adapters/core/native-cli-headless/index.js';
 import { finalReportTextInstruction, readFinalReportText } from '#adapters/core/native-connection/index.js';
@@ -47,6 +47,18 @@ export async function prepareNativeCliWorker(input: Readonly<{ profile: Executio
   return Object.freeze({ state: 'ready' as const, supervisor });
 }
 
+type ProcessIncarnation = Extract<NonNullable<SandboxResult['worker']>, { kind: 'process' }>;
+/**
+ * 246a (decision 238): the machine proof that a native worker's realm has ended. The recorded pid is the realm's launcher (bubblewrap with its own PID
+ * namespace and --die-with-parent, spawned as its own process group): when it is gone the whole tree is gone. Any process holding that pid, the
+ * worker or a reused pid with another start time, is no proof (the slot stays held); a surviving member of its process group is an extra stop.
+ */
+export function nativeWorkerTermination(worker: unknown): Promise<import('#engine/index.js').SupervisorTermination | null> {
+  const parsed = workerIncarnationSchema.safeParse(worker);
+  if (!parsed.success || parsed.data.kind !== 'process' || processExists(parsed.data.pid) || !processGroupGone(parsed.data.pid)) return Promise.resolve(null);
+  return Promise.resolve({ kind: 'worker-absent' as const, worker: parsed.data });
+}
+
 class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfileSource {
   private readonly lifetime = new AbortController();
   private readonly handle;
@@ -63,6 +75,8 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   private bridge: Awaited<ReturnType<typeof createNativeToolBridge>> | undefined;
   private verdict: import('#capabilities/index.js').NativeWorkerEvidenceVerdict | undefined;
   private forget: (() => void) | undefined;
+  /** 246a: the realm launcher's incarnation (recorded at spawn) and its durable retention through the dispatch hook. */
+  private hooks: SupervisorLaunchHooks | undefined; private worker: ProcessIncarnation | undefined; private spawnRetained: Promise<void> | undefined;
   constructor(private readonly input: Parameters<typeof prepareNativeCliWorker>[0], private readonly resolved: ReturnType<typeof resolveNativeCliWorkerProfile>,
     private readonly releaseCapacity: () => Promise<void>, private readonly verification?: Awaited<ReturnType<NonNullable<NativeCliWorkerPorts['verification']>['acquire']>>) {
     this.handle = nativeCliWorkerHandle(input.request.identity);
@@ -70,13 +84,15 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   async captureProfile() { return supervisorProfileSchema.parse({ schemaVersion: 1, adapterId: NATIVE_CLI_WORKER_ADAPTER.id, adapterVersion: this.input.profile.adapter.version, parameters: { task: this.input.profile } }); }
   private check(request: SandboxRequest) { if (!sameSandboxRequest(request, this.input.request)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT'); }
   private unknown(reasonCode: string): SandboxResult { return { handle: this.handle, result: { kind: 'unknown', reasonCode }, stdout: '', stderr: '', outputCompleteness: 'unavailable', interrupted: this.lifetime.signal.aborted }; }
-  async execute(request: SandboxRequest, signal?: AbortSignal): Promise<SandboxResult> {
+  async execute(request: SandboxRequest, signal?: AbortSignal, hooks?: SupervisorLaunchHooks): Promise<SandboxResult> {
     this.check(request);
     if (this.released) throw new SupervisorError('SUPERVISOR_NOT_TERMINAL');
     if (!this.running) {
+      this.hooks = hooks;
       if (this.input.custody) this.forget = retainActiveNativeWorker(request, this);
       this.running = this.run(signal).then(async result => {
-        const parsed = sandboxResultSchema.parse(result);
+        await this.spawnRetained;
+        const parsed = sandboxResultSchema.parse(this.worker ? { ...result, worker: this.worker } : result);
         if (this.input.custody) {
           try { await retainNativeWorkerResult(this.input.custody, request, await this.captureProfile(), parsed); }
           catch { return this.result = this.unknown('NATIVE_WORKER_CUSTODY_UNKNOWN'); }
@@ -126,7 +142,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
           const row = protectedWorkerObservation(batch.find(event => event.kind === 'cli.observation'), project); this.offered = true;
           try { if (row) this.input.onEvents!([row]); } catch { /* unconfirmed handover: WORKER_EVENTS_SEAL_FAILED at close */ }
         } } : {}),
-        ...(this.resolved.maxTurns === undefined ? {} : { maxTurns: this.resolved.maxTurns }) }, combined);
+        ...(this.resolved.maxTurns === undefined ? {} : { maxTurns: this.resolved.maxTurns }), onSpawn: pid => this.spawned(pid) }, combined);
       if (!isDeepStrictEqual(this.driver.tools.session, session)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
       this.bridge = await createNativeToolBridge({ port: this.driver.tools, bridge: this.resolved.entry.bridge, limits: this.input.ports.bridgeLimits,
         correlationKind: nativeAgentCorrelationKind(this.resolved.entry), signal: combined,
@@ -179,6 +195,17 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     if (!diagnostic) return outcome;
     // The first call can settle its approval after the stream refuses the second request.
     return { ...outcome, stderr: diagnostic, stdout: tools?.terminalFailure?.() === 'approval-expired' ? 'APPROVAL_EXPIRED' : outcome.stdout };
+  }
+  /** 246a: the launcher's start-time identity at spawn; without it there is no incarnation and so no later proof (the slot stays held). */
+  private spawned(pid: number) {
+    const startedAtMs = processStartedAtMs(pid);
+    if (startedAtMs === null || this.worker) return;
+    this.worker = Object.freeze({ kind: 'process' as const, pid, startedAt: new Date(startedAtMs).toISOString() });
+    this.spawnRetained = this.hooks?.spawned?.(this.worker).catch(() => undefined);
+  }
+  /** 246a: only after this execution settled; a running worker is never proven gone. */
+  async observeTermination(request: SandboxRequest, worker: Parameters<NonNullable<ExecutionSupervisor['observeTermination']>>[1]) {
+    this.check(request); return this.result ? nativeWorkerTermination(worker) : null;
   }
   async cancel(request: SandboxRequest) {
     this.check(request); this.lifetime.abort();

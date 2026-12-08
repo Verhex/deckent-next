@@ -22,7 +22,7 @@ afterEach(async () => {
 async function open(path: string) {
   const store = await openSqliteAttemptStore(path, options, timing, 'allow', custodyProfiles); stores.push(store); return store;
 }
-async function fixture(granted = true, siblings = false) {
+async function fixture(granted = true, siblings = false, processWorker = false) {
   const root = await mkdtemp(join(tmpdir(), 'dispatch-fence-atomic-')); roots.push(root);
   const path = join(root, 'ledger.db'), store = await open(path);
   const identity = { scopeId: 's', runId: 'run', taskId: 'task', attemptId: 'attempt', layoutRevision: 'layout', generation: 1 };
@@ -30,8 +30,10 @@ async function fixture(granted = true, siblings = false) {
   await admitRunAttempts(store, siblings ? [identity, siblingIdentity] : [identity]);
   const claim = { request: { protocolVersion: 1 as const, identity, workspace: root, argv: ['fixture'] }, owner: 'owner' };
   await store.claimDispatch(dispatchAdmission(claim)); if (granted) await grantTestLaunch(store, claim);
-  const worker = { kind: 'container' as const, id: 'a'.repeat(64), startedAt: '2026-10-11T01:00:00.000000001Z' };
+  // 246a: a native worker's realm launcher (pid and kernel start time) is retained as a v3 record; a container keeps the v2 record.
+  const worker = processWorker ? { kind: 'process' as const, pid: 4242, startedAt: '2026-10-11T01:00:00.000Z' } : { kind: 'container' as const, id: 'a'.repeat(64), startedAt: '2026-10-11T01:00:00.000000001Z' };
   await store.retainDispatchWorker(claim, worker);
+  expect((await store.loadBoundDispatch(identity))?.schemaVersion).toBe(processWorker ? 3 : 2);
   const sibling = { request: { ...claim.request, identity: siblingIdentity }, owner: 'sibling-owner' };
   if (siblings) { await store.claimDispatch(dispatchAdmission(sibling)); await grantTestLaunch(store, sibling); }
   const attempt = (await store.load('s', 'attempt'))!, run = (await store.loadRun('s', 'run'))!;
@@ -46,7 +48,7 @@ async function fixture(granted = true, siblings = false) {
   return { path, store, claim, sibling, worker, attempt, run, write, commandId, audit };
 }
 
-async function fenced() { const f = await fixture(); await f.store.fenceLostDispatch(f.write, f.audit); return f; }
+async function fenced(processWorker = false) { const f = await fixture(true, false, processWorker); await f.store.fenceLostDispatch(f.write, f.audit); return f; }
 async function input(f: Awaited<ReturnType<typeof fixture>>, store = f.store) {
   return { schemaVersion: 1, identity: f.write.identity, expectedRunRevision: (await store.loadRun('s', 'run'))!.revision, expectedAttemptRevision: (await store.load('s', 'attempt'))!.revision };
 }
@@ -54,8 +56,8 @@ function application(f: Awaited<ReturnType<typeof fixture>>, termination: NonNul
   return new LostDispatchApplication(store, { async verify() { return custodyPrincipal; } }, { async authorizeIdentity() {} },
     { async observe() { throw new Error('fence replay must not observe'); }, termination }, target => new AuditApplication(target, integrity), 'fixture-policy', () => 20);
 }
-it.each(['supervisor-exit', 'worker-absent'] as const)('releases real occupancy only with %s; restart/reopen remains 0/0 and late terminal stays fenced', async kind => {
-  const f = await fenced(), before = (await f.store.readPoolHold('fixture-pool')).occupancy;
+it.each(['supervisor-exit', 'worker-absent'] as const)('releases real occupancy only with %s (worker-absent: a native launcher process, 246a); restart/reopen remains 0/0 and late terminal stays fenced', async kind => {
+  const f = await fenced(kind === 'worker-absent'), before = (await f.store.readPoolHold('fixture-pool')).occupancy;
   const attempt = await f.store.load('s', 'attempt'); let observations = 0;
   const app = application(f, async record => { observations++; expect(record.worker).toEqual(f.worker);
     return kind === 'worker-absent' ? { kind, worker: f.worker } : { kind, worker: f.worker, result: { exitCode: 1 } }; });

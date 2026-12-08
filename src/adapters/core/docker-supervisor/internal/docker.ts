@@ -136,10 +136,11 @@ export class DockerSupervisor implements ExecutionSupervisor {
   }
   async observeTermination(input: SandboxRequest, worker: import('#domain/index.js').WorkerIncarnation) {
     const expected = workerIncarnationSchema.parse(worker), { digest } = this.identity(input);
+    if (expected.kind !== 'container') return null; // a process incarnation is never a container's
     const inspection = await this.inspect(expected.id, digest);
     if (!inspection) return { kind: 'worker-absent' as const, worker: expected };
     const observed = this.result(expected.id, inspection);
-    if (!observed.worker || observed.worker.id !== expected.id || observed.worker.startedAt !== expected.startedAt) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
+    if (!observed.worker || observed.worker.kind !== 'container' || observed.worker.id !== expected.id || observed.worker.startedAt !== expected.startedAt) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
     // The proof carries the domain exit cause only (S6R-3: the adapter's `kind` field made every Docker exit proof a mismatch).
     return observed.result.kind === 'exited' ? { kind: 'supervisor-exit' as const, worker: observed.worker, result: { exitCode: observed.result.exitCode } } : null;
   }
@@ -229,7 +230,7 @@ export class DockerSupervisor implements ExecutionSupervisor {
     // S6R-1: the immutable id is durable before start, so a launcher that dies during `start --attach` still leaves the container named.
     if (hooks || o.relay) {
       if (!/^[a-f0-9]{64}$/.test(created.Id)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
-      await hooks?.created(created.Id); this.observer.created?.(created.Id);
+      await hooks?.created?.(created.Id); this.observer.created?.(created.Id);
     }
     let stdout: string; let stderr: string; let interrupted = false, cause: SandboxResult['interruptCause'];
     try {

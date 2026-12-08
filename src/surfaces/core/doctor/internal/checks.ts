@@ -225,8 +225,8 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
   for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {
     const run = runId.slice(0, 12), diagnosis = readFailureReasonText(code, l);
-    // B3: an attempt whose outcome is unknown keeps the pool slot; no step frees it yet (lead ruling), so the row names where to see it, never "inspect" again.
-    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), 'deckent runtime describe')); continue; }
+    // 246a: an attempt whose outcome is unknown keeps the pool slot until the person's cancel proves its worker ended; the row names that step.
+    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), `${scoped('deckent run cancel', f)} --id ${run}`)); continue; }
     const text = code === 'DISPATCH_PREPARATION_ABORTED' ? t('doctor.check.run.crashLoop', { run, code }, l)
       : t('doctor.check.run.parked', { run, code }, l) + (diagnosis ? ' ' + diagnosis : '');
     rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${run}`, f)));

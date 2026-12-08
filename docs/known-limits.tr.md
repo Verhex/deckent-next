@@ -197,10 +197,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül
   olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her
   beklenmeyen öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir. Bir çağrı beklemedeyse başlatılmış denemenin sonucu
-  bilinmez ve o projenin defterinde havuz yerini tutar; beta.2.2'de bu yeri hiçbir şey boşaltmaz. Diğer projelerin havuzları etkilenmez.
-  `run inspect`, `deckent doctor` ve konuşma, sonucun bilinmediğini ve yeri henüz hiçbir şeyin boşaltmadığını söyler; durum satırı sonucun
-  bilinmediğini ve yerin tutulduğunu söyler; `deckent runtime describe` tutulan yeri gösterir. `deckent run cancel` yalnız hiç gönderilmemiş
-  bir denemenin yerini boşaltır; bu denemede isteği kaydeder, sonlanma doğrulanmamış kalır. *Çözüm:* beta.2.2'de yok.
+  bilinmez ve o projenin defterinde havuz yerini tutar; diğer projelerin havuzları etkilenmez. `run inspect`, `deckent doctor`, durum satırı
+  ve konuşma sonucun bilinmediğini ve yerin tutulduğunu söyler. *Çözüm (246a):* kişinin `deckent run cancel --scope <kapsam> --id <iş>`
+  komutu, deckent işçinin bittiğini kanıtladığında yeri boşaltır: işçinin ortamı kendi PID ad alanında çalışır ve başlatıcısı (başlarken
+  kaydedilen pid ve çekirdek başlangıç zamanı) bitmiş olmalıdır. Sonuç bilinmez kalır ve hiçbir şey yeniden denenmez. Bir MCP veya AI
+  aktörünün iptali yalnız iptal eder; hâlâ çalışan bir başlatıcı veya artık başka bir sürecin tuttuğu bir pid yeri tutar; bu sürümden önce
+  gönderilmiş bir iş başlatıcı kaydetmemiştir ve yerini tutar.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller

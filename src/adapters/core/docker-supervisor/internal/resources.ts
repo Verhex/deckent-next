@@ -62,7 +62,7 @@ export async function sampleDockerResources(endpoint: string, request: SandboxRe
     const observed = inspection.parse(await get(`/containers/${expected?.id ?? handle}/json`));
     if (observed.Config.Labels?.['deckent.request'] !== digest) throw new ResourceReadError('identity');
     const pinned = workerIncarnationSchema.safeParse({ kind: 'container', id: observed.Id, startedAt: observed.State.StartedAt });
-    if (!pinned.success) return resourceGap(request.identity, Date.now(), 'starting', worker);
+    if (!pinned.success || pinned.data.kind !== 'container') return resourceGap(request.identity, Date.now(), 'starting', worker);
     if (expected && !sameResourceWorker(expected, pinned.data)) throw new ResourceReadError('identity');
     worker = pinned.data;
     const data = stats.parse(await get(`/containers/${worker.id}/stats?stream=false&one-shot=true`));

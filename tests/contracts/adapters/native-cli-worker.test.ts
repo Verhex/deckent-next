@@ -3,13 +3,13 @@ import { expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, rmdir, writeFile, readdir, readFile, lstat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { GitRunWorkspaceProvider, sealAttemptWorkerEvents } from '#adapters/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, assertNativeWorkerBinding, bindNativeWorkerEffort } from '#adapters/core/native-coding/index.js';
-import { ErrorRegistry, snapshotKnownSecrets } from '#platform/index.js';
+import { ErrorRegistry, processStartedAtMs, snapshotKnownSecrets } from '#platform/index.js';
 import { validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentFlagSetDigest } from '#adapters/core/native-cli-headless/index.js';
@@ -362,12 +362,23 @@ it('K17: restored cancellation reaches the active owner; uncertain effects retai
     return { termination: 'confirmed', status: 'cancelled', text: '' }; });
   f.tools.cancel = async () => ({ ...closure, kind: 'cancelled', effects: 'unknown', termination: 'unverified' });
   try {
+    // 246a: the realm launcher's pid is reported at spawn (here a real detached child, alive then), retained through the dispatch hook and returned.
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' }), exited = new Promise(resolve => child.once('exit', resolve));
+    const driver = f.ports.driver; f.ports.driver = async (input, signal) => { input.onSpawn?.(child.pid!); return driver(input, signal); };
     const p = await prepareNativeCliWorker({ profile: profile(), request: scoped, ports: f.ports, fence: f.fence, custody: nativeWorkerCustodyFile(scoped) });
     if (p.state !== 'ready') throw new Error('fixture-not-ready');
-    const running = p.supervisor.execute(scoped); await started;
+    const spawned: unknown[] = [], running = p.supervisor.execute(scoped, undefined, { spawned: async worker => { spawned.push(worker); } }); await started;
     const restored = recordedNativeCliWorkerSupervisor(await p.supervisor.captureProfile());
     expect(await restored.cancel(scoped)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_WORKER_EFFECTS_UNKNOWN' } });
-    await running; await expect(restored.release(scoped)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL'); expect(f.release).not.toHaveBeenCalled();
+    const settled = await running; await expect(restored.release(scoped)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL'); expect(f.release).not.toHaveBeenCalled();
+    // The launcher is gone (its group too): the supervisor's own proof for the unknown outcome; a live pid, the worker or a reused one, is none.
+    expect(spawned).toEqual([settled.worker]); expect(settled.worker).toMatchObject({ kind: 'process', pid: child.pid });
+    expect(await restored.observeTermination!(scoped, settled.worker!)).toBeNull(); // still alive: no proof, the slot stays held
+    process.kill(-child.pid!, 'SIGKILL'); await exited;
+    expect(await restored.observeTermination!(scoped, settled.worker!)).toEqual({ kind: 'worker-absent', worker: settled.worker });
+    const alive = { kind: 'process' as const, pid: process.pid, startedAt: new Date(processStartedAtMs(process.pid)!).toISOString() };
+    expect(await restored.observeTermination!(scoped, alive)).toBeNull();
+    expect(await restored.observeTermination!(scoped, { ...alive, startedAt: '2026-01-01T00:00:00.000Z' })).toBeNull(); // a reused pid
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 it('K17: normalized evidence is bounded and sealed by the existing host verdict; no reported data stays unverified', () => {

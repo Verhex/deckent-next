@@ -33,7 +33,8 @@ it.each(['id', 'startedAt', 'label'])('rejects a foreign %s instead of certifyin
 });
 it('daemon permission failure stays unknown, and a process PID is not Docker incarnation evidence', async () => {
   await expect(fixture('denied').supervisor.observeTermination(request, worker)).rejects.toMatchObject({ code: 'SUPERVISOR_CONTROL_FAILED' });
-  await expect(fixture('exited').supervisor.observeTermination(request, { kind: 'process', pid: 1, startedAt: worker.startedAt })).rejects.toThrow();
+  // 246a: a process incarnation is a valid kind now (a native launcher), but never a container's: Docker gives no proof for it.
+  await expect(fixture('exited').supervisor.observeTermination(request, { kind: 'process', pid: 1, startedAt: worker.startedAt })).resolves.toBeNull();
 });
 it('read-only running observation carries immutable id and birth time for durable dispatch retention', async () => {
   const observed = await fixture('running').supervisor.observe(request);

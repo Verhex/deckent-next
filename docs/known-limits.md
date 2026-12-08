@@ -199,11 +199,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A second mid-turn Codex notice in one turn still parks the Run (beta.2.2).** Precondition: a Codex worker's turn sends two non-fatal
   `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped
   item:error`); the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`. If a call was pending, the
-  launched attempt's outcome is unknown and it keeps its pool slot in that project's ledger; nothing frees that slot in beta.2.2. Other
-  projects' pools are unaffected. `run inspect`, `deckent doctor` and the conversation say the outcome is unknown and that nothing frees the
-  slot yet; the status line says the outcome is unknown and the slot is kept; `deckent runtime describe` shows the held slot. `deckent run
-  cancel` frees a slot only for an attempt that was never dispatched; for this attempt it records the request and termination stays
-  unconfirmed. *Workaround:* none in beta.2.2.
+  launched attempt's outcome is unknown and it keeps its pool slot in that project's ledger; other projects' pools are unaffected. `run
+  inspect`, `deckent doctor`, the status line and the conversation say the outcome is unknown and the slot is kept. *Workaround (246a):* the
+  person's `deckent run cancel --scope <scope> --id <run>` frees the slot once deckent proves the worker has ended: the worker's realm runs
+  in its own PID namespace and its launcher (pid and kernel start time, recorded at spawn) must be gone. The outcome stays unknown and
+  nothing is retried. An MCP or AI actor's cancel only cancels; a launcher still running, or a pid now held by another process, keeps the
+  slot; a Run dispatched before this version recorded no launcher and keeps its slot.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until
