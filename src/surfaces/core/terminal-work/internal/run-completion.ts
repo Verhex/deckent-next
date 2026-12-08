@@ -12,7 +12,7 @@ import { systemSummaryEntry } from './system-summary.js';
 export function runParkText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
-  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNext', params, locale)
+  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNextChat', params, locale)
     : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale)] : []));

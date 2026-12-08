@@ -29,7 +29,7 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   const en = renderRunInspect({ run: failed } as never, 'en', false, [], left), tr = renderRunInspect({ run: failed } as never, 'tr', false, [], left);
   expect(en).toContain('Cause: tool approval 42ada168 expired before anyone answered it; nothing ran.');
   expect(en).toContain('Cause: tool approval 51bb0000 was not answered before the worker stopped waiting.'); expect(en).not.toContain('tool approval 6 ');
-  expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then start the work again with a new /do.');
+  expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then ask for the work again.');
   expect(tr).toContain('Neden: 42ada168 araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.');
   expect(tr).toContain('`deckent run close --scope s --id 9c7f9e72` ile kapatın');
   // F6: the failed task is named (a graph may have no edges) and no progression diagnosis or self-pointing inspect line is shown.
