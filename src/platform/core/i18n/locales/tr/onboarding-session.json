@@ -2,6 +2,7 @@
   "onboarding.session.step": "Adım {n}/{total}",
   "onboarding.session.continue": "Enter · Devam",
   "onboarding.session.later": "Esc · Sonra",
+  "onboarding.session.laterRow": "Sonra bağla (/setup ile geri dönülür)",
   "onboarding.session.applying": "Uygulanıyor…",
   "onboarding.session.preparing": "Hazırlanıyor…",
   "onboarding.session.busyKey": "tuşlar işlenmez",

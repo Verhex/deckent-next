@@ -527,13 +527,13 @@ describe('/model in the workline: the pin rides on the next turn', () => {
 
   it('without the streamed turn (the only one that carries a pin) /model opens no window', async () => {
     const unchosen = { ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, configured: false })) };
-    let stale = false, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'command' } | null = null;
+    let stale = false, idle = true, restarts = 0, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'command' } | null = null;
     const { port } = modelPort(unchosen);
     // Acceptance walk B: setup connected a model in this session; after it the status row says to choose one, never "No model connected".
     const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, panels: { ports: { model: { inspect: port.inspect } }, labels: terminalPanelLabels('en') },
       model: 'No model connected — /provider', modelUnchosen: 'select a model (/model)', onboarding: { modelDraft: 'unused', open: async () => handed },
       // Acceptance walk L5: setup's writes left the service on older restart-apply values; the governed restart card opens right after setup.
-      restartService: async () => 'RESTARTED', serviceStale: async () => stale, serviceStaleReason: 'SETUP-REASON' });
+      restartService: async () => `RESTARTED-${++restarts}`, serviceStale: async () => stale, serviceIdle: async () => idle, serviceStaleReason: 'SETUP-REASON' });
     mounted.push(view.instance);
     await settleWorkline(40);
     view.stdin.write(`/model${ENTER}`);
@@ -542,12 +542,16 @@ describe('/model in the workline: the pin rides on the next turn', () => {
     view.stdin.write(`/setup${ENTER}`);
     await until(() => view.stdout.frame.includes('select a model (/model)'), 'status row after setup');
     expect(view.stdout.frame).not.toContain('No model connected'); expect(view.stdout.frame).not.toContain('Restart the runtime service?');
-    // The line setup hands on waits behind the card and never answers it.
+    // Walk A5/B4: setup left the service stale with no work in flight: it restarts as setup's last step, one result line and no card, then the
+    // line setup hands on (E1 hands on `/model`) runs as that command, never as a chat turn.
     stale = true; handed = { commandId: 'setup-handed', scopeId: 's', folder: '/tmp', intent: '/help', destination: 'command' }; view.stdin.write(`/setup${ENTER}`);
-    await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'restart card after setup'); expect(view.stdout.frame).toContain('SETUP-REASON'); // walk B2: why it asks
-    await settleWorkline(150); expect(view.stdout.frame).toContain('1 queued'); expect(view.stdout.text).not.toContain('/help');
-    // A slash line setup hands on (E1 hands on `/model`) runs as that command, never as a chat turn.
-    view.stdin.write('y'); await until(() => /RESTARTED[\s\S]*\/service-restart/u.test(view.stdout.text), 'restart through the card, then the handed command');
+    await until(() => /RESTARTED-1[\s\S]*\/service-restart/u.test(view.stdout.text), 'restart without a card, then the handed command');
+    expect(view.stdout.text).not.toContain('Restart the runtime service?');
+    // Work in flight keeps the card (walk B2: it says why); it opens behind the composer, so keys typed meanwhile stay in the input and never answer it.
+    idle = false; handed = null; view.stdin.write(`/setup${ENTER}`);
+    await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'restart card after setup'); expect(view.stdout.frame).toContain('SETUP-REASON');
+    view.stdin.write('y'); await settleWorkline(150); expect(restarts).toBe(1); expect(view.stdout.frame).toContain('Restart the runtime service?');
+    view.stdin.write('\u007f\u000f'); await settleWorkline(80); view.stdin.write('y'); await until(() => restarts === 2, 'restart through the card after Ctrl+O');
     expect(view.stdout.text).not.toContain('unused');
   });
 
@@ -991,7 +995,7 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions loaded');
     await enterWhenStill(ui, action, () => ui.frame().includes(t('tui.provider.login.dirTitle', {}, locale)), 'login directory loaded'); await ui.press(ENTER);
     await until(() => ui.frame().includes(subscription.words.configPolicy), 'consent with the config policy loaded');
-    expect(ui.frame()).toContain(subscription.words.configPolicy);
+    expect(ui.frame()).toContain(subscription.words.configPolicy); expect(ui.frame()).toContain(`[ ] ${subscription.words.mcp} · ${subscription.words.mcpBlocked}`); // walk A5: its reason
     await armed(ui.frame, t('tui.picker.hint_confirm', {}, locale));
     const reason = policy === 'unknown' ? t('tui.provider.login.policyUnread', {}, locale)
       : t('tui.provider.login.policyBlocked', { policy: 'company-profile-write', layer: 'project' }, locale);
@@ -1227,7 +1231,7 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
       siwc: { locale, connection: 'fixture-plan', execute: async () => { attempts++;
         throw ErrorRegistry.createError('SIWC_STORE_NOT_PERSONAL', { params: { reason: 'unknown-locality' } }); } } };
     const { calls } = panel('provider', { provider }, locale);
-    const later = t('onboarding.session.later', {}, locale);
+    const later = t('onboarding.session.laterRow', {}, locale);
     const ui = mount(createElement(ProviderPanel, { port: provider, labels: terminalPanelLabels(locale), laterLabel: later,
       push: notices => { calls.notices.push(...notices); }, onClose: () => { calls.closed++; }, onError: error => { calls.errors.push(error); } }));
     // Each Enter waits until its list is drawn and still (enterWhenStill): a second Enter sent as the kind's list first drew was lost on hosted CI.
@@ -1237,9 +1241,11 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
     await until(() => ui.frame().includes(t('siwc.custody.localDisk', {}, locale).slice(0, 25)), 'refusal with choices');
     expect(calls.closed).toBe(0); expect(calls.errors).toEqual([]);
     expect(ui.frame()).toContain('Fixture local model'); expect(ui.frame()).toContain(later);
+    // Walk A5: leaving is the last provider row in words, never "Esc · Later" drawn between two providers.
+    expect(ui.frame().indexOf(later)).toBeGreaterThan(ui.frame().indexOf('Fixture local model')); expect(ui.frame()).not.toContain(t('onboarding.session.later', {}, locale));
     const refusedAttempts = attempts;
     await ui.press(ENTER); expect(attempts).toBe(refusedAttempts);
-    await ui.press(`${DOWN}${DOWN}`); await ui.press(ENTER); await ui.press(ENTER);
+    await ui.press(DOWN); await ui.press(ENTER); await ui.press(ENTER);
     await until(() => ui.frame().includes('Connected: X'), 'local route connected');
     expect(requests).toEqual([{ kind: 'fixture-local', endpoint: null, key: null }]);
     expect(attempts).toBe(refusedAttempts);

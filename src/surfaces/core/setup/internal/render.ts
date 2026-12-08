@@ -102,8 +102,10 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
     lines.push('', postponedPermission ? t('setup.permissions.postponed', { stage: stageTitle(postponedPermission, locale) }, locale) : t('setup.permissions.pending', {}, locale));
   }
   // The installation is complete once the final check settled; the first open sets up the provider and the first job (onboarding).
-  if (plan.stages.some(stage => stage.id === 'core:final-check' && stage.state === 'done')) lines.push('', t('setup.install.done', {}, locale));
-  if (details?.firstJob?.poolMissing && !plan.stages.some(stage => stage.id === 'work:pool'))
+  const installed = plan.stages.some(stage => stage.id === 'core:final-check' && stage.state === 'done');
+  if (installed) lines.push('', t('setup.install.done', {}, locale));
+  // Walk A5 #6: once installed, that line already says deckent sets up the first job when it opens; the pool line would be stale right then.
+  if (details?.firstJob?.poolMissing && !installed && !plan.stages.some(stage => stage.id === 'work:pool'))
     lines.push(t('doctor.firstWorker.pool', {}, locale), t('doctor.firstWorker.poolNext', {}, locale));
   const model = details?.model;
   if (model?.externalConnections?.length) {

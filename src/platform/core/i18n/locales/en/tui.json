@@ -938,7 +938,7 @@
   "tui.provider.login.ai": "AI actors (ai): agents that work for you, coding workers included (workers need this)",
   "tui.provider.login.aiShared": "You and the AI in this chat may use this sign-in; connected MCP clients use the same AI identity. To keep it to only you, untick AI actors and confirm.",
   "tui.provider.login.mcp": "MCP clients",
-  "tui.provider.login.mcpBlocked": "Never: an MCP client cannot be given your subscription login.",
+  "tui.provider.login.mcpBlocked": "no separate grant: connected MCP clients act as the AI identity, so the AI actors tick decides for them",
   "tui.provider.login.question": "Let {classes} use your {kind} login?",
   "tui.provider.login.questionKeys": "y: yes, allow · n: no, back to the card",
   "tui.provider.login.what": "The {kind} sign-in runs here, in this terminal; it may open your browser. Ctrl+C stops it, and it ends by itself at the sign-in time limit. deckent sees no token.",

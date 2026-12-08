@@ -280,7 +280,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     connecting.current = target.id;
     // A filtered list's position is not the provider's position in the full list returned after a refusal.
     const rootPos = view.kinds.indexOf(target);
-    setState({ ...PICKER_INITIAL, pos: rootPos + Number(Boolean(laterLabel) && rootPos > 0) });
+    setState({ ...PICKER_INITIAL, pos: rootPos });
     if (action === 'grant' && target.keyName && port.secretGrant?.check) {
       setStep({ kind: 'busy' }); granting(() => port.secretGrant!.check!(target.keyName!), () => back()); return;
     }
@@ -314,7 +314,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     setStep({ kind: 'refusal', ...card.refusal(row.id, view.kinds.filter(kind => !kind.blocked && !kind.legacy).map(kind => kind.label)) });
   };
   return <PickerWindow submitFilter title={title(listTitle)} body={body} bodyRows={view.notes.length ? REFUSAL_BODY_ROWS : BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey={apiOnly ? 'api-list' : generation} initial={state} onState={setState}
-    tree={{ ...tree, items: [...(laterLabel ? [...tree.items.slice(0, 1), { id: LATER, label: laterLabel }, ...tree.items.slice(1)] : tree.items), ...(!apiOnly ? [{ id: API, label: apiLabel }] : [])] }} onClose={apiOnly ? back : onClose} onResult={result => chosen(result, state)} onOutcome={refused} />;
+    tree={{ ...tree, items: [...tree.items, ...(laterLabel ? [{ id: LATER, label: laterLabel }] : []), ...(!apiOnly ? [{ id: API, label: apiLabel }] : [])] }} onClose={apiOnly ? back : onClose} onResult={result => chosen(result, state)} onOutcome={refused} />;
 }
 /** The body rows every provider window keeps (an empty list's line, the notes and key-only kinds scroll past it). */
 const BODY_ROWS = 1, REFUSAL_BODY_ROWS = 6;

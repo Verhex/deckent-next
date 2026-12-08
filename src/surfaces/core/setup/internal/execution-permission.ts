@@ -22,17 +22,19 @@ export async function offerExecutionPermission(context: SetupCommandContext, roo
     const scopes = preview.executionScopes ?? [scopeId], actors = [...new Set(preview.rules.flatMap(rule => rule.principals && rule.principals !== 'all' ? rule.principals.map(actor => `${actor.issuer}/${actor.subject}`) : []))];
     const held = [...(preview.executionContext ?? []).flatMap(rule => typeof rule === 'object' && rule !== null && 'id' in rule && typeof rule.id === 'string' && FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.some(id => id === rule.id) ? [rule.id] : []), ...(preview.covered ?? []).map(item => `${item.ruleId}: ${item.heldBy}`)];
     const decision = executionGrantDecision(preview.executionHistory, locale);
+    // Walks A5/B4: what it is for, the person's words and a labelled undo; the rule ids and grant lines only on request (never the revision digest).
     const body = [...(held.length ? [] : [t('setup.aiExecution.absent', {}, locale)]),
-      ...(decision.reason ? [decision.reason] : []),
+      ...(decision.reason ? [decision.reason] : []), t('setup.aiExecution.workers', {}, locale),
       t('setup.aiExecution.body', { actor: actors.join(', '), scopes: scopes.join(', ') }, locale),
-      t('setup.aiExecution.change', { changes: preview.rules.map(rule => rule.id).join(', '), held: held.join(', ') || '-', conflicts: preview.conflicts?.join(', ') || '-' }, locale),
-      `deckent policy upgrade --template current --scope ${scopeId} --rollback`, t('setup.aiExecution.revoke', { scopes: scopes.join(', ') }, locale),
-      preview.revision, ...(preview.summary ?? '').split(/\r?\n/u)];
-    const answer = await askCliCard({ title: t('setup.aiExecution.title', {}, locale), body, hints: t('setup.aiExecution.hints', {}, locale),
-      initial: decision.initial, options: [
-        { id: 'grant', label: t('setup.aiExecution.grant', {}, locale), role: 'yes' },
-        { id: 'not-now', label: t('setup.aiExecution.notNow', {}, locale), role: 'no' }] },
+      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${scopeId} --rollback`, scopes: scopes.join(', ') }, locale)];
+    const details = [t('setup.aiExecution.change', { changes: preview.rules.map(rule => rule.id).join(', '), held: held.join(', ') || '-', conflicts: preview.conflicts?.join(', ') || '-' }, locale),
+      ...(preview.summary ?? '').split(/\r?\n/u).filter(line => line.trim())];
+    const options = [{ id: 'grant', label: t('setup.aiExecution.grant', {}, locale), role: 'yes' as const }, { id: 'not-now', label: t('setup.aiExecution.notNow', {}, locale), role: 'no' as const }];
+    const ask = (shown: boolean) => askCliCard({ title: t('setup.aiExecution.title', {}, locale), body: shown ? [...body, ...details] : body, hints: t('setup.aiExecution.hints', {}, locale),
+      initial: decision.initial, options: shown ? options : [...options, { id: 'details', label: t('setup.aiExecution.details', {}, locale) }] },
       { locale, env, stdin, stdout: context.stdout ?? process.stdout, ...(context.signal ? { signal: context.signal } : {}), agentEnvironment: context.agentEnvironment });
+    let answer = await ask(false);
+    if (answer === 'details' && !stdin.readableEnded && !stdin.destroyed && !context.signal?.aborted) answer = await ask(true);
     if (stdin.readableEnded || stdin.destroyed) return { ...notice('interrupted'), interrupted: true };
     if (context.signal?.aborted) return notice('skipped');
     if (answer !== 'grant') return notice(answer === null ? 'skipped' : 'notAdded');
