@@ -205,6 +205,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   in its own PID namespace and its launcher (pid and kernel start time, recorded at spawn) must be gone. The outcome stays unknown and
   nothing is retried. An MCP or AI actor's cancel only cancels; a launcher still running, or a pid now held by another process, keeps the
   slot; a Run dispatched before this version recorded no launcher and keeps its slot.
+- **Rolling back to beta.2.1 after beta.2.2 wrote records (version limit).** beta.2.2 writes three record shapes that beta.2.1's strict
+  schemas refuse: a native worker's dispatch record version 3 (its launcher pid and start time, 246a), a failed worker tool call's
+  `reason` in the sealed worker events, and the `folders` a `write_file` created, in the audit edit summary. The edit effect's `folders`
+  input is stored only as a digest and does not matter. Read from the beta.2.1 code (1.0.0-beta.2.1, 90497be09), not from running it:
+  `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first such audit record (new audit records still append);
+  loading a version-3 dispatch record, and the dispatch inventory page that holds one, stop with `DISPATCH_CORRUPT`; a worker's transcript
+  and model line read its sealed events as invalid. *Workaround:* none in beta.2.1; rolling back needs the ledger and artifact backup taken
+  before the switch, and restoring it drops what beta.2.2 recorded since.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until

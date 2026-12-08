@@ -203,6 +203,14 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kaydedilen pid ve çekirdek başlangıç zamanı) bitmiş olmalıdır. Sonuç bilinmez kalır ve hiçbir şey yeniden denenmez. Bir MCP veya AI
   aktörünün iptali yalnız iptal eder; hâlâ çalışan bir başlatıcı veya artık başka bir sürecin tuttuğu bir pid yeri tutar; bu sürümden önce
   gönderilmiş bir iş başlatıcı kaydetmemiştir ve yerini tutar.
+- **beta.2.2 kayıt yazdıktan sonra beta.2.1'e geri dönmek (sürüm sınırı).** beta.2.2, beta.2.1'in katı şemalarının reddettiği üç kayıt
+  biçimi yazar: yerel bir işçinin gönderim kaydı sürüm 3 (başlatıcısının pid'i ve başlangıç zamanı, 246a), başarısız bir işçi araç
+  çağrısının mühürlü işçi olaylarındaki `reason` alanı ve bir `write_file` çağrısının oluşturduğu klasörler (`folders`) denetim düzenleme
+  özetinde. Düzenleme etkisinin `folders` girdisi yalnız özet (digest) olarak saklanır ve etkisi yoktur. beta.2.1 kodundan okunmuştur
+  (1.0.0-beta.2.1, 90497be09), çalıştırılarak değil: `deckent audit list`, `verify` ve `show` ilk böyle denetim kaydında `AUDIT_INTEGRITY` ile
+  durur (yeni denetim kayıtları yine eklenir); sürüm 3 bir gönderim kaydını ve onu içeren gönderim envanteri sayfasını yüklemek
+  `DISPATCH_CORRUPT` ile durur; bir işçinin dökümü ve model satırı mühürlü olaylarını geçersiz okur. *Çözüm:* beta.2.1'de yok; geri dönmek
+  geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek beta.2.2'nin o zamandan beri kaydettiklerini düşürür.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller
