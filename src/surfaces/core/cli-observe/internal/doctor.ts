@@ -114,6 +114,9 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
         if ((run.tasks ?? []).some(task => task.custodyDisposition === 'released')) return [];
         return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
+    // Law 5: the Runs whose tasks hold a pool slot (active or reconciling, not released), named when the first worker waits for a slot.
+    slotHolders: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state)
+      && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')).map(run => run.runId) ?? null,
     releasedRuns: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state) && (run.tasks ?? []).some(task => task.custodyDisposition === 'released'))
       .map(run => run.runId) ?? null,
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,

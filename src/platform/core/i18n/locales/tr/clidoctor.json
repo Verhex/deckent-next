@@ -135,6 +135,7 @@
   "doctor.check.run.releasedUnknown": "{run} işi: işçisi kesin olarak bitti ve havuz yeri boşaldı, ama denemenin sonucu bilinmiyor; hiçbir şey yeniden denenmez. Sonrasına bir kişi karar verir.",
   "doctor.summary.installationAttention": "Kurulum sağlığı: ilgi bekliyor",
   "doctor.firstWorker.blocked": "İlk işçi hazır değil ({reason}).",
+  "doctor.firstWorker.slotHeldBy": "havuz yeri bekleniyor, yeri {runs} işi tutuyor; o işi iptal ederek boşaltın (aşağıdaki adım ya da sohbette /runs); işçisinin bittiği kanıtlanamayan iş yeri tutmaya devam eder",
   "doctor.firstWorker.approvalWaiting": "{count} onayınız bekliyor; bir iş siz cevaplayana kadar havuz yerini tutuyor",
   "doctor.firstWorker.approvalWaitingOne": "Onayınız bekliyor; bir iş siz cevaplayana kadar havuz yerini tutuyor",
   "doctor.firstWorker.approvalNext": "deckent içinde /approvals ya da deckent approval list",

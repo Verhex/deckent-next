@@ -117,6 +117,10 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       // 246a: released on the proof: the slot is free and the state says the outcome stays unknown.
       const freed = { ...holding, state: { kind: 'running' }, tasks: [{ ...holding.tasks[0]!, phase: 'reconciling', custodyDisposition: 'released' }], pool: { poolId: 'w', occupancy: { execution: 0, inFlight: 0 }, drift: [], waiting: [] } } as RunView;
       expect(items(labels, [{ run: freed, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.releasedUnknown!);
+      // Law 5: a running Run that holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
+      const holdingRun = { ...freed, tasks: [{ ...holding.tasks[0]!, phase: 'active' }], pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: holdingRun, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['running']} · ${labels.jobs!.holdsSlot}`);
+      expect(items(labels, [{ run: { ...holdingRun, cancellationRequested: true }, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.cancelHeld!);
       // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, how the person's cancel frees the slot (246a).
       const told = runParkText(holding, labels.jobs!)!;
       expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent run cancel --scope'); // 246a

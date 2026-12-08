@@ -89,6 +89,7 @@ export interface DoctorCheckFacts {
   /** BeUser D-05: this install's Runs parked after a failure, with the typed failure code (monitor snapshot); null or absent when not read. */
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
   readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
+  /** Law 5: Runs whose tasks hold a pool slot, named when the first worker waits for one. */ readonly slotHolders?: readonly string[] | null;
   /** 246a: Runs whose attempt slot the person's cancel freed on a machine proof; the outcome stays unknown. */ readonly releasedRuns?: readonly string[] | null;
   /** BeUser S-11: where data can leave this machine, read from configuration (hosts and names only, never a path, key or value). */
   readonly egress?: DoctorEgress | null;
@@ -414,6 +415,8 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     : f.poolHeld ? blocked(t('monitor.blocker.poolHeld', {}, locale), poolStatus)
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
     : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(f.approvalsWaiting === 1 ? t('doctor.firstWorker.approvalWaitingOne', {}, locale) : t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
+    : f.poolHasRoom === false && f.slotHolders?.length ? blocked(t('doctor.firstWorker.slotHeldBy', { runs: f.slotHolders.map(run => run.slice(0, 8)).join(', ') }, locale),
+      `${scoped('deckent run cancel', f)} --id ${f.slotHolders[0]!.slice(0, 8)}`)
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
     : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)

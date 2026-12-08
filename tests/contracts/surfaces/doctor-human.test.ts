@@ -1008,6 +1008,10 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   const waiting = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, approvalsWaiting: 1 });
   expect(doctorReadinessChecks(waiting, doctorChecks(report, waiting, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
     text: 'First worker is not ready (your approval is waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
+  // Law 5: a full pool names the Run that holds the slot and the cancel step, never only "waiting for a pool slot" (a held Run that is running).
+  const held = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, scopeId: 's', slotHolders: ['4935eefb9324204a9ebb'] });
+  expect(doctorReadinessChecks(held, doctorChecks(report, held, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
+    text: expect.stringContaining('waiting for a pool slot held by Run 4935eefb; free it by cancelling that Run'), next: 'deckent run cancel --scope s --id 4935eefb' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {
