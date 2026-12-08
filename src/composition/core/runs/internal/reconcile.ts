@@ -13,7 +13,7 @@ import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from 
 export const reconcileConfiguredAttempt = (projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') => reconcileAttemptFor(projectRoot, input, options, null, firstUse);
 /** S6R-3 `step` (the Nervous broker's executors and, 246a, the person's cancel on a machine proof only; no public entry passes it): write the first fence (MARK-LOST-ATOMIC) after one fresh
  * observation that retains a running incarnation; `stop` then issues the authorized cancellation. A fenced exit settles nothing (stop issued, proof pending). */
-export async function reconcileAttemptFor(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions, step: 'fence' | 'stop' | null, firstUse: FirstUse = 'create') {
+export async function reconcileAttemptFor(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions, step: 'fence' | 'stop' | null, firstUse: FirstUse = 'create', proofFirst = false) {
   try {
     const identity = attemptIdentitySchema.parse(input);
     const { config, layout, document, principal, path } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write', undefined, undefined, firstUse);
@@ -32,6 +32,12 @@ export async function reconcileAttemptFor(projectRoot: string, input: AttemptIde
       const artifactRoot = await inspectProductDirectory(layout, 'artifacts');
       const artifacts = new FileArtifactStore({ root: artifactRoot, maxBytes: config.artifacts.maxBytes });
       const supervisor = recordedExecutionSupervisor(recorded, { config, layout, store, artifacts });
+      // 246a: the cancel-driven release writes the fence only when the machine proof already holds for a native worker's recorded
+      // incarnation (decision 238); without it (no incarnation, a live or reused process, a container worker) nothing is written here.
+      if (proofFirst && !await store.loadRunReceipt(identity.scopeId, dispatchFenceReceiptId(identity, recorded.owner))
+        && !(recorded.worker?.kind === 'process' && await supervisor.observeTermination?.(recorded.request, recorded.worker))) {
+        return Object.freeze({ schemaVersion: 1 as const, layout, reconciliation: Object.freeze({ identity, status: 'unresolved' as const, terminal: recorded.terminal, outputRecorded: !!recorded.output }) });
+      }
       const app = new DispatchApplication(dispatchStore, supervisor, verifier, authorization, principal.id, artifacts);
       const fenced = await store.loadRunReceipt(identity.scopeId, dispatchFenceReceiptId(identity, recorded.owner)), settled = step && !fenced ? await app.reconcile(recorded.request) : null;
       if (settled ? settled.kind === 'unresolved' : fenced) {
@@ -76,6 +82,6 @@ export async function releaseProvenCancelledAttempt(projectRoot: string, input: 
   const authorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config })), actor = await authenticate(verifiedPrincipal(principal), undefined, identity.scopeId);
   try { await authorization.authorizeIdentity('reconcile', identity, actor); await authorization.authorizeIdentity('release', identity, actor); } catch { return null; }
   // Only a `release` decision freed the slot; a held outcome (no incarnation, a live or reused process) is not a release (192 walk, 4935eefb).
-  const { reconciliation } = await reconcileAttemptFor(projectRoot, identity, options, 'fence', 'require');
-  return 'disposition' in reconciliation && reconciliation.disposition.kind === 'release' ? reconciliation : null;
+  const { reconciliation } = await reconcileAttemptFor(projectRoot, identity, options, 'fence', 'require', true);
+  return (reconciliation as Readonly<{ disposition?: Readonly<{ kind?: string }> }>).disposition?.kind === 'release' ? reconciliation : null;
 }
