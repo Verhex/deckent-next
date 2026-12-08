@@ -415,7 +415,7 @@
   "setup.aiExecution.hints": "↑↓ seç · Enter onayla · PageUp/PageDown metni kaydır · Esc/Ctrl+C izni eklemeden devam et",
   "setup.aiExecution.withdrawn": "Bu izin bu kurulumda daha önce geri alınmıştı.",
   "setup.aiExecution.historyUnknown": "Bu iznin önceki durumu doğrulanamadı. Şimdi değil seçili.",
-  "setup.aiExecution.absent": "{scopes} kapsamında henüz yapay zekâ yürütme izni yok: her proje kapsamının kendi izni vardır ve bu kapsamda yoktur.",
+  "setup.aiExecution.absent": "{scopes} kapsamında henüz yapay zekâ yürütme izni yok: her proje kapsamının kendi izni vardır.",
   "setup.aiExecution.added": "Yürütme izinleri eklendi: {scopes}.",
   "setup.aiExecution.notAdded": "Yürütme izni eklenmedi. Daha sonra eklemek için: {command}",
   "setup.aiExecution.skipped": "Yürütme izni eklenmedi; kuruluma devam ediliyor.",

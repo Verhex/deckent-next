@@ -700,7 +700,7 @@ it('119-F1b: one fresh execution preview feeds the witnessed apply and safe hist
       { id: 'details', label: 'Show the permission lines' }] });
     // Walks A5/B4: the grant lines wait behind "Show the permission lines", which asks again with them; the revision digest is never shown.
     expect(card.mock.calls[0]![0].body!.join('\n')).not.toMatch(/\+ run\/reserve|a-preview|first-run-mcp-progress-reserve/u);
-    expect(card.mock.calls[0]![0].body!.join('\n')).toContain('Chat and every MCP client');
+    expect(card.mock.calls[0]![0].body!.join('\n')).toContain('this chat and every MCP client using this identity'); // E-9 plain words keep the fact
     expect(card.mock.calls[0]![0].body!.join('\n')).toContain('my-erp, other');
     expect(requests).toEqual([{ mode: 'preview', only: 'ai-execution', reason: expect.any(String) }, { mode: 'apply', expect: 'a-preview', only: 'ai-execution', reason: expect.any(String) }, { mode: 'preview', only: 'ai-execution', reason: expect.any(String) }]);
     requests.length = 0; card.mockClear().mockResolvedValueOnce('details').mockResolvedValueOnce('not-now'); await controller().offerExecution();
