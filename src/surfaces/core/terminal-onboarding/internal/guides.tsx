@@ -9,7 +9,7 @@ import { askOnboardingQuestion, type OnboardingQuestion } from './question.js';
 /** Walk A5 #13: an attached project's scope id is a generated UUID; a card names its folder instead (commands keep the exact id). */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const shownScopes = (snapshot: OnboardingPresentation['snapshot'], ids?: readonly string[]) =>
-  (ids?.length ? ids : [snapshot.scopeId]).map(id => UUID.test(id) && snapshot.folder ? basename(snapshot.folder) : id).join(', ');
+  (ids?.length ? ids : [snapshot.scopeId]).map(id => UUID.test(id) ? snapshot.observation.folder.suggestedScope ?? (snapshot.folder ? basename(snapshot.folder) : id) : id).join(', ');
 export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights' | 'execution', locale: Locale): OnboardingQuestion {
   const { budget, permissions, rights, execution } = model.snapshot;
   // Acceptance walk A3 (E12): the same AI execution card as the init window, on the policy upgrade route doctor names.

@@ -502,7 +502,8 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(card).toContain('/do workers need this permission to run your requests.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();
   expect(card.join('\n')).not.toMatch(/[0-9a-f]{40}|grant first-run|will be withdrawn/u);
   // Walk A5 #13: an attached project's UUID scope is named by its folder on the cards; only the exact undo command keeps the id.
-  const uuid = '4d2a2bff-fcec-48fb-b770-1fd582aff7fd', attachedSnapshot = { ...withExecution, scopeId: uuid, folder: '/home/p/proje2', execution: { ...withExecution.execution, scopes: [uuid] } };
+  const uuid = '4d2a2bff-fcec-48fb-b770-1fd582aff7fd', attachedSnapshot = { ...withExecution, scopeId: uuid, folder: '', execution: { ...withExecution.execution, scopes: [uuid] },
+    observation: { ...withExecution.observation, folder: { ...withExecution.observation.folder, suggestedScope: 'proje2' } } }; // the launch folder is relative ('' at the root)
   const attachedCards = (['execution', 'rights'] as const).map(kind => guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: attachedSnapshot }, kind, 'en').body.join('\n'));
   expect(attachedCards[1]).toContain('(proje2)'); expect(attachedCards[0]).toContain('in proje2');
   for (const text of attachedCards) expect(text.replace(`--scope ${uuid}`, '')).not.toContain(uuid);
