@@ -119,6 +119,8 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
       && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')).map(run => run.runId) ?? null,
     releasedRuns: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state) && (run.tasks ?? []).some(task => task.custodyDisposition === 'released'))
       .map(run => run.runId) ?? null,
+    // F-R1: the chat's tool surface as `deckent terminal status` reads it (null: no chat model configured or unreadable).
+    chatTools: context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options, scopeId ?? undefined).then(plan => plan.reference ? plan.tools ?? null : null).catch(() => null) : null,
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,
   };
 }

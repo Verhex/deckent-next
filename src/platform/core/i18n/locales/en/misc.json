@@ -706,7 +706,7 @@
   "brain.sameTurn.prepared": "Planning information was prepared for this chat.",
   "brain.sameTurn.admitted": "Work started (Run {run}). Follow it in /tasks; the task outcome is decided when the worker finishes.",
   "brain.sameTurn.declined": "You declined the plan. No Run started.",
-  "brain.sameTurn.refusedDo": "To plan it as a worker task, run:\n`/do {request}`",
+  "brain.sameTurn.refusedDo": "To plan it as a worker task, run:\n/do {request}",
   "brain.sameTurn.failedCause": "The plan could not be completed in this chat turn: {cause}. No Run was started.",
   "brain.sameTurn.cause.stale-terminal": "the chat model ended its turn without the plan in the required form",
   "brain.sameTurn.cause.preparation-unsettled": "the plan preparation could not be confirmed in this turn",

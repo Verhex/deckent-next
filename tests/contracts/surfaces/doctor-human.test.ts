@@ -1012,6 +1012,11 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   const held = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, scopeId: 's', slotHolders: ['4935eefb9324204a9ebb'] });
   expect(doctorReadinessChecks(held, doctorChecks(report, held, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
     text: expect.stringContaining('waiting for a pool slot held by Run 4935eefb; free it by cancelling that Run'), next: 'deckent run cancel --scope s --id 4935eefb' });
+  // F-R1: the chat tool surface is its own row; doctor never says all is well while the chat cannot verify its tools.
+  const chatRow = (chatTools: 'available' | 'none' | 'unverified') => doctorChecks(report, facts({ scopeId: 's', chatTools }), 'en').find(row => row.id === 'tools.chat');
+  expect(chatRow('available')).toMatchObject({ state: 'ok', text: 'Chat tools: verified for this CLI version.' });
+  expect(chatRow('unverified')).toMatchObject({ state: 'untested', next: 'deckent' });
+  expect(chatRow('none')).toMatchObject({ state: 'warning', text: expect.stringContaining('a plain request cannot reach the plan card'), next: '/do in deckent' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {

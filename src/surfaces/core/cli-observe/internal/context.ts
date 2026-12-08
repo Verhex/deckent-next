@@ -13,6 +13,8 @@ export interface KernelCommandContext extends CliBaseContext, Pick<RunCommandCon
   | 'inspectPoolCapacity' | 'inspectPoolHold' | 'listSecretNames' | 'updateToolchains' | 'inspectAdminPaths' | 'inspectWorkerKinds' | 'inspectWorkerReadiness' | 'readHeadlessLogins'>, Pick<ApprovalCommandContext, 'inspectPolicyAdministration' | 'listApprovals'> {
   inspectExecutionPermission?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<NonNullable<DoctorCheckFacts['executionPermission']> | null>;
   inspectLegacyProjectInstructions?: (root: string) => Promise<boolean>;
+  /** F-R1: the chat plan doctor reads for its chat tool row (the terminal's own reader). */
+  describeTerminalChatPlan?: import('#surfaces/core/cli-terminal/index.js').TerminalChatPlanHandler;
   inspectCodingRepository?: (root: string, options: ConfigLoadOptions) => Promise<ExecutionEnvironmentDoctorView>;
   inspectModelBinding?: import('#surfaces/core/cli-models/index.js').ModelCommandContext['inspectModelBinding'];
   inspectProviderSpendAccount?: ProviderSpendAccountInspectionHandler;
