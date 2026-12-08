@@ -13,7 +13,7 @@ import { useInput } from 'ink';
 export const WINDOW_PRIORITY = Object.freeze({ window: 0, approval: 100 } as const);
 
 type Layer = Readonly<{ id: string; priority: number; sequence: number }>;
-type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
+type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
   composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
   topPriority: number | null; decisions: readonly string[] }>;
@@ -43,7 +43,7 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
   // B5 F10 (lead, option a): set when a decision closes, cleared by the person's next key: a read-only window (body, scroll and Esc only) that
   // opens in between (a result or error after a card) never takes the keyboard on its own; the composer keeps typing, Ctrl+O reads it.
   const afterDecision = useRef(false);
-  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false) => {
+  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false, decision = false) => {
     const layer: Layer = Object.freeze({ id, priority, sequence: ++sequence.current });
     if (readOnly && afterDecision.current) foreground = false;
     currentLayers.current = [...currentLayers.current.filter(item => item.id !== id), layer];
@@ -53,7 +53,7 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
     setLayers(currentLayers.current);
     return () => {
       const wasTop = topWindowLayer(currentLayers.current) === layer;
-      if (priority >= WINDOW_PRIORITY.approval) afterDecision.current = true;
+      if (priority >= WINDOW_PRIORITY.approval || decision) afterDecision.current = true;
       currentLayers.current = currentLayers.current.filter(item => item !== layer);
       // The next queued decision takes the keyboard (it arms afresh, arming.ts); anything else returns it to the composer.
       if (composerDefault && wasTop) { const next = topWindowLayer(currentLayers.current), takes = next !== null && next.priority >= WINDOW_PRIORITY.approval; focus.current = takes; setWindowFocused(takes); }
@@ -87,13 +87,14 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
  * Registers an open window and answers whether it owns the keyboard now. Outside a provider (a card rendered on its own) an open window
  * owns its input, as every card did before the stack existed.
  */
-export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false): boolean {
+export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false, decision = false): boolean {
   const stack = useContext(WindowStackContext);
   const opening = useContext(WindowOpeningContext), foreground = useRef(opening === 'foreground');
   foreground.current = opening === 'foreground';
   const register = stack?.register;
   // Sample the opening cause only when registering, so a turn ending or a refreshed snapshot cannot steal focus.
-  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly) : undefined), [id, open, priority, register, readOnly]);
+  // A decision window that turns into its own read-only result (the delivery card after y) registers anew: the result does not keep the keyboard.
+  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly, decision) : undefined), [id, open, priority, register, readOnly, decision]);
   if (!stack) return open;
   return open && stack.top === id && !stack.composing;
 }

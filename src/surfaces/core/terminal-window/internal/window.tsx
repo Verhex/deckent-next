@@ -195,7 +195,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
-  const focused = useWindowLayer(id, interactive, priority, readOnly), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
+  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
   // Card copy (card-copy.ts): Ctrl+Y sends the drawn, redacted title, body and option labels; it never reaches the owner, decides or touches the arming.
   const optionLabels = useRef(new Map<string, readonly string[]>());

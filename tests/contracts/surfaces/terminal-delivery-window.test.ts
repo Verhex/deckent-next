@@ -414,9 +414,10 @@ describe('delivery window on the real Workline', () => {
     expect(h.views).toHaveLength(1); expect(frame(h)).not.toContain(WORDS.confirmBody);
     expect(transcript(h)).toContain(`Delivered ORDER-TASK: commit ${COMMIT.slice(0, 12)} at ${REF}`);
     expect(frame(h)).not.toContain(WORDS.adoptHints); // no adoption targets configured: no branch choice at all
-    await press(h, '\r', 100);
+    // B5 F10: the delivered result is the card's own read-only pane: typing stays in the composer while it shows; Ctrl+O, then Enter closes it.
+    await press(h, 'after'); expect(frame(h)).toContain('after'); expect(frame(h)).toContain(windowTitle); expect(frame(h)).toContain('INPUT-FOCUS'); await press(h, CTRL_U);
+    await press(h, CTRL_O, h.armMs + 60); await press(h, '\r', 100);
     expect(frame(h)).not.toContain(windowTitle); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
-    await press(h, 'after'); expect(frame(h)).toContain('after'); await press(h, CTRL_U); // the composer holds input again
     await press(h, '/deliver\r', 150);
     await until(() => frame(h).includes(WORDS.none), 'nothing more to deliver'); // a task delivered in this session is never offered again
   });
@@ -514,7 +515,7 @@ describe('delivery window on the real Workline', () => {
     expect(h.calls.filter(call => call === 'dismiss:r/task')).toHaveLength(2); expect(frame(h)).toContain(windowTitle); expect(frame(h)).not.toContain(WORDS.hints);
     expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
     // M1 round 7/8: a refocus through /deliver without Esc is the same opening, so the set-aside's own result closes that window (and its lane row).
-    await type(h, ESC, () => !frame(h).includes(windowTitle), 'set-aside window closed');
+    await press(h, CTRL_O, h.armMs + 60); await type(h, ESC, () => !frame(h).includes(windowTitle), 'set-aside window closed'); // B5 F10: a read-only result
     await type(h, '/deliver\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
     await type(h, '\r', () => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'brought back');
     let letGoAgain = () => {}, askedAgain = false, setAsideAgain = false; const heldAgain = new Promise<void>(resolve => { letGoAgain = resolve; });
