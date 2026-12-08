@@ -705,6 +705,7 @@
   "brain.sameTurn.prepared": "Bu sohbet için planlama bilgileri hazırlandı.",
   "brain.sameTurn.admitted": "İş kabul edildi. /tasks üzerinden takip edebilirsiniz.",
   "brain.sameTurn.declined": "Planı reddettiniz. İş başlamadı.",
+  "brain.sameTurn.refusedDo": "Bu turda planlama başarısız oldu; işçi işi olarak planlamak için `/do {request}` çalıştırın.",
   "brain.sameTurn.author": "{provider} sağlayıcısındaki {model}, bu planı bu sohbetin abonelik girişiyle hazırladı.",
   "brain.sameTurn.choice": "Seçtiğiniz Brain modeli {model} aynı girişi paylaştığı için kullanılmadı. O modelle planlamak için bu planı reddedip isteğinizi /do ile yazın.",
   "brain.sameTurn.checks": "Sistem taslağı kayıtlı yanıtla karşılaştırdı ve görevlerin gerektirdiği izinleri denetledi. Planın amacınıza ulaşacağını doğrulamadı. Önceki mesajlar ve araç sonuçları planı etkilemiş olabilir. Onaylamadan önce görevleri ve kabul ölçütlerini gözden geçirin.",

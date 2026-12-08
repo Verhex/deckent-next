@@ -66,8 +66,8 @@ describe('session /do completion and shared /run briefs', () => {
     await until(() => completions().length === 1, 'completion');
     expect(completions()[0]).toMatchObject({ kind: 'notice', id: 'system-summary', level: 'info' });
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain(`[${EN.jobs!.runStates['completed']}]`); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run ${runId}`);
-    await until(() => h.view.stdout.text.includes(text), 'completion scrollback');
+    expect(text).toContain(`[${EN.jobs!.runStates['completed']}]`); expect(text).toContain('accepted 1'); expect(text).toContain('awaiting delivery 1'); expect(text).toContain(`/run, then choose Run ${runId}`); // A5 #16: /run takes no id in the rich terminal
+    await until(() => h.view.stdout.text.includes(text.split('\n')[0]!.slice(0, 60)), 'completion scrollback'); // the longer line wraps in the frame
     if (process.env['DONGU_FRAME_PROOF']) appendFileSync(process.env['DONGU_FRAME_PROOF'], `\n## Completion, tasks closed\n${h.view.stdout.frame}\n`);
     const before = h.reads(); h.pulse(); await until(() => h.reads() > before, 'repeated snapshot'); await settle();
     expect(completions()).toHaveLength(1); expect(captured.entries.some(entry => entry.kind === 'notice' && entry.text.startsWith('Run foreign ['))).toBe(false);
@@ -86,7 +86,9 @@ describe('session /do completion and shared /run briefs', () => {
   });
   it('announces a completion racing with admission only after its authorized snapshot', async () => {
     const h = harness(); h.finish(); await until(() => h.reads() > 0, 'opening terminal snapshot');
-    expect(completions()).toHaveLength(0); await admit(h); await until(() => completions().length === 1, 'raced completion');
+    expect(completions()).toHaveLength(0); await settle(); h.view.stdin.write('/do process order\r');
+    // A5 #11: a Run settled by the time its /do window would show gets no stale "Admitted" window (skipped, or closed once the line is said).
+    await until(() => completions().length === 1, 'raced completion'); await until(() => !h.view.stdout.frame.includes('ADMITTED-PREVIEW'), 'no stale /do window');
     h.pulse(); await settle(); expect(completions()).toHaveLength(1);
   });
   it('keeps the first open Run tracked and visibly warns when config capacity is full', async () => {
@@ -99,7 +101,7 @@ describe('session /do completion and shared /run briefs', () => {
   it('keeps state/counts and an explicit unavailable line without read-output details or invented delivery totals', async () => {
     const h = harness(false); await admit(h); h.finish(); await until(() => completions().length === 1, 'redacted completion');
     const text = (completions()[0] as Extract<WorkLedgerEntry, { kind: 'notice' }>).text;
-    expect(text).toContain('accepted 1'); expect(text).toContain(`Delivery: not known yet for 1 accepted task(s); details: /run ${runId}.`); expect(text).not.toContain('Not observed, awaiting');
+    expect(text).toContain('accepted 1'); expect(text).toContain(`Delivery: not known yet for 1 accepted task(s); details: /run, then choose Run ${runId}.`); expect(text).not.toContain('Not observed, awaiting');
     expect(captured.entries.filter(entry => entry.kind === 'notice' && entry.text === EN.jobs!.detailsUnavailable)).toHaveLength(1);
     for (const secret of ['TASK-SENTINEL', 'CLAIM-SENTINEL', 'ISSUE-SENTINEL', 'TEST-SENTINEL']) expect(text).not.toContain(secret);
     expect(text).not.toContain('Delivery is pending');
@@ -142,6 +144,11 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   const current = run(runId, true), jobs = workSurfaceLabels(locale).jobs!;
   const generic = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'none' as const } })) };
   const text = runCompletionText(generic, jobs); expect(text).not.toMatch(/patch|yama/); expect(text).not.toMatch(/Delivery:|Teslim:/);
+  // A5 #12: a generated 64-hex Run id shows its 8-character head in the conversation line.
+  const hex = 'ab12'.repeat(16); expect(runCompletionText({ ...current, runId: hex }, jobs)).not.toContain(hex);
+  expect(runCompletionText({ ...current, runId: hex }, jobs)).toContain(hex.slice(0, 8));
+  // A5 #14: a worker call this terminal denied is named on a completed Run as well.
+  expect(runCompletionText(current, jobs, [{ tool: 'run_shell', approvalId: '3779df00-0000-4000-8000-000000000004' }])).toContain(locale === 'en' ? 'You denied its run_shell call (3779df00)' : 'run_shell çağrısını (3779df00) reddettiniz');
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');

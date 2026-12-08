@@ -130,7 +130,8 @@ export async function doctorView(locale: Locale, report: ((sink: OutputSink) => 
   const nameInstallation = noPool && Boolean(totals?.checks?.some(check => check.id === 'work.firstWorker'));
   // B2: never "ready" next to a first worker that cannot start.
   const verdict = data?.status === 'ready' || data?.status === 'degraded' ? doctorHealthText(data.status === 'degraded' || doctorWorkerBlocked(totals?.checks ?? []), locale, nameInstallation) : null;
-  const untested = hasTotals && totals.untested ? t('doctor.summary.untested', { n: totals.untested }, locale) : null;
+  // A5 #16: the window's report has the counts, not the untested rows; it says where they are named.
+  const untested = hasTotals && totals.untested ? t('terminal.info.doctor.untestedWhere', { n: totals.untested }, locale) : null;
   if (verdict || untested) sections.unshift({ notes: [[verdict, untested].filter(Boolean).join(' · '), ...(totals?.checks ?? []).flatMap(check =>
     (noPool && check.id === 'work.firstWorker' || check.id === 'work.governedSubscription') && check.next ? [check.text, check.next] :
       [[check.text, check.next].filter(Boolean).join(' · ')])] });

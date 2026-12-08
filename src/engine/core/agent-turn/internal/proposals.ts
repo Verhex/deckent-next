@@ -1,6 +1,7 @@
 import { withToolErrorClass, type ToolErrorClass } from '#capabilities/index.js';
 import { asPolicy, AI_PROPOSAL_REGISTRY, aiSettingResourceIds, evaluatePolicy, isAiPrincipal, isAiSettingKey, mcpPrincipalRef, type AgentToolSpec, type AiSettingKey, type VerifiedPrincipal } from '#domain/index.js';
 import { projectModelIngressField } from './model-ingress-project.js';
+import ROUTE from './worker-route.json' with { type: 'json' };
 
 /**
  * alpha.64 B + C (owner S4/S5 2026-11-09): the chat AI's three proposal tools. The model only proposes: `propose_work` opens the same plan card
@@ -12,9 +13,8 @@ export function aiProposalRequester(person: VerifiedPrincipal) {
   if (isAiPrincipal(person)) return { id: person.id, issuer: person.issuer, subject: person.subject };
   const ref = mcpPrincipalRef(person); return { id: `${person.id}${ref.issuer.slice(person.issuer.length)}`, ...ref };
 }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const PROPOSE_WORK_TOOL_SPEC: AgentToolSpec = Object.freeze({ name: tools.work, version: 2, toolClass: 'read' as const,
-  description: 'Propose background work for a request that needs changes (files, tests, several steps). deckent plans it and shows the person the '
-    + 'same plan card as /do; nothing runs without their approval. Do not use it for questions or explanations; ask first when the request is unclear.',
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const PROPOSE_WORK_TOOL_SPEC: AgentToolSpec = Object.freeze({ name: tools.work, version: 3, toolClass: 'read' as const, // v3 D1 (owner 245): wording only
+  description: ROUTE.specDescription,
   inputSchema: { type: 'object' as const, additionalProperties: false, required: ['request'], properties: {
     request: { type: 'string', description: 'The work request in the person\'s words, complete enough to plan from.' } } } });
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const LIST_SETTING_CHOICES_TOOL_SPEC: AgentToolSpec = Object.freeze({ name: tools.choices, version: 1, toolClass: 'read' as const,

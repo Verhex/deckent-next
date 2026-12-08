@@ -10,6 +10,7 @@ import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRE
 import { assessPoolReadiness, poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
 import { modelRetirementWarnings, scopeHasMeteredModel, spendPeriodLines } from '#surfaces/core/cli-models/index.js';
 import { cliMode } from '#surfaces/core/cli-human/index.js';
+import { workerApprovalsWaiting } from '#surfaces/core/cli-approval/index.js';
 import type { KernelCommandContext } from './context.js';
 import type { KernelCall } from './kernel.js';
 import { offerDoctorFixes } from './doctor-fix.js';
@@ -100,8 +101,9 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     pendingRoleModels: roles === null ? null : roles.models.filter(entry => entry.state === 'pending').map(entry => ({ modelId: entry.modelId, channelId: entry.channelId })),
     siwcConnections: context.inspectSiwcConnections && scopeId ? await context.inspectSiwcConnections(root, scopeId, options).catch(() => null) : null,
     workerModels: catalog === null ? null : activeWorkerModels(catalog),
-    // A4: only a worker's tool approval (subject 'task') holds a pool slot while it waits; plan cards do not.
-    approvalsWaiting: monitor?.installs.flatMap(install => install.approvals ?? []).filter(approval => approval?.status === 'pending' && approval.subjectKind === 'task').length,
+    // A5: a worker's tool approval (origin worker-tool-call, subject agent-tool-call) holds the pool slot while it waits; plan cards and chat tool
+    // approvals do not. The same approval records `run inspect` reads; the monitor view carries no origin.
+    approvalsWaiting: scopeId && context.listApprovals ? await workerApprovalsWaiting(context.listApprovals, root, { env: options.env ?? process.env }, scopeId).catch(() => undefined) : undefined,
     // BeUser D-05: Runs parked with a typed failure code (progression failures, the crash-loop breaker), read from the ledger without the service.
     stuckRuns: monitor?.installs.flatMap(install => install.runs)
       .flatMap(run => {

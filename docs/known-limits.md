@@ -189,11 +189,21 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   bind-worker-…`) opens a new approval and again reports that it waits for approval. If the layer changes while that run is writing, it
   stops with `CONFIG_APPROVAL_STALE`. The work kind stays bound and nothing else is written. *Workaround:* have the new approval allowed,
   then run the same continuation command again; it previews against the current configuration.
+- **A plain chat request that changes something goes to the worker plan card (beta.2.2, owner 245 and 245a).** Precondition: the worker
+  registry is configured (`deckent setup` finished the coding work). *Impact:* the chat no longer edits project files, runs shell commands
+  or calls MCP tools itself, in every permission mode and in every surface that uses the chat turn (every client that runs a chat turn
+  through the service, the terminal and line mode included). It keeps reading and searching the project, its scratch area and `fetch_url`; a
+  change request becomes a `propose_work` plan card (the same card, approval and delivery as `/do`), and the change reaches your files only
+  after you deliver it. In line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed
+  read-only shell for the chat is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
 - **A second mid-turn Codex notice in one turn still parks the Run (beta.2.2).** Precondition: a Codex worker's turn sends two non-fatal
-  `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped item:error`);
-  the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`, and if a call was pending its attempt's
-  outcome is unknown and keeps a pool slot. `run inspect`, `deckent doctor` and the status line name the cause and the step.
-  *Workaround:* `deckent run cancel --scope <scope> --id <run>` settles the attempt and frees the slot; then start the work again with /do.
+  `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped
+  item:error`); the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`. If a call was pending, the
+  launched attempt's outcome is unknown and it keeps its pool slot in that project's ledger; nothing frees that slot in beta.2.2. Other
+  projects' pools are unaffected. `run inspect`, `deckent doctor` and the conversation say the outcome is unknown and that nothing frees the
+  slot yet; the status line says the outcome is unknown and the slot is kept; `deckent runtime describe` shows the held slot. `deckent run
+  cancel` frees a slot only for an attempt that was never dispatched; for this attempt it records the request and termination stays
+  unconfirmed. *Workaround:* none in beta.2.2.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until

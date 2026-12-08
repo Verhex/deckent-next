@@ -387,6 +387,8 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
     expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.' });
+    // D1 (owner 245): the refused routing is not a silent dead end: one deterministic line names /do with the request.
+    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/Planning in this turn failed; run `\/do [^`]+` to plan it as a worker task\./u);
   }
   if (decision === 'allow' || decision === 'deny') {
     const restarted = createHost(), replayEvents: AgentTurnStreamEvent[] = [];

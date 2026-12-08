@@ -34,6 +34,8 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
   return {
     /** The area's Core operation (one side of the call's decision). */
     operation: descriptor.operation,
+    /** D1: the operation's effect class (the chat's routing criterion reads it, never a tool name). */
+    effectClass: descriptor.effectClass,
     /** True when the planned call writes a path of the approval floor (prepare plans before authorize, on the resolved path). */
     floored(tool: string, args: Record<string, unknown>): boolean {
       const planned = plans.get(key(tool, args));

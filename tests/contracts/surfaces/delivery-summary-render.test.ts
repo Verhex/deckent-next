@@ -1,3 +1,4 @@
+import { deliveryCardText } from '#surfaces/core/effect-confirmation/index.js';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +65,12 @@ describe('renderDeliverySummary', () => {
       risk: { class: 'other', workClass: null, protectedTarget: true, sizeBucket: null, flags: ['out-of-scope', 'protected-target'] },
       change: { state: 'available', adapter: 'workspace-patch', files: 1, added: 1, removed: 0, topPaths: ['x.ts'], topPathsOmitted: 0, scope: 'out-of-scope', outOfScope: ['x.ts'], outOfScopeCount: 4 } }), 'en').join('\n');
     expect(lines).toContain('Outside the allowed scope (4): x.ts (+3 more)'); expect(lines).toContain('Accepted, but the content was not independently verified · 0 criteria · on: no evidence recorded');
+    // A5 #12: one file and one criterion are singular (EN).
+    expect(lines).toContain('Changed: 1 file, +1 −0');
+    const card = (count: number) => deliveryCardText({ operation: 'deliver-integration', title: 'T', runId: 'r', taskId: 't', resource: 'refs/x', from: 'a', to: 'b', changes: true,
+      files: Array.from({ length: count }, (_, index) => ({ path: `f${index}` })), added: 1, removed: 0 } as never, 'en', [], 0);
+    expect(card(1)).toContain('1 file; +1 / -0 lines'); expect(card(2)).toContain('2 files; +1 / -0 lines');
+    expect(renderDeliverySummary(summary({ acceptance: { verdict: 'accepted', criteriaCount: 1, evidence: [] } }), 'en').join('\n')).toContain('Accepted · 1 criterion · on:');
     expect(lines).toContain('Risk: the task is not classed as small work; look over the change · protected target · files outside the asked area changed; check them · protected target; approve with care');
     expect(renderDeliverySummary(summary({ change: { state: 'available', adapter: 'workspace-patch', files: 1, added: 0, removed: 0, topPaths: [], topPathsOmitted: 0, scope: 'unscoped', outOfScope: [], outOfScopeCount: 0 } }), 'en')).toContain('No scope was declared for this work');
   });

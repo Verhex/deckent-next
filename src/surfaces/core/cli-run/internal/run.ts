@@ -2,7 +2,7 @@ import { runProposalCommand } from './run-proposal.js';
 import { cliUsage, commandLocale, hasCliAction, shellIdentity } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, matchIdPrefix, renderInputSchema } from '#surfaces/core/cli-human/index.js';
 import { projectInputSchema } from '#engine/index.js';
-import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, loadConfig, shortId, t, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { runLifecycleCommandSchema, runAdmissionSchema, runDeliveryAdmissionSchema, runReservationCommandSchema, type RunAdmission, type RunDeliveryAdmission, type RunView, type RunReservationCommand, type WorkerAdmissionWarning } from '#engine/index.js';
 import { resolve } from 'node:path';
 import { readGraphInput } from './graph-input.js';
@@ -10,7 +10,7 @@ import { identitySchema, taskGraphSchema, validateTaskGraph, TaskGraphError, san
 import type { RunCommandContext } from './context.js';
 import { renderRunCancellation, runCancellationExitCode } from './cancellation.js';
 import { renderRunInspect } from './run-inspect.js';
-import { workerApprovalsLeft } from '#surfaces/core/cli-approval/index.js';
+import { waitingPlanCard, workerApprovalsLeft } from '#surfaces/core/cli-approval/index.js';
 import { runList } from './run-list.js';
 import { runControlFlow } from './run-control.js';
 import { familyScope, pickRun, readScopeRuns, resolveRunId, runHumanIo, scopeLine } from './run-human.js';
@@ -211,9 +211,13 @@ async function inspectRunAction(values: ReadonlyMap<string, string>, json: boole
     runId = picked.runId;
   }
   const result = await context.inspectRun(context.root ?? process.cwd(), { schemaVersion: 1, scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
-  if (!result.run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });
+  if (!result.run) {
+    // B4 F6: the plan card showed this id before it was approved; the Run exists only after that card is answered.
+    const card = typed && context.listApprovals ? await waitingPlanCard(context.listApprovals, context.root ?? process.cwd(), { env: context.env ?? process.env }, scope.scopeId, typed).catch(() => null) : null;
+    throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId, ...(card ? { approval: shortId(card) } : {}) } });
+  }
   // L2: a failed task's cause when a worker tool approval of this Run was left unanswered (display only; an unreadable list adds no line).
-  const approvals = !json && context.listApprovals && result.run.tasks.some(task => task.phase === 'failed' || task.phase === 'active')
+  const approvals = !json && context.listApprovals && result.run.tasks.some(task => task.phase === 'failed' || task.phase === 'active' || task.phase === 'accepted')
     ? await workerApprovalsLeft(context.listApprovals, context.root ?? process.cwd(), { env: context.env ?? process.env }, scope.scopeId, runId).catch(() => []) : [];
   emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => renderRunInspect(data, locale, verbose, scopeLine(scope, locale), approvals) });
 }

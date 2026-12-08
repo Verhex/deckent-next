@@ -220,7 +220,7 @@ describe('information windows on the real workline (SW-1)', () => {
       const health = locale === 'en' ? 'Installation health: needs attention' : 'Kurulum sağlığı: ilgi bekliyor';
       expect(report.status).toBe('ready');
       expect(human.split('\n')[0]).toContain(health);
-      expect(model.summary).toBe(`${health} · ${t('terminal.info.doctor.summary', report.summary, locale)} · ${t('doctor.summary.untested', { n: report.summary.untested }, locale)}`);
+      expect(model.summary).toBe(`${health} · ${t('terminal.info.doctor.summary', report.summary, locale)} · ${t('terminal.info.doctor.untestedWhere', { n: report.summary.untested }, locale)}`);
       expect(model.sections.find(section => section.title === t('terminal.info.doctor.section.pools', {}, locale))?.chip?.state).toBe('warn');
       expect(human.split('\n').slice(0, 4).join('\n')).toContain(firstWorker);
       expect(infoModelText(model).slice(0, 7)).toEqual(expect.arrayContaining([firstWorker, next]));
