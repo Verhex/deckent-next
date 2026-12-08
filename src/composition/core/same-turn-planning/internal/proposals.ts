@@ -110,6 +110,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     return { keyPath, layer, current: field.value ?? null, choices: views.schemaChoices(field.schema) };
   }
   const workCommandId = (callId: string) => `propose-work-${sha256(`propose-work:1\0${scopeId}\0${input.turnId}\0${callId}`).slice(0, 40)}`;
+  let sameTurnIntent: string | null = null;
   async function work(name: string, request: string, callId: string, args: Record<string, unknown>): Promise<AgentToolOutcome> {
     const command: BrainPlanCommand = { schemaVersion: 1, commandId: workCommandId(callId), scopeId, intent: request };
     // v31 (/do parity): the plan's progress reaches the person's terminal as `/do` shows it (planning, a Brain quota wait, the admitted Run for /tasks).
@@ -117,7 +118,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       else if (value.kind === 'quota-wait') input.emit({ kind: 'work', callId, phase: 'quota-wait', untilMs: value.untilMs, attempt: value.attempt, maxAttempts: value.maxAttempts }); };
     const views = await input.views?.(); if (!views) return tag('propose_work', 'unavailable');
     if (input.sameTurn) {
-      progress({ kind: 'planning', attempt: 1 });
+      progress({ kind: 'planning', attempt: 1 }); sameTurnIntent = request; // D1: named in /do if this plan never completes
       return input.sameTurn.prepare(command, args, callId, name);
     }
     const presentation = planCard(callId, views);
@@ -169,7 +170,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     return t('brain.sameTurn.admitted', {}, input.locale);
   }
   async function finishSameTurn(parentSignal: AbortSignal) {
-    try { return await completeSameTurn(parentSignal); }
+    try { const said = await completeSameTurn(parentSignal); sameTurnIntent = null; return said; }
     catch (error) {
       const callId = input.sameTurn?.callId;
       if (callId && codeOf(error) === 'RUN_PROPOSAL_OUTCOME_UNKNOWN')
@@ -194,6 +195,8 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
   }
   return {
     finishSameTurn,
+    /** D1: the request of a same-turn plan that never completed (admitted or declined); null otherwise. */
+    unsettledPlanIntent: () => sameTurnIntent,
     owns: (name: string) => AI_PROPOSAL_TOOL_SPECS.some(spec => spec.name === name) && (!!(input.plan || input.sameTurn) || name !== AI_PROPOSAL_REGISTRY.tools.work),
     /** Offered, and each call authorized, for the AI actor while its v20 rule holds: revoking or denying it stops the proposals (fail closed). */
     async authorize(tool: AgentToolSpec): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }> {

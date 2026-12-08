@@ -602,6 +602,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       admission: agentTurnAdmission(chat.maxCompletionTokens, context.config.service.inputMaxBytes, chat.compactionThresholdTokens), fullAccess,
       approverNoteMaxChars: context.config.approvals.approverNoteMaxChars }, store, ports);
     steer.closed = true; // a replayed turn never ran the loop: its stored ids answer, nothing is accepted now
+    // D1 (owner 245): a routed change whose same-turn plan failed is never a silent dead end: one deterministic line names /do with the request.
+    const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
+    if (unplanned && !channel.signal.aborted) channel.emit({ kind: 'text', text: `${t('brain.sameTurn.refusedDo', { request: unplanned.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language)}\n` });
     await channel.drained();
     const answer = result.answer;
     const answerBytes = answer === null ? 0 : Buffer.byteLength(answer, 'utf8');
