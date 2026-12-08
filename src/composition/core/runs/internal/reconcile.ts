@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { inspectProductDirectory, jsonRecordDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { openLocalIntegrityAuthority, FileArtifactStore } from '#adapters/index.js';
-import { verifiedPrincipal, AuditApplication, LostDispatchApplication, dispatchFenceReceiptId, removeDispatchLaunchRecord, authenticate, DispatchApplication, DispatchPolicyAuthorization, DispatchError, type DispatchStore, type RunBoundDispatchStore, type DispatchAuthorization, type DispatchIdentityAuthorization } from '#engine/index.js';
+import { verifiedPrincipal, AuditApplication, LostDispatchApplication, dispatchFenceReceiptId, removeDispatchLaunchRecord, authenticate, DispatchApplication, DispatchPolicyAuthorization, DispatchError, PolicyAuthorizationError, type DispatchStore, type RunBoundDispatchStore, type DispatchAuthorization, type DispatchIdentityAuthorization } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
@@ -78,9 +78,12 @@ export async function reconcileAttemptFor(projectRoot: string, input: AttemptIde
  */
 export async function releaseProvenCancelledAttempt(projectRoot: string, input: AttemptIdentity, options: ConfigLoadOptions) {
   const identity = attemptIdentitySchema.parse(input);
-  const { config, layout, principal } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'read');
-  const authorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config })), actor = await authenticate(verifiedPrincipal(principal), undefined, identity.scopeId);
-  try { await authorization.authorizeIdentity('reconcile', identity, actor); await authorization.authorizeIdentity('release', identity, actor); } catch { return null; }
+  // A principal outside the scope, or without attempt.reconcile and attempt.release (an MCP or AI actor), releases nothing and writes nothing.
+  try {
+    const { config, layout, principal } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'read');
+    const authorization = new DispatchPolicyAuthorization(contextPolicySource({ layout, config })), actor = await authenticate(verifiedPrincipal(principal), undefined, identity.scopeId);
+    await authorization.authorizeIdentity('reconcile', identity, actor); await authorization.authorizeIdentity('release', identity, actor);
+  } catch (error) { if (error instanceof PolicyAuthorizationError) return null; throw error; }
   // Only a `release` decision freed the slot; a held outcome (no incarnation, a live or reused process) is not a release (192 walk, 4935eefb).
   const { reconciliation } = await reconcileAttemptFor(projectRoot, identity, options, 'fence', 'require', true);
   return (reconciliation as Readonly<{ disposition?: Readonly<{ kind?: string }> }>).disposition?.kind === 'release' ? reconciliation : null;

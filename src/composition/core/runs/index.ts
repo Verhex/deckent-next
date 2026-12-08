@@ -3,7 +3,7 @@ export { inspectConfiguredRun, inspectConfiguredRunAnswer, inspectConfiguredRunC
 export { createConfiguredRun, createConfiguredDeliveryRun, withConfiguredRunAdmission } from './internal/create.js';
 export { requestConfiguredRunCancellation } from './internal/cancel.js';
 export { deliverConfiguredRunCancellation } from './internal/deliver-cancellation.js';
-export { reconcileConfiguredAttempt } from './internal/reconcile.js';
+export { reconcileConfiguredAttempt, releaseProvenCancelledAttempt } from './internal/reconcile.js';
 export { evaluateConfiguredTask } from './internal/evaluate.js';
 export { reserveConfiguredRunTasks } from './internal/reserve.js';
 export { recoverConfiguredCancellations } from './internal/recover-cancellation.js';
