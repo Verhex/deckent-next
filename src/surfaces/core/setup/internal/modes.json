@@ -3,5 +3,7 @@
   "windowOptionRows": 5,
   "windowTextRows": { "reason": 3, "question": 2 },
   "foreground": ["installation.policy-template", "execution-environment.install", "execution.worker-image", "work.registry", "work.pool", "installation.policy-upgrade", "doctor.inspect"],
-  "readOnly": ["doctor.inspect", "shell-realm.inspect"]
+  "readOnly": ["doctor.inspect", "shell-realm.inspect"],
+  "$choices": "Owner 250: the answered choices one Apply card applies, in apply order (permission lines in their own section).",
+  "choices": ["core:policy", "core:language", "core:profile", "permissions:start-mode"]
 }

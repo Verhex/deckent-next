@@ -140,9 +140,10 @@ it('U4E G2: the install controller previews and confirms full-auto through the s
   const context = { ...host, ...wired, root: f.root, env: f.options.env };
   const observed = await wired.observeSetup(f.root, { ...f.options, person: true });
   const controller = createSetupController({ context, root: f.root, locale: 'en', observed, flags: { json: false, yes: false } });
-  await controller.step('core:solo'); await controller.step('apply');
-  expect(controller.model().rows.join('\n')).toContain('Profile Solo');
-  expect(controller.model().options.find(row => row.id === 'apply')?.label).toBe('Confirm the previewed permissions');
+  // Owner 250: the profile and its starting permissions are two lines of one Apply card; each goes through its own owner.
+  await controller.step('core:solo');
+  expect(controller.model().rows.join('\n')).toContain('• Starting permissions: Solo starts in full auto in scope s');
+  expect(controller.model().options.find(row => row.id === 'apply')?.label).toBe('Apply these choices');
   await controller.step('apply');
   const applied = await observeSetupPermissions(f.root, 's', f.options);
   expect(applied).toMatchObject({ state: 'applied', effectiveMode: 'full-auto' });

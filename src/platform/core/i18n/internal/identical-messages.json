@@ -116,5 +116,6 @@
   "memory.view.revision",
   "agents.view.revision",
   "agents.view.author.ai",
-  "climodels.roles.card.model"
+  "climodels.roles.card.model",
+  "setup.choices.line"
 ]

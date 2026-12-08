@@ -285,8 +285,9 @@ it('N2: name the postponed permission step and keep each earlier apply outcome s
   const installed: SetupObservation = { ...saved, folder: { ...saved.folder, installation: 'present' }, policy: { state: 'current' },
     families: { ...saved.families, permissions: { state: 'needs-confirmation', digest: 'preview', profile: 'core:solo', principal: 'person',
       mode: 'full-auto', effectiveMode: 'standart', selectedProfile: { id: 'core:solo', version: 1 } } } };
-  const run = harness({ apply: () => 'applied' });
-  const create = () => createSetupController({ context: { ...run.context, observeSetup: async () => ({ observation: installed, registry }) },
+  let settled = installed;
+  const run = harness({ apply: stage => { if (stage.id === 'permissions:start-mode') settled = { ...installed, families: { ...installed.families, permissions: { ...installed.families['permissions'] as object, state: 'applied' } } }; return 'applied'; } });
+  const create = () => createSetupController({ context: { ...run.context, observeSetup: async () => ({ observation: settled, registry }) },
     root: '/x', locale: 'en', observed: { observation: saved, registry }, flags: { json: false, yes: false } });
   const earlier = create(), policy = await earlier.step('yes');
   expect(policy?.rows.find(row => row.startsWith('>'))).toContain('Permissions · ready to apply');
@@ -294,20 +295,20 @@ it('N2: name the postponed permission step and keep each earlier apply outcome s
   const beforeApply = earlier.outcome();
   expect(beforeApply.results).toEqual([]);
   expect(run.applied).toEqual([]);
+  // Owner 250: one Apply runs the permission line and the starting-permissions line, each with its own outcome; one still open afterwards is put off.
   const controller = create();
   await controller.step('yes');
   expect(await controller.step('apply')).toBeNull();
   await controller.runPending();
-  expect(controller.model().rows.find(row => row.startsWith('>'))).toContain('Starting permissions · ready to apply');
-  const sandbox = await controller.step('later');
-  expect(sandbox?.rows.find(row => row.startsWith('>'))).toContain('Command sandbox · ready to apply');
+  const sandbox = controller.model();
+  expect(sandbox.rows.find(row => row.startsWith('>'))).toContain('Command sandbox · ready to apply');
   await controller.step('later');
   const outcome = controller.outcome();
-  expect(run.applied.map(stage => stage.id)).toEqual(['core:policy']);
+  expect(run.applied.map(stage => stage.id)).toEqual(['core:policy', 'permissions:start-mode']);
   for (const [locale, applied, starting, sandboxPostponed, installing] of [
-    ['en', 'Permissions: applied; observed again.', 'You postponed “Starting permissions”. Run deckent init in this folder to continue.',
+    ['en', 'Permissions: applied; observed again.', 'Starting permissions: applied; observed again.',
       'You postponed “Command sandbox”.', 'You postponed “Permissions”. Run deckent init in this folder to continue.'],
-    ['tr', 'İzinler: uygulandı; yeniden gözlendi.', '“Başlangıç izinleri” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.',
+    ['tr', 'İzinler: uygulandı; yeniden gözlendi.', 'Başlangıç izinleri: uygulandı; yeniden gözlendi.',
       '“Komut korumalı alanı” adımını ertelediniz.', '“İzinler” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.'],
   ] as const) {
     const summary = renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome);
@@ -398,7 +399,7 @@ it('N2: the open model and coding-work cards name their own next choices in EN a
 });
 
 describe('I-S4 setup window controller (no Ink)', () => {
-  it('U3 lead round 1: language and profile answers precede permissions; only the installation permits saving them', async () => {
+  it('U3 lead round 1 + owner 250: answers precede permissions; one Apply card lists every choice and applies each line in order, a refused prerequisite stopping its dependants', async () => {
     let observed = base;
     const run = harness({ observation: () => observed, apply: stage => {
       if (stage.id === 'core:policy') observed = { ...observed, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' } };
@@ -406,30 +407,49 @@ describe('I-S4 setup window controller (no Ink)', () => {
       if (stage.id === 'core:profile') observed = { ...observed, profile: { ...base.profile, selected: { id: 'core:team', version: 1 } } };
       return 'applied';
     } });
-    const controller = () => createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
+    const controller = (context = run.context, stages = registry, observation = base) => createSetupController({ context, root: '/x', locale: 'en', observed: { observation, registry: stages }, flags: { json: false, yes: false } });
     const deferred = controller();
     await deferred.step('later'); await deferred.step('yes'); await deferred.step('core:team');
     expect(deferred.outcome().plan.stages.find(stage => stage.id === 'core:policy')).toMatchObject({ state: 'blocked', operation: null,
       reason: { code: 'setup.reason.waitsFor', params: { stage: 'core:language' } } });
-    const fresh = controller();
-    await fresh.step('en'); await fresh.step('yes');
-    expect(fresh.model().rows.join('\n')).toContain('1. Language · answered');
-    await fresh.step('later');
-    expect(fresh.outcome().plan.stages.find(stage => stage.id === 'core:policy')).toMatchObject({ state: 'blocked', operation: null,
-      reason: { code: 'setup.reason.waitsFor', params: { stage: 'core:profile' } } });
     const chosen = controller();
     await chosen.step('en'); await chosen.step('yes'); await chosen.step('core:team');
     expect(chosen.model().rows.join('\n')).toContain('4. Who uses this installation · answered');
-    expect(run.applied).toEqual([]);
-    await chosen.step('yes'); expect(await chosen.step('apply')).toBeNull();
-    expect(run.applied).toEqual([]); expect(await chosen.runPending()).toBe(true);
-    expect(run.applied[0]!.operation!.input).toEqual({ scopeId: 'my-erp' });
-    expect(chosen.model().rows.find(row => row.startsWith('>'))).toContain('1. Language');
-    await chosen.step('apply');
-    expect(chosen.model().rows.find(row => row.startsWith('>'))).toContain('4. Who uses this installation');
-    await chosen.step('apply');
+    await chosen.step('yes');
+    // One card: the choices, the permission lines in their own section, and the digest over the whole list; nothing is applied before Apply.
+    const card = chosen.model();
+    expect(card.options.map(option => option.label)).toEqual(['Apply these choices', 'Not now']);
+    expect(card.rows.at(-3)).toMatch(/:\n• Language: English\n• Who uses this installation: Team$/u);
+    expect(card.rows.at(-2)).toBe('Permissions:\n• Install the first-run permissions in scope my-erp (you administer this installation)');
+    expect(card.rows.at(-1)).toMatch(/^Choices digest [0-9a-f]{12}; nothing is applied before Apply\.$/u);
+    expect(run.applied).toEqual([]); expect(await chosen.step('apply')).toBeNull(); expect(run.applied).toEqual([]);
+    expect(await chosen.runPending()).toBe(true);
     expect(run.applied.map(stage => stage.id)).toEqual(['core:policy', 'core:language', 'core:profile']);
+    expect(run.applied[0]!.operation!.input).toEqual({ scopeId: 'my-erp' });
     expect(chosen.outcome().plan.stages.filter(stage => ['core:language', 'core:profile', 'core:policy'].includes(stage.id)).every(stage => stage.state === 'done')).toBe(true);
+    expect(chosen.model().rows.at(-1)).toBe('Permissions: applied; observed again. Language: applied; observed again. Who uses this installation: applied; observed again.');
+    // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied, said per line, and
+    // a refused policy line leaves everything after it unapplied.
+    const permissions = new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, SETUP_PERMISSIONS_FAMILY]);
+    const facts = (state: string) => ({ state, digest: 'd'.repeat(64), profile: 'core:solo', mode: 'full-auto', effectiveMode: 'standart', principal: 'host/1000', selectedProfile: { id: 'core:solo', version: 1 } });
+    // A line already settled at its turn (a starting mode kept from an earlier choice) is nothing to apply, never a failed prerequisite.
+    for (const refused of ['core:profile', 'core:policy', 'settled']) {
+      const fresh: SetupObservation = { ...base, families: { ...base.families, permissions: null } };
+      let now = fresh;
+      const solo = harness({ apply: stage => {
+        if (stage.id === refused) return 'refused';
+        if (stage.id === 'core:policy') now = { ...now, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' }, families: { ...now.families, permissions: facts(refused === 'settled' ? 'applied' : 'needs-profile') } };
+        if (stage.id === 'core:language') now = { ...now, language: { ...base.language, configured: 'en' } };
+        return 'applied';
+      } });
+      const flow = controller({ ...solo.context, observeSetup: async () => ({ observation: now, registry: permissions }) }, permissions, fresh);
+      await flow.step('en'); await flow.step('yes'); await flow.step('core:solo'); await flow.step('yes');
+      expect(flow.model().rows.at(-2)).toContain('• Starting permissions: Solo starts in full auto in scope my-erp');
+      expect(await flow.step('apply')).toBeNull(); await flow.runPending();
+      expect(solo.applied.map(stage => stage.id)).toEqual(refused === 'core:policy' ? ['core:policy'] : ['core:policy', 'core:language', 'core:profile']);
+      expect(flow.model().rows.at(-1)).toEqual(refused === 'settled' ? expect.not.stringContaining('Starting permissions')
+        : expect.stringContaining('Starting permissions: not applied, because a choice it depends on was not applied.'));
+    }
   });
 
   it('keeps one height, answers re-plan, "not now" and a not-wired apply put a stage off, and nothing is applied without Apply', async () => {
@@ -463,7 +483,9 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(new Set(sizes).size).toBe(1);
     expect(model.optionRows).toBe(first.optionRows);
     expect(await controller.step('not-an-option')).toBeNull();
-    expect(controller.outcome().results).toEqual([{ stage: 'core:policy', operation: 'installation.policy-template', status: 'not-wired' }]);
+    // Owner 250: the lines after a policy line that was not applied are not applied either, each said on its own.
+    expect(controller.outcome().results).toEqual([{ stage: 'core:policy', operation: 'installation.policy-template', status: 'not-wired' },
+      ...['core:language', 'core:profile'].map(stage => ({ stage, operation: '-', status: 'refused', code: 'SETUP_PREREQUISITE_NOT_APPLIED' }))]);
     // The single "Close" answer is highlighted too, so Enter closes the finished window (REALSURF: Enter was ignored there).
     for (let turn = 0; turn < 20 && model.options[0]?.id !== 'close'; turn++) model = (await controller.step(model.options.at(-1)!.id))!;
     expect(model.options.map(option => option.id)).toEqual(['close']); expect(model.initial).toBe(0);
@@ -539,11 +561,11 @@ it('walk16: every yes/no stage of the guided window shows and takes (y)/(n), "No
       await view.press(typed); expect(view.sent).toEqual([answer]);
     } finally { await view.close(); }
   }
-  // The apply step that follows asks yes or not now: Apply takes y, "Not now" (its only no) takes n.
+  // The one Apply card that follows (owner 250) asks yes or not now: Apply takes y, "Not now" (its only no) takes n.
   const apply = (await controller.step('yes'))!;
   const view = await setupWindowAt(apply);
   try {
-    expect(view.text()).toContain('1. Apply now (y)'); expect(view.text()).toContain('2. Not now (n)');
+    expect(view.text()).toContain('1. Apply these choices (y)'); expect(view.text()).toContain('2. Not now (n)');
     await view.press('n'); expect(view.sent).toEqual(['later']);
   } finally { await view.close(); }
 });

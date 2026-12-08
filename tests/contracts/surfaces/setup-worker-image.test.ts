@@ -321,7 +321,7 @@ describe('BR1 1b: the first work kind and the pool as setup stages (no all-flags
     process.stdout.write = ((chunk: string) => { printed.push(String(chunk)); return true; }) as typeof process.stdout.write;
     try { expect(await runForegroundStage(reconnect, '/x', stage('work.registry', input), 'erp-demo', 'en')).toMatchObject({ status: 'refused', code: 'NATIVE_AGENT_RECONNECT_REQUIRED' }); }
     finally { process.stdout.write = write; }
-    expect(printed.join('')).toContain('nothing more was applied. This subscription\'s sign-in belongs to another project or person');
+    expect(printed.join('')).toContain('refused (NATIVE_AGENT_RECONNECT_REQUIRED). This subscription\'s sign-in belongs to another project or person');
     expect(printed.join('')).toContain('run `deckent models connect` in the project where the subscription was connected');
   });
   it('negative: the composed apply port refuses the terminal-taking BR1 stages; the pool (R8b, onboarding confirms once) goes to its governed writer, which refuses here', async () => {

@@ -226,7 +226,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await f.empty()).toEqual({ root: [], home: [] });
   }, 120_000);
 
-  it('Yes opens guided setup (also for `deckent --lang en`, which the setup keeps). Leaving it unfinished keeps the setup explanation and exits 1, even with a readable scope', async () => {
+  it('Yes opens guided setup (also for `deckent --lang en`, which the setup keeps). Leaving it unfinished, also with Not now on the one Apply card, keeps the setup explanation and exits 1', async () => {
     await access(cli);
     const f = await fixture(true);
     // A Turkish system with `--lang en`: the global option still offers setup, in English, and the guided setup asks in English too.
@@ -241,13 +241,13 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await readdir(f.root)).toEqual(['.git']);
 
     const partial = await fixture(true);
-    const unfinished = await partial.pty('yes-close-with-scope', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
-    const pid = /Runtime service started in the background \(pid (\d+)/u.exec(unfinished.output)?.[1];
-    if (pid) services.push({ pid: Number(pid), root: partial.home });
+    // Owner 250: every choice is answered, then Not now on the one Apply card: nothing is written and the setup says what was put off.
+    const unfinished = await partial.pty('yes-close-not-applied', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
+      ['> 6. Permissions', '1\r'], ['Apply these choices', 'n'], ['deckent setup', '\u001b']]);
     expect(unfinished.timeout, unfinished.output.slice(-3000)).toBeUndefined();
-    expect(unfinished.output).toContain('Authority pending. Open deckent terminal');
-    expect(JSON.parse(await readFile(join(partial.root, '.deckent/config.json'), 'utf8'))).toMatchObject({ terminal: { scopeId: 'erp-demo' } });
+    expect(unfinished.output).toContain('You postponed “Permissions”. Run deckent init in this folder to continue.');
+    expect(unfinished.output).toContain('Nothing was applied.');
+    expect(await readdir(partial.root)).toEqual(['.git']);
     expect(unfinished.output).not.toMatch(/deckent workline|Step 1\/|TERMINAL_SCOPE_REQUIRED/u);
     expect(unfinished.status, unfinished.output.slice(-2000)).toBe(1);
     expect(run.status, run.output.slice(-2000)).toBe(1);
@@ -257,8 +257,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     await access(cli);
     const f = await fixture(true);
     const run = await f.pty('yes-setup-terminal', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
-      ['Confirm the previewed permissions', '1\r'], ['Starting permissions: applied', '\u001b'],
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['Nothing more to answer here', '\u001b'],
       // The Git folder offers worker setup even without a host CLI. Follow each card by title: Later can change the remaining step count.
       ['Your management rights', '\u001b'], ['Model connection', '\u001b'],
       ['No coding CLI is installed', '\u001b'], ['First Git commit', '\u001b'], ['Project instructions', '\u001b'], ['Connect a model with /provider', '/exit\r']]);

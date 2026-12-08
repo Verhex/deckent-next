@@ -18,7 +18,7 @@ export type SetupWindowModel = Readonly<{ title: string; rows: readonly string[]
  * blank rows after a short one; a one-row line (a stage, the command) is cut with "…". */
 const fitRows = (text: string, rows: number, width: number): readonly string[] => {
   if (rows <= 1) return [truncateEnd(text, width, '…')];
-  const wrapped = wrapCells(text, width);
+  const wrapped = text.split('\n').flatMap(line => wrapCells(line, width)); // owner 250: the Apply card's list keeps one choice per line
   return [...wrapped, ...Array.from({ length: Math.max(0, rows - wrapped.length) }, () => '')];
 };
 /** The answer to one step: the next model, or null to close. A rejection closes the window and rejects `mountSetupWindow`. */
