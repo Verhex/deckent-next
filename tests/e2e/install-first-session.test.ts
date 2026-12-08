@@ -90,7 +90,8 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F2 (verify-not-run outsid
     if (answer === 'yes') {
       expect(result.code, result.output).toBe(0); expect(result.output).toContain(question);
       expect((await lstat(project)).mode & 0o777).toBe(0o755);
-      const digest = /"planDigest": "([a-f0-9]{64})"/u.exec(result.output)?.[1]; expect(digest, result.output).toBeDefined();
+      // A TTY preview prints a one-line summary and the next-step command (walk B2 R2); the digest is read from its `--expect`, never from JSON.
+      const digest = /--expect ([a-f0-9]{64})/u.exec(result.output)?.[1]; expect(digest, result.output).toBeDefined();
       const applied = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', digest!, '--command-id', '00000000-0000-4000-8000-000000000002'],
         [{ when: 'Connect this folder to the selected installation?', ready: 'Esc', send: 'y' }]);
       expect(applied.code, applied.output).toBe(0); expect(applied.output).not.toContain(question);
@@ -137,7 +138,7 @@ it.skipIf(process.platform !== 'linux')('ATTACH 0775 real-host first attach (ver
         expect(installed.code, installed.output).toBe(0);
         const preview = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--preview'], [{ when: question, ready: 'Esc', send: 'y' }]);
         expect(preview.code, preview.output).toBe(0);
-        const digest = /"planDigest": "([a-f0-9]{64})"/u.exec(preview.output)?.[1]; expect(digest, preview.output).toBeDefined();
+        const digest = /--expect ([a-f0-9]{64})/u.exec(preview.output)?.[1]; expect(digest, preview.output).toBeDefined(); // the TTY summary's next-step command
         args = ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', digest!, '--command-id', '00000000-0000-4000-8000-000000000001'];
       }
       if (answer === 'json') args.push('--json');
