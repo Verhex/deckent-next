@@ -42,6 +42,7 @@ export interface RuntimeServiceObserver extends BackupScheduleObserver {
   onAuditIntegrity?(status: import('#engine/index.js').AuditServiceStatus): void | Promise<void>;
   onQueryFailure?(event: { readonly code: string; readonly diagnosticId: string; readonly detail: string }): void | Promise<void>;
   onPreflightProbesSwept?(result: PreflightSweep): void | Promise<void>;
+  onSameTurnRefused?(event: Readonly<{ turnId: string; invocationId: string | null; reason: string | null }>): void | Promise<void>;
   onRunProgression?(query: ProgressionCursor, result: Readonly<{ run: RunView; attempted: number; stopped: boolean; waitedForSlotMs?: number }>): void | Promise<void>;
   onRunProgressionError?(query: ProgressionCursor | null, error: Pick<DeckentError, 'code'> & Partial<Pick<DeckentError, 'params' | 'localize' | 'message'>>): void | Promise<void>;
   onReconciliationPage?(command: ReconciliationRecoveryCommand, result: ReconciliationRecoveryPage): void | Promise<void>;
@@ -210,6 +211,8 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
           () => t('cli.runtime.runProgression', { runId: query.runId, count: result.attempted }, locale));
       }
     },
+    onSameTurnRefused: async event => { output({ schemaVersion: 1, event: 'same-turn-refused', ...event }, () => t('cli.runtime.sameTurnRefused', { turnId: event.turnId,
+      invocationId: event.invocationId ?? '-', reason: event.reason ?? '-' }, locale), 'error'); },
     onPreflightProbesSwept: async result => { const failed = result.unlisted || result.unsettled.length > 0 || !!result.held?.length || !!result.settlementFailed?.length;
       output({ schemaVersion: 1, event: 'preflight-probes-swept', result }, () => preflightSweptText(result, locale), failed ? 'error' : 'info'); },
     onRunProgressionError: async (query, error) => {

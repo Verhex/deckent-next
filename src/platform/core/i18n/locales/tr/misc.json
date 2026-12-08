@@ -613,6 +613,7 @@
   "config.field.installation.sealedPackageStoreMaxBytes": "Kurulum başına mühürlü paket deposu sınırı, bayt cinsinden (genel yapılandırma)",
   "config.field.runRuntime": "Kabul edilen iş otomatik ilerleme taraması, sayfa boyutu, azami eşzamanlı iş sayısı (varsayılanı etkin servis yürütme tavanı), tur başına rezervasyon bütçesi, hata sonrası bekleme ve sürümlü iş/görev park zaman aşımı",
   "cli.runtime.runProgression": "İş {runId}: {count} deneme ilerletildi",
+  "cli.runtime.sameTurnRefused": "Aynı turdaki plan reddedildi: tur {turnId}, model çağrısı {invocationId}, neden {reason}.",
   "cli.runtime.runProgressionFailed": "İş ilerlemesi sürdürülemedi: {code}",
   "cli.runtime.runParkedEnvironment": "İş ortamı için park edildi: {requirement} gereksinimi karşılanmıyor. Bu bir kurulum kusurudur, görev başarısızlığı değil; işçi başlatılmadı. Ortamı düzeltin, sonra işi devam ettirin (deckent run resume --id <run>).",
   "cli.runtime.runParkedEnvironmentUncertain": "İş ortamı için park edildi: {requirement} gereksiniminin denetiminin kaldırıldığı doğrulanamadı ({probe}); hiçbir şey başlatılmadı ve o çalışıyor olabilirken ikinci denetim başlamaz. Docker'ı denetleyin, sonra işi devam ettirin (deckent run resume --id <run>).",

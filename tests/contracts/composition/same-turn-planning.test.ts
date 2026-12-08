@@ -241,6 +241,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     }
     return { ...meta.process, started: true, reason: stopped ? 'stopped' : 'exit' };
   });
+  const refusedLog: unknown[] = []; // B6: the service log's content-free refusal line
   const createHost = () => createRuntimeChatTurnHost({ ownerId: 'same-turn-fixture', controllers: new ModelInvocationControllers(2) }, abort.signal,
     undefined, undefined, () => [], undefined, runtime, planServiceRun,
     () => loadProposalViews().then(([planning, config]) => ({ cardLines: planning.brainProposalCardLines, schemaChoices: config.configSchemaChoices })),
@@ -260,7 +261,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         try { return await service.prepare(...args); }
         catch (error) { trace.push({ event: 'prepare-refused', ...code(error) }); throw error; }
       } };
-    }, signer);
+    }, signer, event => { refusedLog.push(event); });
   const signer: typeof auditComposition.signRefusalTarget = variant === 'sign-failure' ? () => { throw new Error('fixture-sign-failure'); } : auditComposition.signRefusalTarget;
   if (variant === 'append-failure') {
     const record = AuditApplication.prototype.record;
@@ -389,6 +390,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
     expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn: the plan was not admitted in this turn. No Run was started.' });
     expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/To plan it as a worker task, run:\n`\/do [^`\n]+`\n/u);
+    expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
   if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);

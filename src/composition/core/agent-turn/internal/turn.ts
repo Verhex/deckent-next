@@ -51,6 +51,8 @@ export interface RuntimeChatTurnHost {
   /** B1: one-time decision capabilities of the running turns' cards (service memory; every decision of this service reads them). */ readonly decisions: TurnDecisionCapabilities; readonly answers: SessionApprovalAnswers;
   /** alpha.64 B: the service's plan application `propose_work` runs (the CLI host binds it; absent: the tool is not offered). */ readonly planWork?: PlanServiceRun; /** The proposal card and choice views the CLI host lends (absent: the proposal tools answer unavailable). */ readonly proposalViews?: () => Promise<AgentProposalViews>;
   readonly planSameTurn?: CreateServiceSameTurnPlanning;
+  /** B6: a same-turn plan that ended unsettled, for the service log (ids and the recorded reason only; never model content). */
+  readonly onPlanningRefused?: (event: Readonly<{ turnId: string; invocationId: string | null; reason: string | null }>) => void;
   readonly signRefusalTarget?: (target: { readonly installationId: string; readonly companyId: string; readonly scopeId: string;
     readonly invocationId: string; readonly reference: NonNullable<ChatTurnCommand['reference']>; readonly descriptor: ModelInvocationContentDescriptor },
     authority: import('#platform/index.js').IntegrityAuthority) => NonNullable<Extract<import('#domain/index.js').AuditSubject, { kind: 'access-refusal-summary' }>['target']['identity']>;
@@ -61,10 +63,10 @@ export type PlanServiceRun = (root: string, input: BrainPlanCommand, options: Co
   checkPackageCard?: import('#engine/index.js').RunPackageCardCheck) => Promise<RunPlanningResult>;
 export function createRuntimeChatTurnHost(model: RuntimeModelInvocationHost, signal: AbortSignal, scratch = createScratchActivity(),
   fetchTransport: HttpFetchTransport = SYSTEM_FETCH_TRANSPORT, shellSandboxes: ShellSandboxFactory = shippedShellSandboxes, mcpMaxServers?: number, nativeAgent?: NativeChatRuntime, planWork?: PlanServiceRun, proposalViews?: () => Promise<AgentProposalViews>, planSameTurn?: CreateServiceSameTurnPlanning,
-  signRefusalTarget?: RuntimeChatTurnHost['signRefusalTarget']): RuntimeChatTurnHost {
+  signRefusalTarget?: RuntimeChatTurnHost['signRefusalTarget'], onPlanningRefused?: RuntimeChatTurnHost['onPlanningRefused']): RuntimeChatTurnHost {
   void shellSandboxCapabilities(globalStateRoot()); // Start once with the service; turns await the same bounded observation (BWRAP-SELECT: launcher under the global state root).
   return Object.freeze({ model, ...(nativeAgent ? { nativeAgent } : {}), ...(planWork ? { planWork } : {}),
-    ...(signRefusalTarget ? { signRefusalTarget } : {}), ...(planSameTurn ? { planSameTurn } : {}), ...(proposalViews ? { proposalViews } : {}), signal, running: new Map(), scratch, fetchTransport, shellSandboxes, mcp: new McpClientPool(signal, mcpMaxServers ? { maxServers: mcpMaxServers } : {}), decisions: createTurnDecisionCapabilities(), answers: new SessionApprovalAnswers(signal) });
+    ...(signRefusalTarget ? { signRefusalTarget } : {}), ...(onPlanningRefused ? { onPlanningRefused } : {}), ...(planSameTurn ? { planSameTurn } : {}), ...(proposalViews ? { proposalViews } : {}), signal, running: new Map(), scratch, fetchTransport, shellSandboxes, mcp: new McpClientPool(signal, mcpMaxServers ? { maxServers: mcpMaxServers } : {}), decisions: createTurnDecisionCapabilities(), answers: new SessionApprovalAnswers(signal) });
 }
 /** v30: a running turn's steered lines; `closed` once the loop ended, so a later line is `not-running` (never accepted and lost). `room`: the
  * result bytes the steer ids may take — a line is accepted only while every accepted id still fits it, returned whole (Astra 2882). */
@@ -608,6 +610,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     steer.closed = true; // a replayed turn never ran the loop: its stored ids answer, nothing is accepted now
     // D1 (owner 245): a routed change whose same-turn plan failed is never a silent dead end: one deterministic line names /do with the request.
     const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
+    if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
     if (unplanned && !channel.signal.aborted) channel.emit({ kind: 'text', text: `${t('brain.sameTurn.refusedDo', { request: unplanned.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language)}\n` });
     await channel.drained();
     const answer = result.answer;
