@@ -58,5 +58,6 @@ export type OnboardingUi = Readonly<{ locale: Locale; provider(): Promise<void>;
   foreground(stage: SetupStage): Promise<Readonly<{ status: string; code?: string }>>;
   /** The settled opening snapshot when the session closes without showing a step (nothing answered or applied): reusable instead of observing again. */
   observed?(snapshot: OnboardingSnapshot): void }>;
-/** A narrowed /setup: only the worker steps (owner option A card) or only the model card (a message sent without a model). */
-export type OnboardingFocus = 'workers' | 'model';
+/** A narrowed /setup: only the worker steps (owner option A card), only the model card (a message sent without a model), or (owner 251) the one
+ * step chosen on the finished-setup screen; `add` opens the work card straight at its "add another coding CLI" choice. */
+export type OnboardingFocus = 'workers' | 'model' | Readonly<{ step: string; add?: boolean }>;

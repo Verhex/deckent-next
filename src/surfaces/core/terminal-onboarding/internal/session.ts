@@ -61,7 +61,7 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
   const deferred = new Set<string>();
   const model = (): OnboardingPresentation => {
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
-      .filter(row => !completed.includes(row.id) && !deferred.has(row.id) && (focus === 'model' ? row.id === 'core:model'
+      .filter(row => !completed.includes(row.id) && !deferred.has(row.id) && (typeof focus === 'object' ? row.id === focus.step : focus === 'model' ? row.id === 'core:model'
         : focus !== 'workers' || row.kind === 'work' || row.kind === 'ready' || /^(work|execution):/u.test(row.id)));
     // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done; the total comes down only by folded steps (below).
     // Acceptance walk A3 (E9): a work card that offers a connected subscription also confirms the ready writes (R8f, one card) and needs no image
@@ -85,7 +85,7 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
   };
   const refresh = async () => { snapshot = await port.observe(answers); return settle(); };
   const closeFold = (step: OnboardingStep) => { if (!pendingFold || step.kind !== 'ready') return false; folded += 1; pendingFold = false; return true; };
-  return { model, refresh, settle,
+  return { model, refresh, settle, adding: () => typeof focus === 'object' && focus.add === true,
     answer: async (stage: string, value: unknown) => { answers[stage] = value; return refresh(); },
     /** `foldsNext`: this card's answer also confirms the ready step that follows (a subscription choice), which stays uncounted until it settles. */
     finish: async (step: OnboardingStep, foldsNext = false) => { completed = [...completed, step.id]; pendingFold = closeFold(step) ? false : foldsNext; return refresh(); },
@@ -100,13 +100,17 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
   };
 }
 
+const PRESENTATION_TITLES: Readonly<Record<string, string>> = { 'onboarding:budget': 'onboarding.budget.question', 'permissions:start-mode': 'onboarding.permissions.title',
+  'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title', 'permissions:ai-execution': 'setup.aiExecution.title' };
+/** The title of the card a step id opens, in the person's words. */
+export const onboardingStepTitle = (id: string, snapshot: OnboardingSnapshot, locale: Locale) => onboardingMessage(snapshot.plan.stages.find(stage => stage.id === id)?.title
+  // Walk B2: the worker-ready card is titled by its first stage ("Execution settings"); a notice names the card the person saw.
+  ?? (id === presentation.workerReady.id ? workerReadyStages(snapshot.plan.stages)[0]?.title : undefined) ?? PRESENTATION_TITLES[id] ?? (id.startsWith('parked:') ? 'onboarding.parked.title' : id), {}, locale);
+/** Owner 251: nothing is open (no first-open step, deferred ones included) and a usable chat model is chosen; /setup then shows one screen. */
+export const setupFinished = (snapshot: OnboardingSnapshot) => snapshot.modelUsable && !!snapshot.observation.model.selection && onboardingSteps({ ...snapshot, deferred: [] }).length === 0;
+
 export function deferredOnboardingNotice(input: OnboardingSnapshot, locale: Locale): string | null {
   const done = input.deferred.includes(FIRST_TASK_DONE), snapshot = { ...input, deferred: openDeferrals(input).filter(id => id !== FIRST_TASK_DONE && !(done && id === 'onboarding:first-task')) }; // AYSE-R2-04
   if (!snapshot.deferred.length) return null;
-  const presentationTitles: Readonly<Record<string, string>> = { 'onboarding:budget': 'onboarding.budget.question', 'permissions:start-mode': 'onboarding.permissions.title',
-    'onboarding:first-task': 'onboarding.firstTask.title', 'onboarding:worker-ready': 'onboarding.ready.title', 'permissions:owner-rights': 'onboarding.rights.title', 'permissions:ai-execution': 'setup.aiExecution.title' };
-  const stages = snapshot.deferred.map(id => onboardingMessage(snapshot.plan.stages.find(stage => stage.id === id)?.title
-    // Walk B2: the worker-ready card is titled by its first stage ("Execution settings"); the notice names the card the person saw.
-    ?? (id === presentation.workerReady.id ? workerReadyStages(snapshot.plan.stages)[0]?.title : undefined) ?? presentationTitles[id] ?? (id.startsWith('parked:') ? 'onboarding.parked.title' : id), {}, locale)).join(', ');
-  return t('onboarding.deferredLine', { stages }, locale);
+  return t('onboarding.deferredLine', { stages: snapshot.deferred.map(id => onboardingStepTitle(id, snapshot, locale)).join(', ') }, locale);
 }

@@ -102,24 +102,29 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { thirdIn.destroy(); thirdOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
-  { // Round 7: a done model card (a model chosen) in /setup continues to the /model chooser as well, never the provider list, and is not deferred.
+  { // Owner 251: /setup on a finished install is one screen (no per-step walk); it keeps the uncommitted-instruction commit line (walk A5 #10).
+    // Review of the done model card continues to the /model chooser (round 7), never the provider list; Esc on the screen closes, deferring nothing.
     const chosen = { ...observation, model: { connections: 9, selection: 'codex/gpt-6-luna' } }, kept = current, chosenPlan = planSetup(chosen, undefined, new SetupStageRegistry(), { phase: 'onboarding' });
-    // Walk A5 #10: the done first-commit card says the instruction file setup wrote is uncommitted, with the exact commit line.
     const firstCommit: SetupStage = { id: 'coding:first-commit', namespace: 'coding', title: 'setup.coding.firstCommit.title', phase: 'onboarding', state: 'done',
       reason: { code: 'setup.coding.firstCommit.done', params: {} }, operation: null, question: null, default: null, cli: null, autoEligible: false };
     (counting as { uncommittedInstructions?: () => Promise<string | null> }).uncommittedInstructions = async () => 'AGENTS.md';
-    frame = ''; deferred.length = 0; current = { ...snapshot, observation: chosen, plan: { ...chosenPlan, stages: [...chosenPlan.stages, firstCommit] }, modelUsable: true };
-    const doneOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
-    const doneIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return doneIn; }, ref() { return doneIn; }, unref() { return doneIn; } });
-    const reopened = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
-      { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: doneIn as never, stdout: doneOut as never }, true);
-    try {
-      await waitForCard(() => frame, 'Enter · Continue'); doneIn.write('\r');
-      await waitForCard(() => frame, 'Set a spending limit'); doneIn.write('\u001b');
-      await waitForCard(() => frame, 'git add AGENTS.md && git commit -m'); expect(frame).toContain('AGENTS.md is not committed yet'); doneIn.write('\u001b');
-      expect(await reopened).toMatchObject({ intent: '/model', destination: 'command' });
-    } finally { doneIn.destroy(); doneOut.destroy(); }
-    expect(providers).toBe(1); expect(deferred).toEqual(['onboarding:budget', 'coding:first-commit']); current = kept; delete (counting as { uncommittedInstructions?: unknown }).uncommittedInstructions;
+    current = { ...snapshot, observation: chosen, plan: { ...chosenPlan, stages: [...chosenPlan.stages, firstCommit] }, modelUsable: true, budget: { ...snapshot.budget, needed: false } };
+    for (const keys of [['\r', '\r'], ['\u001b']]) {
+      frame = ''; deferred.length = 0;
+      const doneOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+      const doneIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return doneIn; }, ref() { return doneIn; }, unref() { return doneIn; } });
+      const reopened = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
+        { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: doneIn as never, stdout: doneOut as never }, true);
+      try {
+        await waitForCard(() => frame, 'Everything is set up');
+        for (const row of ['Review: Model connection', 'Review: First Git commit', 'AGENTS.md is not committed yet', 'git add AGENTS.md && git commit -m']) expect(frame).toContain(row);
+        expect(frame).not.toMatch(/Step \d\/\d/u); doneIn.write(keys[0]!);
+        if (keys[1]) { await waitForCard(() => frame, 'Chat model selected'); expect(frame).toMatch(/Step 1\/1/u); doneIn.write(keys[1]); }
+        expect(await reopened).toEqual(keys[1] ? expect.objectContaining({ intent: '/model', destination: 'command' }) : null);
+      } finally { doneIn.destroy(); doneOut.destroy(); }
+      expect(deferred).toEqual([]);
+    }
+    expect(providers).toBe(1); current = kept; delete (counting as { uncommittedInstructions?: unknown }).uncommittedInstructions;
   }
   // Acceptance walk A3 (E10): the first-open path connects a model in the provider list without choosing one; the same flow then opens /model.
   const connectedAfter = current; frame = ''; deferred.length = 0; current = chatOnly;
@@ -401,11 +406,11 @@ it('CARD-156: the only subscription is outside the installation, in the choice a
 });
 
 const reopenModelCopy = {
-  en: { step: 'Step 1/1', title: 'Model connection', selected: 'Chat model selected:',
+  en: { done: 'Everything is set up', step: 'Step 1/1', title: 'Model connection', selected: 'Chat model selected:',
     reason: 'Governed chat and workers are not ready because the sign-in folder is outside deckent’s state.',
     next: (id: string) => `From the owning person’s terminal, run deckent models login --connection ${id} without --config-dir. Then reconnect the same model with deckent models connect, also without --config-dir.`,
     action: '> Enter · Continue', hints: 'Enter · Continue · Esc · Later · Ctrl+Y copy (card and options)' },
-  tr: { step: 'Adım 1/1', title: 'Model bağlantısı', selected: 'Seçilen sohbet modeli:',
+  tr: { done: 'Her şey kurulu', step: 'Adım 1/1', title: 'Model bağlantısı', selected: 'Seçilen sohbet modeli:',
     reason: 'Giriş klasörü deckent durum dizininin dışında olduğu için yönetilen sohbet ve işçiler hazır değil.',
     next: (id: string) => `Sahibin terminalinde, --config-dir vermeden deckent models login --connection ${id} komutunu çalıştırın. Ardından aynı modeli deckent models connect ile yine --config-dir vermeden bağlayın.`,
     action: '> Enter · Devam', hints: 'Enter · Devam · Esc · Sonra · Ctrl+Y kopyala (kart ve seçenekler)' },
@@ -430,6 +435,8 @@ it.each([
   const run = runOnboardingSession(port, { locale } as never,
     { locale, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal: controller.signal }, true);
   try {
+    // Owner 251: a finished install (a usable chosen model) opens on the one screen, which carries the outside sign-in's limit; Enter reviews the model card.
+    if (modelUsable) { await waitForCard(() => frame, copy.done); expect(frame).toContain(copy.next('outside-b')); frame = ''; stdin.write('\r'); }
     await until(() => frame.includes(copy.hints), copy.title);
     const lines = stripVTControlCharacters(frame).split('\n').map(line => line.trim()).filter(Boolean);
     expect(lines).toEqual([copy.step, copy.title, `${copy.selected} ${selection}.`,

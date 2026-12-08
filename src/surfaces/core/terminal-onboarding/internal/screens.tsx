@@ -5,7 +5,7 @@ import { onboardingMessage } from './message.js';
 import { headlessGovernedUseText, shellCommand, t, ErrorRegistry } from '#platform/index.js';
 import { type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingSnapshot, OnboardingUi } from './contract.js';
-import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, workerReadyStages } from './session.js';
+import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, onboardingStepTitle, onboardingSteps, setupFinished, workerReadyStages } from './session.js';
 import { askOnboardingQuestion, type QuestionAnswer } from './question.js';
 import { welcomeScreen } from './first-task.js';
 export { welcomeScreen };
@@ -16,7 +16,24 @@ import presentation from './presentation.json' with { type: 'json' };
 /** The same session drives first open and /setup; no Workline/composer is mounted in this loop. */
 export async function runOnboardingSession(port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, revisit = false, focus?: OnboardingFocus, conversationNotice?: string): Promise<FirstTaskIntent | null> {
   if (io.signal?.aborted) return null;
-  return (await prepareOnboardingSession(port, revisit, focus)).show(ui, io, conversationNotice);
+  const prepared = await prepareOnboardingSession(port, revisit, focus);
+  if (!revisit || focus || !setupFinished(prepared.snapshot)) return prepared.show(ui, io, conversationNotice);
+  // Owner 251: /setup on a finished install is one screen; a chosen step, or another coding CLI, opens only that card.
+  const steps = onboardingSteps(prepared.snapshot, true), locale = io.locale, file = port.uncommittedInstructions ? await port.uncommittedInstructions().catch(() => null) : null;
+  const answer = await askOnboardingQuestion({ title: t('onboarding.done.title', {}, locale), step: 0, total: 0,
+    body: [t('onboarding.done.body', { scope: prepared.snapshot.observation.folder.configuredScope ?? '-' }, locale),
+      // Walk A5 #10: the instruction file setup wrote is not committed (workers read committed files only): the screen keeps the commit line.
+      ...file ? [t('onboarding.instructions.uncommitted', { file }, locale), `${shellCommand(['git', 'add', file])} && ${shellCommand(['git', 'commit', '-m', t('onboarding.instructions.commitMessage', { file }, locale)])}`] : [],
+      // A connection outside deckent's state keeps its limit and next step on this screen too (CARD-156).
+      ...(prepared.snapshot.observation.model.externalConnections ?? []).flatMap(id => { const limit = headlessGovernedUseText(locale, id); return [`${id} · ${limit.text}`, limit.next]; })],
+    choices: [...steps.map(step => ({ id: step.id, label: t('onboarding.done.review', { step: onboardingStepTitle(step.id, prepared.snapshot, locale) }, locale) })),
+      ...steps.some(step => step.kind === 'work') ? [{ id: 'add', label: t('onboarding.work.add', {}, locale) }] : []] }, io);
+  const work = steps.find(step => step.kind === 'work'), picked = answer.id === 'add' && work ? { step: work.id, add: true } : steps.some(step => step.id === answer.id) ? { step: answer.id } : null;
+  if (!picked || io.signal?.aborted) return null;
+  // The same settled observation (one per open) drives the chosen card.
+  const session = createOnboardingSession(port, prepared.snapshot, true, picked, io.signal);
+  await session.settle();
+  return showOnboardingSession(session, port, ui, io, conversationNotice);
 }
 /** alpha.60 B: the half of an open that draws nothing — the person check, the one observation and its settle — so the opening runs it after the
  * first frame and knows how many steps wait (`total`, 0: none) before a card takes the terminal; `show` runs the cards of that same session. */
@@ -146,7 +163,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       }) }
         : provider ? { title: t('onboarding.work.selected', { cli: provider }, locale), body: workBody(provider), choices: [{ id: provider, label: next }] } : picker;
       // BeUser M-28: a kind already set up (revisit) is kept by default; adding another CLI is the explicit second choice.
-      choice = admitted.length && step.stages[0]?.state === 'done' ? await askOnboardingQuestion({ ...question, title: t('onboarding.work.configured', { cli: admitted.join(', ') }, locale),
+      choice = admitted.length && step.stages[0]?.state === 'done' ? session.adding() ? { id: 'change' } : await askOnboardingQuestion({ ...question, title: t('onboarding.work.configured', { cli: admitted.join(', ') }, locale),
         choices: [{ id: 'keep', label: t('onboarding.session.continue', {}, locale) }, { id: 'change', label: t('onboarding.work.add', {}, locale) }] }, io) : await askOnboardingQuestion({ ...question, title: offer.title, body: offer.body,
         choices: [...offer.choices, ...(provider || connections.length ? [{ id: 'change', label: t('onboarding.work.change', {}, locale) }] : [])] }, io);
       if (choice.id === 'keep') { await session.finish(step); continue; }
