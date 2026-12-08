@@ -8,8 +8,8 @@ import type { ProjectInstructionLabels } from './labels.js';
 /** A single bounded window/focus owner; Up/Down choose, paging reads the preview, Esc declines. A decision window (owner 108, every card):
  * it arms first, and typed text followed by Enter chooses nothing, neither the highlighted "skip" nor "trust". */
 export function InstructionChoiceWindow(props: { readonly title: string; readonly body: readonly string[]; readonly choices: readonly string[];
-  readonly labels: ProjectInstructionLabels; readonly onChoice: (index: number | null) => void }) {
-  const [selected, setSelected] = useState(0), selectedRef = useRef(0), closed = useRef(false), palette = useWorklinePalette();
+  readonly labels: ProjectInstructionLabels; readonly onChoice: (index: number | null) => void; readonly initial?: number }) {
+  const [selected, setSelected] = useState(props.initial ?? 0), selectedRef = useRef(props.initial ?? 0), closed = useRef(false), palette = useWorklinePalette();
   const finish = (value: number | null) => { if (!closed.current) { closed.current = true; props.onChoice(value); } };
   return <Window title={[span(props.title)]} body={props.body.map(text => ({ spans: projectHumanText(text, 'prose').spans, exact: true }))}
     decision hints={props.labels.hints} position={props.labels.position} footerRows={props.choices.length} copyOptions={props.choices}

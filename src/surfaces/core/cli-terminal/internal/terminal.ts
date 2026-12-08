@@ -320,6 +320,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const port = lazy(() => openOnboarding(root, scopeId, context.rootResolution?.folder ?? '', options));
     // Astra 2834 R1: onboarding cards copy through the record projection, which also masks this config's known secrets.
     const io = { locale, env, stdin: process.stdin, stdout: process.stdout, known: getConfigKnownSecrets(config), agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
+    // Walk A6 7: result lines from the cards (the cards draw on the screen the workline then covers) are said in the workline when the cards end.
+    const said: string[] = [], drained = () => { const text = said.splice(0).join('\n'); return text ? { level: 'info' as const, text } : null; };
     const ui = (): import('#surfaces/core/terminal-onboarding/index.js').OnboardingUi => {
       const panels = panelProps(root, scopeId, context, ports, options, locale, env, config).panels;
       return { locale, provider: async () => {
@@ -327,7 +329,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
         await (await surface.loadOnboardingProvider()).runOnboardingProvider(panels.ports.provider, panels.labels,
           context.providerConnect?.kinds.filter(row => row.billing === 'subscription').map(row => row.id) ?? [], io);
       },
-      instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale }); },
+      instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale, written: line => { said.push(line); } }); },
       foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' } };
     };
     // Onboarding is presentation: an unreadable observation never keeps the Workline closed; every action there keeps its own owner's checks.
@@ -341,11 +343,12 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const opening = settled.then(async () => {
       closing.signal.throwIfAborted(); const prepared = await (await surface.loadOnboardingScreens()).prepareOnboardingSession(await port(), false, undefined, closing.signal);
       return { total: prepared.total, welcome: prepared.welcome, notice: prepared.total || prepared.welcome ? null : await deferred(prepared.snapshot), show: async (signal: AbortSignal) => {
-        try { return { intent: await prepared.show(ui(), { ...io, signal }, await previous()), notice: await deferred(await (await port()).observe({})) }; } catch (error) { return { intent: null, notice: unavailable(error) }; }
+        try { const intent = await prepared.show(ui(), { ...io, signal }, await previous()), notice = await deferred(await (await port()).observe({})), results = drained();
+          return { intent, notice: results && notice ? { level: notice.level, text: `${results.text}\n${notice.text}` } : results ?? notice }; } catch (error) { return { intent: null, notice: drained() ?? unavailable(error) }; }
       } };
     }).catch((error: unknown) => ({ total: 0, notice: unavailable(error), unavailable: true as const, show: async () => ({ intent: null, notice: null }) }));
     onboarding = { opening, modelDraft: t('onboarding.model.draft', {}, locale), waiting: count => t('terminal.opening.setupWaiting', { count }, locale), pending: () => io.stdin.readableLength > 0,
-      preparing: t('terminal.opening.setupPreparing', {}, locale),
+      preparing: t('terminal.opening.setupPreparing', {}, locale), results: drained,
       open: async (signal, focus) => (await surface.loadOnboardingScreens()).runOnboardingSession(await port(), ui(), { ...io, signal }, true, focus, await previous()) };
   }
   const historyMessages = chat?.historyMessages ?? DEFAULT_HISTORY_MESSAGES;

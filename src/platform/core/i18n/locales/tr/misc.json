@@ -665,6 +665,8 @@
   "instructions.confirm": "Bu değişiklikleri onayla",
   "instructions.cancel": "Vazgeç",
   "instructions.done": "Proje talimatı değişiklikleri kaydedildi.",
+  "instructions.written": "Yazıldı: {files}.",
+  "instructions.writtenTrusted": "Yazıldı: {files}; artık bu projenin model bağlamı.",
   "instructions.trustOnApply": "{path} (digest {digest}) model bağlamı olarak kullanılacak; dosya yetki vermez. Onaylamak yalnız bu içeriğe güveni de kaydeder; sonraki her değişiklik yeniden sorulur.",
   "instructions.skeleton": "# {name}\n\n## Proje talimatları\n\nBu dosya yalnız proje bağlamıdır. Yetki ve politikayı deckent uygular.\n\n## Saptanan komutlar\n\n{commands}\n",
   "instructions.noCommands": "Proje komutu saptanmadı.",

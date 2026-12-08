@@ -24,18 +24,22 @@ export function InstructionInitWindow(props: { readonly port: ProjectInstruction
     try {
       const result = await props.port.initialize(props.initial);
       // The reader reads the file again and records trust only when its digest is still the written one; otherwise the trust window asks later.
-      for (const digest of props.initial.changes.map(trustedOnApply)) if (digest) await props.port.trust(digest).catch(() => undefined);
-      done(result);
+      let trusted = false;
+      for (const digest of props.initial.changes.map(trustedOnApply)) if (digest) trusted = (await props.port.trust(digest).catch(() => null))?.status === 'ready' || trusted;
+      done({ files: result, trusted });
     } catch (error) { done(null, error); }
   };
   const body = props.initial.changes.flatMap(change => { const digest = trustedOnApply(change);
     return [change.path, ...(digest ? [fillTemplate(props.labels.trustOnApply, { path: change.path, digest })] : []), ...humanRecordText(change.append).split('\n')]; });
   return <DecisionArmLabelsContext.Provider value={props.labels.decisionArm}><WindowStackProvider><InstructionChoiceWindow title={props.labels.initTitle}
-    labels={props.labels} choices={applying ? [] : [props.labels.cancel, props.labels.confirm]} body={body} onChoice={index => { void onChoice(index); }} /></WindowStackProvider></DecisionArmLabelsContext.Provider>;
+    labels={props.labels} choices={applying ? [] : [props.labels.cancel, props.labels.confirm]} body={body} onChoice={index => { void onChoice(index); }}
+    initial={1} /></WindowStackProvider></DecisionArmLabelsContext.Provider>; // walk A6 7: the person chose to set up instructions, so Confirm is highlighted
 }
 
 export async function instructionInitCommand(argv: readonly string[], context: { readonly root?: string; readonly env?: NodeJS.ProcessEnv; readonly stdout?: OutputSink;
-  readonly stderr?: OutputSink; readonly locale?: Locale; readonly onLocale?: (locale: Locale) => void; readonly openProjectInstructions?: (root: string, options: ConfigLoadOptions) => Promise<ProjectInstructionPort> }) {
+  readonly stderr?: OutputSink; readonly locale?: Locale; readonly onLocale?: (locale: Locale) => void; readonly openProjectInstructions?: (root: string, options: ConfigLoadOptions) => Promise<ProjectInstructionPort>;
+  /** The written line goes here instead of the terminal (onboarding: the workline says it; the screen the cards drew on is left behind). */
+  readonly written?: (line: string) => void }) {
   let previewOnly = false, language: string | undefined;
   for (let index = 1; index < argv.length; index++) {
     if (argv[index] === '--preview' && !previewOnly) previewOnly = true;
@@ -57,5 +61,9 @@ export async function instructionInitCommand(argv: readonly string[], context: {
   await runTerminalHost({ palette: terminalPalette(setting, theme.capability, theme.colorfgbg), theme, stdout, stdin: process.stdin, clearScreen: false, fullscreen: false,
     view: () => <InstructionInitWindow port={port} initial={preview} labels={labels} skeleton={skeleton} finish={(value, error) => { result = value; failure = error; }} /> });
   if (failure) throw failure;
-  if (result) emit(result, { stdout, render: () => labels.done });
+  if (!result) return;
+  // Walk A6 7: one result line names what was written and whether it is model context now.
+  const { files, trusted } = result as { files: readonly Readonly<{ path: string }>[]; trusted: boolean }, paths = files.map(file => file.path).join(', ');
+  const line = paths ? fillTemplate(trusted ? labels.writtenTrusted : labels.written, { files: paths }) : labels.done;
+  if (context.written) context.written(line); else emit(result, { stdout, render: () => line });
 }

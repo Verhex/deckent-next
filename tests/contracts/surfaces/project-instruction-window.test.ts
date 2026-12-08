@@ -39,6 +39,7 @@ describe('project instruction trust on the real Ink workline', () => {
     await settle(60); view.stdin.write('hello\r');
     await until(() => view.stdout.frame.includes('Project instruction trust'), 'trust window');
     expect(view.stdout.frame).toContain('DECKENT.md'); expect(view.stdout.frame).toContain('20 bytes'); expect(calls).toEqual([]);
+    expect(view.stdout.frame).toContain('> Continue without this file'); // the trust window keeps its safe default (only the init card defaults to Confirm)
     view.stdin.write('\u001b'); await until(() => calls.length === 1, 'declined turn');
     expect(calls[0]).not.toContain('PROJECT-ONLY-CONTEXT'); expect(await f.port.inspect()).toMatchObject({ status: 'trust-required' });
     await writeFile(join(f.root, 'AGENTS.md'), '@../outside.md'); await writeFile(join(f.root, '../outside.md'), 'EXTERNAL-CONTEXT');
@@ -113,13 +114,13 @@ describe('project instruction trust on the real Ink workline', () => {
     const skeleton = projectSkeleton('en'), initial = await previewProjectInstructions(f.root, [], skeleton), [change] = initial.changes;
     const digest = createHash('sha256').update(change!.after).digest('hex');
     const mount = (port: ProjectInstructionPort) => {
-      let frame = '', finished = false;
+      let frame = '', finished = false, outcome: unknown = null;
       const stdout = Object.assign(new Writable({ write(chunk: Buffer, _encoding, done) { frame = chunk.toString(); done(); } }), { isTTY: true, columns: 180, rows: 50 });
       const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
-      const view = render(createElement(InstructionInitWindow, { port, initial, skeleton, labels: projectInstructionLabels('en'), finish: () => { finished = true; } }),
+      const view = render(createElement(InstructionInitWindow, { port, initial, skeleton, labels: projectInstructionLabels('en'), finish: value => { finished = true; outcome = value; } }),
         { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, interactive: true, exitOnCtrlC: false, patchConsole: false });
       cleanup.push(() => { view.unmount(); stdin.end(); });
-      return { stdin, frame: () => frame, finished: () => finished };
+      return { stdin, frame: () => frame, finished: () => finished, outcome: () => outcome };
     };
     const written: unknown[] = [];
     const escaped = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async preview => { written.push(preview); return []; } });
@@ -127,6 +128,7 @@ describe('project instruction trust on the real Ink workline', () => {
     expect(escaped.frame()).toContain('init-derived'); expect(escaped.frame()).toContain('npm run test'); expect(written).toEqual([]);
     // The card where setup writes the file names it, its digest and that it becomes model context on the same Confirm.
     expect(escaped.frame()).toContain(`AGENTS.md (digest ${digest}) will be used as model context`);
+    expect(escaped.frame()).toContain('> Confirm these changes'); // walk A6 7: the person chose to set up instructions, so Confirm is highlighted
     // The standalone window is a decision card too: once its keys count, text typed here and its Enter are not "cancel" (the highlighted row).
     const labels = projectInstructionLabels('en'); await until(() => escaped.frame().includes(labels.hints), 'init window armed');
     escaped.stdin.write('x'); await until(() => escaped.frame().includes(labels.decisionArm.typedText), 'typed text row'); escaped.stdin.write('\r');
@@ -137,8 +139,9 @@ describe('project instruction trust on the real Ink workline', () => {
     for (const bytes of ['changed after the preview', change!.after]) {
       const confirmed = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async () => { await writeFile(join(f.root, 'AGENTS.md'), bytes); return [{ path: 'AGENTS.md', status: 'settled' }]; } });
       await until(() => confirmed.frame().includes(labels.hints), 'confirm window armed');
-      confirmed.stdin.write('\u001b[B'); await settle(80); confirmed.stdin.write('\r'); await until(() => confirmed.finished(), 'init confirmed');
+      confirmed.stdin.write('\r'); await until(() => confirmed.finished(), 'init confirmed');
       expect(await f.port.inspect()).toMatchObject({ status: bytes === change!.after ? 'ready' : 'trust-required' });
+      expect(confirmed.outcome()).toEqual({ files: [{ path: 'AGENTS.md', status: 'settled' }], trusted: bytes === change!.after });
     }
     if (persistedTrust) expect(await (await openProjectInstructionReader(f.root, f.trust)).inspect()).toMatchObject({ status: 'ready', source: { digest } });
   });

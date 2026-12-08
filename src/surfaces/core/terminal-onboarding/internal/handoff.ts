@@ -10,6 +10,7 @@ const DECLINED = Symbol('declined');
 type OnboardingOpening = Readonly<{ total: number; welcome?: boolean; notice: OpeningNotice | null; unavailable?: true;
   show(signal: AbortSignal): Promise<Readonly<{ intent: FirstTaskIntent | null; notice: OpeningNotice | null }>> }>;
 export type OnboardingHandoff = Readonly<{ initial?: FirstTaskIntent | null; opening?: Promise<OnboardingOpening | null>; open(signal: AbortSignal, focus?: OnboardingFocus): Promise<FirstTaskIntent | null>;
+  /** The result lines the cards of a /setup session left (said once, in the workline, when the cards end). */ results?(): OpeningNotice | null;
   /** Said when a message waits as a draft for a model (catalog text; the raw TERMINAL_CHAT_NOT_CONFIGURED is not shown to the person). */
   modelDraft: string;
   /** Owner 2026-10-31 (rule b): the one line said instead of opening the waiting card once the person has typed ("N steps waiting — /setup"). */
@@ -70,7 +71,8 @@ export function useOnboardingHandoff(input: Readonly<{ port?: OnboardingHandoff 
     usable: async () => Boolean(latest.current.port) && await (latest.current.port?.opening ?? Promise.resolve(null)).then(opening => opening?.unavailable !== true, () => false),
     async open(signal: AbortSignal, focus?: OnboardingFocus) {
       if (!latest.current.port) return;
-      const intent = await suspended(() => latest.current.port!.open(signal, focus));
+      const intent = await suspended(() => latest.current.port!.open(signal, focus)), results = latest.current.port?.results?.();
+      if (results) latest.current.say?.(results.level, results.text);
       await Promise.resolve(latest.current.opened?.()).catch(() => undefined);
       enqueue(intent === DECLINED ? null : intent);
     },
