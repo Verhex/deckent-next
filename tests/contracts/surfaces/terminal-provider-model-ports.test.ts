@@ -707,6 +707,10 @@ it('BeUser D-05b: a CLI worker channel shows its real readiness (channel, sign-i
   // R1a: a subscription has no key and no price list: "connect all" and an unadmitted model are worded as the subscription's.
   expect(text).toContain(t('models.connect.pull.notInCatalogSubscription', { model: 'gpt-old' }, 'en')); expect(text).not.toMatch(/priced|on this key/u);
   expect((await port.inspect()).kinds[0]!.models[0]!.label).toBe(t('tui.provider.pull.subscription', {}, 'en'));
+  // Walk A5 #7: once connected, the pull is named by its connection and count, never by that menu action's label.
+  const named = JSON.stringify(await port.connectModel!({ kind: 'codex-cli-subscription', endpoint: null, model: 'pull:available' }));
+  expect(named).toContain(t('tui.provider.model.connected', { model: t('tui.provider.pull.connectedName', { kind: (await port.inspect()).kinds[0]!.label, count: 1 }, 'en') }, 'en'));
+  expect(named).not.toContain(t('tui.provider.pull.subscription', {}, 'en'));
 });
 
 it('BeUser M-01: Connect on a key-less CLI subscription runs its model connection and shows that check\'s cause, not "The chat turn failed"', async () => {

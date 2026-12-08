@@ -167,7 +167,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     }
     if (result.status === 'approval-pending') pendingConnections.set(pendingKey, command.commandId); else pendingConnections.delete(pendingKey);
     while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
-    const lines = modelConnectLines(result, `${label} · ${shown}`, locale, kind?.billing, await workerNote(result));
+    // Walk A5 #7: a pull is named by its connection and what it connected, never by the menu action that started it.
+    const named = request.model === PULL && result.status === 'connected' ? t('tui.provider.pull.connectedName', { kind: label, count: result.models?.filter(model => model.state === 'connected').length ?? 0 }, locale) : shown;
+    const lines = modelConnectLines(result, named === shown ? `${label} · ${shown}` : named, locale, kind?.billing, await workerNote(result));
     let reading;
     try { reading = result.status === 'connected' ? await host.inspectInvocableModels?.(root, scopeId, options) : null; }
     catch (error) {
@@ -188,10 +190,10 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     const brain = !usable && brainOnly(kind, candidates.map(row => row.availability));
     if (result.status === 'connected') lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
     return { result, outcome: result.status === 'connected'
-      ? { connected: true, title: t('tui.provider.model.connected', { model: shown }, locale), lines, approvalId: null,
+      ? { connected: true, title: t('tui.provider.model.connected', { model: named }, locale), lines, approvalId: null,
         summary: !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
-          ? t('tui.provider.model.summaryNotCarried', { model: shown, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
-          : t('tui.provider.model.summary', { model: shown }, locale) }
+          ? t('tui.provider.model.summaryNotCarried', { model: named, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
+          : t('tui.provider.model.summary', { model: named }, locale) }
       : { connected: false, title: t('tui.provider.model.pending', { model: shown }, locale), lines, summary: t('tui.provider.model.summaryPending', { model: shown }, locale),
         approvalId: result.approval?.approvalId ?? null } };
   }
