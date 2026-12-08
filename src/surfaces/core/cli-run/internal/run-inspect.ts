@@ -15,7 +15,7 @@ const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale
 
 type TaskView = RunView['tasks'][number];
 type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
-type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; tool?: string; denied?: true; resource?: string }>;
+type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; expiresAt?: number; tool?: string; denied?: true; resource?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
   const phases: Readonly<Record<TaskView['phase'], () => string>> = {
@@ -60,7 +60,11 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
       // A5 #14: a denied call names itself; the worker's claims above may report it as a passed check, but it never ran.
       if (row.denied) return t('cli.run.inspect.approvalDenied', { tool: row.tool ?? '-', approval, command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale);
-      return row.expired ? t('cli.run.inspect.approvalExpired', { approval }, locale) : t('cli.run.inspect.approvalUnanswered', { approval }, locale); }) : []),
+      // B5/A5: an approval closed before its deadline was retired because its worker ended (killed, crashed), not because it expired; only a Run
+      // that parked after the deadline shows a real expiry. When the record cannot tell (no park time or deadline), the worker ended without a result.
+      const expiredFirst = row.expiresAt !== undefined && run.state.kind === 'parked' && run.state.since >= row.expiresAt;
+      return !row.expired ? t('cli.run.inspect.approvalUnanswered', { approval }, locale) : expiredFirst ? t('cli.run.inspect.approvalExpired', { approval }, locale)
+        : t('cli.run.inspect.workerEndedFirst', { approval }, locale); }) : []),
     // A5 #14: on a task that did not fail (accepted), a denied call is a note beside the claims, not the cause.
     ...(task.phase !== 'failed' ? approvals.filter(row => row.taskId === task.id && row.denied).map(row => t('cli.run.inspect.approvalDeniedNote', { tool: row.tool ?? '-',
       approval: verbose ? row.approvalId : shownId(row.approvalId), command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale)) : []),

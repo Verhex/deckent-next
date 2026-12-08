@@ -25,9 +25,13 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(h.out.join('')).toContain('recorded revision'); expect(h.err.join('')).toBe('');
   const failed = { ...run, runId: '9c7f9e72-0000-4000-8000-000000000001', scopeId: 's', state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 },
     tasks: [{ id: 't', kind: 'custom', phase: 'failed', profile: { id: 'p', version: 1 }, acceptanceCriteria: [], unresolvedEffects: false }] };
-  const left = [{ taskId: 't', approvalId: '42ada168-0000-4000-8000-000000000002', expired: true }, { taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false }, { taskId: 'other', approvalId: '6', expired: true }];
+  // B5/A5: an approval that expired before the Run parked is a real expiry; one closed while still open (the Run parked before its deadline:
+  // its worker was killed) or one whose record cannot tell names the worker ending without a result, never an approval cause.
+  const left = [{ taskId: 't', approvalId: '42ada168-0000-4000-8000-000000000002', expired: true, expiresAt: 1 }, { taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false },
+    { taskId: 'other', approvalId: '6', expired: true }, { taskId: 't', approvalId: '73cc0000-0000-4000-8000-000000000004', expired: true, expiresAt: 5 }];
   const en = renderRunInspect({ run: failed } as never, 'en', false, [], left), tr = renderRunInspect({ run: failed } as never, 'tr', false, [], left);
   expect(en).toContain('Cause: tool approval 42ada168 expired before anyone answered it; nothing ran.');
+  expect(en).toContain("Cause: the worker ended without a result while its tool approval 73cc0000 was still open; that call never ran, and the worker's outcome is unknown.");
   expect(en).toContain('Cause: tool approval 51bb0000 was not answered before the worker stopped waiting.'); expect(en).not.toContain('tool approval 6 ');
   expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then ask for the work again.');
   expect(tr).toContain('Neden: 42ada168 araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.');
