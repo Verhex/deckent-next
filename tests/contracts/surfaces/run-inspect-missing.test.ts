@@ -25,11 +25,15 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   expect(h.out.join('')).toContain('recorded revision'); expect(h.err.join('')).toBe('');
   const failed = { ...run, runId: '9c7f9e72-0000-4000-8000-000000000001', scopeId: 's', state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 },
     tasks: [{ id: 't', kind: 'custom', phase: 'failed', profile: { id: 'p', version: 1 }, acceptanceCriteria: [], unresolvedEffects: false }] };
-  const left = [{ taskId: 't', approvalId: '42ada168-0000-4000-8000-000000000002', expired: true }, { taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false }, { taskId: 'other', approvalId: '6', expired: true }];
+  // B5/A5: an approval that expired before the Run parked is a real expiry; one closed while still open (the Run parked before its deadline:
+  // its worker was killed) or one whose record cannot tell names the worker ending without a result, never an approval cause.
+  const left = [{ taskId: 't', approvalId: '42ada168-0000-4000-8000-000000000002', expired: true, expiresAt: 1 }, { taskId: 't', approvalId: '51bb0000-0000-4000-8000-000000000003', expired: false },
+    { taskId: 'other', approvalId: '6', expired: true }, { taskId: 't', approvalId: '73cc0000-0000-4000-8000-000000000004', expired: true, expiresAt: 5 }];
   const en = renderRunInspect({ run: failed } as never, 'en', false, [], left), tr = renderRunInspect({ run: failed } as never, 'tr', false, [], left);
   expect(en).toContain('Cause: tool approval 42ada168 expired before anyone answered it; nothing ran.');
+  expect(en).toContain("Cause: the worker ended without a result while its tool approval 73cc0000 was still open; that call never ran, and the worker's outcome is unknown.");
   expect(en).toContain('Cause: tool approval 51bb0000 was not answered before the worker stopped waiting.'); expect(en).not.toContain('tool approval 6 ');
-  expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then start the work again with a new /do.');
+  expect(en).toContain('Next: close it with `deckent run close --scope s --id 9c7f9e72`, then ask for the work again.');
   expect(tr).toContain('Neden: 42ada168 araç onayının süresi kimse cevaplamadan doldu; hiçbir şey çalışmadı.');
   expect(tr).toContain('`deckent run close --scope s --id 9c7f9e72` ile kapatın');
   // F6: the failed task is named (a graph may have no edges) and no progression diagnosis or self-pointing inspect line is shown.
@@ -38,13 +42,21 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   // The service gives no diagnosis for a person's own running Run: no "diagnosis unavailable" and no self-pointing inspect line (follow-up item 1).
   const running = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false);
   expect(running).toContain('State: running'); expect(running).not.toMatch(/service diagnosis|Inspect again/u);
-  // B3: parked after a progression failure while its task is still active and counted by the pool: the attempt's outcome is unknown; the step
-  // is said plainly (no step frees it yet; never "inspect again"), and nothing settles it automatically.
+  // B3/246a: parked after a progression failure while its task is still active and counted by the pool: the attempt's outcome is unknown; the step
+  // is the person's run cancel, which frees the slot only once the worker is proven ended (never "inspect again"); nothing is retried.
   const held = { ...failed, state: { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 1, deadline: 2 },
     tasks: [{ ...failed.tasks[0], phase: 'active' }], pool: { poolId: 'workers', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } };
   const heldEn = renderRunInspect({ run: held } as never, 'en', false), heldTr = renderRunInspect({ run: held } as never, 'tr', false);
-  expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot; nothing frees it yet. `deckent runtime describe` shows the held slot");
-  expect(heldTr).toContain('henüz onu boşaltan bir adım yok'); expect(heldEn).not.toContain('run cancel'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
+  expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot. `deckent run cancel --scope s --id 9c7f9e72` frees the slot once deckent proves the worker has ended; the outcome stays unknown and nothing is retried.");
+  expect(heldTr).toContain('deckent işçinin bittiğini kanıtladığında yeri boşaltır'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
+  // 246a: once released on the proof, the cancellation and task lines say so and the outcome stays unknown; nothing says "not confirmed" or
+  // "stays held" any more. A cancel that freed nothing (an older Run without a proof) keeps the held line.
+  const released = renderRunInspect({ run: { ...held, cancellationRequested: true, tasks: [{ ...held.tasks[0], phase: 'reconciling', unresolvedEffects: true, custodyDisposition: 'released' }],
+    pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false);
+  expect(released).toContain("Cancellation: request recorded; the worker's process is proven gone (machine proof) and its pool slot is free.");
+  expect(released).toContain('Worker outcome unknown: its process is proven gone and its slot is free');
+  expect(released).not.toMatch(/termination is not confirmed|stays held|keeps a pool slot/u);
+  expect(renderRunInspect({ run: { ...held, cancellationRequested: true } } as never, 'en', false)).toContain('keeps a pool slot');
   expect(renderRunInspect({ run: { ...held, pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false)).not.toContain('keeps a pool slot');
   // A4: a running task waiting for the person's tool approval says so, with where to answer it.
   const asking = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [],

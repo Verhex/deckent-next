@@ -19,7 +19,7 @@ import { approvalCallOf, approvalToolKind, approvalToolParts, approvalWindowHint
 /** The countdown and expiry check tick once a second (a clock unit, not a tunable). */
 const SECOND = 1000;
 /** Private copy of display fields only. The original authority DTO never crosses the public renderer boundary. */
-type ApprovalCardPresentation = Readonly<{ displayId: string; displayRun: string; displayTask: string; displayRequester: string; summary: string;
+type ApprovalCardPresentation = Readonly<{ plan?: true; displayId: string; displayRun: string; displayTask: string; displayRequester: string; summary: string;
   risk: string | null | undefined; undo: string | null | undefined; requiredAssurance: string | undefined; expiresAt: number; hasDecisionCapability: boolean;
   tool: string | undefined; target: string | null | undefined; posture: AgentShellPosture | undefined;
   call: AgentToolCardCall | undefined; previewCut: ApprovalPreviewCutFacts | undefined; preview: string | undefined; packageReview: boolean; config: WorklineApproval['config']; rule: string | undefined; displayAttempt: string | null; displayArgsDigest: string | null }>;
@@ -29,7 +29,7 @@ export const approvalCardPresentation = (item: WorklineApproval): ApprovalCardPr
     displayRequester: item.requester, summary: worker ? `${worker.tool} · ${worker.resource} · ${worker.argsDigest.slice(0, 12)}` : item.summary,
     risk: item.risk, undo: item.undo, requiredAssurance: item.requiredAssurance, expiresAt: item.expiresAt, hasDecisionCapability: Boolean(item.decisionCapability),
     tool: worker?.tool ?? item.tool, target: worker?.resource ?? item.target, posture: item.posture, call: item.call, previewCut: item.previewCut, preview: item.preview, packageReview: item.packageReview === true, config: item.config, rule: item.rule,
-    displayAttempt: worker?.identity.attemptId ?? null, displayArgsDigest: worker?.argsDigest ?? null };
+    displayAttempt: worker?.identity.attemptId ?? null, displayArgsDigest: worker?.argsDigest ?? null, ...(item.plan ? { plan: true as const } : {}) };
 };
 /** The list row's "what": the tool's sentence with its target (a task approval keeps its summary). */
 function rowWhat(item: WorklineApproval, work: ApprovalSurfaceLabels): string {
@@ -75,7 +75,7 @@ export function approvalDecisionCardLines(approval: ApprovalCardPresentation, wo
   const lines = approvalWindowLines({ approvalId: approval.displayId, summary: approval.summary, requester: approval.displayRequester, runId: approval.displayRun, taskId: approval.displayTask,
     expiresAt: approval.expiresAt, tool: approval.tool, target: approval.target, preview: previewText, risk: approval.risk, undo: approval.undo, requiredAssurance: required, assuranceLine: assurance,
     standing: unavailable ? null : standing, project: context.project, home: context.home, mode: context.mode, posture: approval.posture, call: approval.call, previewCut: approval.previewCut, config: approval.config, rule: approval.rule,
-    packagePreview, ...(unavailable && !approval.previewCut?.kept ? { previewNotice: t('cli.approval.tableDetails', {}, work.jobs?.locale) } : {}) }, work.approvalWindow, now, known);
+    packagePreview, ...(approval.plan ? { plan: true as const } : {}), ...(unavailable && !approval.previewCut?.kept ? { previewNotice: t('cli.approval.tableDetails', {}, work.jobs?.locale) } : {}) }, work.approvalWindow, now, known);
   return { unavailable, lines: approval.displayAttempt === null ? lines : [...lines, { ...approvalTemplateLine(t('terminal.approval.background.call', {}, work.jobs?.locale),
     { attempt: p(approval.displayAttempt), digest: p(approval.displayArgsDigest ?? '') }), exact: true }] };
 }
@@ -135,6 +135,7 @@ export function PanelWindow({ window: value, labels, pending, position, onAnswer
   const title = approvalTemplateLine('{text}', { text: projectApprovalDecisionText(value.title, known) });
   if (value.confirm) return <DecisionCard title={title} projectedLines={lines} decisionLabels={labels} prompt={value.hints} pendingText={value.hints} pending={pending}
     {...(position ? { position } : {})} onDecide={yes => onAnswer(yes ? 'allow' : 'deny')} />;
-  return <Window title={title.spans} body={decisionWindowLines(lines, labels)} hints={value.hints} position={position ?? '{from}-{to}/{total}'}
+  // B5 F10: a result or error window (Enter, q or Esc only close it) is read-only: after a card it never takes the keyboard on its own.
+  return <Window title={title.spans} body={decisionWindowLines(lines, labels)} hints={value.hints} position={position ?? '{from}-{to}/{total}'} readOnly
     onInput={(input, key) => { if (key.return || input === 'q') { onAnswer('close'); return true; } return false; }} onClose={() => onAnswer('close')} />;
 }

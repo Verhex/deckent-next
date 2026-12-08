@@ -25,7 +25,8 @@ const recordedWorkerEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...base, get kind() { return z.literal('message'); }, get role() { return z.enum(['assistant']); }, textBytes: count, get thinking() { return z.boolean(); }, get excerpt() { return text(240); } }),
   z.strictObject({ ...base, get kind() { return z.literal('tool.call'); }, get toolId() { return text(96); }, get name() { return text(64); }, toolClass: workerToolClassSchema,
     get target() { return text(256).nullable(); }, get detail() { return text(240).nullable(); } }),
-  z.strictObject({ ...base, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); }, get status() { return z.enum(['ok', 'error']); }, bytes: count }),
+  z.strictObject({ ...base, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); }, get status() { return z.enum(['ok', 'error']); }, bytes: count,
+    /** B5 item 2: the reason the CLI gave for a failed call (redacted, bounded); absent when it gave none or on older logs. */ get reason() { return text(200).optional(); } }),
   z.strictObject({ ...base, get kind() { return z.literal('usage'); }, tokens }),
   quotaExhaustedSchema.unwrap().extend({ ...base, kind: z.literal('quota-exhausted') }).strict(),
   z.strictObject({ ...base, get kind() { return z.literal('quota'); }, get window() { return text(32); }, get utilization() { return z.number().min(0).max(1); }, get resetsAtMs() { return count.nullable(); }, get status() { return text(32); } }),
@@ -84,7 +85,8 @@ export interface WorkerEventSummary {
   /** True only when an event reported tokens, including explicit zero; absent on older projections. */
   readonly tokenUsageRecorded?: boolean;
   readonly tokens: WorkerTokens; readonly cacheReadRatio: number | null; readonly costUsd: number | null; readonly costBasis: string | null;
-  readonly toolCalls: Readonly<Record<WorkerToolClass, number>>; readonly toolErrors: number; readonly filesTouched: readonly string[];
+  readonly toolCalls: Readonly<Record<WorkerToolClass, number>>; readonly toolErrors: number;
+  /** B5 item 2: the first reasons the CLI gave for failed calls (at most 3); fewer than `toolErrors` when some gave none. */ readonly toolErrorReasons?: readonly string[]; readonly filesTouched: readonly string[];
   readonly messages: number; readonly quota: readonly { readonly window: string; readonly utilization: number }[];
   readonly unmapped: number; readonly dropped: number; readonly events: number;
   /** Models the provider reported for the session (session model-usage keys) and the host verdict, when present. */
@@ -98,12 +100,12 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
   const running = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: null as number | null };
   const files = new Set<string>(), quota = new Map<string, number>();
   let provider: string | null = null, model: string | null = null, ended: Extract<WorkerEvent, { kind: 'session.ended' }> | null = null;
-  let toolErrors = 0, messages = 0, unmapped = 0, dropped = 0, tokenUsageRecorded = false;
+  let toolErrors = 0, messages = 0, unmapped = 0, dropped = 0, tokenUsageRecorded = false; const reasons: string[] = [];
   let verification: WorkerEventSummary['modelVerification'] = null;
   for (const event of events) {
     if (event.kind === 'session.started') { provider = event.provider; model = event.model; }
     else if (event.kind === 'tool.call') { toolCalls[event.toolClass]++; if (event.target && (event.toolClass === 'edit' || event.toolClass === 'write') && files.size < MAX_FILES) files.add(event.target); }
-    else if (event.kind === 'tool.result' && event.status === 'error') toolErrors++;
+    else if (event.kind === 'tool.result' && event.status === 'error') { toolErrors++; if (event.reason && reasons.length < 3) reasons.push(event.reason); }
     else if (event.kind === 'message') messages++;
     else if (event.kind === 'usage') {
       tokenUsageRecorded = true;
@@ -121,7 +123,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
   const prompt = total.input + total.cacheRead + total.cacheWrite;
   return Object.freeze({ provider, model, outcome: ended?.outcome ?? 'running', turns: ended?.turns ?? null, durationMs: ended?.durationMs ?? null,
     apiDurationMs: ended?.apiDurationMs ?? null, tokenUsageRecorded, tokens: Object.freeze({ ...total }), cacheReadRatio: prompt > 0 ? total.cacheRead / prompt : null,
-    costUsd: ended?.costUsd ?? null, costBasis: ended?.costBasis ?? null, toolCalls: Object.freeze(toolCalls), toolErrors,
+    costUsd: ended?.costUsd ?? null, costBasis: ended?.costBasis ?? null, toolCalls: Object.freeze(toolCalls), toolErrors, ...(reasons.length ? { toolErrorReasons: Object.freeze(reasons) } : {}),
     filesTouched: Object.freeze([...files].sort()), messages, quota: Object.freeze([...quota].map(([window, utilization]) => Object.freeze({ window, utilization }))),
     unmapped, dropped, events: events.length, models: ended?.models ?? null, modelVerification: verification });
 }

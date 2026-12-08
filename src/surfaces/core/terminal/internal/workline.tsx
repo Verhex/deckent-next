@@ -21,7 +21,7 @@ import { useConversationSession, type ConversationSessionLabels, type Conversati
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
-import { CardCopyContext, Window, WindowDecideHintContext, WindowLayerIdContext, WindowOpeningContext, WindowNoteContext, QueuedListOpeningContext, PinnedWorkline, WindowFocusHint, useFocusOwner, type WindowNote,
+import { CardCopyContext, Window, WindowDecideHintContext, WindowReadHintContext, WindowLayerIdContext, WindowOpeningContext, WindowNoteContext, QueuedListOpeningContext, PinnedWorkline, WindowFocusHint, useFocusOwner, type WindowNote,
   FullscreenWorkline, ChatViewport, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
   WheelContext, PointerContext, usePointerCopy, CopiedNotice, type PointerSource, type WheelSource } from '#surfaces/core/terminal-window/index.js';
 import { turnRefusal } from './turn-refusal.js';
@@ -54,7 +54,7 @@ export interface WorklineLabels extends WorklineActionLabels {
   /** T3/T4 (Alt+Up, Ctrl+G): the words for a message taken back out of the queue and for an editor that left the draft as it was. */
   readonly handoff?: DraftHandoffLabels;
   readonly hint: string;
-  readonly focus?: { readonly composer: string; readonly window: string; readonly decide?: string };
+  readonly focus?: { readonly composer: string; readonly window: string; readonly decide?: string; readonly read?: string };
   readonly roleUser: string;
   readonly roleAssistant: string;
   readonly runCard: string;
@@ -493,7 +493,9 @@ export function WorklineApp(props: WorklineProps) {
           }
           if (delta.kind === 'approval' && delta.phase === 'requested' && proposed.has(delta.callId)) {
             setPlanning(false); setPlanWait(null);
-            const line = await proposed.get(delta.callId); if (line) delta = { ...delta, preview: `${delta.preview}\n${line}` };
+            // B5 F4 (decision 245): a proposal's card is the plan card /do opens: no tool framing, the plan's own summary first.
+            const line = await proposed.get(delta.callId), { tool, target, ...plan } = delta; void tool; void target;
+            delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
           if (delta.kind === 'message') appended.push(delta.message);
@@ -1022,9 +1024,9 @@ export function WorklineApp(props: WorklineProps) {
     <DecisionArmLabelsContext.Provider value={labels.decisionArm ?? NEUTRAL_ARM_LABELS}>
     <HumanTextContext.Provider value={props.knownSecrets}>
     <WindowNoteContext.Provider value={argumentNote}>
-    <WindowDecideHintContext.Provider value={labels.focus?.decide}>
+    <WindowDecideHintContext.Provider value={labels.focus?.decide}><WindowReadHintContext.Provider value={labels.focus?.read}>
     {layout}
-    </WindowDecideHintContext.Provider>
+    </WindowReadHintContext.Provider></WindowDecideHintContext.Provider>
     </WindowNoteContext.Provider>
     </HumanTextContext.Provider>
     </DecisionArmLabelsContext.Provider>

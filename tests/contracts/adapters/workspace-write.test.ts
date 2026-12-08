@@ -51,6 +51,20 @@ describe.skipIf(process.platform !== 'linux')('workspace write (T-L4 slice 2)', 
       expect(await resolveWritable(scope, path)).toMatchObject({ ok: false, error });
     }
     expect(await resolveWritable(scope, `${root}/src/a.ts`)).toEqual({ ok: true, rel: 'src/a.ts', parentRel: 'src', name: 'a.ts' });
+    // F1 (B5): write_file under missing folders plans them (none through a link, none denied); the effect makes exactly the decided ones.
+    expect(await planWorkspaceEdit(scope, 'write_file', { path: 'notes/deep/first.txt', content: 'hi\n' })).toMatchObject({ ok: true, rel: 'notes/deep/first.txt',
+      beforeVersion: ABSENT_FILE_VERSION, folders: ['notes', 'notes/deep'], added: 1 });
+    for (const path of ['inner/new/x.ts', 'linked/new/x.ts', '.git/new/x']) expect(await planWorkspaceEdit(scope, 'write_file', { path, content: 'x' }), path).toMatchObject({ ok: false });
+    expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'notes/x.ts', old_string: 'a', new_string: 'b' })).toMatchObject({ ok: false, error: 'parent-not-found' });
+    const journal = join(root, '..', `${root.split('/').at(-1)}-fj`); roots.push(journal);
+    const target = new WorkspaceFileTarget(scope, journal), write = (key: string, input: Record<string, unknown>) => target.apply({ target: ref('notes/deep/first.txt'),
+      operation: { id: 'workspace.file.write', version: 1 }, idempotencyKey: key.repeat(64), expectedVersion: ABSENT_FILE_VERSION, input });
+    expect(await target.observe(ref('notes/deep/first.txt'))).toEqual({ version: ABSENT_FILE_VERSION });
+    await expect(write('c', { content: 'hi\n' })).rejects.toMatchObject({ code: 'EFFECT_TARGET_REJECTED' });
+    await expect(write('d', { content: 'hi\n', folders: ['notes'] })).rejects.toMatchObject({ code: 'EFFECT_TARGET_REJECTED' });
+    await expect(readdir(root)).resolves.not.toContain('notes');
+    expect(await write('e', { content: 'hi\n', folders: ['notes', 'notes/deep'] })).toEqual({ version: fileContentVersion(Buffer.from('hi\n')) });
+    expect([await readFile(join(root, 'notes', 'deep', 'first.txt'), 'utf8'), (await stat(join(root, 'notes'))).mode & 0o777]).toEqual(['hi\n', 0o755]);
     await writeFile(join(root, 'src', 'bin.dat'), Buffer.from([0xff, 0xfe, 0x00]));
     expect(await planWorkspaceEdit(scope, 'edit_file', { path: 'src/bin.dat', old_string: 'x', new_string: 'y' })).toMatchObject({ ok: false, error: 'not-utf8-text' });
   });

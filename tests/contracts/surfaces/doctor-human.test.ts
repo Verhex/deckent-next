@@ -69,10 +69,14 @@ describe('doctor rows (pure)', () => {
     expect.soft([parked('HEADLESS_CREDITS_REQUIRED', 'en'), parked('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([
       'Run run-fixture is parked (HEADLESS_CREDITS_REQUIRED). The subscription asks for extra credits for this request.',
       'run-fixture işi beklemede (HEADLESS_CREDITS_REQUIRED). Abonelik bu istek için ek kredi istiyor.']);
-    // B3: an attempt whose outcome is unknown keeps the pool slot; no step frees it yet, so the row names where to see it, not "inspect" again.
+    // B3/246a: an attempt whose outcome is unknown keeps the pool slot until the person's cancel proves the worker ended; the row names that step.
     const held = doctorChecks(report, facts({ scopeId: 's', stuckRuns: [{ runId: 'run-fixture', code: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', unknownAttempt: true }] }), 'en').find(row => row.id === 'work.stuckRun');
-    expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot and nothing frees it yet (see the lost-worker row).",
-      next: 'deckent runtime describe' });
+    expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot until `deckent run cancel` proves the worker has ended (a Run started before this version keeps it).",
+      next: 'deckent run cancel --scope s --id run-fixture' });
+    // 246a: a slot freed on the proof is its own row: the outcome stays unknown and nothing is retried; no cancel step any more.
+    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: ['run-released'] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
+      text: "Run run-released: its worker is proven gone and its pool slot was freed, but the attempt's outcome is unknown; nothing is retried. A person decides what happens next.",
+      next: 'deckent run inspect --scope s --id run-released' });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();
@@ -1004,6 +1008,10 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   const waiting = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, approvalsWaiting: 1 });
   expect(doctorReadinessChecks(waiting, doctorChecks(report, waiting, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
     text: 'First worker is not ready (your approval is waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
+  // Law 5: a full pool names the Run that holds the slot and the cancel step, never only "waiting for a pool slot" (a held Run that is running).
+  const held = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, scopeId: 's', slotHolders: ['4935eefb9324204a9ebb'] });
+  expect(doctorReadinessChecks(held, doctorChecks(report, held, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
+    text: expect.stringContaining('waiting for a pool slot held by Run 4935eefb; free it by cancelling that Run'), next: 'deckent run cancel --scope s --id 4935eefb' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {

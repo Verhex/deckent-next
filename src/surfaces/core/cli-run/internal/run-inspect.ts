@@ -15,7 +15,7 @@ const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale
 
 type TaskView = RunView['tasks'][number];
 type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
-type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; tool?: string; denied?: true; resource?: string }>;
+type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; expiresAt?: number; tool?: string; denied?: true; resource?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
   const phases: Readonly<Record<TaskView['phase'], () => string>> = {
@@ -60,7 +60,11 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
       // A5 #14: a denied call names itself; the worker's claims above may report it as a passed check, but it never ran.
       if (row.denied) return t('cli.run.inspect.approvalDenied', { tool: row.tool ?? '-', approval, command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale);
-      return row.expired ? t('cli.run.inspect.approvalExpired', { approval }, locale) : t('cli.run.inspect.approvalUnanswered', { approval }, locale); }) : []),
+      // B5/A5: an approval closed before its deadline was retired because its worker ended (killed, crashed), not because it expired; only a Run
+      // that parked after the deadline shows a real expiry. When the record cannot tell (no park time or deadline), the worker ended without a result.
+      const expiredFirst = row.expiresAt !== undefined && run.state.kind === 'parked' && run.state.since >= row.expiresAt;
+      return !row.expired ? t('cli.run.inspect.approvalUnanswered', { approval }, locale) : expiredFirst ? t('cli.run.inspect.approvalExpired', { approval }, locale)
+        : t('cli.run.inspect.workerEndedFirst', { approval }, locale); }) : []),
     // A5 #14: on a task that did not fail (accepted), a denied call is a note beside the claims, not the cause.
     ...(task.phase !== 'failed' ? approvals.filter(row => row.taskId === task.id && row.denied).map(row => t('cli.run.inspect.approvalDeniedNote', { tool: row.tool ?? '-',
       approval: verbose ? row.approvalId : shownId(row.approvalId), command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale)) : []),
@@ -76,12 +80,15 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     ...delivery,
     ...(task.agent ? renderTaskAgentLines(task.agent, locale) : []),
     ...(models ?? []).filter(model => model.taskId === task.id).map(model => t('cli.run.inspect.model', {
-      attempt: model.attemptId ? (verbose ? model.attemptId : shownId(model.attemptId)) : '—', line: renderWorkerModelLine(model, locale) }, locale)),
+      attempt: model.attemptId ? (verbose ? model.attemptId : shownId(model.attemptId)) : '—', line: renderWorkerModelLine(model, locale) }, locale)
+      // B5 item 2: failed tool calls with the CLI's own reasons (worker-reported), or that it gave none.
+      + (model.toolErrors ? `\n    ${t('cli.run.inspect.toolErrors', { count: model.toolErrors.count, reasons: [...model.toolErrors.reasons.map(reason => terminalSafeText(reason)),
+        ...(model.toolErrors.reasons.length < model.toolErrors.count ? [t('cli.task.transcript.toolErrorNoReason', {}, locale)] : [])].join(' · ') }, locale)}` : '')),
     ...(task.handoffs ?? []).map(receipt => (receipt.kind === 'workspace-started-from-patch'
       ? t('cli.run.inspect.workspaceStartedFromPatch', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale)
       : t('cli.run.inspect.handoffReceived', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale))),
     ...(task.configExclusions ? exclusionLines(task.configExclusions, locale, verbose) : []),
-    ...(task.unresolvedEffects ? [t('cli.run.inspect.unresolved', {}, locale), unresolvedRecoveryText(run.recoveryMode, locale)] : []),
+    ...(task.unresolvedEffects ? [task.custodyDisposition === 'released' ? t('cli.run.inspect.unresolvedReleased', {}, locale) : t('cli.run.inspect.unresolved', {}, locale), unresolvedRecoveryText(run.recoveryMode, locale)] : []),
     ...(verbose && task.acceptance ? [renderAcceptanceLine(task.acceptance, locale)] : []),
     ...(verbose ? [t('cli.run.inspect.profile', { profile: task.profile.id, version: task.profile.version, criteria: task.acceptanceCriteria.join(', ') }, locale)] : []),
   ];
@@ -142,7 +149,9 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
     ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
-    !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
+    !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale)
+      // 246a: the person's cancel freed the slot on a machine proof; the outcome stays unknown (the task line says so).
+      : run.tasks.some(task => task.custodyDisposition === 'released') ? t('cli.run.inspect.cancelReleased', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),
     ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose, approvals)),
     ...(verbose ? [

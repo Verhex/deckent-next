@@ -191,6 +191,25 @@ export async function deleteWorkspaceFile(scope: WorkspaceScope, target: Extract
 }
 
 /**
+ * F1 (B5): the folders missing above a write target (outermost first), each opened from the workspace root with no link followed:
+ * [] when the parent exists; null when a component is denied, is not a real directory (a symlink included) or cannot be opened, or
+ * when a missing one is a write-floor name (Astra 2182 R3: no edit tool makes a floor-named directory, card or not).
+ */
+export async function missingWorkspaceParents(scope: WorkspaceScope, rel: string): Promise<string[] | null> {
+  const segments = posix.dirname(rel) === '.' ? [] : posix.dirname(rel).split('/'), missing: string[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const directory = segments.slice(0, i + 1).join('/');
+    if (scope.denied(directory) || scope.denied(`${directory}/`)) return null;
+    if (missing.length) { if (isDirectoryWriteApprovalFloored(directory)) return null; missing.push(directory); continue; }
+    const existing = await scope.open(directory, 'dir');
+    if (existing.ok) { await existing.handle.close(); continue; }
+    if (existing.error !== 'not-found' || isDirectoryWriteApprovalFloored(directory)) return null;
+    missing.push(directory);
+  }
+  return missing;
+}
+
+/**
  * SHELL-OVERLAY: creates the missing directories above `rel` (a workspace-relative file path) one component at a time, each from its
  * opened parent (no link followed), with `modeOf(directoryRel)`. A denied component, a component that exists but is not a real
  * directory, or a parent that moved refuses (false); nothing above the first missing component is touched. The missing directories are

@@ -227,7 +227,10 @@ describe('work surface: approvals', () => {
     // SLASH-WINDOWS I-1: a typed reference selects nothing; the picker opens as for the bare command.
     await view.type('/approvals ap-2\r'); await view.card('> A-ITEM 1 ap-1', 'picker');
     expect(fake.decisions).toEqual([]); await view.type('\r'); await view.card('Approval: ap-1', 'card');
-    await view.type('y'); await view.card('ERR:APPROVAL_CONFLICT', 'failed decision window'); view.stdin.write('\u001B');
+    // B5 F10: the failed-decision window is read-only and opened right after the card: typing reaches the composer; Ctrl+O, then Esc closes it.
+    await view.type('y'); await view.card('ERR:APPROVAL_CONFLICT', 'failed decision window'); await settle(40); view.stdin.write('next request');
+    await until(() => view.frame().includes('next request'), 'typed text in the composer'); expect(view.frame()).toContain('ERR:APPROVAL_CONFLICT');
+    view.stdin.write('\u000f'); await settle(40); view.stdin.write('\u001B');
     await until(() => view.frame().includes('◆ deckent system') && !view.frame().includes(work.live!.hints), 'one system result');
   });
 

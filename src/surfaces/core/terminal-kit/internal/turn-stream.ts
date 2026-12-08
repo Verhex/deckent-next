@@ -54,6 +54,8 @@ export type TurnDelta =
   /** A tool call waits for the owner's decision (T-L4): the surface shows a decision card; the approval binds the exact call. */
   | { readonly kind: 'approval'; readonly phase: 'requested'; readonly callId: string; readonly approvalId: string; readonly revision: number;
     readonly summary: string; readonly preview: string; readonly expiresAt: number;
+    /** B5 F4: a chat proposal's Run plan card (set by the terminal for its own proposal calls): framed like /do's, no tool risk or undo. */
+    readonly plan?: true;
     /** The standing scopes the service offers on this card (v17; absent on every v16 service) and exactly what they cover. */
     readonly standing?: { readonly scopes: readonly ('session' | 'always')[]; readonly pattern: string };
     /** v19 (B1): the turn's one-time capability (forwarded by the card's y, never shown), the card's risk (null: not declared) and required assurance. */

@@ -69,7 +69,7 @@ describe.skipIf(process.platform !== 'linux')('worker live line from a real work
     const [worker] = await f.inspect();
     expect(worker?.live).toMatchObject({ phase: 'finished', outcome: 'success', eventsTruncated: true });
     const text = formatWorkerLine(worker!, workSurfaceLabels('tr').workerLine).text;
-    expect(text).toContain('bitti (işçi bildirdi)');
+    expect(text).toContain('oturum bitti (işçinin bildirimi; görev sonucu ayrıca belirlenir)');
     expect(text).toContain('olaylar kırpıldı');
   });
 

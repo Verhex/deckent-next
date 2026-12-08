@@ -48,7 +48,9 @@ export class DispatchApplication {
     const observation = this.resources?.start(request, this.supervisor);
     let result;
     // S6R-1: the created container id is durable before the worker starts; a refusal (fenced, conflicting) starts nothing.
-    const hooks = this.store.retainDispatchContainer ? { created: async (id: string) => { await this.store.retainDispatchContainer!(claim, id); } } : undefined;
+    const hooks = { ...(this.store.retainDispatchContainer ? { created: async (id: string) => { await this.store.retainDispatchContainer!(claim, id); } } : {}),
+      // 246a: a native worker's launcher incarnation is durable at spawn (its later termination proof frees the slot of an unknown outcome).
+      ...(this.store.retainDispatchWorker ? { spawned: async (worker: NonNullable<DispatchRecord['worker']>) => { await this.store.retainDispatchWorker!(claim, worker); } } : {}) };
     try { result = sandboxResultSchema.parse(await this.supervisor.execute(request, signal, hooks)); }
     finally { observation?.stop(); }
     if (result.worker) await this.store.retainDispatchWorker?.(claim, result.worker);

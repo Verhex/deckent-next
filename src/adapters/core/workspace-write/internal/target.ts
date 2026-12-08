@@ -9,7 +9,7 @@ import type { AgentToolSpec, EffectTargetRef, OperationDescriptor } from '#domai
 import { EffectTargetError, type EffectApplyRequest, type EffectTarget } from '#engine/index.js';
 import type { WorkspaceScope } from '#adapters/core/workspace-read/index.js';
 import { ABSENT_FILE_VERSION, EMPTY_DIRECTORY_VERSION, WORKSPACE_WRITE_MAX_FILE_BYTES, WorkspaceWriteError, deleteWorkspaceFile, fileContentVersion, readWritableDirectory,
-  readWritableFile, removeWorkspaceDirectory, resolveWritable,
+  readWritableFile, removeWorkspaceDirectory, resolveWritable, writablePath, missingWorkspaceParents, ensureWorkspaceParents,
   temporaryPresent, writeAttemptTemporary, writeWorkspaceFile, type WritablePath, type WritePhase } from './files.js';
 import { unifiedDiff } from './diff.js';
 import { isWriteApprovalFloored } from './floor.js';
@@ -28,7 +28,8 @@ export const WORKSPACE_FILE_WRITE_OPERATION = Object.freeze({ schemaVersion: 1 a
   targetKind: WORKSPACE_FILE_TARGET_KIND, effectClass: 'write' as const, approval: 'policy' as const, precondition: 'record-version' as const,
   compensation: null, inputMaxBytes: 1_048_576 });
 
-const inputSchema = z.strictObject({ content: z.string() });
+/** F1 (B5): `folders` are the missing folders the decision saw above the file (outermost first); only those are created, before the write. */
+const inputSchema = z.strictObject({ content: z.string(), folders: z.array(persistedString(z.string().min(1).max(4096))).min(1).max(64).optional() });
 /**
  * SHELL-OVERLAY: one entry of a sandbox write set (the same `workspace.file.write@1`, a target-internal input form): write the bytes the
  * sandboxed command left in the overlay upper directory at `ref.id` (verified against `digest`, permission bits `mode`), or remove the file.
@@ -84,6 +85,13 @@ export class WorkspaceFileTarget implements EffectTarget {
       readonly writeSet?: { readonly upper: string } } = {}) {}
   private get maxBytes() { return this.options.maxFileBytes ?? WORKSPACE_WRITE_MAX_FILE_BYTES; }
   identity() { return `workspace-file:${this.scope.root}`; }
+  /** F1 (B5): a file whose parent chain ends in missing folders (none denied, none a link) reads `absent`; null otherwise. */
+  private async unparented(ref: EffectTargetRef) {
+    const target = writablePath(this.scope, ref.id);
+    if (!target.ok || target.rel !== ref.id || (await resolveWritable(this.scope, ref.id)).ok) return null;
+    const missing = await missingWorkspaceParents(this.scope, target.rel);
+    return missing?.length ? missing : null;
+  }
   private async writable(ref: EffectTargetRef) {
     const target = await resolveWritable(this.scope, ref.id);
     if (!target.ok || target.rel !== ref.id) throw new EffectTargetError('EFFECT_TARGET_REJECTED');
@@ -113,10 +121,13 @@ export class WorkspaceFileTarget implements EffectTarget {
     const directory = await open(this.journalDirectory, constants.O_RDONLY | constants.O_DIRECTORY);
     try { await directory.sync(); } finally { await directory.close(); }
   }
-  async observe(ref: EffectTargetRef) { return { version: await this.version(await this.writable(ref)) }; }
-  private async change(request: EffectApplyRequest): Promise<{ readonly bytes: Buffer | null; readonly mode?: number; readonly directory?: true } | null> {
+  async observe(ref: EffectTargetRef) {
+    if (!this.options.writeSet && await this.unparented(ref)) return { version: ABSENT_FILE_VERSION };
+    return { version: await this.version(await this.writable(ref)) };
+  }
+  private async change(request: EffectApplyRequest): Promise<{ readonly bytes: Buffer | null; readonly mode?: number; readonly directory?: true; readonly folders?: readonly string[] } | null> {
     const edit = inputSchema.safeParse(request.input);
-    if (edit.success) return { bytes: Buffer.from(edit.data.content, 'utf8') };
+    if (edit.success) return { bytes: Buffer.from(edit.data.content, 'utf8'), ...optionalField('folders', edit.data.folders) };
     const entry = writeSetInputSchema.safeParse(request.input), upper = this.options.writeSet?.upper;
     if (!entry.success || !upper) return null;
     if (entry.data.writeSet.change === 'rmdir') return request.expectedVersion === EMPTY_DIRECTORY_VERSION ? { bytes: null, directory: true } : null;
@@ -129,6 +140,14 @@ export class WorkspaceFileTarget implements EffectTarget {
     if (!change || request.expectedVersion === null) throw new EffectTargetError('EFFECT_TARGET_REJECTED');
     const bytes = change.bytes;
     if (bytes && bytes.length > this.maxBytes) throw new EffectTargetError('EFFECT_TARGET_REJECTED');
+    // F1 (B5): exactly the decided missing folders are made (one component at a time, no link followed); any other missing one refuses.
+    const missing = change.folders && request.expectedVersion === ABSENT_FILE_VERSION ? await this.unparented(request.target) : null;
+    if (missing) {
+      const decided = new Set(change.folders), mode = this.options.createMode === undefined ? 0o755 : (this.options.createMode | 0o100) & 0o700;
+      if (!missing.every(folder => decided.has(folder)) || !await ensureWorkspaceParents(this.scope, request.target.id, () => mode, folder => decided.has(folder))) {
+        throw new EffectTargetError('EFFECT_TARGET_REJECTED');
+      }
+    }
     const target = await this.writable(request.target);
     // A stale precondition is refused before anything is journaled, so it leaves no trace a later lookup could misread.
     if (await this.version(target) !== request.expectedVersion) throw new EffectTargetError('EFFECT_TARGET_PRECONDITION');
@@ -213,7 +232,9 @@ export const WORKSPACE_EDIT_TOOL_SPECS: readonly AgentToolSpec[] = Object.freeze
 ]);
 
 export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; readonly beforeVersion: string; readonly after: string; readonly preview: string;
-  readonly added: number; readonly removed: number } | { readonly ok: false; readonly error: string };
+  readonly added: number; readonly removed: number;
+  /** F1 (B5): folders a write_file creates above the file (outermost first); absent when the parent exists. */ readonly folders?: readonly string[] }
+  | { readonly ok: false; readonly error: string };
 
 /**
  * The file change an edit call proposes, computed from the file as it is now: its version (the write's precondition), the new
@@ -221,9 +242,14 @@ export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; reado
  */
 export async function planWorkspaceEdit(scope: WorkspaceScope, tool: string, args: Record<string, unknown>,
   maxFileBytes = WORKSPACE_WRITE_MAX_FILE_BYTES): Promise<WorkspaceEditPlan> {
-  const target = await resolveWritable(scope, args['path']);
+  let target = await resolveWritable(scope, args['path']), folders: string[] = [];
+  // F1 (B5): a new file under missing folders is planned with those folders (none denied, none a link), like every edit tool does.
+  if (!target.ok && target.error === 'parent-not-found' && tool === 'write_file') {
+    const path = writablePath(scope, args['path']), missing = path.ok ? await missingWorkspaceParents(scope, path.rel) : null;
+    if (path.ok && missing?.length) { target = path; folders = missing; }
+  }
   if (!target.ok) return withToolErrorClass({ ok: false as const, error: target.error }, toolErrorClass(target) === 'limit' ? 'limit' : 'ordinary');
-  const current = await readWritableFile(scope, target, maxFileBytes);
+  const current = folders.length ? { ok: true as const, version: ABSENT_FILE_VERSION, bytes: null } : await readWritableFile(scope, target, maxFileBytes);
   if (!current.ok) return withToolErrorClass({ ok: false as const, error: current.error }, toolErrorClass(current));
   let before: string | null = null;
   if (current.bytes) {
@@ -248,5 +274,5 @@ export async function planWorkspaceEdit(scope: WorkspaceScope, tool: string, arg
   const trim = (before === null || before.endsWith('\n')) && after.endsWith('\n');
   const preview = unifiedDiff(target.rel, trim ? before?.slice(0, -1) ?? null : before, trim ? after.slice(0, -1) : after), lines = preview.split('\n').slice(2);
   return { ok: true, rel: target.rel, beforeVersion: current.version === ABSENT_FILE_VERSION ? ABSENT_FILE_VERSION : current.version, after, preview,
-    added: lines.filter(line => line.startsWith('+')).length, removed: lines.filter(line => line.startsWith('-')).length };
+    added: lines.filter(line => line.startsWith('+')).length, removed: lines.filter(line => line.startsWith('-')).length, ...(folders.length ? { folders } : {}) };
 }

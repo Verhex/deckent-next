@@ -102,7 +102,7 @@ export async function workerApprovalsLeft(list: (input: unknown) => Promise<unkn
     const subject = approvalSubject(record.request), tool = 'tool' in subject && typeof subject.tool === 'string' ? subject.tool : undefined;
     // A5 #14: a denied call is part of the Run's record too (it never ran); an allowed one is not a cause.
     const denied = record.status === 'decided' && record.decision?.decision === 'deny', resource = 'resource' in subject && typeof subject.resource === 'string' ? subject.resource : undefined;
-    return origin?.identity.runId === runId && (record.status !== 'decided' || denied) ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !denied && !isPending(record, now),
+    return origin?.identity.runId === runId && (record.status !== 'decided' || denied) ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !denied && !isPending(record, now), expiresAt: record.request.expiresAt,
       ...(tool ? { tool } : {}), ...(denied ? { denied: true as const, ...(resource ? { resource } : {}) } : {}) }] : []; });
 }
 /** A5: a worker's pending tool approvals in a scope (origin `worker-tool-call`, the same records `run inspect` reads); doctor names them. */

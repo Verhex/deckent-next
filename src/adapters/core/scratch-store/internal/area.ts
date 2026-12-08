@@ -241,7 +241,8 @@ async function openHeld(root: string, key: string, limits: ScratchLimits, custod
       // The write travels as the effect's input: its encoded form (content plus JSON escaping) must fit the catalog bound too.
       if (encoded > SCRATCH_FILE_WRITE_OPERATION.inputMaxBytes) return quotaRefusal(`write: ${encoded} > ${SCRATCH_FILE_WRITE_OPERATION.inputMaxBytes} encoded bytes`);
       let planned = await planWorkspaceEdit(scope, 'write_file', { path: args['path'], content }, limits.writeMaxBytes);
-      if (!planned.ok && planned.error === 'parent-not-found') planned = await planIntoNewDirectories(scope, args['path'], content);
+      // F1 (B5): the scratch target makes its own directories; the project area's decided folder list never rides a scratch write.
+      if ((!planned.ok && planned.error === 'parent-not-found') || (planned.ok && planned.folders)) planned = await planIntoNewDirectories(scope, args['path'], content);
       return planned.ok ? await quotaCheck(base, planned.rel, bytes) ?? planned : planned;
     },
     floored: () => false, targetId: (rel: string) => `${key}/${rel}`, target: (journal: string) => new ScratchFileTarget(base, journal),

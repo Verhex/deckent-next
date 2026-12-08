@@ -114,9 +114,16 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const holding = { ...view('u', { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 0, deadline: 1 },
         [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
       expect(items(labels, [{ run: holding, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['parked']} · ${labels.jobs!.parkReasons!['progression-failed']} · ${labels.jobs!.unknownAttempt}`);
-      // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, that nothing frees the slot yet.
+      // 246a: released on the proof: the slot is free and the state says the outcome stays unknown.
+      const freed = { ...holding, state: { kind: 'running' }, tasks: [{ ...holding.tasks[0]!, phase: 'reconciling', custodyDisposition: 'released' }], pool: { poolId: 'w', occupancy: { execution: 0, inFlight: 0 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: freed, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.releasedUnknown!);
+      // Law 5: a running Run that holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
+      const holdingRun = { ...freed, tasks: [{ ...holding.tasks[0]!, phase: 'active' }], pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: holdingRun, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['running']} · ${labels.jobs!.holdsSlot}`);
+      expect(items(labels, [{ run: { ...holdingRun, cancellationRequested: true }, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.cancelHeld!);
+      // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, how the person's cancel frees the slot (246a).
       const told = runParkText(holding, labels.jobs!)!;
-      expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent runtime describe'); expect(told).not.toContain('run cancel');
+      expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent run cancel --scope'); // 246a
       expect(runParkText(held, labels.jobs!)).toBeNull();
       // A4: a dependency-failed park (task check rejected) says its typed cause and the close step in the conversation.
       const checkFailed = view('c', { kind: 'parked', reason: 'dependency-failed', since: 0, deadline: 1 }, [{ id: 'check', kind: 'k', phase: 'failed', dependencies: [], acceptanceCriteria: [], taskBrief: brief('CHECK'),

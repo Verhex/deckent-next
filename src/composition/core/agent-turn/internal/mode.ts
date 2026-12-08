@@ -97,7 +97,8 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
     return 'read';
   };
   const withAudit = <T>(work: (audit: AuditApplication) => T) => withAgentAudit(context, work);
-  const callSummary = (tool: AgentToolSpec, args: Record<string, unknown>) => recordAuditSummary(tool.toolClass === 'edit' ? { kind: 'edit' as const, path: edits(tool.name)?.target(tool.name, args) ?? '' }
+  const callSummary = (tool: AgentToolSpec, args: Record<string, unknown>) => recordAuditSummary(tool.toolClass === 'edit' ? { kind: 'edit' as const, path: edits(tool.name)?.target(tool.name, args) ?? '',
+      ...(edits(tool.name)?.folders(tool.name, args).length ? { folders: [...edits(tool.name)!.folders(tool.name, args)] } : {}) }
     : mcps(tool) ? { kind: 'mcp' as const, tool: (mcp?.display(tool.name) ?? tool.name), argsDigest: agentToolArgumentsDigest(tool.name, args) }
     : fetches(tool) ? { kind: 'fetch' as const, host: hostOf(args), argsDigest: agentToolArgumentsDigest(tool.name, args) }
     : { kind: 'shell' as const, head: String(args['command'] ?? ''), argsDigest: agentToolArgumentsDigest(tool.name, args) }, knownSecrets);

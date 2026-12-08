@@ -390,6 +390,8 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     // D1 (owner 245): the refused routing is not a silent dead end: one deterministic line names /do with the request.
     expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/Planning in this turn failed; run `\/do [^`]+` to plan it as a worker task\./u);
   }
+  // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
+  if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);
   if (decision === 'allow' || decision === 'deny') {
     const restarted = createHost(), replayEvents: AgentTurnStreamEvent[] = [];
     try {

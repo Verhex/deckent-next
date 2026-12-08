@@ -20,7 +20,8 @@ export interface LostDispatchObserver {
   createdAbsence?(record: DispatchRecord): Promise<Readonly<{ kind: 'created-container-absent'; containerId: string }> | null>;
 }
 type Recorder = (store: AuditStore) => { record(event: unknown): AuditRecord };
-/** Internal reconciliation entry; no manual release command, heartbeat inference or automatic retry. */
+/** Internal reconciliation entry: a release only on a machine proof (246a: the supervisor's own termination observation, never a caller proof or a
+ * manual command); no heartbeat inference or automatic retry. */
 export class LostDispatchApplication {
   constructor(private readonly store: LostDispatchStore & RunBoundDispatchStore, private readonly verifier: PrincipalVerifier,
     private readonly authorization: DispatchIdentityAuthorization, private readonly observer: LostDispatchObserver,

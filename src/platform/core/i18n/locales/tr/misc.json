@@ -704,7 +704,7 @@
   "error.BRAIN_SAME_TURN_REFUSED": "Bu sohbet turunda plan tamamlanamadı. Bu öneriyle iş başlatılmadı. İsteğinizi sohbette yeniden yazın veya ayrı bir plan için /do kullanın.",
   "brain.sameTurn.readRefused": "Sistem bu sohbetin kayıtlı yanıtına erişimi doğrulayamadı. Plan onaya sunulmadı ve iş başlamadı. Ayrı bir plan istemek için /do kullanın.",
   "brain.sameTurn.prepared": "Bu sohbet için planlama bilgileri hazırlandı.",
-  "brain.sameTurn.admitted": "İş kabul edildi. /tasks üzerinden takip edebilirsiniz.",
+  "brain.sameTurn.admitted": "İş başladı (Run {run}). /tasks üzerinden takip edin; görevin sonucu işçi bitince belirlenir.",
   "brain.sameTurn.declined": "Planı reddettiniz. İş başlamadı.",
   "brain.sameTurn.refusedDo": "Bu turda planlama başarısız oldu; işçi işi olarak planlamak için `/do {request}` çalıştırın.",
   "brain.sameTurn.author": "{provider} sağlayıcısındaki {model}, bu planı bu sohbetin abonelik girişiyle hazırladı.",

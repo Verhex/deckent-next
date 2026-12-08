@@ -54,7 +54,9 @@ export const auditPrincipalSchema = z.strictObject({ issuer: identitySchema, sub
  * an MCP call its `mcp:<server>/<tool>` name and the argument digest (additive members, schema version 1 unchanged).
  */
 export const auditSummarySchema = z.discriminatedUnion('kind', [
-  z.strictObject({ get kind() { return z.literal('edit'); }, get path() { return persistedString(z.string().min(1).max(4096)); } }),
+  z.strictObject({ get kind() { return z.literal('edit'); }, get path() { return persistedString(z.string().min(1).max(4096)); },
+    /** F1 (B5): folders the write created above the file (outermost first); absent on older records and when none. */
+    get folders() { return z.array(persistedString(z.string().min(1).max(4096))).min(1).max(64).optional(); } }),
   z.strictObject({ get kind() { return z.literal('shell'); }, get head() { return persistedString(z.string().min(1).max(AUDIT_SHELL_HEAD_MAX_CHARS)); }, argsDigest: digest }),
   /** An MCP tool call (MCP-CLIENT): the tool as the owner names it (`mcp:<server>/<tool>`) and the argument digest, never the arguments. */
   z.strictObject({ get kind() { return z.literal('mcp'); }, get tool() { return persistedString(z.string().min(1).max(AUDIT_SHELL_HEAD_MAX_CHARS)); }, argsDigest: digest }),

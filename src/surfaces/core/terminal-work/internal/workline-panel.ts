@@ -92,7 +92,7 @@ function createWorklinePanel(context: TerminalLocalContext, sessions: Conversati
             ...(delta.decisionCapability ? { decisionCapability: delta.decisionCapability } : {}), ...(delta.risk !== undefined ? { risk: delta.risk } : {}),
             ...(delta.requiredAssurance ? { requiredAssurance: delta.requiredAssurance } : {}), ...(delta.undo ? { undo: delta.undo } : {}), ...(delta.posture ? { posture: delta.posture } : {}),
             ...(delta.call ? { call: delta.call } : {}), ...(delta.previewCut ? { previewCut: delta.previewCut } : {}), ...(delta.rule ? { rule: delta.rule } : {}),
-            ...(delta.tool ? { tool: delta.tool, target: delta.target ?? null } : {}), createdAt: Date.now() };
+            ...(delta.tool ? { tool: delta.tool, target: delta.target ?? null } : {}), ...(delta.plan ? { plan: true as const } : {}), createdAt: Date.now() };
           cards.set(handle, { view, unknown: () => { execution.onApprovalSettled({ ...view, outcome: 'unsettled' }); }, presentation: { kind: 'approval', approval, remaining: 0, preview: delta.preview, ...(delta.standing ? { standing: delta.standing } : {}) } });
           if (!execution.onApproval(view)) { cards.delete(handle); return false; }
           calls.set(delta.callId, view); return true;

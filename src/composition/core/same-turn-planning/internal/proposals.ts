@@ -167,7 +167,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       if (!result.run) throw new CodedError('BRAIN_SAME_TURN_REFUSED');
     }
     input.emit({ kind: 'work', callId, phase: 'admitted', runId: result.run.runId });
-    return t('brain.sameTurn.admitted', {}, input.locale);
+    return t('brain.sameTurn.admitted', { run: result.run.runId.slice(0, 8) }, input.locale);
   }
   async function finishSameTurn(parentSignal: AbortSignal) {
     try { const said = await completeSameTurn(parentSignal); sameTurnIntent = null; return said; }

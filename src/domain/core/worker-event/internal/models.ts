@@ -56,6 +56,8 @@ export interface WorkerModelView {
   readonly reasoningEffort?: WorkerEffort;
   readonly provider: WorkerProvider; readonly evidenceCapability: ModelUsageEvidence; readonly requested: WorkerModelPin; readonly init: string | null; readonly usage: readonly string[] | null;
   readonly verdict: WorkerModelVerdict; readonly unexpected: readonly string[]; readonly evidence: WorkerModelEvidence;
+  /** B5 item 2: failed tool calls and the reasons the CLI gave (worker-reported evidence); absent when none failed. */
+  readonly toolErrors?: Readonly<{ count: number; reasons: readonly string[] }>;
 }
 /** Pure projection. A sealed log without a host verdict (no session end, provider without usage) or an invalid one is `unverified`;
  * unsealed evidence is `pending`. */
@@ -65,5 +67,6 @@ export function viewWorkerModels(input: Readonly<{ provider: WorkerProvider; pin
   const visible = input.evidence === 'denied' || input.evidence === 'invalid' ? null : input.summary;
   return Object.freeze({ ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), provider: input.provider, evidenceCapability: input.evidenceCapability, requested: input.pin, init: visible?.model ?? null, usage: visible?.models ?? null,
     verdict: sealed ? verification?.status ?? 'unverified' : input.evidence === 'invalid' ? 'unverified' : 'pending',
-    unexpected: verification?.unexpected ?? Object.freeze([]), evidence: input.evidence });
+    unexpected: verification?.unexpected ?? Object.freeze([]), evidence: input.evidence,
+    ...(visible?.toolErrors ? { toolErrors: Object.freeze({ count: visible.toolErrors, reasons: visible.toolErrorReasons ?? Object.freeze([]) }) } : {}) });
 }

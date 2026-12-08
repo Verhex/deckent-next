@@ -213,7 +213,8 @@ describe('the single approval card after Sol 2234', () => {
     expect(view.stdout.frame).not.toContain('R-PEER');
     // Esc denies; this fixture's decide port throws, so the failure shows in its own window (SW-2), which Esc closes into the one system line.
     view.stdin.write('\u001b'); await until(() => view.stdout.frame.includes('ERR:unused') && !view.stdout.frame.includes(DENY), 'deny failure window'); await settle(40);
-    view.stdin.write('\u001b'); await until(() => view.stdout.frame.includes('◆ deckent system · ERR:unused'), 'closed'); await settle(60);
+    // B5 F10: that failure window is read-only and opened right after the card: Ctrl+O reaches it first.
+    view.stdin.write('\u000f'); await settle(40); view.stdin.write('\u001b'); await until(() => view.stdout.frame.includes('◆ deckent system · ERR:unused'), 'closed'); await settle(60);
     await pickApproval(view, 1, 'card peer-1');
     expect(view.stdout.frame).toContain('R-PEER'); expect(view.stdout.frame).not.toContain('R-OTHER');
     view.stdin.write('\u001b');
@@ -259,8 +260,9 @@ describe('the single approval card after Sol 2234', () => {
     await open(view, 'floor-1');
     view.stdin.write('y');
     await until(() => view.stdout.text.includes('ERR:APPROVAL_ASSURANCE_INSUFFICIENT'), 'typed refusal shown');
-    // SW-2: the refusal is its own window; Esc returns to the same pending card, which the owner can still deny.
-    await settle(60); view.stdin.write('\u001b');
+    // SW-2: the refusal is its own window; Esc returns to the same pending card, which the owner can still deny (B5 F10: after Ctrl+O, as it
+    // opened right after the card and waits behind the composer).
+    await settle(60); view.stdin.write('\u000f'); await settle(40); view.stdin.write('\u001b');
     await until(() => view.stdout.frame.includes(DENY) && view.stdout.frame.includes('Approval: floor-1'), 'same card after the refusal');
     expect(view.stdout.text).not.toContain('A-ALLOWED floor-1');
     view.stdin.write('n');

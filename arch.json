@@ -5695,7 +5695,9 @@
         "src/engine/core/worker-observation",
         "src/platform/core/utils",
         "src/adapters/core/file-lock",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/platform/core/host",
+        "src/platform/core/state-root"
       ],
       "plan": "PROVIDERS"
     },

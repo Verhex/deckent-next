@@ -20,6 +20,14 @@ it('plans only missing person cells, excludes AI floors, preserves custom rules,
   expect(planned.added.some(rule => rule.resource.kind === 'run-decision')).toBe(true);
   expect(planned.added.find(rule => rule.resource.kind === 'operation')?.resource.ids).toEqual(['erp.order.post']);
   for (const cell of planned.cells) for (const action of cell.actions) expect(aiAuthorityFloor({ ...mcpPrincipalRef(person), assurance: 'workload-verified' }, { kind: cell.kind, id: 'fixture' }, action)).toBe(false);
+  // 246a: the release after the person's cancel is authorised against attempt.reconcile and attempt.release; the person holds both, the MCP actor
+  // neither, so an MCP or AI cancel only cancels and the slot stays held (no new permission was added for this).
+  const resolved = resolvePolicyBindings(files.policy, files.bindings), ask = (principal: Record<string, unknown>, action: string) => evaluatePolicy(resolved,
+    { principal: { id: 'p', scopeIds: ['s'], ...principal } as never, scopeId: 's', action, resource: { kind: 'attempt', id: 'attempt' } }).decision;
+  for (const action of ['reconcile', 'release']) {
+    expect(ask({ ...person, assurance: 'os-user' }, action)).toBe('allow');
+    expect(ask({ ...mcpPrincipalRef(person), assurance: 'workload-verified' }, action)).not.toBe('allow');
+  }
   expect(planned.added.some(rule => ['agent-tool', 'agent-tool-call', 'mcp-server'].includes(rule.resource.kind))).toBe(false);
   expect(planOwnerBaseline(planned.policy, files.bindings, input)).toMatchObject({ status: 'current', added: [] });
   const custom = { id: 'custom', effect: 'allow', principals: [person], scopes: ['s'], actions: ['inspect'], resource: { kind: 'run', ids: 'all' } };

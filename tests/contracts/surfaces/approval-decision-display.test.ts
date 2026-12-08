@@ -206,8 +206,9 @@ describe('A1 actual Workline pending ledger -> picker/modal/static fallback', ()
     observe('picker-down-enter-original-row', view);
     await duplicateWhilePending(view, () => seen.length === 1, 'A-PENDING'); expect(seen).toEqual([{ item: second, answer: 'allow' }]); observe('approval-refusal-inflight-duplicate', view);
     // SW-2: the typed refusal is its own window; Esc returns to the same card (the original row), which can still be denied.
+    // B5 F10: the refusal window is read-only and opened right after the card: it waits behind the composer, so Ctrl+O comes first.
     gate.release(); await until(() => view.stdout.frame.includes('ERR:APPROVAL_ASSURANCE_INSUFFICIENT'), 'typed refusal window'); await settle(40);
-    view.stdin.write('\u001b'); await until(() => view.stdout.frame.includes(DENY) && view.stdout.frame.includes('Approval: second'), 'typed refusal remount'); await settle(40);
+    view.stdin.write('\u000f'); await settle(40); view.stdin.write('\u001b'); await until(() => view.stdout.frame.includes(DENY) && view.stdout.frame.includes('Approval: second'), 'typed refusal remount'); await settle(40);
     expect(seen).toEqual([{ item: second, answer: 'allow' }]);
     view.stdin.write('\u001b'); await until(() => seen.length === 2, 'deny after refusal');
     expect(seen).toEqual([{ item: second, answer: 'allow' }, { item: second, answer: 'deny' }]);
