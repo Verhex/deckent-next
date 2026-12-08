@@ -153,9 +153,11 @@ describe('the edit tools cannot make a floor-named directory either (Astra 2182 
       const reason = WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE ? 'parent-not-found' : 'parent-platform-unsupported';
       expect(result).toMatchObject({ card: false, status: 'error', text: `[deckent] write_file: error=${reason}` });
       expect(existsSync(join(f.project, 'src', 'package.json'))).toBe(false);
+      // F1 (B5): a plain new folder is planned with the file; the floored file asks on a card that names the folder, and only an
+      // allowed card makes it (a denied one makes nothing).
       const nested = await f.call('write_file', { path: 'src/new/package.json', content: '{}\n' }, decision);
-      expect(nested).toMatchObject({ card: false, status: 'error', text: `[deckent] write_file: error=${reason}` });
-      expect(existsSync(join(f.project, 'src', 'new'))).toBe(false);
+      expect(nested).toMatchObject(WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE ? { card: true, status: decision === 'allow' ? 'ok' : 'denied' } : { card: false, status: 'error' });
+      expect(existsSync(join(f.project, 'src', 'new', 'package.json'))).toBe(WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE && decision === 'allow');
     }
   }, 120_000);
 
