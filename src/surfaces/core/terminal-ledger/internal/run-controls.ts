@@ -11,6 +11,8 @@ export function runControlActions(run: RunView): readonly RunControlAction[] {
 /** L3: a Run parked because a dependency failed cannot continue; its next step is close, then a new /do. */
 export const runNeedsClose = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'dependency-failed' && !run.cancellationRequested;
 /** B3: a Run parked after a progression failure while its task is still active and the pool counts it: the attempt's outcome is unknown and it
- * keeps a pool slot, and no person step settles it yet (cancel and restart do not; lead ruling). Display only. */
-export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'progression-failed' && !run.cancellationRequested
+ * keeps a pool slot; 246a: only the person's cancel frees it, on a machine proof (an older Run without one keeps it, after a cancel too). Display only. */
+export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'progression-failed'
   && run.tasks.some(task => task.phase === 'active') && (run.pool?.occupancy?.execution ?? 0) > 0;
+/** 246a: a Run whose attempt slot the person's cancel freed on a machine proof: its outcome stays unknown. Display only. */
+export const runReleasedUnknownAttempt = (run: RunView): boolean => run.state.kind !== 'terminal' && (run.tasks ?? []).some(task => task.custodyDisposition === 'released');

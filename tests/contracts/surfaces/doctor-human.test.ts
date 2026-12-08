@@ -73,6 +73,10 @@ describe('doctor rows (pure)', () => {
     const held = doctorChecks(report, facts({ scopeId: 's', stuckRuns: [{ runId: 'run-fixture', code: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', unknownAttempt: true }] }), 'en').find(row => row.id === 'work.stuckRun');
     expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot until `deckent run cancel` proves the worker has ended (a Run started before this version keeps it).",
       next: 'deckent run cancel --scope s --id run-fixture' });
+    // 246a: a slot freed on the proof is its own row: the outcome stays unknown and nothing is retried; no cancel step any more.
+    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: ['run-released'] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
+      text: "Run run-released: its worker is proven gone and its pool slot was freed, but the attempt's outcome is unknown; nothing is retried. A person decides what happens next.",
+      next: 'deckent run inspect --scope s --id run-released' });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();

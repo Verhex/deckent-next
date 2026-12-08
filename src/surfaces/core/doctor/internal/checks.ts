@@ -89,6 +89,7 @@ export interface DoctorCheckFacts {
   /** BeUser D-05: this install's Runs parked after a failure, with the typed failure code (monitor snapshot); null or absent when not read. */
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
   readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
+  /** 246a: Runs whose attempt slot the person's cancel freed on a machine proof; the outcome stays unknown. */ readonly releasedRuns?: readonly string[] | null;
   /** BeUser S-11: where data can leave this machine, read from configuration (hosts and names only, never a path, key or value). */
   readonly egress?: DoctorEgress | null;
 }
@@ -231,6 +232,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       : t('doctor.check.run.parked', { run, code }, l) + (diagnosis ? ' ' + diagnosis : '');
     rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${run}`, f)));
   }
+  for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId.slice(0, 12) }, l), `${scoped('deckent run inspect', f)} --id ${runId.slice(0, 12)}`));
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);

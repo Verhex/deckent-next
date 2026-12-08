@@ -45,9 +45,14 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   const heldEn = renderRunInspect({ run: held } as never, 'en', false), heldTr = renderRunInspect({ run: held } as never, 'tr', false);
   expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot. `deckent run cancel --scope s --id 9c7f9e72` frees the slot once deckent proves the worker has ended; the outcome stays unknown and nothing is retried.");
   expect(heldTr).toContain('deckent işçinin bittiğini kanıtladığında yeri boşaltır'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
-  // 246a: once released on the proof, inspect says so and the outcome stays unknown.
-  expect(renderRunInspect({ run: { ...held, tasks: [{ ...held.tasks[0], custodyDisposition: 'released' }], pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false))
-    .toContain('Worker capacity released with termination evidence; task acceptance and effects remain unresolved.');
+  // 246a: once released on the proof, the cancellation and task lines say so and the outcome stays unknown; nothing says "not confirmed" or
+  // "stays held" any more. A cancel that freed nothing (an older Run without a proof) keeps the held line.
+  const released = renderRunInspect({ run: { ...held, cancellationRequested: true, tasks: [{ ...held.tasks[0], phase: 'reconciling', unresolvedEffects: true, custodyDisposition: 'released' }],
+    pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false);
+  expect(released).toContain("Cancellation: request recorded; the worker's process is proven gone (machine proof) and its pool slot is free.");
+  expect(released).toContain('Worker outcome unknown: its process is proven gone and its slot is free');
+  expect(released).not.toMatch(/termination is not confirmed|stays held|keeps a pool slot/u);
+  expect(renderRunInspect({ run: { ...held, cancellationRequested: true } } as never, 'en', false)).toContain('keeps a pool slot');
   expect(renderRunInspect({ run: { ...held, pool: { ...held.pool, occupancy: { execution: 0, inFlight: 0 } } } } as never, 'en', false)).not.toContain('keeps a pool slot');
   // A4: a running task waiting for the person's tool approval says so, with where to answer it.
   const asking = renderRunInspect({ run: { ...failed, state: { kind: 'running' }, tasks: [{ ...failed.tasks[0], phase: 'active' }] } } as never, 'en', false, [],

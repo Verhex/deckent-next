@@ -23,6 +23,8 @@ export function renderRunCancellation(data: RunCancellationResult, commandId: st
   const unconfirmed = unconfirmedCancellations(data);
   return [t('cli.run.cancel.heading', { run: data.delivery.runId, command: commandId }, locale),
     ...(unconfirmed ? [t('cli.run.cancel.unconfirmed', { count: unconfirmed, total: data.delivery.outcomes.length }, locale)] : []),
+    // 246a: the person's cancel freed these attempts' slots on a machine proof; their outcome stays unknown.
+    ...(data.released?.length ? [t('cli.run.cancel.released', { count: data.released.length }, locale)] : []),
     ...data.delivery.outcomes.flatMap(item => [t('cli.run.cancel.outcome', { task: item.taskId, attempt: item.attemptId, status: labels[item.status] }, locale),
       ...(item.delivery && ['queued', 'claimed', 'exhausted'].includes(item.delivery.state)
         ? [t('cli.run.cancel.delivery', { count: item.delivery.attempts, state: deliveryLabels[item.delivery.state] }, locale)] : [])]),

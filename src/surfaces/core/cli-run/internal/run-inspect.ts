@@ -84,7 +84,7 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
       ? t('cli.run.inspect.workspaceStartedFromPatch', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale)
       : t('cli.run.inspect.handoffReceived', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale))),
     ...(task.configExclusions ? exclusionLines(task.configExclusions, locale, verbose) : []),
-    ...(task.unresolvedEffects ? [t('cli.run.inspect.unresolved', {}, locale), unresolvedRecoveryText(run.recoveryMode, locale)] : []),
+    ...(task.unresolvedEffects ? [task.custodyDisposition === 'released' ? t('cli.run.inspect.unresolvedReleased', {}, locale) : t('cli.run.inspect.unresolved', {}, locale), unresolvedRecoveryText(run.recoveryMode, locale)] : []),
     ...(verbose && task.acceptance ? [renderAcceptanceLine(task.acceptance, locale)] : []),
     ...(verbose ? [t('cli.run.inspect.profile', { profile: task.profile.id, version: task.profile.version, criteria: task.acceptanceCriteria.join(', ') }, locale)] : []),
   ];
@@ -144,10 +144,10 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
     // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
     ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),
-    // 246a: a released slot after the machine proof; the outcome stays unknown.
-    ...(run.tasks.some(task => task.custodyDisposition === 'released') ? [t('task.custody.released', {}, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
-    !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
+    !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale)
+      // 246a: the person's cancel freed the slot on a machine proof; the outcome stays unknown (the task line says so).
+      : run.tasks.some(task => task.custodyDisposition === 'released') ? t('cli.run.inspect.cancelReleased', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),
     ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose, approvals)),
     ...(verbose ? [

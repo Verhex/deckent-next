@@ -110,8 +110,12 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
         const code = run.blocker?.code === 'parked' ? run.blocker.detail : null;
         // B3: a progression park whose task is still active with a started attempt: its outcome is unknown and it holds a pool slot.
         const unknownAttempt = (run.tasks ?? []).some(task => task.phase === 'active' && task.lastAttempt?.startedAtMs != null);
+        // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, nothing holds a slot (its own row below).
+        if ((run.tasks ?? []).some(task => task.custodyDisposition === 'released')) return [];
         return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
+    releasedRuns: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state) && (run.tasks ?? []).some(task => task.custodyDisposition === 'released'))
+      .map(run => run.runId) ?? null,
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,
   };
 }
