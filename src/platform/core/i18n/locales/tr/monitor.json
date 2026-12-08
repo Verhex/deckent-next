@@ -29,6 +29,7 @@
   "cli.task.transcript.class.agent": "alt ajan",
   "cli.task.transcript.class.other": "diğer",
   "cli.task.transcript.toolError": "araç hatası ({tool})",
+  "cli.task.transcript.toolErrorNoReason": "neden kaydedilmedi",
   "cli.task.transcript.limit": "sınıra ulaşıldı: {limit}",
   "cli.task.transcript.none": "Bu deneme için mühürlenmiş işçi olayı yok.",
   "cli.task.transcript.logUnverified": "Bu denemenin işçi günlüğü doğrulanamadı.",

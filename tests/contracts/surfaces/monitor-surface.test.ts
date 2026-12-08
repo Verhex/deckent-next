@@ -687,8 +687,11 @@ describe('untrusted text never reaches the terminal with control sequences (Fabl
     const text = renderWorkerTranscript({ schemaVersion: 1, identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', layoutRevision: 'l', generation: 1 },
       sealed: { eventCount: 2, sealedAt: 1 }, summary, events: [
         { kind: 'message', atMs: 1000, role: 'assistant', thinking: false, excerpt: NASTY, textBytes: 9 },
-        { kind: 'tool.call', atMs: 2000, toolClass: 'edit', target: NASTY, detail: NASTY, toolId: 'x', name: 'Edit' }] as never }, 'en');
+        { kind: 'tool.call', atMs: 2000, toolClass: 'edit', target: NASTY, detail: NASTY, toolId: 'x', name: 'Edit' },
+        { kind: 'tool.result', atMs: 2100, toolId: 'x', status: 'error', bytes: 0, reason: NASTY }, { kind: 'tool.result', atMs: 2200, toolId: 'y', status: 'error', bytes: 0 }] as never }, 'en');
     expect(text).not.toMatch(BAD); expect(text).toContain(CLEAN);
+    // B5 item 2: a failed call shows the CLI's reason (sanitized) or says it gave none.
+    expect(text).toContain(`tool error (x): ${CLEAN}`); expect(text).toContain('tool error (y): no reason recorded');
   });
   it('F2-6/7/8: a subscription worker\'s transcript names no price, words tool classes, and shows its report as claims, never JSON', async () => {
     const { renderWorkerTranscript } = await import('#surfaces/core/monitor/index.js');

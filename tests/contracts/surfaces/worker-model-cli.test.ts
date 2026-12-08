@@ -56,10 +56,11 @@ it('run inspect and the transcript report view show the same row; the transcript
   const root = await project();
   const view = { schemaVersion: 3, state: { kind: 'running' }, runId: 'r', scopeId: 's', layoutRevision: 'l', registryRevision: 'reg', criteria: [], revision: 3, cancellationRequested: false,
     tasks: [{ id: 't', kind: 'claude', dependencies: [], acceptanceCriteria: ['exit'], profile: { id: 'claude', version: 1 }, phase: 'failed', unresolvedEffects: false }] };
-  const inspectRun = async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...substituted, taskId: 't', attemptId: 'a' }] });
+  const inspectRun = async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...substituted, taskId: 't', attemptId: 'a', toolErrors: { count: 2, reasons: ['[deckent] write_file: error=parent-not-found'] } }] });
   const english = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'en'], { inspectRun }, root);
   expect(english.text).toContain('  Recorded state: Failed');
   expect(english.text).toContain('  Attempt a: Model on claude-cli-subscription: requested claude-sonnet-5-5');
+  expect(english.text).toContain('Tool errors: 2 · [deckent] write_file: error=parent-not-found · no reason recorded');
   const turkish = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'tr'], { inspectRun }, root);
   expect(turkish.text).toContain('  Deneme a: claude-cli-subscription kanalında model');
   expect(JSON.parse((await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--json'], { inspectRun }, root)).text).models[0]).toMatchObject({ verdict: 'substituted', taskId: 't' });

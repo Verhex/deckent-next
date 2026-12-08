@@ -76,7 +76,10 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     ...delivery,
     ...(task.agent ? renderTaskAgentLines(task.agent, locale) : []),
     ...(models ?? []).filter(model => model.taskId === task.id).map(model => t('cli.run.inspect.model', {
-      attempt: model.attemptId ? (verbose ? model.attemptId : shownId(model.attemptId)) : '—', line: renderWorkerModelLine(model, locale) }, locale)),
+      attempt: model.attemptId ? (verbose ? model.attemptId : shownId(model.attemptId)) : '—', line: renderWorkerModelLine(model, locale) }, locale)
+      // B5 item 2: failed tool calls with the CLI's own reasons (worker-reported), or that it gave none.
+      + (model.toolErrors ? `\n    ${t('cli.run.inspect.toolErrors', { count: model.toolErrors.count, reasons: [...model.toolErrors.reasons.map(reason => terminalSafeText(reason)),
+        ...(model.toolErrors.reasons.length < model.toolErrors.count ? [t('cli.task.transcript.toolErrorNoReason', {}, locale)] : [])].join(' · ') }, locale)}` : '')),
     ...(task.handoffs ?? []).map(receipt => (receipt.kind === 'workspace-started-from-patch'
       ? t('cli.run.inspect.workspaceStartedFromPatch', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale)
       : t('cli.run.inspect.handoffReceived', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale))),

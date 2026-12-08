@@ -34,6 +34,7 @@
   "cli.run.inspect.profile": "  Profile: {profile} v{version}; acceptance criteria: {criteria}",
   "cli.run.inspect.criterion": "Criterion {criterion}: {description} ({evaluator} v{version})",
   "cli.run.inspect.model": "  Attempt {attempt}: {line}",
+  "cli.run.inspect.toolErrors": "Tool errors: {count} · {reasons}",
   "cli.run.lifecycle.result": "Run {run} | revision {revision} | state: {state} | reason: {reason}",
   "cli.run.lifecycle.outcome": "  Outcome: {outcome}",
   "cli.run.lifecycle.deadline": "Waiting since: {since} | deadline: {deadline}",

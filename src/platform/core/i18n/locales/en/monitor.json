@@ -29,6 +29,7 @@
   "cli.task.transcript.class.agent": "sub-agent",
   "cli.task.transcript.class.other": "other",
   "cli.task.transcript.toolError": "tool error ({tool})",
+  "cli.task.transcript.toolErrorNoReason": "no reason recorded",
   "cli.task.transcript.limit": "limit reached: {limit}",
   "cli.task.transcript.none": "No sealed worker events for this attempt.",
   "cli.task.transcript.logUnverified": "This Attempt's worker log could not be verified.",

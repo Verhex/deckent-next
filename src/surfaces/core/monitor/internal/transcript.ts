@@ -57,7 +57,7 @@ export function renderWorkerTranscript(data: Awaited<ReturnType<WorkerTranscript
     const at = `+${seconds(event.atMs)}s`.padStart(8);
     if (event.kind === 'session.started') lines.push(`${at}  ${phaseLabel('starting', locale)}  ${event.model ?? ''}`);
     else if (event.kind === 'tool.call') lines.push(`${at}  ${phaseLabel(TOOL_PHASE[event.toolClass] ?? 'running', locale)}  ${[event.target, event.detail].filter(Boolean).join(' — ') || event.name}`);
-    else if (event.kind === 'tool.result' && event.status === 'error') lines.push(`${at}  ${t('cli.task.transcript.toolError', { tool: event.toolId }, locale)}`);
+    else if (event.kind === 'tool.result' && event.status === 'error') lines.push(`${at}  ${t('cli.task.transcript.toolError', { tool: event.toolId }, locale)}: ${event.reason ?? t('cli.task.transcript.toolErrorNoReason', {}, locale)}`);
     else if (event.kind === 'message' && !event.thinking && event.excerpt) lines.push(`${at}  ${JSON_MESSAGE.test(event.excerpt) ? t('cli.task.transcript.reportMessage', {}, locale) : `${t('cli.task.transcript.message', {}, locale)}  ${event.excerpt}`}`);
     else if (event.kind === 'limit') lines.push(`${at}  ${t('cli.task.transcript.limit', { limit: event.limit }, locale)}`);
     else if (event.kind === 'quota-exhausted') lines.push(`${at}  ${event.resetsAtMs === null ? t('run.quota.unknown', {}, locale) : quotaWaitText(event.resetsAtMs, true, locale)}`);
