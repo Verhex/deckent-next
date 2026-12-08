@@ -5,7 +5,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-import { DECISION_ARM_DEFAULT, DecisionArmLabelsContext, DecisionArmContext, QuestionWindow, Window, WindowStackProvider, WINDOW_PRIORITY } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DecisionArmLabelsContext, DecisionArmContext, QuestionWindow, Window, WindowReadHintContext, WindowStackProvider, WINDOW_PRIORITY, useFocusOwner } from '#surfaces/core/terminal-window/index.js';
 import type { TurnDelta } from '#surfaces/core/terminal-kit/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
@@ -265,7 +265,12 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
       // Closes a card as soon as it has an answer, like the panel does after a decision.
       const [open, setOpen] = useState(['A', 'B']);
       const onAnswer = (id: string, input: string) => { answers.push(`${id}:${input}`); setOpen(value => value.filter(item => item !== id)); };
-      return createElement(WindowStackProvider, { composerDefault: true }, createElement(Text, null, 'BASE'), ...open.map(id => createElement(Card, { key: id, id, onAnswer })));
+      // B5 F10: the read-only result window that opens after the last card never takes the keyboard on its own; it says Ctrl+O reads it.
+      const result = open.length ? [] : [createElement(Window, { key: 'result', title: [{ text: 'RESULT' }], body: [{ spans: [{ text: 'done' }] }], hints: 'ESC', position: '{from}-{to}/{total}', onClose: () => undefined })];
+      return createElement(WindowReadHintContext.Provider, { value: 'READ-HINT' }, createElement(WindowStackProvider, { composerDefault: true }, createElement(Text, null, 'BASE'), createElement(Probe),
+        ...open.map(id => createElement(Card, { key: id, id, onAnswer })), ...result));
+    }
+    function Probe() { const owner = useFocusOwner(); return createElement(Text, null, `COMPOSING:${owner.composing}`);
     }
     const stdout = new Tty(), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
     const instance = render(createElement(DecisionArmContext.Provider, { value: ARM }, createElement(Queue)),
@@ -282,6 +287,8 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     stdin.write('\r'); await settle(60); expect(answers).toHaveLength(1); stdin.write('n');
     await until(() => answers.length === 2, 'second answer after its own arming');
     expect(answers[1]!.endsWith(':n')).toBe(true);
+    await until(() => stdout.frame.includes('RESULT'), 'the read-only result window'); await settle(40);
+    expect(stdout.frame).toContain('COMPOSING:true'); expect(stdout.frame).toContain('READ-HINT');
   });
 
   it('a new question in the same window (inputRevision) is unarmed from its first frame: its keys are not drawn before they count', async () => {

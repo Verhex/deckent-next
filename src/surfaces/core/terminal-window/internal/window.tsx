@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Rea
 import { Box, Text, Transform, useInput, useIsScreenReaderEnabled, usePaste, type DOMElement, type Key } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowInputContext, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
+import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
 import { DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming } from './arming.js';
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
@@ -191,7 +191,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
   const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
-  const focused = useWindowLayer(id, interactive, priority), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
+  // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
+  const readOnly = !footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput;
+  const focused = useWindowLayer(id, interactive, priority, readOnly), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
   // Card copy (card-copy.ts): Ctrl+Y sends the drawn, redacted title, body and option labels; it never reaches the owner, decides or touches the arming.
   const optionLabels = useRef(new Map<string, readonly string[]>());
@@ -220,7 +222,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   useEffect(() => { if (noteText === null || !note) return undefined; return () => note.consume(); }, [noteText, note]);
   // TERMINAL-SABIT R2: a decision card that appeared on its own waits behind the focused composer; its keys do nothing until Ctrl+O, so it says so.
   const decideHint = useContext(WindowDecideHintContext);
-  const waitingText = decision && interactive && decideHint && owner.composerWindows && owner.top === id && owner.composing ? decideHint : null;
+  const readHint = useContext(WindowReadHintContext), behindComposer = interactive && owner.composerWindows && owner.top === id && owner.composing;
+  const waitingText = decision && decideHint && behindComposer ? decideHint : readOnly && readHint && behindComposer ? readHint : null;
   const width = Math.max(1, columns - FRAME_COLUMNS);
   const { rows, starts } = layoutWindowRows(body, width);
   const links = new Array<string | undefined>(rows.length).fill(undefined), rowLines = new Array<Readonly<{ line: number; exact: boolean; labelled: boolean }>>(rows.length);

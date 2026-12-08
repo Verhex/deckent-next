@@ -13,7 +13,7 @@ import { useInput } from 'ink';
 export const WINDOW_PRIORITY = Object.freeze({ window: 0, approval: 100 } as const);
 
 type Layer = Readonly<{ id: string; priority: number; sequence: number }>;
-type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
+type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
   composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
   topPriority: number | null; decisions: readonly string[] }>;
@@ -23,6 +23,8 @@ const WindowStackContext = createContext<Stack | null>(null);
 export const WindowOpeningContext = createContext<'foreground' | 'background'>('foreground');
 /** The catalog sentence a decision window shows while it waits behind the focused composer: how to reach the decision (Ctrl+O). */
 export const WindowDecideHintContext = createContext<string | undefined>(undefined);
+/** B5 F10: the line a read-only window shows while it waits behind the composer (Ctrl+O reads it). */
+export const WindowReadHintContext = createContext<string | undefined>(undefined);
 
 /** The owning layer: highest priority wins; among equals the newest. */
 export function topWindowLayer(layers: readonly Layer[]): Layer | null {
@@ -38,8 +40,12 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
   const focus = useRef(!composerDefault), currentLayers = useRef(layers);
   currentLayers.current = layers;
   const sequence = useRef(0);
-  const register = useCallback((id: string, priority: number, foreground: boolean) => {
+  // B5 F10 (lead, option a): set when a decision closes, cleared by the person's next key: a read-only window (body, scroll and Esc only) that
+  // opens in between (a result or error after a card) never takes the keyboard on its own; the composer keeps typing, Ctrl+O reads it.
+  const afterDecision = useRef(false);
+  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false) => {
     const layer: Layer = Object.freeze({ id, priority, sequence: ++sequence.current });
+    if (readOnly && afterDecision.current) foreground = false;
     currentLayers.current = [...currentLayers.current.filter(item => item.id !== id), layer];
     // A new automatic card never inherits the previous window's focus. A foreground picker/card takes it immediately, and so does a decision
     // (approval priority, TERMINAL-SABIT-DUZEN slice 2, owner 2026-10-18): it arms before its keys count, so no Ctrl+O is needed to answer it.
@@ -47,6 +53,7 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
     setLayers(currentLayers.current);
     return () => {
       const wasTop = topWindowLayer(currentLayers.current) === layer;
+      if (priority >= WINDOW_PRIORITY.approval) afterDecision.current = true;
       currentLayers.current = currentLayers.current.filter(item => item !== layer);
       // The next queued decision takes the keyboard (it arms afresh, arming.ts); anything else returns it to the composer.
       if (composerDefault && wasTop) { const next = topWindowLayer(currentLayers.current), takes = next !== null && next.priority >= WINDOW_PRIORITY.approval; focus.current = takes; setWindowFocused(takes); }
@@ -55,6 +62,7 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
   }, [composerDefault]);
   const topLayer = topWindowLayer(layers), top = topLayer?.id ?? null;
   const decisions = useMemo(() => layers.filter(layer => layer.priority >= WINDOW_PRIORITY.approval).sort((a, b) => a.sequence - b.sequence).map(layer => layer.id), [layers]);
+  useInput(() => { afterDecision.current = false; }, { isActive: composerDefault });
   useInput((input, key) => {
     if (!composerDefault || !key.ctrl || key.meta || input !== 'o' || currentLayers.current.length === 0) return;
     focus.current = !focus.current; setWindowFocused(focus.current);
@@ -79,13 +87,13 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
  * Registers an open window and answers whether it owns the keyboard now. Outside a provider (a card rendered on its own) an open window
  * owns its input, as every card did before the stack existed.
  */
-export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window): boolean {
+export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false): boolean {
   const stack = useContext(WindowStackContext);
   const opening = useContext(WindowOpeningContext), foreground = useRef(opening === 'foreground');
   foreground.current = opening === 'foreground';
   const register = stack?.register;
   // Sample the opening cause only when registering, so a turn ending or a refreshed snapshot cannot steal focus.
-  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current) : undefined), [id, open, priority, register]);
+  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly) : undefined), [id, open, priority, register, readOnly]);
   if (!stack) return open;
   return open && stack.top === id && !stack.composing;
 }
