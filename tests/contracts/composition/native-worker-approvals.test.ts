@@ -210,17 +210,18 @@ it('K23 the bridge deadline before the card TTL still expires durably and overri
   try {
     const deadline = new AbortController(), write = f.propose('expired-output', 'src/expired.ts', deadline.signal), card = await f.pending();
     expect(card.request.expiresAt).toBeGreaterThan(Date.now());
-    // L2: `run inspect` reads the Run's undecided worker approvals from the store; only an expired record proves its call never ran.
+    // L2: `run inspect` reads the Run's undecided worker approvals from the store; only an expired record proves its call never ran. The card's own
+    // deadline rides along (lead item 5): a record closed before it was retired because its worker ended, not by expiry.
     const { workerApprovalsLeft, workerApprovalsWaiting } = await import('#surfaces/core/cli-approval/index.js');
     const left = () => workerApprovalsLeft(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope', 'worker-run');
-    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: false, tool: 'write_file' }]);
+    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: false, expiresAt: card.request.expiresAt, tool: 'write_file' }]);
     // A5: doctor counts the same pending worker-origin record (subject agent-tool-call, never 'task'); an expired one is not waiting.
     const waiting = () => workerApprovalsWaiting(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope');
     expect(await waiting()).toBe(1); expect(((await import('#domain/index.js')).approvalSubject(card.request)).kind).toBe('agent-tool-call'); // why 759b32c27's 'task' filter saw 0
     deadline.abort(new DOMException('bridge deadline', 'TimeoutError'));
     expect((await write).outcome).toMatchObject({ status: 'error', text: expect.stringContaining('cancelled') });
     expect(await f.client.inspectApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: card.request.approvalId })).toMatchObject({ status: 'expired' });
-    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: true, tool: 'write_file' }]);
+    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: true, expiresAt: card.request.expiresAt, tool: 'write_file' }]);
     expect(await waiting()).toBe(0);
     expect(f.port.terminalFailure?.()).toBe('approval-expired');
     const gate = nativeWorkerToolGate(f.port, new AbortController().signal);
