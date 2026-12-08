@@ -3,8 +3,13 @@ import type { RunCancellationDeliveryHandler } from '#surfaces/core/cli-terminal
 
 type RunCancellationResult = Awaited<ReturnType<RunCancellationDeliveryHandler>>;
 
+/** 246a: the attempts whose slot the person's cancel freed on a machine proof (their reconciliation names the attempt). */
+function releasedAttempts(data: RunCancellationResult): ReadonlySet<string> {
+  return new Set((data.released ?? []).map(item => (item as Readonly<{ identity?: Readonly<{ attemptId?: unknown }> }>).identity?.attemptId).filter((id): id is string => typeof id === 'string'));
+}
 function unconfirmedCancellations(data: RunCancellationResult): number {
-  return data.delivery.outcomes.filter(item => item.status !== 'terminal' && item.status !== 'not-dispatched' && item.status !== 'prevented').length;
+  const released = releasedAttempts(data);
+  return data.delivery.outcomes.filter(item => item.status !== 'terminal' && item.status !== 'not-dispatched' && item.status !== 'prevented' && !released.has(item.attemptId)).length;
 }
 
 export function runCancellationExitCode(data: RunCancellationResult): ExitCode {
@@ -20,13 +25,13 @@ export function renderRunCancellation(data: RunCancellationResult, commandId: st
     'not-dispatched': t('cli.run.cancel.notDispatched', {}, locale),
   };
   const deliveryLabels = { queued: t('cli.run.cancel.deliveryQueued', {}, locale), claimed: t('cli.run.cancel.deliveryClaimed', {}, locale), exhausted: t('cli.run.cancel.deliveryExhausted', {}, locale), terminal: labels.terminal, prevented: labels.prevented };
-  const unconfirmed = unconfirmedCancellations(data);
+  const unconfirmed = unconfirmedCancellations(data), released = releasedAttempts(data);
   return [t('cli.run.cancel.heading', { run: data.delivery.runId, command: commandId }, locale),
     ...(unconfirmed ? [t('cli.run.cancel.unconfirmed', { count: unconfirmed, total: data.delivery.outcomes.length }, locale)] : []),
-    // 246a: the person's cancel freed these attempts' slots on a machine proof; their outcome stays unknown.
-    ...(data.released?.length ? [t('cli.run.cancel.released', { count: data.released.length }, locale)] : []),
-    ...data.delivery.outcomes.flatMap(item => [t('cli.run.cancel.outcome', { task: item.taskId, attempt: item.attemptId, status: labels[item.status] }, locale),
-      ...(item.delivery && ['queued', 'claimed', 'exhausted'].includes(item.delivery.state)
+    // 246a: one truthful line per outcome: a released attempt says its slot was freed, an unresolved one that its slot stays held.
+    ...data.delivery.outcomes.flatMap(item => [t('cli.run.cancel.outcome', { task: item.taskId, attempt: item.attemptId,
+      status: released.has(item.attemptId) ? t('cli.run.cancel.released', {}, locale) : labels[item.status] }, locale),
+      ...(!released.has(item.attemptId) && item.delivery && ['queued', 'claimed', 'exhausted'].includes(item.delivery.state)
         ? [t('cli.run.cancel.delivery', { count: item.delivery.attempts, state: deliveryLabels[item.delivery.state] }, locale)] : [])]),
     ...(data.delivery.outcomes.length ? [] : [t('cli.run.cancel.empty', {}, locale)]),
     t('cli.run.cancel.notice', { scope: scopeId, run: runId }, locale),
