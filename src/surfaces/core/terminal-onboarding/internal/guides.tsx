@@ -14,7 +14,7 @@ export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'p
   const { budget, permissions, rights, execution } = model.snapshot;
   // Acceptance walk A3 (E12): the same AI execution card as the init window, on the policy upgrade route doctor names.
   if (kind === 'execution') return { title: t('setup.aiExecution.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
-    body: [t('setup.aiExecution.absent', {}, locale), t('setup.aiExecution.workers', {}, locale),
+    body: [t('setup.aiExecution.absent', { scopes: shownScopes(model.snapshot, execution?.scopes) }, locale), t('setup.aiExecution.workers', {}, locale),
       t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: shownScopes(model.snapshot, execution?.scopes) }, locale),
       // Walk B2: human words only; the internal rule ids stay in `deckent policy upgrade … --preview`. The undo line says what it is.
       t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`, scopes: shownScopes(model.snapshot, execution?.scopes) }, locale)],

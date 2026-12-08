@@ -415,7 +415,7 @@
   "setup.aiExecution.hints": "↑↓ select · Enter confirm · PageUp/PageDown scroll text · Esc/Ctrl+C continue without adding permission",
   "setup.aiExecution.withdrawn": "This permission was withdrawn on this installation earlier.",
   "setup.aiExecution.historyUnknown": "The earlier state of this permission could not be verified. Not now is preselected.",
-  "setup.aiExecution.absent": "This installation has no execution permission.",
+  "setup.aiExecution.absent": "{scopes} has no AI execution permission yet: each project scope has its own, and this one has none.",
   "setup.aiExecution.added": "Execution permissions added: {scopes}.",
   "setup.aiExecution.notAdded": "Execution permission was not added. Add it later with: {command}",
   "setup.aiExecution.skipped": "Execution permission was not added; continuing setup.",

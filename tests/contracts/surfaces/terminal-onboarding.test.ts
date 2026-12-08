@@ -506,13 +506,15 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }, true).some(row => row.kind === 'execution')).toBe(false);
   // Walks A5/B4: the card says /do workers need it, labels its undo line and shows no digest, rule id or withdrawal wording.
   const card = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: withExecution }, 'execution', 'en').body;
+  // Walk A6 8: the missing permission is named for this project's scope, never the whole installation (each scope has its own).
+  expect(card[0]).toBe('s has no AI execution permission yet: each project scope has its own, and this one has none.');
   expect(card).toContain('/do workers need this permission to run your requests.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();
   expect(card.join('\n')).not.toMatch(/[0-9a-f]{40}|grant first-run|will be withdrawn/u);
   // Walk A5 #13: an attached project's UUID scope is named by its folder on the cards; only the exact undo command keeps the id.
   const uuid = '4d2a2bff-fcec-48fb-b770-1fd582aff7fd', attachedSnapshot = { ...withExecution, scopeId: uuid, folder: '', execution: { ...withExecution.execution, scopes: [uuid] },
     observation: { ...withExecution.observation, folder: { ...withExecution.observation.folder, suggestedScope: 'proje2' } } }; // the launch folder is relative ('' at the root)
   const attachedCards = (['execution', 'rights'] as const).map(kind => guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: attachedSnapshot }, kind, 'en').body.join('\n'));
-  expect(attachedCards[1]).toContain('(proje2)'); expect(attachedCards[0]).toContain('in proje2');
+  expect(attachedCards[1]).toContain('(proje2)'); expect(attachedCards[0]).toContain('in proje2'); expect(attachedCards[0]).toMatch(/^proje2 has no AI execution permission yet/u);
   for (const text of attachedCards) expect(text.replace(`--scope ${uuid}`, '')).not.toContain(uuid);
   const question = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: needed }, 'rights', 'en');
   expect(question.body.join('\n')).toContain('pause and resume them in an emergency'); expect(question.body.join('\n')).not.toMatch(/rules|deckent init|owner-baseline/u); expect(question.choices.map(row => row.id)).toEqual(['apply']);

@@ -23,7 +23,7 @@ export async function offerExecutionPermission(context: SetupCommandContext, roo
     const held = [...(preview.executionContext ?? []).flatMap(rule => typeof rule === 'object' && rule !== null && 'id' in rule && typeof rule.id === 'string' && FIRST_RUN_CURRENT_UPGRADE_RULE_IDS.some(id => id === rule.id) ? [rule.id] : []), ...(preview.covered ?? []).map(item => `${item.ruleId}: ${item.heldBy}`)];
     const decision = executionGrantDecision(preview.executionHistory, locale);
     // Walks A5/B4: what it is for, the person's words and a labelled undo; the rule ids and grant lines only on request (never the revision digest).
-    const body = [...(held.length ? [] : [t('setup.aiExecution.absent', {}, locale)]),
+    const body = [...(held.length ? [] : [t('setup.aiExecution.absent', { scopes: scopes.join(', ') }, locale)]),
       ...(decision.reason ? [decision.reason] : []), t('setup.aiExecution.workers', {}, locale),
       t('setup.aiExecution.body', { actor: actors.join(', '), scopes: scopes.join(', ') }, locale),
       t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${scopeId} --rollback`, scopes: scopes.join(', ') }, locale)];
