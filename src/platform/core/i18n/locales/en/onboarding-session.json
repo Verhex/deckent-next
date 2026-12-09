@@ -15,7 +15,7 @@
   "onboarding.chat.later": "Later",
   "onboarding.chat.used": "Chat model: {model}, saved as your default.",
   "onboarding.chat.chooser": "/model opens when these steps end; choose the chat model there.",
-  "onboarding.chat.notChosen": "No chat model is chosen yet; choose one with /model.",
+  "onboarding.chat.notChosen": "Chat model: none chosen for now.",
   "onboarding.chat.notSaved": "The chat model was not saved: {reason}",
   "onboarding.session.applying": "Applying…",
   "onboarding.session.preparing": "Preparing…",

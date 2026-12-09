@@ -15,7 +15,7 @@
   "onboarding.chat.later": "Sonra",
   "onboarding.chat.used": "Sohbet modeli: {model}, varsayılanınız olarak kaydedildi.",
   "onboarding.chat.chooser": "Bu adımlar bitince /model açılır; sohbet modelini orada seçin.",
-  "onboarding.chat.notChosen": "Henüz sohbet modeli seçilmedi; /model ile seçin.",
+  "onboarding.chat.notChosen": "Sohbet modeli: şimdilik seçilmedi.",
   "onboarding.chat.notSaved": "Sohbet modeli kaydedilmedi: {reason}",
   "onboarding.session.applying": "Uygulanıyor…",
   "onboarding.session.preparing": "Hazırlanıyor…",

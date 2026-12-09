@@ -148,8 +148,11 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'Enter · Continue'); fifthIn.write('\r'); expect(await usableAfter).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { fifthIn.destroy(); fifthOut.destroy(); }
   // Walk A6 6 (E-4): one connection whose models can chat: its first chat row is offered on a card that continues the model step (never applied by
-  // itself). "Use" saves it through /model's writer, "Choose another" opens /model; each answer says one result line.
-  for (const [keys, intent, line] of [[['\r'], null, 'Chat model: GPT (Codex), saved as your default.'], [['\u001b[B', '\r'], '/model', '/model opens when these steps end; choose the chat model there.']] as const) {
+  // itself). "Use" saves it through /model's writer, "Choose another" opens /model; each answer says one result line. "Later" only records the
+  // choice: the workline's own notice is the one place that names the next step.
+  for (const [keys, intent, line, uses] of [[['\r'], null, 'Chat model: GPT (Codex), saved as your default.', 1],
+    [['\u001b[B', '\r'], '/model', '/model opens when these steps end; choose the chat model there.', 0],
+    [['\u001b[B', '\u001b[B', '\r'], null, 'Chat model: none chosen for now.', 0]] as const) {
     frame = ''; current = chatOnly; const said: string[] = []; let used = 0;
     const offerOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
     const offerIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return offerIn; }, ref() { return offerIn; }, unref() { return offerIn; } });
@@ -161,7 +164,7 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
       for (const key of keys) { offerIn.write(key); await settle(200); }
       expect(await offered).toEqual(intent ? expect.objectContaining({ intent, destination: 'command' }) : null);
     } finally { offerIn.destroy(); offerOut.destroy(); }
-    expect([said, used]).toEqual([[line], intent ? 0 : 1]);
+    expect([said, used]).toEqual([[line], uses]);
   }
 });
 
