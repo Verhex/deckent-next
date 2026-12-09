@@ -78,6 +78,7 @@
   "monitor.human.patchUnavailable": "Yama okunamadı: kanıt kullanılamıyor",
   "monitor.human.report": "İddia — son rapor (kabul kanıtı değildir): {summary}",
   "monitor.human.reportMissing": "Son rapor iddiası yok / okunamadı",
+  "monitor.human.reportPending": "Henüz son rapor yok (iş hâlâ çalışıyor).",
   "monitor.human.check": "İddia — kontrol: {command} → {outcome}",
   "monitor.human.passed": "geçti",
   "monitor.human.failed": "kaldı",

@@ -78,6 +78,7 @@
   "monitor.human.patchUnavailable": "Patch unavailable: evidence could not be read",
   "monitor.human.report": "Claim — final report (not acceptance evidence): {summary}",
   "monitor.human.reportMissing": "Final report claim missing / unreadable",
+  "monitor.human.reportPending": "No final report yet (the Run is still working).",
   "monitor.human.check": "Claim — check: {command} → {outcome}",
   "monitor.human.passed": "passed",
   "monitor.human.failed": "failed",
