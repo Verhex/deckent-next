@@ -51,26 +51,23 @@ const openDeferrals = (snapshot: OnboardingSnapshot): readonly string[] => {
   // A deferred image card whose work choice is open again (that answer lives in the session) is still owed, not settled.
   return snapshot.deferred.filter(id => open.has(id) || id === FIRST_TASK_DONE || id === 'execution:worker' && awaitedImage(snapshot, steps) === 1);
 };
-/** The image card enters the plan only once the work kind is answered; a pending work card counts it from the start (stable "Adım N"). */
+/** The image card enters the plan only once the work kind is answered: a pending work card still owes it (a deferral of it stays open). */
 const awaitedImage = (snapshot: OnboardingSnapshot, steps: readonly OnboardingStep[]) => Number(steps.some(row => row.kind === 'work')
   && !steps.some(row => row.id === 'execution:worker') && snapshot.plan.stages.some(row => row.id === 'execution:worker' && row.reason.code === 'setup.execution.noWorkKind'));
 export const firstSignedInHost = (snapshot: OnboardingSnapshot): string | null => snapshot.hosts.find(row => row.cli === 'found' && row.login === 'found')?.id ?? null;
 /** One answer/apply at a time. Reobserve changes applicability, while the answered prefix remains counted. */
 export function createOnboardingSession(port: OnboardingPort, initial: OnboardingSnapshot, revisit = false, focus?: OnboardingFocus, signal?: AbortSignal) {
-  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0, folding = 0, pendingFold = false, back = false;
+  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], counted = 0, shown = 0, chosen = false, back = false;
   const deferred = new Set<string>();
+  // Walk A6 5 (E-3): the image card and the worker-ready card that follow a work choice continue that choice: they are never counted ahead (a
+  // subscription connected meanwhile needs neither), show no number of their own, and so the total neither shrinks nor grows on any path.
+  const continues = (step: OnboardingStep, steps: readonly OnboardingStep[]) => (chosen || steps.some(row => row.kind === 'work')) && (step.id === 'execution:worker' || step.kind === 'ready');
   const model = (): OnboardingPresentation => {
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
       .filter(row => !completed.includes(row.id) && !deferred.has(row.id) && (typeof focus === 'object' ? row.id === focus.step : focus === 'model' ? row.id === 'core:model'
         : focus !== 'workers' || row.kind === 'work' || row.kind === 'ready' || /^(work|execution):/u.test(row.id)));
-    // A step that leaves the list unseen (the image card counted ahead for a deferred work card) counts as done; the total comes down only by folded steps (below).
-    // Acceptance walk A3 (E9): a work card that offers a connected subscription also confirms the ready writes (R8f, one card) and needs no image
-    // card, so neither is counted as a step of its own that the counter then skips. "Change" to a host CLI adds them back (the total may grow).
-    const offersSubscription = steps.some(row => row.kind === 'work') && !snapshot.admittedProviders?.length && (snapshot.connections ?? []).some(row => !row.governedUse);
-    const foldsReady = Number((offersSubscription || pendingFold) && steps.some(row => row.kind === 'ready')), image = awaitedImage(snapshot, steps);
-    // A subscription connected during this session (the model card's provider step) folds steps already counted: the total comes down by exactly them.
-    const fold = foldsReady + (offersSubscription ? image : 0); shown = Math.max(0, shown - Math.max(0, fold - folding)); folding = fold;
-    const remaining = steps.length - foldsReady + (offersSubscription ? 0 : image), total = Math.max(shown, completed.length - folded + remaining);
+    // A step that leaves the list unseen counts as done (the number skips; the total never shrinks).
+    const remaining = steps.filter(row => !continues(row, steps)).length, total = Math.max(shown, counted + remaining);
     shown = total;
     return { schemaVersion: 1, steps, completed: total - remaining, total, snapshot };
   };
@@ -84,21 +81,17 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
     snapshot = { ...snapshot, pending }; answers = { ...snapshot.answers, ...answers }; return model();
   };
   const refresh = async () => { snapshot = await port.observe(answers); return settle(); };
-  const closeFold = (step: OnboardingStep) => { if (!pendingFold || step.kind !== 'ready') return false; folded += 1; pendingFold = false; return true; };
+  const done = (step: OnboardingStep) => { if (!continues(step, model().steps)) counted += 1; if (step.kind === 'work') chosen = true; completed = [...completed, step.id]; };
   return { model, refresh, settle, adding: () => typeof focus === 'object' && focus.add === true,
     answer: async (stage: string, value: unknown) => { answers[stage] = value; return refresh(); },
-    /** `foldsNext`: this card's answer also confirms the ready step that follows (a subscription choice), which stays uncounted until it settles. */
-    finish: async (step: OnboardingStep, foldsNext = false) => { completed = [...completed, step.id]; pendingFold = closeFold(step) ? false : foldsNext; return refresh(); },
-    /** A step settled by the card before it (the ready writes a subscription choice confirms): done, but not a step of its own in the count. */
-    finishFolded: async (step: OnboardingStep) => { completed = [...completed, step.id]; closeFold(step); return refresh(); },
-    /** Walk B2: a folded ready step whose writes did not settle with the choice shows its own card as the continuation of that choice (no number of
-     * its own) and stays folded until it is finished or put off, so the total never grows back. */
-    folding: () => pendingFold,
+    finish: async (step: OnboardingStep) => { done(step); return refresh(); },
+    /** Walk B2 / A6 5: the image or worker-ready card after a work choice is its continuation, shown with no number of its own. */
+    continues: (step: OnboardingStep) => continues(step, model().steps),
     defer: async (step: OnboardingStep) => {
       // Walk A6 A1.5: Esc on a card chosen on the finished-setup screen goes back to that screen: nothing is put off, so nothing is written.
       if (typeof focus === 'object') back = true;
       else { await port.assertPerson(); await port.defer(step.id, snapshot.plan.planDigest); }
-      deferred.add(step.id); completed = [...completed, step.id]; closeFold(step); return model();
+      done(step); deferred.add(step.id); return model();
     },
     /** A card chosen on the finished-setup screen was left (Esc): /setup shows that screen again. */
     back: () => back,

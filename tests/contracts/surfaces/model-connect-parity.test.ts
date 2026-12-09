@@ -126,6 +126,9 @@ describe('models.connect surface parity', () => {
     const source = { model: 'vendor-model', executable: '/opt/my cli', configDir: '/home/p/.claude', owned: false, classes: ['system'] };
     const step = "deckent models connect --scope scope --connection claude-cli-subscription --model vendor-model --executable '/opt/my cli' --config-dir /home/p/.claude --delegate ai,system";
     expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: source }, 'en')).toContain(step);
+    // Walk A6 5 (E-3): inside onboarding the next card chooses the work kind: no "open /setup" sentence; the consent step stays; the CLI keeps both.
+    expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: source }, 'en', true)).toBe(t('headless.connect.workerConsent', { command: step }, 'en'));
+    expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en', true) ?? '').not.toContain('open /setup');
     expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: true, pinned: true, consent: source }, 'en')).toBe(`${t('headless.connect.workerRefused', {}, 'en')} ${t('headless.connect.workerConsent', { command: step }, 'en')}`);
     // The Brain's own login dir needs no --config-dir; a bulk connect whose shared field says `ai` still follows the source profile's own classes.
     expect(connectWorkerNote(cli, { bound: false, pinned: false, consent: { ...source, owned: true } }, 'en')).toContain("--executable '/opt/my cli' --delegate ai,system");

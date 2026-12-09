@@ -206,16 +206,16 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   let current: OnboardingSnapshot = before; const settled: string[][] = [];
   const port = { observe: async () => current, assertPerson: async () => {}, settle: async (ids: readonly string[]) => { settled.push([...ids]); } } as OnboardingPort;
   const session = createOnboardingSession(port, before);
-  expect(session.model().total).toBe(3);
+  // Walk A6 5 (E-3): the image card that follows a work choice continues it (no number of its own, never counted ahead), so no path changes the total.
+  expect(session.model().total).toBe(2);
   current = after; const answered = await session.finish(session.model().steps[0]!);
-  expect(answered.total).toBe(3); expect(answered.steps[0]?.id).toBe('execution:worker');
-  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, not a shrinking total ("Step 1/3"
-  // is followed by "Step 3/3", never by "Step 2/2"); only steps a connected subscription folds bring the total down (below).
+  expect(answered.total).toBe(2); expect(answered.steps[0]?.id).toBe('execution:worker'); expect(session.continues(answered.steps[0]!)).toBe(true);
+  // Esc · Later on the work card: "Step 1/2" is followed by "Step 2/2".
   const counted = createOnboardingSession({ ...port, defer: async () => {} }, before);
-  expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 3]);
+  expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 2]);
   const later = await counted.defer(counted.model().steps[0]!);
   expect(later.steps.map(row => row.id)).toEqual(['coding:first-commit']);
-  expect([later.completed + 1, later.total]).toEqual([3, 3]);
+  expect([later.completed + 1, later.total]).toEqual([2, 2]);
   // Permissions applied and a usable model elsewhere: both deferrals leave the notice and the store; the open first commit stays deferred.
   current = { ...after, deferred: ['permissions:start-mode', 'core:model', 'coding:first-commit'] };
   expect(deferredOnboardingNotice(current, 'en')).not.toMatch(/model|permission/iu);
@@ -259,9 +259,9 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   }
   finally { refusedIn.destroy(); refusedOut.destroy(); }
   expect(applied).toContain('work:kind'); expect(frame).not.toContain("Let's start");
-  // A subscription connected in this session (after the counter showed the image card ahead) brings the total down by exactly that card.
+  // Walk A6 5 (E-3): a subscription connected in this session leaves the counter as it was (no "Step 2/5" then "Step 3/4").
   const midway = createOnboardingSession({ ...port, observe: async () => offered } as OnboardingPort, before);
-  expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 3]);
+  expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 2]);
   const connectedNow = await midway.refresh(); expect([connectedNow.completed + 1, connectedNow.total]).toEqual([1, 2]);
   // The subscription choice keeps the ready step it confirms folded until it settles: no recount in between raises the total (no 3/4 then 5/5).
   const op = (id: string, operation: string) => ({ ...stage(id, 'ready'), operation: { id: operation, version: 1, input: {} } });
@@ -270,9 +270,9 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   const start = folding.model(), work = start.steps.find(row => row.kind === 'work')!;
   expect(start.steps.map(row => row.kind)).toEqual(expect.arrayContaining(['work', 'ready']));
   now = { ...both, plan: { ...both.plan, stages: both.plan.stages.map(row => row.id === 'work:kind' ? stage('work:kind', 'done') : row) } };
-  const afterWork = await folding.finish(work, true); expect(afterWork.total).toBe(start.total);
+  const afterWork = await folding.finish(work); expect(afterWork.total).toBe(start.total);
   now = { ...now, plan: { ...now.plan, stages: now.plan.stages.map(row => ['execution:worker-settings', 'work:pool'].includes(row.id) ? stage(row.id, 'done') : row) } };
-  const afterReady = await folding.finishFolded(afterWork.steps.find(row => row.kind === 'ready')!);
+  const afterReady = await folding.finish(afterWork.steps.find(row => row.kind === 'ready')!);
   expect([afterReady.completed + 1, afterReady.total]).toEqual([start.total, start.total]);
   // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
   // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and

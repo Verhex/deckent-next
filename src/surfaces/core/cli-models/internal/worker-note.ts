@@ -101,7 +101,7 @@ export function connectBindingNotes(facts: ConnectWorkerFacts | null, locale: Lo
 }
 /** What a subscription connect means for workers: one-shot only while no work kind has a CLI pin at all (and, without AI actors in the login's
  * consent, the consent step too), the existing pinned-CLI wording once one has, and a warning for a bound kind its consent now refuses. */
-export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWorkerFacts | null, locale: Locale): string | null {
+export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWorkerFacts | null, locale: Locale, onboarding = false): string | null {
   // Every field of the step comes from ONE verified profile (model, login, its own current classes), so it never changes another model's consent.
   // Unverified (unreadable configuration or catalog, no profile), no exact command is printed, only what is missing.
   const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, missing = facts ? facts.consent && 'missing' in facts.consent ? facts.consent.missing : null : 'config';
@@ -111,7 +111,8 @@ export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWork
     .map(shellWord).join(' ') }, locale) : t('headless.connect.workerConsentUnverified', { missing: missing === 'config' ? t('headless.connect.consentMissing.config', {}, locale)
       : missing === 'catalog' ? t('headless.connect.consentMissing.catalog', {}, locale) : t('headless.connect.consentMissing.profile', {}, locale) }, locale);
   // An unreadable configuration (null) makes no claim about work kinds: neither the one-shot steps nor the bound-kind warning.
+  // Walk A6 5: inside onboarding the next card chooses the work kind, so "open /setup and choose this subscription" is not said there.
   if (result.worker === 'image-required') return [!facts ? t('headless.connect.workerUnknown', {}, locale) : facts.bound || facts.pinned ? t('models.connect.workerImageRequired', {}, locale)
-    : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ');
+    : onboarding ? null : t('headless.connect.workerKindRequired', {}, locale), consent].filter(Boolean).join(' ') || null;
   return facts?.bound && consent ? `${t('headless.connect.workerRefused', {}, locale)} ${consent}` : null;
 }

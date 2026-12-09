@@ -140,7 +140,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         body.push(limit.text, limit.next);
       }
     }
-    const question = { title, body, step: step.kind === 'ready' && session.folding() ? 0 : model.completed + 1, total: model.total,
+    const question = { title, body, step: session.continues(step) ? 0 : model.completed + 1, total: model.total,
       choices: pending ? [...(pending.status === 'released' ? [{ id: 'start', label: t('onboarding.parked.start', {}, locale) }] : []),
         ...(pending.status === 'starting' ? [{ id: 'reconcile', label: t('onboarding.parked.reconcile', {}, locale) }] : [{ id: 'cancel', label: t('onboarding.parked.cancel', {}, locale) }])]
         : [{ id: 'continue', label: t('onboarding.session.continue', {}, locale) }] };
@@ -185,7 +185,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.working', { cli: connection.provider }, locale)}\n`);
         const answered = await session.answer('work:kind', { connection: connection.id });
         if (answered.snapshot.plan.stages.some(row => row.id === 'work:kind' && row.reason.code === 'setup.work.governedUseBlocked')) continue;
-        await session.finish(step, true);
+        await session.finish(step);
         // R8f: choosing the subscription also confirms the worker-ready writes (one card, not two in a row); a refusal leaves the ready card to show.
         const ready = session.model().steps[0];
         const settled = ready?.kind === 'ready' ? await settleOnboardingReady(readyPort, readyUi, session.refresh, async () => false, true, activationNotice(question), partWritten(io)).catch(() => false) : false;
@@ -193,7 +193,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (settled === true && ready) {
           // Acceptance walk A3 (E9): the one card that wrote the kind, the Git setting and the pool says so in one result line.
           ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${t('onboarding.ready.result', { cli: connection.provider }, locale)}\n`);
-          await session.finishFolded(ready);
+          await session.finish(ready);
         }
         continue;
       }

@@ -118,7 +118,8 @@ const homeOf = (env: NodeJS.ProcessEnv): string | undefined => env['HOME'] ?? en
  * T3 L4: the `/config` and `/mcp` windows' ports and every panel's words (`/mode`'s port is the workline's own). Where the terminal cannot draw
  * a list (TERM=dumb) there are none and the slash commands stay the text commands.
  */
-function panelProps(root: string, scopeId: string, context: TerminalLaunchContext, ports: TerminalLaunchPorts, options: ConfigLoadOptions, locale: Locale, env: NodeJS.ProcessEnv, config: { cli: { invocationInputMaxBytes: number }; approvals: { sessionTtlMs: number } }) {
+function panelProps(root: string, scopeId: string, context: TerminalLaunchContext, ports: TerminalLaunchPorts, options: ConfigLoadOptions, locale: Locale, env: NodeJS.ProcessEnv, config: { cli: { invocationInputMaxBytes: number }; approvals: { sessionTtlMs: number } },
+  onboarding = false) {
   if (pickerNeedsTextFallback(env, true)) return {};
   const providerConnect = context.providerConnect, grantCard = context.secretGrantCard ? secretGrantCardPort(root, scopeId, options, locale, context.secretGrantCard, homeOf(env)) : undefined;
   // Stage 1: the scope budget window (create / change) in `/model` and `/provider`, when the host binds the spend read and the governed command.
@@ -145,7 +146,7 @@ function panelProps(root: string, scopeId: string, context: TerminalLaunchContex
     ...(context.inspectDeclaredModels && context.streamTerminalChat ? { model: { ...modelPanelSource(root, scopeId, context, options, locale), ...(providerConnect ? { provider: providerPanelPort(root, scopeId, { ...context, providerConnect }, options, locale, error => errorText(error, locale), grantCard) } : {}), ...budget, ...cache, ...protocol, ...workspace } } : {}),
     // PRE-8 v2: the same first-use card as the chat turn when a model list, a model connection or a just-stored key needs a grant here.
     ...(providerConnect ? { provider: Object.assign(providerPanelPort(root, scopeId, { ...context, providerConnect }, options, locale, error => errorText(error, locale),
-      grantCard), budget, cache) } : {}) } } };
+      grantCard, onboarding), budget, cache) } : {}) } } };
 }
 
 /** Line mode is the degraded adapter: it works piped (one turn per input line) and prompts only on a terminal. */
@@ -323,7 +324,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     // Walk A6 7: result lines from the cards (the cards draw on the screen the workline then covers) are said in the workline when the cards end.
     const said: string[] = [], drained = () => { const text = said.splice(0).join('\n'); return text ? { level: 'info' as const, text } : null; };
     const ui = (): import('#surfaces/core/terminal-onboarding/index.js').OnboardingUi => {
-      const panels = panelProps(root, scopeId, context, ports, options, locale, env, config).panels;
+      const panels = panelProps(root, scopeId, context, ports, options, locale, env, config, true).panels;
       return { locale, provider: async () => {
         if (!panels?.ports.provider) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
         await (await surface.loadOnboardingProvider()).runOnboardingProvider(panels.ports.provider, panels.labels,
