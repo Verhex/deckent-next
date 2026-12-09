@@ -26,7 +26,15 @@ it('keeps coding-tree and isolated BeUser launches behind their own admitted gat
   const harness = beuser.indexOf('harness = await createConfiguredBeuserHarness(');
   expect(harness).toBeGreaterThan(beuser.indexOf('if (!isDeepStrictEqual(profile,'));
   expect(beuser.indexOf('new DispatchApplication(')).toBeGreaterThan(harness);
-  expect(beuser).toContain('id => hooks?.created(id)');
+  // The harness launch publishes the container to the dispatch's own `created` hook (custody before start): the hook is the one `execute`
+  // received, and the harness call forwards each container id to it.
+  const execute = beuser.indexOf('async execute(_request, signal, hooks) {'), launch = beuser.indexOf('harness = await createConfiguredBeuserHarness(', execute);
+  expect(execute).toBeGreaterThan(harness); expect(launch).toBeGreaterThan(execute); expect(beuser.slice(execute, launch)).not.toMatch(/\bhooks\s*=/u);
+  expect(beuser.slice(launch, beuser.indexOf('\n', launch))).toMatch(/, id => hooks\?\.created(?:\?\.)?\(id\)(?: \?\? Promise\.resolve\(\))?\);$/u);
+  // …and dispatch's `created` makes that container id durable on the claim before the worker starts (S6R-1), the hooks it hands the supervisor.
+  const dispatch = files.find(file => file.path === 'src/engine/core/dispatch/internal/application.ts')!.text;
+  expect(dispatch).toContain('created: async (id: string) => { await this.store.retainDispatchContainer!(claim, id); }');
+  expect(dispatch.indexOf('await this.supervisor.execute(request, signal, hooks)')).toBeGreaterThan(dispatch.indexOf('const hooks = {'));
   expect(builders.filter(path => /\.execute\(/u.test(files.find(file => file.path === path)!.text))).toEqual([BEUSER, TASK]);
   const controller = 'src/engine/core/beuser/internal/supervisor.ts';
   const executePorts = files.flatMap(file => [...file.text.matchAll(/Pick<DispatchApplication,([^>]*)>/gu)]
