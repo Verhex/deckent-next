@@ -141,7 +141,7 @@ it.each(['en', 'tr'] as const)('returned durable Run identity leads the summary 
     planningSpending: { class: 'metered', currency: 'USD', amountMinorUnits: 2, evidence: 'measured-tariff' } };
   const lines = brainProposalLines(accepted, locale);
   // F-W1: /do and a chat proposal admit a Run with one wording.
-  expect(lines[0]).toBe(locale === 'en' ? 'Work started (Run r). Follow it in /tasks; the task outcome is decided when the worker finishes.' : 'İş başladı (Run r). /tasks üzerinden takip edin; görevin sonucu işçi bitince belirlenir.');
+  expect(lines[0]).toBe(locale === 'en' ? 'Work started (Run r). Follow it in /tasks; the task outcome is decided when the worker finishes.' : 'İş r başladı. /tasks üzerinden takip edin; görevin sonucu işçi bitince belirlenir.');
   expect(lines.join('\n')).toContain('fixture-api/fixture-model');
   expect(brainProposalLines(pending, locale)[0]).not.toBe(lines[0]);
 });

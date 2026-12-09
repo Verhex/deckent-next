@@ -721,7 +721,7 @@
   "brain.sameTurn.cause.settings-mismatch": "the model settings changed during the turn",
   "brain.sameTurn.cause.read-refused": "the plan could not be read back",
   "brain.sameTurn.cause.terminal-before-delivery": "the chat model answered before the plan tool's result reached it",
-  "brain.sameTurn.cause.terminal-no-plan-line": "the chat model's message after the plan tool had no plan line",
+  "brain.sameTurn.cause.terminal-no-plan-line": "the chat model replied without writing the plan",
   "brain.sameTurn.cause.terminal-missing": "the chat model ended its turn without a plan message",
   "brain.sameTurn.cause.not-admitted": "the plan was not admitted in this turn",
   "brain.sameTurn.author": "{model} from {provider} drafted this plan using the subscription sign-in for this chat.",
