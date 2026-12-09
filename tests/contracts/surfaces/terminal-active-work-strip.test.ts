@@ -153,7 +153,7 @@ function harness(decisionArmMs = 0) {
       if (target.approvalId === approval.approvalId) { decisions.push(answer); decided = true; } else { decisions.push(`${target.approvalId}:${answer}`); asks = asks.filter(item => item !== target); }
       return { ...target, revision: 1, status: 'decided', decision: answer }; } } as unknown as WorklineLedgerPorts;
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN }, ledger, pollMs: 25, approvalPollMs: 40, maxTrackedRuns: 4, decisionArmMs,
-    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => { plans++; if (!decided) { await gate; return pending; }
         return { ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }; } } }, 160, { rows: 40 });
   mounted.push(view.instance);
@@ -194,6 +194,8 @@ describe('active work strip on the real Workline', () => {
     await until(() => frame(h).includes('Create proposed Run'), 'card');
     await press(h, 'y'); // slice 2: the card holds the keyboard by itself
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
+    // F7-2 (A7): the admitted line stands in the conversation (outside the window, which steps aside and closes); the window shows the rest once.
+    expect(frame(h).split('WORK-STARTED')).toHaveLength(2); expect(frame(h).indexOf('WORK-STARTED')).toBeLessThan(frame(h).indexOf('PLAN-RESULT'));
     // L1: a worker tool call of the admitted Run asks while the /do result is open; another session's Run only counts in the status line.
     const worker = { identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'att', generation: 1, layoutRevision: 'l' }, tool: 'run_shell', resource: 'git status --short', argsDigest: 'c'.repeat(64) };
     h.ask({ approvalId: 'worker-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000, worker });
@@ -239,6 +241,7 @@ describe('active work strip on the real Workline', () => {
     // A5 #11: the Run settles while its /do window is open: the window closes by itself (no Ctrl+O, Esc) and the completion line shows.
     h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
     await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r [${EN.jobs!.runStates['completed']}]`), 'the settled Run closes its /do window');
+    expect(frame(h)).toContain('WORK-STARTED'); // F7-2: the admitted line outlives its window
     await settle(200); expect(frame(h)).not.toContain(EN.live!.tasksTitle); // A5 #15: nothing live to follow, so no window opens by itself
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['completed']}`), 'completed row');
     await press(h, `${command}\r`, 120);

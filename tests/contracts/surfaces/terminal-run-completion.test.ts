@@ -45,7 +45,7 @@ function harness(output = true, limit = 2, withPush = true) {
       } } : {}) };
   const plan = vi.fn(async () => ({ schemaVersion: 1, proposal: { status: 'admitted' }, run: current } as unknown as RunProposalResult));
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger, maxTrackedRuns: limit, pollMs: withPush ? 60_000 : 25,
-    doPlan: { planning: 'PLANNING', cancelHint: 'ESC', requestHint: 'REQUEST', plan, lines: () => ['ADMITTED-PREVIEW'] } }, 220);
+    doPlan: { planning: 'PLANNING', cancelHint: 'ESC', requestHint: 'REQUEST', plan, lines: () => ['WORK-STARTED', 'ADMITTED-PREVIEW'] } }, 220);
   mounted.push(view);
   return { view, plan, ledger, reads: () => reads, publish: (next: RunView) => { current = next; tick?.(); },
     finish: () => { current = run(runId, true, output); tick?.(); }, pulse: () => tick?.() };
