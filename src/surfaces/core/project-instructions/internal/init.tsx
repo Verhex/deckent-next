@@ -27,9 +27,12 @@ export function InstructionInitWindow(props: { readonly port: ProjectInstruction
     setApplying(true);
     try {
       const result = await props.port.initialize(props.initial);
-      // The reader reads the file again and records trust only when its digest is still the written one; otherwise the trust window asks later.
+      // Trust follows only this card's own settled write of that path (REVISE 4019 d1); the reader then reads the file again and records trust only
+      // when its digest is still the written one. Anything else (a pending, refused or uncertain write) leaves it to the trust window.
+      const settled = new Set(result.filter(row => row.status === 'settled').map(row => row.path));
       let trusted = false;
-      for (const digest of props.initial.changes.map(trustedOnApply)) if (digest) trusted = (await props.port.trust(digest).catch(() => null))?.status === 'ready' || trusted;
+      for (const change of props.initial.changes) { const digest = trustedOnApply(change);
+        if (digest && settled.has(change.path)) trusted = (await props.port.trust(digest).catch(() => null))?.status === 'ready' || trusted; }
       done({ files: result, trusted });
     } catch (error) { done(null, error); }
   };

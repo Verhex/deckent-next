@@ -138,13 +138,15 @@ describe('project instruction trust on the real Ink workline', () => {
     await until(() => escaped.all().includes('Preview project instructions · answered: Cancel'), 'collapsed card');
     expect(escaped.all().slice(escaped.all().lastIndexOf('init-derived'))).toContain('Preview project instructions · answered: Cancel');
     expect(await f.port.inspect()).toMatchObject({ status: 'absent' });
-    // Confirm: the written bytes are trusted; bytes that differ from the preview (a change before the read) are not, and go to the trust window.
-    for (const bytes of ['changed after the preview', change!.after]) {
-      const confirmed = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async () => { await writeFile(join(f.root, 'AGENTS.md'), bytes); return [{ path: 'AGENTS.md', status: 'settled' }]; } });
+    // Confirm: the written bytes are trusted only when this card's own write settled; bytes that differ from the preview (a change before the read)
+    // and the previewed bytes on disk after a write that did not settle (REVISE 4019 d1) are not trusted, and go to the trust window.
+    for (const [bytes, status] of [['changed after the preview', 'settled'], [change!.after, 'approval-pending'], [change!.after, 'settled']] as const) {
+      const confirmed = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async () => { await writeFile(join(f.root, 'AGENTS.md'), bytes); return [{ path: 'AGENTS.md', status }]; } });
       await until(() => confirmed.frame().includes(labels.hints), 'confirm window armed');
       confirmed.stdin.write('\r'); await until(() => confirmed.finished(), 'init confirmed');
-      expect(await f.port.inspect()).toMatchObject({ status: bytes === change!.after ? 'ready' : 'trust-required' });
-      expect(confirmed.outcome()).toEqual({ files: [{ path: 'AGENTS.md', status: 'settled' }], trusted: bytes === change!.after });
+      const trusted = bytes === change!.after && status === 'settled';
+      expect(await f.port.inspect()).toMatchObject({ status: trusted ? 'ready' : 'trust-required' });
+      expect(confirmed.outcome()).toEqual({ files: [{ path: 'AGENTS.md', status }], trusted });
     }
     if (persistedTrust) expect(await (await openProjectInstructionReader(f.root, f.trust)).inspect()).toMatchObject({ status: 'ready', source: { digest } });
   });
