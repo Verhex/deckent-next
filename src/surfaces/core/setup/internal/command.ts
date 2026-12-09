@@ -123,7 +123,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   const executionPermission = executionScope && context.upgradePolicyTemplate && plan.stages.some(stage => stage.id === 'core:policy' && ['done', 'skipped'].includes(stage.state))
     ? await offerExecutionPermission(context, root, executionScope, locale, false) : undefined;
   if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}) }, { ...sinks, json: true });
-  else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}),
+  else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
     model: observed.observation.model }),
     ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n'), sinks);
   if (results.some(result => result.status === 'not-wired')) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');

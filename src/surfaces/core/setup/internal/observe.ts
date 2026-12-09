@@ -33,7 +33,7 @@ export async function observeSetup(context: SetupCommandContext, root: string, f
   if (context.observeSetup) return context.observeSetup(root, { env: context.env ?? process.env, person, ...optionalField('language', flagLanguage) });
   return observeCoreSetup(context, root, flagLanguage);
 }
-type Observed = Readonly<{ observation: SetupObservation; registry: SetupStageRegistry; firstJob?: FirstJobFacts; activeWorkerModels?: readonly string[] }>;
+type Observed = Readonly<{ observation: SetupObservation; registry: SetupStageRegistry; firstJob?: FirstJobFacts; activeWorkerModels?: readonly string[]; checkItems?: readonly string[] }>;
 /** The Core facts and the instructions family, plus the families a composition detected (`extra`: their packages and facts). */
 export async function observeCoreSetup(context: SetupCommandContext, root: string, flagLanguage: string | undefined,
   extra: Readonly<{ packages: readonly SetupFamilyPackage[]; facts: Readonly<Record<string, unknown>> }> = { packages: [], facts: {} }): Promise<Observed> {

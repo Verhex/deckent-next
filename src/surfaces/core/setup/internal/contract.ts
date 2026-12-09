@@ -27,7 +27,9 @@ export type SetupObserveOptions = ConfigLoadOptions & Readonly<{ person?: boolea
 /** Read-only observation and the stage registry for one root (I-S2/I-S3 detection). */
 export type SetupObserveHandler = (root: string, options: SetupObserveOptions) => Promise<Readonly<{ observation: SetupObservation; registry: SetupStageRegistry;
   /** I-S7: what the first job still needs after setup (configuration and pool ledger reads only); the `work` family's facts. */
-  firstJob?: FirstJobFacts }>>;
+  firstJob?: FirstJobFacts;
+  /** Walk B7 F5: the doctor check ids the final check counted (beside the observation; the plan and its digest do not carry them). */
+  checkItems?: readonly string[] }>>;
 
 /** The shell realm doctor reports (structural: only the fields setup reads). */
 type SetupShellRealmView = Readonly<{ selected: string | null; rejected: readonly Readonly<{ restricted: boolean }>[];

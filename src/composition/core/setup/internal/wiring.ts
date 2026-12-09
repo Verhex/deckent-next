@@ -77,7 +77,9 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       images: Object.fromEntries((acquisition?.images ?? []).map(image => [image.provider, image.imageId])), connections,
       // NF-2: `execution` (first job) means Docker; a chosen connection's kind needs only its Git settings, planned after the kind stage.
       ...(chosen ? { connection: chosen, execution: connected === 'configured' } : {}) } };
-    return { ...observed, ...(firstJob ? { firstJob } : {}), observation: { ...observed.observation, families, check: installed ? await verdict(env, root).catch(() => ({ state: 'not-run' as const })) : { state: 'not-run' as const } } };
+    const checked = installed ? await verdict(env, root).catch(() => null) : null, check = checked ? { state: checked.state, pending: checked.pending } : { state: 'not-run' as const };
+    // Walk B7 F5: the counted check ids ride beside the observation (like firstJob); the plan and its digest stay as they are.
+    return { ...observed, ...(firstJob ? { firstJob } : {}), ...(checked ? { checkItems: checked.items } : {}), observation: { ...observed.observation, families, check } };
   };
   const applySetupStage = async (root: string, stage: SetupStage, options: Options) => {
     // Answer 205: a stage's protected writes need the unmarked person of this installation's fresh marker floor, not a terminal alone.

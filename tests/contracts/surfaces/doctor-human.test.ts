@@ -392,7 +392,9 @@ describe('first-worker health verdict', () => {
       }
       expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('terminal.info.doctor.untestedWhere', { n: result.summary.untested }, locale)}`); // A5 #16: says where they are named
     }
-    expect(await doctorVerdict(root, context, { env })).toEqual({ state: pending ? 'warnings' : 'ok', pending });
+    // Walk B7 F5: the verdict also names the checks it counted (setup's closing line says which are offered next).
+    const counted = await doctorVerdict(root, context, { env });
+    expect([counted.state, counted.pending, counted.items.length]).toEqual([pending ? 'warnings' : 'ok', pending, pending]);
   }
   it('reports a measured not-ready first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE', cli: ['deckent', 'models', 'connect', '--scope', 'fixture'] }, 'degraded', 1);
@@ -565,7 +567,8 @@ describe('deckent doctor (command)', () => {
     expect(withoutLegacy).not.toContain('Legacy DECKENT.md');
     const env = { HOME: join(root, 'h') };
     const verdict = await doctorVerdict(root, { env }, { env });
-    expect(verdict).toEqual({ state: 'warnings', pending: withoutLegacy.split('\n').filter(line => /^ {2}(?:warning|error)\s/u.test(line)).length });
+    expect(verdict).toMatchObject({ state: 'warnings', pending: withoutLegacy.split('\n').filter(line => /^ {2}(?:warning|error)\s/u.test(line)).length });
+    expect(verdict.items).toHaveLength(verdict.pending); // walk B7 F5: the counted ids ride beside the count
     expect(verdict.pending).toBeGreaterThan(0);
     const verbose = await run(['--verbose']);
     expect(verbose).toContain('Details (--verbose):');
@@ -602,12 +605,12 @@ describe('deckent doctor (command)', () => {
     clearConfigCache();
     const healthy = { env, inspectCodingRepository: async () => ({ state: 'skipped', reason: { code: 'fixture.not-applicable', params: {} } }),
       verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'match' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0 });
+    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [] });
     const freshAudit = { ...healthy, verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'unknown' as const,
       reason: 'no-checkpoint-yet' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1 });
+    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'] });
     for (const context of [healthy, freshAudit]) {
-      const check = await doctorVerdict(root, context, { env });
+      const { state, pending } = await doctorVerdict(root, context, { env }), check = { state, pending };
       const observation: SetupObservation = { schemaVersion: 2, check,
         environment: { platform: 'linux', node: 'supported' }, language: { configured: 'en', requested: null, system: null },
         folder: { installation: 'present', homeRoot: false, configuredScope: 'fixture', suggestedScope: 'fixture' },

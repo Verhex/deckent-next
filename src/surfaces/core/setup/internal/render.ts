@@ -1,4 +1,4 @@
-import { workerReadinessText, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
+import { DOCTOR_SETTLES_LATER, workerReadinessText, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
 import { ErrorRegistry, headlessGovernedUseText, messageText, shellCommand, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupObservation, SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
@@ -81,16 +81,27 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   return found?.state === 'done' ? t('setup.apply.applied', { stage }, locale) : t('setup.summary.state', { stage, state: stateLabel(found?.state ?? 'blocked', locale) }, locale);
 }
 
+/** Walk B7 F5: a settled final check says which counted items stay open and whether the person must act now: the doctor registry names the
+ * ones deckent offers when it opens next and the ones that fill in by themselves; any other counted item still sends the person to doctor. */
+function finalCheckText(items: readonly string[], locale: Locale): string {
+  const named = (by: 'first-open' | 'self') => DOCTOR_SETTLES_LATER.filter(row => row.by === by && items.includes(row.check)).map(row => messageText(row.label, locale) ?? row.check).join(', ');
+  const others = items.filter(id => !DOCTOR_SETTLES_LATER.some(row => row.check === id)).length, firstOpen = named('first-open'), self = named('self');
+  return [t('setup.check.items', { count: items.length }, locale), ...(firstOpen ? [t('setup.check.firstOpen', { items: firstOpen }, locale)] : []),
+    ...(self ? [t('setup.check.self', { items: self }, locale)] : []), others ? t('setup.check.others', { count: others }, locale) : t('setup.check.nothingNow', {}, locale)].join(' ');
+}
 const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageConfigured': 'setup.reason.languageApplied',
   'setup.reason.profileConfigured': 'setup.reason.profileApplied', 'setup.reason.policyCurrent': 'setup.reason.policyApplied' };
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
-  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number }>): string {
+  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number;
+    checkItems?: readonly string[] }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
     // Walk A6 4: a stage this run applied reads "applied", never "already set" (the engine reason is the observation's; only its words change here).
     const now = stage.state === 'done' && apply.results.some(result => result.stage === stage.id && result.status === 'applied') ? APPLIED_NOW[stage.reason.code] : undefined;
-    lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${now ? t('setup.state.applied', {}, locale) : stageStateLabel(stage, locale)} · ${stageText(plan, now ?? stage.reason.code, stage.reason.params, locale)}`);
+    const checked = stage.id === 'core:final-check' && stage.state === 'done' && details?.checkItems?.length && ['setup.reason.checkPending', 'setup.reason.checkWarnings'].includes(stage.reason.code)
+      ? finalCheckText(details.checkItems, locale) : null;
+    lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${now ? t('setup.state.applied', {}, locale) : stageStateLabel(stage, locale)} · ${checked ?? stageText(plan, now ?? stage.reason.code, stage.reason.params, locale)}`);
     if (stage.question && stage.state === 'needs-answer') lines.push(`   ? ${stageText(plan, stage.question.key, stage.question.params, locale)}`);
     const command = stageCommand(stage);
     if (command && stage.state !== 'done') lines.push(`   $ ${command}`);

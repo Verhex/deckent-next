@@ -12,7 +12,7 @@ import { setupMessage, applyLine, languageName, stageCommand, stageStateLabel, s
 import { offerExecutionPermission, type ExecutionPermissionNotice } from './execution-permission.js';
 import registry from './modes.json' with { type: 'json' };
 
-type Observed = Readonly<{ observation: SetupObservation; registry: SetupStageRegistry; firstJob?: FirstJobFacts }>;
+type Observed = Readonly<{ observation: SetupObservation; registry: SetupStageRegistry; firstJob?: FirstJobFacts; checkItems?: readonly string[] }>;
 type Choice = Readonly<{ id: string; label: string; answer?: unknown; action: 'answer' | 'apply' | 'later' | 'close'; role?: 'yes' | 'no' }>;
 
 /** The stage the person works on now: the first one waiting for an answer or ready to apply that was not put off in this session. Owner 250: a
@@ -217,6 +217,6 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
   };
   return { model, step, runPending, offerExecution, interrupted: () => executionNotice?.interrupted, locale: () => locale, outcome: () => ({ plan: plan(), results: [...results],
     postponed: [...postponed], executionNotice, resultsShown,
-    ...(observed.firstJob ? { firstJob: observed.firstJob } : {}),
+    ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
     model: observed.observation.model }) };
 }

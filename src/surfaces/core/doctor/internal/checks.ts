@@ -392,6 +392,8 @@ export function doctorChecks(report: DoctorRenderInput, facts: DoctorCheckFacts,
 /** The registry fixes, in order; a hard-floor item is listed so the rule is data, and is never offered. */
 export const DOCTOR_FIXES: readonly Readonly<{ id: string; checks: readonly string[]; port: string; hardFloor: boolean; policyAction?: string }>[] = Object.freeze(registry.fixes);
 export const DOCTOR_RETIREMENT_STATES: readonly string[] = Object.freeze(registry.retirementStates);
+/** Walk B7 F5: counted checks a person need not act on right after setup, with who settles them (registry data). */
+export const DOCTOR_SETTLES_LATER: readonly Readonly<{ check: string; by: 'first-open' | 'self'; label: string }>[] = Object.freeze(registry.settlesLater as { check: string; by: 'first-open' | 'self'; label: string }[]);
 /** The secret NAME the scheduled backup reads. The registry key says "Name", never "secret": the S6 gate refuses a `*secret*` key with a literal-looking value in any config file, and this is a reference, not a value. */
 export const DOCTOR_BACKUP_PASSPHRASE_SECRET: string = registry.backupPassphraseName;
 

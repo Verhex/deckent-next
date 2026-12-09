@@ -1267,6 +1267,8 @@
   "cli.init.ownerBaseline.doctor": "Founder baseline: {count} missing cells",
   "doctor.check.ownerBaseline.missing": "Management rights not granted yet: {count} founder permissions are missing (for example operations, pool capacity and the emergency hold).",
   "doctor.check.ownerBaseline.next": "deckent init policy --scope {scope} --owner-baseline mcp-delegable,decision-steps --apply (a card lists each permission first)",
+  "doctor.later.ownerBaseline": "Management rights",
+  "doctor.later.auditCheckpoint": "Audit checkpoint",
   "tui.provider.kind.codexCli": "Codex subscription workers",
   "tui.provider.kind.cursorCli": "Cursor subscription workers",
   "error.MODEL_CONNECT_NO_AVAILABLE": "No currently usable priced models were found. Unavailable candidates: {models}. Check the key, tariff or admitted worker CLI version.",

@@ -442,6 +442,14 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(summary).not.toMatch(/already (set|current|saved)/u);
     // Said once: the closing summary (which gets the outcome) does not print the result lines again.
     expect(renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results }, chosen.outcome())).not.toContain('Language: applied');
+    // Walk B7 F5: a settled final check says which items stay open and who settles them (ids from the doctor registry); any other counted
+    // item sends the person to deckent doctor, and only a line without one says there is nothing to do now.
+    const checked = { ...chosen.outcome().plan, stages: chosen.outcome().plan.stages.map(stage => stage.id !== 'core:final-check' ? stage
+      : { ...stage, state: 'done' as const, reason: { code: 'setup.reason.checkPending', params: { count: 3 } } }) };
+    const closing = (items: readonly string[], locale: 'en' | 'tr' = 'en') => renderSetupLines(checked, locale, { requested: false, results: [] }, { checkItems: items }).split('\n').find(line => /^\d+\. (Final check|Son kontrol)/u.test(line));
+    expect(closing(['owner-baseline', 'security.audit'])).toMatch(/· The final check ran; 2 item\(s\) are open\. Management rights: offered in deckent's setup steps \(the first time deckent opens, or with \/setup\)\. Audit checkpoint: fills in by itself after the first recorded action\. Nothing to do now\.$/u);
+    expect(closing(['owner-baseline', 'work.pool', 'security.audit'])).toMatch(/3 item\(s\) are open\. Management rights: [^.]+\. Audit checkpoint: [^.]+\. 1 other item\(s\): run deckent doctor to see them and their next steps\.$/u);
+    expect(closing(['owner-baseline'], 'tr')).toContain("Yönetim hakları: deckent'in kurulum adımlarında sunulur");
     // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied even when the fresh
     // observation already offers it (REVISE 4019 d2: the refused prerequisite is tracked, not left to the re-plan), a refused policy line leaves
     // everything after it unapplied, and a refused language line (no line depends on it) leaves the profile and its permissions to settle.

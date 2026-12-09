@@ -1267,6 +1267,8 @@
   "cli.init.ownerBaseline.doctor": "Kurucu yetkileri: {count} eksik izin",
   "doctor.check.ownerBaseline.missing": "Yönetim hakları henüz verilmedi: {count} kurucu izni eksik (örneğin işlemler, havuz kapasitesi ve acil durdurma).",
   "doctor.check.ownerBaseline.next": "deckent init policy --scope {scope} --owner-baseline mcp-delegable,decision-steps --apply (kart önce her izni listeler)",
+  "doctor.later.ownerBaseline": "Yönetim hakları",
+  "doctor.later.auditCheckpoint": "Denetim kontrol noktası",
   "tui.provider.kind.codexCli": "Codex abonelik işçileri",
   "tui.provider.kind.cursorCli": "Cursor abonelik işçileri",
   "error.MODEL_CONNECT_NO_AVAILABLE": "Şu anda kullanılabilir fiyatlı model bulunamadı. Kullanılamayan adaylar: {models}. Anahtarı, tarifeyi veya kabul edilmiş işçi CLI sürümünü kontrol edin.",
