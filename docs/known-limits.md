@@ -194,8 +194,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   or calls MCP tools itself, in every permission mode and in every surface that uses the chat turn (every client that runs a chat turn
   through the service, the terminal and line mode included). It keeps reading and searching the project, its scratch area and `fetch_url`; a
   change request becomes a `propose_work` plan card (the same card, approval and delivery as `/do`), and the change reaches your files only
-  after you deliver it. In line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed
-  read-only shell for the chat is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
+  after you deliver it. Two proposals stay (owner 245b): adding an MCP server (`propose_mcp_server`) and changing a setting
+  (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
+  line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed read-only shell for the chat
+  is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
 - **A second mid-turn Codex notice in one turn still parks the Run (beta.2.2).** Precondition: a Codex worker's turn sends two non-fatal
   `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped
   item:error`); the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`. If a call was pending, the

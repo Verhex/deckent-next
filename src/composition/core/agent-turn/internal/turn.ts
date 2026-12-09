@@ -216,8 +216,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       transport: host.fetchTransport, scratch, peer, context, scopeId: command.scopeId, turnId: command.turnId }) : null;
     // MCP-CLIENT: the scoped registry files; a server nobody decided on asks now (first-use trust cards), trusted ones offer their pinned tools.
     // MCP-SANDBOX-PATHS: a server that could not be decided or started is named by a typed notice of the result (v30; never in `note`).
+    // D1 (245a) and Astra 4019 a: a routed turn offers no MCP tool, so it opens no MCP server either (no trust card, no discovery, no process start).
+    const routed = executionRegistrySchema.safeParse(config.admission?.registry).success; // the complement of RUN_ADMISSION_NOT_CONFIGURED
     let mcpNotices: readonly ChatTurnNotice[] = [];
-    const mcp = workspace ? await createAgentMcp({ onNotices: notices => { mcpNotices = notices; }, pool: host.mcp, projectRoot, options, resultMaxBytes: chat.readResultMaxBytes, peer, context, scopeId: command.scopeId,
+    const mcp = workspace && !routed ? await createAgentMcp({ onNotices: notices => { mcpNotices = notices; }, pool: host.mcp, projectRoot, options, resultMaxBytes: chat.readResultMaxBytes, peer, context, scopeId: command.scopeId,
       turnId: command.turnId, ...(command.sessionId ? { sessionId: command.sessionId } : {}), signal, emit: emitApproval, sandboxes: host.shellSandboxes(agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, fullAccess ? isWriteApprovalFloored : writeFloor, false, null, options.env ?? process.env)), cwd: workspace.scope.root }) : null;
     const mcpTools = agentMcpToolScope(mcp, !!profile && isolatesAsSubscription(profile));
     mcpNotices = [...mcpNotices, ...mcpTools.notices];
@@ -254,7 +256,6 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // D1 (owner 245, 245a): with the worker registry configured, a change the chat would make goes to the worker plan card (propose_work). A tool whose
     // operation is write or irreversible and not chat-local (CHAT_LOCAL_OPERATIONS: scratch, fetch) is not offered; MCP tools reach external systems
     // through no Core descriptor, so they are routed too (fail closed). Without a registry the chat keeps every tool (the "Run here" path).
-    const routed = executionRegistrySchema.safeParse(config.admission?.registry).success; // the complement of RUN_ADMISSION_NOT_CONFIGURED
     const effectOf = (tool: AgentToolSpec): Readonly<{ id: string; effectClass: string }> | 'external' | null => {
       const edit = tool.toolClass === 'edit' ? editsOf(tool.name) : null;
       if (edit) return { id: edit.operation.id, effectClass: edit.effectClass };
