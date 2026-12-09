@@ -37,10 +37,14 @@ have their own container configuration and share the host kernel.
 - **Task:** a unit of work within that graph, with an input and acceptance criteria.
 - **Attempt:** one execution try for a task, bound to its worker, workspace and retained evidence.
 
+A Run is proposed with `/do` or, since beta.2.2 in a project with a worker registry, by a plain chat request that would
+change something; both open the same plan card and pass the same admission and approval gates.
+
 A task can have more than one attempt when retry policy permits it. A worker exiting is an
 execution observation; acceptance and delivery are separate steps. A Run can be parked awaiting
 a decision or evidence. Missing evidence is unknown, not success, and an uncertain external
-effect must not be retried blindly.
+effect must not be retried blindly. An attempt whose outcome is unknown keeps its pool slot until a person cancels the
+Run and deckent proves the worker's process tree has ended; the outcome stays unknown.
 
 ## Approval card
 

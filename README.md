@@ -34,7 +34,7 @@ package); the planned name is the scoped `@verhex/deckent` (proposed name; not f
 -->
 
 > [!NOTE]
-> This README describes the current **beta pre-release `1.0.0-beta.2.1`** (released 2026-12-02); [CHANGELOG.md](CHANGELOG.md)
+> This README describes **beta pre-release `1.0.0-beta.2.2`**, the current release candidate; [CHANGELOG.md](CHANGELOG.md)
 > lists beta releases, newest first; older releases are in [CHANGELOG-alpha.md](CHANGELOG-alpha.md).
 > deckent is not on npm yet: install it from source as shown in
 > [Get started](#get-started). An npm package is planned during the beta line, probably as `@verhex/deckent` (the name is
@@ -237,7 +237,7 @@ flowchart LR
    checked and recorded. `deckent doctor` reports installation health and separately shows whether the first worker can
    start. If the worker pool is missing, follow the setup step shown there. Doctor exits non-zero if the installation
    cannot start. `deckent init` runs the same setup step by step and lists what is still missing.
-   In beta.2.1, setup checks the configured first-job kind. If the pool reports ready but doctor cannot
+   Since beta.2.1, setup checks the configured first-job kind. If the pool reports ready but doctor cannot
    confirm that kind’s first worker can be assigned, the summary says “needs attention”.
 2. **Open the terminal** with `deckent`. It opens in the scope you just set up (`deckent --scope my-project` picks one
    explicitly) and starts the runtime service in the background. To start in Turkish, run `deckent --lang tr`; save that
@@ -327,7 +327,9 @@ It covers connection ids, previews and older installations.
 ### Run the job
 
 1. **Ask.** In the terminal type `/do` and your request in plain words (`deckent do --request "<text>"` from the command
-   line). A connected model plans it, and deckent prints the plan with an acceptance line for each task:
+   line). A connected model plans it, and deckent prints the plan with an acceptance line for each task. Since beta.2.2,
+   in a project with a worker path, a plain request without `/do` that would change something opens the same plan card in
+   the same chat turn; the chat itself has no tool there that changes anything:
 
    ```text
    Plan for Run <run-id> · <status>

@@ -1601,6 +1601,43 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 
   Üretimde çıktı sonu, yalıtım alanındaki süreç ağacının çıkması demektir. CLI'nin çıktısını kapatıp çalışmayı sürdürdüğü uç durum bilinen bir sınırdır: bekletilen çağrı tur zaman aşımında bilinmeyen sonuçla biter ve araç hiç çalışmaz. Ayrı bir çıktı kanalı seçilmedi.
 
+<a id="owner-kararlari-2026-12-06-beta22"></a>
+## Owner kararları — 2026-12-06: ilk işçi kapısı
+
+Recorded on 2026-12-10 with the beta.2.2 documents; the numbers continue after 257, the dates are those of the decisions. The 2026-12-07 answers on parallel work are 241–244.
+
+- **258: the first-worker path is fixed in beta.2.2 (2026-12-06)**
+
+  The journey from a fresh installation to the first accepted worker task is a product gate of beta.2.2. The release and the Codex catalog update (#171) wait until the fixes land and a BeUser acceptance walk passes on the assembled release.
+
+- **259: a changed consent refreshes the worker binding in the same write (2026-12-06)**
+
+  When the person changes what a subscription sign-in may be used for (for example, later allowing AI workers), the worker binding is refreshed inside the same approved write. After review, the owner kept this refresh as one governed write that preserves the bound work kinds, rather than dropping it.
+
+- **260: binding a worker from the command line also writes the missing Git setting (2026-12-06)**
+
+  `deckent init registry --connection` and `deckent coding template --connection` write the Git-only execution setting inside the same approved write when it is missing, as the setup ready card already does. If Git is missing, the existing refusal stays.
+
+- **261: fewer setup cards, and what is deferred (2026-12-06)**
+
+  Automatically choosing a single subscription option was approved and then dropped the same day: the subscription choice is already the ready confirmation, so no step would be saved. Merging the consent card and the ready card goes to beta.2.3 with its own design, because it touches the authority surface.
+
+- **262: `run create` starts the runtime service (2026-12-06)**
+
+  When the runtime service is not running, `deckent run create` starts it, as the terminal already does. Authority does not change.
+
+- **263: the worker model is switched on in the same witnessed write that writes the worker registry (2026-12-06)**
+
+  On the setup ready card and in the command-line worker binding commands, the person-witnessed write that writes the worker registry also activates the model for worker use, through the existing connect operation and with no second writer. Permissions and the person's witness stay the same. This closes the open item of owner decision 139 and removes the dead end where setup waited on a worker that was never switched on.
+
+- **264: two review stops get a visible note, not a contract change (2026-12-06)**
+
+  For the two stops raised in review of the models lane (a cross-layer case and an approval replay case), deckent shows a visible note with a repair step; no contract changes. The approval time gap of a consent-only approval becomes a known limit and is planned for beta.2.3.
+
+- **265: one final fix round, then declared limits (2026-12-06)**
+
+  The first-worker gate gets one final fix round. After it, minor findings in rare cases are written as declared limits instead of being fixed; security and data-loss findings are still fixed. The acceptance walk follows.
+
 <a id="owner-kararlari-2026-12-07-beta22"></a>
 ## Owner kararları — 2026-12-07: ilk işçi yolculuğu, ajan işletim sistemi yönü ve paralel işçiler
 
@@ -1681,3 +1718,31 @@ Kaynak: yürüyüş kolları A5 ve B4 (birleşim b41bc72eb). Aday, iki tur temiz
   - The freeing step is authorised separately from `run.cancel`, against `attempt.reconcile` and `attempt.release`. A principal without those permissions (MCP, AI) only cancels; the slot stays held.
   - The S6R-3 rule "only the safety system writes the fence; no manual release" is relaxed only for a machine proof that no caller can supply.
   - With no proof, nothing is freed. The outcome stays "unknown", it is shown to the person, and nothing is retried.
+
+<a id="owner-kararlari-2026-12-10"></a>
+## Owner kararları — 2026-12-10: Masaüstü ve kurumsal kapsam, rakip fikirleri
+
+Source: the Desktop and Enterprise package draft (v2), which passed a clean-context law audit; the owner chose every recommended option. 257 comes from the competitor analysis session the same day.
+
+- **253: the first Desktop platforms are Linux and Windows (2026-12-10)**
+
+  Desktop ships first for Linux and for Windows, where deckent runs inside WSL and the app guides the person through the WSL install. macOS follows once its test environment exists (planned around 2027-05).
+
+- **254: Solo approval proof follows the person's chosen verification level (2026-12-10)**
+
+  The 2026-11-10 direction applies: the person chooses the verification level. The lead drafts the north star amendment in S0 and the owner approves it; Desktop approvals (S2) start only after that amendment has landed. At the unverified Solo level, a program running under the same OS user cannot be told apart from the person; this gap goes into the EN and TR known-limits.
+
+- **255: the shared company installation is designed in beta.2.3 and built in beta.2.4 (2026-12-10)**
+
+  This covers P3b together with 247 (one worker count per login across projects). Core gives access on the same machine only; remote access, SSO and roles belong to the separately distributed Enterprise package.
+
+- **256: beta.2.3 order; Desktop S0–S6 replaces the 17 roadmap slices (2026-12-10)**
+
+  Promised work comes first: parallel workers per login (P1), the scale walk (P2), one-step CLI delivery (248) and resuming after an expired worker approval (252). Desktop runs in parallel in one separate lane, in the order S0 preparation, S1 observation and chat, S2 approvals in the app, S3 install and update with Windows/WSL, S4 shared installation in Core, S5 local web gate, S6 Enterprise package. Every step is accepted by a BeUser walk on the assembled release.
+  - Roadmap slice 3 (event-based live stream) moves into S1; slice 4 is split between S1 and S3; slice 16 (agent, fleet and library screens) becomes in-chat panels after S6; slice 17 (scale 8→16→32) is replaced by P2 (decision 240); slice 11 (approval volume) stays separate next to S2.
+  - Slices 1, 2 and 13 (scorecard, pool counter, cost per agent) are deferred, and the counter part of slice 2 overlaps 247 and S4; slices 5–10, 12, 14 and 15 are deferred to the agent-organization work (P4, P5).
+  - The M3 and M4 dates move; new dates are set after the first Desktop measurement.
+
+- **257: competitor code is never copied (2026-12-10)**
+
+  Code from other projects, MIT and Apache-2.0 licensed code included, is never copied into deckent. Only ideas and methods are taken, with priority on the places where deckent is stuck. Adding another project's package as a dependency is a separate owner decision. The ideas kept for reference are listed in [reference ideas](../../../docs/reference-ideas.md).
