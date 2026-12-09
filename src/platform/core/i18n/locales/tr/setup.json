@@ -214,6 +214,7 @@
   "setup.choices.startMode": "• Başlangıç izinleri: {profile}, {scope} kapsamında {mode} modunda başlar; korunan ayarlar, sırlar ve yıkıcı işlemler onay kurallarını korur (/mode ile sonra değişir)",
   "setup.choices.digest": "Seçimlerin digest'i {digest}; Uygula'dan önce hiçbir şey uygulanmaz.",
   "setup.apply.prerequisite": "{stage}: uygulanmadı, çünkü dayandığı seçim uygulanmadı.",
+  "setup.apply.changed": "{stage}: uygulanmadı, çünkü siz gördükten sonra değişti; yeni kartı kontrol edip yeniden uygulayın.",
   "setup.window.apply": "Şimdi uygula",
   "setup.window.close": "Kapat",
   "setup.window.finished": "Burada cevaplanacak başka bir şey yok; özeti görmek için pencereyi kapatın.",

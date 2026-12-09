@@ -21,24 +21,26 @@ export const activeStage = (plan: SetupPlan, later: ReadonlySet<string>) => {
   const open = plan.stages.filter(stage => !later.has(stage.id)), first = open.find(stage => stage.state === 'needs-answer' || (stage.state === 'ready' && stage.operation !== null));
   return first && first.state === 'ready' && registry.choices.includes(first.id) ? open.find(stage => stage.state === 'needs-answer') ?? first : first ?? null;
 };
-type ChoiceLine = Readonly<{ id: string; value: unknown }>;
-/** Owner 250: the answered choices one Apply card applies, in apply order (registry data); the digest covers the whole list. Language and profile are
- * saved once the installation exists, so without a policy line they are listed only when they can be applied now; starting permissions are listed
- * by the chosen profile's start mode until the installation can preview them. */
-export function choiceLines(plan: SetupPlan, observation: SetupObservation, later: ReadonlySet<string>): Readonly<{ lines: readonly ChoiceLine[]; digest: string }> {
+type ChoiceLine = Readonly<{ id: string; value: unknown; operation: SetupStage['operation'] }>;
+/** Owner 250: the answered choices one Apply card applies, in apply order (registry data). Language and profile are saved once the installation
+ * exists, so without a policy line they are listed only when they can be applied now; starting permissions are listed by the chosen profile's
+ * start mode until the installation can preview them. REVISE 4019 d2: the digest covers every input that decides what the card shows and what
+ * an Apply grants: the scope shown, each line's value and the operation (with its input) its owner would run now. */
+export function choiceLines(plan: SetupPlan, observation: SetupObservation, later: ReadonlySet<string>, scope: string | null): Readonly<{ lines: readonly ChoiceLine[]; digest: string }> {
   const stage = (id: string) => later.has(id) ? undefined : plan.stages.find(row => row.id === id), policy = stage('core:policy');
   const installing = policy?.state === 'ready' && !!policy.operation, lines: ChoiceLine[] = [];
   for (const id of registry.choices) {
     const row = stage(id);
     if (!row) continue;
-    if (id === 'core:policy' && installing) lines.push({ id, value: row.operation!.id });
+    const operation = row.operation ?? null;
+    if (id === 'core:policy' && installing) lines.push({ id, value: row.operation!.id, operation });
     else if (id === 'permissions:start-mode') {
       const profile = lines.find(line => line.id === 'core:profile')?.value ?? observation.profile.selected, mode = permissionDefaultsRegistry.resolve(profile as never)?.startMode;
-      if (row.state === 'ready' && row.operation) lines.push({ id, value: { profile: row.reason.params['profile'], mode: row.reason.params['mode'] } });
-      else if (row.state === 'blocked' && lines.length && profile && mode && mode !== 'standart') lines.push({ id, value: { profile: (profile as { id: string }).id, mode } });
-    } else if (id !== 'core:policy' && row.state === 'ready' && (row.operation || installing)) lines.push({ id, value: row.default });
+      if (row.state === 'ready' && row.operation) lines.push({ id, value: { profile: row.reason.params['profile'], mode: row.reason.params['mode'] }, operation });
+      else if (row.state === 'blocked' && lines.length && profile && mode && mode !== 'standart') lines.push({ id, value: { profile: (profile as { id: string }).id, mode }, operation });
+    } else if (id !== 'core:policy' && row.state === 'ready' && (row.operation || installing)) lines.push({ id, value: row.default, operation });
   }
-  return { lines, digest: sha256(JSON.stringify(lines)) };
+  return { lines, digest: sha256(JSON.stringify({ scope, lines })) };
 }
 
 /** The answers offered for one stage, at most `windowOptionRows`; the window highlights `initialChoice` (owner 2026-10-26: Enter accepts it).
@@ -91,7 +93,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     if (unshown.length) { (context.stdout ?? process.stdout).write(`${unshown.join('\n')}\n`); resultsShown = results.length; note = ''; wrapApplyNote = false; }
     unshown = [];
   };
-  let executionOffered = false, executionNotice: ExecutionPermissionNotice | undefined, wrapApplyNote = false, pendingChoices: readonly ChoiceLine[] | null = null, shownChoices = '';
+  let executionOffered = false, executionNotice: ExecutionPermissionNotice | undefined, wrapApplyNote = false, pendingChoices: Readonly<{ lines: readonly ChoiceLine[]; scope: string | null }> | null = null, shownChoices = '';
   const plan = () => planFor(observed, values);
   const canOfferExecution = () => !executionOffered && !!context.upgradePolicyTemplate && !!scopeId()
     && plan().stages.some(stage => stage.id === 'core:policy' && (stage.state === 'done' || stage.state === 'skipped'));
@@ -111,7 +113,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
   const choices = (stage: SetupStage | null) => stageChoices(stage, observed.observation, locale, observed.registry, context.listIdentityProfiles?.([]).profiles);
   /** Owner 250: the Apply card's two sections, the choices and the permission lines, each line in the person's words, and the list digest. */
   const choiceText = (current: SetupPlan) => {
-    const { lines, digest } = choiceLines(current, observed.observation, later), scope = terminalSafeText(scopeId() ?? '-'), section = (permissions: boolean) => lines.filter(line => (line.id === 'core:policy' || line.id === 'permissions:start-mode') === permissions);
+    const { lines, digest } = choiceLines(current, observed.observation, later, scopeId()), scope = terminalSafeText(scopeId() ?? '-'), section = (permissions: boolean) => lines.filter(line => (line.id === 'core:policy' || line.id === 'permissions:start-mode') === permissions);
     const words = (line: ChoiceLine) => {
       const value = line.value as { id?: string; profile?: string; mode?: string } | string, stage = current.stages.find(row => row.id === line.id)!;
       if (line.id === 'core:policy') return value === 'installation.policy-upgrade' ? t('setup.choices.policyUpgrade', { scope }, locale) : t('setup.choices.policy', { scope }, locale);
@@ -150,19 +152,25 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     wrapApplyNote = result.reason !== undefined;
     if (result.status !== 'applied' || current.stages.find(item => item.id === stage.id)?.state !== 'done') later.add(stage.id);
   };
-  /** Owner 250: one Apply runs each line through its own owner, in order, each on a fresh plan: a line the plan no longer offers (its policy or
-   * profile line was not applied) is not applied; starting permissions apply only as shown. Each owner keeps its witness, checks and audit. */
-  const applyChoices = async (lines: readonly ChoiceLine[]) => {
-    const said: string[] = [];
+  /** Owner 250: one Apply runs each line through its own owner, in order, each on a fresh plan. REVISE 4019 d2: a line whose prerequisite line
+   * (registry data) or plan was not applied is not applied, with no write; a line whose value or scope on the fresh plan is not the one shown is
+   * not applied and not put off, and the lines from it on come back on a new card. Each owner keeps its witness, checks and audit. */
+  const applyChoices = async (lines: readonly ChoiceLine[], shownScope: string | null) => {
+    const said: string[] = [], failed = new Set<string>(), needs = registry.choiceNeeds as Readonly<Record<string, readonly string[] | undefined>>;
     for (const line of lines) {
-      const stage = plan().stages.find(row => row.id === line.id)!, target = stage.state === 'ready' ? applied(stage, scopeId()) : null;
+      const current = plan(), stage = current.stages.find(row => row.id === line.id)!, target = stage.state === 'ready' ? applied(stage, scopeId()) : null;
       if (stage.state === 'done' || stage.state === 'skipped') continue; // settled meanwhile (e.g. a mode chosen earlier is kept): nothing to apply
-      const shown = line.id !== 'permissions:start-mode' || JSON.stringify(line.value) === JSON.stringify({ profile: stage.reason.params['profile'], mode: stage.reason.params['mode'] });
+      const now = choiceLines(current, observed.observation, new Set(), scopeId()).lines.find(row => row.id === line.id), input = target?.operation?.input ?? {};
+      if (target?.operation && !needs[line.id]?.some(id => failed.has(id)) && (!now || JSON.stringify(now.value) !== JSON.stringify(line.value) || scopeId() !== shownScope
+        || ('scopeId' in input && input['scopeId'] !== shownScope))) {
+        const changed: SetupApplyResult = { stage: line.id, operation: target.operation.id, status: 'refused', code: 'SETUP_CHOICE_CHANGED' };
+        results.push(changed); said.push(applyLine(current, changed, locale)); break;
+      }
       const options = { env: context.env ?? process.env, ...(scopeId() ? { scopeId: scopeId()! } : {}) };
-      await settle(stage, !target?.operation ? { stage: line.id, operation: '-', status: 'refused', code: 'SETUP_PREREQUISITE_NOT_APPLIED' }
-        : !shown ? { stage: line.id, operation: target.operation.id, status: 'refused', code: 'PERMISSION_MODE_CONFLICT' }
+      await settle(stage, !target?.operation || needs[line.id]?.some(id => failed.has(id)) ? { stage: line.id, operation: '-', status: 'refused', code: 'SETUP_PREREQUISITE_NOT_APPLIED' }
         : isForegroundStage(target) ? await runForegroundStage(context, root, target, scopeId(), locale)
         : await (context.applySetupStage ?? notWiredApply)(root, target, options).catch((error: unknown): SetupApplyResult => ({ stage: line.id, operation: target.operation!.id, status: 'refused', code: errorCode(error) })));
+      if (results.at(-1)?.status !== 'applied') failed.add(line.id);
       said.push(note);
     }
     note = said.join(' '); wrapApplyNote = true; unshown = said;
@@ -172,7 +180,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     if (!picked || picked.action === 'close' || !stage) return null;
     note = '';
     wrapApplyNote = false;
-    const batch = registry.choices.includes(stage.id) && stage.state === 'ready' ? choiceLines(plan(), observed.observation, later) : null;
+    const batch = registry.choices.includes(stage.id) && stage.state === 'ready' ? choiceLines(plan(), observed.observation, later, scopeId()) : null;
     if (picked.action === 'later') for (const id of batch ? batch.lines.map(line => line.id) : [stage.id]) { later.add(id); postponed.add(id); }
     else if (picked.action === 'answer') {
       values = { ...values, [stage.id]: picked.answer };
@@ -181,8 +189,8 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     else if (batch) {
       // The list applied is the list shown; a policy line needs the plain terminal (its owner may ask on a card), so the window closes for it.
       if (batch.digest !== shownChoices) return model();
-      if (batch.lines.some(line => line.id === 'core:policy')) { pendingChoices = batch.lines; return null; }
-      await applyChoices(batch.lines);
+      if (batch.lines.some(line => line.id === 'core:policy')) { pendingChoices = { lines: batch.lines, scope: scopeId() }; return null; }
+      await applyChoices(batch.lines, scopeId());
       if (!canOfferExecution()) unshown = []; // the window that stays open shows them in its note
     }
     else {
@@ -198,9 +206,9 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
   };
   /** Runs the stage `step` closed the window for, on the plain terminal; false when nothing is pending (the person closed the window). */
   const runPending = async (): Promise<boolean> => {
-    const stage = pending, lines = pendingChoices;
+    const stage = pending, choices = pendingChoices;
     pending = null; pendingChoices = null;
-    if (lines) await applyChoices(lines);
+    if (choices) await applyChoices(choices.lines, choices.scope);
     else if (!stage) { showResults(); return await offerExecution() && !executionNotice?.interrupted; }
     else await settle(stage, await runForegroundStage(context, root, stage, scopeId(), locale));
     showResults();

@@ -70,6 +70,8 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   if (result.status === 'declined') return t('setup.apply.declined', { stage }, locale);
   // Owner 250: a choice on the one Apply card whose policy or profile line was not applied is not applied either.
   if (result.code === 'SETUP_PREREQUISITE_NOT_APPLIED') return t('setup.apply.prerequisite', { stage }, locale);
+  // REVISE 4019 d2: what the line would apply changed after the card showed it; nothing was written and the new card asks again.
+  if (result.code === 'SETUP_CHOICE_CHANGED') return t('setup.apply.changed', { stage }, locale);
   if (result.status === 'refused') {
     const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
     const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason

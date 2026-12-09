@@ -144,7 +144,15 @@ it('U4E G2: the install controller previews and confirms full-auto through the s
   await controller.step('core:solo');
   expect(controller.model().rows.join('\n')).toContain('• Starting permissions: Solo starts in full auto in scope s');
   expect(controller.model().options.find(row => row.id === 'apply')?.label).toBe('Apply these choices');
+  const sealed = () => { const db = new DatabaseSync(join(f.root, '.deckent/state/ledger.db'), { readOnly: true });
+    try { return db.prepare('SELECT kind, record FROM audit_events ORDER BY sequence').all().map(row => ({ kind: String(row['kind']), subject: JSON.parse(String(row['record'])).event.subject })); } finally { db.close(); } };
+  const before = sealed().length;
   await controller.step('apply');
+  // REVISE 4019 d2: each line the Apply settled has its own sealed audit record (the profile's config change; the start mode's grant and mode change).
+  expect(controller.outcome().results.map(result => [result.stage, result.status])).toEqual([['core:profile', 'applied'], ['permissions:start-mode', 'applied']]);
+  expect(sealed().slice(before)).toEqual([{ kind: 'config-change', subject: expect.objectContaining({ action: 'set', layer: 'global', keyPath: 'identity.profile' }) },
+    { kind: 'authority-change', subject: expect.objectContaining({ counts: expect.objectContaining({ grantsAdded: 1 }) }) },
+    { kind: 'permission-mode-change', subject: expect.objectContaining({ requested: 'full-auto', previous: 'standart', decision: expect.objectContaining({ effect: 'allow' }) }) }]);
   const applied = await observeSetupPermissions(f.root, 's', f.options);
   expect(applied).toMatchObject({ state: 'applied', effectiveMode: 'full-auto' });
   const principal = await resolveConfiguredConfigPrincipal(f.root, 's', f.options);

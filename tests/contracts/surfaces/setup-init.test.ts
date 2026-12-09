@@ -438,29 +438,41 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(summary).not.toMatch(/already (set|current|saved)/u);
     // Said once: the closing summary (which gets the outcome) does not print the result lines again.
     expect(renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results }, chosen.outcome())).not.toContain('Language: applied');
-    // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied, said per line, and
-    // a refused policy line leaves everything after it unapplied.
+    // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied even when the fresh
+    // observation already offers it (REVISE 4019 d2: the refused prerequisite is tracked, not left to the re-plan), a refused policy line leaves
+    // everything after it unapplied, and a refused language line (no line depends on it) leaves the profile and its permissions to settle.
     const permissions = new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, SETUP_PERMISSIONS_FAMILY]);
-    const facts = (state: string) => ({ state, digest: 'd'.repeat(64), profile: 'core:solo', mode: 'full-auto', effectiveMode: 'standart', principal: 'host/1000', selectedProfile: { id: 'core:solo', version: 1 } });
+    const facts = (state: string, mode = 'full-auto') => ({ state, digest: 'd'.repeat(64), profile: 'core:solo', mode, effectiveMode: 'standart', principal: 'host/1000', selectedProfile: { id: 'core:solo', version: 1 } });
     // A line already settled at its turn (a starting mode kept from an earlier choice) is nothing to apply, never a failed prerequisite.
-    for (const refused of ['core:profile', 'core:policy', 'settled']) {
+    // `changed`: what the card showed (Solo in full auto) is not what the fresh observation offers (full access): nothing is written for it and
+    // the Apply card comes back with the new line and a new digest.
+    for (const refused of ['core:profile', 'core:policy', 'core:language', 'settled', 'changed']) {
       const fresh: SetupObservation = { ...base, families: { ...base.families, permissions: null } };
       let now = fresh;
       const solo = harness({ apply: stage => {
         if (stage.id === refused) return 'refused';
-        if (stage.id === 'core:policy') now = { ...now, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' }, families: { ...now.families, permissions: facts(refused === 'settled' ? 'applied' : 'needs-profile') } };
+        if (stage.id === 'core:policy') now = { ...now, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' },
+          families: { ...now.families, permissions: refused === 'settled' ? facts('applied') : facts('needs-confirmation', refused === 'changed' ? 'full-access' : 'full-auto') } };
         if (stage.id === 'core:language') now = { ...now, language: { ...base.language, configured: 'en' } };
         return 'applied';
       } });
       const flow = controller({ ...solo.context, observeSetup: async () => ({ observation: now, registry: permissions }) }, permissions, fresh);
       await flow.step('en'); await flow.step('yes'); await flow.step('core:solo'); await flow.step('yes');
       expect(flow.model().rows.at(-2)).toContain('• Starting permissions: Solo starts in full auto in scope my-erp');
+      const shown = flow.model().rows.at(-1);
       expect(await flow.step('apply')).toBeNull(); await flow.runPending();
-      expect(solo.applied.map(stage => stage.id)).toEqual(refused === 'core:policy' ? ['core:policy'] : ['core:policy', 'core:language', 'core:profile']);
+      expect(solo.applied.map(stage => stage.id)).toEqual({ 'core:policy': ['core:policy'], 'core:language': ['core:policy', 'core:language', 'core:profile', 'permissions:start-mode'] }[refused]
+        ?? ['core:policy', 'core:language', 'core:profile']);
       // Said per line, once: printed right after the Apply (walk A7 E7-1), not repeated in the window's closing note.
-      expect(solo.out()).toEqual(refused === 'settled' ? expect.not.stringContaining('Starting permissions')
+      expect(solo.out()).toEqual(refused === 'settled' || refused === 'core:language' ? expect.not.stringContaining('Starting permissions: not applied')
+        : refused === 'changed' ? expect.stringContaining('Starting permissions: not applied, because it changed after you saw it; check the new card and apply again.')
         : expect.stringContaining('Starting permissions: not applied, because a choice it depends on was not applied.'));
       expect(flow.model().rows.join('\n')).not.toContain('Starting permissions: not applied');
+      if (refused !== 'changed') continue;
+      const again = flow.model();
+      expect([again.rows.at(-2), again.options.map(option => option.id)]).toEqual([expect.stringContaining('• Starting permissions: Solo starts in full access in scope my-erp'), ['apply', 'later']]);
+      expect(again.rows.at(-1)).not.toBe(shown);
+      await flow.step('apply'); expect(solo.applied.at(-1)).toMatchObject({ id: 'permissions:start-mode', operation: { input: { scopeId: 'my-erp', digest: 'd'.repeat(64) } } });
     }
   });
 

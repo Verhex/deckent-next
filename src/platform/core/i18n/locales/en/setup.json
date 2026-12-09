@@ -214,6 +214,7 @@
   "setup.choices.startMode": "• Starting permissions: {profile} starts in {mode} in scope {scope}; protected settings, secrets and destructive actions keep their approval rules (/mode changes it later)",
   "setup.choices.digest": "Choices digest {digest}; nothing is applied before Apply.",
   "setup.apply.prerequisite": "{stage}: not applied, because a choice it depends on was not applied.",
+  "setup.apply.changed": "{stage}: not applied, because it changed after you saw it; check the new card and apply again.",
   "setup.window.apply": "Apply now",
   "setup.window.close": "Close",
   "setup.window.finished": "Nothing more to answer here; close the window to see the summary.",

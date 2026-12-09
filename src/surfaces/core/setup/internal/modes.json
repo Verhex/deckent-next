@@ -5,5 +5,7 @@
   "foreground": ["installation.policy-template", "execution-environment.install", "execution.worker-image", "work.registry", "work.pool", "installation.policy-upgrade", "doctor.inspect"],
   "readOnly": ["doctor.inspect", "shell-realm.inspect"],
   "$choices": "Owner 250: the answered choices one Apply card applies, in apply order (permission lines in their own section).",
-  "choices": ["core:policy", "core:language", "core:profile", "permissions:start-mode"]
+  "choices": ["core:policy", "core:language", "core:profile", "permissions:start-mode"],
+  "$choiceNeeds": "REVISE 4019 d2: the lines on the same card a line depends on; when one of them is not applied, the line is not applied either (no write).",
+  "choiceNeeds": { "core:language": ["core:policy"], "core:profile": ["core:policy"], "permissions:start-mode": ["core:policy", "core:profile"] }
 }
