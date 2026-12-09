@@ -1693,7 +1693,7 @@ Source: the Desktop and Enterprise package draft (v2), which passed a clean-cont
 
 - **254: Solo approval proof follows the person's chosen verification level (2026-12-10)**
 
-  The 2026-11-10 direction applies: the person chooses the verification level. The lead drafts the north star amendment in S0 and the owner approves it; Desktop approvals (S2) start only after that amendment has landed. At the unverified Solo level, a program running under the same OS user cannot be told apart from the person; this gap is written into the EN and TR known-limits.
+  The 2026-11-10 direction applies: the person chooses the verification level. The lead drafts the north star amendment in S0 and the owner approves it; Desktop approvals (S2) start only after that amendment has landed. At the unverified Solo level, a program running under the same OS user cannot be told apart from the person; this gap goes into the EN and TR known-limits.
 
 - **255: the shared company installation is designed in beta.2.3 and built in beta.2.4 (2026-12-10)**
 
