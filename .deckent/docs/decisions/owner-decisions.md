@@ -1601,6 +1601,43 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 
   Üretimde çıktı sonu, yalıtım alanındaki süreç ağacının çıkması demektir. CLI'nin çıktısını kapatıp çalışmayı sürdürdüğü uç durum bilinen bir sınırdır: bekletilen çağrı tur zaman aşımında bilinmeyen sonuçla biter ve araç hiç çalışmaz. Ayrı bir çıktı kanalı seçilmedi.
 
+<a id="owner-kararlari-2026-12-06-beta22"></a>
+## Owner kararları — 2026-12-06: ilk işçi kapısı
+
+Recorded on 2026-12-10 with the beta.2.2 documents; the numbers continue after 257, the dates are those of the decisions. The 2026-12-07 answers on parallel work are 241–244.
+
+- **258: the first-worker path is fixed in beta.2.2 (2026-12-06)**
+
+  The journey from a fresh installation to the first accepted worker task is a product gate of beta.2.2. The release and the Codex catalog update (#171) wait until the fixes land and a BeUser acceptance walk passes on the assembled release.
+
+- **259: a changed consent refreshes the worker binding in the same write (2026-12-06)**
+
+  When the person changes what a subscription sign-in may be used for (for example, later allowing AI workers), the worker binding is refreshed inside the same approved write. After review, the owner kept this refresh as one governed write that preserves the bound work kinds, rather than dropping it.
+
+- **260: binding a worker from the command line also writes the missing Git setting (2026-12-06)**
+
+  `deckent init registry --connection` and `deckent coding template --connection` write the Git-only execution setting inside the same approved write when it is missing, as the setup ready card already does. If Git is missing, the existing refusal stays.
+
+- **261: fewer setup cards, and what is deferred (2026-12-06)**
+
+  Automatically choosing a single subscription option was approved and then dropped the same day: the subscription choice is already the ready confirmation, so no step would be saved. Merging the consent card and the ready card goes to beta.2.3 with its own design, because it touches the authority surface.
+
+- **262: `run create` starts the runtime service (2026-12-06)**
+
+  When the runtime service is not running, `deckent run create` starts it, as the terminal already does. Authority does not change.
+
+- **263: the worker model is switched on in the same witnessed write that writes the worker registry (2026-12-06)**
+
+  On the setup ready card and in the command-line worker binding commands, the person-witnessed write that writes the worker registry also activates the model for worker use, through the existing connect operation and with no second writer. Permissions and the person's witness stay the same. This closes the open item of owner decision 139 and removes the dead end where setup waited on a worker that was never switched on.
+
+- **264: two review stops get a visible note, not a contract change (2026-12-06)**
+
+  For the two stops raised in review of the models lane (a cross-layer case and an approval replay case), deckent shows a visible note with a repair step; no contract changes. The approval time gap of a consent-only approval becomes a known limit and is planned for beta.2.3.
+
+- **265: one final fix round, then declared limits (2026-12-06)**
+
+  The first-worker gate gets one final fix round. After it, minor findings in rare cases are written as declared limits instead of being fixed; security and data-loss findings are still fixed. The acceptance walk follows.
+
 <a id="owner-kararlari-2026-12-07-beta22"></a>
 ## Owner kararları — 2026-12-07: ilk işçi yolculuğu, ajan işletim sistemi yönü ve paralel işçiler
 
