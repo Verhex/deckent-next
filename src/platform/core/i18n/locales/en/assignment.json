@@ -11,7 +11,6 @@
   "assignment.card.worker": "  worker: {modelId} ({channelId})",
   "assignment.card.workerChoice": "  chosen with reasoning level {effort} · entry {position} on the {workClass}-task model list",
   "assignment.card.workerChoiceFirst": "  chosen with reasoning level {effort} · the first model on the {workClass}-task list that can run here",
-  "assignment.card.skipped": "  skipped before it: {count} listed model(s) that cannot run here",
   "assignment.card.selector": "  chosen through a selector: model {position} of {expanded} it matched (role registry revision {revision})",
   "assignment.effort.cliDefault": "CLI default",
   "error.BRAIN_TIER_REFUSED": "The Brain model {modelId} ({channelId}) may not plan work under the model tier/role registry. No other model was chosen; nothing was sent to the model and no proposal was created. Choose a Brain model with /model.",

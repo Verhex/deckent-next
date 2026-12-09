@@ -11,7 +11,6 @@
   "assignment.card.worker": "  işçi: {modelId} ({channelId})",
   "assignment.card.workerChoice": "  seçim: akıl yürütme düzeyi {effort} · {workClass} iş model listesinde {position}. sıradaki",
   "assignment.card.workerChoiceFirst": "  seçim: akıl yürütme düzeyi {effort} · {workClass} iş listesinde burada çalışabilen ilk model",
-  "assignment.card.skipped": "  ondan önce atlananlar: listede burada çalışamayan {count} model",
   "assignment.card.selector": "  seçiciyle seçildi: eşleşen {expanded} modelin {position}. sırası (rol kaydı revizyonu {revision})",
   "assignment.effort.cliDefault": "CLI varsayılanı",
   "error.BRAIN_TIER_REFUSED": "Brain modeli {modelId} ({channelId}), model kademe/rol kaydına göre iş planlayamaz. Başka bir model seçilmedi; modele hiçbir şey gönderilmedi ve öneri oluşturulmadı. /model ile bir Brain modeli seçin.",

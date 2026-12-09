@@ -57,6 +57,9 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
         const workerCard = approvalCardLines({ ...fixture.approval, requester: 'user-1@host-1/mcp', worker } as never, work, fixture.preview, null, { project: '/home/u/acme', mode: 'standart' }, NOW).join('\n');
         expect(workerCard).toContain({ en: 'the worker of Run ab12ab12, working for you (you decide)', tr: 'ab12ab12 işinin işçisi, senin için çalışıyor (kararı sen verirsin)' }[locale]);
         expect(workerCard).not.toContain('/mcp');
+        // F-W2: a Run-create plan card (no task yet) names its Run alone, never "task -".
+        const planCard = approvalCardLines({ approvalId: 'p1', runId: 'ab12ab12-0000-4000-8000-000000000001', taskId: '-', requester: 'owner', revision: 0, status: 'pending', decision: null, summary: 'Plan · tasks: 1', expiresAt: NOW + 60_000, plan: 'do' }, work, 'criteria', null, { project: '/home/u/acme' }, NOW);
+        expect(planCard).toContain({ en: 'Run ab12ab12', tr: 'İş ab12ab12' }[locale]); expect(planCard.join('\n')).not.toMatch(/(task|görev) -/u);
         // Raw codes stay out of the primary rows: the digest and the policy cell appear only after the details heading.
         const details = lines.indexOf(w.field.detail);
         expect(details).toBeGreaterThan(0);

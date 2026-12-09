@@ -19,7 +19,7 @@ import { approvalCallOf, approvalToolKind, approvalToolParts, approvalWindowHint
 /** The countdown and expiry check tick once a second (a clock unit, not a tunable). */
 const SECOND = 1000;
 /** Private copy of display fields only. The original authority DTO never crosses the public renderer boundary. */
-type ApprovalCardPresentation = Readonly<{ plan?: true; displayId: string; displayRun: string; displayTask: string; displayRequester: string; summary: string;
+type ApprovalCardPresentation = Readonly<{ plan?: true | 'do'; displayId: string; displayRun: string; displayTask: string; displayRequester: string; summary: string;
   risk: string | null | undefined; undo: string | null | undefined; requiredAssurance: string | undefined; expiresAt: number; hasDecisionCapability: boolean;
   tool: string | undefined; target: string | null | undefined; posture: AgentShellPosture | undefined;
   call: AgentToolCardCall | undefined; previewCut: ApprovalPreviewCutFacts | undefined; preview: string | undefined; packageReview: boolean; config: WorklineApproval['config']; rule: string | undefined; displayAttempt: string | null; displayArgsDigest: string | null }>;
@@ -29,7 +29,7 @@ export const approvalCardPresentation = (item: WorklineApproval): ApprovalCardPr
     displayRequester: item.requester, summary: worker ? `${worker.tool} · ${worker.resource} · ${worker.argsDigest.slice(0, 12)}` : item.summary,
     risk: item.risk, undo: item.undo, requiredAssurance: item.requiredAssurance, expiresAt: item.expiresAt, hasDecisionCapability: Boolean(item.decisionCapability),
     tool: worker?.tool ?? item.tool, target: worker?.resource ?? item.target, posture: item.posture, call: item.call, previewCut: item.previewCut, preview: item.preview, packageReview: item.packageReview === true, config: item.config, rule: item.rule,
-    displayAttempt: worker?.identity.attemptId ?? null, displayArgsDigest: worker?.argsDigest ?? null, ...(item.plan ? { plan: true as const } : {}) };
+    displayAttempt: worker?.identity.attemptId ?? null, displayArgsDigest: worker?.argsDigest ?? null, ...(item.plan ? { plan: item.plan } : {}) };
 };
 /** The list row's "what": the tool's sentence with its target (a task approval keeps its summary). */
 function rowWhat(item: WorklineApproval, work: ApprovalSurfaceLabels): string {
@@ -75,7 +75,7 @@ export function approvalDecisionCardLines(approval: ApprovalCardPresentation, wo
   const lines = approvalWindowLines({ approvalId: approval.displayId, summary: approval.summary, requester: approval.displayAttempt !== null ? t('terminal.approval.window.onBehalfWorker', { run: shortId(approval.displayRun) }, work.jobs?.locale) : approval.displayRequester, runId: approval.displayRun, taskId: approval.displayTask,
     expiresAt: approval.expiresAt, tool: approval.tool, target: approval.target, preview: previewText, risk: approval.risk, undo: approval.undo, requiredAssurance: required, assuranceLine: assurance,
     standing: unavailable ? null : standing, project: context.project, home: context.home, mode: context.mode, posture: approval.posture, call: approval.call, previewCut: approval.previewCut, config: approval.config, rule: approval.rule,
-    packagePreview, ...(approval.plan ? { plan: true as const } : {}), ...(unavailable && !approval.previewCut?.kept ? { previewNotice: t('cli.approval.tableDetails', {}, work.jobs?.locale) } : {}) }, work.approvalWindow, now, known);
+    packagePreview, ...(approval.plan ? { plan: approval.plan } : {}), ...(unavailable && !approval.previewCut?.kept ? { previewNotice: t('cli.approval.tableDetails', {}, work.jobs?.locale) } : {}) }, work.approvalWindow, now, known);
   return { unavailable, lines: approval.displayAttempt === null ? lines : [...lines, { ...approvalTemplateLine(t('terminal.approval.background.call', {}, work.jobs?.locale),
     { attempt: p(approval.displayAttempt), digest: p(approval.displayArgsDigest ?? '') }), exact: true }] };
 }
@@ -104,7 +104,7 @@ export function ApprovalDecisionCard({ presentation, work, labels, preview, scop
     if (!yes || !unavailable) onDecide(yes, standing, reason);
   };
   return <DecisionCard title={approvalWindowTitle({ approvalId: presentation.displayId, summary: presentation.summary, requester: presentation.displayRequester, runId: presentation.displayRun,
-      taskId: presentation.displayTask, expiresAt: presentation.expiresAt, tool: presentation.tool, config: presentation.config }, win, known)}
+      taskId: presentation.displayTask, expiresAt: presentation.expiresAt, tool: presentation.tool, config: presentation.config, ...(presentation.plan ? { plan: presentation.plan } : {}) }, win, known)}
     projectedLines={lines} decisionLabels={labels}
     status={[span(left > 0 ? countdownClock(left) : win.expired, { role: left > 0 ? 'accent' : 'error' })]} priority={WINDOW_PRIORITY.approval} position={work.window.position}
     reason={win.reason} prompt={approvalWindowHints(win)} pendingText={work.approvalPending} {...(pending === undefined ? {} : { pending })} scopes={scoped?.scopes ?? []}

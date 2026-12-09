@@ -139,6 +139,7 @@ export function workSurfaceLabels(locale: Locale): WorkSurfaceLabels {
 /** The approval window's catalog (terminal.approval.window.*): field names, tool names and sentences, rule/risk/undo/mode dictionaries. */
 function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow'] {
   return { title: t('terminal.approval.window.title', {}, locale), titleUnknown: t('terminal.approval.window.titleUnknown', {}, locale),
+    titlePlan: { chat: t('terminal.approval.window.titlePlan.chat', {}, locale), do: t('terminal.approval.window.titlePlan.do', {}, locale) },
     field: {
       what: t('terminal.approval.window.field.what', {}, locale),
       command: t('terminal.approval.window.field.command', {}, locale),
@@ -228,7 +229,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       kept: t('terminal.approval.window.detail.kept', {}, locale),
       notKept: t('terminal.approval.window.detail.notKept', {}, locale),
       classifier: t('terminal.approval.window.detail.classifier', {}, locale),
-      run: t('terminal.approval.window.detail.run', {}, locale),
+      run: t('terminal.approval.window.detail.run', {}, locale), runOnly: t('terminal.approval.window.detail.runOnly', {}, locale),
       cell: t('terminal.approval.window.detail.cell', {}, locale),
       compensation: t('terminal.approval.window.detail.compensation', {}, locale),
       assurance: t('terminal.approval.window.detail.assurance', {}, locale),

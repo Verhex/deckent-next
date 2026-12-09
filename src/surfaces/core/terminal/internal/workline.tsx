@@ -600,6 +600,7 @@ export function WorklineApp(props: WorklineProps) {
       const show = (body: readonly string[]) => panel.pick(execution, { kind: 'window', title: '/do', body,
         hints: labels.work?.jobs?.hints ?? props.doPlan!.cancelHint, confirm: false }, ['close']);
       if (!slash.args.trim()) { await show([props.doPlan.requestHint]); return true; }
+      push([chat('user', redactForRecord(`/do ${slash.args.trim()}`, props.knownSecrets))]); // F-W2: the person's /do request stands in the conversation as theirs, like a chat message
       if (!doWarningShown.current) { doWarningShown.current = true; const warning = await props.doPlan.warning?.().catch(() => null); if (warning) push([notice('warning', warning)]); }
       const observe = (progress: BrainPlanProgress) => {
         if (progress.kind === 'billing-switch') { push([notice('info', fillTemplate(props.doPlan!.billingSwitch, { model: progress.reference.modelId }))]); return; }

@@ -19,8 +19,8 @@ function assignmentRows(assignment: WorkerAssignment | undefined, locale: Locale
   const worker = t('assignment.card.worker', { modelId: field(assignment.modelId, limits.assignmentChars, known), channelId: field(assignment.channelId, limits.assignmentChars, known) }, locale);
   const sel = 'selector' in assignment ? assignment.selector : undefined, choice = { effort: assignment.effort.level ?? t('assignment.effort.cliDefault', {}, locale), workClass: field(assignment.workClass, limits.workClassChars, known), position: assignment.candidateIndex + 1 };
   const how = !sel && assignment.skipped.length === assignment.candidateIndex ? t('assignment.card.workerChoiceFirst', choice, locale) : t('assignment.card.workerChoice', choice, locale); // A5 #12: plain words
-  return { head: [...chosen, worker], detail: [how, ...(sel ? [t('assignment.card.selector', { position: sel.position + 1, expanded: sel.expanded, revision: field(sel.roleRevision, limits.workClassChars, known) }, locale)] : []),
-    ...(assignment.skipped.length ? [t('assignment.card.skipped', { count: assignment.skipped.length }, locale)] : [])] };
+  // F-W2: no "skipped before it" count: it named no model and no reason; the choice line says the model is the first that can run here.
+  return { head: [...chosen, worker], detail: [how, ...(sel ? [t('assignment.card.selector', { position: sel.position + 1, expanded: sel.expanded, revision: field(sel.roleRevision, limits.workClassChars, known) }, locale)] : [])] };
 }
 /** One catalog for the person's refusal and the model's 'unrecognised (advisory)' marker, so the two paths cannot diverge (accept_mark). */
 export function runProposalPermissionCatalog(registry: WorkClassRegistry | undefined): ProposalPermissionCatalog {
