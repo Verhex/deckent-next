@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useApp } from 'ink';
+import { useEffect, useState } from 'react';
+import { Text, useApp } from 'ink';
 import { ErrorRegistry, emit, resolveLocale, colorCapability, loadConfigTerminalLaunch, sha256, type ConfigLoadOptions, type Locale, type OutputSink } from '#platform/index.js';
 import { instructionImports, type ProjectInstructionPort, type InstructionInitPreview, type InstructionFileChange } from '#engine/index.js';
 import { DecisionArmLabelsContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
@@ -16,10 +16,14 @@ const trustedOnApply = (change: InstructionFileChange) => change.before === null
 export function InstructionInitWindow(props: { readonly port: ProjectInstructionPort; readonly initial: InstructionInitPreview; readonly labels: ProjectInstructionLabels;
   readonly skeleton: (name: string, commands: readonly string[]) => string; readonly finish: (result: unknown, error?: unknown) => void }) {
   const [applying, setApplying] = useState(false), { exit } = useApp();
-  const done = (result: unknown, error?: unknown) => { props.finish(result, error); exit(); };
+  // Walk B6 F3: the closed card leaves one line with the answer (its preview and options with a stale cursor do not stay painted).
+  const [closed, close] = useState<string | null>(null);
+  useEffect(() => { if (closed !== null) exit(); }, [closed]);
+  const done = (result: unknown, error?: unknown, answer = props.labels.confirm) => { props.finish(result, error);
+    close(fillTemplate(props.labels.answered, { title: props.labels.initTitle, answer })); };
   const onChoice = async (index: number | null) => {
     if (applying) return;
-    if (index !== 1) { done(null); return; }
+    if (index !== 1) { done(null, undefined, props.labels.cancel); return; }
     setApplying(true);
     try {
       const result = await props.port.initialize(props.initial);
@@ -31,6 +35,7 @@ export function InstructionInitWindow(props: { readonly port: ProjectInstruction
   };
   const body = props.initial.changes.flatMap(change => { const digest = trustedOnApply(change);
     return [change.path, ...(digest ? [fillTemplate(props.labels.trustOnApply, { path: change.path, digest })] : []), ...humanRecordText(change.append).split('\n')]; });
+  if (closed !== null) return <Text>{closed}</Text>;
   return <DecisionArmLabelsContext.Provider value={props.labels.decisionArm}><WindowStackProvider><InstructionChoiceWindow title={props.labels.initTitle}
     labels={props.labels} choices={applying ? [] : [props.labels.cancel, props.labels.confirm]} body={body} onChoice={index => { void onChoice(index); }}
     initial={1} /></WindowStackProvider></DecisionArmLabelsContext.Provider>; // walk A6 7: the person chose to set up instructions, so Confirm is highlighted

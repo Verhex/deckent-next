@@ -330,7 +330,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
           context.providerConnect?.kinds.filter(row => row.billing === 'subscription').map(row => row.id) ?? [], io);
       },
       instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale, written: line => { said.push(line); } }); },
-      foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' } };
+      foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' }, said: line => { said.push(line); } };
     };
     // Onboarding is presentation: an unreadable observation never keeps the Workline closed; every action there keeps its own owner's checks.
     const unavailable = (error: unknown) => {

@@ -494,6 +494,8 @@
   "cli.human.usd": "${n}",
   "cli.human.untitledWork": "{task} ({kind} task)",
   "cli.human.card.hints": "↑↓ choose · Enter confirm · Esc cancel",
+  "cli.human.card.answered": "{title} · answered: {answer}",
+  "cli.human.card.unanswered": "{title} · no answer; nothing was chosen.",
   "cli.human.scope.pickTitle": "Scope for {command}",
   "cli.human.scope.pickBody": "This command changes state in the scope you choose. Nothing is written until you confirm.",
   "cli.human.scope.defaultOption": "{scope} (default)",

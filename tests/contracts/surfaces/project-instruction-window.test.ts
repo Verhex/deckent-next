@@ -114,13 +114,13 @@ describe('project instruction trust on the real Ink workline', () => {
     const skeleton = projectSkeleton('en'), initial = await previewProjectInstructions(f.root, [], skeleton), [change] = initial.changes;
     const digest = createHash('sha256').update(change!.after).digest('hex');
     const mount = (port: ProjectInstructionPort) => {
-      let frame = '', finished = false, outcome: unknown = null;
-      const stdout = Object.assign(new Writable({ write(chunk: Buffer, _encoding, done) { frame = chunk.toString(); done(); } }), { isTTY: true, columns: 180, rows: 50 });
+      let frame = '', all = '', finished = false, outcome: unknown = null;
+      const stdout = Object.assign(new Writable({ write(chunk: Buffer, _encoding, done) { frame = chunk.toString(); all += frame; done(); } }), { isTTY: true, columns: 180, rows: 50 });
       const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
       const view = render(createElement(InstructionInitWindow, { port, initial, skeleton, labels: projectInstructionLabels('en'), finish: value => { finished = true; outcome = value; } }),
         { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, interactive: true, exitOnCtrlC: false, patchConsole: false });
       cleanup.push(() => { view.unmount(); stdin.end(); });
-      return { stdin, frame: () => frame, finished: () => finished, outcome: () => outcome };
+      return { stdin, frame: () => frame, all: () => all, finished: () => finished, outcome: () => outcome };
     };
     const written: unknown[] = [];
     const escaped = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async preview => { written.push(preview); return []; } });
@@ -134,6 +134,9 @@ describe('project instruction trust on the real Ink workline', () => {
     escaped.stdin.write('x'); await until(() => escaped.frame().includes(labels.decisionArm.typedText), 'typed text row'); escaped.stdin.write('\r');
     await until(() => escaped.frame().includes(labels.decisionArm.unchosen), 'nothing chosen'); expect(escaped.finished()).toBe(false);
     escaped.stdin.write('\u001b'); await until(() => escaped.finished(), 'init escaped'); expect(written).toEqual([]);
+    // Walk B6 F3: the closed card leaves one answered line, not its preview and options with a stale cursor.
+    await until(() => escaped.all().includes('Preview project instructions · answered: Cancel'), 'collapsed card');
+    expect(escaped.all().slice(escaped.all().lastIndexOf('init-derived'))).toContain('Preview project instructions · answered: Cancel');
     expect(await f.port.inspect()).toMatchObject({ status: 'absent' });
     // Confirm: the written bytes are trusted; bytes that differ from the preview (a change before the read) are not, and go to the trust window.
     for (const bytes of ['changed after the preview', change!.after]) {

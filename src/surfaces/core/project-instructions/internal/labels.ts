@@ -9,7 +9,7 @@ export interface ProjectInstructionLabels {
   readonly lineTrustRequired: string;
   /** Owner 249: the trust line on the card where setup writes the file (`path`, `digest`). */
   readonly trustOnApply: string;
-  readonly written: string; readonly writtenTrusted: string;
+  readonly written: string; readonly writtenTrusted: string; readonly answered: string;
   /** Hint-row words of the standalone init window; inside the Workline its own provider speaks. */
   readonly decisionArm: DecisionArmLabels;
 }
@@ -30,7 +30,7 @@ export function projectInstructionLabels(locale: Locale): ProjectInstructionLabe
     done: t('instructions.done', {}, locale),
     lineTrustRequired: t('instructions.lineTrustRequired', {}, locale),
     trustOnApply: t('instructions.trustOnApply', {}, locale),
-    written: t('instructions.written', {}, locale), writtenTrusted: t('instructions.writtenTrusted', {}, locale),
+    written: t('instructions.written', {}, locale), writtenTrusted: t('instructions.writtenTrusted', {}, locale), answered: t('cli.human.card.answered', {}, locale),
     decisionArm: { arming: t('terminal.decision.arming', {}, locale), ignored: t('terminal.decision.ignored', {}, locale), typedText: t('terminal.decision.typedText', {}, locale), unchosen: t('terminal.decision.unchosen', {}, locale) },
   };
 }

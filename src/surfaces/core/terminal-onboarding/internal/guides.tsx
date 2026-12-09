@@ -29,8 +29,11 @@ export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'p
     ...(kind === 'budget' ? { initial: String(budget.presetUsd) } : {}) };
 }
 /** Each write (and the preview and person check before it) runs behind the card that asked for it, which says so while it runs (walk19R). */
-export async function guideScreen(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights' | 'execution', port: OnboardingPort, io: CliCardIo): Promise<'applied' | 'later' | 'exit'> {
+export async function guideScreen(model: OnboardingPresentation, kind: 'budget' | 'permissions' | 'rights' | 'execution', port: OnboardingPort, io: CliCardIo,
+  said?: (line: string) => void): Promise<'applied' | 'later' | 'exit'> {
   let current = model;
+  // Walk B6 F4: a given right or permission is one result line, not a card that needs its own Enter; a failure keeps its card (it carries a command).
+  const say = said ?? ((line: string) => { ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${line}\n`); });
   if (kind === 'permissions' && model.snapshot.permissions.state === 'needs-profile') {
     const profiles = model.snapshot.permissions.profiles ?? [];
     let preview = null as SetupPermissionPreview | null;
@@ -51,7 +54,8 @@ export async function guideScreen(model: OnboardingPresentation, kind: 'budget' 
     if (picked.id === 'later' || picked.id === 'exit') return picked.id;
     const given = result?.status === 'upgraded' || result?.status === 'current'; // the policy upgrade's own words (as the init window reads them)
     const scopes = shownScopes(current.snapshot, current.snapshot.execution?.scopes), command = current.snapshot.execution?.command ?? '-';
-    if ((await askOnboardingQuestion({ ...question, body: [given ? t('setup.aiExecution.added', { scopes }, io.locale) : result?.status === 'conflict'
+    if (given) say(t('setup.aiExecution.added', { scopes }, io.locale));
+    else if ((await askOnboardingQuestion({ ...question, body: [result?.status === 'conflict'
       ? t('setup.aiExecution.drift', { command }, io.locale) : t('setup.aiExecution.unknown', { command }, io.locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, io.locale) }] }, io)).id === 'exit') return 'exit';
     return given ? 'applied' : 'later';
   }
@@ -64,7 +68,8 @@ export async function guideScreen(model: OnboardingPresentation, kind: 'budget' 
     if (picked.id === 'later' || picked.id === 'exit') return picked.id;
     if (!result) return 'later';
     const given = result.status === 'applied' || result.status === 'current'; // AYSE-R2-02 / D11-M1: only applied/current count
-    if ((await askOnboardingQuestion({ ...question, body: [given ? t('onboarding.rights.applied', {}, io.locale) : t('onboarding.rights.notApplied', { status: result.status }, io.locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, io.locale) }], initial: 'apply' }, io)).id === 'exit') return 'exit';
+    if (given) say(t('onboarding.rights.applied', {}, io.locale));
+    else if ((await askOnboardingQuestion({ ...question, body: [t('onboarding.rights.notApplied', { status: result.status }, io.locale)], choices: [{ id: 'apply', label: t('onboarding.session.continue', {}, io.locale) }], initial: 'apply' }, io)).id === 'exit') return 'exit';
     return given ? 'applied' : 'later';
   }
   if (kind === 'permissions') {

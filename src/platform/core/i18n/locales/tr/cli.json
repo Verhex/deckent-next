@@ -494,6 +494,8 @@
   "cli.human.usd": "{n} USD",
   "cli.human.untitledWork": "{task} ({kind} işi)",
   "cli.human.card.hints": "↑↓ seç · Enter onayla · Esc vazgeç",
+  "cli.human.card.answered": "{title} · yanıt: {answer}",
+  "cli.human.card.unanswered": "{title} · yanıt yok; hiçbir şey seçilmedi.",
   "cli.human.scope.pickTitle": "{command} için kapsam",
   "cli.human.scope.pickBody": "Bu komut seçtiğiniz kapsamda değişiklik yapar. Onaylamadan hiçbir şey yazılmaz.",
   "cli.human.scope.defaultOption": "{scope} (varsayılan)",

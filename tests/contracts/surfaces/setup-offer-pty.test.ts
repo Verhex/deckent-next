@@ -304,6 +304,8 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     const cancelled = (scope: string | undefined) => `Connection cancelled. No new connection was made in this step. To see the connection plan again, run \`deckent terminal attach --scope ${scope} --preview\` in this folder. \`deckent init\` starts a new, separate installation here.`;
     expect.soft(declined.output.replaceAll('\r', ''), 'declined session offer').toContain(cancelled(declinedScope));
     expect(declined.output).not.toMatch(/deckent workline|Start setup\?/u);
+    // Walk B6 F3: an answered card leaves one line with its answer; no frame with the options (and a stale cursor) is drawn after it.
+    expect(declined.output).toContain(`${offer} · no answer; nothing was chosen.`);
     const explicit = await f.pty('explicit-attachment-ctrl-d', [['Connect this folder to the selected installation?', '\u0004']], {},
       ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', 'a'.repeat(64), '--command-id', '11111111-1111-4111-8111-111111111111'], target);
     expect(explicit.timeout, explicit.output).toBeUndefined();
@@ -317,6 +319,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(pending.output).toContain(`The attachment did not complete. Preview the current plan with \`deckent terminal attach --scope ${scope} --preview\`. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]`);
     expect.soft(pending.status, 'unfinished attachment').toBe(1);
     expect(pending.output).not.toMatch(/deckent workline|Step 1\/|Runtime service started/u);
+    expect(pending.output.lastIndexOf('2. No (n)')).toBeLessThan(pending.output.indexOf(`${offer} · answered: Yes`));
     expect(await readdir(target), 'an unfinished attachment writes nothing').toEqual([]);
     const attached = await f.pty('attachment-yes', [[offer, 'y'], ['Step 1/', '\u0003'], ['Connect a model with /provider', '/exit\r']], {}, [], target);
     const attachedPid = /Runtime service started in the background \(pid (\d+)/u.exec(attached.output)?.[1];

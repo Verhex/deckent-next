@@ -83,7 +83,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
     shown = true;
     if (step.kind === 'budget' || step.kind === 'permissions' || step.kind === 'rights' || step.kind === 'execution') {
       try {
-        const result = await guideScreen(model, step.kind, port, io);
+        const result = await guideScreen(model, step.kind, port, io, ui.said);
         if (result === 'exit') return null;
         if (result === 'later') await session.defer(step); else await session.finish(step);
       } catch (error) {
