@@ -45,7 +45,8 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels, denied:
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
+    // F-W6: only the counts that are not zero (a long all-counts line wrapped as "unknown\n 0").
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { parts: (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0).map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
     ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
 }
 

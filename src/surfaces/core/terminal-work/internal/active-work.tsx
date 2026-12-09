@@ -30,7 +30,7 @@ export type ActiveDo = Readonly<{ commandId: string; title: string; phase: 'plan
   approvalId?: string; expiresAtMs?: number | undefined; untilText?: string | undefined }>;
 type ActiveWorkTarget = Readonly<{ kind: 'do'; windowId: string }> | Readonly<{ kind: 'run'; run: RunView }> | Readonly<{ kind: 'delivery'; key: string }>;
 /** A delivery waiting for the person in this session (TESLIM-PENCERESI); `sinceMs`: when this session first saw it; DW `unknown`: its sent command's outcome is not known yet. */
-export type ActiveDelivery = Readonly<{ key: string; title: string; sinceMs: number; unknown?: true }>;
+export type ActiveDelivery = Readonly<{ key: string; title: string; sinceMs: number; unknown?: true; runId?: string }>;
 /** `detail`: a Run's short id and its model (or task kind), between the title and the state (owner 2026-10-17). */
 export type ActiveWorkItem = Readonly<{ key: string; title: string; detail?: string; state: string; role: SpanRole; elapsed: string; target: ActiveWorkTarget; selectionGone: string }>;
 /** Finished Runs stay visible this many at most (most recent first): unfinished work is never hidden, finished work does not pile up. */
@@ -71,7 +71,9 @@ export function activeWorkItems(input: { readonly active: ActiveDo | null; reado
   for (const delivery of labels.deliveryWaiting ? input.deliveries ?? [] : [])
     items.push({ key: delivery.key, title: delivery.title, state: delivery.unknown ? labels.deliveryUnknown ?? labels.deliveryWaiting! : labels.deliveryWaiting!, role: 'warning', elapsed: elapsed(delivery.sinceMs), target: { kind: 'delivery', key: delivery.key }, selectionGone });
   const sorted = [...input.runs].sort((a, b) => runRank(a.run) - runRank(b.run) || b.sinceMs - a.sinceMs);
-  const runs = [...sorted.filter(row => row.run.state.kind !== 'terminal'), ...sorted.filter(row => row.run.state.kind === 'terminal').slice(0, FINISHED_SHOWN)];
+  // F-W6: a finished Run whose delivery is listed above is that row already: it is not counted a second time ("+1 more" for one Run).
+  const delivering = new Set(labels.deliveryWaiting ? (input.deliveries ?? []).flatMap(delivery => delivery.runId ? [delivery.runId] : []) : []);
+  const runs = [...sorted.filter(row => row.run.state.kind !== 'terminal'), ...sorted.filter(row => row.run.state.kind === 'terminal' && !delivering.has(row.run.runId)).slice(0, FINISHED_SHOWN)];
   for (const { run, sinceMs } of runs) {
     const state = runState(run, labels, jobs), first = run.tasks[0], model = run.tasks.find(task => task.taskBrief?.model)?.taskBrief?.model?.modelId ?? first?.kind;
     const detail = [displayId(run.runId), ...(model ? [`${model}${run.tasks.length > 1 ? ` +${run.tasks.length - 1}` : ''}`] : [])].join(' · ');
