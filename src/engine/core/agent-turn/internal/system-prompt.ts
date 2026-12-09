@@ -123,15 +123,15 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
   readonly responseStyle?: { readonly id: string; readonly instruction: string | null } | null;
   /** CHAT-ROUTE: the turn runs through a native agent CLI whose own tools are off (its registry agent entry: every effect through deckent's bridge);
    * true renders the section under the v13 header; absent or false adds nothing and keeps v12, so every other text and request digest stay as they were. */
-  readonly bridgedCli?: boolean | null; /** v14 D1 (owner 245): the registry is configured and no change tool is offered; absent keeps v12/v13 byte for byte. */ readonly routeToWorker?: boolean | null }): string {
-  const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli, routeToWorker } = input, offers = (name: string) => tools.some(tool => tool.name === name);
-  const hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
+  readonly bridgedCli?: boolean | null; /** v14 D1 (owner 245): the registry is configured and no change tool is offered; absent keeps v12/v13 byte for byte. */ readonly routeToWorker?: boolean | null; /** v15 B7: same-turn planning (challenge prefix): a routed or bridged section offering the work tool ends with the plan-in-turn line; absent keeps v12-v14 byte for byte. */ readonly planInTurn?: { readonly challengePrefix: string } | null }): string {
+  const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli, routeToWorker, planInTurn } = input, offers = (name: string) => tools.some(tool => tool.name === name);
+  const planned = !!planInTurn && (!!routeToWorker || !!bridgedCli) && offers(AI_PROPOSAL_REGISTRY.tools.work), inTurn = planned ? [route(ROUTE.planInTurn).replaceAll('{prefix}', planInTurn!.challengePrefix)] : [], hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
   const data = shown(projectRoot, layout.root);
   const named = (toolClass: AgentToolSpec['toolClass']) => tools.filter(tool => tool.toolClass === toolClass).map(tool => tool.name).join(', ');
   const classes = [['Read tools', named('read'), ' They change nothing.'], ['Edit tools', named('edit'), ''],
     ['Shell tool', named('shell'), shellNote(shell)]] as const;
   const lines = [
-    `[Deckent runtime instructions v${routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
+    `[Deckent runtime instructions v${planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
     `Running deckent: ${PACKAGE_VERSION}; channel: ${PACKAGE_VERSION.includes('-') ? PACKAGE_VERSION.split('-')[1]!.split('.')[0] : 'stable'}.`
       + ' This identifies the running service. A project checkout may be a different revision; verify its version before drawing conclusions about live behavior.',
     'These instructions come from the deckent runtime service, not from the user. You are the coding assistant of the deckent operator'
@@ -183,8 +183,8 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       '- A read repeated with the same arguments returns a reference to the earlier result, not new content.');
   }
   if (session) lines.push('', renderAgentSessionContext(session));
-  if (routeToWorker) lines.push('', 'Changes in this session:', ...(bridgedCli ? [ROUTE.bridged] : []), route(offers(AI_PROPOSAL_REGISTRY.tools.work) ? ROUTE.propose : ROUTE.noPropose), route(ROUTE.stay + (offers(AI_PROPOSAL_REGISTRY.tools.work) ? ROUTE.staySuffix : '') + '.'));
-  else if (bridgedCli) lines.push(...changeRoute(tools, session));
+  if (routeToWorker) lines.push('', 'Changes in this session:', ...(bridgedCli ? [ROUTE.bridged] : []), route(offers(AI_PROPOSAL_REGISTRY.tools.work) ? ROUTE.propose : ROUTE.noPropose), route(ROUTE.stay + (offers(AI_PROPOSAL_REGISTRY.tools.work) ? ROUTE.staySuffix : '') + '.'), ...inTurn);
+  else if (bridgedCli) lines.push(...changeRoute(tools, session), ...inTurn);
   lines.push('', 'Working style:',
     ...(tools.length ? ['- Between tool rounds, write one short line to the user: what you found or what you will do next.'] : []),
     // v7: a call cut at the output limit is refused (live 2026-09-30: five whole-document writes cut at 8192 tokens in a row).

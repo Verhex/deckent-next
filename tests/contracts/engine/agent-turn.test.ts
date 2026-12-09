@@ -746,6 +746,16 @@ it('tells the model its per-answer output limit and how to write large content i
   expect(section(worker(kept.slice(0, 2)))[1]).toContain('no proposal tool is offered in this turn: tell the person to ask for the change with /do <request> in the'
     + ' interactive deckent terminal.');
   expect(section(worker(kept, true))[1]).toContain('You run inside a CLI whose own built-in tools are off'); expect(worker(kept, true)[0]).toBe('[Deckent runtime instructions v14]');
+  // v15 B7 (real GPT-6.2-Sol answered propose_work's result with a summary, the plan instruction only inside that result): a turn whose CLI writes the
+  // plan in the turn is told so in its system prompt; without the work tool, or without same-turn planning, the text stays v14 byte for byte.
+  const inTurn = (names: [string, AgentToolSpec['toolClass']][]) => renderAgentTurnSystemPrompt({ projectRoot: '/p', layout, model, language: 'en', outputLimitTokens: 8192,
+    tools: names.map(([name, toolClass]) => spec(name, toolClass)), scratch: { dir: '/s', retentionDays: 7 }, bridgedCli: true, routeToWorker: true,
+    planInTurn: { challengePrefix: 'DECKENT-PLAN-CHALLENGE/1 ' } }).split('\n');
+  expect(inTurn(kept)[0]).toBe('[Deckent runtime instructions v15]');
+  expect(inTurn(kept)).toContain('- When the result of propose_work begins with the line DECKENT-PLAN-CHALLENGE/1 <value>, deckent asks you to write the plan in this turn.'
+    + ' Your next and last message is then that first line copied exactly, one line break, and the one BrainDraft JSON object the result describes. Write nothing'
+    + ' before or after it (no summary, no note that a plan was requested) and call no other tool; deckent checks that message and shows the person the plan card from it.');
+  expect(inTurn(kept.slice(0, 2)).join('\n')).toBe(worker(kept.slice(0, 2), true).join('\n'));
 });
 
 it('keeps the text streamed before a cancellation in the history, ending with the cancelled-mid-answer line', async () => {

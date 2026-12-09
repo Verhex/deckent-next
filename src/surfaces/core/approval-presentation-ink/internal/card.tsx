@@ -48,6 +48,8 @@ interface DecisionCardProps {
   readonly pendingText: string;
   /** `{from}`, `{to}`, `{total}` when the body scrolls. */
   readonly position?: string;
+  /** B7 F6: `{total}`: said instead of the body when at most one of its rows fits the terminal height. */
+  readonly cramped?: string | undefined;
   /** Right side of the title row (a live countdown). */
   readonly status?: readonly Span[];
   /** A turn's approval outranks every other window (owner 2026-10-07). */
@@ -73,7 +75,7 @@ const REASON_CAP = 2048;
  * (or an offered `s`/`a`) says yes; `n`, Enter, Esc and Ctrl+C say no. While the reason field is open every key edits the reason, so a
  * `y` typed there never decides. Shift+Tab is swallowed: under a decision it changes nothing else.
  */
-export function DecisionCard({ title, projectedLines, decisionLabels = {}, prompt, pendingText, position = '{from}-{to}/{total}', status, priority = WINDOW_PRIORITY.window,
+export function DecisionCard({ title, projectedLines, decisionLabels = {}, prompt, pendingText, position = '{from}-{to}/{total}', cramped, status, priority = WINDOW_PRIORITY.window,
   reason: reasonLabels, pending: controlledPending, scopes = [], choices, unavailable, onDecide }: DecisionCardProps) {
   const decided = useRef(false);
   const options: readonly QuestionOption[] = choices ? [{ id: 'once', label: unavailable?.label ?? choices.once, role: 'yes', disabled: Boolean(unavailable) },
@@ -136,7 +138,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
   const reasonRow = reasonLabels && (editing || reason) ? 1 : 0, rows = reasonRow + options.length;
   return <Window title={title.spans} {...(status ? { status } : {})} body={[...decisionWarningLines(title.fields, decisionLabels), ...decisionWindowLines(projectedLines, decisionLabels)]}
     hints={(controlledPending ?? pending) ? pendingText : editing && reasonLabels ? reasonLabels.hint : prompt}
-    notice={unavailable?.reason} position={position} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}
+    notice={unavailable?.reason} position={position} cramped={cramped} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}
     // Pasted text only ever fills an open reason field; otherwise the window drops it and re-arms.
     {...(editing ? { onPaste: (text: string) => write(reasonRef.current + text.replace(/[\r\n\t]+/gu, ' ')) } : {})}
     {...(rows ? { footer: (focused: boolean) => <>

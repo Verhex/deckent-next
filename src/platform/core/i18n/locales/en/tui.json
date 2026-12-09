@@ -409,6 +409,7 @@
   "terminal.approval.window.expired": "Time is up — nothing ran",
   "terminal.approval.window.ageUnknown": "an unknown time",
   "terminal.approval.window.previewCut": "Preview shortened: the first {shown} of {total} lines ({bytes} of {totalBytes} bytes)",
+  "terminal.approval.window.cramped": "The terminal is too short to show this card ({total} lines). Make it taller to read the card, or open it later with /approvals.",
   "terminal.approval.window.valueMore": "… {count} more lines — the whole command is below (↑↓ scrolls)",
   "terminal.approval.window.fullCommand": "Whole command ({count} lines)",
   "terminal.approval.window.noStructured": "This request carries no separate fields; its own preview is shown whole below.",

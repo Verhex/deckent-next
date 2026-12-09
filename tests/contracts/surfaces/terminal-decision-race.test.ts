@@ -134,7 +134,7 @@ it('109: one early character only repeats itself on a real approval card and a q
   }
 }, 45_000);
 
-it('111: j and k are ordinary letters on the real approval card: k then Enter, k then a and j then s decide nothing', async () => {
+it('111: j and k are ordinary letters on the real approval card: k then Enter, k then a and j then s decide nothing; a card too short for its body says so', async () => {
   class Screen extends Writable { isTTY = true; rows = 40; columns = 120; frame = ''; override _write(chunk: Buffer, _encoding: string, done: () => void) { if (chunk.toString().includes('JK-CARD')) this.frame = chunk.toString(); done(); } }
   for (const [first, second] of [['k', '\r'], ['k', 'a'], ['j', 's']] as const) {
     const labels = decisionArmLabels('en'), calls: unknown[][] = [], stdout = new Screen();
@@ -153,6 +153,20 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
       if (second !== '\r') { await press('\r'); expect(calls).toEqual([]); }
       await until(() => stdout.frame.includes(labels.unchosen), 'nothing chosen'); await press('n');
       expect(calls).toEqual([[false, undefined, undefined]]);
+    } finally { instance.unmount(); }
+  }
+  // B7 F6 (a 12-row pane drew "rows 1–1 of 33" and one line): a card of which at most one body row fits says so and names /approvals; one that fits two rows pages.
+  for (const [rows, cramped] of [[11, true], [12, false]] as const) {
+    const stdout = Object.assign(new Screen(), { rows }), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+    const instance = render(createElement(DecisionArmLabelsContext.Provider, { value: decisionArmLabels('en') }, createElement(WindowStackProvider, { composerDefault: true, reservedRows: 3 }, createElement(DecisionCard, {
+      title: { spans: [{ text: 'JK-CARD' }], fields: [] }, projectedLines: Array.from({ length: 33 }, (_, i) => ({ spans: [{ text: `line ${i}` }], fields: [] })), prompt: 'Enter confirm', pendingText: 'Pending',
+      position: 'rows {from}–{to} of {total}', cramped: workSurfaceLabels('en').approvalWindow.cramped, choices: { once: 'Once', session: 'Session', always: 'Always', no: 'No' }, onDecide: () => undefined }))),
+      { stdout: stdout as never, stdin: stdin as never, debug: true, patchConsole: false, interactive: true, exitOnCtrlC: false });
+    mounted.push(instance);
+    try {
+      await until(() => stdout.frame.includes('JK-CARD'), `${rows} rows: drawn`);
+      expect(stdout.frame.replace(/[│\s]+/gu, ' ').includes('The terminal is too short to show this card (33 lines). Make it taller to read the card, or open it later with /approvals.'), `${rows} rows`).toBe(cramped);
+      expect(/rows 1–\d+ of 33/u.test(stdout.frame), `${rows} rows`).toBe(!cramped); expect(stdout.frame.includes('line 0')).toBe(!cramped);
     } finally { instance.unmount(); }
   }
 }, 20_000);

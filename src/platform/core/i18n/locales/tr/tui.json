@@ -409,6 +409,7 @@
   "terminal.approval.window.expired": "Süre doldu — hiçbir şey çalışmadı",
   "terminal.approval.window.ageUnknown": "bilinmeyen bir süredir",
   "terminal.approval.window.previewCut": "Önizleme kısaltıldı: {total} satırın ilk {shown} satırı ({totalBytes} baytın {bytes} baytı)",
+  "terminal.approval.window.cramped": "Terminal bu kartı göstermek için çok kısa ({total} satır). Kartı okumak için terminali büyütün ya da daha sonra /approvals ile açın.",
   "terminal.approval.window.valueMore": "… {count} satır daha — komutun tamamı aşağıda (↑↓ ile kaydır)",
   "terminal.approval.window.fullCommand": "Komutun tamamı ({count} satır)",
   "terminal.approval.window.noStructured": "Bu istek ayrı alanlar taşımıyor; kendi önizlemesi aşağıda eksiksiz gösteriliyor.",

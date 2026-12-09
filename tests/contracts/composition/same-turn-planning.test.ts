@@ -11,7 +11,7 @@ import * as headless from '#adapters/core/native-cli-headless/index.js';
 import * as invocationStore from '#adapters/core/sqlite-model-invocation/index.js';
 import { nativeCliAgent, readLocalOsIdentity, withLocalPrincipalChannel, withMcpPrincipal } from '#adapters/index.js';
 import { encodeModelBindingDefinition, firstRunPolicyTemplate, modelInvocationProfileSchema, type AgentTurnStreamEvent } from '#domain/index.js';
-import { brainPlannerConfigSchema, type NativeAgentCorrelation } from '#capabilities/index.js';
+import { SAME_TURN_CHALLENGE_PREFIX, brainPlannerConfigSchema, type NativeAgentCorrelation } from '#capabilities/index.js';
 import { AuditApplication, FIRST_RUN_TOOL_NAMES, ModelInvocationControllers, ModelInvocationPolicyAuthorization, agentTurnResultDigest, modelInvocationProfileDigest, modelInvocationRequestDigest, type ModelInvocationStore } from '#engine/index.js';
 import { createConfiguredNativeChatRuntime, createRuntimeChatTurnHost, runPeerConfiguredChatTurn, type NativeChatRuntime } from '#composition/core/agent-turn/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
@@ -218,7 +218,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         if (event.type === 'assistant') for (const block of event.message.content) if (block.type === 'text') block.text = rebind(block.text);
         if (event.type === 'result') event.result = rebind(event.result);
       }
-      let raw = JSON.stringify(event);
+      // B7 (real Codex, GPT-6.2-Sol, 2026-12-10): with the plan instruction only inside propose_work's result, the model read it as data and answered
+      // with this summary in place of the plan (0 of 5 plain requests); it wrote the plan once the system prompt said so (2 of 2). The replay keeps that order.
+      const summary = cli === 'codex' && event === wire.at(-2) && !(await readFile(spawn.promptFile!, 'utf8')).includes(SAME_TURN_CHALLENGE_PREFIX);
+      let raw = JSON.stringify(summary ? { ...event, item: { ...event.item, text: 'I requested a plan to append `third line` to `notes.txt` without changing anything else. The edit hasn’t been applied.' } } : event);
       if (toolAnswer) raw = raw.replaceAll(JSON.stringify(JSON.stringify(call.result)), () => JSON.stringify(toolAnswer));
       if (await line!(raw, signal!) === 'stop') { stopped = true; break; }
       const tool = cli === 'codex' ? event.type === 'item.started' && event.item.type === 'mcp_tool_call' && event.item
@@ -385,7 +388,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   if (decision === 'cancel-card') {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'cancelled' }));
     // Astra 4019 b: a cancel names the cancel (never the generic "not admitted", never the person's No); its /do step stays (D1, no dead end).
-    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the turn was cancelled\. No Run was started\.\nTo plan it as a worker task, run:\n\/do [^\n]+$/u);
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the turn was cancelled\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u); // B7 F2: the person's words, not the plan's request
   }
   // Astra 4019 b: the person's No on the plan card is said as such and still ends with the /do step, apart from a cancel or a refusal.
   if (decision === 'deny') expect(result.note).toMatch(/(?:To plan it again, edit your request and run|Yeniden planlamak için isteğinizi düzenleyip çalıştırın):\n\/do [^\n]+$/u);
@@ -393,7 +396,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
     // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
     // F-R1: one block, the cause first and the one next step last (never streamed above the cause).
-    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n\/do [^`\n]+$/u);
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u);
     expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).not.toContain('/do ');
     expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
