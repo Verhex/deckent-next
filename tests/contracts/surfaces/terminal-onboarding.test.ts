@@ -105,12 +105,13 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
   { // Owner 251: /setup on a finished install is one screen (no per-step walk); it keeps the uncommitted-instruction commit line (walk A5 #10).
     // Review of the done model card continues to the /model chooser (round 7), never the provider list; Esc on the screen closes, deferring nothing.
+    // Walk A6 A1.5: the old cards on the visible screen are erased first; Esc on a reviewed card goes back to the screen (observed again), writing nothing.
     const chosen = { ...observation, model: { connections: 9, selection: 'codex/gpt-6-luna' } }, kept = current, chosenPlan = planSetup(chosen, undefined, new SetupStageRegistry(), { phase: 'onboarding' });
     const firstCommit: SetupStage = { id: 'coding:first-commit', namespace: 'coding', title: 'setup.coding.firstCommit.title', phase: 'onboarding', state: 'done',
       reason: { code: 'setup.coding.firstCommit.done', params: {} }, operation: null, question: null, default: null, cli: null, autoEligible: false };
     (counting as { uncommittedInstructions?: () => Promise<string | null> }).uncommittedInstructions = async () => 'AGENTS.md';
     current = { ...snapshot, observation: chosen, plan: { ...chosenPlan, stages: [...chosenPlan.stages, firstCommit] }, modelUsable: true, budget: { ...snapshot.budget, needed: false } };
-    for (const keys of [['\r', '\r'], ['\u001b']]) {
+    for (const keys of [['\r', '\r'], ['\r', '\u001b', '\u001b']]) {
       frame = ''; deferred.length = 0;
       const doneOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
       const doneIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return doneIn; }, ref() { return doneIn; }, unref() { return doneIn; } });
@@ -120,8 +121,10 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
         await waitForCard(() => frame, 'Everything is set up');
         for (const row of ['Review: Model connection', 'Review: First Git commit', 'AGENTS.md is not committed yet', 'git add AGENTS.md && git commit -m']) expect(frame).toContain(row);
         expect(frame).not.toMatch(/Step \d\/\d/u); doneIn.write(keys[0]!);
-        if (keys[1]) { await waitForCard(() => frame, 'Chat model selected'); expect(frame).toMatch(/Step 1\/1/u); doneIn.write(keys[1]); }
-        expect(await reopened).toEqual(keys[1] ? expect.objectContaining({ intent: '/model', destination: 'command' }) : null);
+        expect(frame.startsWith('\u001b[H\u001b[2J')).toBe(true);
+        await waitForCard(() => frame, 'Chat model selected'); expect(frame).toMatch(/Step 1\/1/u); const reviewed = frame.length; doneIn.write(keys[1]!);
+        if (keys[2]) { await waitForCard(() => frame.slice(reviewed), 'Everything is set up'); doneIn.write(keys[2]); }
+        expect(await reopened).toEqual(keys[2] ? null : expect.objectContaining({ intent: '/model', destination: 'command' }));
       } finally { doneIn.destroy(); doneOut.destroy(); }
       expect(deferred).toEqual([]);
     }

@@ -57,7 +57,7 @@ const awaitedImage = (snapshot: OnboardingSnapshot, steps: readonly OnboardingSt
 export const firstSignedInHost = (snapshot: OnboardingSnapshot): string | null => snapshot.hosts.find(row => row.cli === 'found' && row.login === 'found')?.id ?? null;
 /** One answer/apply at a time. Reobserve changes applicability, while the answered prefix remains counted. */
 export function createOnboardingSession(port: OnboardingPort, initial: OnboardingSnapshot, revisit = false, focus?: OnboardingFocus, signal?: AbortSignal) {
-  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0, folding = 0, pendingFold = false;
+  let snapshot = initial, answers = { ...initial.answers }, completed: string[] = [], shown = 0, folded = 0, folding = 0, pendingFold = false, back = false;
   const deferred = new Set<string>();
   const model = (): OnboardingPresentation => {
     const steps = onboardingSteps({ ...snapshot, deferred: [...snapshot.deferred, ...deferred] }, revisit)
@@ -95,8 +95,13 @@ export function createOnboardingSession(port: OnboardingPort, initial: Onboardin
      * its own) and stays folded until it is finished or put off, so the total never grows back. */
     folding: () => pendingFold,
     defer: async (step: OnboardingStep) => {
-      await port.assertPerson(); await port.defer(step.id, snapshot.plan.planDigest); deferred.add(step.id); completed = [...completed, step.id]; closeFold(step); return model();
+      // Walk A6 A1.5: Esc on a card chosen on the finished-setup screen goes back to that screen: nothing is put off, so nothing is written.
+      if (typeof focus === 'object') back = true;
+      else { await port.assertPerson(); await port.defer(step.id, snapshot.plan.planDigest); }
+      deferred.add(step.id); completed = [...completed, step.id]; closeFold(step); return model();
     },
+    /** A card chosen on the finished-setup screen was left (Esc): /setup shows that screen again. */
+    back: () => back,
   };
 }
 

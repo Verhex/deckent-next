@@ -19,24 +19,33 @@ const partWritten = (io: CliCardIo) => (id: string) => { const line = PARTS[id]?
 /** The same session drives first open and /setup; no Workline/composer is mounted in this loop. */
 export async function runOnboardingSession(port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, revisit = false, focus?: OnboardingFocus, conversationNotice?: string): Promise<FirstTaskIntent | null> {
   if (io.signal?.aborted) return null;
-  const prepared = await prepareOnboardingSession(port, revisit, focus);
+  let prepared = await prepareOnboardingSession(port, revisit, focus);
+  // Walk A6 A1.5: /setup from the workline draws on the main screen, whose visible rows still hold the first open's cards: they are erased (the
+  // scrollback keeps them) so the old cards do not read as this /setup's.
+  const out = (io.stdout ?? process.stdout) as NodeJS.WriteStream;
+  if (revisit && out.isTTY) out.write('\u001b[H\u001b[2J');
   if (!revisit || focus || !setupFinished(prepared.snapshot)) return prepared.show(ui, io, conversationNotice);
-  // Owner 251: /setup on a finished install is one screen; a chosen step, or another coding CLI, opens only that card.
-  const steps = onboardingSteps(prepared.snapshot, true), locale = io.locale, file = port.uncommittedInstructions ? await port.uncommittedInstructions().catch(() => null) : null;
-  const answer = await askOnboardingQuestion({ title: t('onboarding.done.title', {}, locale), step: 0, total: 0,
-    body: [t('onboarding.done.body', { scope: prepared.snapshot.observation.folder.configuredScope ?? '-' }, locale),
-      // Walk A5 #10: the instruction file setup wrote is not committed (workers read committed files only): the screen keeps the commit line.
-      ...file ? [t('onboarding.instructions.uncommitted', { file }, locale), `${shellCommand(['git', 'add', file])} && ${shellCommand(['git', 'commit', '-m', t('onboarding.instructions.commitMessage', { file }, locale)])}`] : [],
-      // A connection outside deckent's state keeps its limit and next step on this screen too (CARD-156).
-      ...(prepared.snapshot.observation.model.externalConnections ?? []).flatMap(id => { const limit = headlessGovernedUseText(locale, id); return [`${id} · ${limit.text}`, limit.next]; })],
-    choices: [...steps.map(step => ({ id: step.id, label: t('onboarding.done.review', { step: onboardingStepTitle(step.id, prepared.snapshot, locale) }, locale) })),
-      ...steps.some(step => step.kind === 'work') ? [{ id: 'add', label: t('onboarding.work.add', {}, locale) }] : []] }, io);
-  const work = steps.find(step => step.kind === 'work'), picked = answer.id === 'add' && work ? { step: work.id, add: true } : steps.some(step => step.id === answer.id) ? { step: answer.id } : null;
-  if (!picked || io.signal?.aborted) return null;
-  // The same settled observation (one per open) drives the chosen card.
-  const session = createOnboardingSession(port, prepared.snapshot, true, picked, io.signal);
-  await session.settle();
-  return showOnboardingSession(session, port, ui, io, conversationNotice);
+  // Owner 251: /setup on a finished install is one screen; a chosen step, or another coding CLI, opens only that card. Walk A6 A1.5: Esc on that card
+  // goes back to this screen (observed again), writing nothing; Ctrl+C closes /setup.
+  for (;;) {
+    const steps = onboardingSteps(prepared.snapshot, true), locale = io.locale, file = port.uncommittedInstructions ? await port.uncommittedInstructions().catch(() => null) : null;
+    const answer = await askOnboardingQuestion({ title: t('onboarding.done.title', {}, locale), step: 0, total: 0,
+      body: [t('onboarding.done.body', { scope: prepared.snapshot.observation.folder.configuredScope ?? '-' }, locale),
+        // Walk A5 #10: the instruction file setup wrote is not committed (workers read committed files only): the screen keeps the commit line.
+        ...file ? [t('onboarding.instructions.uncommitted', { file }, locale), `${shellCommand(['git', 'add', file])} && ${shellCommand(['git', 'commit', '-m', t('onboarding.instructions.commitMessage', { file }, locale)])}`] : [],
+        // A connection outside deckent's state keeps its limit and next step on this screen too (CARD-156).
+        ...(prepared.snapshot.observation.model.externalConnections ?? []).flatMap(id => { const limit = headlessGovernedUseText(locale, id); return [`${id} · ${limit.text}`, limit.next]; })],
+      choices: [...steps.map(step => ({ id: step.id, label: t('onboarding.done.review', { step: onboardingStepTitle(step.id, prepared.snapshot, locale) }, locale) })),
+        ...steps.some(step => step.kind === 'work') ? [{ id: 'add', label: t('onboarding.work.add', {}, locale) }] : []] }, io);
+    const work = steps.find(step => step.kind === 'work'), picked = answer.id === 'add' && work ? { step: work.id, add: true } : steps.some(step => step.id === answer.id) ? { step: answer.id } : null;
+    if (!picked || io.signal?.aborted) return null;
+    // The same settled observation (one per open) drives the chosen card.
+    const session = createOnboardingSession(port, prepared.snapshot, true, picked, io.signal);
+    await session.settle();
+    const intent = await showOnboardingSession(session, port, ui, io, conversationNotice);
+    if (intent || !session.back() || io.signal?.aborted) return intent;
+    prepared = await prepareOnboardingSession(port, true);
+  }
 }
 /** alpha.60 B: the half of an open that draws nothing — the person check, the one observation and its settle — so the opening runs it after the
  * first frame and knows how many steps wait (`total`, 0: none) before a card takes the terminal; `show` runs the cards of that same session. */
