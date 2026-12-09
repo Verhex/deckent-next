@@ -107,6 +107,24 @@ PLAN'dan taşınan beta.2.1 planı (2026-12-02, sürümden önceki metin):
 - **Açık kalan:** beta.1 kabulü verilmedi. Alpha.58 ile yürütülen BeUser denemesi üç yolculukta hatalı persona-stuck RED verdi; harness düzeltmesi alpha.59 paket 1'de, yolculuk kabulü yok. CI test yarışı, F2/F5 ve D2 boyut kilidi açık ([PLAN](PLAN.md)).
 - **Kaynaklar:** dış `proof/ANALIZ-2026-10-29/` (`FULLSUITE-a58/`, `CI-a58/`, `REQUEST_REVIEW-a58-2.md`), `proof/ASTRA-OVERSIGHT-2026-10-30/review2831/`.
 
+PLAN'dan taşınan 2026-10-29 owner sırası maddeleri 1–5 (2026-12-10; madde 6 ve açık satır PLAN'da kalır):
+
+1. **CI kalıcı yeşil + tanı:** 16 dilimle başlandı, tazeleme sonrası PR #122 ölçümü (en uzun iş 353/360 sn, pay %2; ortanca %13) owner koşulunu tetikledi → 20 dilim; süre ağırlıkları `0742d2246`/`7c624d18d` loglarından tazelenir, kayma bekçisi (≥ 5 sn süren ve ağırlığının 2 katını aşan dosya ya da 5'ten fazla ağırlıksız dosya; eşikler `scripts/ci-test-config.json`'da; dilim kesilse de çalışan ayrı CI işi, kaymada kırmızı) ve sürüm prosedürüne “ağırlık tazele” adımı eklenir, model-activation-process testi bölünür. Zaman aşımı yükseltilmez (Jev 76c8e942).
+   Tanı (dış `proof/ANALIZ-2026-10-29/LANES-STEP1/B/DIAGNOSIS.md`): project-instruction-init 30 sn zaman aşımı CI makinesinde ~43 sn'lik yük anı, ürün düzeltmesi yok; RESTART-HUNT gerçek, düşük önemli ürün yarışı: servis kendi soket klasörünü onarırken terminal eski `parent-mode` reddini gösteriyor (`readiness.ts`/`runtime-autostart.ts`), düzeltmesi davranış değiştirir → 3. işle sonraki sürüm paketi, önce kırmızı regresyon testi. Sürümsüz toplu PR; merge owner onayı ve exact-head hosted CI yeşiliyle.
+2. **Belge turu:** yalnız karar kaydı olan işler; davranış değiştirmez.
+3. **Evet/hayır tuş kuralı:** soru tipi ortak soru sözleşmesinde evet/hayır olarak tanımlanır ve (y)/(n) harflerini ortak kart çizicisi türetir; Enter gönderir, Esc vazgeçer; harfsiz evet/hayır sorusunu reddeden sözleşme testi. Harness'in “ilk aynı tekrarda dur” kuralı da gözden geçirilir. Davranış değiştirir → sonraki sürüm paketi. Panel sorularında Enter=iptal ayrı ve açık owner sorusudur.
+4. **BeUser başlangıç durumu portu:** önce `init --yes`'in korumalı yazımları kişi tanığı olmadan yapıp yapamadığı ölçülür (yapabiliyorsa ayrı ürün güvenlik bulgusu); sonra sürümlü `startState`, kataloglu hazırlık adımları, persona kanıtından ayrı hazırlık transkripti ve readback kapısı; ulaşılamayan dal unknown kalır. Tanığı atlatan test bayrağı eklenmez. 3–4 bitince yalnız walk16'nın üç yolculuğu yeniden yürür.
+5. **Node 26.13.0 LTS:** sonraki canlıya giden adayla (Şimdi tablosu; Jev 392734ac).
+
+**Durum:** 1–5 alpha.58 ile yayımlandı, ayrıntı ve BeUser denemesi [COMPLETED-PLAN](COMPLETED-PLAN.md)'da; 6 açık.
+
+PLAN'dan taşınan teslim kayıtları (2026-12-10; Sıradaki 22):
+
+- **Teslim kaydı:** alpha.63 abonelik paritesi ve alpha.63.3 gerçek hesap düzeltmeleri yayımlandı (PR #137, #142; [CHANGELOG-alpha.md](CHANGELOG-alpha.md)); eski R paketi bekleme metni kaldırıldı. Geçmiş yayın kanıtı alpha.64 adayına taşınmaz.
+- **alpha.64 yayımlandı (PR #144):** sohbetten kişi kartıyla iş/ayar önerileri, model başına Brain önerisi anahtarı, A6-1 derin düzeltme, Claude Docker yolunun kapanması, Codex host relay ve untangle paketi [COMPLETED-PLAN](COMPLETED-PLAN.md)'a taşındı. Yayın sonrası BeUser yeniden yürüyüşü ve beta kabul kapıları açıktır.
+
+PLAN'dan taşınan Gelen kutusu satırı (2026-12-10): - **alpha.50 takipleri (2026-10-21):** (a) yanıltıcı `doctor` "eski yapılandırma" uyarısı alpha.51 DOCTOR-STALE ile kapandı (COMPLETED-PLAN).
+
 PLAN'dan taşınan durum notu (2026-12-02):
 
 **Durum (2026-10-30):** 1–5 alpha.58 ile yayımlandı (main `0ba89deab`; 1–2 PR #122, 3–4 ve yan oturum paket 1 F1/F3/F4/F6 PR #123; Node 26.13.0 bu sürümle). 3 evet/hayır harfleri ortak soru sözleşmesinden, tek seçimli kartta gösterilen rakam o satırı cevaplar, RESTART-HUNT yarışı taze describe ile; 4 BeUser başlangıç durumu portu (`beuser-arrange-2`) ve walker düzeltmeleri; şablondan geniş sağlanan profil kişi tanığı ister (`1404a78f8`). 6 açık.
