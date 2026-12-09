@@ -840,6 +840,13 @@ describe('delivery window on the real Workline', () => {
     expect(argv).toEqual(['task', 'integration-adopt', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task, '--attempt', hostile.attempt,
       '--generation', '1', '--layout-revision', hostile.layout, '--command-id', 'adopt-1', '--delivery-command-id', "d'1 $(x)", '--target', hostile.target,
       '--verification-run', 'v-1']);
+    // F-W10: a files delivery's rollback command is its own word-wrapped row, each identity one shell word; the sentence row above it wraps between words too.
+    const files = deliveryLines({ target: { key: 'k', scopeId: hostile.scope, runId: hostile.run, taskId: hostile.task, title: 'ORDER-TASK' } as never, stage: { kind: 'delivered' }, selected: 0, adopted: null,
+      delivered: { ref: REF, commit: COMMIT, commandId: 'terminal-delivery-1', application: 'working-tree' } } as never, WORDS);
+    const back = files.find(row => row.spans.map(part => part.text).join('').startsWith('deckent task integration-rollback'))!;
+    expect(back.exact).toBeUndefined(); expect(files.some(row => row.exact && row.spans.some(part => part.text.includes('terminal-delivery-1')))).toBe(false);
+    expect(execFileSync('sh', ['-c', back.spans.map(part => part.text).join('').replace(/^deckent /u, "printf '%s\\n' ")], { encoding: 'utf8' }).trimEnd().split('\n'))
+      .toEqual(['task', 'integration-rollback', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task]);
     expect(existsSync(marker)).toBe(false);
     expect(shellWord('refs/heads/main')).toBe('refs/heads/main'); expect(shellWord("a'b")).toBe(`'a'\\''b'`);
   });

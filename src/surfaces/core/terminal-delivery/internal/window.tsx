@@ -760,9 +760,10 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   if (stage.kind === 'working' || stage.kind === 'adopting') rows.push(line(stage.kind === 'working' ? labels.working : labels.adopting, { role: 'accent' }));
   if (delivered) {
     const files = preview?.workingTree || delivered.application === 'working-tree';
-    rows.push(exact(fillTemplate(files ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId }), { role: 'success' }));
-    // A5 #12: the Run's 8-character head. F-W10: the rollback command stands on its own word-wrapped line, so an id never breaks across rows.
-    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: target.scopeId, run: shortId(target.runId), task: target.taskId }), { role: 'success' }));
+    // F-W10: both rows wrap between words, so the delivery command id and the ids of the rollback command (its own line) never break across rows.
+    rows.push(line(fillTemplate(files ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId }), { role: 'success' }));
+    // A5 #12: the Run's 8-character head; each identity is one shell word (Astra 2543 P1).
+    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: shellWord(target.scopeId), run: shellWord(shortId(target.runId)), task: shellWord(target.taskId) }), { role: 'success' }));
   }
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {
