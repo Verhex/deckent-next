@@ -70,10 +70,14 @@ kullanır ve ana makinenin çekirdeğini paylaşır.
 - **Görev (Task):** bu grafikte girdisi ve kabul ölçütleri bulunan bir iş birimidir.
 - **Deneme:** görevin işçiye, çalışma alanına ve saklanan kanıta bağlı tek çalıştırma denemesidir.
 
+Bir Çalışma `/do` ile ya da beta.2.2'den beri işçi kaydı olan bir projede bir şeyi değiştirecek düz bir sohbet isteğiyle
+önerilir; ikisi de aynı plan kartını açar ve aynı kabul ve onay kapılarından geçer.
+
 Yeniden deneme politikası izin verirse bir görevin birden çok denemesi olabilir. İşçinin
 sonlanması yalnız çalıştırma gözlemidir; işin kabulü ve teslimi ayrı adımlardır. Çalışma karar
 veya kanıt beklerken duraklatılabilir. Eksik kanıt başarı değil, bilinmeyen sonuçtur;
-belirsiz bir dış etki körlemesine tekrar edilmez.
+belirsiz bir dış etki körlemesine tekrar edilmez. Sonucu bilinmeyen bir deneme, kişi Çalışmayı iptal edip deckent
+işçinin süreç ağacının bittiğini kanıtlayana kadar havuz yerini tutar; sonuç bilinmiyor kalır.
 
 ## Onay kartı (approval card)
 

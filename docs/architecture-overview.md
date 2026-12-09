@@ -77,7 +77,10 @@ record execution observations and evaluate outputs. Acceptance, patch integratio
 are distinct from process exit. A failed prerequisite can close dependent tasks as skipped;
 that is not work that ran successfully. `deckent do` (`/do` in the terminal) asks one connected, active model
 (Brain) to plan an intent into a Run proposal; the plan passes the existing admission and approval gates and
-grants no authority itself. Delivery to a registered Git integration target goes through that target's queue:
+grants no authority itself. Since beta.2.2, once the worker registry is configured, a plain chat request that would
+change something becomes the same plan card in the same chat turn (`propose_work`); the chat itself then offers no write,
+edit, shell or MCP tool and keeps reading, search, its scratch area and web reading. Adding an MCP server and changing a
+setting stay proposals, each on its own card. Delivery to a registered Git integration target goes through that target's queue:
 publish and adopt each show their frozen batch and need a separate confirmation, and rollback is its own
 confirmed operation.
 
@@ -86,7 +89,9 @@ receipts. Sealed audit records bind decisions to their context. Resource limits,
 expiry and crash recovery preserve evidence instead of silently discarding uncertain work.
 A Run can park for a decision or missing evidence. A missing worker result is not success.
 The current lost-worker closure path still has limitations: a granted attempt can remain active
-and retain its slot until custody is resolved.
+and retain its slot until custody is resolved. When a worker's outcome is unknown, a person's cancel frees its slot
+only after a machine proof that the worker's process tree has ended; the outcome stays unknown and nothing is retried.
+An MCP or AI cancel only cancels.
 
 For external effects, the generic operation contract records intent before sending, carries an
 idempotency key and checks the observed target precondition. Where a target can prove settlement,
