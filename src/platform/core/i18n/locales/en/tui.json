@@ -1101,6 +1101,7 @@
   "terminal.slash.doArgument": "request",
   "terminal.jobs.completed": "Run {run} [{state}] · accepted {accepted}, rejected {rejected}, failed {failed}, cancelled {cancelled}",
   "terminal.jobs.deliveryNext": "Delivery is pending. Open it with /deliver; details: /run, then choose Run {run}.",
+  "terminal.jobs.deliveryCard": "Delivery is pending: answer its delivery card in this terminal (Ctrl+O moves your keys to it); details: /run, then choose Run {run}.",
   "terminal.jobs.deliveryUnknown": "Delivery: not known yet for {unknown} accepted task(s); details: /run, then choose Run {run}.",
   "terminal.info.doctor.untestedWhere": "{n} not tested (deckent doctor in a terminal lists them with their step)",
   "terminal.jobs.detailsUnavailable": "Details cannot be read: output permission or evidence is unavailable.",

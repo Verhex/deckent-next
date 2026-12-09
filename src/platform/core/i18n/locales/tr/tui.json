@@ -1101,6 +1101,7 @@
   "terminal.slash.doArgument": "istek",
   "terminal.jobs.completed": "İş {run} [{state}] · kabul {accepted}, ret {rejected}, başarısız {failed}, iptal {cancelled}",
   "terminal.jobs.deliveryNext": "Teslim bekliyor. /deliver ile aç; ayrıntı: /run, sonra {run} işini seçin.",
+  "terminal.jobs.deliveryCard": "Teslim bekliyor: bu terminaldeki teslim kartını yanıtlayın (Ctrl+O tuşlarınızı karta taşır); ayrıntı: /run, sonra {run} işini seçin.",
   "terminal.jobs.deliveryUnknown": "Teslim: kabul edilen {unknown} görev için henüz bilinmiyor; ayrıntı: /run, sonra {run} işini seçin.",
   "terminal.info.doctor.untestedWhere": "{n} sınanmadı (terminalde deckent doctor bunları adımlarıyla listeler)",
   "terminal.jobs.detailsUnavailable": "Ayrıntı okunamıyor: çıktı okuma izni veya kanıtı kullanılamıyor.",
