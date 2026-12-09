@@ -619,7 +619,12 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const last = [...command.messages].reverse().find(message => message.role === 'user')?.content, noteAt = typeof last === 'string' ? last.indexOf(SESSION_NOTE_MARK) : -1;
     const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
     const doRequest = unplanned ?? (routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) && typeof asked === 'string' ? asked : null);
-    const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: doRequest.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language) : null;
+    // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
+    // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
+    const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? (typeof asked === 'string' && asked.trim() ? asked : agentProposals.declinedPlanIntent()) : null;
+    const line = (request: string) => request.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240);
+    const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: line(doRequest) }, language)
+      : declined?.trim() ? t('brain.sameTurn.declinedDo', { request: line(declined) }, language) : null;
     await channel.drained();
     const answer = result.answer;
     const answerBytes = answer === null ? 0 : Buffer.byteLength(answer, 'utf8');

@@ -384,7 +384,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   });
   if (decision === 'cancel-card') {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'cancelled' }));
+    // Astra 4019 b: a cancel names the cancel (never the generic "not admitted", never the person's No); its /do step stays (D1, no dead end).
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the turn was cancelled\. No Run was started\.\nTo plan it as a worker task, run:\n\/do [^\n]+$/u);
   }
+  // Astra 4019 b: the person's No on the plan card is said as such and still ends with the /do step, apart from a cancel or a refusal.
+  if (decision === 'deny') expect(result.note).toMatch(/(?:To plan it again, edit your request and run|Yeniden planlamak için isteğinizi düzenleyip çalıştırın):\n\/do [^\n]+$/u);
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
     // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.

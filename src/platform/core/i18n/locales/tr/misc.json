@@ -710,6 +710,7 @@
   "brain.sameTurn.admitted": "İş başladı (Run {run}). /tasks üzerinden takip edin; görevin sonucu işçi bitince belirlenir.",
   "brain.sameTurn.declined": "Planı reddettiniz. İş başlamadı.",
   "brain.sameTurn.refusedDo": "İşçi işi olarak planlamak için çalıştırın:\n/do {request}",
+  "brain.sameTurn.declinedDo": "Yeniden planlamak için isteğinizi düzenleyip çalıştırın:\n/do {request}",
   "brain.sameTurn.failedCause": "Bu sohbet turunda plan tamamlanamadı: {cause}. İş başlatılmadı.",
   "brain.sameTurn.cause.stale-terminal": "sohbet modeli turunu planı istenen biçimde vermeden bitirdi",
   "brain.sameTurn.cause.preparation-unsettled": "planın hazırlığı bu turda doğrulanamadı",
