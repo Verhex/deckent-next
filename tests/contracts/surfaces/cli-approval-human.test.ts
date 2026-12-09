@@ -103,6 +103,12 @@ it('person path: `approval list` reads the default scope, names it, waiting firs
   expect(calls).toEqual([{ schemaVersion: 1, scopeId: 'live', afterId: null, limit: 100 }]);
   const json = await run(['approval', 'list', '--json'], handlers, root);
   expect(JSON.parse(json.text)).toHaveLength(3);
+  // F7-8 (A7): the list's next step is a direct form; `approval inspect <id>` reads one approval by its id or first characters, as run inspect does.
+  expect(listed.text).toContain('deckent approval inspect <id>');
+  const one = await run(['approval', 'inspect', 'wait', '--lang', 'en'], handlers, root);
+  expect(one.code).toBe(0); expect(one.text).toContain('wait-2'); expect(one.text).not.toContain('old-1');
+  const none = await run(['approval', 'inspect', 'nope', '--lang', 'en'], handlers, root);
+  expect(none.code).toBe(1); expect(none.err).toContain('No such approval in this scope.');
   // B4 F6: `run inspect` with the id a waiting plan card shows: not a Run yet; the refusal names the card (EN + TR).
   const plan = approval('plan-card-1234567', {}), card = { ...plan, request: { ...plan.request, subject: { kind: 'run-create', runId: 'baf2fbc3'.padEnd(64, '0'), commandId: 'c',
     inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' } } };

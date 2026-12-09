@@ -14,7 +14,7 @@ import registry from './approval.json' with { type: 'json' };
 type Action = 'list' | 'inspect' | 'decide' | 'renew';
 const ACTIONS: readonly string[] = ['list', 'inspect', 'decide', 'renew'], LEAVE = '-leave';
 const SCHEMAS: Readonly<Record<Action, InputSchema>> = { list: approvalListSchema, inspect: approvalQuerySchema, decide: approvalCommandSchema, renew: approvalRenewalSchema };
-interface Parsed { action: Action; source?: string; language?: string; scope?: string; reason?: string; json: boolean; schema: boolean; verbose: boolean; help: boolean }
+interface Parsed { action: Action; source?: string; language?: string; scope?: string; reason?: string; id?: string; json: boolean; schema: boolean; verbose: boolean; help: boolean }
 
 function parse(argv: readonly string[]): Parsed {
   const action = argv[1];
@@ -26,6 +26,8 @@ function parse(argv: readonly string[]): Parsed {
     if (flag === '--json') { parsed.json = true; continue; }
     if (flag === '--schema') { parsed.schema = true; continue; }
     if (flag === '--verbose') { parsed.verbose = true; continue; }
+    // F7-8 (A7): `approval inspect <id>` names one approval by its id or first characters, as `run inspect <id>` does (the person's path).
+    if (parsed.action === 'inspect' && parsed.id === undefined && !flag.startsWith('-')) { parsed.id = flag; continue; }
     const value = argv[++i]; if (!value || value.startsWith('--')) throw ErrorRegistry.createError('CLI_USAGE');
     if (flag === '--input') parsed.source = value; else if (flag === '--lang') parsed.language = value;
     else if (flag === '--scope') parsed.scope = value; else if (flag === '--reason') parsed.reason = value;
@@ -33,7 +35,8 @@ function parse(argv: readonly string[]): Parsed {
   }
   // --input is the AI/JSON path (unchanged contract); --scope/--reason belong to the person's path; --schema stands alone.
   if ((parsed.schema && (parsed.source || parsed.json || parsed.scope || parsed.reason || parsed.verbose)) || (parsed.source && (parsed.scope || parsed.reason))
-    || (parsed.reason !== undefined && (parsed.action !== 'decide' || !parsed.reason.trim())) || (parsed.verbose && parsed.json)) throw ErrorRegistry.createError('CLI_USAGE');
+    || (parsed.reason !== undefined && (parsed.action !== 'decide' || !parsed.reason.trim())) || (parsed.verbose && parsed.json) || (parsed.id !== undefined && (parsed.source || parsed.schema)))
+    throw ErrorRegistry.createError('CLI_USAGE');
   return parsed;
 }
 
@@ -118,7 +121,7 @@ export async function waitingPlanCard(list: (input: unknown) => Promise<unknown>
 }
 
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {
-  if (args.action === 'inspect' || args.action === 'renew') throw missingInput(args.action, locale);
+  if ((args.action === 'inspect' && args.id === undefined) || args.action === 'renew') throw missingInput(args.action, locale);
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, sinks = sinksOf(context), list = context.listApprovals;
   const interactive = cliMode(context, args.json).mode === 'interactive';
   // A decision is never taken off a person's terminal without the AI path's explicit JSON command.
@@ -131,6 +134,12 @@ async function personApprovals(args: Parsed, context: ApprovalCommandContext, lo
   // `decide` keeps its silent 1; a cancelled list pick says that no list was shown.
   if (!scope) return noSelection ?? scopeCancelled(context, locale);
   let view = await scan(list, scope.scopeId, approvals.pageSize);
+  if (args.action === 'inspect') {
+    const typed = args.id!, found = view.records.filter(record => record.request.approvalId.startsWith(typed));
+    if (found.length !== 1) { emit(found.length ? t('cli.approval.ambiguous', { id: typed }, locale) : t('cli.approval.notFound', {}, locale), { level: 'error', ...sinks, json: false }); return EXIT_CODES.error; }
+    if (args.json) { emit(view.raw.find(item => (item as { request?: { approvalId?: unknown } }).request?.approvalId === found[0]!.request.approvalId), { ...sinks, json: true }); return; }
+    emit(approvalLines(found[0]!, Date.now(), locale, args.verbose).join('\n'), sinks); return;
+  }
   if (args.json) { emit(view.raw, { ...sinks, json: true }); return; }
   const print = (text: string) => emit(text, sinks);
   if (args.action === 'list') print(listText(view, scope, locale, cliTableStyle(context)));
