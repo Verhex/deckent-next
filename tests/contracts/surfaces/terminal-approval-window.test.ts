@@ -52,6 +52,11 @@ describe('approval window fields per tool kind (catalog EN and TR)', () => {
         // R6a (owner D5): an AI-turn card ('-') says the AI in this chat asks on your behalf; a listed card keeps its requester.
         expect(text).toContain({ en: 'the AI in this chat, on your behalf (you decide)', tr: 'bu sohbetteki yapay zekâ, senin adına (kararı sen verirsin)' }[locale]);
         expect(approvalCardLines({ ...fixture.approval, requester: 'user-1@host-1' }, work, fixture.preview, null, { project: '/home/u/acme', mode: 'standart' }, NOW).join('\n')).not.toContain(w.onBehalfSelf);
+        // F-W9: a worker's tool card names the worker of the person's Run, never the raw MCP actor principal it reached deckent as.
+        const worker = { identity: { scopeId: 's', runId: 'ab12ab12-0000-4000-8000-000000000001', taskId: 'check', attemptId: 'at1', layoutRevision: 'l', generation: 1 }, tool: 'run_shell', resource: 'ls', argsDigest: 'd'.repeat(64) };
+        const workerCard = approvalCardLines({ ...fixture.approval, requester: 'user-1@host-1/mcp', worker } as never, work, fixture.preview, null, { project: '/home/u/acme', mode: 'standart' }, NOW).join('\n');
+        expect(workerCard).toContain({ en: 'the worker of Run ab12ab12, working for you (you decide)', tr: 'ab12ab12 işinin işçisi, senin için çalışıyor (kararı sen verirsin)' }[locale]);
+        expect(workerCard).not.toContain('/mcp');
         // Raw codes stay out of the primary rows: the digest and the policy cell appear only after the details heading.
         const details = lines.indexOf(w.field.detail);
         expect(details).toBeGreaterThan(0);
