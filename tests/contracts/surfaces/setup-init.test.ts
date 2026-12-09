@@ -122,7 +122,8 @@ it('projects the approved policy change in localized setup output and preserves 
     expect(window.model().rows.at(-1)).toContain(message);
     expect(window.model().wrapNotice).toBe(true);
     const outcome = window.outcome();
-    expect(renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome)).toContain(message);
+    // Said once: printed right after the Apply, so the closing summary does not repeat it.
+    expect(renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome)).not.toContain(message);
   }
 });
 
@@ -312,8 +313,9 @@ it('N2: name the postponed permission step and keep each earlier apply outcome s
       '“Komut korumalı alanı” adımını ertelediniz.', '“İzinler” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.'],
   ] as const) {
     const summary = renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome);
-    expect(summary).toContain(applied);
-    expect(summary).toContain(starting);
+    // Said once: each outcome was printed right after Apply, separately; the closing summary does not repeat it.
+    if (locale === 'en') for (const line of [applied, starting]) expect(run.out().split(line).length).toBe(2);
+    expect(summary).not.toContain(applied); expect(summary).not.toContain(starting);
     expect(summary).toContain(sandboxPostponed);
     expect(summary).not.toMatch(/you said no|vazgeçtiniz|Authority pending|Yetki onayı bekliyor/u);
     const earlierSummary = renderSetupLines(beforeApply.plan, locale, { requested: false, results: beforeApply.results }, beforeApply);
@@ -433,6 +435,8 @@ describe('I-S4 setup window controller (no Ink)', () => {
     const summary = renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results });
     expect(summary).toContain('1. Language · applied · The language is set (English).'); expect(summary).toContain('5. Permissions · applied · The permissions are installed and current.');
     expect(summary).not.toMatch(/already (set|current|saved)/u);
+    // Said once: the closing summary (which gets the outcome) does not print the result lines again.
+    expect(renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results }, chosen.outcome())).not.toContain('Language: applied');
     // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied, said per line, and
     // a refused policy line leaves everything after it unapplied.
     const permissions = new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, SETUP_PERMISSIONS_FAMILY]);

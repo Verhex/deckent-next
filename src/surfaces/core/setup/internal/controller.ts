@@ -85,8 +85,9 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
   const { context, root, flags } = input, later = new Set<string>(), postponed = new Set<string>(), results: SetupApplyResult[] = [];
   let locale = input.locale, observed = input.observed, values = unattendedAnswers(observed.observation, flags, true, observed.registry), note = '', pending: SetupStage | null = null;
   // Walk A6 4: the Apply card's per-line results are printed right after the Apply, before any card that follows (the AI execution card).
-  let unshown: readonly string[] = [];
-  const showResults = () => { if (unshown.length) (context.stdout ?? process.stdout).write(`${unshown.join('\n')}\n`); unshown = []; };
+  // Said once: the closing summary does not repeat the result lines already printed here.
+  let unshown: readonly string[] = [], resultsShown = 0;
+  const showResults = () => { if (unshown.length) { (context.stdout ?? process.stdout).write(`${unshown.join('\n')}\n`); resultsShown = results.length; } unshown = []; };
   let executionOffered = false, executionNotice: ExecutionPermissionNotice | undefined, wrapApplyNote = false, pendingChoices: readonly ChoiceLine[] | null = null, shownChoices = '';
   const plan = () => planFor(observed, values);
   const canOfferExecution = () => !executionOffered && !!context.upgradePolicyTemplate && !!scopeId()
@@ -203,7 +204,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     return !executionNotice?.interrupted;
   };
   return { model, step, runPending, offerExecution, interrupted: () => executionNotice?.interrupted, locale: () => locale, outcome: () => ({ plan: plan(), results: [...results],
-    postponed: [...postponed], executionNotice,
+    postponed: [...postponed], executionNotice, resultsShown,
     ...(observed.firstJob ? { firstJob: observed.firstJob } : {}),
     model: observed.observation.model }) };
 }

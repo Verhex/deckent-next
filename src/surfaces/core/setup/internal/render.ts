@@ -83,7 +83,7 @@ const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageCo
   'setup.reason.profileConfigured': 'setup.reason.profileApplied', 'setup.reason.policyCurrent': 'setup.reason.policyApplied' };
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
-  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined }>): string {
+  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
     // Walk A6 4: a stage this run applied reads "applied", never "already set" (the engine reason is the observation's; only its words change here).
@@ -93,7 +93,7 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
     const command = stageCommand(stage);
     if (command && stage.state !== 'done') lines.push(`   $ ${command}`);
   });
-  for (const result of apply.results) lines.push(applyLine(plan, result, locale));
+  for (const result of apply.results.slice(details?.resultsShown ?? 0)) lines.push(applyLine(plan, result, locale)); // the first ones were printed right after Apply
   const authorityPending = setupAuthority(plan).status === 'authority-pending';
   const postponedPermission = authorityPending ? plan.stages.find(stage =>
     (stage.id === 'core:policy' || stage.id === 'permissions:start-mode') && details?.postponed?.includes(stage.id)) : undefined;
