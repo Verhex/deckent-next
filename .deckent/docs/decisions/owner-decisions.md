@@ -1681,3 +1681,31 @@ Kaynak: yürüyüş kolları A5 ve B4 (birleşim b41bc72eb). Aday, iki tur temiz
   - The freeing step is authorised separately from `run.cancel`, against `attempt.reconcile` and `attempt.release`. A principal without those permissions (MCP, AI) only cancels; the slot stays held.
   - The S6R-3 rule "only the safety system writes the fence; no manual release" is relaxed only for a machine proof that no caller can supply.
   - With no proof, nothing is freed. The outcome stays "unknown", it is shown to the person, and nothing is retried.
+
+<a id="owner-kararlari-2026-12-10"></a>
+## Owner kararları — 2026-12-10: Masaüstü ve kurumsal kapsam, rakip fikirleri
+
+Source: the Desktop and Enterprise package draft (v2), which passed a clean-context law audit; the owner chose every recommended option. 257 comes from the competitor analysis session the same day.
+
+- **253: the first Desktop platforms are Linux and Windows (2026-12-10)**
+
+  Desktop ships first for Linux and for Windows, where deckent runs inside WSL and the app guides the person through the WSL install. macOS follows once its test environment exists (planned around 2027-05).
+
+- **254: Solo approval proof follows the person's chosen verification level (2026-12-10)**
+
+  The 2026-11-10 direction applies: the person chooses the verification level. The lead drafts the north star amendment in S0 and the owner approves it; Desktop approvals (S2) start only after that amendment has landed. At the unverified Solo level, a program running under the same OS user cannot be told apart from the person; this gap is written into the EN and TR known-limits.
+
+- **255: the shared company installation is designed in beta.2.3 and built in beta.2.4 (2026-12-10)**
+
+  This covers P3b together with 247 (one worker count per login across projects). Core gives access on the same machine only; remote access, SSO and roles belong to the separately distributed Enterprise package.
+
+- **256: beta.2.3 order; Desktop S0–S6 replaces the 17 roadmap slices (2026-12-10)**
+
+  Promised work comes first: parallel workers per login (P1), the scale walk (P2), one-step CLI delivery (248) and resuming after an expired worker approval (252). Desktop runs in parallel in one separate lane, in the order S0 preparation, S1 observation and chat, S2 approvals in the app, S3 install and update with Windows/WSL, S4 shared installation in Core, S5 local web gate, S6 Enterprise package. Every step is accepted by a BeUser walk on the assembled release.
+  - Roadmap slice 3 (event-based live stream) moves into S1; slice 4 is split between S1 and S3; slice 16 (agent, fleet and library screens) becomes in-chat panels after S6; slice 17 (scale 8→16→32) is replaced by P2 (decision 240); slice 11 (approval volume) stays separate next to S2.
+  - Slices 1, 2 and 13 (scorecard, pool counter, cost per agent) are deferred, and the counter part of slice 2 overlaps 247 and S4; slices 5–10, 12, 14 and 15 are deferred to the agent-organization work (P4, P5).
+  - The M3 and M4 dates move; new dates are set after the first Desktop measurement.
+
+- **257: competitor code is never copied (2026-12-10)**
+
+  Code from other projects, MIT and Apache-2.0 licensed code included, is never copied into deckent. Only ideas and methods are taken, with priority on the places where deckent is stuck. Adding another project's package as a dependency is a separate owner decision.
