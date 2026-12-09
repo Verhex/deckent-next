@@ -101,8 +101,9 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     executionNotice = await offerExecutionPermission(context, root, scopeId()!, locale, true);
     // A grant rewrites the policy revision the later stages read (the starting-permissions digest): plan them on a fresh observation.
     if (!executionNotice.interrupted) observed = await observeSetup(context, root, locale, true);
+    // Said once (walk A7 E7-1): printed here, above the window; only the long "already covered" list (its rule sources) also pages in the note.
     const text = setupMessage(executionNotice.key, executionNotice.params, locale);
-    if (!note) note = text;
+    if (!note && executionNotice.key === 'setup.aiExecution.covered') note = text;
     (context.stdout ?? process.stdout).write(`${text}\n`);
     return true;
   };

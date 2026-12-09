@@ -708,6 +708,8 @@ it('119-F1b: one fresh execution preview feeds the witnessed apply and safe hist
     card.mockResolvedValue('grant');
     const first = controller(); await first.offerExecution(); await first.offerExecution();
     expect(card).toHaveBeenCalledTimes(1);
+    // Walk A7 E7-1: the result line is printed once; the window's closing note does not repeat it.
+    expect(run.out()).toContain('Execution permissions added:'); expect(first.model().rows.join('\n')).not.toContain('Execution permissions added');
     expect(card.mock.calls[0]![0]).toMatchObject({ initial: 'grant', options: [{ id: 'grant', label: 'Grant permission and continue', role: 'yes' }, { id: 'not-now', label: 'Not now', role: 'no' },
       { id: 'details', label: 'Show the permission lines' }] });
     // Walks A5/B4: the grant lines wait behind "Show the permission lines", which asks again with them; the revision digest is never shown.
