@@ -443,5 +443,10 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       async inspectRun() { return { run: view([{ resultBrief: { attemptId: 'a', runDelivery: { schemaVersion: 2, application: 'working-tree', state: 'delivered', commandId: 'd' } } }]) }; },
     }, root);
     expect(denied.code).toBe(78); expect(denied.err).toContain(lang === 'en' ? 'Your files were delivered without a commit.' : 'Dosyalarınız teslim edildi, commit atılmadı.');
+    // F7-7 (A7): a person's No on the rollback card is no error: one plain line and exit 1, as every declined card.
+    const kept = await run(['task', 'integration-rollback', ...patchArgs.slice(2), '--command-id', 'back', '--delivery-command-id', 'd', '--lang', lang],
+      { async rollbackWorkingTreeDelivery() { throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'); } }, root);
+    expect(kept.code).toBe(1); expect(`${kept.text}${kept.err}`).toContain(lang === 'en' ? 'Nothing was rolled back.' : 'Hiçbir şey geri alınmadı.');
+    expect(`${kept.text}${kept.err}`).not.toMatch(/Error|Hata|DELIVERY_CONFIRMATION_DECLINED/u);
   }
 });

@@ -5,7 +5,7 @@ import { inspectTask, phaseWord } from './task-inspect.js';
 import { groupedTaskActions, pickTaskTarget, taskDecisionStatus, taskFromDecisionReceipt, taskMenu, type TaskMenuIo } from './task-menu.js';
 import { cliUsage, commandLocale, hasCliAction } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode, listRunIds, matchIdPrefix, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
-import { isCodedError, ErrorRegistry, emit, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, EXIT_CODES, emit, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { runQuerySchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
@@ -278,14 +278,23 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
       }
     }
     const adoptionCommandId = values.get('--adoption-command-id'), deliveryCommandId = values.get('--delivery-command-id');
+    // F7-7 (A7): the person's No on the rollback card is one plain line and exit 1, as every declined card; it is not an error.
+    const declined = (error: unknown): ExitCode => {
+      if (!isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) throw error;
+      emit(t('cli.task.integration.rollbackDeclined', {}, locale), { level: 'warning', ...context.stderr ? { stderr: context.stderr } : {}, ...sinks, json: false }); return EXIT_CODES.error;
+    };
     if (!adoptionCommandId && deliveryCommandId) { // L1c: a working-tree delivery's files go back (the same card and authority as the delivery)
       if (!context.rollbackWorkingTreeDelivery) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-      emit(await context.rollbackWorkingTreeDelivery(context.root ?? process.cwd(), { schemaVersion: 1, commandId, identity, deliveryCommandId }, options), { ...sinks,
+      const back = await context.rollbackWorkingTreeDelivery(context.root ?? process.cwd(), { schemaVersion: 1, commandId, identity, deliveryCommandId }, options).catch(declined);
+      if (typeof back === 'number') return back;
+      emit(back, { ...sinks,
         render: data => [t('cli.task.integration.filesRolledBack', { count: data.paths.length, files: data.paths.join(', ') }, locale), ...data.setAside?.length ? [t('cli.task.integration.setAside', { files: data.setAside.join(', ') }, locale)] : []].join('\n') }); return;
     }
     if (!adoptionCommandId) throw usage('--adoption-command-id');
     if (!context.rollbackWorkspaceIntegration) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    emit(await context.rollbackWorkspaceIntegration(context.root ?? process.cwd(), { schemaVersion: 1, commandId, identity, adoptionCommandId }, options), { ...sinks, render }); return;
+    const moved = await context.rollbackWorkspaceIntegration(context.root ?? process.cwd(), { schemaVersion: 1, commandId, identity, adoptionCommandId }, options).catch(declined);
+    if (typeof moved === 'number') return moved;
+    emit(moved, { ...sinks, render }); return;
   }
   if (action === 'transcript') {
     if (!context.inspectWorkerTranscript) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
