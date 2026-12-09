@@ -254,8 +254,9 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     expect.soft(rows.length, t.flat(from).slice(-3000)).toBeGreaterThan(0);
     expect.soft(new Set(rows).size, rows.join(' | ')).toBe(rows.length);
     // Claude is already signed in under this global home: the person connects it here with /provider "Connect (no key: checks the sign-in)", then
-    // chats with a Codex model and with a Claude model; both answer without a reconcile or a refusal (F2-15, F2-17). Rows are chosen by filter.
-    const gChat = await walk('j5-chat', t, [[1500, '/provider'], [1500, '\r'], ['Sign in with Claude ›', ''], [1500, '\r'], ['Connect (no key', ''], [1500, DOWN], [800, '\r'],
+    // chats with a Codex model and with a Claude model; both answer without a reconcile or a refusal (F2-15, F2-17). Rows are chosen by filter
+    // (/provider starts on the connected provider, here Codex, so Claude is not the row the cursor starts on).
+    const gChat = await walk('j5-chat', t, [[1500, '/provider'], [1500, '\r'], ['Sign in with Claude ›', ''], [1000, 'claude'], [1000, '\r'], ['Connect (no key', ''], [1500, DOWN], [800, '\r'],
       ['Connected: Sign in with Claude', ''], [1500, '\r'], [1500, ESC], [2000, '/model'], [1500, '\r'], ['codex-cli-subscription ›', ''], [1000, 'codex'], [1000, '\r'],
       ['GPT-6-Sol', ''], [1000, '6-sol'], [1500, '\r'], ['Use as Brain model (this project)', ''], [800, '\r'], ['make it my default', ''], [800, '\r'], [2500, 'JOURNEY-G-CODEX hello'], [600, '\r'],
       ['answered g-codex.', ''], [2000, '/model'], [1500, '\r'], ['codex-cli-subscription ›', ''], [1000, 'claude'], [1000, '\r'], ['Claude Sonnet 5.5', ''], [1000, 'sonnet'], [1500, '\r'],
