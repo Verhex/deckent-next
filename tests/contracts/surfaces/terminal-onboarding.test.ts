@@ -121,7 +121,7 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
         await waitForCard(() => frame, 'Everything is set up');
         for (const row of ['Review: Model connection', 'Review: First Git commit', 'AGENTS.md is not committed yet', 'git add AGENTS.md && git commit -m']) expect(frame).toContain(row);
         expect(frame).not.toMatch(/Step \d\/\d/u); doneIn.write(keys[0]!);
-        expect(frame.startsWith('\u001b[H\u001b[2J')).toBe(true);
+        expect(frame.startsWith(`${'\n'.repeat(40)}\u001b[H\u001b[2J`)).toBe(true);
         await waitForCard(() => frame, 'Chat model selected'); expect(frame).toMatch(/Step 1\/1/u); const reviewed = frame.length; doneIn.write(keys[1]!);
         if (keys[2]) { await waitForCard(() => frame.slice(reviewed), 'Everything is set up'); doneIn.write(keys[2]); }
         expect(await reopened).toEqual(keys[2] ? null : expect.objectContaining({ intent: '/model', destination: 'command' }));
