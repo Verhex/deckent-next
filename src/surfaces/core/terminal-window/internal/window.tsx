@@ -247,7 +247,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const hintRows = scrollHint && hintText === keyHints && rows.length > Math.max(minimum, bodyRoom - baseHints.length + 1)
     ? [...noticeRows, ...wrapCells(`${scrollHint} · ${hintText}`, width)] : baseHints;
   const room = Math.max(minimum, bodyRoom - hintRows.length + 1);
-  const overflow = rows.length > room, visible = overflow ? Math.max(1, room - 1) : rows.length;
+  // A window with no counter words (a picker body no key pages) gives the counter's row to the body.
+  const overflow = rows.length > room, visible = overflow ? Math.max(1, room - (position ? 1 : 0)) : rows.length;
   const [offset, setOffset] = useState(0);
   const revealRow = reveal === undefined ? undefined : starts[reveal];
   // Keep the revealed line in view: scroll only as far as needed, so the person's own paging stays where it was otherwise.
@@ -388,7 +389,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         const precedingText = rows.slice(starts[logicalLine], at).map(plainText).join('');
         return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
       })}
-      {overflow ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
+      {overflow && position ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
       {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
       {hintRows.map((row, index) => <Text key={`hint:${index}`} {...palette.muted} wrap="truncate">{row}</Text>)}

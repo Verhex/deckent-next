@@ -90,13 +90,15 @@ export function PickerWindow(props: {
   const crumbs = props.tree ? pickerView(props.tree, state).crumbs.slice(1) : [];
   const title = crumbs.length ? [...props.title, span(` ${glyphs.ascii ? '>' : '›'} ${crumbs.join(` ${glyphs.ascii ? '>' : '›'} `)}`)] : props.title;
   const footerHeight = geometry.pageSize + LIST_PICKER_EMBEDDED_CHROME_ROWS;
+  // Walk A6 6 (E-4): only a body that PgUp/PgDn pages (`bodyPages`) shows its row counter; otherwise the list's own counter is the only one.
+  const bodyPosition = props.bodyPages ? props.position : '';
   if (!props.tree) {
-    return <Window title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={props.position} footerRows={geometry.footerRows}
+    return <Window title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={bodyPosition} footerRows={geometry.footerRows}
       {...(props.onClose ? { onClose: props.onClose } : {})}
       footer={() => <Box flexDirection="column">{blank(footerHeight + padding)}</Box>} />;
   }
   const tree = props.tree;
-  return <Window decision={guarded(state)} inputRevision={lists.current.count} title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={props.position} footerRows={geometry.footerRows}
+  return <Window decision={guarded(state)} inputRevision={lists.current.count} title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={bodyPosition} footerRows={geometry.footerRows}
     onInput={(input, pressed) => {
       if (props.bodyPages && (pressed.pageUp || pressed.pageDown)) return false;
       // A guarded stage: only a key the list acted on is handled, so the Window sees every other letter as typed text.

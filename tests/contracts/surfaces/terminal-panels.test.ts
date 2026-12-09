@@ -74,10 +74,11 @@ it('112: an armed queued catalog still waits anew when it enters a scope decisio
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const results: unknown[] = [];
   const view = mount(createElement(QueuedListOpeningContext.Provider, { value: true }, createElement(PickerWindow, {
-    title: [span('Queued catalog')], bodyRows: 1, position: '', labels: terminalPanelLabels('en').picker,
+    title: [span('Queued catalog')], bodyRows: 1, body: ['one', 'two', 'three', 'four', 'five'].map(text => ({ spans: [span(text)] })), position: 'rows {from}–{to} of {total}', labels: terminalPanelLabels('en').picker,
     tree: { title: 'Catalog', items: [{ id: 'value', label: 'Value' }], scopes: [{ id: 'project', label: 'Project' }] }, onResult: result => { results.push(result); } })));
   const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await view.flush(); };
   await tick(DECISION_ARM_DEFAULT);
+  expect(view.frame()).not.toMatch(/rows 1–\d of 5/u); // walk A6 6 (E-4): a body no key pages shows no counter beside the list's own
   view.stdin.write(ENTER); await tick(20); // catalog → scope: both have input ownership, but this is a new decision
   expect(view.frame()).toContain('Project');
   view.stdin.write(ENTER); await tick(20);

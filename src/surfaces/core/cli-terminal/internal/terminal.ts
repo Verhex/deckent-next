@@ -331,7 +331,19 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
           context.providerConnect?.kinds.filter(row => row.billing === 'subscription').map(row => row.id) ?? [], io);
       },
       instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale, written: line => { said.push(line); } }); },
-      foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' }, said: line => { said.push(line); } };
+      foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' }, said: line => { said.push(line); },
+        // Walk A6 6 (E-4): /model's own source, order and chat-row rule (a row that is not blocked); "use" is its prepare and "make it my default".
+        chatOffer: async () => {
+          const source = panels?.ports.model, view = source?.makeDefault ? await source.inspect() : null, usable = view?.choices.filter(choice => choice.blocked === null) ?? [], first = usable[0];
+          if (!source?.makeDefault || !first || view?.defaultBlocked || new Set(usable.map(choice => choice.reference.providerId)).size !== 1) return null;
+          const model = `${first.label} (${first.providerLabel ?? first.group})`, makeDefault = source.makeDefault;
+          return { model, use: async () => {
+            await source.prepare?.(first);
+            const outcome = await makeDefault(first);
+            return outcome.status === 'applied' ? { used: true, text: [t('onboarding.chat.used', { model }, locale), ...(outcome.shadow ? [t('tui.model.defaultShadowed', {}, locale)] : [])].join(' ') }
+              : { used: false, text: t('onboarding.chat.notSaved', { reason: outcome.lines.join(' ') }, locale) };
+          } };
+        } };
     };
     // Onboarding is presentation: an unreadable observation never keeps the Workline closed; every action there keeps its own owner's checks.
     const unavailable = (error: unknown) => {
@@ -445,7 +457,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ascii = prefersAsciiGlyphs(env);
   const home = homeOf(env), where = shortenHomePath(root, home);
   const startup: WorklineStartup = { clear: presentation.clearOnStart !== false && env['TERM']?.trim().toLowerCase() !== 'dumb', banner: presentation.banner ?? STARTUP_BANNERS[0],
-    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chatName }, ascii) };
+    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii) };
   // History is a convenience: an unavailable history file never blocks the terminal.
   const history = context.openTerminalHistory ? lazy(() => context.openTerminalHistory!(root, options).catch(() => null)) : null;
   const inputHistory = history ? { load: async () => await (await history())?.load() ?? [], append: async (entry: Parameters<NonNullable<Awaited<ReturnType<typeof history>>>['append']>[0]) => { await (await history())?.append(entry); } } : null;

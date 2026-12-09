@@ -147,6 +147,22 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
     { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fifthIn as never, stdout: fifthOut as never }, true, 'model');
   try { await waitForCard(() => frame, 'Enter · Continue'); fifthIn.write('\r'); expect(await usableAfter).toMatchObject({ intent: '/model', destination: 'command' }); }
   finally { fifthIn.destroy(); fifthOut.destroy(); }
+  // Walk A6 6 (E-4): one connection whose models can chat: its first chat row is offered on a card that continues the model step (never applied by
+  // itself). "Use" saves it through /model's writer, "Choose another" opens /model; each answer says one result line.
+  for (const [keys, intent, line] of [[['\r'], null, 'Chat model: GPT (Codex), saved as your default.'], [['\u001b[B', '\r'], '/model', '/model opens when these steps end; choose the chat model there.']] as const) {
+    frame = ''; current = chatOnly; const said: string[] = []; let used = 0;
+    const offerOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+    const offerIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return offerIn; }, ref() { return offerIn; }, unref() { return offerIn; } });
+    const offered = runOnboardingSession(counting, { locale: 'en', said: (text: string) => said.push(text), provider: async () => { current = { ...chatOnly, connections: [{ id: 'codex-subscription', provider: 'codex' }], modelUsable: true }; },
+      chatOffer: async () => ({ model: 'GPT (Codex)', use: async () => { used++; return { used: true, text: 'Chat model: GPT (Codex), saved as your default.' }; } }) } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: offerIn as never, stdout: offerOut as never }, true, 'model');
+    try {
+      await waitForCard(() => frame, 'Enter · Continue'); offerIn.write('\r'); await waitForCard(() => frame, 'Use GPT (Codex) for chat (your default)'); expect(used).toBe(0);
+      for (const key of keys) { offerIn.write(key); await settle(200); }
+      expect(await offered).toEqual(intent ? expect.objectContaining({ intent, destination: 'command' }) : null);
+    } finally { offerIn.destroy(); offerOut.destroy(); }
+    expect([said, used]).toEqual([[line], intent ? 0 : 1]);
+  }
 });
 
 it('U4C: a relaunched ready card skips settled owners, refuses a refused write and reobserves before the next owner', async () => {

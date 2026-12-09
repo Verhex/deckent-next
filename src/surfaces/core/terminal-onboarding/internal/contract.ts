@@ -58,6 +58,9 @@ export type OnboardingUi = Readonly<{ locale: Locale; provider(): Promise<void>;
   foreground(stage: SetupStage): Promise<Readonly<{ status: string; code?: string }>>;
   /** Walk B6 F4: a card's one result line, said in the workline when the cards end (absent: printed under the card). */
   said?: (line: string) => void;
+  /** Walk A6 6 (E-4): with exactly one connection whose models can chat, its first chat row in /model's own order, offered (never applied by itself);
+   * `use` saves it as the person's default through /model's governed writer and gives the one result line. Null: nothing to offer. */
+  chatOffer?: () => Promise<Readonly<{ model: string; use(): Promise<Readonly<{ used: boolean; text: string }>> }> | null>;
   /** The settled opening snapshot when the session closes without showing a step (nothing answered or applied): reusable instead of observing again. */
   observed?(snapshot: OnboardingSnapshot): void }>;
 /** A narrowed /setup: only the worker steps (owner option A card), only the model card (a message sent without a model), or (owner 251) the one

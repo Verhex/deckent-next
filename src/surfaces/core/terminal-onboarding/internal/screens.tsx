@@ -76,6 +76,20 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
   const readyUi: OnboardingUi = { ...ui, foreground: async stage => watched(await ui.foreground(stage)) };
   // Right after the provider step the model observation may still count no connection while the subscription list already holds it (walk A3).
   const connectedNotChosen = (snapshot: OnboardingSnapshot) => (snapshot.observation.model.connections > 0 || (snapshot.connections ?? []).length > 0) && !snapshot.observation.model.selection;
+  const say = ui.said ?? ((line: string) => { ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${line}\n`); });
+  // Walk A6 6 (E-4): a connected, unchosen chat model is offered on one card that continues the model step (same number); every answer says one line.
+  const offerChat = async (question: Parameters<typeof askOnboardingQuestion>[0]): Promise<'used' | 'chooser' | 'later' | 'exit' | null> => {
+    const offer = await ui.chatOffer?.().catch(() => null), locale = io.locale;
+    if (!offer || io.signal?.aborted) return null;
+    let result = null as Readonly<{ used: boolean; text: string }> | null;
+    const answer = await askOnboardingQuestion({ ...question, title: t('onboarding.chat.title', {}, locale), body: [t('onboarding.chat.body', { model: offer.model }, locale)], initial: 'use',
+      choices: [{ id: 'use', label: t('onboarding.chat.use', { model: offer.model }, locale) }, { id: 'other', label: t('onboarding.chat.other', {}, locale) }, { id: 'later', label: t('onboarding.chat.later', {}, locale) }] },
+    io, async picked => { if (picked.id === 'use') result = await offer.use(); }).catch((error: unknown) => {
+      result = { used: false, text: t('onboarding.chat.notSaved', { reason: error instanceof Error ? error.message : String(error) }, locale) }; return { id: 'use' }; });
+    if (answer.id === 'exit') return 'exit';
+    say(answer.id === 'use' ? result?.text ?? t('onboarding.chat.notChosen', {}, locale) : answer.id === 'other' ? t('onboarding.chat.chooser', {}, locale) : t('onboarding.chat.notChosen', {}, locale));
+    return answer.id === 'use' ? result?.used ? 'used' : 'later' : answer.id === 'other' ? 'chooser' : 'later';
+  };
   const modelChooser = (snapshot: OnboardingSnapshot): FirstTaskIntent => ({ commandId: `setup-model-${randomUUID()}`, scopeId: snapshot.observation.folder.configuredScope ?? '',
     folder: snapshot.folder, intent: '/model', destination: 'command' });
   while (!io.signal?.aborted) {
@@ -252,7 +266,10 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         if (result === 'later') { await session.defer(step); continue; }
       }
       else if (stage?.id === 'core:model' && connectedNotChosen(model.snapshot)) {
-        chooseModel = modelChooser(model.snapshot);
+        const offered = await offerChat(question);
+        if (offered === 'exit') return null;
+        if (offered === 'used') { await session.finish(step); continue; }
+        if (offered !== 'later') chooseModel = modelChooser(model.snapshot);
         await session.defer(step); continue;
       }
       // Walk A4 / round 7: a chosen model's card (done) continues to the /model chooser too, never the provider list.
@@ -261,8 +278,9 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         await ui.provider();
         // Leaving the provider choice without a usable model is the same persistent Later as on the model card. Acceptance walk A3 (E10): a model
         // connected there but not chosen yet is chosen in the same flow: the /model chooser opens when the cards end.
-        const after = (await session.refresh()).snapshot;
-        if (connectedNotChosen(after)) chooseModel = modelChooser(after);
+        const after = (await session.refresh()).snapshot, offered = connectedNotChosen(after) ? await offerChat(question) : 'used';
+        if (offered === 'exit') return null;
+        if (offered === null || offered === 'chooser') chooseModel = modelChooser(after);
         if (!after.modelUsable) { await session.defer(step); continue; }
       }
       else if (stage?.id === 'instructions:bridges' && stage.state !== 'done') await ui.instructions(); // walk A4: existing files are kept; no empty preview card
