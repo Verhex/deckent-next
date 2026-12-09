@@ -85,6 +85,11 @@ fields: template/version/digest, input/context/output/request digests,
 binding, activation, normalized usage and bounded masked summaries. Intent and
 context are redacted before invocation; graph text and summaries are redacted
 before proposal storage. Same-turn usage covers the whole chat invocation, including planning.
+Agent-turn system prompt v15 (B7: a real Codex chat model summarised the tool result
+instead of writing the plan) also tells the chat model that a `propose_work` result
+starting with the challenge line asks for the plan as its next and last message.
+A refused plan ends the turn with its cause and the person's own words as the `/do`
+step; the footer then adds no stream-error words.
 A2 source verification for separate plans consumes retained response content under
 existing model `inspect-content` permission, revalidating its parsed output digest.
 Purged or unavailable content cannot authorize a fresh Run.

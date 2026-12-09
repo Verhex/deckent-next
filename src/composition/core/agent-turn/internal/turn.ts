@@ -18,7 +18,7 @@ import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, age
   sandboxWriteSetRoot, dropFullPreview, keepFullPreview, ServiceFrameError, type RuntimeServiceTurnChannel, type ScratchActivity, type ShellSandboxFactory, type WorkspaceEditArea } from '#adapters/index.js';
 import { createAgentShell } from './shell.js';
 import { withNativeChatInvocation, nativeChatReasonText, nativeChatPreflightReason, type NativeChatRuntime } from './native.js';
-import type { ClaudeRateLimit, NativeAgentExecution } from '#capabilities/index.js';
+import { SAME_TURN_CHALLENGE_PREFIX, type ClaudeRateLimit, type NativeAgentExecution } from '#capabilities/index.js';
 import { createAgentFetch } from './fetch.js';
 import { createAgentMcp } from './mcp.js';
 import { createMcpProposals } from './mcp-propose.js';
@@ -320,7 +320,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       // v6 PROMPT-POSTURE: the shell's posture from the realm its calls resolve (the shell owns it), apart from fetch_url.
       shell: posture, session: await sessionOf(), responseStyle: readTerminalResponseStyle(config),
       // CHAT-ROUTE: the registry's agent entry runs the CLI with its own tools off (its only tools are this turn's, through the bridge), so the prompt says how changes happen.
-      bridgedCli: !!native && nativeCliAgent(native.profile.protocol.family) !== null, ...(routed ? { routeToWorker: true } : {}) });
+      bridgedCli: !!native && nativeCliAgent(native.profile.protocol.family) !== null, ...(routed ? { routeToWorker: true } : {}),
+      // v15 B7: the CLI's own turn writes the plan after propose_work's result; the system prompt says so (a tool result alone was read as data).
+      ...(sameTurn ? { planInTurn: { challengePrefix: SAME_TURN_CHALLENGE_PREFIX } } : {}) });
     const requestDigest = sha256(`chat-turn-request:1\0${canonical({ messages: command.messages, reference, catalogRevision: binding.catalogRevision,
       binding: binding.binding, ...(native ? { native: { execution: native.execution, modelUse: pin } } : {}), maxCompletionTokens: chat.maxCompletionTokens, tools: tools.map(tool => `${tool.name}@${tool.version}`), systemPrompt: sha256(systemPrompt),
       ...(command.reasoning ? { reasoning: command.reasoning } : {}), ...(command.sessionId ? { sessionId: command.sessionId } : {}), ...(fullAccess ? { fullAccess } : {}) })}`);
@@ -612,17 +614,19 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       approverNoteMaxChars: context.config.approvals.approverNoteMaxChars }, store, ports);
     steer.closed = true; // a replayed turn never ran the loop: its stored ids answer, nothing is accepted now
     // D1 (owner 245) and F-R1: a routed turn whose same-turn plan failed, or that ended in an error or with no answer, is never a dead end: after
-    // its cause, one next step names /do with the plan's request, else the person's own last message.
+    // its cause, one next step names /do with the person's own last message (B7 F2), else the plan's request.
     const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
     // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;
     // the /do line names only what the person typed.
     const last = [...command.messages].reverse().find(message => message.role === 'user')?.content, noteAt = typeof last === 'string' ? last.indexOf(SESSION_NOTE_MARK) : -1;
     const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
-    const doRequest = unplanned ?? (routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) && typeof asked === 'string' ? asked : null);
+    // B7 F2: the /do line carries the person's own words, never the model's rewrite of them in propose_work (the plan's request only when no message text).
+    const own = typeof asked === 'string' && asked.trim() ? asked : null;
+    const doRequest = unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) ? own : null;
     // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
     // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
-    const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? (typeof asked === 'string' && asked.trim() ? asked : agentProposals.declinedPlanIntent()) : null;
+    const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;
     const line = (request: string) => request.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240);
     const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: line(doRequest) }, language)
       : declined?.trim() ? t('brain.sameTurn.declinedDo', { request: line(declined) }, language) : null;
