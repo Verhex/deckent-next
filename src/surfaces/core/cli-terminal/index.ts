@@ -1,4 +1,5 @@
 export { launchTerminal } from './internal/lazy.js';
+export { dirtyFilesText } from './internal/dirty-files.js';
 export { createWorklineLedgerPorts } from './internal/terminal-ledger.js';
 export { patchDiffs, patchStat, resolveLatestAttempt, terminalDeliveryPort } from './internal/deliver-port.js';
 export type { RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler, TerminalLaunchContext, TerminalLaunchPorts, ProviderConnectHost, ProviderConnectKindView, ProviderConnectProbeView } from './internal/context.js';
