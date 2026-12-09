@@ -384,6 +384,8 @@ it('runtime shutdown: any caller off a terminal names its reason (audited); a pe
   for (const locale of ['en', 'tr'] as const) {
     const hint = /`deckent (runtime shutdown --reason "([^"]+)")`/u.exec(t('terminal.service.stopHint', {}, locale))!;
     calls.length = 0; expect(await main(['runtime', 'shutdown', '--reason', hint[2]!], io(f, runtimeHandlers(calls)).context)).toBe(0); expect(calls).toEqual([hint[2]]);
+    // Walk A7 E7-4: the restart after setup on a fresh install (same build, new settings) does not read as a move to another build.
+    expect(t('terminal.service.restarted', { pid: 1, instance: 'i' }, locale)).toMatch(locale === 'en' ? /current settings and this build/u : /güncel ayarları ve bu derlemeyi/u);
   }
   card.interactive = true; card.answers = ['cancel']; calls.length = 0;
   expect(await main(['runtime', 'shutdown'], io(f, runtimeHandlers(calls)).context)).toBe(1);
