@@ -134,7 +134,6 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
     const poolStep = readyStage && onboardingMessage(readyStage.title, {}, locale);
     if (poolNeedsKind && stage?.id === 'core:model' && model.steps.some(row => row.kind === 'work')) {
       body.push(t('setup.work.poolWizardModel', { next: t('onboarding.session.continue', {}, locale) }, locale));
-      if (poolStep && !model.snapshot.connections?.some(row => !row.governedUse)) body.push(t('setup.work.poolWizardModelCli', { poolStep }, locale));
     }
     // Walk A5 #10: the instruction file setup wrote is not committed, and workers read committed files only: say so with the exact commit line.
     if ((stage?.id === 'coding:first-commit' || stage?.id === 'instructions:bridges') && stage.state === 'done' && port.uncommittedInstructions) {
@@ -279,7 +278,8 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
         await ui.provider();
         // Leaving the provider choice without a usable model is the same persistent Later as on the model card. Acceptance walk A3 (E10): a model
         // connected there but not chosen yet is chosen in the same flow: the /model chooser opens when the cards end.
-        const after = (await session.refresh()).snapshot, offered = connectedNotChosen(after) ? await offerChat(question) : 'used';
+        // Walk A7 E7-2: the offer that follows the model card continues it unnumbered (the model card already showed this step's number).
+        const after = (await session.refresh()).snapshot, offered = connectedNotChosen(after) ? await offerChat({ ...question, step: 0 }) : 'used';
         if (offered === 'exit') return null;
         if (offered === null || offered === 'chooser') chooseModel = modelChooser(after);
         if (!after.modelUsable) { await session.defer(step); continue; }

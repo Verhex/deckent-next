@@ -161,6 +161,7 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
     { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: offerIn as never, stdout: offerOut as never }, true, 'model');
     try {
       await waitForCard(() => frame, 'Enter · Continue'); offerIn.write('\r'); await waitForCard(() => frame, 'Use GPT (Codex) for chat (your default)'); expect(used).toBe(0);
+      expect(frame.slice(frame.lastIndexOf('Chat model') - 120)).not.toMatch(/Step \d\/\d/u); // walk A7 E7-2: it continues the model card unnumbered
       for (const key of keys) { offerIn.write(key); await settle(200); }
       expect(await offered).toEqual(intent ? expect.objectContaining({ intent, destination: 'command' }) : null);
     } finally { offerIn.destroy(); offerOut.destroy(); }

@@ -372,7 +372,7 @@ it('N2: the open model and coding-work cards name their own next choices in EN a
       const modelPoolStep = locale === 'en' ? `If you choose a coding CLI, set up its pool at “${destination?.title}”.`
         : `Kodlama CLI seçerseniz havuzu “${destination?.title}” adımında kurun.`;
       expect(modelCard?.body?.join(' ')).toContain(model);
-      expect(modelCard?.body).toContain(modelPoolStep);
+      expect(modelCard?.body).not.toContain(modelPoolStep); // walk A7 E7-2: said on the coding-work card and its pool step, not before a choice
       expect(workCard?.body?.join(' ')).toContain(work);
       expect(workCard?.body?.join(' ')).toContain(poolStep);
       expect(picker?.choices.map(choice => choice.id)).toContain('codex');

@@ -1017,6 +1017,7 @@
   "tui.provider.model.field.spend": "Spending",
   "tui.provider.model.field.service": "Service",
   "tui.provider.model.summary": "{model} is connected; choose it with /model.",
+  "tui.provider.model.summaryOnboarding": "{model} is connected.",
   "tui.provider.model.summaryPending": "{model} waits for your approval; answer the card, then connect it again.",
   "tui.provider.model.next": "Choose it with /model (this session, or also as your default).",
   "tui.panel.provider.previewKeys": "y use it · n change it · Esc change it",

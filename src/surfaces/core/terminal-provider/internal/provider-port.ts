@@ -188,12 +188,13 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     const unavailable = prerequisite && (prerequisite.state === 'unavailable' || governedLimit) ? subscriptionReadinessText(prerequisite, locale, request.kind) : brainOnly(kind, candidates.map(row => row.availability)) ? t('tui.provider.login.brainOnly', {}, locale)
       : t('tui.provider.pull.blocked', { reason: candidates[0] ? modelInvocabilityText(candidates[0].availability, locale) : t('tui.provider.unavailable', {}, locale) }, locale);
     const brain = !usable && brainOnly(kind, candidates.map(row => row.availability));
-    if (result.status === 'connected') lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
+    // Walk A7 E7-2: inside onboarding the next card offers the chat model itself, so the window does not also send the person to /model.
+    if (result.status === 'connected' && !(usable && onboarding)) lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
     return { result, outcome: result.status === 'connected'
       ? { connected: true, title: t('tui.provider.model.connected', { model: named }, locale), lines, approvalId: null,
         summary: !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
           ? t('tui.provider.model.summaryNotCarried', { model: named, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
-          : t('tui.provider.model.summary', { model: named }, locale) }
+          : onboarding ? t('tui.provider.model.summaryOnboarding', { model: named }, locale) : t('tui.provider.model.summary', { model: named }, locale) }
       : { connected: false, title: t('tui.provider.model.pending', { model: shown }, locale), lines, summary: t('tui.provider.model.summaryPending', { model: shown }, locale),
         approvalId: result.approval?.approvalId ?? null } };
   }

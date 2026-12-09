@@ -1017,6 +1017,7 @@
   "tui.provider.model.field.spend": "Harcama",
   "tui.provider.model.field.service": "Servis",
   "tui.provider.model.summary": "{model} bağlandı; /model ile seçin.",
+  "tui.provider.model.summaryOnboarding": "{model} bağlandı.",
   "tui.provider.model.summaryPending": "{model} onayınızı bekliyor; kartı yanıtlayın, sonra yeniden bağlayın.",
   "tui.provider.model.next": "/model ile seçin (yalnız bu oturum ya da varsayılanınız olarak).",
   "tui.panel.provider.previewKeys": "y kullan · n değiştir · Esc değiştir",

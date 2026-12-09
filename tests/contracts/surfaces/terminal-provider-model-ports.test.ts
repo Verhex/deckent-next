@@ -335,6 +335,10 @@ describe('/provider port: connect a model (T4-B)', () => {
     expect(done.title).toBe('Model connected: gpt-6-luna'); expect(done.summary).toBe('gpt-6-luna is connected; choose it with /model.');
     expect(done.lines.map(line => line.label)).toEqual(['Model', 'Steps', 'Key', 'Spending', 'Service', '']);
     expect(done.lines.at(-1)).toEqual({ label: '', text: 'Choose it with /model (this session, or also as your default).', tone: 'success' });
+    // Walk A7 E7-2: inside onboarding the next card offers the chat model, so the window does not also send the person to /model.
+    const inOnboarding = await providerPanelPort(root, 'scope', { ...secrets(['DECKENT_OPENAI_KEY']).host, ...host([result('connected')]).extra, providerConnect: host([result('connected')]).connect },
+      options, 'en', errorText, undefined, true).connectModel!({ kind: 'openai-api', endpoint: null, model: 'seed:gpt-6-luna' });
+    expect([inOnboarding.summary, inOnboarding.lines.some(line => line.text.includes('/model'))]).toEqual(['gpt-6-luna is connected.', false]);
     expect(done.lines.find(line => line.label === 'Spending')!.tone).toBe('warning');
     expect(JSON.stringify([pending, done, commands])).not.toContain(CANARY);
     // K5: carried and not-carried models are rows of the window; the summary line only counts them.
