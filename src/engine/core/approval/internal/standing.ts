@@ -1,4 +1,4 @@
-import { type Policy, AUDIT_EVENT_SCHEMA_VERSION, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, POLICY_RECOVERY_CHANGE_KIND, STANDING_GRANT_KIND, STANDING_GRANTS_MAX, authorityDocuments, delegationWithin, isStandingGrantId,
+import { type Policy, auditSummaryVersion, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, POLICY_RECOVERY_CHANGE_KIND, STANDING_GRANT_KIND, STANDING_GRANTS_MAX, authorityDocuments, delegationWithin, isStandingGrantId,
   planPolicyChange, standingGrantChange, sessionPattern, standingGrantId, standingRevokeChange, type AuditEvent, type EffectCommand, type PolicyChange, type SessionCell, type StandingPattern,
   EffectError, type DelegationOptions, type VerifiedPrincipal } from '#domain/index.js';
 import { CodedError, isCodedError, hasSecret, sha256, type KnownSecretSnapshot } from '#platform/index.js';
@@ -231,7 +231,7 @@ export function standingApprovalAuditEvent(input: { readonly phase: 'remembered'
   readonly revision: string; readonly atMs: number; readonly standing: AuditedStanding; readonly cell: StandingCellName; readonly approvalId: string | null;
   readonly tool: { readonly name: string; readonly version: number }; readonly argsDigest: string; readonly summary: Extract<AuditEvent['subject'], { kind: 'standing-approval' }>['summary'] }): AuditEvent {
   const { scopeId, turnId, execution, standing } = input;
-  return { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject }, policyRevision: input.revision, atMs: input.atMs,
+  return { schemaVersion: auditSummaryVersion(input.summary), scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject }, policyRevision: input.revision, atMs: input.atMs,
     eventId: sha256(`standing-${input.phase}:1\0${scopeId}\0${turnId}\0${execution.round}\0${execution.index}${input.phase === 'used' ? `\0${input.argsDigest}` : ''}`),
     subject: { kind: 'standing-approval', phase: input.phase, source: standing.source, grantId: standing.grantId, cell: input.cell, keyDigest: sha256(standing.key), approvalId: input.approvalId,
       tool: { name: input.tool.name, version: input.tool.version }, call: { turnId, round: execution.round, index: execution.index, callId: input.callId }, summary: input.summary } };

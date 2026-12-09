@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto';
 
 // Worker Event Contract v1 (domain/core/worker-event) produced here, inside the container: this file cannot import host packages,
 // so the shapes are mirrored and the host re-validates every event. Redaction happens before any byte leaves the container.
+/** Mirrors WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION (REVISE 4019 e): a tool result with a reason is v5; every other event stays v1. */
+const eventVersion = (kind: string, body: Record<string, unknown>) => kind === 'tool.result' && body['reason'] !== undefined ? 5 : 1;
 type BridgeEvent = Record<string, unknown> & { kind: string };
 // B7 GENERATED REDACTOR BEGIN
 // Canonical source+table sha256: 44d1973a79de3e732cb6cbeb3827748f12928a0b9dc66b241160fe84b70692d3; scripts/sync-worker-redactor.mjs --check
@@ -398,7 +400,7 @@ export function parseClaudeStreamLine(line: string): ClaudeStreamLine {
 /** Maps one line of Claude Code stream-json onto zero or more contract events. Thinking text and tool output content are never kept. */
 export function normalizeClaudeLine(line: string, state: NormalizerState, now = Date.now(), onQuotaExhausted?: () => void): BridgeEvent[] {
   const events: BridgeEvent[] = [];
-  const emit = (kind: string, body: Record<string, unknown>) => events.push({ schemaVersion: 1, sequence: ++state.sequence, atMs: Math.max(0, now - state.startMs), kind, ...body });
+  const emit = (kind: string, body: Record<string, unknown>) => events.push({ schemaVersion: eventVersion(kind, body), sequence: ++state.sequence, atMs: Math.max(0, now - state.startMs), kind, ...body });
   const miss = (type: string) => countUnmapped(state, type);
   const red = (value: unknown, max: number) => redactText(typeof value === 'string' ? value : '', state.secrets, max);
   const parsed = parseClaudeStreamLine(line), data = parsed.kind === 'invalid' ? {} : parsed.data;
@@ -511,7 +513,7 @@ function failureReason(value: unknown, red: (value: unknown, max: number) => str
   return line && /^\[deckent\] [a-z][a-z0-9_]{0,63}: error=/u.test(line) ? red(line.replace(/[\p{Cc}]+/gu, ' '), 200) || null : null;
 }
 function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormalizerState, now: number, events: BridgeEvent[]): void {
-  const emit = (kind: string, body: Record<string, unknown>) => events.push({ schemaVersion: 1, sequence: ++state.sequence, atMs: Math.max(0, now - state.startMs), kind, ...body });
+  const emit = (kind: string, body: Record<string, unknown>) => events.push({ schemaVersion: eventVersion(kind, body), sequence: ++state.sequence, atMs: Math.max(0, now - state.startMs), kind, ...body });
   const miss = (type: string, count = 1) => countUnmapped(state, type, count);
   const red = (value: unknown, max: number) => redactText(typeof value === 'string' ? value : '', state.secrets, max);
   const parsed = parseCodexExecLine(line);
@@ -702,7 +704,7 @@ export function normalizeCursorLine(line: string, state: NormalizerState, cursor
   return events;
 }
 function mapCursorLine(line: string, state: NormalizerState, cursor: CursorNormalizerState, now: number, events: BridgeEvent[]): void {
-  const emit = (kind: string, body: Record<string, unknown>) => events.push({ schemaVersion: 1, sequence: ++state.sequence, atMs: Math.max(0, now - state.startMs), kind, ...body });
+  const emit = (kind: string, body: Record<string, unknown>) => events.push({ schemaVersion: eventVersion(kind, body), sequence: ++state.sequence, atMs: Math.max(0, now - state.startMs), kind, ...body });
   const miss = (type: string) => countUnmapped(state, type);
   const red = (value: unknown, max: number) => redactText(typeof value === 'string' ? value : '', state.secrets, max);
   let parsed: unknown;

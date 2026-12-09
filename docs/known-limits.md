@@ -206,9 +206,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   nothing is retried. An MCP or AI actor's cancel only cancels; a launcher still running, or a pid now held by another process, keeps the
   slot; a Run dispatched before this version recorded no launcher and keeps its slot.
 - **Rolling back to beta.2.1 after beta.2.2 wrote records (version limit).** beta.2.2 writes three record shapes that beta.2.1's strict
-  schemas refuse: a native worker's dispatch record version 3 (its launcher pid and start time, 246a), a failed worker tool call's
-  `reason` in the sealed worker events, and the `folders` a `write_file` created, in the audit edit summary. The edit effect's `folders`
-  input is stored only as a digest and does not matter. Read from the beta.2.1 code (1.0.0-beta.2.1, 90497be09), not from running it:
+  schemas refuse, each under its own version: a native worker's dispatch record version 3 (its launcher pid and start time, 246a), a
+  failed worker tool call's `tool.result.reason` in the sealed worker events (worker event version 5), and the `folders` a `write_file`
+  created, in the audit edit summary (audit event version 2). Each is written only when that field is present; every other record keeps
+  its beta.2.1 version and bytes, and beta.2.2 reads both. The edit effect's `folders` input is stored only as a digest and does not
+  matter. Records written by pre-release beta.2.2 builds before these versions (disposable walk installs only) are not readable. Read from the beta.2.1 code (1.0.0-beta.2.1, 90497be09), not from running it:
   `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first such audit record (new audit records still append);
   loading a version-3 dispatch record, and the dispatch inventory page that holds one, stop with `DISPATCH_CORRUPT`; a worker's transcript
   and model line read its sealed events as invalid. *Workaround:* none in beta.2.1; rolling back needs the ledger and artifact backup taken

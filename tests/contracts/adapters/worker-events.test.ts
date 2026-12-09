@@ -128,6 +128,10 @@ it('F2-7: a bridged Deckent tool keeps its own class (edit counts as a changed f
   expect(summarizeWorkerEvents(events)).toMatchObject({ filesTouched: ['b.md', 'c.md', 'd.md', 'notlar.txt'], toolErrors: 4,
     toolErrorReasons: ['[deckent] edit_file: error=denied', '[deckent] write_file: error=parent-not-found'] });
   expect(JSON.stringify(events)).not.toContain('raw tool output');
+  // REVISE 4019 e: a tool.result with its `reason` is its own published shape (v5); one without stays v1, so its bytes are unchanged.
+  expect(events.filter(event => event.kind === 'tool.result').map(event => [event.schemaVersion, 'reason' in event])).toEqual([[5, true], [1, false], [1, false], [5, true], [1, false]]);
+  const result = { schemaVersion: 1, sequence: 1, atMs: 0, kind: 'tool.result', toolId: 't', status: 'error', bytes: 0 };
+  expect([result, { ...result, reason: 'r' }, { ...result, schemaVersion: 5 }, { ...result, schemaVersion: 5, reason: 'r' }].map(event => workerEventSchema.safeParse(event).success)).toEqual([true, false, false, true]);
 });
 
 it('keeps secrets out of every Codex-derived field, never turns unknown status into success, and survives malformed input (Astra 2066)', () => {

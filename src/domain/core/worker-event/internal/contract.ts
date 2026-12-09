@@ -25,8 +25,7 @@ const recordedWorkerEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...base, get kind() { return z.literal('message'); }, get role() { return z.enum(['assistant']); }, textBytes: count, get thinking() { return z.boolean(); }, get excerpt() { return text(240); } }),
   z.strictObject({ ...base, get kind() { return z.literal('tool.call'); }, get toolId() { return text(96); }, get name() { return text(64); }, toolClass: workerToolClassSchema,
     get target() { return text(256).nullable(); }, get detail() { return text(240).nullable(); } }),
-  z.strictObject({ ...base, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); }, get status() { return z.enum(['ok', 'error']); }, bytes: count,
-    /** B5 item 2: the reason the CLI gave for a failed call (redacted, bounded); absent when it gave none or on older logs. */ get reason() { return text(200).optional(); } }),
+  z.strictObject({ ...base, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); }, get status() { return z.enum(['ok', 'error']); }, bytes: count }),
   z.strictObject({ ...base, get kind() { return z.literal('usage'); }, tokens }),
   quotaExhaustedSchema.unwrap().extend({ ...base, kind: z.literal('quota-exhausted') }).strict(),
   z.strictObject({ ...base, get kind() { return z.literal('quota'); }, get window() { return text(32); }, get utilization() { return z.number().min(0).max(1); }, get resetsAtMs() { return count.nullable(); }, get status() { return text(32); } }),
@@ -42,12 +41,15 @@ const recordedWorkerEventSchema = z.discriminatedUnion('kind', [
   /** Host-generated when caps drop events; never produced by a worker. */
   z.strictObject({ ...base, get kind() { return z.literal('dropped'); }, get reason() { return z.enum(['event-cap', 'byte-cap', 'invalid', 'order']); }, get count() { return z.number().refine(Number.isInteger, { params: { legacyCode: 'invalid_type' } }).meta({ type: 'integer' }).positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); } }),
 ]);
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Only the host model-verification evidence advances; worker-reported protocol events remain v1. Recorded v1 verdicts stay readable. */
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The host model-verification evidence advances (v2-v4); of the worker-reported events only a failed tool result's reason does (v5). Recorded v1 verdicts stay readable. */
 export const WORKER_MODEL_VERIFICATION_SCHEMA_VERSION = 2;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v3 (owner K1/K2 2026-10-22) carries only the two session-start-name verdicts, so every verdict a v2 reader knows is still written as v2. */
 export const WORKER_MODEL_VERIFICATION_START_NAME_SCHEMA_VERSION = 3;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v4 (owner Q4 2026-10-23) carries only the two client-reported verdicts, by the same rule. */
 export const WORKER_MODEL_VERIFICATION_CLIENT_REPORTED_SCHEMA_VERSION = 4;
+/** REVISE 4019 e: v5 is a `tool.result` that carries the reason the CLI gave for a failed call (B5 item 2: redacted, bounded). Written only when
+ * there is a reason, so every other tool result stays v1 byte for byte; a v1 tool result never carries one. */
+export const WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION = 5;
 const LEGACY_VERIFICATION_STATUSES = ['verified', 'substituted', 'unverified'] as const;
 const START_NAME_VERIFICATION_STATUSES = ['start-name-matched', 'provider-chosen'] as const;
 const CLIENT_REPORTED_VERIFICATION_STATUSES = ['client-reported', 'client-reported-mismatch'] as const;
@@ -60,7 +62,9 @@ export const workerEventSchema = z.union([recordedWorkerEventSchema,
   z.strictObject({ ...verificationFields, get schemaVersion() { return z.literal(WORKER_MODEL_VERIFICATION_START_NAME_SCHEMA_VERSION); },
     get evidenceCapability() { return z.literal('session-start-name'); }, get status() { return z.enum(START_NAME_VERIFICATION_STATUSES); } }),
   z.strictObject({ ...verificationFields, get schemaVersion() { return z.literal(WORKER_MODEL_VERIFICATION_CLIENT_REPORTED_SCHEMA_VERSION); },
-    get evidenceCapability() { return z.literal('client-reported'); }, get status() { return z.enum(CLIENT_REPORTED_VERIFICATION_STATUSES); } })]);
+    get evidenceCapability() { return z.literal('client-reported'); }, get status() { return z.enum(CLIENT_REPORTED_VERIFICATION_STATUSES); } }),
+  z.strictObject({ ...base, get schemaVersion() { return z.literal(WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION); }, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); },
+    get status() { return z.enum(['ok', 'error']); }, bytes: count, get reason() { return text(200); } })]);
 export type WorkerEvent = z.infer<typeof workerEventSchema>;
 
 /** Deterministic, human-readable phase of a worker from its latest meaningful event (no model call, no scoring). */
@@ -105,7 +109,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
   for (const event of events) {
     if (event.kind === 'session.started') { provider = event.provider; model = event.model; }
     else if (event.kind === 'tool.call') { toolCalls[event.toolClass]++; if (event.target && (event.toolClass === 'edit' || event.toolClass === 'write') && files.size < MAX_FILES) files.add(event.target); }
-    else if (event.kind === 'tool.result' && event.status === 'error') { toolErrors++; if (event.reason && reasons.length < 3) reasons.push(event.reason); }
+    else if (event.kind === 'tool.result' && event.status === 'error') { toolErrors++; if ('reason' in event && reasons.length < 3) reasons.push(event.reason); }
     else if (event.kind === 'message') messages++;
     else if (event.kind === 'usage') {
       tokenUsageRecorded = true;

@@ -205,8 +205,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   gönderilmiş bir iş başlatıcı kaydetmemiştir ve yerini tutar.
 - **beta.2.2 kayıt yazdıktan sonra beta.2.1'e geri dönmek (sürüm sınırı).** beta.2.2, beta.2.1'in katı şemalarının reddettiği üç kayıt
   biçimi yazar: yerel bir işçinin gönderim kaydı sürüm 3 (başlatıcısının pid'i ve başlangıç zamanı, 246a), başarısız bir işçi araç
-  çağrısının mühürlü işçi olaylarındaki `reason` alanı ve bir `write_file` çağrısının oluşturduğu klasörler (`folders`) denetim düzenleme
-  özetinde. Düzenleme etkisinin `folders` girdisi yalnız özet (digest) olarak saklanır ve etkisi yoktur. beta.2.1 kodundan okunmuştur
+  çağrısının mühürlü işçi olaylarındaki `tool.result.reason` alanı (işçi olayı sürüm 5) ve bir `write_file` çağrısının oluşturduğu
+  klasörler (`folders`) denetim düzenleme özetinde (denetim olayı sürüm 2). Her biri kendi sürümüyle ve yalnız o alan varken yazılır;
+  diğer bütün kayıtlar beta.2.1 sürümünü ve baytlarını korur, beta.2.2 ikisini de okur. Düzenleme etkisinin `folders` girdisi yalnız
+  özet (digest) olarak saklanır ve etkisi yoktur. Bu sürümlerden önce yayın öncesi beta.2.2 derlemelerinin yazdığı kayıtlar (yalnız
+  atılabilir yürüyüş kurulumları) okunamaz. beta.2.1 kodundan okunmuştur
   (1.0.0-beta.2.1, 90497be09), çalıştırılarak değil: `deckent audit list`, `verify` ve `show` ilk böyle denetim kaydında `AUDIT_INTEGRITY` ile
   durur (yeni denetim kayıtları yine eklenir); sürüm 3 bir gönderim kaydını ve onu içeren gönderim envanteri sayfasını yüklemek
   `DISPATCH_CORRUPT` ile durur; bir işçinin dökümü ve model satırı mühürlü olaylarını geçersiz okur. *Çözüm:* beta.2.1'de yok; geri dönmek

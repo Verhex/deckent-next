@@ -1,4 +1,4 @@
-import { asPolicy, AI_NON_DELEGABLE_CARD_CELLS, isAiPrincipal, mcpPrincipalRef, samePrincipalRef, AUDIT_EVENT_SCHEMA_VERSION, AUDIT_TRACKED_PATHS_MAX, effectivePermissionMode, evaluatePolicy, fullAccessGrant, fullAutoGrant, principalPermissionMode, identitySchema, isStandingGrantId, modeEligibleApproval, policyResources, standingCell, STANDING_GRANT_ACTION, STANDING_GRANT_KIND, type AuditEvent, type PermissionMode, type ShellRealmContainment, type VerifiedPrincipal } from '#domain/index.js';
+import { asPolicy, AI_NON_DELEGABLE_CARD_CELLS, isAiPrincipal, mcpPrincipalRef, samePrincipalRef, AUDIT_EVENT_SCHEMA_VERSION, auditSummaryVersion, AUDIT_TRACKED_PATHS_MAX, effectivePermissionMode, evaluatePolicy, fullAccessGrant, fullAutoGrant, principalPermissionMode, identitySchema, isStandingGrantId, modeEligibleApproval, policyResources, standingCell, STANDING_GRANT_ACTION, STANDING_GRANT_KIND, type AuditEvent, type PermissionMode, type ShellRealmContainment, type VerifiedPrincipal } from '#domain/index.js';
 import { agentToolPolicyResource } from './agent-tool.js';
 
 /**
@@ -235,7 +235,7 @@ export interface AgentCallAuditInput {
  * `permission-mode` for a standart/full-auto relaxation, `full-access-call` for every effect call a full-access turn allowed.
  */
 export function agentCallAuditEvent(input: AgentCallAuditInput, decision: AgentToolCallDecision): AuditEvent {
-  const base = { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION as typeof AUDIT_EVENT_SCHEMA_VERSION, eventId: input.eventId, scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
+  const base = { schemaVersion: auditSummaryVersion(input.summary), eventId: input.eventId, scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
     policyRevision: decision.revision, atMs: input.atMs };
   const tool = { name: input.tool.name, version: input.tool.version }, call = { ...input.call };
   if (decision.fullAccess) {
@@ -248,7 +248,7 @@ export function agentCallAuditEvent(input: AgentCallAuditInput, decision: AgentT
 }
 /** SBX-05 x company policy (lead 2026-10-09): the record of one write-set entry applied as approved by the owner's card `approvalId`. */
 export function approvedWriteEntryAuditEvent(input: AgentCallAuditInput, revision: string, approvalId: string, cell: 'edit' | 'edit-floor' | 'edit-self-source'): AuditEvent {
-  return { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: input.eventId, scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
+  return { schemaVersion: auditSummaryVersion(input.summary), eventId: input.eventId, scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
     policyRevision: revision, atMs: input.atMs, subject: { kind: 'sandbox-write-approved', approvalId, cell, tool: { name: input.tool.name, version: input.tool.version },
       call: { ...input.call }, summary: input.summary } };
 }
@@ -262,7 +262,7 @@ export interface TrackedFilesAuditList { readonly count: number; readonly paths:
 export function trackedFilesAuditEvent(input: AgentCallAuditInput, revision: string,
   change: { readonly deleted: TrackedFilesAuditList; readonly overwritten: TrackedFilesAuditList }): AuditEvent {
   const list = (item: TrackedFilesAuditList) => ({ count: item.count, paths: item.paths.slice(0, AUDIT_TRACKED_PATHS_MAX) });
-  return { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: input.eventId, scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
+  return { schemaVersion: auditSummaryVersion(input.summary), eventId: input.eventId, scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
     policyRevision: revision, atMs: input.atMs, subject: { kind: 'tracked-files-changed', tool: { name: input.tool.name, version: input.tool.version }, call: { ...input.call },
       summary: input.summary, deleted: list(change.deleted), overwritten: list(change.overwritten) } };
 }

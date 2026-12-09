@@ -4,8 +4,8 @@ import type { RebindAdmission } from '#engine/core/bootstrap-identity/index.js';
 import { refusalSubject } from '../../fixtures/audit-refusal.js';
 import { randomBytes } from 'node:crypto';
 import { expect, expectTypeOf, it } from 'vitest';
-import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_POLICY_TURN_LIMITS, AUDIT_REFUSAL_TOKEN_MAX_CHARS, auditEventSchema, auditRecordSchema, AuditError } from '#domain/index.js';
-import { AuditApplication, deliveryDismissalEvent, dismissedDeliveries, runRequestRefusedEvent, sealAuditRecord, verifyAuditRecord, type AuditStore } from '#engine/index.js';
+import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_EDIT_FOLDERS_SCHEMA_VERSION, AUDIT_POLICY_TURN_LIMITS, AUDIT_REFUSAL_TOKEN_MAX_CHARS, auditEventSchema, auditRecordSchema, AuditError } from '#domain/index.js';
+import { AuditApplication, agentCallAuditEvent, deliveryDismissalEvent, dismissedDeliveries, runRequestRefusedEvent, sealAuditRecord, verifyAuditRecord, type AuditStore } from '#engine/index.js';
 import { createHmacIntegrity, snapshotKnownSecrets } from '#platform/index.js';
 
 const integrity = createHmacIntegrity('audit-key', randomBytes(32));
@@ -27,6 +27,13 @@ it('audit event v1 is a bounded summary: strict shape, no raw command or content
   expect(auditEventSchema.safeParse({ ...base, subject: { ...base.subject, mode: 'ask' } }).success).toBe(false);
   expect(auditEventSchema.safeParse({ ...base, principal: { issuer: 'local-os', subject: 'user-1', persona: 'x' } }).success).toBe(false);
   expect(auditEventSchema.safeParse({ ...base, schemaVersion: 2 }).success).toBe(false);
+  // REVISE 4019 e: the `folders` a write_file created (B5 F1) are their own published shape, v2; v1 never carries them and v2 always does.
+  const folders = { ...base, subject: { ...base.subject, summary: { kind: 'edit', path: 'notes/deep/a.txt', folders: ['notes', 'notes/deep'] } } };
+  expect(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION).toBe(2);
+  expect([auditEventSchema.safeParse(folders).success, auditEventSchema.safeParse({ ...folders, schemaVersion: 2 }).success]).toEqual([false, true]);
+  const call = { eventId: 'evt-2', scopeId: 'scope', principal: { issuer: 'local-os', subject: 'user-1' } as never, atMs: 10, tool: base.subject.tool, call: base.subject.call };
+  const decision = { decision: 'allow', revision: 'p1', relaxation: { mode: 'full-auto', cell: 'edit', company: 'g-company', person: 'g-person' } } as never;
+  expect([agentCallAuditEvent({ ...call, summary: folders.subject.summary }, decision).schemaVersion, agentCallAuditEvent({ ...call, summary: { kind: 'edit', path: 'a.txt' } }, decision).schemaVersion]).toEqual([2, 1]);
 });
 
 it('seals the event with its scope-local sequence and key, and verification binds all three', () => {
@@ -39,6 +46,10 @@ it('seals the event with its scope-local sequence and key, and verification bind
   expect(() => verifyAuditRecord(record, createHmacIntegrity('audit-key', randomBytes(32)))).toThrow(expect.objectContaining({ code: 'AUDIT_INTEGRITY' }));
   expect(() => verifyAuditRecord({ ...record, keyId: 'other' }, integrity)).toThrow(expect.objectContaining({ code: 'AUDIT_INTEGRITY' }));
   expect(() => sealAuditRecord(base, 0, integrity)).toThrow(AuditError);
+  // REVISE 4019 e: a v1 record's stored bytes read back and verify unchanged; a v2 (folders) record seals and verifies the same way.
+  expect(verifyAuditRecord(JSON.parse(JSON.stringify(record)), integrity)).toEqual(record);
+  const v2 = sealAuditRecord({ ...base, schemaVersion: 2, subject: { ...base.subject, summary: { kind: 'edit', path: 'n/a.txt', folders: ['n'] } } }, 4, integrity);
+  expect(JSON.stringify(verifyAuditRecord(JSON.parse(JSON.stringify(v2)), integrity))).toBe(JSON.stringify(v2));
 });
 
 it('U9F siwc-relay v1: bounded relay records seal and verify through the application; counters only on the closing summary, no free text', () => {
