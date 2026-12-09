@@ -35,6 +35,8 @@ import { createAgentCallDecisions, withAgentAudit } from './mode.js';
 import { withRefusalAuditLoss, type LocalRefusal } from './refusal-audit.js';
 import { nativeCliAgent, extractOpenAiChatTextFromInvocation, openAiChatMessageFromInvocation, openAiChatNativeMessages, openAiChatPromptUpperBound, openAiProviderRefusal, providerRequestDiagnosis,
   openAiChatUsageFromInvocation } from '#adapters/index.js';
+/** The terminal's session-note marker (terminal-work ACTIVE_WORK_NOTE_MARK; the same text, kept equal by the runtime-chat-turn-modes row). */
+const SESSION_NOTE_MARK = '\n\n--- deckent session note: active work ';
 /** Service-owned state of running turns: cancellation by the starting principal, service stop, the scratch custody (areas they hold are never
  * swept), and how `fetch_url` reaches the network (the system transport; only an in-process test passes another). */
 export interface RuntimeChatTurnHost {
@@ -612,7 +614,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // its cause, one next step names /do with the plan's request, else the person's own last message.
     const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
-    const asked = [...command.messages].reverse().find(message => message.role === 'user')?.content;
+    // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;
+    // the /do line names only what the person typed.
+    const last = [...command.messages].reverse().find(message => message.role === 'user')?.content, noteAt = typeof last === 'string' ? last.indexOf(SESSION_NOTE_MARK) : -1;
+    const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
     const doRequest = unplanned ?? (routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) && typeof asked === 'string' ? asked : null);
     const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: doRequest.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language) : null;
     await channel.drained();
