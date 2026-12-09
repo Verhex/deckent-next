@@ -221,7 +221,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     expect(pending.stages.find((stage: { id: string }) => stage.id === 'core:policy')).toMatchObject({ state: 'needs-answer', reason: { code: 'setup.reason.policyPending' } });
     expect(await readFile(join(f.root, '.deckent', 'installation', 'journal.json'), 'utf8')).toBe(journal);
     const run = await f.pty('resume-pending', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['deckent setup', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.status).toBe(0); // owner 250: the one Apply also saves the language and profile, so the install finishes
     expect(run.output).toContain('An earlier install stopped midway; what it wrote is unknown');
@@ -250,7 +250,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     await writeFile(path, JSON.stringify({ ...current, revision: `first-run-template-v${FIRST_RUN_POLICY_TEMPLATE_VERSION - 1}`, grants: current.grants.filter(rule => !delta.includes(rule.id)) }), { mode: 0o600 });
     expect(await f.plan()).toMatchObject({ 'core:policy': 'needs-answer:setup.reason.policyUpgrade' });
     const run = await f.pty('policy-upgrade', [process.execPath, cli, 'init'], [['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Add these rules', 'y'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Add these rules', 'y'], ['Let AI carry out work?', 'n'], ['deckent setup', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.status).toBe(0); // owner 250: the one Apply also saves the profile and its starting mode
     const card = run.output.indexOf('Upgrade the permissions'), reopened = run.output.indexOf('Permissions: applied', card);

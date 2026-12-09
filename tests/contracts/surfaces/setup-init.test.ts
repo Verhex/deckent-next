@@ -114,13 +114,14 @@ it('projects the approved policy change in localized setup output and preserves 
     expect(JSON.parse(previous.out()).apply).toEqual({ requested: true, results: [externalResult] });
     expect(json.out()).toBe(previous.out());
 
+    const mark = plain.out().length;
     const window = createSetupController({ context: { ...plain.context, applySetupStage: async () => result }, root: '/x', locale,
       observed: { observation: base, registry }, flags: { json: false, yes: false, scope: 'my-erp' } });
     await window.step(locale); await window.step('core:solo'); await window.step('yes');
     expect(await window.step('apply')).toBeNull();
     expect(await window.runPending()).toBe(true);
-    expect(window.model().rows.at(-1)).toContain(message);
-    expect(window.model().wrapNotice).toBe(true);
+    // Walk A7 E7-1: printed once, right after the Apply; the window's closing note does not repeat it.
+    expect(plain.out().slice(mark).split(message).length).toBe(2); expect(window.model().rows.join('\n')).not.toContain(message);
     const outcome = window.outcome();
     // Said once: printed right after the Apply, so the closing summary does not repeat it.
     expect(renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome)).not.toContain(message);
@@ -144,8 +145,8 @@ describe('I-S4 setup outcomes', () => {
       await controller.step('yes');
       expect(await controller.step('apply')).toBeNull();
       expect(await controller.runPending()).toBe(true);
-      expect(controller.model().rows.join('\n')).toContain('not applied');
-      expect(controller.model().rows.join('\n')).toContain('Permissions: not applied. The confirmation step ended without approval.');
+      expect(run.out()).toContain('Permissions: not applied. The confirmation step ended without approval.'); // printed once (walk A7 E7-1)
+      expect(controller.model().rows.join('\n')).not.toContain('not applied');
       expect(controller.model().rows.join('\n')).not.toContain('applied; observed again');
       await controller.step('later'); // defer the read-only check
       expect(controller.model().rows.join('\n')).toContain('step(s) put off');
@@ -429,7 +430,7 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(run.applied.map(stage => stage.id)).toEqual(['core:policy', 'core:language', 'core:profile']);
     expect(run.applied[0]!.operation!.input).toEqual({ scopeId: 'my-erp' });
     expect(chosen.outcome().plan.stages.filter(stage => ['core:language', 'core:profile', 'core:policy'].includes(stage.id)).every(stage => stage.state === 'done')).toBe(true);
-    expect(chosen.model().rows.at(-1)).toBe('Permissions: applied; observed again. Language: applied; observed again. Who uses this installation: applied; observed again.');
+    expect(chosen.model().rows.join('\n')).not.toContain('applied; observed again'); // walk A7 E7-1: printed once, below; not in the closing note
     // Walk A6 4: the per-line results are printed right after the Apply (before any card that follows), and the summary says "applied", never "already".
     expect(run.out()).toContain('Permissions: applied; observed again.\nLanguage: applied; observed again.\nWho uses this installation: applied; observed again.\n');
     const summary = renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results });
@@ -456,8 +457,10 @@ describe('I-S4 setup window controller (no Ink)', () => {
       expect(flow.model().rows.at(-2)).toContain('• Starting permissions: Solo starts in full auto in scope my-erp');
       expect(await flow.step('apply')).toBeNull(); await flow.runPending();
       expect(solo.applied.map(stage => stage.id)).toEqual(refused === 'core:policy' ? ['core:policy'] : ['core:policy', 'core:language', 'core:profile']);
-      expect(flow.model().rows.at(-1)).toEqual(refused === 'settled' ? expect.not.stringContaining('Starting permissions')
+      // Said per line, once: printed right after the Apply (walk A7 E7-1), not repeated in the window's closing note.
+      expect(solo.out()).toEqual(refused === 'settled' ? expect.not.stringContaining('Starting permissions')
         : expect.stringContaining('Starting permissions: not applied, because a choice it depends on was not applied.'));
+      expect(flow.model().rows.join('\n')).not.toContain('Starting permissions: not applied');
     }
   });
 
@@ -488,7 +491,7 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(await controller.step('apply')).toBeNull(); expect(run.applied).toEqual([]);
     expect(await controller.runPending()).toBe(true); model = controller.model(); sizes.push(model.rows.length);
     expect(run.applied.map(stage => stage.operation!.id)).toEqual(['installation.policy-template']);
-    expect(model.rows.at(-1)).toContain('cannot apply setup stages yet');
+    expect(run.out()).toContain('cannot apply setup stages yet'); expect(model.rows.join('\n')).not.toContain('cannot apply setup stages yet'); // E7-1: once
     expect(new Set(sizes).size).toBe(1);
     expect(model.optionRows).toBe(first.optionRows);
     expect(await controller.step('not-an-option')).toBeNull();
