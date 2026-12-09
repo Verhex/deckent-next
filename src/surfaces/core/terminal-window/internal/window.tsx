@@ -238,7 +238,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const armLabels = useContext(DecisionArmLabelsContext), behind = owner.top === id && owner.composing;
   const keyHints = copy && interactive ? `${hints} · ${copy.labels.hint}` : hints;
   const armedHints = burstText || typing.hint === null ? keyHints : typing.hint === 'early' ? armLabels.ignored : typing.hint === 'text' ? armLabels.typedText : `${armLabels.unchosen} ${keyHints}`;
-  const hintText = queuedList && interactive && !arming.shown ? armLabels.arming : !guarded || !interactive ? keyHints : behind ? '' : arming.shown ? armedHints : armLabels.arming;
+  // F-W4: a read-only window waiting behind the composer shows only its read hint: its own keys (Enter/Esc close) do not count until Ctrl+O.
+  const hintText = readOnly && behindComposer ? '' : queuedList && interactive && !arming.shown ? armLabels.arming : !guarded || !interactive ? keyHints : behind ? '' : arming.shown ? armedHints : armLabels.arming;
   // Key hints wrap on a narrow terminal instead of losing their last keys.
   const noticeRows = notice ? wrapCells(notice, width) : [];
   const baseHints = [...noticeRows, ...wrapCells(hintText, width)];

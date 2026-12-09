@@ -306,7 +306,7 @@ export function WorklineApp(props: WorklineProps) {
   }, [panel]);
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
-  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor });
+  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery) });
   const trackedRuns = useMemo(() => completion.tracked.map(item => item.run), [completion.tracked]);
   const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: trackedRuns, summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
@@ -587,6 +587,7 @@ export function WorklineApp(props: WorklineProps) {
   const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution): Promise<boolean> => {
     const slash = onboarding.intent(execution.input.inputId)?.destination === 'chat' ? null : parseSlashLine(line);
     if (!slash) { try { await runTurn(line, mentioned, execution); } finally { onboarding.settled(execution.input.inputId); } return true; }
+    deliveries.closeResult(); // F-W4: a typed slash command is never hidden behind a delivery's read-only result pane
     // SLASH-WINDOWS (owner 2026-10-08): with window words the rich terminal takes no typed arguments; a bare command opens its window or picker.
     const rich = labels.windows;
     const unavailable = (): boolean => { push([notice('error', fillTemplate(labels.commandUnavailable, { part: slash.command }))]); return true; };
@@ -608,6 +609,7 @@ export function WorklineApp(props: WorklineProps) {
       const show = (body: readonly string[]) => panel.pick(execution, { kind: 'window', title: '/do', body,
         hints: labels.work?.jobs?.hints ?? props.doPlan!.cancelHint, confirm: false }, ['close']);
       if (!slash.args.trim()) { await show([props.doPlan.requestHint]); return true; }
+      push([chat('user', redactForRecord(`/do ${slash.args.trim()}`, props.knownSecrets))]); // F-W2: the person's /do request stands in the conversation as theirs, like a chat message
       if (!doWarningShown.current) { doWarningShown.current = true; const warning = await props.doPlan.warning?.().catch(() => null); if (warning) push([notice('warning', warning)]); }
       const observe = (progress: BrainPlanProgress) => {
         if (progress.kind === 'billing-switch') { push([notice('info', fillTemplate(props.doPlan!.billingSwitch, { model: progress.reference.modelId }))]); return; }

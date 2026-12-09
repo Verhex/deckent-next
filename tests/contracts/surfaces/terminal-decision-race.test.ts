@@ -266,7 +266,7 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
       const [open, setOpen] = useState(['A', 'B']);
       const onAnswer = (id: string, input: string) => { answers.push(`${id}:${input}`); setOpen(value => value.filter(item => item !== id)); };
       // B5 F10: the read-only result window that opens after the last card never takes the keyboard on its own; it says Ctrl+O reads it.
-      const result = open.length ? [] : [createElement(Window, { key: 'result', title: [{ text: 'RESULT' }], body: [{ spans: [{ text: 'done' }] }], hints: 'ESC', position: '{from}-{to}/{total}', readOnly: true, onInput: () => false, onClose: () => undefined })];
+      const result = open.length ? [] : [createElement(Window, { key: 'result', title: [{ text: 'RESULT' }], body: [{ spans: [{ text: 'done' }] }], hints: 'RESULT-KEYS', position: '{from}-{to}/{total}', readOnly: true, onInput: () => false, onClose: () => undefined })];
       return createElement(WindowReadHintContext.Provider, { value: 'READ-HINT' }, createElement(WindowStackProvider, { composerDefault: true }, createElement(Text, null, 'BASE'), createElement(Probe),
         ...open.map(id => createElement(Card, { key: id, id, onAnswer })), ...result));
     }
@@ -289,6 +289,8 @@ describe('queued decisions (one shown, "n/total"), each armed when it becomes vi
     expect(answers[1]!.endsWith(':n')).toBe(true);
     await until(() => stdout.frame.includes('RESULT'), 'the read-only result window'); await settle(40);
     expect(stdout.frame).toContain('COMPOSING:true'); expect(stdout.frame).toContain('READ-HINT');
+    // F-W4: behind the composer it shows only the read hint, never its own keys; Ctrl+O focuses it and its keys appear.
+    expect(stdout.frame).not.toContain('RESULT-KEYS'); stdin.write('\u000f'); await until(() => stdout.frame.includes('RESULT-KEYS'), 'its keys once focused');
   });
 
   it('a new question in the same window (inputRevision) is unarmed from its first frame: its keys are not drawn before they count', async () => {

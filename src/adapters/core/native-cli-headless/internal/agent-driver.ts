@@ -37,11 +37,11 @@ function planningWire(planning: SameTurnPlanningPort, pin: SameTurnPlanningPin, 
     },
     terminal(messageId: string, text: string) {
       const lf = text.indexOf('\n');
-      if (!call || lf < 0) throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'stale-terminal' } });
+      if (!call || lf < 0) { planning.abandon(pin, !call ? 'terminal-before-delivery' : 'terminal-no-plan-line'); throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'stale-terminal' } }); } // B6: which one is recorded
       draft = planning.terminalEnvelope(pin, { ...call, sessionId, messageId, parentId: null, line: text.slice(0, lf), draft: text.slice(lf + 1) });
     },
     response() {
-      if (draft === undefined) throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'stale-terminal' } });
+      if (draft === undefined) { planning.abandon(pin, 'terminal-missing'); throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'stale-terminal' } }); }
       planning.nativeClosed(pin, { state: 'normal', closed: true, drained: true });
       return planning.responseBody(pin, finishRecordStream({ held: draft, withheld: false }, known));
     },

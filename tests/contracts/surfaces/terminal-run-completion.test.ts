@@ -152,6 +152,11 @@ it.each(['en', 'tr'] as const)('%s generic business completions omit code delive
   expect(runCompletionText(current, jobs)).not.toMatch(/patch not prepared 0|yama hazır değil 0/);
   const patch = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'patch-not-prepared' as const } })) };
   expect(runCompletionText(patch, jobs)).toContain(locale === 'en' ? 'patch not prepared 1' : 'yama hazır değil 1');
+  // F-W3: where this terminal opens the awaiting delivery's card by itself, the line points at that card, not at /deliver (a patch not prepared keeps /deliver).
+  const awaiting = { ...current, tasks: current.tasks.map(task => ({ ...task, resultBrief: { ...task.resultBrief!, deliveryOutlook: 'awaiting-delivery' as const } })) };
+  expect(runCompletionText(awaiting, jobs, [], true)).toContain(locale === 'en' ? 'answer its delivery card in this terminal' : 'bu terminaldeki teslim kartını yanıtlayın');
+  expect(runCompletionText(awaiting, jobs, [], true)).toMatch(locale === 'en' ? /^Delivery: awaiting delivery 1$/mu : /^Teslim: bekliyor 1$/mu); expect(runCompletionText(awaiting, jobs)).not.toMatch(/unknown 0|bilinmiyor 0|none 0|gerekmiyor 0/u); // F-W6: only counts that are not zero
+  expect(runCompletionText(awaiting, jobs, [], true)).not.toContain('/deliver'); expect(runCompletionText(awaiting, jobs)).toContain('/deliver'); expect(runCompletionText(patch, jobs, [], true)).toContain('/deliver');
   // A4: a failed Run's rejected task owes no delivery: no garbled "none Not observed, awaiting delivery Not observed, unknown 1" line.
   const failed = { ...current, state: { kind: 'terminal', outcome: 'failed', reason: 'failed' }, tasks: current.tasks.map(task => ({ ...task, phase: 'failed', resultBrief: { ...task.resultBrief!, deliveryOutlook: undefined, evaluation: { verdict: 'rejected' as const } } })) } as unknown as RunView;
   expect(runCompletionText(failed, jobs)).not.toMatch(/Delivery:|Teslim:/);

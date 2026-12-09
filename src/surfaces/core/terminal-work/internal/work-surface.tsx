@@ -124,7 +124,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       }
       while (!execution.signal.aborted) {
         pickedReason.current = undefined;
-        const answer = await panel.pick(execution, { kind: 'approval', approval: target, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', 'deny']);
+        const answer = await panel.pick(execution, { kind: 'approval', approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', 'deny']);
         if (answer === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
         try { await decideApproval(target, pending.length - 1, answer === 'allow', undefined, pickedReason.current); return; }
         catch (error) {

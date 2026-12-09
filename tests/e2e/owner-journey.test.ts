@@ -206,7 +206,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     const live = seen.lastIndexOf('Background work (live)'), tasks = seen.slice(live, seen.indexOf('↑↓ selects', live)); // one drawn frame of the window
     expect.soft(tasks, '/tasks names the task').toContain('Task 1'); expect.soft(tasks.split('append the line "second line"').length - 1, '/tasks shows the text once').toBe(1);
     // Rollback with the command the delivery line names: one card, y, the file is back.
-    const rollback = /deckent task integration-rollback --scope c --run (\S+) --task (\S+)`/u.exec(seen.replace(/\s+/gu, ' ').replace(/integra tion/u, 'integration'));
+    const rollback = /deckent task integration-rollback --scope c --run (\S+) --task ([^\s│┃]+)/u.exec(seen.replace(/\s+/gu, ' ').replace(/integra tion/u, 'integration'));
     expect(rollback).not.toBeNull();
     const back = open(['task', 'integration-rollback', '--scope', 'c', '--run', rollback![1]!, '--task', rollback![2]!]);
     await walk('j2-rollback', back, [[/y\/N/u, ''], [800, 'y\r']]);

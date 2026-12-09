@@ -241,6 +241,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     }
     return { ...meta.process, started: true, reason: stopped ? 'stopped' : 'exit' };
   });
+  const refusedLog: unknown[] = []; // B6: the service log's content-free refusal line
   const createHost = () => createRuntimeChatTurnHost({ ownerId: 'same-turn-fixture', controllers: new ModelInvocationControllers(2) }, abort.signal,
     undefined, undefined, () => [], undefined, runtime, planServiceRun,
     () => loadProposalViews().then(([planning, config]) => ({ cardLines: planning.brainProposalCardLines, schemaChoices: config.configSchemaChoices })),
@@ -260,7 +261,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         try { return await service.prepare(...args); }
         catch (error) { trace.push({ event: 'prepare-refused', ...code(error) }); throw error; }
       } };
-    }, signer);
+    }, signer, event => { refusedLog.push(event); });
   const signer: typeof auditComposition.signRefusalTarget = variant === 'sign-failure' ? () => { throw new Error('fixture-sign-failure'); } : auditComposition.signRefusalTarget;
   if (variant === 'append-failure') {
     const record = AuditApplication.prototype.record;
@@ -329,10 +330,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   expect(selected).toBe(shouldCard || decision === 'corrupt' ? 1 : 0);
   expect(settledResponse).toBe(true);
   if (decision === 'refuse' || decision === 'fresh-refusal' || decision === 'corrupt') {
-    expect(result).toMatchObject({ finish: 'error', note: [
-      'The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.',
-      ...((variant === 'sign-failure' || variant === 'append-failure') ? ['This turn’s access-refusal audit summary could not be saved.'] : []),
-    ].join(' ') });
+    // F-R1: the cause, then the one next step (`/do` on its own line); an audit loss is said after them.
+    expect(result.finish).toBe('error');
+    expect(result.note).toMatch(new RegExp('^The system could not verify access to the saved reply for this chat\\. No plan was sent for approval and no Run started\\.\\nTo plan it as a worker task, run:\\n/do [^`\\n]+'
+      + ((variant === 'sign-failure' || variant === 'append-failure') ? ' This turn’s access-refusal audit summary could not be saved\\.$' : '$'), 'u'));
   }
   snapshot(f.path, db => {
     const proposals = db.prepare('SELECT record FROM run_proposals').all();
@@ -386,9 +387,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   }
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
-    expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.' });
-    // D1 (owner 245): the refused routing is not a silent dead end: one deterministic line names /do with the request.
-    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).toMatch(/Planning in this turn failed; run `\/do [^`]+` to plan it as a worker task\./u);
+    // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
+    // F-R1: one block, the cause first and the one next step last (never streamed above the cause).
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n\/do [^`\n]+$/u);
+    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).not.toContain('/do ');
+    expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
   if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);

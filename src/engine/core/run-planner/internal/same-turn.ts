@@ -92,6 +92,7 @@ export class SameTurnPlanningApplication implements SameTurnPlanningPort {
     this.deliveryProjection = ports.projectDelivery; this.deliveryKnown = ports.knownSecrets ?? EMPTY_KNOWN_SECRETS;
   }
   get pin(): SameTurnPlanningPin | null { return this.currentPin; }
+  get refusal(): SameTurnPlanningRefusal | null { return this.failure; }
   /** Stays closed to publication through finalize/refusal, even after challenge custody has been erased. */
   get active() { return this.preparationStarted; }
   get normalClosed() { return this.normal && this.failure === null; }

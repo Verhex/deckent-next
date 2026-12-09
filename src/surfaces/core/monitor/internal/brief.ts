@@ -44,9 +44,9 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
     lines.push(evaluationText(task, result.evaluation, locale));
     const report = result.report?.status === 'reported' ? result.report.report : null;
     if (report) lines.push(...reportClaimLines(report, result.openIssues, locale));
-    else {
-      lines.push(t('monitor.human.reportMissing', {}, locale), t('monitor.brief.openIssues', { value: missing }, locale));
-    }
+    // F-W5: no report record yet while the task is not evaluated is a Run still working, not a missing or unreadable report.
+    else if (!result.report && (result.evaluation.verdict === null || result.evaluation.verdict === 'pending')) lines.push(t('monitor.human.reportPending', {}, locale));
+    else lines.push(t('monitor.human.reportMissing', {}, locale), t('monitor.brief.openIssues', { value: missing }, locale));
     // A5 #16, B4 F5: the settled delivery once: the latest receipt by stage (the aggregate), not the candidate step it came through.
     const receipts = result.runDelivery ? [result.runDelivery] : [], landed = ['delivered', 'adopted'].includes(result.runDelivery?.state ?? '');
     for (const receipt of receipts) lines.push(t('monitor.brief.runReceipt', { state: deliveryLabel(receipt.state, locale), command: receipt.commandId ? short(safe(receipt.commandId)) : missing,

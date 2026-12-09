@@ -45,6 +45,10 @@ describe('M2 delivery outlook of an accepted Run', () => {
     expect(en).toContain('Failed tests: 7 (first 2): a.test.ts > one; b.test.ts > two'); expect(en).toContain('… 5 more not listed');
     expect(tr).toContain('Başarısız testler: 7 (ilk 2)');
     expect(renderBriefLines(undefined, { ...result, deliveryOutlook: undefined, failedTests: undefined }, 'en').join('\n')).toContain('Delivery/landing receipt: not recorded');
+    // F-W5: a task not evaluated yet with no report record is still working: no "missing / unreadable" (EN/TR); an evaluated one without a report keeps it.
+    const working = { ...result, deliveryOutlook: undefined, failedTests: undefined, evaluation: { verdict: 'pending' as const } };
+    expect(renderBriefLines(undefined, working, 'en')).toContain('No final report yet (the Run is still working).'); expect(renderBriefLines(undefined, working, 'tr')).toContain('Henüz son rapor yok (iş hâlâ çalışıyor).');
+    expect(renderBriefLines(undefined, working, 'en').join('\n')).not.toContain('missing / unreadable'); expect(en).toContain('Final report claim missing / unreadable');
     // A5 #16, B4 F5: a delivered task shows its settled receipt once, without the candidate step or the "not proven" caveat (EN + TR).
     const candidate = { state: 'integrated' as const, commandId: 'cand', targetRef: null, commit: null }, delivered = { state: 'delivered' as const, commandId: 'dlv', targetRef: 'refs/deckent/deliveries/x', commit: 'c'.repeat(40) };
     const landed = { ...result, deliveryOutlook: undefined, failedTests: undefined, runDelivery: { ...delivered, receipts: [candidate, delivered] } } as never;

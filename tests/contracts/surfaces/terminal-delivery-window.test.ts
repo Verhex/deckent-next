@@ -416,9 +416,10 @@ describe('delivery window on the real Workline', () => {
     expect(frame(h)).not.toContain(WORDS.adoptHints); // no adoption targets configured: no branch choice at all
     // B5 F10: the delivered result is the card's own read-only pane: typing stays in the composer while it shows; Ctrl+O, then Enter closes it.
     await press(h, 'after'); expect(frame(h)).toContain('after'); expect(frame(h)).toContain(windowTitle); expect(frame(h)).toContain('INPUT-FOCUS'); await press(h, CTRL_U);
-    await press(h, CTRL_O, h.armMs + 60); await press(h, '\r', 100);
-    expect(frame(h)).not.toContain(windowTitle); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
-    await press(h, '/deliver\r', 150);
+    // F-W4: behind the composer the pane names no keys of its own (no "Enter/Esc close"), and a slash command typed now runs: the pane steps aside for it.
+    expect(frame(h)).not.toContain(WORDS.doneHints); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
+    await press(h, '/tasks\r', 150); await until(() => frame(h).includes(EN.live!.tasksTitle), '/tasks shows at once'); expect(frame(h)).not.toContain(windowTitle);
+    await press(h, ESC, 100); await press(h, '/deliver\r', 150);
     await until(() => frame(h).includes(WORDS.none), 'nothing more to deliver'); // a task delivered in this session is never offered again
   });
 
@@ -511,7 +512,7 @@ describe('delivery window on the real Workline', () => {
     await type(h, 'x', () => asked, 'set-aside pending');
     await type(h, ESC, () => !frame(h).includes(windowTitle), 'closed while setting aside');
     await type(h, '/deliver\r', () => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'reopened');
-    letGo(); await until(() => setAside && frame(h).includes(WORDS.doneHints), 'reopened window shows the set-aside');
+    letGo(); await until(() => setAside && squeeze(frame(h)).includes(squeeze('Set aside: ORDER-TASK')), 'reopened window shows the set-aside'); // F-W4: read-only behind the composer, no keys of its own
     expect(h.calls.filter(call => call === 'dismiss:r/task')).toHaveLength(2); expect(frame(h)).toContain(windowTitle); expect(frame(h)).not.toContain(WORDS.hints);
     expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
     // M1 round 7/8: a refocus through /deliver without Esc is the same opening, so the set-aside's own result closes that window (and its lane row).
@@ -820,7 +821,8 @@ describe('delivery window on the real Workline', () => {
     await type(written, 'r', () => squeeze(frame(written)).includes(squeeze(`Recorded as written into your files for this Attempt (no commit): command ${writtenId}.`)), 'r shows the files record');
     expect(squeeze(frame(written))).not.toContain(squeeze(`commit ${COMMIT.slice(0, 12)} at ${REF}`)); expect(unknownShown(written)).toBe(true); expect(written.calls).not.toContain('replay');
     await type(written, 'y', () => frame(written).includes('Written into your files'), 'its y settles it');
-    expect(written.calls.filter(call => call === 'publish')).toHaveLength(1); expect(frame(written)).toContain(WORDS.doneHints);
+    expect(frame(written)).toMatch(/^[│┃ ]*deckent task integration-rollback --scope s --run \S+ --task \S+ *[│┃]? *$/mu); // F-W10: the rollback command is one unbroken row
+    expect(written.calls.filter(call => call === 'publish')).toHaveLength(1); expect(frame(written)).not.toContain(WORDS.doneHints); // F-W4: the result pane waits read-only behind the composer
   });
 
   it('the suggested command keeps every hostile identity one shell word and runs no side command (Astra 2543 P1)', () => {
@@ -838,6 +840,13 @@ describe('delivery window on the real Workline', () => {
     expect(argv).toEqual(['task', 'integration-adopt', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task, '--attempt', hostile.attempt,
       '--generation', '1', '--layout-revision', hostile.layout, '--command-id', 'adopt-1', '--delivery-command-id', "d'1 $(x)", '--target', hostile.target,
       '--verification-run', 'v-1']);
+    // F-W10: a files delivery's rollback command is its own word-wrapped row, each identity one shell word; the sentence row above it wraps between words too.
+    const files = deliveryLines({ target: { key: 'k', scopeId: hostile.scope, runId: hostile.run, taskId: hostile.task, title: 'ORDER-TASK' } as never, stage: { kind: 'delivered' }, selected: 0, adopted: null,
+      delivered: { ref: REF, commit: COMMIT, commandId: 'terminal-delivery-1', application: 'working-tree' } } as never, WORDS);
+    const back = files.find(row => row.spans.map(part => part.text).join('').startsWith('deckent task integration-rollback'))!;
+    expect(back.exact).toBeUndefined(); expect(files.some(row => row.exact && row.spans.some(part => part.text.includes('terminal-delivery-1')))).toBe(false);
+    expect(execFileSync('sh', ['-c', back.spans.map(part => part.text).join('').replace(/^deckent /u, "printf '%s\\n' ")], { encoding: 'utf8' }).trimEnd().split('\n'))
+      .toEqual(['task', 'integration-rollback', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task]);
     expect(existsSync(marker)).toBe(false);
     expect(shellWord('refs/heads/main')).toBe('refs/heads/main'); expect(shellWord("a'b")).toBe(`'a'\\''b'`);
   });

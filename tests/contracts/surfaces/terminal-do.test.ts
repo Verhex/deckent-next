@@ -66,6 +66,8 @@ it.each(['y', 'n'])('/do preserves the rich-terminal intent; the actual approval
   expect(view.stdout.frame).toContain('UNCOMMITTED. STARTS FROM LAST COMMIT');
   expect(decisions).toEqual([]); expect(plans).toHaveLength(1); expect(plans[0]!.intent).toBe('Prepare purchase api_key=[REDACTED]');
   expect(history).toEqual(['/do Prepare purchase api_key=[REDACTED]']);
+  // F-W2: the card's title names its origin, and the /do request stands in the conversation as the person's message (redacted like history).
+  expect(view.stdout.frame).toContain('Approval needed · plan from /do'); expect(view.stdout.text).toContain('│ you\n│ /do Prepare purchase api_key=[REDACTED]'); expect(view.stdout.text).not.toContain('sk-fixture');
   // R9f: the card's preview adds only what its summary does not say (criteria here); budget, scope and the plan header stay out.
   expect(view.stdout.frame).not.toContain('no total Run spending limit is enforced'); expect(view.stdout.frame).not.toContain('Plan for Run r');
   if (process.env.DECKENT_L1_FRAME_PROOF) appendFileSync(process.env.DECKENT_L1_FRAME_PROOF, `\n## DO approval ${key}\n${view.stdout.frame}\n`);
@@ -213,7 +215,7 @@ it('a cancellation crossing an already-started admission does not hide its retur
   await settle(40); view.stdin.write('/do Prepare purchase\r'); await until(() => view.stdout.frame.includes('PLANNING'), 'handoff');
   await settle(40); view.stdin.write('\u0003'); await until(() => signal?.aborted === true, 'local cancellation');
   release!({ ...pending, run, proposal: { ...pending.proposal, status: 'accepted', reason: null, approval: null } });
-  await until(() => view.stdout.text.includes('Run r admitted. Follow /tasks or /monitor.'), 'returned admission remains visible');
+  await until(() => view.stdout.text.includes('Work started (Run r).'), 'returned admission remains visible');
 });
 const HERE = { title: 'RUN HERE?', effect: 'NO DELIVERY CARD', run: 'RUN-HERE-ROW', setup: 'SETUP-ROW', cancel: 'CANCEL-ROW', noWorkers: 'NEEDS GIT', noModel: 'NO MODEL: use /model', prompt: 'choose', cancelled: 'NOT RUN',
   changed: 'CHANGED {files}', unchanged: 'UNCHANGED', unread: 'UNREAD' };
@@ -354,6 +356,7 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
   expect(view.stdout.frame).toContain('Proposed by the AI'); expect(view.stdout.frame).not.toContain('WAITING 2/3');
   // B5 F4: the same plan card /do opens: the plan's own summary as the sentence, no tool framing.
   expect(view.stdout.frame).toContain('Plan · tasks: 1'); expect(view.stdout.frame).not.toMatch(/tool propose_work|not classified by the tool/);
+  expect(view.stdout.frame).toContain('Approval needed · plan from your chat request'); // F-W2: the title names the origin
   for (const line of packageReview) expect(view.stdout.frame.split(line)).toHaveLength(2);
   expect(view.stdout.frame).toContain('Yes, once');
   await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);

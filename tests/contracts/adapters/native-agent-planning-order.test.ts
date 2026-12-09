@@ -105,6 +105,11 @@ async function recording(cli: Cli, mode: string) {
   }
   if (mode === 'no-final') wire.splice(terminalIndex, 1);
   if (mode === 'missing-finish') wire.pop();
+  // B6: Codex says something after the plan tool's result before its plan (interim, then the plan), or only the interim (no plan message).
+  if (cli === 'codex' && (mode === 'interim' || mode === 'interim-only')) {
+    const interim = structuredClone(wire[terminalIndex]); interim.item.id += '-interim'; interim.item.text = 'Preparing the plan now.';
+    if (mode === 'interim-only') wire.splice(terminalIndex, 1, interim); else wire.splice(terminalIndex, 0, interim);
+  }
   if (mode === 'second-message') {
     const second = structuredClone(wire[terminalIndex]);
     if (cli === 'codex') second.item.id += '-another'; else second.message.id += '-another';
@@ -355,7 +360,7 @@ async function replay(cli: Cli, mode: string) {
     expect(body.mock.calls[0]?.[1]).not.toBe(draft);
   }
   return { proposals, deltas, earlyDeltas, responses, preparations, reads, deliveries: delivery.mock.calls.length, selected: retained! && extract(retained), draft,
-    failure, reason, check, selectedMessage: terminalCheck.mock.calls[0]?.[1].messageId };
+    failure, reason, check, selectedMessage: terminalCheck.mock.calls[0]?.[1].messageId, refusal: planning.refusal };
 
 }
 it('binds K1 preparation to the recorded terminal message and finalizes the exact recorded draft on both drivers', async () => {
@@ -403,6 +408,12 @@ it('publishes the recorded early Codex answer as ordinary chat and selects only 
   expect(result.earlyDeltas.join('')).toBe(early.text);
   expect(result.selectedMessage).toBe(terminal.id);
   expect(result.selected).toBe(draft);
+  // B6: past the result, the plan is the turn's last message read at turn end: an interim message before it gives way; an interim alone is
+  // refused with its own cause (no plan line), never taken as the plan.
+  const planned = await replay('codex', 'interim');
+  expect(planned.selected).toBe(draft); expect(planned.responses).toBe(1); expect(planned.refusal).toBeNull();
+  const alone = await replay('codex', 'interim-only');
+  expect(alone).toMatchObject({ reason: 'stale-terminal', refusal: 'terminal-no-plan-line', responses: 0 }); expect(alone.proposals).toHaveLength(0);
 });
 
 it('refuses an earlier cached tool result at the bridge before it can reach the active planning turn', async () => {

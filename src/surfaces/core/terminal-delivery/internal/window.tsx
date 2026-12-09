@@ -33,7 +33,7 @@ export interface DeliveryWindowLabels {
   /** BeUser M-25: an already-delivered task in the /deliver list (`{title}`), and the adoption step with no adoption target configured. */
   readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
-  readonly whereFiles: string; readonly confirmFiles: string; readonly deliveredFiles: string; readonly summaryWritten: string; readonly setAside: string; readonly nextConflictFiles: string;
+  readonly whereFiles: string; readonly confirmFiles: string; readonly deliveredFiles: string; readonly rollbackFiles: string; readonly summaryWritten: string; readonly setAside: string; readonly nextConflictFiles: string;
   /** L1c (owner "güncel hâle göre yeniden yap sunar"): the `r` hint of a working-tree conflict whose task request the Run recorded. */ readonly redoFiles: string;
   /** BeUser M-33: the x hint, the set-aside summary, a set-aside row in /deliver (`{title}`) and the brought-back summary. */
   readonly dismissHint: string; readonly dismissed: string; readonly dismissedTitle: string; readonly restored: string;
@@ -589,8 +589,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       }} />
   </WindowOpeningContext.Provider> : null;
   // DW: a result whose command is held says so in the strip (its outcome is not known), not "awaiting delivery".
-  const pending = [...entries.current.values()].filter(entry => !entry.settled).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, ...(entry.uncertain ? { unknown: true as const } : {}) }));
-  return { available: Boolean(port && labels), open, element, visible: visible !== null, pending, candidates: (runs: readonly RunView[]) => {
+  const pending = [...entries.current.values()].filter(entry => !entry.settled).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain ? { unknown: true as const } : {}) }));
+  return { available: Boolean(port && labels), open, element, visible: visible !== null, pending,
+    /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
+    closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, candidates: (runs: readonly RunView[]) => {
     // The first view of a Run wins (callers pass the fresh read model first); a task delivered in this session is never offered again.
     const fresh = new Map<string, RunView>();
     for (const run of runs) {
@@ -756,7 +758,13 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     }
   }
   if (stage.kind === 'working' || stage.kind === 'adopting') rows.push(line(stage.kind === 'working' ? labels.working : labels.adopting, { role: 'accent' }));
-  if (delivered) rows.push(exact(fillTemplate(preview?.workingTree || delivered.application === 'working-tree' ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId, scope: target.scopeId, run: shortId(target.runId), task: target.taskId }), { role: 'success' })); // A5 #12: the Run's 8-character head
+  if (delivered) {
+    const files = preview?.workingTree || delivered.application === 'working-tree';
+    // F-W10: both rows wrap between words, so the delivery command id and the ids of the rollback command (its own line) never break across rows.
+    rows.push(line(fillTemplate(files ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId }), { role: 'success' }));
+    // A5 #12: the Run's 8-character head; each identity is one shell word (Astra 2543 P1).
+    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: shellWord(target.scopeId), run: shellWord(shortId(target.runId)), task: shellWord(target.taskId) }), { role: 'success' }));
+  }
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {
     rows.push(line(adoption ? labels.heldAdopt : fillTemplate(labels.adoptPrompt, { commit: delivered.commit.slice(0, 12) }), { bold: true }));

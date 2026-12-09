@@ -5,7 +5,7 @@ import type { StandingScope } from '#surfaces/core/terminal-kit/index.js';
 /** Terminal projection of an approval record returned by the runtime approval application (display fields only). */
 export interface WorklineApproval {
   readonly packageReview?: boolean;
-  /** B5 F4: a chat proposal's Run plan card (framed like /do's). */ readonly plan?: true;
+  /** B5 F4: a Run plan card: `true` from a chat proposal, 'do' from /do (F-W2: its title names which). */ readonly plan?: true | 'do';
   readonly approvalId: string;
   readonly runId: string;
   readonly taskId: string;

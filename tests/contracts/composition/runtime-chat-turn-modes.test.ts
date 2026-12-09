@@ -89,6 +89,8 @@ describe.skipIf(process.platform !== 'linux')('permission modes through the runt
     const refused = await routed.call('write_file', { path: 'src/routed.ts', content: 'export const routed = 1;\n' });
     // The OpenAI-chat adapter rejects a call to an undeclared tool as an invalid response before the loop (the loop's own AGENT_TOOL_NOT_OFFERED is the next line of defence).
     expect(refused).toMatchObject({ card: false, result: { finish: 'error', toolCalls: 0 } }); expect(String((refused.result as { note: string }).note)).toContain('No tool call ran');
+    // F-R1: a refused routed turn is never a dead end: after its cause, one next step names /do with the person's request, on its own line.
+    expect(String((refused.result as { note: string }).note)).toMatch(/No tool call ran\.?\nTo plan it as a worker task, run:\n\/do go$/u);
     await expect(readFile(join(routed.project, 'src/routed.ts'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(routed.rows("SELECT state FROM effect_intents WHERE target_kind='workspace-file'")).toEqual([]);
   }, 90_000);

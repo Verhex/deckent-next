@@ -51,6 +51,8 @@ export interface RuntimeChatTurnHost {
   /** B1: one-time decision capabilities of the running turns' cards (service memory; every decision of this service reads them). */ readonly decisions: TurnDecisionCapabilities; readonly answers: SessionApprovalAnswers;
   /** alpha.64 B: the service's plan application `propose_work` runs (the CLI host binds it; absent: the tool is not offered). */ readonly planWork?: PlanServiceRun; /** The proposal card and choice views the CLI host lends (absent: the proposal tools answer unavailable). */ readonly proposalViews?: () => Promise<AgentProposalViews>;
   readonly planSameTurn?: CreateServiceSameTurnPlanning;
+  /** B6: a same-turn plan that ended unsettled, for the service log (ids and the recorded reason only; never model content). */
+  readonly onPlanningRefused?: (event: Readonly<{ turnId: string; invocationId: string | null; reason: string | null }>) => void;
   readonly signRefusalTarget?: (target: { readonly installationId: string; readonly companyId: string; readonly scopeId: string;
     readonly invocationId: string; readonly reference: NonNullable<ChatTurnCommand['reference']>; readonly descriptor: ModelInvocationContentDescriptor },
     authority: import('#platform/index.js').IntegrityAuthority) => NonNullable<Extract<import('#domain/index.js').AuditSubject, { kind: 'access-refusal-summary' }>['target']['identity']>;
@@ -61,10 +63,10 @@ export type PlanServiceRun = (root: string, input: BrainPlanCommand, options: Co
   checkPackageCard?: import('#engine/index.js').RunPackageCardCheck) => Promise<RunPlanningResult>;
 export function createRuntimeChatTurnHost(model: RuntimeModelInvocationHost, signal: AbortSignal, scratch = createScratchActivity(),
   fetchTransport: HttpFetchTransport = SYSTEM_FETCH_TRANSPORT, shellSandboxes: ShellSandboxFactory = shippedShellSandboxes, mcpMaxServers?: number, nativeAgent?: NativeChatRuntime, planWork?: PlanServiceRun, proposalViews?: () => Promise<AgentProposalViews>, planSameTurn?: CreateServiceSameTurnPlanning,
-  signRefusalTarget?: RuntimeChatTurnHost['signRefusalTarget']): RuntimeChatTurnHost {
+  signRefusalTarget?: RuntimeChatTurnHost['signRefusalTarget'], onPlanningRefused?: RuntimeChatTurnHost['onPlanningRefused']): RuntimeChatTurnHost {
   void shellSandboxCapabilities(globalStateRoot()); // Start once with the service; turns await the same bounded observation (BWRAP-SELECT: launcher under the global state root).
   return Object.freeze({ model, ...(nativeAgent ? { nativeAgent } : {}), ...(planWork ? { planWork } : {}),
-    ...(signRefusalTarget ? { signRefusalTarget } : {}), ...(planSameTurn ? { planSameTurn } : {}), ...(proposalViews ? { proposalViews } : {}), signal, running: new Map(), scratch, fetchTransport, shellSandboxes, mcp: new McpClientPool(signal, mcpMaxServers ? { maxServers: mcpMaxServers } : {}), decisions: createTurnDecisionCapabilities(), answers: new SessionApprovalAnswers(signal) });
+    ...(signRefusalTarget ? { signRefusalTarget } : {}), ...(onPlanningRefused ? { onPlanningRefused } : {}), ...(planSameTurn ? { planSameTurn } : {}), ...(proposalViews ? { proposalViews } : {}), signal, running: new Map(), scratch, fetchTransport, shellSandboxes, mcp: new McpClientPool(signal, mcpMaxServers ? { maxServers: mcpMaxServers } : {}), decisions: createTurnDecisionCapabilities(), answers: new SessionApprovalAnswers(signal) });
 }
 /** v30: a running turn's steered lines; `closed` once the loop ended, so a later line is `not-running` (never accepted and lost). `room`: the
  * result bytes the steer ids may take — a line is accepted only while every accepted id still fits it, returned whole (Astra 2882). */
@@ -424,7 +426,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         if (fresh?.localize) return { status: 'failed', state: 'unknown', diagnosis: fresh.localize(language).message };
         if (!outcome) return { status: 'failed', state: 'pending' };
         if (outcome.state !== 'responded') {
-          if (sameTurn?.planning.active) return { status: 'failed', state: 'BRAIN_SAME_TURN_REFUSED' };
+          if (sameTurn?.planning.active) {
+            // B6: a message over the per-message cap ends planning with its own cause (the plan was longer than this turn allows).
+            if (outcome.state === 'rejected' && outcome.evidence.reason === 'response-limit' && sameTurn.planning.pin) sameTurn.planning.abandon(sameTurn.planning.pin, 'output-truncated');
+            return { status: 'failed', state: 'BRAIN_SAME_TURN_REFUSED' };
+          }
           const evidence = outcome.state === 'rejected' || outcome.state === 'unknown' ? outcome.evidence : null;
           const retainedDiagnosis = await subscriptionDiagnosis();
           // A provider quota rejection of the CLI subscription keeps its typed reason (the tool-call limit does not replace it).
@@ -602,14 +608,19 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       admission: agentTurnAdmission(chat.maxCompletionTokens, context.config.service.inputMaxBytes, chat.compactionThresholdTokens), fullAccess,
       approverNoteMaxChars: context.config.approvals.approverNoteMaxChars }, store, ports);
     steer.closed = true; // a replayed turn never ran the loop: its stored ids answer, nothing is accepted now
-    // D1 (owner 245): a routed change whose same-turn plan failed is never a silent dead end: one deterministic line names /do with the request.
+    // D1 (owner 245) and F-R1: a routed turn whose same-turn plan failed, or that ended in an error or with no answer, is never a dead end: after
+    // its cause, one next step names /do with the plan's request, else the person's own last message.
     const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
-    if (unplanned && !channel.signal.aborted) channel.emit({ kind: 'text', text: `${t('brain.sameTurn.refusedDo', { request: unplanned.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language)}\n` });
+    if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
+    const asked = [...command.messages].reverse().find(message => message.role === 'user')?.content;
+    const doRequest = unplanned ?? (routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) && typeof asked === 'string' ? asked : null);
+    const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: doRequest.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language) : null;
     await channel.drained();
     const answer = result.answer;
     const answerBytes = answer === null ? 0 : Buffer.byteLength(answer, 'utf8');
     const policyRecorded = await flushPolicy?.(); flushPolicy = null;
-    const note = policyRecorded === false ? [t('agent.policyTurn.auditFailed', {}, language), result.note].filter(Boolean).join(' ') : result.note;
+    const said = policyRecorded === false ? [t('agent.policyTurn.auditFailed', {}, language), result.note].filter(Boolean).join(' ') : result.note;
+    const note = nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
     // The answer came as text events; the result repeats it only while the whole serialized result (JSON escaping included) fits the delivery.
     const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, note, rounds: result.rounds, toolCalls: result.toolCalls,
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),

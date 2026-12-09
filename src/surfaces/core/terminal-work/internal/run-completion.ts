@@ -21,7 +21,8 @@ export function runParkText(run: RunView, labels: JobWindowLabels, denied: reado
   return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...refusals, ...causes, next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
-export function runCompletionText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string {
+/** `cards`: this terminal opens an awaiting delivery's card by itself (F-W3), so the line points at that card instead of /deliver. */
+export function runCompletionText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = [], cards = false): string {
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
   for (const task of run.tasks) {
     if (task.phase === 'accepted') counts.accepted++;
@@ -44,8 +45,9 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels, denied:
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { ...counts, patch: counts.patch > 0 ? fillTemplate(labels.deliveryPatch, { patch: counts.patch }) : '' })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
-    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
+    // F-W6: only the counts that are not zero (a long all-counts line wrapped as "unknown\n 0").
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(labels.deliveryCounts, { parts: (['none', 'patch', 'awaiting', 'unknown'] as const).filter(part => counts[part] > 0).map(part => fillTemplate(labels.deliveryParts[part], { count: counts[part] })).join(', ') })] : counts.unknown > 0 ? [fillTemplate(labels.deliveryUnknown, { unknown: counts.unknown, run: shortId(run.runId) })] : []),
+    ...(counts.patch + counts.awaiting > 0 ? [fillTemplate(cards && counts.patch === 0 ? labels.deliveryCard : labels.deliveryNext, { run: shortId(run.runId) })] : [])].join('\n');
 }
 
 /** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */
@@ -58,7 +60,8 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
   /** A5 #11: the Run is settled for the conversation (its completion or failure park was said); the /do window of that Run steps aside. */
   readonly onSettled?: (runId: string) => void;
   /** A5 #14: the worker calls this terminal denied for a Run, named with its park. */
-  readonly denied?: (runId: string) => readonly Readonly<{ tool: string; approvalId: string }>[] }) {
+  readonly denied?: (runId: string) => readonly Readonly<{ tool: string; approvalId: string }>[];
+  /** F-W3: an awaiting delivery opens its own card in this terminal. */ readonly deliveryCards?: boolean }) {
   const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number; parkedSince?: number }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
@@ -73,7 +76,7 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       const terminal = run.state.kind === 'terminal';
       if (terminal && !record.terminal && !record.notified && input.labels) {
         record.notified = true;
-        input.push([systemSummaryEntry(runCompletionText(run, input.labels, input.denied?.(run.runId))),
+        input.push([systemSummaryEntry(runCompletionText(run, input.labels, input.denied?.(run.runId), input.deliveryCards)),
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
         input.onSettled?.(run.runId);
       }

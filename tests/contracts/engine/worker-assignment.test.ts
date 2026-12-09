@@ -184,9 +184,9 @@ it('the approval card shows the assigned worker, its effort and the list positio
   // F2-12: the head names the worker; how it was chosen (reasoning level, list, choice) stands under the details.
   expect(en).toContain('worker: claude-fable-5-2 (claude-cli-subscription)'); expect(en).toContain('chosen with reasoning level high · the first model on the design-task list that can run here');
   expect(en.indexOf('chosen with')).toBeGreaterThan(en.indexOf('Details:'));
-  expect(en).toContain('skipped before it: 1 listed model(s) that cannot run here'); expect(en).not.toMatch(/deep@4|WORKER_MODEL_NOT_ACTIVE|claude-opus-5-5/u); // A5 #12
+  expect(en).not.toContain('skipped before it'); expect(en).not.toMatch(/deep@4|WORKER_MODEL_NOT_ACTIVE|claude-opus-5-5/u); // A5 #12; F-W2: no count that names no model or reason
   expect(tr).toContain('işçi: claude-fable-5-2 (claude-cli-subscription)'); expect(tr).toContain('seçim: akıl yürütme düzeyi high · design iş listesinde burada çalışabilen ilk model');
-  expect(tr).toContain('ondan önce atlananlar: listede burada çalışamayan 1 model');
+  expect(tr).not.toContain('ondan önce atlananlar');
   // A pinned task's card is byte-identical to before: no worker line.
   const pinned = graph('coding', input({ model: { channelId: standard.channel, modelId: 'claude-fable-5-2', auxiliaryModelIds: [] } }));
   const pinnedExecution = await resolveWorkerEffortExecution(pinned, registry(), reader, validation, compiler, context());

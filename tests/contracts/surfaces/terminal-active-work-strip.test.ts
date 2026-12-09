@@ -40,6 +40,10 @@ describe('active work items (pure projection)', () => {
     }
     const expired = activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 10, runs: [], active: { commandId: 'expired-request', title: 'x', phase: 'waiting', sinceMs: 0, expiresAtMs: 5 } });
     expect(expired[0]!.state).toBe(EN.activeWork!.expired);
+    // F-W6: a finished Run whose delivery row is listed is not counted again (one Run, no "+1 more"); an unfinished one stays.
+    const delivering = activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 100_000, active: null, deliveries: [{ key: 'd', title: 'DELIVER-DONE', sinceMs: 1, runId: 'a' }],
+      runs: [{ run: run(COMPLETED, { phase: 'accepted', title: 'DONE' }, 'a'), sinceMs: 1 }, { run: run(RUNNING, { phase: 'evaluating', title: 'EVAL' }, 'b'), sinceMs: 2 }] });
+    expect(delivering.map(item => item.title)).toEqual(['DELIVER-DONE', 'EVAL']);
     expect(activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 0, runs: [], active: null })).toEqual([]);
   });
 
