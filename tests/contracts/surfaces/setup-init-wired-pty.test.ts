@@ -137,7 +137,8 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     expect(run.output.indexOf('Language: applied', permissions)).toBeGreaterThan(permissions);
     expect(run.output.indexOf('Who uses this installation: applied')).toBeGreaterThan(run.output.indexOf('Language: applied', permissions));
     const summary = screen(run.output);
-    for (const line of ['1. Language · done', '6. Permissions · done', '3. Folder and scope · done', '5. Who uses this installation · done', '7. Starting permissions · done',
+    // Walk A6 4 (E-2): what this run applied reads "applied", never "already".
+    for (const line of ['1. Language · applied', '6. Permissions · applied', '3. Folder and scope · done', '5. Who uses this installation · applied', '7. Starting permissions · done',
       '9. Final check · check ran']) expect(summary).toContain(line);
     for (const result of ['Permissions: applied', 'Language: applied', 'Who uses this installation: applied', 'Starting permissions: applied']) expect(summary).toContain(result);
     for (const title of ['Model connection', 'Worker image', 'Execution environment', 'Project instructions', 'First work kind', 'Worker pool']) expect(summary).not.toContain(title);

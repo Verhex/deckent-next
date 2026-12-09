@@ -21,6 +21,6 @@ it.each([['applied', 'applied', 'Your management rights are given.'], ['conflict
   shown.length = 0; applied.length = 0;
   const executing = { assertPerson: async () => {}, execution: async (digest: string) => { applied.push(digest); return { status: status === 'applied' ? 'upgraded' : status }; } } as unknown as OnboardingPort;
   expect(await guideScreen(execution, 'execution', executing, { locale: 'en' })).toBe(outcome);
-  expect(applied).toEqual(['e'.repeat(64)]); expect(shown[0]!.join('\n')).toContain('lets AI identity host/mcp/1000'); expect(shown[0]!.join('\n')).not.toContain('first-run-mcp'); // walk B2: no internal rule ids
+  expect(applied).toEqual(['e'.repeat(64)]); expect(shown[0]!.join('\n')).toContain('the AI identity host/mcp/1000 may reserve and start work in s'); expect(shown[0]!.join('\n')).not.toContain('first-run-mcp'); // walk B2: no internal rule ids
   expect(shown.at(-1)!.join('\n')).toContain(status === 'applied' ? 'Execution permissions added: s.' : 'Policy changed; preview again: deckent policy upgrade --template current --only ai-execution --scope s --preview');
 });
