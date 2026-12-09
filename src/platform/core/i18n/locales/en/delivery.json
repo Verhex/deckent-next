@@ -49,7 +49,7 @@
   "delivery.risk.size.large": "large",
   "delivery.flag.acceptance-unverified": "accepted by a person, not a check; look over the result",
   "delivery.flag.evidence-not-independent": "proof only from the worker; check it yourself",
-  "delivery.flag.model-not-verified": "model that did it not confirmed",
+  "delivery.flag.model-not-verified": "the CLI did not name the model; usually no action",
   "delivery.flag.worker-checks-failed": "some worker checks failed; see which first",
   "delivery.flag.verification-missing": "deckent did not test it; try it first",
   "delivery.flag.verification-not-accepted": "deckent's check failed; look before delivering",

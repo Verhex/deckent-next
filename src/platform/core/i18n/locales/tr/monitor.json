@@ -40,7 +40,7 @@
   "cli.worker.model.unexpected": " · beyan edilmemiş kullanılan modeller: {models}",
   "cli.worker.model.verdict.verified": "doğrulandı",
   "cli.worker.model.verdict.substituted": "İKAME EDİLDİ (beyan edilmemiş model; deneme kabul edilmez)",
-  "cli.worker.model.verdict.unverified": "doğrulanmadı",
+  "cli.worker.model.verdict.unverified": "doğrulanmadı (CLI hangi modelin çalıştığını bildirmedi)",
   "cli.worker.model.verdict.pending": "bekliyor",
   "cli.worker.model.verdict.start-name-matched": "başlangıç adı eşleşti (katalogdaki bildirilen ad; model başına kullanım bildirilmedi)",
   "cli.worker.model.verdict.provider-chosen": "model seçimi sağlayıcıya bırakıldı ({provider}); başlangıç adı bilgi olarak kaydedildi",
@@ -298,5 +298,5 @@
   "monitor.legend.installOff": "kapalı ya da ulaşılamıyor: erişilemeyen ya da reddedilen kurulum, durmuş servis, kullanılmayan profil",
   "monitor.diagnostic.modelRolesPending": "Yeni model: rol bekliyor ({count}); siz rol verene kadar kademeli hiçbir rol onu kullanamaz",
   "monitor.action.modelRolesPending": "Rol vermek için: deckent models roles",
-  "cli.worker.model.unverifiedReason": " · istenen model {model}; kullanıldığı doğrulanamadı"
+  "cli.worker.model.unverifiedReason": " · istenen model {model}; CLI hangi modelin çalıştığını bildirmedi, deckent bunu doğrulayamaz (sonuç yanlış görünmüyorsa yapacak bir şey yok)"
 }

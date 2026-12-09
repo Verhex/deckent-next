@@ -40,7 +40,7 @@
   "cli.worker.model.unexpected": " · undeclared models used: {models}",
   "cli.worker.model.verdict.verified": "verified",
   "cli.worker.model.verdict.substituted": "SUBSTITUTED (undeclared model; attempt not accepted)",
-  "cli.worker.model.verdict.unverified": "unverified",
+  "cli.worker.model.verdict.unverified": "not confirmed (the CLI did not report which model ran)",
   "cli.worker.model.verdict.pending": "pending",
   "cli.worker.model.verdict.start-name-matched": "start name matched (the catalog's reported name; no per-model usage reported)",
   "cli.worker.model.verdict.provider-chosen": "model choice left to the provider ({provider}); start name recorded as information",
@@ -298,5 +298,5 @@
   "monitor.legend.installOff": "off or not reachable: an unreachable or refused install, a stopped service, an unused profile",
   "monitor.diagnostic.modelRolesPending": "New model: role pending ({count}); no tier-based role may use it until you assign one",
   "monitor.action.modelRolesPending": "To assign: deckent models roles",
-  "cli.worker.model.unverifiedReason": " · requested model {model}; its use could not be verified"
+  "cli.worker.model.unverifiedReason": " · requested model {model}; the CLI did not report which model ran, so deckent cannot confirm it (nothing to do unless the result looks wrong)"
 }

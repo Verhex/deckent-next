@@ -49,7 +49,7 @@
   "delivery.risk.size.large": "büyük",
   "delivery.flag.acceptance-unverified": "kontrolle değil, kişi kararıyla kabul edildi; sonuca göz at",
   "delivery.flag.evidence-not-independent": "kanıt yalnız işçiden; sonucu kendin kontrol et",
-  "delivery.flag.model-not-verified": "işi yapan model doğrulanmadı",
+  "delivery.flag.model-not-verified": "CLI modeli bildirmedi; çoğunlukla işlem gerekmez",
   "delivery.flag.worker-checks-failed": "işçinin bazı kontrolleri geçmedi; önce onlara bak",
   "delivery.flag.verification-missing": "deckent test etmedi; önce sen dene",
   "delivery.flag.verification-not-accepted": "deckent'in kontrolü geçmedi; bakmadan teslim etme",
