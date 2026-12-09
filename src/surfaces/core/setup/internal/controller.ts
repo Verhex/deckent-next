@@ -84,6 +84,9 @@ const errorCode = (error: unknown) => { const value = (error as { code?: unknown
 export function createSetupController(input: Readonly<{ context: SetupCommandContext; root: string; locale: Locale; observed: Observed; flags: SetupFlags }>) {
   const { context, root, flags } = input, later = new Set<string>(), postponed = new Set<string>(), results: SetupApplyResult[] = [];
   let locale = input.locale, observed = input.observed, values = unattendedAnswers(observed.observation, flags, true, observed.registry), note = '', pending: SetupStage | null = null;
+  // Walk A6 4: the Apply card's per-line results are printed right after the Apply, before any card that follows (the AI execution card).
+  let unshown: readonly string[] = [];
+  const showResults = () => { if (unshown.length) (context.stdout ?? process.stdout).write(`${unshown.join('\n')}\n`); unshown = []; };
   let executionOffered = false, executionNotice: ExecutionPermissionNotice | undefined, wrapApplyNote = false, pendingChoices: readonly ChoiceLine[] | null = null, shownChoices = '';
   const plan = () => planFor(observed, values);
   const canOfferExecution = () => !executionOffered && !!context.upgradePolicyTemplate && !!scopeId()
@@ -157,7 +160,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
         : await (context.applySetupStage ?? notWiredApply)(root, target, options).catch((error: unknown): SetupApplyResult => ({ stage: line.id, operation: target.operation!.id, status: 'refused', code: errorCode(error) })));
       said.push(note);
     }
-    note = said.join(' '); wrapApplyNote = true;
+    note = said.join(' '); wrapApplyNote = true; unshown = said;
   };
   const step = async (id: string): Promise<SetupWindowModel | null> => {
     const stage = activeStage(plan(), later), picked = choices(stage).find(choice => choice.id === id);
@@ -175,6 +178,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
       if (batch.digest !== shownChoices) return model();
       if (batch.lines.some(line => line.id === 'core:policy')) { pendingChoices = batch.lines; return null; }
       await applyChoices(batch.lines);
+      if (!canOfferExecution()) unshown = []; // the window that stays open shows them in its note
     }
     else {
       const target = applied(stage, scopeId());
@@ -192,8 +196,9 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     const stage = pending, lines = pendingChoices;
     pending = null; pendingChoices = null;
     if (lines) await applyChoices(lines);
-    else if (!stage) return await offerExecution() && !executionNotice?.interrupted;
+    else if (!stage) { showResults(); return await offerExecution() && !executionNotice?.interrupted; }
     else await settle(stage, await runForegroundStage(context, root, stage, scopeId(), locale));
+    showResults();
     await offerExecution();
     return !executionNotice?.interrupted;
   };

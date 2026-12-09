@@ -79,12 +79,16 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   return found?.state === 'done' ? t('setup.apply.applied', { stage }, locale) : t('setup.summary.state', { stage, state: stateLabel(found?.state ?? 'blocked', locale) }, locale);
 }
 
+const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageConfigured': 'setup.reason.languageApplied',
+  'setup.reason.profileConfigured': 'setup.reason.profileApplied', 'setup.reason.policyCurrent': 'setup.reason.policyApplied' };
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
   details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
-    lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${stageStateLabel(stage, locale)} · ${stageText(plan, stage.reason.code, stage.reason.params, locale)}`);
+    // Walk A6 4: a stage this run applied reads "applied", never "already set" (the engine reason is the observation's; only its words change here).
+    const now = stage.state === 'done' && apply.results.some(result => result.stage === stage.id && result.status === 'applied') ? APPLIED_NOW[stage.reason.code] : undefined;
+    lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${now ? t('setup.state.applied', {}, locale) : stageStateLabel(stage, locale)} · ${stageText(plan, now ?? stage.reason.code, stage.reason.params, locale)}`);
     if (stage.question && stage.state === 'needs-answer') lines.push(`   ? ${stageText(plan, stage.question.key, stage.question.params, locale)}`);
     const command = stageCommand(stage);
     if (command && stage.state !== 'done') lines.push(`   $ ${command}`);

@@ -428,6 +428,11 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(run.applied[0]!.operation!.input).toEqual({ scopeId: 'my-erp' });
     expect(chosen.outcome().plan.stages.filter(stage => ['core:language', 'core:profile', 'core:policy'].includes(stage.id)).every(stage => stage.state === 'done')).toBe(true);
     expect(chosen.model().rows.at(-1)).toBe('Permissions: applied; observed again. Language: applied; observed again. Who uses this installation: applied; observed again.');
+    // Walk A6 4: the per-line results are printed right after the Apply (before any card that follows), and the summary says "applied", never "already".
+    expect(run.out()).toContain('Permissions: applied; observed again.\nLanguage: applied; observed again.\nWho uses this installation: applied; observed again.\n');
+    const summary = renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results });
+    expect(summary).toContain('1. Language · applied · The language is set (English).'); expect(summary).toContain('5. Permissions · applied · The permissions are installed and current.');
+    expect(summary).not.toMatch(/already (set|current|saved)/u);
     // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied, said per line, and
     // a refused policy line leaves everything after it unapplied.
     const permissions = new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, SETUP_PERMISSIONS_FAMILY]);
