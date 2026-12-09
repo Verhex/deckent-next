@@ -821,6 +821,7 @@ describe('delivery window on the real Workline', () => {
     await type(written, 'r', () => squeeze(frame(written)).includes(squeeze(`Recorded as written into your files for this Attempt (no commit): command ${writtenId}.`)), 'r shows the files record');
     expect(squeeze(frame(written))).not.toContain(squeeze(`commit ${COMMIT.slice(0, 12)} at ${REF}`)); expect(unknownShown(written)).toBe(true); expect(written.calls).not.toContain('replay');
     await type(written, 'y', () => frame(written).includes('Written into your files'), 'its y settles it');
+    expect(frame(written)).toMatch(/^[│┃ ]*deckent task integration-rollback --scope s --run \S+ --task \S+ *[│┃]? *$/mu); // F-W10: the rollback command is one unbroken row
     expect(written.calls.filter(call => call === 'publish')).toHaveLength(1); expect(frame(written)).not.toContain(WORDS.doneHints); // F-W4: the result pane waits read-only behind the composer
   });
 
