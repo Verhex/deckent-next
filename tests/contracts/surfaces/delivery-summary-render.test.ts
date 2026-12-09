@@ -85,9 +85,11 @@ describe('renderDeliverySummary', () => {
         expect(text).not.toMatch(/\{\w+\}|delivery\./);
       }
       expect(renderDeliverySummary(summary({ risk: { class: 'other', workClass: null, protectedTarget: null, sizeBucket: null, flags: [...DELIVERY_RISK_FLAGS] } }), locale).join('\n')).not.toMatch(/delivery\./);
-      // R9q: the usual subscription-worker flags fit one risk line uncut, so each one's advice stays visible.
-      const usual = renderDeliverySummary(summary({ risk: { class: 'other', workClass: null, protectedTarget: null, sizeBucket: 'small', flags: ['evidence-not-independent', 'model-not-verified', 'verification-missing'] } }), locale).at(-2)!;
-      expect(usual.endsWith('…')).toBe(false); expect(usual).toContain(locale === 'en' ? 'try it first' : 'önce sen dene');
+      // R9q: the usual subscription-worker flags fit one risk line uncut at every change size, so each one's advice stays visible.
+      for (const sizeBucket of ['tiny', 'small', 'medium', 'large'] as const) {
+        const usual = renderDeliverySummary(summary({ risk: { class: 'other', workClass: null, protectedTarget: null, sizeBucket, flags: ['evidence-not-independent', 'model-not-verified', 'verification-missing'] } }), locale).at(-2)!;
+        expect(usual.endsWith('…')).toBe(false); expect(usual).toContain(locale === 'en' ? 'try it first' : 'önce sen dene');
+      }
     }
     const provider = renderDeliverySummary(summary({ model: { state: 'available', requested: { channelId: 'cursor', modelId: 'm' }, verdict: 'provider-chosen' } }), 'en').join('\n');
     expect(provider).toContain('left to the provider (cursor)');
