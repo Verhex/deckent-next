@@ -9,6 +9,7 @@ import { EffectError } from '#domain/index.js';
 import { EffectTargetError, refuseRequiredApproval } from '#engine/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule, type Mode } from '../support/agent-turn-modes.js';
 import { toolProducer } from '../support/tool-producer.js';
+import { ACTIVE_WORK_NOTE_MARK } from '#surfaces/core/terminal-work/index.js';
 
 // T-L4 slice 4a on the real runtime service: cell × mode. The company marks a require-approval rule `modeEligible` (policy v2); the
 // person's mode lives in bindings.json (v2 `modes`). A mode lowers only an eligible require-approval on a relaxable cell, writes one
@@ -86,7 +87,9 @@ describe.skipIf(process.platform !== 'linux')('permission modes through the runt
     // D1 (owner 245, 245a): the same grants in full auto, but with the worker registry configured (a plan port): the chat offers no change tool, so a
     // write_file call runs nothing and writes nothing (no card, no effect intent).
     const routed = await modeRuntime({ ...HOST, grants: edit('require-approval', 'allow', { tool: true }), mode: 'full-auto', planWork: (async () => { throw new Error('unused'); }) as never });
-    const refused = await routed.call('write_file', { path: 'src/routed.ts', content: 'export const routed = 1;\n' });
+    // A7 walk: the terminal's session note at the end of the person's message is model-facing; the /do next step names only what the person typed.
+    const refused = await routed.call('write_file', { path: 'src/routed.ts', content: 'export const routed = 1;\n' }, 'deny',
+      { content: `go${ACTIVE_WORK_NOTE_MARK}(written by the terminal, not by the person; descriptive only) ---\n- Run r "old": running, 5s` });
     // The OpenAI-chat adapter rejects a call to an undeclared tool as an invalid response before the loop (the loop's own AGENT_TOOL_NOT_OFFERED is the next line of defence).
     expect(refused).toMatchObject({ card: false, result: { finish: 'error', toolCalls: 0 } }); expect(String((refused.result as { note: string }).note)).toContain('No tool call ran');
     // F-R1: a refused routed turn is never a dead end: after its cause, one next step names /do with the person's request, on its own line.

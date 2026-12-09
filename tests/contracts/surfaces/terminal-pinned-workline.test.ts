@@ -98,7 +98,7 @@ describe('pinned Workline terminal', () => {
       decideApproval: async (target: WorklineApproval, answer: 'allow' | 'deny') => { expect(target.approvalId).toBe(approval.approvalId); decisions.push(answer); decided = true;
         return { ...target, revision: 1, status: 'decided', decision: answer }; } } as WorklineLedgerPorts;
     const view = mount({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: workSurfaceLabels('en') }, ledger, pollMs: 60_000, decisionArmMs: DECISION_ARM_DEFAULT,
-      doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+      doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
         plan: async () => { plans++; if (!decided) return pending; created++;
           return { ...pending, run: admitted, proposal: { ...pending.proposal, status: 'accepted', approval: null } }; } } }, 160, 60);
     await settle(80); view.stdin.write('/do original\r'); await until(() => view.stdout.frame.includes('Create proposed Run'), 'actual approval card');

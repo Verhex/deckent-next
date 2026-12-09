@@ -110,7 +110,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     return { keyPath, layer, current: field.value ?? null, choices: views.schemaChoices(field.schema) };
   }
   const workCommandId = (callId: string) => `propose-work-${sha256(`propose-work:1\0${scopeId}\0${input.turnId}\0${callId}`).slice(0, 40)}`;
-  let sameTurnIntent: string | null = null;
+  let sameTurnIntent: string | null = null, declinedIntent: string | null = null;
   async function work(name: string, request: string, callId: string, args: Record<string, unknown>): Promise<AgentToolOutcome> {
     const command: BrainPlanCommand = { schemaVersion: 1, commandId: workCommandId(callId), scopeId, intent: request };
     // v31 (/do parity): the plan's progress reaches the person's terminal as `/do` shows it (planning, a Brain quota wait, the admitted Run for /tasks).
@@ -160,8 +160,9 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       if (result.proposal.reason && packageChatRefusal(result.proposal.reason)) throw refusal(result.proposal.reason);
       if (!presentation || result.proposal.status !== 'pending' || !result.proposal.approval) throw new CodedError('BRAIN_SAME_TURN_REFUSED');
       const { answer: decision } = await card(callId, result.proposal.approval.approvalId, presentation.preview(result));
-      if (decision === 'deny') return t('brain.sameTurn.declined', {}, input.locale);
-      if (decision !== 'allow') throw new CodedError('BRAIN_SAME_TURN_REFUSED');
+      if (decision === 'deny') { declinedIntent = sameTurnIntent; return t('brain.sameTurn.declined', {}, input.locale); }
+      // Astra 4019 b: a card closed by the turn's cancel names the cancel, apart from the person's No above.
+      if (decision !== 'allow') throw new CodedError('BRAIN_SAME_TURN_REFUSED', decision === 'cancelled' ? { params: { reason: 'cancelled' } } : {});
       parentSignal.throwIfAborted();
       result = await turn.admit();
       if (!result.run) throw new CodedError('BRAIN_SAME_TURN_REFUSED');
@@ -197,6 +198,8 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     finishSameTurn,
     /** D1: the request of a same-turn plan that never completed (admitted or declined); null otherwise. */
     unsettledPlanIntent: () => sameTurnIntent,
+    /** Astra 4019 b: the request of a same-turn plan the person declined on its card; null otherwise. */
+    declinedPlanIntent: () => declinedIntent,
     owns: (name: string) => AI_PROPOSAL_TOOL_SPECS.some(spec => spec.name === name) && (!!(input.plan || input.sameTurn) || name !== AI_PROPOSAL_REGISTRY.tools.work),
     /** Offered, and each call authorized, for the AI actor while its v20 rule holds: revoking or denying it stops the proposals (fail closed). */
     async authorize(tool: AgentToolSpec): Promise<{ readonly decision: 'allow' | 'deny'; readonly revision: string }> {

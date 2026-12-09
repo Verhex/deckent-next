@@ -35,6 +35,8 @@ import { createAgentCallDecisions, withAgentAudit } from './mode.js';
 import { withRefusalAuditLoss, type LocalRefusal } from './refusal-audit.js';
 import { nativeCliAgent, extractOpenAiChatTextFromInvocation, openAiChatMessageFromInvocation, openAiChatNativeMessages, openAiChatPromptUpperBound, openAiProviderRefusal, providerRequestDiagnosis,
   openAiChatUsageFromInvocation } from '#adapters/index.js';
+/** The terminal's session-note marker (terminal-work ACTIVE_WORK_NOTE_MARK; the same text, kept equal by the runtime-chat-turn-modes row). */
+const SESSION_NOTE_MARK = '\n\n--- deckent session note: active work ';
 /** Service-owned state of running turns: cancellation by the starting principal, service stop, the scratch custody (areas they hold are never
  * swept), and how `fetch_url` reaches the network (the system transport; only an in-process test passes another). */
 export interface RuntimeChatTurnHost {
@@ -214,8 +216,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       transport: host.fetchTransport, scratch, peer, context, scopeId: command.scopeId, turnId: command.turnId }) : null;
     // MCP-CLIENT: the scoped registry files; a server nobody decided on asks now (first-use trust cards), trusted ones offer their pinned tools.
     // MCP-SANDBOX-PATHS: a server that could not be decided or started is named by a typed notice of the result (v30; never in `note`).
+    // D1 (245a) and Astra 4019 a: a routed turn offers no MCP tool, so it opens no MCP server either (no trust card, no discovery, no process start).
+    const routed = executionRegistrySchema.safeParse(config.admission?.registry).success; // the complement of RUN_ADMISSION_NOT_CONFIGURED
     let mcpNotices: readonly ChatTurnNotice[] = [];
-    const mcp = workspace ? await createAgentMcp({ onNotices: notices => { mcpNotices = notices; }, pool: host.mcp, projectRoot, options, resultMaxBytes: chat.readResultMaxBytes, peer, context, scopeId: command.scopeId,
+    const mcp = workspace && !routed ? await createAgentMcp({ onNotices: notices => { mcpNotices = notices; }, pool: host.mcp, projectRoot, options, resultMaxBytes: chat.readResultMaxBytes, peer, context, scopeId: command.scopeId,
       turnId: command.turnId, ...(command.sessionId ? { sessionId: command.sessionId } : {}), signal, emit: emitApproval, sandboxes: host.shellSandboxes(agentShellSandboxLayout(projectRoot, context.layout, workspace.scope, fullAccess ? isWriteApprovalFloored : writeFloor, false, null, options.env ?? process.env)), cwd: workspace.scope.root }) : null;
     const mcpTools = agentMcpToolScope(mcp, !!profile && isolatesAsSubscription(profile));
     mcpNotices = [...mcpNotices, ...mcpTools.notices];
@@ -252,7 +256,6 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // D1 (owner 245, 245a): with the worker registry configured, a change the chat would make goes to the worker plan card (propose_work). A tool whose
     // operation is write or irreversible and not chat-local (CHAT_LOCAL_OPERATIONS: scratch, fetch) is not offered; MCP tools reach external systems
     // through no Core descriptor, so they are routed too (fail closed). Without a registry the chat keeps every tool (the "Run here" path).
-    const routed = executionRegistrySchema.safeParse(config.admission?.registry).success; // the complement of RUN_ADMISSION_NOT_CONFIGURED
     const effectOf = (tool: AgentToolSpec): Readonly<{ id: string; effectClass: string }> | 'external' | null => {
       const edit = tool.toolClass === 'edit' ? editsOf(tool.name) : null;
       if (edit) return { id: edit.operation.id, effectClass: edit.effectClass };
@@ -612,9 +615,17 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // its cause, one next step names /do with the plan's request, else the person's own last message.
     const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
-    const asked = [...command.messages].reverse().find(message => message.role === 'user')?.content;
+    // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;
+    // the /do line names only what the person typed.
+    const last = [...command.messages].reverse().find(message => message.role === 'user')?.content, noteAt = typeof last === 'string' ? last.indexOf(SESSION_NOTE_MARK) : -1;
+    const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
     const doRequest = unplanned ?? (routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) && typeof asked === 'string' ? asked : null);
-    const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: doRequest.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240) }, language) : null;
+    // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
+    // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
+    const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? (typeof asked === 'string' && asked.trim() ? asked : agentProposals.declinedPlanIntent()) : null;
+    const line = (request: string) => request.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240);
+    const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: line(doRequest) }, language)
+      : declined?.trim() ? t('brain.sameTurn.declinedDo', { request: line(declined) }, language) : null;
     await channel.drained();
     const answer = result.answer;
     const answerBytes = answer === null ? 0 : Buffer.byteLength(answer, 'utf8');

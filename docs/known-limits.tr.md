@@ -191,7 +191,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   setup` kodlama işini tamamlamış). *Etki:* sohbet artık hiçbir izin modunda ve sohbet turunu kullanan hiçbir yüzeyde (sohbet turunu servis
   üzerinden çalıştıran her istemci; terminal ve satır modu dahil) proje dosyalarını kendisi düzenlemez, shell komutu çalıştırmaz ve MCP
   araçlarını çağırmaz. Projeyi okumayı ve aramayı, kendi geçici alanını ve `fetch_url`'yi korur; bir değişiklik isteği `propose_work` plan
-  kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. Satır modunda plan
+  kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. İki öneri kalır
+  (owner 245b): MCP sunucusu ekleme (`propose_mcp_server`) ve ayar değiştirme (`propose_setting`); her birinin kendi kartı ve audit kaydı
+  vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
   kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
   adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
 - **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül

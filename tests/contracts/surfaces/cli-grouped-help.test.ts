@@ -306,6 +306,10 @@ it('J1b: the composition signal list and the usage echo read the one catalog (no
   }
   // A catalog action is echoed in the usage error; any other word never is (only protocol names reach diagnostics).
   expect(cliUsage('task', 'integration-adopt', 'en').params).toMatchObject({ command: 'deckent task integration-adopt' });
+  // F7-7 (A7): rollback help shows the printed form (scope, run, task) first and asks for no more; the full adoption form follows it.
+  const rollbackSpec = CLI_CATALOG.find(spec => spec.name === 'task')!.children!.find(spec => spec.name === 'integration-rollback')!;
+  expect(renderCommandHelp(rollbackSpec, 'en')).toContain('task integration-rollback --scope <id> --run <id> --task <id>\n    (puts back the files');
+  expect(rollbackSpec.requires).toEqual(['--run <id>', '--task <id>']);
   expect(cliUsage('run', 'cancel', 'en').params).toMatchObject({ command: 'deckent run cancel' });
   expect(cliUsage('run', 'secret-value', 'en').params).toMatchObject({ command: 'deckent run' });
   expect(cliUsage('run', 'list', 'en').params).toMatchObject({ command: 'deckent run list' }); // C-RUN: an action now

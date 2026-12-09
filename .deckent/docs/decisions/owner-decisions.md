@@ -1669,6 +1669,10 @@ Kaynak: yürüyüş kolları A5 ve B4 (birleşim b41bc72eb). Aday, iki tur temiz
 
   In a project with a worker path, the chat offers no tool that produces a change: write and edit tools, the shell and MCP tools are all removed. Reading, search, the scratch area and reading from the web stay. Today deckent cannot tell whether a shell command only reads, so the shell is removed too. This narrowing is recorded in the EN and TR known-limits. A closed sandbox shell that discards what it writes is a candidate for beta.2.3.
 
+- **245b: routed chat keeps its MCP server and setting proposals (2026-12-09; an exception to 245a)**
+
+  In a project with a worker path, the chat still offers `propose_mcp_server` and `propose_setting`. Each opens its own person card and has its own audit record, and neither applies anything without the person's approval. The MCP tools themselves stay removed (245a), so a routed turn does not start, trust-check or discover any MCP server.
+
 - **246a: the slot is freed through cancel plus a termination proof (2026-12-08; changes S6R-3)**
 
   The stored worker identity is widened to the process form the domain already carries (pid, start-time identity). The engine schema and the adapter change and get a version bump.

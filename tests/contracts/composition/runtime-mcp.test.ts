@@ -15,6 +15,7 @@ import { witnessedMcpCommand } from '../support/mcp-terminal-decide.js';
 import { mcpSlash, type CommandContext } from '#surfaces/core/cli/index.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
 import { closeModeRuntimes, modeRuntime, rule } from '../support/agent-turn-modes.js';
+import { businessWorkClasses, fixtureDockerRegistry } from '../support/execution-registry.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
 
 // MCP-CLIENT (owner 2026-09-28, S6 (a)): a server of the project's MCP registry (`.deckent/mcp.json`), approved and pinned in product state,
@@ -170,6 +171,14 @@ describe.skipIf(process.platform !== 'linux')('MCP tools through the runtime ser
     expect((await answered(f, 'turn-hyphen-large', 'allow')).result).toMatchObject({ finish: 'stop' });
     expect(toolNames(f.state.requests.at(-1)!).filter(name => name.startsWith('mcp__my_fx__repository_tool_'))).toHaveLength(104);
     expect(systemOf(f.state.requests.at(-1)!)).toContain('106 tools');
+    // D1 (245a), Astra 4019 a: in a project with a worker path the routed chat offers no MCP tool, so the same approved server is never started.
+    const r = await runtime({ extraGrants: mcpGrants(), admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 2, ordering: 'input-order',
+      registry: { ...fixtureDockerRegistry(['purchase']), workClasses: businessWorkClasses() } } }); await r.start();
+    registry(r.project, { 'my-fx': m.entry() }); await approve(r.project, r.env, 'my-fx');
+    const starts = m.starts().length; r.state.script = [{ content: 'Routed.' }];
+    expect((await answered(r, 'turn-routed', null)).result).toMatchObject({ finish: 'stop' });
+    expect(m.starts()).toHaveLength(starts);
+    expect(toolNames(r.state.requests.at(-1)!).filter(name => name.startsWith('mcp__'))).toEqual([]);
   }, 60_000);
 
   // MCP-VISIBILITY K3: a pinned tool whose live definition drifted is withheld from the model AND the owner is told, once, by a typed notice of

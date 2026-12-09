@@ -158,7 +158,7 @@ function harness(options: PortOptions & { port?: boolean; scopeRuns?: readonly R
     listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts;
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN, delivery: WORDS }, ledger, pollMs: 25, maxTrackedRuns: 4,
     ...(options.port === false ? {} : { delivery: { port: recorded.port, confirmTimeoutMs: 60_000 } }),
-    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
     ...(options.fullscreen ? { fullscreen: true } : {}), decisionArmMs: options.decisionArmMs ?? 0 }, 160, { rows: options.rows ?? 48 });
   mounted.push(view.instance);
@@ -419,6 +419,7 @@ describe('delivery window on the real Workline', () => {
     // F-W4: behind the composer the pane names no keys of its own (no "Enter/Esc close"), and a slash command typed now runs: the pane steps aside for it.
     expect(frame(h)).not.toContain(WORDS.doneHints); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
     await press(h, '/tasks\r', 150); await until(() => frame(h).includes(EN.live!.tasksTitle), '/tasks shows at once'); expect(frame(h)).not.toContain(windowTitle);
+    expect(frame(h)).toContain('WINDOW-FOCUS'); // the window the person opened takes the keys (owner journey J2: its x reached the composer)
     await press(h, ESC, 100); await press(h, '/deliver\r', 150);
     await until(() => frame(h).includes(WORDS.none), 'nothing more to deliver'); // a task delivered in this session is never offered again
   });

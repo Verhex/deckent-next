@@ -41,6 +41,12 @@ export async function reconcileAttemptFor(projectRoot: string, input: AttemptIde
       const app = new DispatchApplication(dispatchStore, supervisor, verifier, authorization, principal.id, artifacts);
       const fenced = await store.loadRunReceipt(identity.scopeId, dispatchFenceReceiptId(identity, recorded.owner)), settled = step && !fenced ? await app.reconcile(recorded.request) : null;
       if (settled ? settled.kind === 'unresolved' : fenced) {
+        // Astra 4019 c (246a): on the public entry (CLI and MCP reconcile, `step` null) a prior fence reaches the release writer, so the release is
+        // authorised here on its own and at this moment (`attempt.release`); a reconcile-only caller writes nothing and the slot stays held.
+        // The Nervous broker's steps (the owner's standing grant) and the person's cancel (it checks both first) keep their paths.
+        if (!step && !await authorization.authorizeIdentity('release', identity, actor).then(() => true, error => { if (error instanceof PolicyAuthorizationError) return false; throw error; })) {
+          return Object.freeze({ schemaVersion: 1 as const, layout, reconciliation: Object.freeze({ identity, status: 'unresolved' as const, terminal: recorded.terminal, outputRecorded: !!recorded.output }) });
+        }
         const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
         const recovery = new LostDispatchApplication(store, verifier, authorization, {
           observe: record => supervisor.observe(record.request),

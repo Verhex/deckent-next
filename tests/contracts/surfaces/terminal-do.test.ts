@@ -229,6 +229,8 @@ it.each(['BRAIN_TIER_REFUSED', 'WORKER_CHANNEL_NOT_ACTIVE', 'WORKER_ASSIGNMENT_N
   await settle(40); view.stdin.write('/do Read package.json\r');
   await until(() => view.stdout.text.includes(`REFUSED ${code}`), 'refusal shown'); await settle(80);
   expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUNS HERE');
+  // F7-3 (A7): the refusal is a conversation line, not a window: the next message sends at once and the refusal stays readable above it.
+  view.stdin.write('next line\r'); await until(() => asked.includes('next line'), 'the next message sends at once'); expect(view.stdout.frame).toContain(`REFUSED ${code}`);
 });
 it('A62: nothing set up runs directly in the terminal every time, with no worker card; the refusal and its next step come first (B2)', async () => {
   const asked: string[] = [];

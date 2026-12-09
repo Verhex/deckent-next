@@ -6,12 +6,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { clearConfigCache, inspectProductFile, jsonRecordDirectory, loadConfig, prepareProductDirectory } from '#platform/index.js';
-import { DockerCommandFailure, DockerSupervisor, identifyDockerRequest, type DockerCommandRunner } from '#adapters/index.js';
+import { DockerCommandFailure, DockerSupervisor, identifyDockerRequest, withLocalPrincipalChannel, type DockerCommandRunner } from '#adapters/index.js';
 import { AuditApplication, DispatchPreparationGuard, RecoveryApplication, nervousCaseId, recoveryContinuationApproval } from '#engine/index.js';
 import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, recoveryPrincipal } from '#domain/index.js';
 import { openLocalIntegrityAuthority, openSqliteAuditStore, openSqliteRecoveryStore } from '#adapters/index.js';
 import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { prepareConfiguredReconciliationRuntime } from '../../../src/composition/core/runtime/index.js';
+import { reconcileConfiguredAttempt } from '../../../src/composition/core/runs/index.js';
 import { registerConfiguredScopesAtStart } from '../../../src/composition/core/scoped-request/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { custodyPrincipal } from '../support/custody.js';
@@ -80,12 +81,13 @@ async function fixture(input: { status: 'running' | 'missing' | 'created'; retai
     launchers: jsonRecordDirectory(join(crashes, 'dispatch-launcher')), record: async () => undefined, parked: async () => false, loadRun: async () => null, park: async () => undefined });
   await guard.begin((await opened.store.loadRun('s', 'r'))!); await guard.enter('dispatch');
   const principals = [{ issuer: hostname(), subject: String(os.uid) }];
-  await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'fixture-policy', restrictions: [], grants: [
+  const policy = (attemptActions = ['reconcile', 'recover-output', 'cancel']) => writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'fixture-policy', restrictions: [], grants: [
     { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
     { id: 'run', effect: 'allow', actions: ['inspect', 'cancel'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
-    { id: 'attempt', effect: 'allow', actions: ['reconcile', 'recover-output', 'cancel'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: ['a'] } },
+    { id: 'attempt', effect: 'allow', actions: attemptActions, scopes: ['s'], principals, resource: { kind: 'attempt', ids: ['a'] } },
     ...(input.standing === false ? [] : [{ id: 'nervous-standing', effect: 'allow', actions: ['apply'], scopes: ['s'], principals, resource: { kind: 'recovery-action', ids: 'all' } }]),
   ] }), { mode: 0o600 });
+  await policy();
   const scopes = await registerConfiguredScopesAtStart(await loadConfig(project, options));
   const errors: string[] = [], pages: unknown[] = [];
   // A service (re)start: a fresh runtime with fresh Nervous memory over the same installation.
@@ -106,7 +108,7 @@ async function fixture(input: { status: 'running' | 'missing' | 'created'; retai
   const state = async () => ({ dispatch: await opened.store.readDispatch(request), attempt: await opened.store.load('s', 'a'), run: await opened.store.loadRun('s', 'r') });
   // The launcher's records of this Attempt (preparation left at `dispatch`, captured launcher evidence): pruned when its case ends in a release.
   const launcherRecords = async () => (await Promise.all(['dispatch-preparation', 'dispatch-launcher'].map(name => readdir(join(crashes, name)).catch(() => [])))).flat();
-  return { errors, pages, commands, container, audit, counts, state, launcherRecords, before: await state(), stop, start, identity, project, options, layout: opened.layout, ledger };
+  return { errors, pages, commands, container, audit, counts, state, launcherRecords, before: await state(), stop, start, identity, project, options, layout: opened.layout, ledger, policy };
 }
 const task = (run: unknown) => (run as { progress: { taskId: string; phase: string; unresolvedEffects: boolean; workerCustody?: { state: string } }[] }).progress[0]!;
 
@@ -130,7 +132,7 @@ it.skipIf(process.platform === 'win32')('orphan of a dead launcher: fence, autho
   expect(f.errors).toEqual([]);
 });
 
-it.skipIf(process.platform === 'win32')('a stop that did not take (the worker still runs after the kill) is re-applied from the sealed case on the next page, then released', async () => {
+it.skipIf(process.platform === 'win32')('a stop that did not take (the worker still runs after the kill) is re-applied from the sealed case on the next page, then released; a reconcile-only caller releases nothing on a later proof', async () => {
   const f = await fixture({ status: 'running', retained: 'none', lostKills: 1 });
   await poll(async () => task((await f.state()).run).workerCustody?.state === 'released' ? true : undefined, 'RELEASE_TIMEOUT');
   await f.stop();
@@ -138,6 +140,19 @@ it.skipIf(process.platform === 'win32')('a stop that did not take (the worker st
   expect(f.audit('recovery-detection')).toHaveLength(1);
   expect(f.audit('run-lifecycle').map(event => [event.subject.action, event.subject.holdSource ?? null])).toEqual([['hold', null], ['release-worker-custody', null]]);
   expect(f.errors).toEqual([]);
+  // Astra 4019 c (246a): the stop never takes, so the Nervous fence stays with the slot held. Once the container is gone (the machine proof holds),
+  // the public reconcile (CLI, and MCP's reconcile_attempt) with attempt.reconcile alone writes nothing; the release needs attempt.release now.
+  vi.restoreAllMocks(); const g = await fixture({ status: 'running', retained: 'incarnation', lostKills: 1e9 }); // its own Docker boundary
+  await poll(async () => g.audit('run-lifecycle').length ? true : undefined, 'FENCE_TIMEOUT'); await g.stop();
+  g.container.status = 'missing'; const lifecycle = g.audit('run-lifecycle');
+  expect(lifecycle.map(event => event.subject.action)).toEqual(['hold']);
+  expect((await reconcileConfiguredAttempt(g.project, g.identity, g.options, 'require')).reconciliation).not.toHaveProperty('disposition');
+  expect(task((await g.state()).run).workerCustody?.state).not.toBe('released'); expect(g.audit('run-lifecycle')).toEqual(lifecycle);
+  await g.policy(['reconcile', 'release', 'recover-output', 'cancel']); // the person's grant; an MCP actor still releases nothing
+  expect((await withLocalPrincipalChannel('mcp', () => reconcileConfiguredAttempt(g.project, g.identity, g.options, 'require')).then(result => result.reconciliation, () => null))?.disposition).toBeUndefined();
+  expect(g.audit('run-lifecycle')).toEqual(lifecycle);
+  expect((await reconcileConfiguredAttempt(g.project, g.identity, g.options, 'require')).reconciliation).toMatchObject({ disposition: { kind: 'release' } });
+  expect(task((await g.state()).run).workerCustody?.state).toBe('released');
 });
 
 it.skipIf(process.platform === 'win32').each([['incarnation'], ['container']] as const)('gone container (%s retained): fenced and released on the proven absence; nothing stopped', async retained => {

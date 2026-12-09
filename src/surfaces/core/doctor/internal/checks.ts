@@ -1,4 +1,4 @@
-import { ErrorRegistry, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { DoctorRenderInput } from './report.js';
 import { describeDiagnostics } from '#surfaces/core/monitor-view/index.js';
 import { renderAuditReason, renderAuditStatus } from './audit.js';
@@ -90,6 +90,7 @@ export interface DoctorCheckFacts {
   readonly progressionRuns?: { run: Pick<import('#engine/index.js').RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<import('#engine/index.js').RunView, 'state' | 'cancellationRequested'>>; progression?: import('#engine/index.js').RunProgressionDiagnostic }[] | null;
   readonly stuckRuns?: readonly Readonly<{ runId: string; code: string; unknownAttempt?: boolean }>[] | null;
   /** F-R1: the chat model's tool surface (`deckent terminal status`); null: no chat model or unreadable. */ readonly chatTools?: 'available' | 'none' | 'unknown' | 'unverified' | null;
+  /** F7-5 (NF-7): with `unverified` only because the last verification passed its age, when it was recorded (each turn still checks again). */ readonly chatToolsVerifiedAtMs?: number;
   /** Law 5: Runs whose tasks hold a pool slot, named when the first worker waits for one. */ readonly slotHolders?: readonly string[] | null;
   /** 246a: Runs whose attempt slot the person's cancel freed on a machine proof; the outcome stays unknown. */ readonly releasedRuns?: readonly string[] | null;
   /** BeUser S-11: where data can leave this machine, read from configuration (hosts and names only, never a path, key or value). */
@@ -236,6 +237,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   }
   // F-R1: doctor does not say all is well while the chat cannot verify its tools: the chat tool surface is its own row.
   if (f.chatTools === 'available') rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.verified', {}, l)));
+  else if (f.chatTools === 'unverified' && f.chatToolsVerifiedAtMs !== undefined) rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.earlier', { time: clockText(f.chatToolsVerifiedAtMs) }, l)));
   else if (f.chatTools === 'unverified') rows.push(row('tools', 'tools.chat', 'untested', t('doctor.check.chatTools.unverified', {}, l), 'deckent'));
   else if (f.chatTools === 'none') rows.push(row('tools', 'tools.chat', 'warning', t('doctor.check.chatTools.none', {}, l), '/do in deckent'));
   for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId.slice(0, 12) }, l), `${scoped('deckent run inspect', f)} --id ${runId.slice(0, 12)}`));

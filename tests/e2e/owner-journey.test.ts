@@ -99,7 +99,9 @@ function journeyTurns() {
     { when: 'JOURNEY-A', textFrom: BRAIN, calls: [notes('first line', 'person line', 'second line')], answer: report },
     { when: 'JOURNEY-C', textFrom: BRAIN, delayMs: 10_000, calls: [notes('first line', 'person line', 'third line')], answer: report },
     { when: 'JOURNEY-D', textFrom: BRAIN, calls: [notes('first line', 'person line', 'agent line')], answer: report },
-    { when: 'JOURNEY-HELLO', calls: [{ name: 'write_file', arguments: { path: 'hello.txt', content: 'hello\n' } }], answer: 'wrote hello.txt' },
+    // D1 (owner 245, 245a): project C has a worker path (its registry), so the chat offers no write tool; the request goes to propose_work and the
+    // chat drafts the plan in the same turn (shared Claude sign-in). A project without a worker path keeps the chat's edit card (native-chat-join).
+    { when: 'JOURNEY-HELLO', calls: [{ name: 'propose_work', arguments: { request: 'JOURNEY-HELLO write hello into hello.txt' } }], planFrom: BRAIN },
     // J5 chat turns answer with their own words (a repainted earlier answer never satisfies a later wait), ending in '.': a trailing character
     // that starts a known secret (the random bridge token) is shown masked, so a wait never ends on a letter.
     ...['G-CODEX', 'G-CLAUDE', 'H-CLAUDE', 'H-CODEX'].map(turn => ({ when: `JOURNEY-${turn}`, answer: `answered ${turn.toLowerCase()}.` })),
@@ -150,7 +152,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     if (root && !process.env['JOURNEY_KEEP']) await rm(root, { recursive: true, force: true });
   }, 120_000);
 
-  it('J1 + J3 chat on the connected Claude subscription: /model (F2-1), first turn verifies tools, /provider, a careful-mode edit card and Esc', async () => {
+  it('J1 + J3 chat on the connected Claude subscription: /model (F2-1), first turn verifies tools, /provider, a careful-mode plain request goes to the plan card and Esc declines it', async () => {
     const t = open();
     // Rows are chosen by typing to filter: /model orders by tier (F2-14), so a row's position is not the journey's to know.
     await walk('j1-set', t, [[/Ready/, '/model'], [1500, '\r'], ['Claude Sonnet 5.5 (Claude subscription', ''], [800, 'sonnet'], [1000, '\r'], ['Use as Brain model (this project)', ''],
@@ -179,7 +181,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // The mode window (typed /mode arguments are not used in the terminal): careful, then back to full auto for the /do journeys.
     // Rows are chosen by typing to filter: /mode opens on the current mode (owner 112), so a row's position is not the journey's to know.
     await walk('j3', m, [[1500, '/mode'], [1500, '\r'], ['careful', ''], [1500, 'careful'], [1000, '\r'], [3000, 'JOURNEY-HELLO write hello into hello.txt'], [600, '\r'],
-      ['the AI in this chat, on your behalf', ''], [2500, ESC], [4000, '/mode'], [1500, '\r'], ['careful', ''], [1500, 'auto'], [1000, '\r'], [2000, '/exit\r']]);
+      ['plan from your chat request', ''], [2500, ESC], ['You declined the plan. No Run started.', ''], [2000, '/mode'], [1500, '\r'], ['careful', ''], [1500, 'auto'], [1000, '\r'], [2000, '/exit\r']]);
     await m.closed;
     expect.soft(m.flat(mFrom)).not.toMatch(/peer-session|Policy cell/u); // F2-10 jargon
     await expect(readFile(join(project, 'hello.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
@@ -193,7 +195,8 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     await walk('j2', t, [[/Ready/, '/do JOURNEY-A append the line "second line" to notes.txt'], [800, '\r'],
       ['Approval needed', ''], [2500, '\u001b[6~'], ['This folder has uncommitted changes', ''], [800, 'y'], ['Work started (Run', ''], [1500, CTRL_O], [800, ESC], ['awaiting delivery', ''], [2000, '/deliver'], [1500, '\r'],
       ['y check, prepare and deliver', ''], [2500, 'y'], ['Written into your files (no commit)', ''], [1500, '\r'], [1500, '/tasks'], [1500, '\r'], ['Background work', ''],
-      [2500, CTRL_O], [800, DOWN], [800, 'x'], [/already finished|nothing to cancel/u, ''], [1500, ESC], [1500, '/exit\r']]);
+      // The delivery result pane is read-only behind the composer and steps aside for a typed /tasks, so the /tasks window has the keys; no Ctrl+O first.
+      [2500, DOWN], [800, 'x'], [/already finished|nothing to cancel/u, ''], [1500, ESC], [1500, '/exit\r']]);
     await t.closed;
     const seen = t.flat(from), plan = seen.slice(seen.indexOf('Approval needed'), seen.indexOf('Work started (Run'));
     // The plan card: no money ceiling line for a subscription and no internal codes (F2-12); no worker card after y; one written-to-files delivery.
@@ -205,7 +208,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     expect(await readFile(join(project, 'notes.txt'), 'utf8')).toBe('first line\nperson line\nsecond line\n');
     expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('1');
     // /tasks: the task is named "Task 1" and its text shows once.
-    const live = seen.lastIndexOf('Background work (live)'), tasks = seen.slice(live, seen.indexOf('↑↓ selects', live)); // one drawn frame of the window
+    const end = seen.lastIndexOf('listed Run(s)'), tasks = seen.slice(seen.lastIndexOf('Background work (live)', end), end); // the last whole drawn frame (its footer counts)
     expect.soft(tasks, '/tasks names the task').toContain('Task 1'); expect.soft(tasks.split('append the line "second line"').length - 1, '/tasks shows the text once').toBe(1);
     // Rollback with the command the delivery line names: one card, y, the file is back.
     const rollback = /deckent task integration-rollback --scope c --run (\S+) --task ([^\s│┃]+)/u.exec(seen.replace(/\s+/gu, ' ').replace(/integra tion/u, 'integration'));

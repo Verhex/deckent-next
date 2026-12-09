@@ -636,9 +636,13 @@ export function WorklineApp(props: WorklineProps) {
           if (result.run) completion.register(result.run);
         }
         setActiveDo(null);
-        const body = props.doPlan.lines(result); doResult.current = result.run ? { runId: result.run.runId, body, yielded: false } : null;
+        const lines = props.doPlan.lines(result), live = result.run && !completion.settled(result.run.runId);
+        // F7-2 (A7): an admitted Run's first line ("Work started (Run …)") stands in the conversation, as in chat; the window keeps the rest. It
+        // steps aside for the Run's worker card and closes when the Run settles, so it never was the only place that line showed.
+        if (live) push([systemSummaryEntry(lines[0]!)]);
+        const body = live ? lines.slice(1) : lines; doResult.current = result.run ? { runId: result.run.runId, body, yielded: false } : null;
         // A5 #11: a Run already settled (its line is in the conversation) gets no stale "Admitted" window.
-        if (!result.run || !completion.settled(result.run.runId)) {
+        if (!result.run || live) {
           if (result.run) doWindow.current = { runId: result.run.runId, inputId: execution.input.inputId };
           try { await show(body); } finally { doResult.current = null; if (doWindow.current?.inputId === execution.input.inputId) doWindow.current = null; }
         } else doResult.current = null;
@@ -658,7 +662,8 @@ export function WorklineApp(props: WorklineProps) {
           push([notice('info', props.doPlan.localFallback)]); const before = await props.doPlan.tree?.().catch(() => null) ?? null; // K5: partial folder observations, not attributed effects
           await runTurn(slash.args.trim(), mentioned, execution).finally(async () => push([notice('info', treeChangeLine(before, before?.state === 'unknown' ? null : await props.doPlan!.tree?.().catch(() => null) ?? null, here))])); return true;
         }
-        if (!execution.signal.aborted) await show([errorText(error)]); else if (next !== 'cancelled') push([notice('error', errorText(error))]);
+        // F7-3 (A7): a refusal is a conversation line, never a window: it stays readable and holds no message the person types next.
+        if (!execution.signal.aborted || next !== 'cancelled') push([notice('error', errorText(error))]);
       }
       finally { setPlanning(false); setPlanWait(null); setDoRunning(false); setActiveDo(null); }
       return true;
