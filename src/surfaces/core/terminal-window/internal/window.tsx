@@ -157,6 +157,8 @@ interface WindowProps {
   /** A short decision explanation kept in view as the body scrolls. */
   readonly notice?: string | undefined;
   readonly scrollHint?: string | undefined;
+  /** B7 F6: `{total}`: said in place of the body when at most one of its rows fits (a short terminal), naming what still works. */
+  readonly cramped?: string | undefined;
   /** `{from}`, `{to}`, `{total}`: shown when the body does not fit. */
   readonly position: string;
   readonly priority?: number;
@@ -188,7 +190,7 @@ interface WindowProps {
  * A bounded modal window in the live area (owner 2026-10-07): frame, title left and status right, a body capped to the terminal's rows
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
-export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false, readOnly: readOnlyGiven,
+export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false, readOnly: readOnlyGiven, cramped,
   onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
@@ -250,6 +252,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const room = Math.max(minimum, bodyRoom - hintRows.length + 1);
   // A window with no counter words (a picker body no key pages) gives the counter's row to the body.
   const overflow = rows.length > room, visible = overflow ? Math.max(1, room - (position ? 1 : 0)) : rows.length;
+  // B7 F6 (a 12-row terminal showed "rows 1–1 of 30" and nothing readable): one row of a longer card is not a card; it says so instead.
+  const tooShort = cramped !== undefined && overflow && visible < 2;
   const [offset, setOffset] = useState(0);
   const revealRow = reveal === undefined ? undefined : starts[reveal];
   // Keep the revealed line in view: scroll only as far as needed, so the person's own paging stays where it was otherwise.
@@ -366,7 +370,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   }, { isActive: focused && (guarded || onPaste !== undefined) });
   const first = clampScroll(offset, rows.length, visible);
   // Body rows start under the top border, the title row and the note row.
-  geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden, rows: rows.map(row => plainText(row)), rowLines };
+  geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort, rows: rows.map(row => plainText(row)), rowLines };
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
   if (queue.hidden) return null;
   const statusWords = copied ?? plainText(status), counted = queue.total > 1 ? `${queue.position}/${queue.total} ${statusWords}`.trim() : statusWords;
@@ -380,7 +384,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         {statusText ? <Text {...palette.muted} wrap="truncate">{statusText}</Text> : null}
       </Box>
       {noteText === null ? null : <Text {...palette.warning} wrap="truncate-end">{`! ${noteText}`}</Text>}
-      {rows.slice(first, first + visible).map((row, index) => {
+      {/* B7 F6: the notice takes the body row and the counter row; it wraps rather than lose /approvals at its end. */}
+      {tooShort ? <Text {...palette.warning} wrap="wrap">{fillTemplate(cramped!, { total: rows.length })}</Text> : null}
+      {(tooShort ? [] : rows.slice(first, first + visible)).map((row, index) => {
         const at = first + index, logicalLine = rowLines[at]!.line;
         const ends = hyperlinkEnds(links[at]), range = picked ? cardRowRange(picked, at) : null;
         const text = <Text key={at} wrap="truncate">{ends?.open}{range ? highlightCells(plainText(row) || ' ', range.start, range.end, palette.selection)
@@ -390,7 +396,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         const precedingText = rows.slice(starts[logicalLine], at).map(plainText).join('');
         return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
       })}
-      {overflow && position ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
+      {overflow && position && !tooShort ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
       {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
       {hintRows.map((row, index) => <Text key={`hint:${index}`} {...palette.muted} wrap="truncate">{row}</Text>)}

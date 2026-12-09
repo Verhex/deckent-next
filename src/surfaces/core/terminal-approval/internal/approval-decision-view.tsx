@@ -106,7 +106,7 @@ export function ApprovalDecisionCard({ presentation, work, labels, preview, scop
   return <DecisionCard title={approvalWindowTitle({ approvalId: presentation.displayId, summary: presentation.summary, requester: presentation.displayRequester, runId: presentation.displayRun,
       taskId: presentation.displayTask, expiresAt: presentation.expiresAt, tool: presentation.tool, config: presentation.config, ...(presentation.plan ? { plan: presentation.plan } : {}) }, win, known)}
     projectedLines={lines} decisionLabels={labels}
-    status={[span(left > 0 ? countdownClock(left) : win.expired, { role: left > 0 ? 'accent' : 'error' })]} priority={WINDOW_PRIORITY.approval} position={work.window.position}
+    status={[span(left > 0 ? countdownClock(left) : win.expired, { role: left > 0 ? 'accent' : 'error' })]} priority={WINDOW_PRIORITY.approval} position={work.window.position} cramped={win.cramped}
     reason={win.reason} prompt={approvalWindowHints(win)} pendingText={work.approvalPending} {...(pending === undefined ? {} : { pending })} scopes={scoped?.scopes ?? []}
     choices={win.choices} {...(unavailable ? { unavailable: { label: t('terminal.approval.window.choice.unavailable', {}, work.jobs?.locale), reason: unavailable } } : {})}
     onDecide={decide} />;

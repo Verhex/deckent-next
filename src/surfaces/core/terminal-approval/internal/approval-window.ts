@@ -46,6 +46,8 @@ export interface ApprovalWindowLabels {
   readonly ageUnknown: string;
   /** `{shown}`, `{total}`, `{bytes}`, `{totalBytes}`. */
   readonly previewCut: string;
+  /** B7 F6: `{total}`: in place of a card body of which at most one row fits the terminal height. */
+  readonly cramped?: string;
   /** `{count}`: rows of a long value (a heredoc command) not shown in its field; `fullCommand` (`{count}` rows) heads the whole command below. */
   readonly valueMore: string; readonly fullCommand: string;
   /** The card has no producer fields (an older service): the preview below is shown whole instead. */
