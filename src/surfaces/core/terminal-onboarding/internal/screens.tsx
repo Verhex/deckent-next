@@ -4,7 +4,7 @@ import type { WorkerImageState } from '#engine/index.js';
 import { onboardingMessage } from './message.js';
 import { headlessGovernedUseText, shellCommand, t, ErrorRegistry } from '#platform/index.js';
 import { type CliCardIo } from '#surfaces/core/cli-human/index.js';
-import { clearVisibleScreen } from '#surfaces/core/terminal-host/index.js';
+import { CLEAR_VISIBLE_SCREEN } from '#surfaces/core/terminal-host/index.js';
 import type { FirstTaskIntent, OnboardingFocus, OnboardingPort, OnboardingSnapshot, OnboardingUi } from './contract.js';
 import { createOnboardingSession, firstSignedInHost, FIRST_TASK_DONE, onboardingStepTitle, onboardingSteps, setupFinished, workerReadyStages } from './session.js';
 import { askOnboardingQuestion, type QuestionAnswer } from './question.js';
@@ -20,11 +20,16 @@ const partWritten = (io: CliCardIo) => (id: string) => { const line = PARTS[id]?
 /** The same session drives first open and /setup; no Workline/composer is mounted in this loop. */
 export async function runOnboardingSession(port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, revisit = false, focus?: OnboardingFocus, conversationNotice?: string): Promise<FirstTaskIntent | null> {
   if (io.signal?.aborted) return null;
+  // Walk A6 A1.5, A7 E7-3: /setup from the workline would draw on the main screen, whose rows and scrollback still hold the first open's cards. It
+  // draws on its own alternate screen instead (as the workline does) and leaves it on every return, so only this /setup's cards are seen; its
+  // result lines reach the workline through `said`.
+  const out = (io.stdout ?? process.stdout) as NodeJS.WriteStream, own = revisit && out.isTTY === true;
+  if (own) out.write(`${ALTERNATE_SCREEN_ENTER}${CLEAR_VISIBLE_SCREEN}`);
+  try { return await runSession(port, ui, io, revisit, focus, conversationNotice); } finally { if (own) out.write(ALTERNATE_SCREEN_LEAVE); }
+}
+const ALTERNATE_SCREEN_ENTER = '\u001b[?1049h', ALTERNATE_SCREEN_LEAVE = '\u001b[?1049l';
+async function runSession(port: OnboardingPort, ui: OnboardingUi, io: CliCardIo, revisit: boolean, focus: OnboardingFocus | undefined, conversationNotice: string | undefined): Promise<FirstTaskIntent | null> {
   let prepared = await prepareOnboardingSession(port, revisit, focus);
-  // Walk A6 A1.5: /setup from the workline draws on the main screen, whose visible rows still hold the first open's cards: they are scrolled into
-  // the scrollback and the visible rows erased (the `/clear`-free form the resize redraw uses), so the old cards do not read as this /setup's.
-  const out = (io.stdout ?? process.stdout) as NodeJS.WriteStream;
-  if (revisit && out.isTTY) out.write(clearVisibleScreen(out.rows || 24));
   if (!revisit || focus || !setupFinished(prepared.snapshot)) return prepared.show(ui, io, conversationNotice);
   // Owner 251: /setup on a finished install is one screen; a chosen step, or another coding CLI, opens only that card. Walk A6 A1.5: Esc on that card
   // goes back to this screen (observed again), writing nothing; Ctrl+C closes /setup.

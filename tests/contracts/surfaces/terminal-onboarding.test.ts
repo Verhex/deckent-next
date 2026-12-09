@@ -121,10 +121,11 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
         await waitForCard(() => frame, 'Everything is set up');
         for (const row of ['Review: Model connection', 'Review: First Git commit', 'AGENTS.md is not committed yet', 'git add AGENTS.md && git commit -m']) expect(frame).toContain(row);
         expect(frame).not.toMatch(/Step \d\/\d/u); doneIn.write(keys[0]!);
-        expect(frame.startsWith(`${'\n'.repeat(40)}\u001b[H\u001b[2J`)).toBe(true);
+        expect(frame.startsWith('\u001b[?1049h\u001b[H\u001b[2J')).toBe(true); // walk A7 E7-3: its own alternate screen, so no first-open card is seen
         await waitForCard(() => frame, 'Chat model selected'); expect(frame).toMatch(/Step 1\/1/u); const reviewed = frame.length; doneIn.write(keys[1]!);
         if (keys[2]) { await waitForCard(() => frame.slice(reviewed), 'Everything is set up'); doneIn.write(keys[2]); }
         expect(await reopened).toEqual(keys[2] ? null : expect.objectContaining({ intent: '/model', destination: 'command' }));
+        expect(frame.endsWith('\u001b[?1049l')).toBe(true); // and left on every return
       } finally { doneIn.destroy(); doneOut.destroy(); }
       expect(deferred).toEqual([]);
     }
@@ -351,7 +352,8 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
     let frame = ''; const answers: unknown[] = [], deferred: string[] = [], controller = new AbortController();
     const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 80, rows: 24 });
     const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
-    const main = () => terminalBuffers(frame.replace(/\n/gu, '\r\n'), 80, 24).main;
+    // The screen the person sees: /setup (admitted, a revisit) draws on its own alternate screen (walk A7 E7-3).
+    const main = () => { const view = terminalBuffers(frame.replace(/\n/gu, '\r\n'), 80, 24); return view.alternate ? view.text : view.main; };
     const port = { assertPerson: async () => {}, defer: async (id: string) => { deferred.push(id); },
       observe: async (values: Readonly<Record<string, unknown>>) => { if (values['work:kind']) answers.push(values['work:kind']);
         return values['work:kind'] ? { ...current, plan: { ...current.plan, stages: [] } } : current; } } as unknown as OnboardingPort;
