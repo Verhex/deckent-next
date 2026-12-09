@@ -135,6 +135,7 @@
   "doctor.check.run.releasedUnknown": "{run} işi: işçisi kesin olarak bitti ve havuz yeri boşaldı, ama denemenin sonucu bilinmiyor; hiçbir şey yeniden denenmez. Sonrasına bir kişi karar verir.",
   "doctor.check.chatTools.verified": "Sohbet araçları: bu CLI sürümü için doğrulandı.",
   "doctor.check.chatTools.unverified": "Sohbet araçları: bu CLI sürümü için henüz doğrulanmadı; deckent içindeki ilk mesajınız onları doğrular.",
+  "doctor.check.chatTools.earlier": "Sohbet araçları: bu CLI sürümü için {time} zamanında doğrulandı; deckent sonraki mesajınızla onları yeniden denetler.",
   "doctor.check.chatTools.none": "Sohbet araçları: sohbet modeli burada araç sunmuyor, bu yüzden düz bir istek plan kartına ulaşamaz; deckent içinde /do kullanın.",
   "doctor.summary.installationAttention": "Kurulum sağlığı: ilgi bekliyor",
   "doctor.firstWorker.blocked": "İlk işçi hazır değil ({reason}).",

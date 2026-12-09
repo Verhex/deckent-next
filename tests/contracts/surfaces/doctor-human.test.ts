@@ -1016,6 +1016,9 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   const chatRow = (chatTools: 'available' | 'none' | 'unverified') => doctorChecks(report, facts({ scopeId: 's', chatTools }), 'en').find(row => row.id === 'tools.chat');
   expect(chatRow('available')).toMatchObject({ state: 'ok', text: 'Chat tools: verified for this CLI version.' });
   expect(chatRow('unverified')).toMatchObject({ state: 'untested', next: 'deckent' });
+  // F7-5 (A7): a verification that only aged out (5 min, the per-turn gate) keeps its ok row with its time; it does not flip to "not tested".
+  expect(doctorChecks(report, facts({ scopeId: 's', chatTools: 'unverified', chatToolsVerifiedAtMs: Date.UTC(2026, 11, 9, 13, 5) }), 'en').find(row => row.id === 'tools.chat'))
+    .toMatchObject({ state: 'ok', text: expect.stringMatching(/^Chat tools: verified at .+ for this CLI version; deckent checks them again with your next message\.$/u) });
   expect(chatRow('none')).toMatchObject({ state: 'warning', text: expect.stringContaining('a plain request cannot reach the plan card'), next: '/do in deckent' });
 });
 
