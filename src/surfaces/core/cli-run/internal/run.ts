@@ -155,6 +155,8 @@ function runFlags(argv: readonly string[], action: string | undefined, control: 
     if (arg === '--json') { if (json) throw usage(); json = true; continue; }
     if (arg === '--verbose' && action === 'inspect') { if (verbose) throw usage(arg); verbose = true; continue; }
     if (arg === '--no-color') continue;
+    // F-W7: `deckent run inspect <id>` names the Run as --id does (one id, never both).
+    if (action === 'inspect' && !arg.startsWith('-') && !values.has('--id')) { values.set('--id', arg); continue; }
     if (!allowed.includes(arg)) throw usage();
     if (values.has(arg)) throw usage(arg);
     const value = argv[++i]; if (!value || value.startsWith('--')) throw usage(arg); values.set(arg, value);

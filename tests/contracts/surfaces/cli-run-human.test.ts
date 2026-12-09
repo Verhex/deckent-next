@@ -105,8 +105,10 @@ it('run list off a terminal without a scope or a configured default refuses with
 it('a short id resolves on inspect and on the AI control path; an ambiguous prefix refuses before any read; an unknown one reads as typed (RUN_NOT_FOUND, TR, exit 1)', async () => {
   const root = await project();
   const s = store([view(), { ...view(), runId: OTHER }]);
-  const inspected = await run(['run', 'inspect', '--scope', 's', '--id', 'a1b2c3', '--lang', 'en'], s.context, root);
+  // F-W7: the positional form names the Run as --id does; a second id is a usage error.
+  const inspected = await run(['run', 'inspect', '--scope', 's', 'a1b2c3', '--lang', 'en'], s.context, root);
   expect(inspected.code).toBe(0); expect(s.calls).toContain('inspect:a1b2c3'); expect(inspected.text).toContain('Run a1b2c3d4 |');
+  expect((await run(['run', 'inspect', '--scope', 's', 'a1b2c3', '--id', 'a1b2c3'], s.context, root)).code).toBe(2);
   s.calls.length = 0;
   const ambiguous = await run(['run', 'inspect', '--scope', 's', '--id', 'a1b2', '--json'], s.context, root);
   expect(ambiguous.code).toBe(2); expect(JSON.parse(ambiguous.err).code).toBe('CLI_ID_AMBIGUOUS'); expect(s.calls).toEqual(['ids:s']);
