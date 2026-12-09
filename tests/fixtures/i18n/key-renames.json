@@ -75,7 +75,8 @@
     },
     "tr": {
       "cli.coding.template.help": "deckent coding template [--provider <id>] [--kind <kind>] [--image <sha256>] [--discovery disabled|repository] [--preview|--apply] [--json] [--lang en|tr]\nDoğrulanmış yeniden kullanılabilir kodlama şablonunu önizler veya yönetilen config üzerinden ekler; mevcut görev türü bağlarını korur. Terminalde eksik seçimler sorulur ve önizleme kartı onaylanır; başka yerde eksik seçim kabul edilmiş değerleri listeler. --image verilmezse yapılandırılmış işçi imajı kullanılır; orada kabul edilmiş CLI yoksa hata kabul edilmiş imajları söyler. --discovery verilmezse şablon, türetildiği kabul edilmiş profillerin discovery modunu korur; --discovery disabled repo talimatlarını işçiden gizler.",
-      "clisetup.coding.columns": "Görev türü|Profil|Sağlayıcı|CLI|İmaj"
+      "clisetup.coding.columns": "Görev türü|Profil|Sağlayıcı|CLI|İmaj",
+      "brain.next": "İş {run} başlatıldı. /tasks veya /monitor ile izleyin."
     }
   },
   "changed": {
