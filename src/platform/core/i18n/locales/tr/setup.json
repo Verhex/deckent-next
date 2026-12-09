@@ -69,7 +69,7 @@
   "setup.question.language": "{language} ile devam edilsin mi?",
   "setup.question.folder": "deckent bu klasöre \"{scope}\" kapsamıyla kurulsun mu?",
   "setup.question.profile": "Bu kurulumu kimler kullanacak?",
-  "setup.question.policy": "İlk kurulum izinleri kurulsun mu? (bu kurulumun yöneticisi sizsiniz; profilinizin hangi modda başlayacağını sondaki Uygula kartı söyler, /mode ile sonra değiştirilir)",
+  "setup.question.policy": "İlk kurulum izinleri Uygula kartına eklensin mi? O kartı uygulayana kadar hiçbir şey kurulmaz; kart profilinizin başlayacağı modu da söyler (bu kurulumun yöneticisi sizsiniz; /mode ile sonra değiştirilir)",
   "setup.question.policyUpgrade": "Güncel ilk kurulum kurallarına yükseltilsin mi? (eklenen her kural önce kartta gösterilir)",
   "setup.question.model": "Şimdi bir model bağlansın mı?",
   "setup.reason.waitsFor": "Önce {stage} aşamasının bitmesini bekliyor.",

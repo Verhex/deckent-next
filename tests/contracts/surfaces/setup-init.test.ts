@@ -33,6 +33,10 @@ it('F5: profile choices use registry labels and presentation order, with the sam
   expect(MESSAGE_REGISTRY.catalogs.tr['setup.question.profile']).toBe('Bu kurulumu kimler kullanacak?');
   // Walks A5/B4: the permissions question after it names no mode; the next step names the one the chosen profile starts in (Solo: full auto).
   for (const locale of ['en', 'tr'] as const) expect(MESSAGE_REGISTRY.catalogs[locale]['setup.question.policy']).not.toMatch(/standard|standart|full auto|tam otomatik/iu);
+  // Walk C7 F4: its Yes only adds the permission lines to the one Apply card (owner 250); the card says so, so the Apply is the one confirmation.
+  expect([MESSAGE_REGISTRY.catalogs.en['setup.question.policy'], MESSAGE_REGISTRY.catalogs.tr['setup.question.policy']]).toEqual([
+    'Add the first-run permissions to the Apply card? Nothing is installed until you apply that card, which also names the mode your profile starts in (you administer this installation; /mode changes it later)',
+    'İlk kurulum izinleri Uygula kartına eklensin mi? O kartı uygulayana kadar hiçbir şey kurulmaz; kart profilinizin başlayacağı modu da söyler (bu kurulumun yöneticisi sizsiniz; /mode ile sonra değiştirilir)']);
 });
 /** The operations `--yes` must never reach (INIT-D5): registry, pool, provider/model, upgrade, identity, Docker and the bridges write. */
 const NEVER_UNATTENDED = ['installation.policy-upgrade', 'model.connect', 'identity-profile.preview', 'project-instructions.initialize', 'shell-realm.inspect'];
