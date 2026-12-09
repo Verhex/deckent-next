@@ -411,7 +411,7 @@
   "setup.attachment.title.restore": "Bu projenin kurulum bağı yeniden açılsın mı?",
   "cli.uninstall.backupCancelled": "Yedek parolası girişi iptal edildi. Çalışma servisi bu adımdan önce durduruldu. Yeniden başlatmak için deckent runtime start komutunu çalıştırın.",
   "setup.aiExecution.title": "Yapay zekâya işleri yürütme izni verilsin mi?",
-  "setup.aiExecution.workers": "/do işçileri isteklerinizi çalıştırmak için bu izne ihtiyaç duyar.",
+  "setup.aiExecution.workers": "İşçiler, sohbette ya da /do ile yazdığınız istekleri yürütmek için bu izne ihtiyaç duyar.",
   "setup.aiExecution.grant": "İzni ver ve devam et",
   "setup.aiExecution.notNow": "Şimdi değil",
   "setup.aiExecution.details": "İzin satırlarını göster",

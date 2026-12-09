@@ -411,7 +411,7 @@
   "setup.attachment.title.restore": "Restore this project's attachment?",
   "cli.uninstall.backupCancelled": "Backup passphrase entry was cancelled. The runtime service was stopped before this step. Start it again with deckent runtime start.",
   "setup.aiExecution.title": "Let AI carry out work?",
-  "setup.aiExecution.workers": "/do workers need this permission to run your requests.",
+  "setup.aiExecution.workers": "Workers need this permission to carry out your requests, whether you write them in chat or with /do.",
   "setup.aiExecution.grant": "Grant permission and continue",
   "setup.aiExecution.notNow": "Not now",
   "setup.aiExecution.details": "Show the permission lines",

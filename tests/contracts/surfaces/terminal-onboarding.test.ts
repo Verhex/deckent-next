@@ -541,7 +541,8 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(t('tui.provider.login.configPolicy', {}, 'en')).toBe('Saving changes settings; one check of your right to do so, for all rows, when you confirm.');
   // Walk A6 8: the missing permission is named for this project's scope, never the whole installation (each scope has its own).
   expect(card[0]).toBe('No AI execution permission yet in s: each project scope has its own.');
-  expect(card).toContain('/do workers need this permission to run your requests.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();
+  expect(card).toContain('Workers need this permission to carry out your requests, whether you write them in chat or with /do.'); expect(card.join('\n')).not.toContain('/do workers'); // walk B7 F4: decision 245
+  expect(t('setup.aiExecution.workers', {}, 'tr')).toBe('İşçiler, sohbette ya da /do ile yazdığınız istekleri yürütmek için bu izne ihtiyaç duyar.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();
   expect(card.join('\n')).not.toMatch(/[0-9a-f]{40}|grant first-run|will be withdrawn/u);
   // Walk A5 #13: an attached project's UUID scope is named by its folder on the cards; only the exact undo command keeps the id.
   const uuid = '4d2a2bff-fcec-48fb-b770-1fd582aff7fd', attachedSnapshot = { ...withExecution, scopeId: uuid, folder: '', execution: { ...withExecution.execution, scopes: [uuid] },
