@@ -132,12 +132,14 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     await init.closed; await dump('init', init);
     // First open: onboarding with the Claude subscription sign-in (the fake CLI's own `auth login`), as the owner's C was set up.
     const t = open();
-    await walk('onboarding', t, [['Choose a profile to preview', CTRL_O], [800, '\r'], ...card('Confirm to complete'), ...card('Give me these rights'), ...card('rights are given'),
+    await walk('onboarding', t, [['Choose a profile to preview', CTRL_O], [800, '\r'], ...card('Confirm to complete'), ...card('Give me these rights'),
       ...card('No chat model is selected yet'), ...card('Sign in with Claude · no extra charge ›'), ...card('Sign in with its CLI (new sign-in), then connect'), ...card("deckent's own login directory"),
-      ...card('who besides you may use this login'), ...card('Model connected'), ...card('Use my claude subscription'), ...card('Project instructions', ESC), [3000, '/exit\r']]);
+      ...card('who besides you may use this login'), ...card('Model connected'), ...card('for chat (your default)', ESC), ...card('Use my claude subscription'), ...card('Project instructions', ESC), [3000, '/exit\r']]);
     await t.closed;
     // Owner 2026-11-08: the consent card says the chat's AI may use the login by default. NF-2 + R8b: the one subscription choice writes the first kind.
     expect(t.flat()).toContain('You and the AI in this chat may use this sign-in'); expect(t.flat()).not.toContain('Declare work kind');
+    // B6 E-8, A6 E-4: given rights are one result line (no card to close); Esc (Later) on the chat offer records no choice, so J1 chooses through /model.
+    expect(t.flat()).toContain('Your management rights are given.'); expect(t.flat()).toContain('Chat model: none chosen for now.');
     expect(JSON.parse(await readFile(join(project, '.deckent', 'config.json'), 'utf8')).admission?.registry?.kinds?.map((row: { kind: string }) => row.kind), t.text().slice(-3000)).toEqual(['coding']);
   }, 300_000);
   afterAll(async () => {
