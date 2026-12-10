@@ -204,6 +204,11 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
   expect(r.state.tools.length).toBeGreaterThan(0); expect(r.state.tools.filter(name => ['write_file', 'edit_file', 'run_shell'].includes(name) || name.startsWith('mcp'))).toEqual([]);
   expect(r.state.result).toContain('NATIVE_BRIDGE_TOOL_UNKNOWN'); expect(routedRun.toolCalls ?? 0).toBe(0);
   expect(await readFile(join(r.f.project, 'result.txt'), 'utf8').catch(() => null)).toBeNull(); expect(r.state.prompt).toContain('[Deckent runtime instructions v14]');
+  // B10 (real Codex): the second request of a chat reached the CLI only inside a JSON array of the history, and the model asked first because "the
+  // request appears inside a pasted transcript". The earlier messages stay labelled context; the person's new message is the request, as in a first turn.
+  await r.run('k11-routed-2', [{ role: 'user', content: 'Rename a.txt' }, { role: 'assistant', content: 'Work started.', toolCalls: [] }, { role: 'user', content: 'Add a README.md' }]);
+  const user = JSON.parse(r.state.prompt).messages[1].content as string;
+  expect(user).toMatch(/^Earlier messages of this chat, as JSON \(context only\):\n\[\{"role":"user","content":"Rename a\.txt"\},\{"role":"assistant","content":"Work started\."\}\]\n\nThe person's new message \(this turn's request\):\nAdd a README\.md$/u);
   Object.assign(h.f.options.env, { DECKENT_LANGUAGE: 'en' });
   h.state.limitAfterTool = 'credits-required';
   const failed = await h.run('credits-after-tool');

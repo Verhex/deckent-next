@@ -1,0 +1,6 @@
+{
+  "$comment": "B10 (real Codex, 2026-12-10): a chat's second request reached a text-only CLI only inside a JSON array of the history, and the model asked first because 'the request appears inside a pasted transcript'. The earlier messages stay JSON context under a label; the person's new message follows as the request, as in a first turn.",
+  "version": 2,
+  "earlier": "Earlier messages of this chat, as JSON (context only):",
+  "current": "The person's new message (this turn's request):"
+}

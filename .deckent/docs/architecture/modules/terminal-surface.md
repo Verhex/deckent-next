@@ -633,6 +633,7 @@ worded from EN/TR catalogs in `/model`, without exposing the generic invocation 
 
 The provider connection registry explicitly admits terminal text chat per headless family. Readiness and model switching adapt their preview to the
 same two-message request used by terminal turns. Multi-message history passes as a role-tagged JSON transcript in the user message; existing single-user role prompts keep their contents.
+When the history ends with the person's message (B10, v2), the earlier messages are labelled JSON context and that message follows last as the turn's request.
 System messages stay in the system prompt. No CLI session or credential is imported. The existing native-cli-headless port owns version,
 flag, auth, UID, delegated-use, bubblewrap, egress and resource checks; native tools and MCP remain off. Existing durable chat turns and
 model invocations own streaming, cancellation, usage, quota refusal and replay; subscription billing has no API budget gate. The connection
