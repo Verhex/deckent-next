@@ -44,6 +44,10 @@ describe('M2 delivery outlook of an accepted Run', () => {
     expect(en).toContain('Accepted · patch not prepared'); expect(tr).toContain('Kabul edildi · yama hazırlanamadı');
     expect(en).toContain('Failed tests: 7 (first 2): a.test.ts > one; b.test.ts > two'); expect(en).toContain('… 5 more not listed');
     expect(tr).toContain('Başarısız testler: 7 (ilk 2)');
+    // Walk B8 F1: run inspect's evaluation line reads the worker's report: an unknown acceptance check is one the worker could not confirm.
+    const unconfirmed = { ...result, evaluation: { verdict: 'rejected' as const, reason: 'declared-check-not-passed' as const }, report: { schemaVersion: 1 as const, kind: 'native-worker-report' as const,
+      status: 'reported' as const, report: { schemaVersion: 1 as const, summary: 's', changedFiles: [], checks: [{ command: 'git diff', outcome: 'unknown' as const, checkId: 'hello', role: 'acceptance' as const }], openIssues: [] } } };
+    expect(renderBriefLines(undefined, unconfirmed, 'en')).toContain('Evaluation: rejected · Not accepted: the worker could not confirm its acceptance check.');
     expect(renderBriefLines(undefined, { ...result, deliveryOutlook: undefined, failedTests: undefined }, 'en').join('\n')).toContain('Delivery/landing receipt: not recorded');
     // F-W5: a task not evaluated yet with no report record is still working: no "missing / unreadable" (EN/TR); an evaluated one without a report keeps it.
     const working = { ...result, deliveryOutlook: undefined, failedTests: undefined, evaluation: { verdict: 'pending' as const } };

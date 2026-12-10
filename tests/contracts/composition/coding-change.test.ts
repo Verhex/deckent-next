@@ -148,8 +148,9 @@ it.for([
   ['duplicate report records', 1, `${workerReport()}\n${workerReport()}`, 'report-invalid', 'task.acceptance.reportInvalid'],
   ['schema-invalid report', 1, reportLine({ schemaVersion: 1, summary: 'done' }), 'report-invalid', 'task.acceptance.reportInvalid'],
   ['oversized report', 1, JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'unavailable', reason: 'oversized' }), 'report-invalid', 'task.acceptance.reportInvalid'],
-  ['failed acceptance check claim', 1, workerReport([{ command: 'npm test', outcome: 'failed', checkId: 'unit', role: 'acceptance' }]), 'declared-check-not-passed', 'task.acceptance.declaredCheckNotPassed'],
-  ['acceptance check last outcome not passed', 1, workerReport([{ command: 'npm test', outcome: 'passed', checkId: 'unit', role: 'acceptance' }, { command: 'npm test', outcome: 'failed', checkId: 'unit', role: 'acceptance' }]), 'declared-check-not-passed', 'task.acceptance.declaredCheckNotPassed'],
+  ['failed acceptance check claim', 1, workerReport([{ command: 'npm test', outcome: 'failed', checkId: 'unit', role: 'acceptance' }]), 'declared-check-not-passed', 'task.acceptance.checkNotPassedOrUnconfirmed'],
+  ['acceptance check last outcome not passed', 1, workerReport([{ command: 'npm test', outcome: 'passed', checkId: 'unit', role: 'acceptance' }, { command: 'npm test', outcome: 'failed', checkId: 'unit', role: 'acceptance' }]), 'declared-check-not-passed', 'task.acceptance.checkNotPassedOrUnconfirmed'],
+  // Walk B8 F1: the monitor reads the typed reason without the worker's report, so it names both readings (inspect names the outcome).
   // PRE-7: a last outcome `not-run` still fails the task, under its own observed reason (never an environment verdict).
   ['acceptance check last outcome not run', 1, workerReport([{ command: 'npm test', outcome: 'passed', checkId: 'unit', role: 'acceptance' }, { command: 'npm test', outcome: 'not-run', checkId: 'unit', role: 'acceptance' }]), 'acceptance-check-not-run', 'task.acceptance.checkNotRun'],
 ] as const)('exit 0 with %s -> failed/%s, shown by inspect and monitor (EN/TR)', async ([, files, stdout, reason, key], context) => {

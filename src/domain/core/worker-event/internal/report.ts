@@ -76,16 +76,21 @@ export const workerReportEvidenceSchema = z.strictObject({ status: z.enum(['repo
   acceptanceChecks: z.enum(['not-passed', 'not-run']).optional(), /** S4B-2: a malformed optional `lessons` claim was dropped; acceptance is unaffected. */ lessons: z.literal('invalid').optional(),
 }).refine(value => value.status === 'reported' || (value.acceptanceChecks === undefined && value.lessons === undefined)).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type WorkerReportEvidence = z.infer<typeof workerReportEvidenceSchema>;
-export function workerReportEvidence(result: WorkerFinalReportResult): WorkerReportEvidence {
-  if (result.status !== 'reported') return { status: result.reason };
+/** The refusing outcome of a report's acceptance checks (the last outcome per checkId; untyped acceptance checks each count): a failed
+ * one outranks an unknown one, which outranks one not run; null when none refuses. One owner for the evidence below and its wording. */
+export function acceptanceCheckOutcome(report: WorkerFinalReport): 'failed' | 'unknown' | 'not-run' | null {
   const last = new Map<string, string>(), untyped: string[] = [];
-  for (const check of result.report.checks) if (check.role === 'acceptance') {
+  for (const check of report.checks) if (check.role === 'acceptance') {
     if (check.checkId === undefined) untyped.push(check.outcome); else last.set(check.checkId, check.outcome);
   }
   const outcomes = [...untyped, ...last.values()];
-  const marker = result.lessons ? { lessons: 'invalid' as const } : {};
-  if (outcomes.some(outcome => outcome === 'failed' || outcome === 'unknown')) return { status: 'reported', acceptanceChecks: 'not-passed', ...marker };
-  return outcomes.includes('not-run') ? { status: 'reported', acceptanceChecks: 'not-run', ...marker } : { status: 'reported', ...marker };
+  return (['failed', 'unknown', 'not-run'] as const).find(outcome => outcomes.includes(outcome)) ?? null;
+}
+export function workerReportEvidence(result: WorkerFinalReportResult): WorkerReportEvidence {
+  if (result.status !== 'reported') return { status: result.reason };
+  const outcome = acceptanceCheckOutcome(result.report), marker = result.lessons ? { lessons: 'invalid' as const } : {};
+  if (outcome === 'failed' || outcome === 'unknown') return { status: 'reported', acceptanceChecks: 'not-passed', ...marker };
+  return outcome === 'not-run' ? { status: 'reported', acceptanceChecks: 'not-run', ...marker } : { status: 'reported', ...marker };
 }
 /** The typed refusal of a work task's report evidence. Absence of a valid report fails (missing evidence, never a claim of success);
  * `unsupported` (the worker CLI declares no structured result channel) is not gated and stays visible on the evaluation. */

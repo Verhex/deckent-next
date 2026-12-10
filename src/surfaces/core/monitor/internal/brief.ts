@@ -9,10 +9,10 @@ const MEMORY_PART = /^memory-[a-f0-9]{16}$/u;
 const short = (text: string) => text.replace(/[0-9a-f]{32,}/giu, hex => hex.slice(0, 8));
 /** PRE-1 B3: an `accepted` verdict names what it rests on (one shared label); callers that print it separately skip theirs when this is true. */
 export const briefQualifiesAcceptance = (task: TaskBrief | undefined, verdict: ResultBrief['evaluation']['verdict']) => verdict === 'accepted' && !!task?.criteria.length;
-export function evaluationText(task: TaskBrief | undefined, evaluation: ResultBrief['evaluation'], locale: Locale): string {
+export function evaluationText(task: TaskBrief | undefined, evaluation: ResultBrief['evaluation'], locale: Locale, report?: ResultBrief['report']): string {
   return t('monitor.human.evaluation', { verdict: verdictLabel(evaluation.verdict, locale) }, locale)
     + (briefQualifiesAcceptance(task, evaluation.verdict) ? ` · ${acceptanceEvidenceQualifier(task!.criteria.map(row => row.evaluator), locale)}` : '')
-    + (evaluation.reason ? ` · ${notAcceptedLabel(evaluation.reason, locale)}` : '');
+    + (evaluation.reason ? ` · ${notAcceptedLabel(evaluation.reason, locale, report)}` : '');
 }
 /** The worker's own final report as claim lines (worker detail, run inspect and the transcript view; F2-6: never the raw JSON in human text). */
 export function reportClaimLines(report: WorkerFinalReport, openIssues: readonly string[] | null | undefined, locale: Locale): string[] {
@@ -41,7 +41,7 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
     for (const criterion of task.criteria) lines.push(t('monitor.brief.criterion', { id: safe(criterion.id), value: safe(criterion.description), evaluator: `${safe(criterion.evaluator.id)}@${criterion.evaluator.version}` }, locale));
   }
   if (result) {
-    lines.push(evaluationText(task, result.evaluation, locale));
+    lines.push(evaluationText(task, result.evaluation, locale, result.report));
     const report = result.report?.status === 'reported' ? result.report.report : null;
     if (report) lines.push(...reportClaimLines(report, result.openIssues, locale));
     // F-W5: no report record yet while the task is not evaluated is a Run still working, not a missing or unreadable report.

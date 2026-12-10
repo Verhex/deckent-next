@@ -136,6 +136,16 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       // A5 #14: a worker call this terminal denied is named with the park (it never ran).
       expect(runParkText(checkFailed, labels.jobs!, [{ tool: 'run_shell', approvalId: '3779df00-0000-4000-8000-000000000004' }])).toContain(labels === EN ? 'You denied its run_shell call (3779df00); it did not run' : 'run_shell çağrısını (3779df00) reddettiniz');
       expect(said).toContain(labels === EN ? 'Not accepted: no change produced.' : 'Kabul edilmedi: değişiklik üretilmedi.'); expect(said).toContain('deckent run close --scope');
+      // Walk B8 F1: "did not pass" is said only for a failed acceptance check; an unknown one says the worker could not confirm it, a not-run
+      // one that it did not run it, and without the report the cause names both readings.
+      const claimed = (outcomes: readonly string[] | null, reason = 'declared-check-not-passed') => runParkText({ ...checkFailed, tasks: [{ ...checkFailed.tasks[0]!, resultBrief: { ...checkFailed.tasks[0]!.resultBrief!,
+        evaluation: { verdict: 'rejected', reason }, report: outcomes && { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 's', changedFiles: ['docs/hello.md'],
+          checks: outcomes.map((outcome, index) => ({ command: 'git diff', outcome, checkId: `c${index}`, role: 'acceptance' })), openIssues: [] } } } }] } as RunView, labels.jobs!)!;
+      expect([claimed(['failed']), claimed(['unknown', 'failed']), claimed(['unknown']), claimed(['not-run'], 'acceptance-check-not-run'), claimed(null)].map(text => text.split('\n').find(line => line.startsWith(labels === EN ? 'Not accepted' : 'Kabul edilmedi')))).toEqual(labels === EN
+        ? ['Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: the worker could not confirm its acceptance check.',
+          'Not accepted: the worker did not run its acceptance check.', 'Not accepted: an acceptance check in the worker report did not pass or could not be confirmed.']
+        : ['Kabul edilmedi: işçi raporundaki bir kabul kontrolü geçmedi.', 'Kabul edilmedi: işçi raporundaki bir kabul kontrolü geçmedi.', 'Kabul edilmedi: işçi kabul kontrolünü doğrulayamadı.',
+          'Kabul edilmedi: işçi kabul kontrolünü çalıştırmadı.', 'Kabul edilmedi: işçi raporundaki bir kabul kontrolü geçmedi ya da doğrulanamadı.']);
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }
   });

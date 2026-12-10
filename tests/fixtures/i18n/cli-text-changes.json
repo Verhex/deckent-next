@@ -1,5 +1,6 @@
 {
   "en": {
+    "task.acceptance.checkNotRun": {"before": "Not accepted: the worker reports an acceptance check it could not run.","after": "Not accepted: the worker did not run its acceptance check."},
     "cli.run.inspect.cancelNoWorker": {"before": "  Cancellation: request recorded; no worker was started for the cancelled work (stopped before launch).", "after": "  Cancellation: request recorded; no worker start was recorded for the cancelled work."},
     "cli.run.cancel.notDispatched": {"before": "not dispatched; no worker delivery needed", "after": "no recorded dispatch; no worker delivery needed"},
     "terminal.jobs.parked.dependency-failed": {"before": "a dependency failed", "after": "task {tasks} failed"},
@@ -305,6 +306,7 @@
     "tui.inbox_time_minutes_ago": {"before": "{n} min ago","after": null}
   },
   "tr": {
+    "task.acceptance.checkNotRun": {"before": "Kabul edilmedi: işçi çalıştıramadığı bir kabul kontrolü bildiriyor.","after": "Kabul edilmedi: işçi kabul kontrolünü çalıştırmadı."},
     "terminal.jobs.parked.dependency-failed": {"before": "bağımlı olduğu iş başarısız", "after": "{tasks} görevi başarısız oldu"},
     "monitor.delivery.integrated": {"before": "birleştirildi", "after": "aday hazır; teslim edilmedi"},
     "config.surface.reopenTerminal": {"before": "terminali kapatıp yeniden açınca; /exit yazın, sonra deckent komutunu yeniden çalıştırın", "after": "yeniden aç"},

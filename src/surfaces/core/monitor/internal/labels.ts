@@ -1,6 +1,6 @@
 import { readFailureReasonText, readHeadlessDiagnosticIdentifier } from '#platform/index.js';
 import { clockText, t, type Locale } from '#platform/index.js';
-import type { ENVIRONMENT_TIMED_OUT_CODE, WorkerPhase } from '#domain/index.js';
+import { acceptanceCheckOutcome, type ENVIRONMENT_TIMED_OUT_CODE, type WorkerFinalReportResult, type WorkerPhase } from '#domain/index.js';
 import type { MONITOR_ENVIRONMENT_DETAIL, WorkerProcessState } from '#engine/index.js';
 import type { MonitorDeliveryState, MonitorDeliveryOutlook, MonitorBlockerCode, MonitorInstallStatus, MonitorRunState, MonitorTask, StopCause } from '#engine/index.js';
 import { holdNoteText } from '#surfaces/core/recovery-text/index.js';
@@ -80,10 +80,14 @@ export function installStatusLabel(status: MonitorInstallStatus, locale: Locale)
     unavailable: t('monitor.install.unavailable', {}, locale), denied: t('monitor.install.denied', {}, locale) };
   return labels[status];
 }
-/** The typed cause of a failed Task (R5/R3); one map so every surface names the same cause. */
-export function notAcceptedLabel(reason: NonNullable<MonitorTask['evaluation']['reason']>, locale: Locale): string {
+/** The typed cause of a failed Task (R5/R3); one map so every surface names the same cause. Walk B8 F1: with the worker's report at hand,
+ * `declared-check-not-passed` says "did not pass" only for a failed check and "could not confirm" for an unknown one; without it, both. */
+export function notAcceptedLabel(reason: NonNullable<MonitorTask['evaluation']['reason']>, locale: Locale, report?: WorkerFinalReportResult | null): string {
+  const outcome = report?.status === 'reported' ? acceptanceCheckOutcome(report.report) : null;
+  const declared = outcome === 'failed' ? t('task.acceptance.declaredCheckNotPassed', {}, locale) : outcome === 'unknown' ? t('task.acceptance.checkUnconfirmed', {}, locale)
+    : t('task.acceptance.checkNotPassedOrUnconfirmed', {}, locale);
   const labels = { 'no-change-produced': t('task.acceptance.noChangeProduced', {}, locale), 'report-missing': t('task.acceptance.reportMissing', {}, locale),
-    'report-invalid': t('task.acceptance.reportInvalid', {}, locale), 'declared-check-not-passed': t('task.acceptance.declaredCheckNotPassed', {}, locale),
+    'report-invalid': t('task.acceptance.reportInvalid', {}, locale), 'declared-check-not-passed': declared,
     'worker-stalled': t('task.acceptance.workerStalled', {}, locale), 'acceptance-check-not-run': t('task.acceptance.checkNotRun', {}, locale) };
   return labels[reason];
 }

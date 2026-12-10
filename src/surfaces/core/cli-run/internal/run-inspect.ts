@@ -71,7 +71,7 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     // A4: a running task waiting for the person's tool approval says so, with where to answer it.
     ...(task.phase === 'active' ? approvals.filter(row => row.taskId === task.id && !row.expired && !row.denied).map(row => t('cli.run.inspect.approvalWaiting',
       { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
-    ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
+    ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale, task.resultBrief?.report), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
     ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale)] : []),
     ...(task.decision?.question ? [t('cli.run.lifecycle.question', { question: task.decision.question }, locale)] : []),
