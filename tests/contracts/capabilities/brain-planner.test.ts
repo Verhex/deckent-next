@@ -64,14 +64,18 @@ it.each([
   expect(() => parseBrainDraft(JSON.stringify({ ...draft, graph: { ...graph, tasks: [task] } })))
     .toThrow(expect.objectContaining({ code: 'BRAIN_GRAPH_INVALID', params: { rule } }));
 });
-it('defaults to v7 with explicit coding scope, criterion ids and person language while keeping v1–v6 selectable', () => {
+it('defaults to v8 with explicit coding scope, file-state criteria, criterion ids and person language while keeping v1–v7 selectable', () => {
   const current = prepareBrainPrompt(command, CORE_WORK_CLASSES, {}, {});
-  expect(current.template).toMatchObject({ id: 'run-proposal', version: 7 });
+  expect(current.template).toMatchObject({ id: 'run-proposal', version: 8 });
   const instruction = current.messages[0]!.content;
   expect(instruction).toContain("In each coding task's workInput.scope.paths, include every path the person explicitly asked that task to change, and no others.");
   expect(instruction).toContain("For each entire subtree explicitly requested for change, use its directory path followed by /**.");
   expect(instruction).toContain('Omit paths given only as references or location hints, and paths excluded from change.');
   expect(instruction).toContain('If a change target is missing or ambiguous, request clarification through a new intent.');
+  // B9 (worker v7, lane E): a coding criterion names the files' state, never a Git representation such as a rename record; v7 keeps its bytes.
+  expect(instruction).toContain('For a coding task, say what must be true of the files (the paths and bytes that change, nothing else changed); do not ask for a Git representation such as a rename record.');
+  const v7 = prepareBrainPrompt(command, CORE_WORK_CLASSES, {}, { selected: { id: 'run-proposal', version: 7 } });
+  expect(v7.template.version).toBe(7); expect(v7.messages[0]!.content).toBe(instruction.replace(' For a coding task, say what must be true of the files (the paths and bytes that change, nothing else changed); do not ask for a Git representation such as a rename record.', ''));
   expect(instruction).toContain('copy its DECKENT-PLAN-CHALLENGE/1 line exactly at byte zero, then one LF and exactly one JSON object');
   expect(prepareBrainPrompt(command, CORE_WORK_CLASSES, {}, { selected: { id: 'run-proposal', version: 6 } }).template.version).toBe(6);
   expect(prepareBrainPrompt(command, CORE_WORK_CLASSES, {}, { selected: { id: 'run-proposal', version: 5 } }).template.version).toBe(5);

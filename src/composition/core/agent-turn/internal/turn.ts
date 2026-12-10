@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADAPTER_ID, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnSteerSchema, mcpStartNoticeSchema, CHAT_TURN_RESULT_NOTICES, CHAT_TURN_STEER_LINES,
   type ChatTurnCommand, type ModelInvocationProfile,
   type ModelInvocationContentDescriptor, type ChatTurnNotice, type ChatTurnSteerResult, type AgentToolApprovalSettlement, type BrainPlanCommand, type BrainPlanObserver, type AgentToolClass, type AgentToolSpec, type AgentTurnMessage,
-  agentToolCardCallSchema, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand } from '#domain/index.js';
+  agentToolCardCallSchema, AI_PROPOSAL_REGISTRY, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand } from '#domain/index.js';
 import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agentToolApprovalSummary, agentCompactionInstruction, AGENT_TURN_ANSWER_MAX_BYTES, AgentToolPolicyAuthorization, AgentTurnStoreError, admitFullAccessTurn,
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
   renderAgentTurnSystemPrompt, SESSION_STATE_TOOL_SPEC, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
@@ -623,7 +623,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
     // B7 F2: the /do line carries the person's own words, never the model's rewrite of them in propose_work (the plan's request only when no message text).
     const own = typeof asked === 'string' && asked.trim() ? asked : null;
-    const doRequest = unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim()) ? own : null;
+    // B9 (real Codex asked "Do you want me to propose …?" and stopped): a routed turn that offered the work tool and ended with no tool call at all
+    // ends with the same /do step in the person's words; the turn's own tool-call count is the signal, never a reading of the text.
+    const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);
+    const doRequest = unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
     // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
     // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
     const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;

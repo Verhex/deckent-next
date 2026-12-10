@@ -13,10 +13,10 @@ const work = (extra: object = {}) => ({ schemaVersion: 2, task: 'Append done', s
 const draft = (workInput?: object) => { const { graph, budgetCeiling, requiredPermissions } = proposalFixture('feature');
   return { graph: { ...graph, tasks: [{ ...graph.tasks[0]!, kind: 'coding', ...(workInput ? { workInput } : {}) }] }, budgetCeiling, requiredPermissions }; };
 
-it('defaults to v7 with system assignment and retains the previous template versions', () => {
-  expect(selectedBrainTemplate({})).toMatchObject({ id: 'run-proposal', version: 7, modelAssignment: 'system', contextVersion: 3, personLanguage: true });
+it('defaults to v8 with system assignment and retains the previous template versions', () => {
+  expect(selectedBrainTemplate({})).toMatchObject({ id: 'run-proposal', version: 8, modelAssignment: 'system', contextVersion: 3, personLanguage: true });
   const config = brainPlannerConfigSchema.parse({});
-  expect(config.templates.map(row => [row.version, row.modelAssignment ?? null])).toEqual([[1, null], [2, null], [3, 'system'], [4, 'system'], [5, 'system'], [6, 'system'], [7, 'system']]);
+  expect(config.templates.map(row => [row.version, row.modelAssignment ?? null])).toEqual([[1, null], [2, null], [3, 'system'], [4, 'system'], [5, 'system'], [6, 'system'], [7, 'system'], [8, 'system']]);
   const [v5, v6] = [5, 6].map(version => config.templates.find(row => row.version === version)!.instruction);
   expect(v6).toBe(v5!.replace('acceptance criteria.', "acceptance criteria. Choose each task's WorkClass from the supplied class descriptions: the narrowest class whose description fits that task; a kind's binding is only the default when no narrower class fits.")
     // Same-turn planning (owner 141, design Rev 3 R3.3): v6 introduced the conditional framing sentence.
