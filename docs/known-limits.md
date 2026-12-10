@@ -922,6 +922,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 
 ## Delivery and adoption
 
+- **A worker that cannot confirm its own acceptance check gets its task rejected, even with a correct retained patch (beta.2.2).**
+  When the worker reports an acceptance check as `unknown` (it ran the check but could not confirm the result), the task fails as
+  `declared-check-not-passed` and its Run parks, even when the change it made is correct. The worker instructions now say what the
+  retained patch contains (untracked files and deletions included), which removes the cause seen in walk B8. *Impact:* the work
+  is not delivered. *Workaround:* close the Run (`/runs`, or `deckent run close`) and ask for the work again. beta.2.3 plans a
+  person-only decision path that shows the host's retained patch before you accept it (owner decision 266).
+
 - **A work task needs a valid result report, but a worker CLI without one is not checked.** Since 1.0.0-alpha.47 a work task that
   exits 0 without a valid report fails as `report-missing` or `report-invalid`. Since 1.0.0-alpha.52 this includes Cursor workers, which end with the report JSON as their final answer (`final-text-json`). A CLI whose installed
   version no longer offers its result channel reads `unsupported` and is not gated. Since 1.0.0-alpha.50 a worker

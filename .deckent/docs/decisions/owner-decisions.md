@@ -1746,3 +1746,23 @@ Source: the Desktop and Enterprise package draft (v2), which passed a clean-cont
 - **257: competitor code is never copied (2026-12-10)**
 
   Code from other projects, MIT and Apache-2.0 licensed code included, is never copied into deckent. Only ideas and methods are taken, with priority on the places where deckent is stuck. Adding another project's package as a dependency is a separate owner decision. The ideas kept for reference are listed in [reference ideas](../../../docs/reference-ideas.md).
+
+<a id="owner-kararlari-2026-12-10-isci-kontrolu"></a>
+## Owner kararları — 2026-12-10: doğrulanamayan işçi kontrolü
+
+Source: final walk B8 (real Codex, assembly bc66340a8). Two worker tasks were rejected with a correct retained patch, because the worker reported its own acceptance check as `unknown`.
+
+- **266: beta.2.2 keeps D5a; beta.2.3 adds a person-only decision path (2026-12-10)**
+
+  In beta.2.2 a worker check reported as `unknown` still rejects the task (D5a is unchanged). The release fixes the root cause and the wording and declares the limit:
+  - The worker instructions say what the retained patch contains: every change against the base commit, untracked files and deletions included, and how to read it.
+  - The rejection line says "did not pass" only for a failed check; an unknown check reads as one the worker could not confirm, and a check not run as one it did not run.
+  - A known-limits row names the case, with closing the Run and asking again as the person's next step.
+
+  The first item of beta.2.3 is a conditional rule for this case:
+  - Only a person can accept the task, never the AI or an automatic path.
+  - The host's own evidence (the retained patch) is shown before the accept, and the accept is bound to that attempt and revision.
+  - The task gets its own typed reason, `worker-check-unknown`.
+  - A failed or not-run check keeps precedence and still rejects.
+  - Nothing is retried automatically.
+  - For non-code work, the adapter's receipt is the evidence shown.

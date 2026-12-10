@@ -918,6 +918,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 
 ## Teslim ve dala alma
 
+- **Kendi kabul kontrolünü doğrulayamayan bir işçinin görevi, bıraktığı yama doğru olsa bile reddedilir (beta.2.2).**
+  İşçi bir kabul kontrolünü `unknown` olarak bildirirse (kontrolü çalıştırdı ama sonucunu doğrulayamadı), görev
+  `declared-check-not-passed` ile başarısız olur ve işi park eder; yaptığı değişiklik doğru olsa bile. İşçi talimatı artık saklanan
+  yamanın neyi içerdiğini söylüyor (izlenmeyen dosyalar ve silmeler dahil); bu, B8 yürüyüşünde görülen nedeni kaldırır. *Etkisi:*
+  iş teslim edilmez. *Geçici çözüm:* işi kapatın (`/runs` ya da `deckent run close`) ve işi yeniden isteyin. beta.2.3, sunucunun
+  sakladığı yamayı siz kabul etmeden önce gösteren, yalnız kişinin verebileceği bir karar yolu planlıyor (owner kararı 266).
+
 - **Bir iş görevi geçerli bir sonuç raporu ister, ama raporu olmayan bir işçi CLI'ı denetlenmez.** 1.0.0-alpha.47'den beri 0 ile
   çıkan ve geçerli rapor bırakmayan bir iş görevi `report-missing` ya da `report-invalid` ile başarısız olur. 1.0.0-alpha.52'den beri bu, raporu JSON olarak son yanıt biçiminde bırakan (`final-text-json`) Cursor işçilerini de kapsar. Kurulu sürümü sonuç
   kanalını artık sunmayan bir CLI `unsupported` okunur ve bu kapıdan geçmez. 1.0.0-alpha.50'den
