@@ -315,7 +315,8 @@ read-only or shell-disabled notice describes its own tools. The worker reports t
 result from deckent’s tool, whose call still goes through the existing policy and approval checks. Since
 beta.2.2 (walk B8, owner decision 266), `deckent-worker-core@7` also says that the retained patch is every change
 against the base commit, untracked files and deletions included, and that a check of it reads
-`git status --porcelain --untracked-files=all` together with `git diff HEAD`. Frozen older instruction payloads
+`git status --porcelain --untracked-files=all` together with `git diff HEAD`. A rename is the old path deleted plus
+the new one added; Git rename detection is never the check (walk B9). Frozen older instruction payloads
 retain their original text and version.
 
 The bridge registry sets 128 replay entries and a 128 MiB replay budget. It reserves the full 1 MiB frame
