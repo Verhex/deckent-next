@@ -121,7 +121,9 @@ export function LiveWatchWindow({ data, labels, position, statusText, statusLine
   const keyOf = (target: TaskWindowAction['target']) => target.kind === 'run' ? `run:${target.scopeId}:${target.runId}`
     : target.attempt ? `worker:${JSON.stringify([target.scopeId, target.taskId, target.sourceId ?? null, target.attempt])}`
       : `worker-observation:${JSON.stringify([target.scopeId, target.taskId, target.provider, target.sourceId ?? null])}`;
-  const selected = selectedId === null ? 0 : targets.findIndex(target => keyOf(target) === selectedId);
+  // C8 F6: before any key the selection starts on live work (a running worker, else a running Run), not an earlier Run's exited worker.
+  const live = targets.findIndex(target => target.kind === 'worker' ? target.process === 'running' : target.runState.kind === 'running');
+  const selected = selectedId === null ? Math.max(0, live) : targets.findIndex(target => keyOf(target) === selectedId);
   if (selected < 0 && selectedId !== LOST_TARGET) setSelectedId(LOST_TARGET);
   if (covered) return null;
   const notes = (statusLines ?? []).map(text => ({ spans: [span(text, { role: 'muted' })] }));

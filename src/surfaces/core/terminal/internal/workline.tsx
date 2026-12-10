@@ -585,8 +585,10 @@ export function WorklineApp(props: WorklineProps) {
   };
   // Runs exactly one line: a chat turn, an immediate slash command or an awaited slash operation. `false` means the view is closing.
   const performLine = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution): Promise<boolean> => {
-    const slash = onboarding.intent(execution.input.inputId)?.destination === 'chat' ? null : parseSlashLine(line);
-    if (!slash) { try { await runTurn(line, mentioned, execution); } finally { onboarding.settled(execution.input.inputId); } return true; }
+    // C8 F1: the first task's chat destination is that one line's; it is spent as the turn starts, so the turn's own /tasks hand-off is a command again.
+    const chatIntent = onboarding.intent(execution.input.inputId)?.destination === 'chat', slash = chatIntent ? null : parseSlashLine(line);
+    if (chatIntent) onboarding.settled(execution.input.inputId);
+    if (!slash) { await runTurn(line, mentioned, execution); return true; }
     deliveries.closeResult(); // F-W4: a typed slash command is never hidden behind a delivery's read-only result pane
     // SLASH-WINDOWS (owner 2026-10-08): with window words the rich terminal takes no typed arguments; a bare command opens its window or picker.
     const rich = labels.windows;

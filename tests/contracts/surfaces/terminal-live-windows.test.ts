@@ -416,6 +416,13 @@ describe('live window frame', () => {
     await settle(60);
     expect(stdout.frame).toContain(EN.live!.tasksTitle); expect(stdout.frame).toContain('Task 1'); expect(stdout.frame).toContain('cancel');
     expect(stdout.frame).toMatch(/\+-+\+/u); expect(stdout.frame).not.toMatch(/[╭╮╰╯│─]/u);
+    // C8 F6: before any key the selection is the new running Run, not the earlier Run's exited worker listed first.
+    instance.rerender(createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(true) },
+      createElement(WindowStackProvider, null, createElement(LiveWatchWindow, { key: 'next', data: { workers: [{ ...worker(0), process: 'exited' }], runs: [run(1, { runState: { kind: 'terminal', outcome: 'completed', reason: 'completed' } as never }), run(2)] },
+        labels: labelsOf(EN), position: EN.window.position, onClose: () => undefined }))) }));
+    await settle(60);
+    const marked = stdout.frame.split('\n').filter(line => /^\|\s*> /u.test(line));
+    expect(marked).toHaveLength(1); expect(marked[0]).toContain('run-2');
   });
 });
 
