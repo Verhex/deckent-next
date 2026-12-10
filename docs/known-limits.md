@@ -906,6 +906,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   separate call outside a chat turn and is not part of this nesting. A Brain on another sign-in or on an API connection
   avoids the clash by source reading; that path has not been walked. beta.2.1 plans such work inside the chat turn when the
   chat's model supports it: one call, one draft, one card; installed acceptance remains open. *Workaround on beta.2 (not walked):* use `/do`, or set the Brain to a model on another sign-in or API connection.
+- **A suggested `/do` line can include the start of a file you attached with `@` (beta.2.2).** When a chat request names a file
+  with `@` and the turn ends without a plan, the suggested `/do` line is built from your message, and the attached file's text is
+  part of that message, so the line can carry the start of that text. *Impact:* you see the line before you send it, and any plan
+  it starts still needs your approval. *Workaround:* type your own `/do` request. beta.2.3
+  plans to mark attachment messages in the terminal's history and session store, so that `/do` names only the line you typed
+  (owner decision 267).
 
 ## Budgets and spend
 

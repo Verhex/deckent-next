@@ -1766,3 +1766,19 @@ Source: final walk B8 (real Codex, assembly bc66340a8). Two worker tasks were re
   - A failed or not-run check keeps precedence and still rejects.
   - Nothing is retried automatically.
   - For non-code work, the adapter's receipt is the evidence shown.
+
+<a id="owner-kararlari-2026-12-10-dosya-eki"></a>
+## Owner kararları — 2026-12-10: sohbetteki @dosya eki
+
+Source: Astra 4023, 4025 and 4027. Astra 4023 found that a suggested `/do` line can carry the start of a file attached with `@` (P2-1) and that a path-led first task was cut to its slash command (P2-2). The typed field tried for P2-1 changed the pushed `chatTurn` wire (4025), and the separate attachment message that replaced it left two new P2s (4027).
+
+- **267: beta.2.2 keeps the @file message shape and ships the P2-2 fix; beta.2.3 adds a real attachment marker (2026-12-10)**
+
+  beta.2.2 ships the @file message shape of 166732eee with only the P2-2 fix:
+  - The first task's chat line stays one whole chat turn, even when it starts with a path; it no longer meets the opening gate or the window as a slash command.
+  - The typed field and the separate attachment message are backed out; the `chatTurn` wire is unchanged.
+  - 4023 P2-1 is a known limit: when a chat request names a file with `@` and the turn ends without a plan, the suggested `/do` line can include the start of the attached file's text. The person sees the line before sending it, and any plan still needs their approval.
+
+  beta.2.3 gets a real attachment marker:
+  - The terminal's history and session store mark attachment messages, so `/do` names only the typed line.
+  - The streamless window keeps the attachment and its line together.

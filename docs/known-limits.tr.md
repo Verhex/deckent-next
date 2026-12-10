@@ -902,6 +902,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   dışında ayrı bir çağrıdır ve bu iç içe çağrının parçası değildir. Başka bir girişteki ya da API bağlantısındaki Brain, kaynak
   okumasına göre bu çakışmayı önler; o yol yürünmedi. beta.2.1 sohbetin modeli destekliyorsa bu işi sohbet
   turunun içinde planlar: tek çağrı, tek taslak, tek kart; kurulu kabul açıktır. *beta.2’de yol (yürünmedi):* `/do` kullanın ya da Brain'i başka bir girişteki ya da API bağlantısındaki bir modele ayarlayın.
+- **Önerilen `/do` satırı `@` ile eklediğiniz bir dosyanın başını içerebilir (beta.2.2).** Bir sohbet isteği `@` ile bir dosya
+  adlandırır ve tur plansız biterse önerilen `/do` satırı mesajınızdan kurulur; eklenen dosyanın metni o mesajın parçası olduğundan
+  satır bu metnin başını taşıyabilir. *Etkisi:* satırı göndermeden önce görürsünüz ve başlattığı her plan yine sizin onayınızı
+  ister. *Geçici çözüm:* kendi `/do` isteğinizi yazın. beta.2.3, terminalin geçmişinde ve
+  oturum deposunda ek mesajlarını işaretlemeyi planlıyor; böylece `/do` yalnız yazdığınız satırı adlandırır (owner kararı 267).
 
 ## Bütçe ve harcama
 
