@@ -1782,3 +1782,4 @@ Source: Astra 4023, 4025 and 4027. Astra 4023 found that a suggested `/do` line 
   beta.2.3 gets a real attachment marker:
   - The terminal's history and session store mark attachment messages, so `/do` names only the typed line.
   - The streamless window keeps the attachment and its line together.
+  - Lead's technical acceptance criterion (Astra 4029): for a text-only CLI, the attached file content goes in the request's context section and only the person's typed line goes in its current-request section ("The person's new message"), on the first turn and on later turns.
