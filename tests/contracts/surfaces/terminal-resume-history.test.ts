@@ -89,6 +89,12 @@ describe('markers shared with the engine and the mention composition', () => {
     const message = user(attached.content);
     expect(texts(resumedHistoryEntries([message]))).toEqual(['user:look']);
     expect(contextBreakdown([message]).attachments).toBeGreaterThan(9);
+    // Astra 4025 check 3: the files as their own message before the typed line (the current send) resume and count as before, and a fresh
+    // context keeps only the typed line; the older combined message above stays readable.
+    const split = [user(attached.attachments!), user('look')];
+    expect(texts(resumedHistoryEntries(split))).toEqual(['user:look']);
+    expect(contextBreakdown(split)).toMatchObject({ attachments: contextBreakdown([message]).attachments - 2, user: 4 });
+    expect(freshContextHistory([{ role: 'system', content: 's' }, ...split])).toEqual([{ role: 'system', content: 's' }, user('look')]);
   });
 });
 

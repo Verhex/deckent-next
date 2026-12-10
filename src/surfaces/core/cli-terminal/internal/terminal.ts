@@ -520,7 +520,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.streamTerminalChat ? { streamTurn: (messages: readonly AgentChatMessage[], signal: AbortSignal, turn?: Parameters<WorklineStreamTurn>[2]) =>
       humanTurnNotes(context.streamTerminalChat!(root, { scopeId, messages, language: locale, ...(turn?.reasoning ? { reasoning: turn.reasoning } : {}),
         ...(turn?.sessionId ? { sessionId: turn.sessionId } : {}), ...(turn?.fullAccess ? { fullAccess: true as const } : {}), ...(turn?.reference ? { reference: turn.reference } : {}),
-        ...(turn?.typed ? { typed: turn.typed } : {}), ...(turn?.onTurnBound ? { onTurnBound: turn.onTurnBound } : {}) }, options, signal), locale) } : {}),
+        ...(turn?.onTurnBound ? { onTurnBound: turn.onTurnBound } : {}) }, options, signal), locale) } : {}),
     ...(context.streamTerminalChat && context.secretGrantCard ? { secretGrant: secretGrantCardPort(root, scopeId, options, locale, context.secretGrantCard, home) } : {}),
     ...(ports.runMcp ? { mcpGrants: { given: (name: string) => t('mcp.grant.givenKey', { key: name }, locale), keys: async () => ((await ports.runMcp!(root, { verb: 'list', health: false }, options, async () => null)) as { servers?: Parameters<typeof mcpGrantKey>[0][] }).servers?.flatMap(server => { const name = mcpGrantKey(server); return name ? [{ name, project: root }] : []; }) ?? [] } } : {}), // KER-17 audit: offered after a turn
     // SCR-A `/scratch`: the conversation's scratch area through the runtime service (v16); this surface reads and deletes no file.

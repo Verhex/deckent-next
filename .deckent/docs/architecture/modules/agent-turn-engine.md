@@ -162,9 +162,7 @@ else `AGENT_TURN_INVALID`): the reply-language rule, the chat's notices, the pro
 summary, through `DECKENT_LANGUAGE` in the plan's options) use it; a `propose_setting` card's sealed summary keeps the installation language. `approval.requested` carries an optional `rule`: the policy rule
 that asked, filled by the chat proposal producer from data (a setting's config-change `ruleId`, a plan's run-create decision record read by its
 `decisionRecordId` from the read-only audit store and verified with the installation's integrity key: seal, scope and event id; an unverifiable
-record gives no rule and the card stays usable); the approval window names it under "Why asked". `chatTurn` also carries an optional `typed`
-(Astra 4023): the text the person typed, which the last message must begin with; a `/do` next step names only it, never an attached `@file`
-body or the session note. A v31 terminal's `chatTurn` is closed
+record gives no rule and the card stays usable); the approval window names it under "Why asked". A v31 terminal's `chatTurn` is closed
 unanswered; the lifecycle window is `[32, 31]`. Stores:
 `agent_turns`/`agent_turn_tool_calls` (T-L3b2). Errors: `AGENT_TURN_IN_PROGRESS | CONFLICT | CORRUPT | INVALID | UNAVAILABLE`.
 MCP `not-decided` notices carry a short `code` (at most 64 characters) and an optional identifier-shaped `detail` (at most 256);

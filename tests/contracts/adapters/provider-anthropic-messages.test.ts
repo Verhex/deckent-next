@@ -94,6 +94,10 @@ it('maps the neutral request onto the Messages wire: system lifted, tool calls a
       { type: 'tool_use', id: 'toolu_2', name: 'read_file', input: {} }] },
     { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'A' }, { type: 'tool_result', tool_use_id: 'toolu_2' }, { type: 'text', text: 'and then?' }] }]);
   expect(body.tools).toEqual([{ name: 'read_file', description: 'read', input_schema: tool.function.parameters }]);
+  // Astra 4025 check 1: an `@file` request's files and its typed line are two consecutive user messages; the Messages wire folds them into one turn.
+  expect(anthropicMessagesBody({ model: MODEL, max_completion_tokens: 64, messages: [{ role: 'user', content: '--- attached file a.txt ---\nA\n--- end of a.txt ---' },
+    { role: 'user', content: 'summarize @a.txt' }] }, definition, 'scope', false).messages).toEqual([{ role: 'user', content: [
+    { type: 'text', text: '--- attached file a.txt ---\nA\n--- end of a.txt ---' }, { type: 'text', text: 'summarize @a.txt' }] }]);
   expect('thinking' in body || 'cache_control' in body).toBe(false);
   const configured = parseAnthropicMessagesDefinition(profile('https://api.anthropic.com/v1/messages', { thinking: { mode: 'adaptive', display: 'summarized', off: 'between_tools' }, cache: '1h' }).adapter.definition);
   const plain = { model: MODEL, max_completion_tokens: 64, messages: [{ role: 'user' as const, content: 'x' }] };

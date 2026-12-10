@@ -84,20 +84,22 @@ describe('slash palette keys through the real workline', () => {
 // Owner report 2026-09-27: "@ does not reference files". Candidates and content come from ports (the service in production).
 const FILES = ['README.md', 'src/app.ts', 'src/a.ts', 'src/cli/main.ts', 'docs/only.md'];
 function filePorts() {
-  const queries: string[] = [], attached: Array<{ text: string; paths: readonly string[] }> = [], sent: string[] = [], typed: Array<string | undefined> = [];
+  const queries: string[] = [], attached: Array<{ text: string; paths: readonly string[] }> = [], sent: string[] = [], files: Array<string | null> = [];
   const mentions = async (query: string) => { queries.push(query); return FILES.filter(path => path.toLowerCase().includes(query.toLowerCase())); };
   const attachMentions = async (text: string, paths: readonly string[]) => {
     attached.push({ text, paths });
-    return { content: `${text}\n\n${paths.map(path => `--- attached file ${path} ---\nBODY(${path})\n--- end of ${path} ---`).join('\n\n')}`,
+    const attachments = paths.map(path => `--- attached file ${path} ---\nBODY(${path})\n--- end of ${path} ---`).join('\n\n');
+    return { attachments,
       notes: paths.map(path => path === '.env' ? { path, status: 'refused' as const, reason: 'path-denied' }
         : { path, status: 'attached' as const, bytes: 20, totalBytes: 20, truncated: false }) };
   };
-  const streamTurn = async function* (messages: readonly { role: string; content: string }[], _signal: AbortSignal, turn?: { typed?: string }) {
-    sent.push(messages.at(-1)!.content); typed.push(turn?.typed);
+  const streamTurn = async function* (messages: readonly { role: string; content: string }[]) {
+    // Astra 4025: the attached files are their own user message just before the typed line.
+    sent.push(messages.at(-1)!.content); const before = messages.at(-2); files.push(before?.role === 'user' ? before.content : null);
     yield { kind: 'text' as const, text: 'ok' };
     yield { kind: 'done' as const, finish: 'stop' as const, note: null };
   };
-  return { queries, attached, sent, typed, props: { mentions, attachMentions, streamTurn: streamTurn as never, mentionDelayMs: 0 } };
+  return { queries, attached, sent, files, props: { mentions, attachMentions, streamTurn: streamTurn as never, mentionDelayMs: 0 } };
 }
 
 describe('@file picker keys through the real workline', () => {
@@ -125,7 +127,9 @@ describe('@file picker keys through the real workline', () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const ports = filePorts();
-    const view = await open({ ...ports.props, mentions: async (query: string) => { await gate; return ports.props.mentions(query); } });
+    // Astra 4025 check 2: an attachment that fails sends the line as typed, with no attachment message before it.
+    const view = await open({ ...ports.props, mentions: async (query: string) => { await gate; return ports.props.mentions(query); },
+      attachMentions: async () => { throw new Error('fixture-attach-down'); } });
     await view.type('see @RE');
     await settle(20);
     await view.type(ESC);
@@ -134,6 +138,7 @@ describe('@file picker keys through the real workline', () => {
     expect(view.stdout.text).not.toContain('> @README.md');
     await view.type('\r');
     await until(() => ports.sent.length === 1, 'sent');
+    expect(ports.files).toEqual([null]); expect(ports.sent[0]!.split('\n\n--- deckent session note')[0]).toBe('see @RE');
   });
 
   it('on submit the mentioned files are attached through the port: the model gets the labelled content, the ledger the typed text and one notice per file', async () => {
@@ -143,9 +148,9 @@ describe('@file picker keys through the real workline', () => {
     await view.type('explain @src/a.ts, @.env and @src/a.ts\r');
     await until(() => ports.sent.length === 1, 'turn sent');
     expect(ports.attached).toEqual([{ text: '[paste]explain @src/a.ts, @.env and @src/a.ts', paths: ['src/a.ts', '.env'] }]);
-    expect(ports.sent[0]).toContain('--- attached file src/a.ts ---\nBODY(src/a.ts)');
-    // Astra 4023 P2-1: the turn carries the typed text apart from the file blocks; the service's /do step names only it.
-    expect(ports.typed).toEqual(['[paste]explain @src/a.ts, @.env and @src/a.ts']); expect(ports.sent[0]!.startsWith(ports.typed[0]!)).toBe(true);
+    // Astra 4023 P2-1 / 4025: the file blocks are their own message; the person's line is what they typed, so the service's /do step names only it.
+    expect(ports.files[0]).toBe('--- attached file src/a.ts ---\nBODY(src/a.ts)\n--- end of src/a.ts ---\n\n--- attached file .env ---\nBODY(.env)\n--- end of .env ---');
+    expect(ports.sent[0]!.split('\n\n--- deckent session note')[0]).toBe('[paste]explain @src/a.ts, @.env and @src/a.ts');
     await until(() => view.stdout.text.includes('@src/a.ts · 20 B') && view.stdout.text.includes('@.env · path-denied'), 'attachment notices');
   });
 

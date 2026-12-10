@@ -124,12 +124,8 @@ export const chatTurnCommandSchema = z.strictObject({ get schemaVersion() { retu
   get reference() { return modelReferenceSchema.optional(); },
   /** v32: the language the person's terminal session runs in (its `--lang` choice included); the service states the reply language, its notices and
    * the proposal cards in it. The shape is checked here; the service accepts only a supported locale of the catalog. Absent: the service's own locale. */
-  get language() { return z.string().regex(/^[a-z]{2}$/).optional(); },
-  /** v32 (unreleased, Astra 4023): the text the person typed for the last message, which that message begins with; the attached `@file` blocks and the
-   * session note follow it. A next step the service offers (`/do`) names only this text. Absent: the last message as sent. */
-  get typed() { return persistedString(z.string().min(1)).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
-  { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' })
-  .refine(command => command.typed === undefined || command.messages.at(-1)!.content.startsWith(command.typed), { path: ['typed'], message: 'CHAT_TURN_TYPED_NOT_PREFIX' }).readonly();
+  get language() { return z.string().regex(/^[a-z]{2}$/).optional(); } }).refine(command => command.messages.at(-1)?.role === 'user',
+  { path: ['messages'], message: 'CHAT_TURN_LAST_MESSAGE_NOT_USER' }).readonly();
 export type ChatTurnCommand = z.infer<typeof chatTurnCommandSchema>;
 export const parseChatTurnCommand = (value: unknown): ChatTurnCommand => chatTurnCommandSchema.parse(value);
 

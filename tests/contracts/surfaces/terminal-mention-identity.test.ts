@@ -13,7 +13,7 @@ async function open(candidates: (query: string) => readonly string[], props: Par
   const queries: string[] = [], requested: string[][] = [];
   const view = mountWorkline({ mentionDelayMs: 0, ...props,
     mentions: async query => { queries.push(query); return candidates(query); },
-    attachMentions: async (text, paths) => { requested.push([...paths]); return { content: text, notes: [] }; } });
+    attachMentions: async (_text, paths) => { requested.push([...paths]); return { attachments: null, notes: [] }; } });
   views.push(view);
   await until(() => view.stdout.text.includes('READY'), 'ready');
   const type = async (chunk: string) => { for (const char of chunk.startsWith('\u001b') ? [chunk] : [...chunk]) { view.stdin.write(char); await settle(5); } };
