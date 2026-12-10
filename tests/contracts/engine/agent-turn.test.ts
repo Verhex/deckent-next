@@ -752,7 +752,9 @@ it('tells the model its per-answer output limit and how to write large content i
     tools: names.map(([name, toolClass]) => spec(name, toolClass)), scratch: { dir: '/s', retentionDays: 7 }, bridgedCli: true, routeToWorker: true,
     planInTurn: { challengePrefix: 'DECKENT-PLAN-CHALLENGE/1 ' } }).split('\n');
   expect(inTurn(kept)[0]).toBe('[Deckent runtime instructions v15]');
-  expect(inTurn(kept)).toContain('- When the result of propose_work begins with the line DECKENT-PLAN-CHALLENGE/1 <value>, deckent asks you to write the plan in this turn.'
+  // B9 (real Codex asked "Do you want me to propose …?" and stopped): the same line says to call the tool at once; the plan card is the confirmation.
+  expect(inTurn(kept)).toContain('- When the person asks for a change, call propose_work at once in that turn: its plan card is their confirmation, so never ask first whether to'
+    + ' propose it. When the result of propose_work begins with the line DECKENT-PLAN-CHALLENGE/1 <value>, deckent asks you to write the plan in this turn.'
     + ' Your next and last message is then that first line copied exactly, one line break, and the one BrainDraft JSON object the result describes. Write nothing'
     + ' before or after it (no summary, no note that a plan was requested) and call no other tool; deckent checks that message and shows the person the plan card from it.');
   expect(inTurn(kept.slice(0, 2)).join('\n')).toBe(worker(kept.slice(0, 2), true).join('\n'));

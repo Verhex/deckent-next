@@ -39,7 +39,7 @@ const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 const RAW = 'fixture-private-native-body-marker';
 type Card = Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>;
-type Outcome = 'allow' | 'deny' | 'refuse' | 'fresh-refusal' | 'lost' | 'corrupt' | 'cancel-card' | 'masking-changed' | 'raw-masking-changed';
+type Outcome = 'allow' | 'deny' | 'refuse' | 'fresh-refusal' | 'lost' | 'corrupt' | 'cancel-card' | 'masking-changed' | 'raw-masking-changed' | 'question';
 
 async function recording(cli: 'codex' | 'claude') {
   const dir = new URL('../../fixtures/same-turn-planning/' + cli + '/recorded/', import.meta.url);
@@ -207,6 +207,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     trace.push({ event: 'outer-send' });
     let challenge = '', stopped = false;
     for (const event of wire) {
+      // B9 (real Codex, GPT-6.2-Sol, 2026-12-10): asked whether to propose instead of calling propose_work, and the turn ended there.
+      if (decision === 'question' && event.item?.type === 'mcp_tool_call') continue;
+      if (decision === 'question' && event === wire.at(-2)) event.item.text = 'Do you want me to propose renaming notes.txt to notes.md and changing nothing else? I haven’t made any changes.';
       if (event.subtype === 'init') {
         event.cwd = spawn.runDir;
         // The retained recording advertised only its preparation tool. Bind the init surface to this real session.
@@ -315,6 +318,14 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     },
   }).finally(async () => { await answered; await host.mcp.close(); });
   if (cardError) throw cardError;
+  if (decision === 'question') {
+    // B9: no proposal, no card, no Run; the turn is not a dead end: its note is the /do step in the person's own words.
+    expect(events.filter(event => event.kind === 'approval.requested')).toHaveLength(0); expect(trace.filter(row => row['event'] === 'propose_work')).toHaveLength(0);
+    expect(result).toMatchObject({ finish: 'stop', toolCalls: 0 }); expect(result.answer).toContain('Do you want me to propose');
+    expect(result.note).toBe('To plan it as a worker task, run:\n/do prepare a purchase');
+    snapshot(f.path, db => { expect(db.prepare('SELECT record FROM run_proposals').all()).toHaveLength(0); expect(db.prepare('SELECT snapshot FROM runs').all()).toHaveLength(0); });
+    return result;
+  }
   if (card) await retain(decision, card);
   const cards = events.filter(event => event.kind === 'approval.requested');
   const shouldCard = approval === 'allow' || approval === 'deny' || decision === 'cancel-card';
@@ -602,8 +613,8 @@ it.skipIf(process.platform !== 'linux')('approval refuses a draft when current m
   await run('codex', 'raw-masking-changed');
 }, 45_000);
 
-it.skipIf(process.platform !== 'linux')('private read denial, lost connection and corrupt body stop before proposal, and cancellation stops at an open card', async () => {
-  for (const decision of ['refuse', 'lost', 'corrupt', 'cancel-card'] as const) {
+it.skipIf(process.platform !== 'linux')('private read denial, lost connection and corrupt body stop before proposal, cancellation stops at an open card, and a turn that asks instead of proposing ends with /do', async () => {
+  for (const decision of ['refuse', 'lost', 'corrupt', 'cancel-card', 'question'] as const) {
     await run('codex', decision);
     for (const close of cleanups.splice(0).reverse()) await close();
     vi.restoreAllMocks(); vi.clearAllMocks();

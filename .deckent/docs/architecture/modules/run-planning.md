@@ -90,6 +90,11 @@ instead of writing the plan) also tells the chat model that a `propose_work` res
 starting with the challenge line asks for the plan as its next and last message.
 A refused plan ends the turn with its cause and the person's own words as the `/do`
 step; the footer then adds no stream-error words.
+The same v15 line (B9) asks the chat model to call `propose_work` at once for a
+change request, since the plan card is the person's confirmation. A routed turn that
+offered the work tool and ended with no tool call also ends with that `/do` step.
+Brain template run-proposal v8 asks coding criteria for the files' state (paths and
+bytes changed, nothing else), never a Git representation such as a rename record.
 A2 source verification for separate plans consumes retained response content under
 existing model `inspect-content` permission, revalidating its parsed output digest.
 Purged or unavailable content cannot authorize a fresh Run.
