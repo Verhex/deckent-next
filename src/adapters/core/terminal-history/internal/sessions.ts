@@ -6,8 +6,6 @@ import { z } from 'zod';
 import { counterSchema, agentTurnMessageSchema, type AgentTurnMessage } from '#domain/index.js';
 import titleLimits from './session-title-limits.json' with { type: 'json' };
 import { sessionOriginMatches, writeSessionOrigin, type TerminalSessionFilter, type TerminalSessionOrigin } from './session-origin.js';
-/** The start of the terminal's `@file` attachment message (model-facing protocol text of the mention composition). */
-const ATTACHMENT_MESSAGE = '--- attached file ';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const TERMINAL_SESSION_LIMITS = Object.freeze({ maxSessions: 50, maxFileBytes: 16 * 1024 * 1024, previewChars: 120 });
 const sessionIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -96,8 +94,7 @@ export function openTerminalSessionStore(directory: string, limits = TERMINAL_SE
       const own = scoped.filter((_, index) => matches[index]);
       const titles = await Promise.all(own.map(snapshot => readTitle(snapshot.sessionId)));
       return Object.freeze(own.map((snapshot, index) => {
-        // Astra 4025: an `@file` request's attachment message (its own user message before the typed line) never names the conversation.
-        const first = snapshot.messages.find(message => message.role === 'user' && !message.content.startsWith(ATTACHMENT_MESSAGE)), title = titles[index];
+        const first = snapshot.messages.find(message => message.role === 'user'), title = titles[index];
         return Object.freeze({ sessionId: snapshot.sessionId, updatedAtMs: snapshot.updatedAtMs, messages: snapshot.messages.length,
           preview: redactForRecord(terminalSafeText(redactForRecord(first?.content ?? '', displaySecrets)).replace(/\s+/g, ' '), displaySecrets).slice(0, limits.previewChars),
           ...(title ? { title: redactForRecord(title, displaySecrets) } : {}) });

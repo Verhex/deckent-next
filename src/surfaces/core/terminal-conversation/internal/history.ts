@@ -15,8 +15,6 @@ const NEUTRAL: ResumedHistoryLabels = { omitted: '… {count}', toolResults: '·
 /** Newest messages replayed and longest user text shown: the model still receives the whole history (context, not display). */
 export const RESUME_SHOWN_MESSAGES = 24, RESUME_USER_TEXT_CHARS = 600;
 const SUMMARY_MARK = '[Deckent context summary:', EXCERPT_MARK = '[Deckent context excerpt:', RENDER_MARK = '[Deckent context render v', ATTACHED = '\n\n--- attached file ';
-/** Where a user message's attached-file blocks begin: a whole attachment message (Astra 4025) at 0, an older combined message after its typed text. */
-const attachedAt = (text: string) => text.startsWith(ATTACHED.slice(2)) ? 0 : text.indexOf(ATTACHED);
 
 const chat = (role: 'user' | 'assistant', text: string): WorkLedgerEntry =>
   Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'chat' as const, id: 'chat', role, text });
@@ -39,9 +37,8 @@ export function resumedHistoryEntries(messages: readonly AgentChatMessage[], lab
       if ([SUMMARY_MARK, EXCERPT_MARK, RENDER_MARK].some(mark => message.content.startsWith(mark))) { rows.push(notice('info', labels.summarized)); continue; }
       // NATIVE-BAGLAM: the terminal's own active-work note is model context, never shown as what the person typed.
       const safe = humanRecordText(withoutActiveWorkNote(message.content), known);
-      const attached = attachedAt(safe);
+      const attached = safe.indexOf(ATTACHED);
       const text = (attached >= 0 ? safe.slice(0, attached) : safe).trim();
-      if (!text) continue; // an attachment message: its body is not replayed, its line follows
       rows.push(chat('user', text.length > RESUME_USER_TEXT_CHARS ? `${text.slice(0, RESUME_USER_TEXT_CHARS)} …` : text));
     } else if (message.content.trim()) rows.push(chat('assistant', message.content));
   }
@@ -59,7 +56,7 @@ export function freshContextHistory(history: readonly AgentChatMessage[]): reado
   const kept = rest.flatMap(message => {
     if (message.role !== 'user') return [];
     if ([SUMMARY_MARK, EXCERPT_MARK, RENDER_MARK].some(mark => message.content.startsWith(mark))) return [message];
-    const typed = withoutActiveWorkNote(message.content), attached = attachedAt(typed), text = (attached >= 0 ? typed.slice(0, attached) : typed).trim();
+    const typed = withoutActiveWorkNote(message.content), attached = typed.indexOf(ATTACHED), text = (attached >= 0 ? typed.slice(0, attached) : typed).trim();
     return text ? [{ ...message, content: text }] : [];
   });
   return system ? [system, ...kept] : kept;

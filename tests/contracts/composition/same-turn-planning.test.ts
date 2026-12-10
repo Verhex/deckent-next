@@ -277,11 +277,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     });
   }
   const host = createHost();
-  // Astra 4023 P2-1 / 4025: an `@file` request sends its files as their own message before the typed line; the /do step (no plan, or a cancelled card)
-  // names only that line, never the file body.
-  const attach = decision === 'question' || decision === 'cancel-card';
-  const turnId = 'same-turn', command = { schemaVersion: 1 as const, scopeId: 's', turnId, messages: [...(attach ? [{ role: 'user' as const, content: '--- attached file a.txt (9 bytes) ---\nFILE BODY\n--- end of a.txt ---' }] : []),
-    { role: 'user' as const, content: 'prepare a purchase' }], ...(language ? { language } : {}) };
+  const turnId = 'same-turn', command = { schemaVersion: 1 as const, scopeId: 's', turnId, messages: [{ role: 'user' as const, content: 'prepare a purchase' }], ...(language ? { language } : {}) };
   const proofDir = process.env['DECKENT_K3C_PROOF_DIR'];
   async function retain(phase: string, event: Card) {
     if (!proofDir) return;

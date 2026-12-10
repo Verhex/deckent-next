@@ -21,13 +21,12 @@ export async function findTerminalMentions(input: { readonly projectRoot: string
   return found.paths;
 }
 /**
- * The `@path` mentions of a line: one labelled block per attached file. Content comes from the service (bounded per file and per
- * message); a cut says how much was sent of how much. The block labels are model-facing protocol text, not catalog strings. Refusals and
- * skipped mentions are reported, never silently dropped. `attachments` (Astra 4025) is the blocks alone: the terminal sends them as their own
- * user message just before the person's line, so that line stays exactly what they typed. `content` is the typed text followed by the blocks.
+ * The user message of a line with `@path` mentions: the typed text, then one labelled block per attached file. Content comes from
+ * the service (bounded per file and per message); a cut says how much was sent of how much. The block labels are model-facing
+ * protocol text, not catalog strings. Refusals and skipped mentions are reported, never silently dropped.
  */
 export async function attachTerminalMentions(input: { readonly projectRoot: string; readonly scopeId: string; readonly text: string; readonly paths: readonly string[];
-  readonly options: ConfigLoadOptions; readonly signal?: AbortSignal }, ports: TerminalMentionPorts): Promise<{ content: string; attachments: string | null; notes: readonly TerminalMentionNote[] }> {
+  readonly options: ConfigLoadOptions; readonly signal?: AbortSignal }, ports: TerminalMentionPorts): Promise<{ content: string; notes: readonly TerminalMentionNote[] }> {
   const blocks: string[] = [], notes: TerminalMentionNote[] = [];
   let remaining = TERMINAL_MENTION_TOTAL_BYTES;
   for (const [index, path] of input.paths.entries()) {
@@ -40,6 +39,5 @@ export async function attachTerminalMentions(input: { readonly projectRoot: stri
     const size = attached.truncated ? `first ${attached.bytes} of ${attached.totalBytes} bytes; the rest was not attached` : `${attached.totalBytes} bytes`;
     blocks.push(`--- attached file ${attached.path} (${size}) ---\n${attached.content}${attached.content.endsWith('\n') ? '' : '\n'}--- end of ${attached.path} ---`);
   }
-  const attachments = blocks.length ? blocks.join('\n\n') : null;
-  return { content: attachments ? `${input.text}\n\n${attachments}` : input.text, attachments, notes };
+  return { content: blocks.length ? `${input.text}\n\n${blocks.join('\n\n')}` : input.text, notes };
 }

@@ -4,9 +4,9 @@ import { type WorkLedgerEntry, notice, fillTemplate } from '#surfaces/core/termi
 export type WorklineMentionNote =
   | { readonly path: string; readonly status: 'attached'; readonly bytes: number; readonly totalBytes: number; readonly truncated: boolean }
   | { readonly path: string; readonly status: 'refused'; readonly reason: string };
-/** `attachments`: the labelled, bounded file blocks, sent as their own user message before the typed line (null: none attached). */
+/** `content`: the user message as sent (typed text plus labelled, bounded file content); the ledger keeps showing the typed text. */
 export interface WorklineMentionAttachment {
-  readonly attachments: string | null;
+  readonly content: string;
   readonly notes: readonly WorklineMentionNote[];
 }
 /** Attaches the mentioned files through the runtime service; the surface itself reads no file. */
@@ -26,16 +26,16 @@ export function mentionNotices(notes: readonly WorklineMentionNote[], labels: Wo
     : notice('info', fillTemplate(note.truncated ? labels.truncated : labels.attached, { path: note.path, bytes: note.bytes, total: note.totalBytes })));
 }
 
-/** The attachment message of a chat line: its `@path` mentions attached through the port, with one notice per file; none or a failure: null (the line goes as typed). */
-export async function mentionAttachments(text: string, mentioned: readonly string[], attach: WorklineAttachMentions | undefined, signal: AbortSignal,
-  push: (entries: readonly WorkLedgerEntry[]) => void, errorText: (error: unknown) => string, labels?: WorklineMentionLabels): Promise<string | null> {
-  if (!mentioned.length || !attach) return null;
+/** The message to send for a chat line: its `@path` mentions attached through the port, with one notice per file; a failure keeps the text. */
+export async function messageWithMentions(text: string, mentioned: readonly string[], attach: WorklineAttachMentions | undefined, signal: AbortSignal,
+  push: (entries: readonly WorkLedgerEntry[]) => void, errorText: (error: unknown) => string, labels?: WorklineMentionLabels): Promise<string> {
+  if (!mentioned.length || !attach) return text;
   try {
     const attached = await attach(text, mentioned, signal);
     push(mentionNotices(attached.notes, labels));
-    return attached.attachments;
+    return attached.content;
   } catch (error) {
     if (!signal.aborted) push([notice('error', errorText(error))]);
-    return null;
+    return text;
   }
 }

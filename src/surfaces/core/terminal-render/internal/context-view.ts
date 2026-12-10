@@ -50,8 +50,7 @@ export function contextBreakdown(history: readonly AgentChatMessage[]): ContextB
   for (const message of history) {
     if (message.role === 'system') { system += bytes(message.content); continue; }
     if (message.role === 'user') {
-      // Astra 4025: an attachment message is all files; an older combined message has them after its typed text.
-      const at = message.content.startsWith(ATTACHED.slice(2)) ? 0 : message.content.indexOf(ATTACHED);
+      const at = message.content.indexOf(ATTACHED);
       const typed = at >= 0 ? message.content.slice(0, at) : message.content, files = at >= 0 ? message.content.slice(at) : '';
       user += bytes(typed); attachments += bytes(files);
       if (files) items.push({ name: 'attachments', size: bytes(files) });

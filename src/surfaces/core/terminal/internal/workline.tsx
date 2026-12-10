@@ -28,7 +28,7 @@ import { turnRefusal } from './turn-refusal.js';
 import { INFO_WINDOW_COMMANDS, useInfoWindow, type WorklineInfo } from './workline-info.js';
 import { formatContextTokens, span } from '#surfaces/core/terminal-render/index.js';
 import { Composer, type ComposerLabels, type ComposerHistoryEntry, type ComposerHistoryPort, type ComposerMentionPort } from '#surfaces/core/terminal-composer/index.js';
-import { mentionAttachments, type WorklineAttachMentions, type WorklineMentionLabels } from '#surfaces/core/terminal-conversation/index.js';
+import { messageWithMentions, type WorklineAttachMentions, type WorklineMentionLabels } from '#surfaces/core/terminal-conversation/index.js';
 import { PermissionModeKeys, useWorklineMode, type WorklineModeLabels, type WorklinePermissionModePort } from './workline-mode.js';
 import { useReasoningPreview, type WorklineReasoningLabels } from './workline-reasoning.js';
 import { runScratchWindow, useWorklineScratch, type WorklineScratchLabels, type WorklineScratchPort } from '#surfaces/core/terminal-session/index.js';
@@ -454,13 +454,11 @@ export function WorklineApp(props: WorklineProps) {
     const startedAtMs = Date.now();
     const signal = execution.signal;
     const stream = panel.stream(execution);
-    // T-L5 `@file`: the service attaches the mentioned files (bounded, labelled); a failure leaves the text as typed. Astra 4025: the blocks are their own
-    // user message just before the person's line, which stays exactly what they typed (plus the session note), so a /do step names only that.
-    const attachments = await mentionAttachments(text, mentioned, props.attachMentions, signal, push, errorText, labels.mentions);
+    // T-L5 `@file`: the service attaches the mentioned files (bounded, labelled) to this message; a failure leaves the text as typed.
+    const content = await messageWithMentions(text, mentioned, props.attachMentions, signal, push, errorText, labels.mentions);
     // Agent history stays whole for runtime compaction (Astra 2091 R1; the registry token threshold bounds growth); only plain turns use the window.
     const system: AgentChatMessage = { role: 'system', content: systemPrompt + await instructions.prepare(signal) },
-      asked = [...history.current, ...(attachments ? [{ role: 'user' as const, content: attachments }] : []),
-        { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now() }) }];
+      asked = [...history.current, { role: 'user' as const, content: content + activeWorkModelNote({ ...workNote.current, nowMs: Date.now() }) }];
     const messages = props.streamTurn ? agentHistory(system, asked) : boundAgentHistory(system, asked, historyMessages);
     try {
       // Cancelled while the files were being attached: nothing is sent.
@@ -532,7 +530,7 @@ export function WorklineApp(props: WorklineProps) {
     } catch (error) {
       const { next } = turnRefusal(error);
       const waitsForModel = next === 'draft' && !signal.aborted && await onboarding.usable();
-      history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachments) is added once, by its own turn
+      history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, -1) : messages; // D11-M2: the resent line is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
       if (waitsForModel) { push([notice('info', props.onboarding!.modelDraft)]); setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })); return; }
       if (next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn

@@ -59,10 +59,6 @@ it('saves the whole history as one owner-only snapshot per session and resumes e
   expect(await sessions.load('other', id)).toBeNull(); expect(await sessions.list('other')).toEqual([]);
   expect(await sessions.load('live', '../escape')).toBeNull();
   expect(await sessions.list('live')).toEqual([{ sessionId: id, updatedAtMs: 3, messages: 4, preview: 'q' }]);
-  // Astra 4025: an `@file` request's attachment message comes first; the conversation is still named by the typed line.
-  const [system, ...rest] = history('q');
-  await sessions.save({ schemaVersion: 1, sessionId: id, scopeId: 'live', updatedAtMs: 4, messages: [system, { role: 'user', content: '--- attached file a.txt ---\nBODY\n--- end of a.txt ---' }, ...rest] });
-  expect(await sessions.list('live')).toEqual([{ sessionId: id, updatedAtMs: 4, messages: 5, preview: 'q' }]);
 });
 
 it('redacts known secret shapes before writing and refuses a symlinked snapshot', async () => {

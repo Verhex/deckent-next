@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeModelBindingDefinition } from '#domain/core/provider-catalog/index.js';
-import { chatTurnCommandSchema, type AgentTurnMessage, type AgentTurnStreamEvent } from '#domain/index.js';
+import type { AgentTurnMessage, AgentTurnStreamEvent } from '#domain/index.js';
 import { agentFileEffectCommandId, agentShellEffectCommandId, landlockShellSandbox, openSqliteAgentTurnStore, openSqliteModelActivationStore, openTerminalSessionStore, type ShellSandboxFactory } from '#adapters/index.js';
 import { bindSessionScope } from '#surfaces/core/terminal/index.js';
 import { mountWorkline, until } from '../support/workline-harness.js';
@@ -212,13 +212,6 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     expect(replay).toMatchObject({ replayed: true, finish: 'stop', rounds: 2, toolCalls: 1, answer: 'It exports a.' });
     expect(again).toEqual([{ kind: 'text', text: 'It exports a.' }]); expect(f.state.requests).toHaveLength(2);
     await expect(f.client().chatTurn(ask('turn-1', 'something else'), () => undefined)).rejects.toMatchObject({ code: 'AGENT_TURN_CONFLICT' });
-    // Astra 4025: the /do source is the messages, which the digest binds: the same turn id with an attachment message added is a conflict too.
-    const attached = { ...ask('turn-1'), messages: [{ role: 'user' as const, content: '--- attached file a.txt ---\nA\n--- end of a.txt ---' }, ...ask('turn-1').messages] };
-    await expect(f.client().chatTurn(attached, () => undefined)).rejects.toMatchObject({ code: 'AGENT_TURN_CONFLICT' });
-    // Astra 4025 P4: no messages at all is a structured refusal (safeParse issues, the service's AGENT_TURN_INVALID), never a TypeError.
-    const empty = chatTurnCommandSchema.safeParse({ ...ask('turn-empty'), messages: [] });
-    expect(empty.success).toBe(false); expect([...new Set(empty.error!.issues.map(issue => issue.path.join('.')))]).toEqual(['messages']);
-    await expect(f.client().chatTurn({ ...ask('turn-empty'), messages: [] } as never, () => undefined)).rejects.toMatchObject({ code: expect.stringMatching(/^(AGENT_TURN_INVALID|LOCAL_RUNTIME_REQUEST_INVALID)$/u) });
     expect(f.state.requests).toHaveLength(2);
   }, 30_000);
 
@@ -1448,13 +1441,9 @@ describe.skipIf(process.platform !== 'linux')('composer @file and slash keys thr
       await until(() => view.stdout.text.includes('> explain @src/a.ts |'), 'picked');
       await typeInto(view, 'and @src/big.log and @.env\r');
       await until(() => f.state.requests.length === 1 && view.stdout.text.includes('Seen.'), 'answered');
-      // Astra 4025: through the real service and the OpenAI-compatible provider the files are their own user message, just before the typed line.
-      const sentMessages = f.state.requests[0]!['messages'] as { role: string; content: string }[], [user, line] = sentMessages.slice(-2) as [typeof sentMessages[0], typeof sentMessages[0]];
-      expect([user.role, line.role]).toEqual(['user', 'user']);
-      expect(line.content.split('\n\n--- deckent session note')[0]).toBe('explain @src/a.ts and @src/big.log and @.env');
-      expect(user.content.startsWith('--- attached file src/a.ts (20 bytes) ---')).toBe(true);
-      // No copy: the large file's body is in the request once, and the line carries no file content.
-      expect(JSON.stringify(sentMessages).split('x'.repeat(32_768))).toHaveLength(2); expect(line.content).not.toContain('--- attached file');
+      const user = (f.state.requests[0]!['messages'] as { role: string; content: string }[]).at(-1)!;
+      expect(user.role).toBe('user');
+      expect(user.content.startsWith('explain @src/a.ts and @src/big.log and @.env\n\n')).toBe(true);
       expect(user.content).toContain('--- attached file src/a.ts (20 bytes) ---\nexport const a = 1;\n--- end of src/a.ts ---');
       expect(user.content).toContain(`--- attached file src/big.log (first 32768 of 102400 bytes; the rest was not attached) ---\n${'x'.repeat(32_768)}\n--- end of src/big.log ---`);
       expect(user.content).not.toContain('x'.repeat(32_769));
@@ -1478,7 +1467,7 @@ describe.skipIf(process.platform !== 'linux')('composer @file and slash keys thr
       await until(() => view.stdout.text.includes('> explain @"src/a b.ts" |'), 'picked');
       await typeInto(view, '\r');
       await until(() => f.state.requests.length === 1 && view.stdout.text.includes('Seen.'), 'answered');
-      const user = (f.state.requests[0]!['messages'] as { role: string; content: string }[]).at(-2)!;
+      const user = (f.state.requests[0]!['messages'] as { role: string; content: string }[]).at(-1)!;
       expect(user.content).toContain('--- attached file src/a b.ts (12 bytes) ---\nSPACED-NAME\n--- end of src/a b.ts ---');
       expect(user.content).not.toContain('SHORT-NAME');
       await until(() => view.stdout.text.includes('@src/a b.ts · 12 B'), 'attachment notice');

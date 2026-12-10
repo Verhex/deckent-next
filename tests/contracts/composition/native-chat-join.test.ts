@@ -209,10 +209,6 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
   await r.run('k11-routed-2', [{ role: 'user', content: 'Rename a.txt' }, { role: 'assistant', content: 'Work started.', toolCalls: [] }, { role: 'user', content: 'Add a README.md' }]);
   const user = JSON.parse(r.state.prompt).messages[1].content as string;
   expect(user).toMatch(/^Earlier messages of this chat, as JSON \(context only\):\n\[\{"role":"user","content":"Rename a\.txt"\},\{"role":"assistant","content":"Work started\."\}\]\n\nThe person's new message \(this turn's request\):\nAdd a README\.md$/u);
-  // Astra 4025 check 4: an `@file` request's files, sent as their own message before the typed line, are labelled earlier context; the request is the line.
-  await r.run('k11-routed-3', [{ role: 'user', content: '--- attached file a.txt (4 bytes) ---\nBODY\n--- end of a.txt ---' }, { role: 'user', content: 'Summarize @a.txt' }]);
-  expect(JSON.parse(r.state.prompt).messages[1].content).toBe('Earlier messages of this chat, as JSON (context only):\n'
-    + '[{"role":"user","content":"--- attached file a.txt (4 bytes) ---\\nBODY\\n--- end of a.txt ---"}]\n\nThe person\'s new message (this turn\'s request):\nSummarize @a.txt');
   Object.assign(h.f.options.env, { DECKENT_LANGUAGE: 'en' });
   h.state.limitAfterTool = 'credits-required';
   const failed = await h.run('credits-after-tool');
