@@ -622,7 +622,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const last = [...command.messages].reverse().find(message => message.role === 'user')?.content, noteAt = typeof last === 'string' ? last.indexOf(SESSION_NOTE_MARK) : -1;
     const asked = typeof last === 'string' && noteAt >= 0 ? last.slice(0, noteAt) : last;
     // B7 F2: the /do line carries the person's own words, never the model's rewrite of them in propose_work (the plan's request only when no message text).
-    const own = typeof asked === 'string' && asked.trim() ? asked : null;
+    // Astra 4023 P2-1: the text the person typed (v32 `typed`) when the terminal sent it, so an attached `@file` body never enters the /do line.
+    const own = command.typed?.trim() ? command.typed : typeof asked === 'string' && asked.trim() ? asked : null;
     // B9 (real Codex asked "Do you want me to propose …?" and stopped): a routed turn that offered the work tool and ended with no tool call at all
     // ends with the same /do step in the person's words; the turn's own tool-call count is the signal, never a reading of the text.
     const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);

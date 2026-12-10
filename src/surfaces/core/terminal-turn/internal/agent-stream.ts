@@ -40,6 +40,8 @@ export interface TerminalAgentTurnInput {
   readonly reference?: ModelReference;
   /** v32: the session's language (the terminal's `--lang` choice included); the service replies, notices and cards in it. */
   readonly language?: ChatTurnCommand['language'];
+  /** v32 (Astra 4023): the text the person typed for the last message; the service's /do next step names only it. */
+  readonly typed?: ChatTurnCommand['typed'];
   /** The turn's command identity once generated and, with a steer port, the way to add a person line to it (v30). */
   readonly onTurnBound?: (binding: PanelTurnBinding, steer?: TurnSteer) => void;
 }
@@ -55,7 +57,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   const command: ChatTurnCommand = { schemaVersion: 1, scopeId: input.scopeId, turnId: randomUUID(), messages: [...input.messages],
     ...(input.reasoning === 'off' ? { reasoning: 'off' as const } : {}), ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.fullAccess === true ? { fullAccess: true as const } : {}), ...(input.reference ? { reference: { ...input.reference } } : {}),
-    ...optionalField('language', input.language) };
+    ...optionalField('language', input.language), ...optionalField('typed', input.typed) };
   let cancellation: Promise<unknown> | undefined;
   const cancel = () => cancellation ??= ports.cancelChatTurn(input.projectRoot, { schemaVersion: 1, scopeId: command.scopeId, turnId: command.turnId }, input.options)
     .catch(() => undefined);

@@ -84,7 +84,7 @@ describe('slash palette keys through the real workline', () => {
 // Owner report 2026-09-27: "@ does not reference files". Candidates and content come from ports (the service in production).
 const FILES = ['README.md', 'src/app.ts', 'src/a.ts', 'src/cli/main.ts', 'docs/only.md'];
 function filePorts() {
-  const queries: string[] = [], attached: Array<{ text: string; paths: readonly string[] }> = [], sent: string[] = [];
+  const queries: string[] = [], attached: Array<{ text: string; paths: readonly string[] }> = [], sent: string[] = [], typed: Array<string | undefined> = [];
   const mentions = async (query: string) => { queries.push(query); return FILES.filter(path => path.toLowerCase().includes(query.toLowerCase())); };
   const attachMentions = async (text: string, paths: readonly string[]) => {
     attached.push({ text, paths });
@@ -92,12 +92,12 @@ function filePorts() {
       notes: paths.map(path => path === '.env' ? { path, status: 'refused' as const, reason: 'path-denied' }
         : { path, status: 'attached' as const, bytes: 20, totalBytes: 20, truncated: false }) };
   };
-  const streamTurn = async function* (messages: readonly { role: string; content: string }[]) {
-    sent.push(messages.at(-1)!.content);
+  const streamTurn = async function* (messages: readonly { role: string; content: string }[], _signal: AbortSignal, turn?: { typed?: string }) {
+    sent.push(messages.at(-1)!.content); typed.push(turn?.typed);
     yield { kind: 'text' as const, text: 'ok' };
     yield { kind: 'done' as const, finish: 'stop' as const, note: null };
   };
-  return { queries, attached, sent, props: { mentions, attachMentions, streamTurn: streamTurn as never, mentionDelayMs: 0 } };
+  return { queries, attached, sent, typed, props: { mentions, attachMentions, streamTurn: streamTurn as never, mentionDelayMs: 0 } };
 }
 
 describe('@file picker keys through the real workline', () => {
@@ -144,6 +144,8 @@ describe('@file picker keys through the real workline', () => {
     await until(() => ports.sent.length === 1, 'turn sent');
     expect(ports.attached).toEqual([{ text: '[paste]explain @src/a.ts, @.env and @src/a.ts', paths: ['src/a.ts', '.env'] }]);
     expect(ports.sent[0]).toContain('--- attached file src/a.ts ---\nBODY(src/a.ts)');
+    // Astra 4023 P2-1: the turn carries the typed text apart from the file blocks; the service's /do step names only it.
+    expect(ports.typed).toEqual(['[paste]explain @src/a.ts, @.env and @src/a.ts']); expect(ports.sent[0]!.startsWith(ports.typed[0]!)).toBe(true);
     await until(() => view.stdout.text.includes('@src/a.ts · 20 B') && view.stdout.text.includes('@.env · path-denied'), 'attachment notices');
   });
 

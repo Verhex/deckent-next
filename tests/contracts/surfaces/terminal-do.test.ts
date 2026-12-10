@@ -332,8 +332,10 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
     const dirty = { check: async () => 'STARTS FROM LAST COMMIT', title: 'UNCOMMITTED' }, plans: string[] = [], decided: string[] = [];
     const packageReview = ['Review this purchase plan', t('coding.dependencies.patternRisk', {}, 'en'), `pkg/last.js · pattern:url-userinfo · SHA-256 ${'d'.repeat(64)}`];
     let waited!: () => void, answered!: () => void; const wait = new Promise<void>(resolve => { waited = resolve; }), answer = new Promise<void>(resolve => { answered = resolve; });
-    let turns = 0; const streamTurn = async function* () {
-      turns++;
+    // Astra 4023 P2-2: the first task's free text may start with an absolute path; it reaches the chat whole and once, never as a slash command.
+    const intent = via === 'typed' ? 'add a third line' : '/notes add a third line', asked: string[] = [];
+    let turns = 0; const streamTurn = async function* (messages: readonly { content: string }[]) {
+      turns++; asked.push(messages.at(-1)!.content);
       yield { kind: 'tool' as const, phase: 'started' as const, callId: 'w1', name: 'propose_work', target: null, status: null, ms: null };
       yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 1 };
       yield { kind: 'work' as const, callId: 'w1', phase: 'quota-wait' as const, untilMs: Date.now() + 60_000, attempt: 2, maxAttempts: 3 };
@@ -354,7 +356,7 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
     const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger: ledger as never, pollMs: 60_000, streamTurn: streamTurn as never,
       doPlan: { ...words, dirty, quotaWait: progress => ({ body: `WAITING ${progress.attempt}/${progress.maxAttempts}`, hint: 'Esc cancel', untilText: 'soon' }), lines: () => ['PLANNED'],
         plan: async intent => { plans.push(intent); throw new DeckentError('MODEL_NOT_ACTIVATED', 'x'); } },
-      ...(via === 'first task' ? { onboarding: { initial: { intent: 'add a third line', destination: 'chat', scopeId: 's', folder: '', commandId: 'first-job' }, open: async () => null } as never } : {}) }); mounted.push(view);
+      ...(via === 'first task' ? { onboarding: { initial: { intent, destination: 'chat', scopeId: 's', folder: '', commandId: 'first-job' }, open: async () => null } as never } : {}) }); mounted.push(view);
     await settle(40); if (via === 'typed') view.stdin.write('add a third line\r');
     await until(() => view.stdout.frame.includes('WAITING 2/3'), 'the /do quota wait window'); waited();
     await until(() => view.stdout.frame.includes('UNCOMMITTED. STARTS FROM LAST COMMIT'), 'the line on the one Run card');
@@ -367,7 +369,7 @@ it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quo
     await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
     await until(() => view.stdout.frame.includes('Watching'), 'the admitted Run handed to /tasks'); expect(plans).toEqual([]); // the chat path never runs /do's own plan
     // C8 F1: the first task's chat destination covers its own line only; the admitted Run's /tasks hand-off is a command, never a second chat turn.
-    expect(turns).toBe(1); expect(view.stdout.text).not.toMatch(/You\s*\n[│ ]*\/tasks/u); expect(view.stdout.text).not.toContain('The chat turn failed');
+    expect(turns).toBe(1); expect(asked[0]!.split('\n')[0]).toBe(intent); expect(view.stdout.text).not.toMatch(/You\s*\n[│ ]*\/tasks/u); expect(view.stdout.text).not.toContain('The chat turn failed');
   }
 });
 

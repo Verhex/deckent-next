@@ -474,7 +474,7 @@ export function WorklineApp(props: WorklineProps) {
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
         let bound = false;
-        const start = () => props.streamTurn!(messages, signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId,
+        const start = () => props.streamTurn!(messages, signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId, ...(text.trim() ? { typed: text } : {}),
           onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(execution.input.context.sessionId) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
@@ -551,8 +551,8 @@ export function WorklineApp(props: WorklineProps) {
 
   const [remember, setRemember] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(null); // AYSE-R3-02: the first job is recalled with Up
   const [draft, setDraft] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(() => props.initialDraft ? { seq: 1, entry: props.initialDraft } : null);
-  const waitForOpening = useCallback(async (line: string, execution: LocalExecution) => {
-    const allowed = await gate(line, execution.signal, () => { if (props.opening) push([notice('info', props.opening.wait)]); }).catch((error: unknown) => {
+  const waitForOpening = useCallback(async (line: string, execution: LocalExecution, chat = false) => {
+    const allowed = await gate(chat ? '' : line, execution.signal, () => { if (props.opening) push([notice('info', props.opening.wait)]); }).catch((error: unknown) => {
       currentTiming()?.fail(); push([notice('error', errorText(error))]);
       setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text: line, pastes: [] } })); return false;
     });
@@ -793,16 +793,18 @@ export function WorklineApp(props: WorklineProps) {
   // argument. The typed text is never shown. Without window words (TERM=dumb) the line goes as typed; line mode and the CLI are elsewhere.
   const [argumentNote, setArgumentNote] = useState<WindowNote | null>(null);
   const perform = useCallback(async (line: string, mentioned: readonly string[], execution: LocalExecution, typedArgument = false): Promise<boolean> => {
+    // Astra 4023 P2-2: the first task's chat line is chat even when it starts with a path ("/docs …"): it waits and runs as one whole chat turn.
+    const chat = onboarding.intent(execution.input.inputId)?.destination === 'chat';
     // A command picked inside a bypassing window meets the gate under its own name too.
-    if (!await waitForOpening(line, execution)) return true;
+    if (!await waitForOpening(line, execution, chat)) return true;
     const slash = parseSlashLine(line), words = labels.windows;
-    if (!slash || keepsTypedArgument(slash.command) || !words || (!slash.args && !typedArgument)) return performLine(line, mentioned, execution);
+    if (chat || !slash || keepsTypedArgument(slash.command) || !words || (!slash.args && !typedArgument)) return performLine(line, mentioned, execution);
     const note: WindowNote = { text: words.typedArgument, consume: () => setArgumentNote(current => current === note ? null : current) };
     setArgumentNote(note);
     try { return await performLine(`/${slash.command}`, mentioned, execution); }
     // A watch window outlives its command (it is not awaited): it keeps the note until it closes; otherwise the note ends with the command.
     finally { if (!liveRef.current?.isOpen()) note.consume(); }
-  }, [labels.windows, performLine, waitForOpening]);
+  }, [labels.windows, performLine, waitForOpening, onboarding]);
   performRef.current = perform;
 
   const executionTiming = useRef<TimingTrace | undefined>(undefined);
