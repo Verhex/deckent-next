@@ -326,43 +326,49 @@ it('BeUser M-07: a plan rejected because no worker can run it shows its refusal 
   expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?');
 });
 
-it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quota wait, its one Run card carries /do\'s uncommitted-changes line, and its admitted Run goes to /tasks; combined package rows appear once', async () => {
-  // Lead 2026-11-09: the uncommitted-changes text is one line on the one Run card (no card of its own), for /do (the y/n test above) and the chat AI alike.
-  const dirty = { check: async () => 'STARTS FROM LAST COMMIT', title: 'UNCOMMITTED' }, plans: string[] = [], decided: string[] = [];
-  const packageReview = ['Review this purchase plan', t('coding.dependencies.patternRisk', {}, 'en'), `pkg/last.js · pattern:url-userinfo · SHA-256 ${'d'.repeat(64)}`];
-  let waited!: () => void, answered!: () => void; const wait = new Promise<void>(resolve => { waited = resolve; }), answer = new Promise<void>(resolve => { answered = resolve; });
-  const streamTurn = async function* () {
-    yield { kind: 'tool' as const, phase: 'started' as const, callId: 'w1', name: 'propose_work', target: null, status: null, ms: null };
-    yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 1 };
-    yield { kind: 'work' as const, callId: 'w1', phase: 'quota-wait' as const, untilMs: Date.now() + 60_000, attempt: 2, maxAttempts: 3 };
-    await wait;
-    yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 2 };
-    yield { kind: 'approval' as const, phase: 'requested' as const, callId: 'w1', approvalId: 'run-card', revision: 0, summary: 'Plan · tasks: 1',
-      preview: ['Proposed by the AI in this conversation; you decide.', ...packageReview].join('\n'),
-      expiresAt: Date.now() + 600_000, tool: 'propose_work', target: null };
-    await answer;
-    yield { kind: 'approval' as const, phase: 'settled' as const, callId: 'w1', approvalId: 'run-card', outcome: 'allow' as const };
-    yield { kind: 'work' as const, callId: 'w1', phase: 'admitted' as const, runId: 'r' };
-    yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'w1', name: 'propose_work', target: null, status: 'ok' as const, ms: 5 };
-    yield { kind: 'done' as const, finish: 'stop' as const };
-  };
-  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
-    listApprovalPage: async () => ({ items: [], nextAfter: null }),
-    decideApproval: async (target: { approvalId: string }, decision: string) => { decided.push(`${target.approvalId}:${decision}`); answered(); return { ...target, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided', decision, expiresAt: 0 }; } };
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger: ledger as never, pollMs: 60_000, streamTurn: streamTurn as never,
-    doPlan: { ...words, dirty, quotaWait: progress => ({ body: `WAITING ${progress.attempt}/${progress.maxAttempts}`, hint: 'Esc cancel', untilText: 'soon' }), lines: () => ['PLANNED'],
-      plan: async intent => { plans.push(intent); throw new DeckentError('MODEL_NOT_ACTIVATED', 'x'); } } }); mounted.push(view);
-  await settle(40); view.stdin.write('add a third line\r');
-  await until(() => view.stdout.frame.includes('WAITING 2/3'), 'the /do quota wait window'); waited();
-  await until(() => view.stdout.frame.includes('UNCOMMITTED. STARTS FROM LAST COMMIT'), 'the line on the one Run card');
-  expect(view.stdout.frame).toContain('Proposed by the AI'); expect(view.stdout.frame).not.toContain('WAITING 2/3');
-  // B5 F4: the same plan card /do opens: the plan's own summary as the sentence, no tool framing.
-  expect(view.stdout.frame).toContain('Plan · tasks: 1'); expect(view.stdout.frame).not.toMatch(/tool propose_work|not classified by the tool/);
-  expect(view.stdout.frame).toContain('Approval needed · plan from your chat request'); // F-W2: the title names the origin
-  for (const line of packageReview) expect(view.stdout.frame.split(line)).toHaveLength(2);
-  expect(view.stdout.frame).toContain('Yes, once');
-  await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
-  await until(() => view.stdout.frame.includes('Watching'), 'the admitted Run handed to /tasks'); expect(plans).toEqual([]); // the chat path never runs /do's own plan
+it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quota wait, its one Run card carries /do\'s uncommitted-changes line, and its admitted Run goes to /tasks (typed or the first task\'s chat line, C8 F1); combined package rows appear once', async () => {
+  for (const via of ['typed', 'first task'] as const) {
+    // Lead 2026-11-09: the uncommitted-changes text is one line on the one Run card (no card of its own), for /do (the y/n test above) and the chat AI alike.
+    const dirty = { check: async () => 'STARTS FROM LAST COMMIT', title: 'UNCOMMITTED' }, plans: string[] = [], decided: string[] = [];
+    const packageReview = ['Review this purchase plan', t('coding.dependencies.patternRisk', {}, 'en'), `pkg/last.js · pattern:url-userinfo · SHA-256 ${'d'.repeat(64)}`];
+    let waited!: () => void, answered!: () => void; const wait = new Promise<void>(resolve => { waited = resolve; }), answer = new Promise<void>(resolve => { answered = resolve; });
+    let turns = 0; const streamTurn = async function* () {
+      turns++;
+      yield { kind: 'tool' as const, phase: 'started' as const, callId: 'w1', name: 'propose_work', target: null, status: null, ms: null };
+      yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 1 };
+      yield { kind: 'work' as const, callId: 'w1', phase: 'quota-wait' as const, untilMs: Date.now() + 60_000, attempt: 2, maxAttempts: 3 };
+      await wait;
+      yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 2 };
+      yield { kind: 'approval' as const, phase: 'requested' as const, callId: 'w1', approvalId: 'run-card', revision: 0, summary: 'Plan · tasks: 1',
+        preview: ['Proposed by the AI in this conversation; you decide.', ...packageReview].join('\n'),
+        expiresAt: Date.now() + 600_000, tool: 'propose_work', target: null };
+      await answer;
+      yield { kind: 'approval' as const, phase: 'settled' as const, callId: 'w1', approvalId: 'run-card', outcome: 'allow' as const };
+      yield { kind: 'work' as const, callId: 'w1', phase: 'admitted' as const, runId: 'r' };
+      yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'w1', name: 'propose_work', target: null, status: 'ok' as const, ms: 5 };
+      yield { kind: 'done' as const, finish: 'stop' as const };
+    };
+    const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
+      listApprovalPage: async () => ({ items: [], nextAfter: null }),
+      decideApproval: async (target: { approvalId: string }, decision: string) => { decided.push(`${target.approvalId}:${decision}`); answered(); return { ...target, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided', decision, expiresAt: 0 }; } };
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger: ledger as never, pollMs: 60_000, streamTurn: streamTurn as never,
+      doPlan: { ...words, dirty, quotaWait: progress => ({ body: `WAITING ${progress.attempt}/${progress.maxAttempts}`, hint: 'Esc cancel', untilText: 'soon' }), lines: () => ['PLANNED'],
+        plan: async intent => { plans.push(intent); throw new DeckentError('MODEL_NOT_ACTIVATED', 'x'); } },
+      ...(via === 'first task' ? { onboarding: { initial: { intent: 'add a third line', destination: 'chat', scopeId: 's', folder: '', commandId: 'first-job' }, open: async () => null } as never } : {}) }); mounted.push(view);
+    await settle(40); if (via === 'typed') view.stdin.write('add a third line\r');
+    await until(() => view.stdout.frame.includes('WAITING 2/3'), 'the /do quota wait window'); waited();
+    await until(() => view.stdout.frame.includes('UNCOMMITTED. STARTS FROM LAST COMMIT'), 'the line on the one Run card');
+    expect(view.stdout.frame).toContain('Proposed by the AI'); expect(view.stdout.frame).not.toContain('WAITING 2/3');
+    // B5 F4: the same plan card /do opens: the plan's own summary as the sentence, no tool framing.
+    expect(view.stdout.frame).toContain('Plan · tasks: 1'); expect(view.stdout.frame).not.toMatch(/tool propose_work|not classified by the tool/);
+    expect(view.stdout.frame).toContain('Approval needed · plan from your chat request'); // F-W2: the title names the origin
+    for (const line of packageReview) expect(view.stdout.frame.split(line)).toHaveLength(2);
+    expect(view.stdout.frame).toContain('Yes, once');
+    await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
+    await until(() => view.stdout.frame.includes('Watching'), 'the admitted Run handed to /tasks'); expect(plans).toEqual([]); // the chat path never runs /do's own plan
+    // C8 F1: the first task's chat destination covers its own line only; the admitted Run's /tasks hand-off is a command, never a second chat turn.
+    expect(turns).toBe(1); expect(view.stdout.text).not.toMatch(/You\s*\n[│ ]*\/tasks/u); expect(view.stdout.text).not.toContain('The chat turn failed');
+  }
 });
 
 it('RC-C1: a company/pool stop during the model preflight cancels before the local turn', async () => {
