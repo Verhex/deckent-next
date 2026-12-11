@@ -1787,15 +1787,15 @@ Source: Astra 4023, 4025 and 4027. Astra 4023 found that a suggested `/do` line 
 <a id="owner-kararlari-2026-12-11-katmanlama"></a>
 ## Owner kararları — 2026-12-11: Core, Team ve Enterprise katmanları
 
-Source: the Core / Team / Enterprise layering analysis (v5), which passed a clean-context law audit, and the owner's answers to its ten questions K1–K10 the same day (lead's external proof `proof/LAYERING-AUDIT-2026-12-11/`). The owner approved the core-memory law 10 addition and the north star text word for word and ordered the AGENTS.md first paragraph change. Nothing below is built yet: the Team and Enterprise packages, the license check, the trial request and the new extension seams are planned work.
+Source: the Core / Team / Enterprise layering analysis (v5), which passed a clean-context law audit, and the owner's answers to its ten questions K1–K10 the same day (lead's external proof `proof/LAYERING-AUDIT-2026-12-11/`). The owner approved the core-memory law 10 addition and the north star text word for word and ordered the AGENTS.md first paragraph change. Planned, not built: the Team and Enterprise packages, the license check, the trial request and the new extension seams. The Hub server (278) and the profile rows (276) ship in Core today.
 
 - **268: Desktop code lives in deckent-next, as part of Core (2026-12-11)**
 
-  The Desktop app is part of free Core and its code lives in this repository, on Tauri 2 + React (owner 2026-11-08). This replaces the ORG-Q5 answer and roadmap entries "separate `deckent-desktop` repository, separate installer program" for where the code lives. How the app is packaged and installed is not decided here.
+  The Desktop app is part of free Core and will be developed in this repository, on Tauri 2 + React (owner 2026-11-08); no Desktop code exists here yet. This replaces the ORG-Q5 answer and roadmap entries "separate `deckent-desktop` repository, separate installer program" for where the code lives. How the app is packaged and installed is not decided here.
 
 - **269: the north star amendment for 254 is approved and landed (2026-12-11)**
 
-  The owner approved the north star text for decision 254 (with one person and no organization policy, the person chooses the verification level); it landed in PR #237 (`cdae7f121`).
+  The owner approved the north star text for decision 254 (with one person and no organization policy, the person chooses the verification level); it landed in PR #237 (text commit `cdae7f121`, merge `4028e304b`).
 
 - **270: delivery model — paid packages are closed, separate and passive without a key (2026-12-11)**
 
@@ -1839,7 +1839,7 @@ Source: the Core / Team / Enterprise layering analysis (v5), which passed a clea
   - North star (Solo, team… deployment bullet): "Secure Core stands alone; proprietary Enterprise stays separately distributed" → "Secure Core stands alone and is free; Team and Enterprise are paid, separately distributed packages that extend Core through its public extension points".
   - MG3: tiers core/enterprise/custom, one whole package, no per-tier version → one open Core package; Team and Enterprise are separate packages with their own version bound to a supported Core range; custom is the customer's own package.
   - ORG-Q5 and roadmap Desktop entries: one npm package, Desktop a separate program in a separate `deckent-desktop` repository → Desktop code in deckent-next, Core (268).
-  - ORG-Q3: small team in Core → kept in part: same-machine access, four-eyes and the P3b mechanisms are Core; directory, role editing, the I2 bulk and profile surface and the team/enterprise profiles are Team (271, 276).
+  - ORG-Q3: small team in Core → kept in part: same-machine access, four-eyes and the P3b mechanisms are Core; directory, role editing and the I2 bulk and profile surface are Team; the team and enterprise profiles move to the paid packages (271, 276).
   - 2026-09-22 governance (2): solo/team/enterprise permission profiles in Core → the profile mechanism is Core; the team and enterprise profile rows are paid (276).
   - 2026-09-22 governance (4) and rate limits: company-scoped retention, legal hold and rate limits in Core → the retention planner and the rate-limit mechanism are Core; legal hold and per-company management are Enterprise.
   - 2026-09-22 channel gateway: platform channel adapters in the `base` tier → the gateway port and personal channels (such as Telegram) are Core; enterprise channels (Slack and Teams approval channels) are Enterprise.
@@ -1871,5 +1871,5 @@ Source: the Core / Team / Enterprise layering analysis (v5), which passed a clea
 - **279: hold on Team- and Enterprise-shaped code until these records land (2026-12-11)**
 
   No new Team- or Enterprise-shaped code (paid profile rows, paid features) enters `src/`. The 255 shared installation design and the 247 per-login worker count, which is designed with it, start after these records land. Desktop S1 and the other beta.2.3 work (266, 248, 252, 267) continue.
-  - Planned mechanism: a `lint-arch` rule that refuses new team or enterprise profile rows and feature code under `src/`, with today's leftovers in a shrink-only allow list. It is not built yet; until it lands the hold is a review rule.
+  - Planned mechanism: an F1 card adds a `lint-arch` rule. Acceptance: a new team or enterprise profile row or paid feature code under `src/` is refused; today's leftovers sit in an allow list that can only shrink; the allowed schema values (such as the manifest tier names) stay accepted. Until that card lands, the hold is a review rule and no machine check enforces it.
   - Not in this decision: the private repository's name, prices and the paid package release schedule.

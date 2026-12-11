@@ -90,8 +90,9 @@ it('bare identity is a status: profile, people and roles in words; a selected pr
   expect(text).toMatch(/Profile: Team/u);
   expect(text).toMatch(/user-1@host-1/u);
   expect(text).toMatch(/admin, operator/u);
-  // BeUser S-03: with one known person, how a colleague gets access is said plainly (Core account vs Enterprise company sign-in).
-  expect(text).toContain('this installation knows only you so far'); expect(text).toContain('Enterprise feature');
+  // BeUser S-03: with one known person, say plainly that a colleague cannot share this installation today and where each part is planned (owner 271).
+  expect(text).toContain('this installation knows only you so far'); expect(text).toContain('keep their work in their own installation');
+  expect(text).toContain('planned for Core'); expect(text).not.toContain('Enterprise feature');
   expect(h.calls).toEqual([{ kind: 'choices', value: 'live' }]);
 });
 
