@@ -1,8 +1,9 @@
 # Contributing to Deckent
 
 Deckent is a customer-installed Agent Control & Execution Plane for human,
-AI and tool-driven work, from solo use to enterprise teams. Secure Core runs
-standalone; proprietary Enterprise components are distributed separately.
+AI and tool-driven work, from solo use to enterprise teams. Secure Core is free
+and runs standalone; paid Team and Enterprise packages are distributed
+separately.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow,
 [the architecture overview](docs/architecture-overview.md) for the product model

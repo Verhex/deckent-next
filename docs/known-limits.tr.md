@@ -1163,8 +1163,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   her alanı açıklanmış doldurulmuş bir katalog ve hedef, `deckent operation execute --example` onun için bir komut yazar.
 - **ERP etki sonuçları henüz denetim izine kendi olayları olarak yazılmıyor.** Yetki ve politika değişiklikleri denetlenir;
   genel etki yolu sonucunu deftere yazar.
-- **Enterprise SSO, filo yönetimi ve merkezi politika hizmeti yok.** politika modülünün kalan parçaları (kartlı kurucu yönetici
-  kurtarma, iki kişiyle devir, rol düzenleme, imzalı paketler) yapılmadı.
+- **Ücretli Team ve Enterprise paketleri henüz yok.** Enterprise SSO, filo yönetimi ve merkezi politika hizmeti yok. Politika
+  modülünün kalan parçaları (kartlı kurucu yönetici kurtarma, iki kişiyle devir, rol düzenleme, imzalı paketler) yapılmadı;
+  rol düzenleme, kişi dizini ve devir ekranları Team için, diğerleri Core için planlanıyor.
 - **`deckent policy grants --all` başlangıç zamanını yalnız yönetilen kalıcı onaylar için gösterir.** "Başlangıç" sütunu kuralı
   oluşturan mühürlü denetim değişikliğinden gelir; elle yazılmış ya da denetimden eski bir kural "—" gösterir ve bir kapsamın
   yalnız ilk 10 000 politika değişikliği aranır (sayfa o zaman zamanların eksik olduğunu söyler). Kişiler issuer/subject olarak

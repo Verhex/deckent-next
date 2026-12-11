@@ -24,7 +24,7 @@ channel. Coordinate disclosure with the maintainer; no response or fix-time SLA 
 This policy covers the open-source **Core** in this repository: authorization/policy and approval
 boundaries, filesystem/process/network/secret isolation, runtime/worker execution, patch and artifact
 custody, data integrity, installation, dependencies and public SDK/CLI/MCP surfaces.
-Proprietary Enterprise is distributed separately and needs its own reporting/support policy.
+The paid Team and Enterprise packages (planned) are distributed separately and need their own reporting/support policy.
 Third-party provider/platform issues should also reach their vendor through its private channel.
 
 Test only systems you own or are authorized to test. Use a minimal reproduction and redact secrets.

@@ -5,8 +5,8 @@
 deckent, müşterinin kendi altyapısına kurduğu Agent Control & Execution Plane'dir. Yetkilendirme
 ile yürütmeyi birleştirir: kişi, model veya araç iş önerir; yetki politikası çalışıp
 çalışamayacağını belirler; seçilen ortam işi yürütür; kalıcı kayıtlar sonucu gösterir.
-Açık Core Apache-2.0 lisanslıdır ve tek başına çalışabilir. Tescilli Enterprise paketleri,
-Core'un herkese açık sözleşmelerini genişletecek biçimde tasarlanır ve ayrı dağıtılır.
+Açık Core Apache-2.0 lisanslıdır, ücretsizdir ve tek başına çalışabilir. Ücretli Team ve Enterprise
+paketleri, Core'un herkese açık sözleşmelerini genişletecek biçimde planlanır ve ayrı dağıtılır.
 
 Bu rehber, kaynak mimarisini açıklar; en son 2026-10-24 tarihinde kaynakla karşılaştırıldı, paket `1.0.0-alpha.55`.
 Mekanizmaları ve sınırları anlatır; kurulu/canlı kabulü, güvenlik sertifikası veya
@@ -177,8 +177,9 @@ kendi login, connect ve onayından sonra çalışır. Yükseltme/izin/inceleme k
 kuralı yükseltip tam eylemine izin vererek kipi açana kadar kurtarma kapalıdır; gerçek kullanım kabulü açıktır. Bkz. [çekirdek katmanlar](../.deckent/docs/architecture/modules/core-layers.md).
 
 Çok adımlı iş süreçlerinin Mission düzeyinde koordinasyonu, uzak HTTP API, Desktop, Dashboard,
-Enterprise SSO/toplu kurulum yönetimi ve microVM yalıtımı gelecek işlerdir. Yerel kontroller
-filo ölçeğinde performansı veya denenmemiş platformdaki üretim desteğini kanıtlamaz.
+ücretli Team ve Enterprise paketleri (Enterprise SSO/toplu kurulum yönetimi dahil) ve microVM yalıtımı
+gelecek işlerdir. Yerel kontroller filo ölçeğinde performansı veya denenmemiş platformdaki üretim
+desteğini kanıtlamaz.
 Benimsemeden önce seçili sağlayıcı, işlem ve yalıtım ayarlarının gerçek başarı, ret,
 iptal ve kurtarma yollarını değerlendirin. Denenmemiş, yapılmamış ya da hâlâ açık olanların sade listesi
 [Bilinen sınırlar](known-limits.tr.md) sayfasındadır.
