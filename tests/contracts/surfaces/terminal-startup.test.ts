@@ -312,6 +312,8 @@ describe('opening frame (T2 T-STARTUP)', () => {
     const tr = stripVTControlCharacters(startupFrame(startup('tr', { clear: false }), plain, 100, 30));
     expect(tr).toContain('Proje deckent-next · ~/deckent-next');
     expect(tr).toContain('Model: local-openai/chat@1');
+    // Walk A6 6 (E-4): with no chat model at the start the banner makes no claim the opening's cards could make stale (the status row stays current).
+    expect(terminalStartupLabels('en', { ...facts, model: null }, false).lines.join('\n')).not.toContain('Model:');
     expect(tr).toContain('/help · Shift+Tab mod · ? kısayollar');
     expect(en).not.toContain('standard'); expect(tr).not.toContain('standart');
     // NO_COLOR: the `none` palette leaves no escape at all in the banner.

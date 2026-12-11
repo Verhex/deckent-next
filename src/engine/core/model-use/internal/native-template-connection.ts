@@ -1,6 +1,6 @@
 import { configuredInvocationProfiles } from '#engine/core/provider-catalog/index.js';
 import { isDeepStrictEqual } from 'node:util';
-import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
+import { NATIVE_CLI_HEADLESS_ADAPTER_ID, isCandidateSelector, resolveTaskWorkClass, resolveWorkClassCandidates, type ExecutionRegistry } from '#domain/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition, type NativeCliWorkerBinding } from '#capabilities/index.js';
 import { ModelBindingApplication } from '#engine/core/provider-catalog/index.js';
 import { ErrorRegistry, type DeckentConfig } from '#platform/index.js';
@@ -8,11 +8,15 @@ import { pinCurrentModelUse } from './read.js';
 import type { ModelUseReadPorts, ModelUseContext } from './ports.js';
 import { modelInvocationProfileDigest } from '#engine/core/model-invocation/index.js';
 
+/** The scope a template connection id is resolved in (the service identity's, else the terminal's): the one rule `coding template` and its hints share. */
+export function templateConnectionScope(config: DeckentConfig): string | undefined {
+  return config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+}
 /** A profile selector is not a raw worker binding. Reuse source/person/policy/activation checks before reading the capacity identity. */
 export async function resolveNativeTemplateConnection(root: string, config: DeckentConfig, id: string, provider: string,
   reads: ModelUseReadPorts, agent: (family: string) => { id: string } | null,
-  resource: (context: ModelUseContext, definition: NativeCliHeadlessDefinition) => Promise<{ resourceKey: string } | null>) {
-  const scopeId = config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+  resource: (context: ModelUseContext, definition: NativeCliHeadlessDefinition, profile: ReturnType<typeof configuredInvocationProfiles>[number]) => Promise<{ resourceKey: string } | null>) {
+  const scopeId = templateConnectionScope(config);
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const profiles = configuredInvocationProfiles(config).filter(profile => profile.id === id && profile.scopeId === scopeId);
   const profile = profiles.length === 1 ? profiles[0] : null;
@@ -23,7 +27,7 @@ export async function resolveNativeTemplateConnection(root: string, config: Deck
   if (profile.adapter.id !== NATIVE_CLI_HEADLESS_ADAPTER_ID || !definition.success || !definition.data.sourceBinding) throw ErrorRegistry.createError('NATIVE_AGENT_RECONNECT_REQUIRED');
   const context = await reads.context(root, profile.scopeId);
   await pinCurrentModelUse(reads, root, profile, context.principal, context);
-  const capacity = await resource(context, definition.data);
+  const capacity = await resource(context, definition.data, profile);
   if (!capacity) throw ErrorRegistry.createError('NATIVE_AGENT_RECONNECT_REQUIRED');
   // K6b's persisted UUID identifies this login connection across profiles; it is not a new random identity or a credential.
   return nativeCliWorkerBindingSchema.parse({ schemaVersion: 1, connectionId: capacity.resourceKey, resourceKey: capacity.resourceKey,
@@ -42,4 +46,13 @@ export async function connectedModelProfile(config: DeckentConfig, scopeId: stri
       return { profileDigest: modelInvocationProfileDigest(profile), definition: nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition) };
   }
   return null;
+}
+/** F4 (BeUser A3): the models a native kind may run on this login: its bound model first, then every work class's candidate on the channel. */
+export async function nativeWorkerModels(config: DeckentConfig, scopeId: string, binding: NativeCliWorkerBinding, registry: ExecutionRegistry, channelId: string) {
+  const bound = configuredInvocationProfiles(config).find(profile => profile.scopeId === scopeId && modelInvocationProfileDigest(profile) === binding.profileDigest);
+  const catalog = bound?.reference.providerId === channelId ? await new ModelBindingApplication({ read: async () => config.provider_catalog }).inspect(bound.reference) : null;
+  const { policy } = resolveTaskWorkClass('small', undefined, registry.workClasses);
+  const candidates = policy.classes.flatMap(workClass => resolveWorkClassCandidates(policy, workClass)?.candidates ?? [])
+    .flatMap(row => !isCandidateSelector(row) && row.channelId === channelId ? [row.modelId] : []);
+  return [...new Set([...catalog?.status === 'declared' ? [catalog.definition.model.nativeId] : [], ...candidates])].map(modelId => ({ channelId, modelId }));
 }

@@ -11,7 +11,7 @@ import * as headless from '#adapters/core/native-cli-headless/index.js';
 import * as invocationStore from '#adapters/core/sqlite-model-invocation/index.js';
 import { nativeCliAgent, readLocalOsIdentity, withLocalPrincipalChannel, withMcpPrincipal } from '#adapters/index.js';
 import { encodeModelBindingDefinition, firstRunPolicyTemplate, modelInvocationProfileSchema, type AgentTurnStreamEvent } from '#domain/index.js';
-import { brainPlannerConfigSchema, type NativeAgentCorrelation } from '#capabilities/index.js';
+import { SAME_TURN_CHALLENGE_PREFIX, brainPlannerConfigSchema, type NativeAgentCorrelation } from '#capabilities/index.js';
 import { AuditApplication, FIRST_RUN_TOOL_NAMES, ModelInvocationControllers, ModelInvocationPolicyAuthorization, agentTurnResultDigest, modelInvocationProfileDigest, modelInvocationRequestDigest, type ModelInvocationStore } from '#engine/index.js';
 import { createConfiguredNativeChatRuntime, createRuntimeChatTurnHost, runPeerConfiguredChatTurn, type NativeChatRuntime } from '#composition/core/agent-turn/index.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
@@ -39,7 +39,7 @@ const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 const RAW = 'fixture-private-native-body-marker';
 type Card = Extract<AgentTurnStreamEvent, { kind: 'approval.requested' }>;
-type Outcome = 'allow' | 'deny' | 'refuse' | 'fresh-refusal' | 'lost' | 'corrupt' | 'cancel-card' | 'masking-changed' | 'raw-masking-changed';
+type Outcome = 'allow' | 'deny' | 'refuse' | 'fresh-refusal' | 'lost' | 'corrupt' | 'cancel-card' | 'masking-changed' | 'raw-masking-changed' | 'question';
 
 async function recording(cli: 'codex' | 'claude') {
   const dir = new URL('../../fixtures/same-turn-planning/' + cli + '/recorded/', import.meta.url);
@@ -207,6 +207,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     trace.push({ event: 'outer-send' });
     let challenge = '', stopped = false;
     for (const event of wire) {
+      // B9 (real Codex, GPT-6.2-Sol, 2026-12-10): asked whether to propose instead of calling propose_work, and the turn ended there.
+      if (decision === 'question' && event.item?.type === 'mcp_tool_call') continue;
+      if (decision === 'question' && event === wire.at(-2)) event.item.text = 'Do you want me to propose renaming notes.txt to notes.md and changing nothing else? I haven’t made any changes.';
       if (event.subtype === 'init') {
         event.cwd = spawn.runDir;
         // The retained recording advertised only its preparation tool. Bind the init surface to this real session.
@@ -218,7 +221,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         if (event.type === 'assistant') for (const block of event.message.content) if (block.type === 'text') block.text = rebind(block.text);
         if (event.type === 'result') event.result = rebind(event.result);
       }
-      let raw = JSON.stringify(event);
+      // B7 (real Codex, GPT-6.2-Sol, 2026-12-10): with the plan instruction only inside propose_work's result, the model read it as data and answered
+      // with this summary in place of the plan (0 of 5 plain requests); it wrote the plan once the system prompt said so (2 of 2). The replay keeps that order.
+      const summary = cli === 'codex' && event === wire.at(-2) && !(await readFile(spawn.promptFile!, 'utf8')).includes(SAME_TURN_CHALLENGE_PREFIX);
+      let raw = JSON.stringify(summary ? { ...event, item: { ...event.item, text: 'I requested a plan to append `third line` to `notes.txt` without changing anything else. The edit hasn’t been applied.' } } : event);
       if (toolAnswer) raw = raw.replaceAll(JSON.stringify(JSON.stringify(call.result)), () => JSON.stringify(toolAnswer));
       if (await line!(raw, signal!) === 'stop') { stopped = true; break; }
       const tool = cli === 'codex' ? event.type === 'item.started' && event.item.type === 'mcp_tool_call' && event.item
@@ -241,6 +247,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     }
     return { ...meta.process, started: true, reason: stopped ? 'stopped' : 'exit' };
   });
+  const refusedLog: unknown[] = []; // B6: the service log's content-free refusal line
   const createHost = () => createRuntimeChatTurnHost({ ownerId: 'same-turn-fixture', controllers: new ModelInvocationControllers(2) }, abort.signal,
     undefined, undefined, () => [], undefined, runtime, planServiceRun,
     () => loadProposalViews().then(([planning, config]) => ({ cardLines: planning.brainProposalCardLines, schemaChoices: config.configSchemaChoices })),
@@ -260,7 +267,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         try { return await service.prepare(...args); }
         catch (error) { trace.push({ event: 'prepare-refused', ...code(error) }); throw error; }
       } };
-    }, signer);
+    }, signer, event => { refusedLog.push(event); });
   const signer: typeof auditComposition.signRefusalTarget = variant === 'sign-failure' ? () => { throw new Error('fixture-sign-failure'); } : auditComposition.signRefusalTarget;
   if (variant === 'append-failure') {
     const record = AuditApplication.prototype.record;
@@ -311,6 +318,14 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     },
   }).finally(async () => { await answered; await host.mcp.close(); });
   if (cardError) throw cardError;
+  if (decision === 'question') {
+    // B9: no proposal, no card, no Run; the turn is not a dead end: its note is the /do step in the person's own words.
+    expect(events.filter(event => event.kind === 'approval.requested')).toHaveLength(0); expect(trace.filter(row => row['event'] === 'propose_work')).toHaveLength(0);
+    expect(result).toMatchObject({ finish: 'stop', toolCalls: 0 }); expect(result.answer).toContain('Do you want me to propose');
+    expect(result.note).toBe('To plan it as a worker task, run:\n/do prepare a purchase');
+    snapshot(f.path, db => { expect(db.prepare('SELECT record FROM run_proposals').all()).toHaveLength(0); expect(db.prepare('SELECT snapshot FROM runs').all()).toHaveLength(0); });
+    return result;
+  }
   if (card) await retain(decision, card);
   const cards = events.filter(event => event.kind === 'approval.requested');
   const shouldCard = approval === 'allow' || approval === 'deny' || decision === 'cancel-card';
@@ -329,10 +344,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   expect(selected).toBe(shouldCard || decision === 'corrupt' ? 1 : 0);
   expect(settledResponse).toBe(true);
   if (decision === 'refuse' || decision === 'fresh-refusal' || decision === 'corrupt') {
-    expect(result).toMatchObject({ finish: 'error', note: [
-      'The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.',
-      ...((variant === 'sign-failure' || variant === 'append-failure') ? ['This turn’s access-refusal audit summary could not be saved.'] : []),
-    ].join(' ') });
+    // F-R1: the cause, then the one next step (`/do` on its own line); an audit loss is said after them.
+    expect(result.finish).toBe('error');
+    expect(result.note).toMatch(new RegExp('^The system could not verify access to the saved reply for this chat\\. No plan was sent for approval and no Run started\\.\\nTo plan it as a worker task, run:\\n/do [^`\\n]+'
+      + ((variant === 'sign-failure' || variant === 'append-failure') ? ' This turn’s access-refusal audit summary could not be saved\\.$' : '$'), 'u'));
   }
   snapshot(f.path, db => {
     const proposals = db.prepare('SELECT record FROM run_proposals').all();
@@ -383,11 +398,21 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   });
   if (decision === 'cancel-card') {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'cancelled' }));
+    // Astra 4019 b: a cancel names the cancel (never the generic "not admitted", never the person's No); its /do step stays (D1, no dead end).
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the turn was cancelled\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u); // B7 F2: the person's words, not the plan's request
   }
+  // Astra 4019 b: the person's No on the plan card is said as such and still ends with the /do step, apart from a cancel or a refusal.
+  if (decision === 'deny') expect(result.note).toMatch(/(?:To plan it again, edit your request and run|Yeniden planlamak için isteğinizi düzenleyip çalıştırın):\n\/do [^\n]+$/u);
   if (maskingChanged) {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'allow' }));
-    expect(result).toMatchObject({ finish: 'error', note: 'The plan could not be completed in this chat turn. No Run was started by this proposal. Ask again in chat, or use /do to request a separate plan.' });
+    // B6: the note names the cause in words and offers no next step of its own; the one next step is the /do line, its command on its own line.
+    // F-R1: one block, the cause first and the one next step last (never streamed above the cause).
+    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the plan was not admitted in this turn\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u);
+    expect(events.filter(event => event.kind === 'text').map(event => (event as { text: string }).text).join('')).not.toContain('/do ');
+    expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
+  // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
+  if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);
   if (decision === 'allow' || decision === 'deny') {
     const restarted = createHost(), replayEvents: AgentTurnStreamEvent[] = [];
     try {
@@ -588,8 +613,8 @@ it.skipIf(process.platform !== 'linux')('approval refuses a draft when current m
   await run('codex', 'raw-masking-changed');
 }, 45_000);
 
-it.skipIf(process.platform !== 'linux')('private read denial, lost connection and corrupt body stop before proposal, and cancellation stops at an open card', async () => {
-  for (const decision of ['refuse', 'lost', 'corrupt', 'cancel-card'] as const) {
+it.skipIf(process.platform !== 'linux')('private read denial, lost connection and corrupt body stop before proposal, cancellation stops at an open card, and a turn that asks instead of proposing ends with /do', async () => {
+  for (const decision of ['refuse', 'lost', 'corrupt', 'cancel-card', 'question'] as const) {
     await run('codex', decision);
     for (const close of cleanups.splice(0).reverse()) await close();
     vi.restoreAllMocks(); vi.clearAllMocks();

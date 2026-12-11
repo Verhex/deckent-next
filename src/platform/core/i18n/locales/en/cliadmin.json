@@ -161,7 +161,7 @@
   "cli.runtime.status.socketAbsent": "Socket (not present now): {path}",
   "cli.runtime.status.service": "Service {service} · instance {instance} · {started}",
   "cli.runtime.status.serviceUnconfigured": "Service without a configured identity · instance {instance} · {started}",
-  "cli.runtime.status.auto": "started automatically by a terminal",
+  "cli.runtime.status.auto": "started automatically by deckent",
   "cli.runtime.status.manual": "started by hand (deckent runtime serve)",
   "cli.runtime.status.idle": "Stops by itself after {duration} without work",
   "cli.runtime.status.stopped": "Runtime service: not running. It starts by itself when you open deckent (if a service manager such as systemd runs it, start it there instead); deckent runtime serve runs it in the foreground.",

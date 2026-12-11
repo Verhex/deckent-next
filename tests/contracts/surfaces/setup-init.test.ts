@@ -31,6 +31,12 @@ it('F5: profile choices use registry labels and presentation order, with the sam
   expect(choices.map(row => row.label)).toEqual(['Bireysel', 'Ekip', 'Kurumsal', 'Özel', 'Şimdi değil']);
   expect(choices[1]!.answer).toEqual({ id: 'core:team', version: 1 });
   expect(MESSAGE_REGISTRY.catalogs.tr['setup.question.profile']).toBe('Bu kurulumu kimler kullanacak?');
+  // Walks A5/B4: the permissions question after it names no mode; the next step names the one the chosen profile starts in (Solo: full auto).
+  for (const locale of ['en', 'tr'] as const) expect(MESSAGE_REGISTRY.catalogs[locale]['setup.question.policy']).not.toMatch(/standard|standart|full auto|tam otomatik/iu);
+  // Walk C7 F4: its Yes only adds the permission lines to the one Apply card (owner 250); the card says so, so the Apply is the one confirmation.
+  expect([MESSAGE_REGISTRY.catalogs.en['setup.question.policy'], MESSAGE_REGISTRY.catalogs.tr['setup.question.policy']]).toEqual([
+    'Add the first-run permissions to the Apply card? Nothing is installed until you apply that card, which also names the mode your profile starts in (you administer this installation; /mode changes it later)',
+    'İlk kurulum izinleri Uygula kartına eklensin mi? O kartı uygulayana kadar hiçbir şey kurulmaz; kart profilinizin başlayacağı modu da söyler (bu kurulumun yöneticisi sizsiniz; /mode ile sonra değiştirilir)']);
 });
 /** The operations `--yes` must never reach (INIT-D5): registry, pool, provider/model, upgrade, identity, Docker and the bridges write. */
 const NEVER_UNATTENDED = ['installation.policy-upgrade', 'model.connect', 'identity-profile.preview', 'project-instructions.initialize', 'shell-realm.inspect'];
@@ -112,15 +118,17 @@ it('projects the approved policy change in localized setup output and preserves 
     expect(JSON.parse(previous.out()).apply).toEqual({ requested: true, results: [externalResult] });
     expect(json.out()).toBe(previous.out());
 
+    const mark = plain.out().length;
     const window = createSetupController({ context: { ...plain.context, applySetupStage: async () => result }, root: '/x', locale,
       observed: { observation: base, registry }, flags: { json: false, yes: false, scope: 'my-erp' } });
     await window.step(locale); await window.step('core:solo'); await window.step('yes');
     expect(await window.step('apply')).toBeNull();
     expect(await window.runPending()).toBe(true);
-    expect(window.model().rows.at(-1)).toContain(message);
-    expect(window.model().wrapNotice).toBe(true);
+    // Walk A7 E7-1: printed once, right after the Apply; the window's closing note does not repeat it.
+    expect(plain.out().slice(mark).split(message).length).toBe(2); expect(window.model().rows.join('\n')).not.toContain(message);
     const outcome = window.outcome();
-    expect(renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome)).toContain(message);
+    // Said once: printed right after the Apply, so the closing summary does not repeat it.
+    expect(renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome)).not.toContain(message);
   }
 });
 
@@ -141,8 +149,8 @@ describe('I-S4 setup outcomes', () => {
       await controller.step('yes');
       expect(await controller.step('apply')).toBeNull();
       expect(await controller.runPending()).toBe(true);
-      expect(controller.model().rows.join('\n')).toContain('not applied');
-      expect(controller.model().rows.join('\n')).toContain('Permissions: not applied. The confirmation step ended without approval.');
+      expect(run.out()).toContain('Permissions: not applied. The confirmation step ended without approval.'); // printed once (walk A7 E7-1)
+      expect(controller.model().rows.join('\n')).not.toContain('not applied');
       expect(controller.model().rows.join('\n')).not.toContain('applied; observed again');
       await controller.step('later'); // defer the read-only check
       expect(controller.model().rows.join('\n')).toContain('step(s) put off');
@@ -283,8 +291,9 @@ it('N2: name the postponed permission step and keep each earlier apply outcome s
   const installed: SetupObservation = { ...saved, folder: { ...saved.folder, installation: 'present' }, policy: { state: 'current' },
     families: { ...saved.families, permissions: { state: 'needs-confirmation', digest: 'preview', profile: 'core:solo', principal: 'person',
       mode: 'full-auto', effectiveMode: 'standart', selectedProfile: { id: 'core:solo', version: 1 } } } };
-  const run = harness({ apply: () => 'applied' });
-  const create = () => createSetupController({ context: { ...run.context, observeSetup: async () => ({ observation: installed, registry }) },
+  let settled = installed;
+  const run = harness({ apply: stage => { if (stage.id === 'permissions:start-mode') settled = { ...installed, families: { ...installed.families, permissions: { ...installed.families['permissions'] as object, state: 'applied' } } }; return 'applied'; } });
+  const create = () => createSetupController({ context: { ...run.context, observeSetup: async () => ({ observation: settled, registry }) },
     root: '/x', locale: 'en', observed: { observation: saved, registry }, flags: { json: false, yes: false } });
   const earlier = create(), policy = await earlier.step('yes');
   expect(policy?.rows.find(row => row.startsWith('>'))).toContain('Permissions · ready to apply');
@@ -292,25 +301,26 @@ it('N2: name the postponed permission step and keep each earlier apply outcome s
   const beforeApply = earlier.outcome();
   expect(beforeApply.results).toEqual([]);
   expect(run.applied).toEqual([]);
+  // Owner 250: one Apply runs the permission line and the starting-permissions line, each with its own outcome; one still open afterwards is put off.
   const controller = create();
   await controller.step('yes');
   expect(await controller.step('apply')).toBeNull();
   await controller.runPending();
-  expect(controller.model().rows.find(row => row.startsWith('>'))).toContain('Starting permissions · ready to apply');
-  const sandbox = await controller.step('later');
-  expect(sandbox?.rows.find(row => row.startsWith('>'))).toContain('Command sandbox · ready to apply');
+  const sandbox = controller.model();
+  expect(sandbox.rows.find(row => row.startsWith('>'))).toContain('Command sandbox · ready to apply');
   await controller.step('later');
   const outcome = controller.outcome();
-  expect(run.applied.map(stage => stage.id)).toEqual(['core:policy']);
+  expect(run.applied.map(stage => stage.id)).toEqual(['core:policy', 'permissions:start-mode']);
   for (const [locale, applied, starting, sandboxPostponed, installing] of [
-    ['en', 'Permissions: applied; observed again.', 'You postponed “Starting permissions”. Run deckent init in this folder to continue.',
+    ['en', 'Permissions: applied; observed again.', 'Starting permissions: applied; observed again.',
       'You postponed “Command sandbox”.', 'You postponed “Permissions”. Run deckent init in this folder to continue.'],
-    ['tr', 'İzinler: uygulandı; yeniden gözlendi.', '“Başlangıç izinleri” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.',
+    ['tr', 'İzinler: uygulandı; yeniden gözlendi.', 'Başlangıç izinleri: uygulandı; yeniden gözlendi.',
       '“Komut korumalı alanı” adımını ertelediniz.', '“İzinler” adımını ertelediniz. Devam etmek için bu klasörde deckent init çalıştırın.'],
   ] as const) {
     const summary = renderSetupLines(outcome.plan, locale, { requested: false, results: outcome.results }, outcome);
-    expect(summary).toContain(applied);
-    expect(summary).toContain(starting);
+    // Said once: each outcome was printed right after Apply, separately; the closing summary does not repeat it.
+    if (locale === 'en') for (const line of [applied, starting]) expect(run.out().split(line).length).toBe(2);
+    expect(summary).not.toContain(applied); expect(summary).not.toContain(starting);
     expect(summary).toContain(sandboxPostponed);
     expect(summary).not.toMatch(/you said no|vazgeçtiniz|Authority pending|Yetki onayı bekliyor/u);
     const earlierSummary = renderSetupLines(beforeApply.plan, locale, { requested: false, results: beforeApply.results }, beforeApply);
@@ -366,7 +376,7 @@ it('N2: the open model and coding-work cards name their own next choices in EN a
       const modelPoolStep = locale === 'en' ? `If you choose a coding CLI, set up its pool at “${destination?.title}”.`
         : `Kodlama CLI seçerseniz havuzu “${destination?.title}” adımında kurun.`;
       expect(modelCard?.body?.join(' ')).toContain(model);
-      expect(modelCard?.body).toContain(modelPoolStep);
+      expect(modelCard?.body).not.toContain(modelPoolStep); // walk A7 E7-2: said on the coding-work card and its pool step, not before a choice
       expect(workCard?.body?.join(' ')).toContain(work);
       expect(workCard?.body?.join(' ')).toContain(poolStep);
       expect(picker?.choices.map(choice => choice.id)).toContain('codex');
@@ -396,7 +406,7 @@ it('N2: the open model and coding-work cards name their own next choices in EN a
 });
 
 describe('I-S4 setup window controller (no Ink)', () => {
-  it('U3 lead round 1: language and profile answers precede permissions; only the installation permits saving them', async () => {
+  it('U3 lead round 1 + owner 250: answers precede permissions; one Apply card lists every choice and applies each line in order, a refused prerequisite stopping its dependants', async () => {
     let observed = base;
     const run = harness({ observation: () => observed, apply: stage => {
       if (stage.id === 'core:policy') observed = { ...observed, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' } };
@@ -404,30 +414,78 @@ describe('I-S4 setup window controller (no Ink)', () => {
       if (stage.id === 'core:profile') observed = { ...observed, profile: { ...base.profile, selected: { id: 'core:team', version: 1 } } };
       return 'applied';
     } });
-    const controller = () => createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
+    const controller = (context = run.context, stages = registry, observation = base) => createSetupController({ context, root: '/x', locale: 'en', observed: { observation, registry: stages }, flags: { json: false, yes: false } });
     const deferred = controller();
     await deferred.step('later'); await deferred.step('yes'); await deferred.step('core:team');
     expect(deferred.outcome().plan.stages.find(stage => stage.id === 'core:policy')).toMatchObject({ state: 'blocked', operation: null,
       reason: { code: 'setup.reason.waitsFor', params: { stage: 'core:language' } } });
-    const fresh = controller();
-    await fresh.step('en'); await fresh.step('yes');
-    expect(fresh.model().rows.join('\n')).toContain('1. Language · answered');
-    await fresh.step('later');
-    expect(fresh.outcome().plan.stages.find(stage => stage.id === 'core:policy')).toMatchObject({ state: 'blocked', operation: null,
-      reason: { code: 'setup.reason.waitsFor', params: { stage: 'core:profile' } } });
     const chosen = controller();
     await chosen.step('en'); await chosen.step('yes'); await chosen.step('core:team');
     expect(chosen.model().rows.join('\n')).toContain('4. Who uses this installation · answered');
-    expect(run.applied).toEqual([]);
-    await chosen.step('yes'); expect(await chosen.step('apply')).toBeNull();
-    expect(run.applied).toEqual([]); expect(await chosen.runPending()).toBe(true);
-    expect(run.applied[0]!.operation!.input).toEqual({ scopeId: 'my-erp' });
-    expect(chosen.model().rows.find(row => row.startsWith('>'))).toContain('1. Language');
-    await chosen.step('apply');
-    expect(chosen.model().rows.find(row => row.startsWith('>'))).toContain('4. Who uses this installation');
-    await chosen.step('apply');
+    await chosen.step('yes');
+    // One card: the choices, the permission lines in their own section, and the digest over the whole list; nothing is applied before Apply.
+    const card = chosen.model();
+    expect(card.options.map(option => option.label)).toEqual(['Apply these choices', 'Not now']);
+    expect(card.rows.at(-3)).toMatch(/:\n• Language: English\n• Who uses this installation: Team$/u);
+    expect(card.rows.at(-2)).toBe('Permissions:\n• Install the first-run permissions in scope my-erp (you administer this installation)');
+    expect(card.rows.at(-1)).toMatch(/^Choices digest [0-9a-f]{12}; nothing is applied before Apply\.$/u);
+    expect(run.applied).toEqual([]); expect(await chosen.step('apply')).toBeNull(); expect(run.applied).toEqual([]);
+    expect(await chosen.runPending()).toBe(true);
     expect(run.applied.map(stage => stage.id)).toEqual(['core:policy', 'core:language', 'core:profile']);
+    expect(run.applied[0]!.operation!.input).toEqual({ scopeId: 'my-erp' });
     expect(chosen.outcome().plan.stages.filter(stage => ['core:language', 'core:profile', 'core:policy'].includes(stage.id)).every(stage => stage.state === 'done')).toBe(true);
+    expect(chosen.model().rows.join('\n')).not.toContain('applied; observed again'); // walk A7 E7-1: printed once, below; not in the closing note
+    // Walk A6 4: the per-line results are printed right after the Apply (before any card that follows), and the summary says "applied", never "already".
+    expect(run.out()).toContain('Permissions: applied; observed again.\nLanguage: applied; observed again.\nWho uses this installation: applied; observed again.\n');
+    const summary = renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results });
+    expect(summary).toContain('1. Language · applied · The language is set (English).'); expect(summary).toContain('5. Permissions · applied · The permissions are installed and current.');
+    expect(summary).not.toMatch(/already (set|current|saved)/u);
+    // Said once: the closing summary (which gets the outcome) does not print the result lines again.
+    expect(renderSetupLines(chosen.outcome().plan, 'en', { requested: false, results: chosen.outcome().results }, chosen.outcome())).not.toContain('Language: applied');
+    // Walk B7 F5: a settled final check says which items stay open and who settles them (ids from the doctor registry); any other counted
+    // item sends the person to deckent doctor, and only a line without one says there is nothing to do now.
+    const checked = { ...chosen.outcome().plan, stages: chosen.outcome().plan.stages.map(stage => stage.id !== 'core:final-check' ? stage
+      : { ...stage, state: 'done' as const, reason: { code: 'setup.reason.checkPending', params: { count: 3 } } }) };
+    const closing = (items: readonly string[], locale: 'en' | 'tr' = 'en') => renderSetupLines(checked, locale, { requested: false, results: [] }, { checkItems: items }).split('\n').find(line => /^\d+\. (Final check|Son kontrol)/u.test(line));
+    expect(closing(['owner-baseline', 'security.audit'])).toMatch(/· The final check ran; 2 item\(s\) are open\. Management rights: offered in deckent's setup steps \(the first time deckent opens, or with \/setup\)\. Audit checkpoint: fills in by itself after the first recorded action\. Nothing to do now\.$/u);
+    expect(closing(['owner-baseline', 'work.pool', 'security.audit'])).toMatch(/3 item\(s\) are open\. Management rights: [^.]+\. Audit checkpoint: [^.]+\. 1 other item\(s\): run deckent doctor to see them and their next steps\.$/u);
+    expect(closing(['owner-baseline'], 'tr')).toContain("Yönetim hakları: deckent'in kurulum adımlarında sunulur");
+    // Solo ↔ permissions: the starting-permissions line rides on the profile line; a refused profile leaves it unapplied even when the fresh
+    // observation already offers it (REVISE 4019 d2: the refused prerequisite is tracked, not left to the re-plan), a refused policy line leaves
+    // everything after it unapplied, and a refused language line (no line depends on it) leaves the profile and its permissions to settle.
+    const permissions = new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, SETUP_PERMISSIONS_FAMILY]);
+    const facts = (state: string, mode = 'full-auto') => ({ state, digest: 'd'.repeat(64), profile: 'core:solo', mode, effectiveMode: 'standart', principal: 'host/1000', selectedProfile: { id: 'core:solo', version: 1 } });
+    // A line already settled at its turn (a starting mode kept from an earlier choice) is nothing to apply, never a failed prerequisite.
+    // `changed`: what the card showed (Solo in full auto) is not what the fresh observation offers (full access): nothing is written for it and
+    // the Apply card comes back with the new line and a new digest.
+    for (const refused of ['core:profile', 'core:policy', 'core:language', 'settled', 'changed']) {
+      const fresh: SetupObservation = { ...base, families: { ...base.families, permissions: null } };
+      let now = fresh;
+      const solo = harness({ apply: stage => {
+        if (stage.id === refused) return 'refused';
+        if (stage.id === 'core:policy') now = { ...now, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' },
+          families: { ...now.families, permissions: refused === 'settled' ? facts('applied') : facts('needs-confirmation', refused === 'changed' ? 'full-access' : 'full-auto') } };
+        if (stage.id === 'core:language') now = { ...now, language: { ...base.language, configured: 'en' } };
+        return 'applied';
+      } });
+      const flow = controller({ ...solo.context, observeSetup: async () => ({ observation: now, registry: permissions }) }, permissions, fresh);
+      await flow.step('en'); await flow.step('yes'); await flow.step('core:solo'); await flow.step('yes');
+      expect(flow.model().rows.at(-2)).toContain('• Starting permissions: Solo starts in full auto in scope my-erp');
+      const shown = flow.model().rows.at(-1);
+      expect(await flow.step('apply')).toBeNull(); await flow.runPending();
+      expect(solo.applied.map(stage => stage.id)).toEqual({ 'core:policy': ['core:policy'], 'core:language': ['core:policy', 'core:language', 'core:profile', 'permissions:start-mode'] }[refused]
+        ?? ['core:policy', 'core:language', 'core:profile']);
+      // Said per line, once: printed right after the Apply (walk A7 E7-1), not repeated in the window's closing note.
+      expect(solo.out()).toEqual(refused === 'settled' || refused === 'core:language' ? expect.not.stringContaining('Starting permissions: not applied')
+        : refused === 'changed' ? expect.stringContaining('Starting permissions: not applied, because it changed after you saw it; check the new card and apply again.')
+        : expect.stringContaining('Starting permissions: not applied, because a choice it depends on was not applied.'));
+      expect(flow.model().rows.join('\n')).not.toContain('Starting permissions: not applied');
+      if (refused !== 'changed') continue;
+      const again = flow.model();
+      expect([again.rows.at(-2), again.options.map(option => option.id)]).toEqual([expect.stringContaining('• Starting permissions: Solo starts in full access in scope my-erp'), ['apply', 'later']]);
+      expect(again.rows.at(-1)).not.toBe(shown);
+      await flow.step('apply'); expect(solo.applied.at(-1)).toMatchObject({ id: 'permissions:start-mode', operation: { input: { scopeId: 'my-erp', digest: 'd'.repeat(64) } } });
+    }
   });
 
   it('keeps one height, answers re-plan, "not now" and a not-wired apply put a stage off, and nothing is applied without Apply', async () => {
@@ -457,11 +515,13 @@ describe('I-S4 setup window controller (no Ink)', () => {
     expect(await controller.step('apply')).toBeNull(); expect(run.applied).toEqual([]);
     expect(await controller.runPending()).toBe(true); model = controller.model(); sizes.push(model.rows.length);
     expect(run.applied.map(stage => stage.operation!.id)).toEqual(['installation.policy-template']);
-    expect(model.rows.at(-1)).toContain('cannot apply setup stages yet');
+    expect(run.out()).toContain('cannot apply setup stages yet'); expect(model.rows.join('\n')).not.toContain('cannot apply setup stages yet'); // E7-1: once
     expect(new Set(sizes).size).toBe(1);
     expect(model.optionRows).toBe(first.optionRows);
     expect(await controller.step('not-an-option')).toBeNull();
-    expect(controller.outcome().results).toEqual([{ stage: 'core:policy', operation: 'installation.policy-template', status: 'not-wired' }]);
+    // Owner 250: the lines after a policy line that was not applied are not applied either, each said on its own.
+    expect(controller.outcome().results).toEqual([{ stage: 'core:policy', operation: 'installation.policy-template', status: 'not-wired' },
+      ...['core:language', 'core:profile'].map(stage => ({ stage, operation: '-', status: 'refused', code: 'SETUP_PREREQUISITE_NOT_APPLIED' }))]);
     // The single "Close" answer is highlighted too, so Enter closes the finished window (REALSURF: Enter was ignored there).
     for (let turn = 0; turn < 20 && model.options[0]?.id !== 'close'; turn++) model = (await controller.step(model.options.at(-1)!.id))!;
     expect(model.options.map(option => option.id)).toEqual(['close']); expect(model.initial).toBe(0);
@@ -537,11 +597,11 @@ it('walk16: every yes/no stage of the guided window shows and takes (y)/(n), "No
       await view.press(typed); expect(view.sent).toEqual([answer]);
     } finally { await view.close(); }
   }
-  // The apply step that follows asks yes or not now: Apply takes y, "Not now" (its only no) takes n.
+  // The one Apply card that follows (owner 250) asks yes or not now: Apply takes y, "Not now" (its only no) takes n.
   const apply = (await controller.step('yes'))!;
   const view = await setupWindowAt(apply);
   try {
-    expect(view.text()).toContain('1. Apply now (y)'); expect(view.text()).toContain('2. Not now (n)');
+    expect(view.text()).toContain('1. Apply these choices (y)'); expect(view.text()).toContain('2. Not now (n)');
     await view.press('n'); expect(view.sent).toEqual(['later']);
   } finally { await view.close(); }
 });
@@ -672,10 +732,18 @@ it('119-F1b: one fresh execution preview feeds the witnessed apply and safe hist
     card.mockResolvedValue('grant');
     const first = controller(); await first.offerExecution(); await first.offerExecution();
     expect(card).toHaveBeenCalledTimes(1);
-    expect(card.mock.calls[0]![0]).toMatchObject({ initial: 'grant', options: [{ id: 'grant', label: 'Grant permission and continue', role: 'yes' }, { id: 'not-now', label: 'Not now', role: 'no' }] });
-    expect(card.mock.calls[0]![0].body!.join('\n')).toContain('Chat and every MCP client');
+    // Walk A7 E7-1: the result line is printed once; the window's closing note does not repeat it.
+    expect(run.out()).toContain('Execution permissions added:'); expect(first.model().rows.join('\n')).not.toContain('Execution permissions added');
+    expect(card.mock.calls[0]![0]).toMatchObject({ initial: 'grant', options: [{ id: 'grant', label: 'Grant permission and continue', role: 'yes' }, { id: 'not-now', label: 'Not now', role: 'no' },
+      { id: 'details', label: 'Show the permission lines' }] });
+    // Walks A5/B4: the grant lines wait behind "Show the permission lines", which asks again with them; the revision digest is never shown.
+    expect(card.mock.calls[0]![0].body!.join('\n')).not.toMatch(/\+ run\/reserve|a-preview|first-run-mcp-progress-reserve/u);
+    expect(card.mock.calls[0]![0].body!.join('\n')).toContain('this chat and every MCP client using this identity'); // E-9 plain words keep the fact
     expect(card.mock.calls[0]![0].body!.join('\n')).toContain('my-erp, other');
     expect(requests).toEqual([{ mode: 'preview', only: 'ai-execution', reason: expect.any(String) }, { mode: 'apply', expect: 'a-preview', only: 'ai-execution', reason: expect.any(String) }, { mode: 'preview', only: 'ai-execution', reason: expect.any(String) }]);
+    requests.length = 0; card.mockClear().mockResolvedValueOnce('details').mockResolvedValueOnce('not-now'); await controller().offerExecution();
+    expect(card).toHaveBeenCalledTimes(2); expect(card.mock.calls[1]![0].body!.join('\n')).toContain('+ run/reserve'); expect(card.mock.calls[1]![0].body!.join('\n')).not.toContain('a-preview');
+    expect(card.mock.calls[1]![0].options.map(option => option.id)).toEqual(['grant', 'not-now']); expect(requests).toHaveLength(1);
     for (const prior of ['withdrawn', 'unknown'] as const) {
       history = prior; requests.length = 0; card.mockClear().mockResolvedValue('not-now');
       await controller().offerExecution();

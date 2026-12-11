@@ -337,7 +337,7 @@ it('bare runtime: build, configuration, running work and socket from what v29 ca
   const text = bare.out.text();
   expect(text).toContain('Runtime service: running · build cccccccccccc'); expect(text).toContain('Configuration: cannot tell');
   expect(text).toContain('Now: 1 running, 2 being evaluated (scope live)'); expect(text).toContain('Socket: /tmp/dk-1000-x/s');
-  expect(text).toContain('Service local · instance 9d934110 · started automatically by a terminal'); expect(text).toMatch(/Stops by itself after/u);
+  expect(text).toContain('Service local · instance 9d934110 · started automatically by deckent'); expect(text).toMatch(/Stops by itself after/u);
   expect(text).not.toMatch(/startedAt|uptime|Uptime|\{/u);
   const json = io(f, runtimeHandlers(calls));
   expect(await main(['runtime', 'describe', '--json'], json.context)).toBe(0);
@@ -384,6 +384,8 @@ it('runtime shutdown: any caller off a terminal names its reason (audited); a pe
   for (const locale of ['en', 'tr'] as const) {
     const hint = /`deckent (runtime shutdown --reason "([^"]+)")`/u.exec(t('terminal.service.stopHint', {}, locale))!;
     calls.length = 0; expect(await main(['runtime', 'shutdown', '--reason', hint[2]!], io(f, runtimeHandlers(calls)).context)).toBe(0); expect(calls).toEqual([hint[2]]);
+    // Walk A7 E7-4: the restart after setup on a fresh install (same build, new settings) does not read as a move to another build.
+    expect(t('terminal.service.restarted', { pid: 1, instance: 'i' }, locale)).toMatch(locale === 'en' ? /current settings and this build/u : /güncel ayarları ve bu derlemeyi/u);
   }
   card.interactive = true; card.answers = ['cancel']; calls.length = 0;
   expect(await main(['runtime', 'shutdown'], io(f, runtimeHandlers(calls)).context)).toBe(1);

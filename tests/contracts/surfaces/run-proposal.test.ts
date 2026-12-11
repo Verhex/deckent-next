@@ -140,7 +140,8 @@ it.each(['en', 'tr'] as const)('returned durable Run identity leads the summary 
       reference: { providerId: 'fixture-api', providerVersion: 1, modelId: 'fixture-model', modelVersion: 1 }, responseDigest: 'a'.repeat(64) } } } },
     planningSpending: { class: 'metered', currency: 'USD', amountMinorUnits: 2, evidence: 'measured-tariff' } };
   const lines = brainProposalLines(accepted, locale);
-  expect(lines[0]).toBe(locale === 'en' ? 'Run r admitted. Follow /tasks or /monitor.' : 'İş r başlatıldı. /tasks veya /monitor ile izleyin.');
+  // F-W1: /do and a chat proposal admit a Run with one wording.
+  expect(lines[0]).toBe(locale === 'en' ? 'Work started (Run r). Follow it in /tasks; the task outcome is decided when the worker finishes.' : 'İş r başladı. /tasks üzerinden takip edin; görevin sonucu işçi bitince belirlenir.');
   expect(lines.join('\n')).toContain('fixture-api/fixture-model');
   expect(brainProposalLines(pending, locale)[0]).not.toBe(lines[0]);
 });
@@ -162,7 +163,7 @@ it('BeUser DR3-02: a held pool is named on the card before y, the admitted Run i
   expect(before).toContain('Havuz workers bekletmede (host/1000: team meeting). Onaylarsanız iş oluşturulur ve bekler; yalnız havuz açılınca başlar (deckent pool resume --pool workers).');
   const run = { schemaVersion: 3, runId: 'r', scopeId: 's', state: { kind: 'running' }, tasks: [], pool: { poolId: 'workers', waiting: [{ taskId: 't', reason: { code: 'pool-held', poolId: 'workers' } }] } } as unknown as RunView;
   const after = brainProposalLines({ ...receipt, run }, 'en', pool).join('\n');
-  expect(after).toContain('Run r was accepted, but pool workers is on hold'); expect(after).not.toContain('admitted. Follow');
+  expect(after).toContain('Run r was accepted, but pool workers is on hold'); expect(after).not.toContain('Work started');
   expect(brainProposalLines(receipt, 'en', { ...pool, state: 'open' }).join('\n')).not.toContain('on hold');
   expect(runStatusKey(run)).toBe('pool-held'); expect(runStatusKey({ ...run, pool: undefined } as unknown as RunView)).toBe('running');
   expect(runStateWord(run, 'tr')).toBe('bekliyor — havuz workers bekletmede (deckent pool status; açmak için: deckent pool resume --pool workers)');

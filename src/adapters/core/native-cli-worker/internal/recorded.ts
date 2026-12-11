@@ -7,7 +7,7 @@ import { jsonRecordDirectory, type JsonRecordFile } from '#platform/index.js';
 import { sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, SupervisorError, type ExecutionSupervisor,
   type SupervisorProfile, type SupervisorProfileSource, type SandboxRequest } from '#engine/index.js';
 import { collectDockerOutputFiles } from '#adapters/core/docker-supervisor/index.js';
-import { validateNativeCliWorkerSupervisorProfile } from './supervisor.js';
+import { nativeWorkerTermination, validateNativeCliWorkerSupervisorProfile } from './supervisor.js';
 import { NATIVE_CLI_WORKER_ADAPTER, resolveNativeCliWorkerProfile } from './profile.js';
 
 const active = new Map<string, ExecutionSupervisor & SupervisorProfileSource>();
@@ -70,6 +70,8 @@ export function recordedNativeCliWorkerSupervisor(profile: SupervisorProfile): E
         ...(stderr === CODEX_TOOL_ITEM_RESERVATION ? { diagnostic: CODEX_TOOL_ITEM_RESERVATION } : {}) };
     },
     async cancel(request) { const owner = await get(request); return owner ? owner.cancel(request) : observe(request); },
+    // 246a: the machine proof that the recorded launcher is gone (no caller can supply it); a live owner in this process answers for itself.
+    async observeTermination(request, worker) { const owner = await get(request); return owner ? owner.observeTermination?.(request, worker) ?? null : nativeWorkerTermination(worker); },
     async recoverOutput(request) {
       const owner = await get(request); if (owner) return owner.recoverOutput(request);
       const result = await read(request); return { stdout: result?.stdout ?? '', stderr: result?.stderr ?? '', completeness: 'partial' };

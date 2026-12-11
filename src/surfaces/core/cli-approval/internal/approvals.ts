@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
 import { approvalCommandSchema, approvalListSchema, approvalQuerySchema, approvalRenewalSchema } from '#engine/index.js';
-import { approvalRecordSchema, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
+import { approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, resolveCommandScope, scopeLister, scopeNotice, standingCardOptions, type CliTableStyle, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import type { ApprovalCommandContext } from './context.js';
@@ -14,7 +14,7 @@ import registry from './approval.json' with { type: 'json' };
 type Action = 'list' | 'inspect' | 'decide' | 'renew';
 const ACTIONS: readonly string[] = ['list', 'inspect', 'decide', 'renew'], LEAVE = '-leave';
 const SCHEMAS: Readonly<Record<Action, InputSchema>> = { list: approvalListSchema, inspect: approvalQuerySchema, decide: approvalCommandSchema, renew: approvalRenewalSchema };
-interface Parsed { action: Action; source?: string; language?: string; scope?: string; reason?: string; json: boolean; schema: boolean; verbose: boolean; help: boolean }
+interface Parsed { action: Action; source?: string; language?: string; scope?: string; reason?: string; id?: string; json: boolean; schema: boolean; verbose: boolean; help: boolean }
 
 function parse(argv: readonly string[]): Parsed {
   const action = argv[1];
@@ -26,6 +26,8 @@ function parse(argv: readonly string[]): Parsed {
     if (flag === '--json') { parsed.json = true; continue; }
     if (flag === '--schema') { parsed.schema = true; continue; }
     if (flag === '--verbose') { parsed.verbose = true; continue; }
+    // F7-8 (A7): `approval inspect <id>` names one approval by its id or first characters, as `run inspect <id>` does (the person's path).
+    if (parsed.action === 'inspect' && parsed.id === undefined && !flag.startsWith('-')) { parsed.id = flag; continue; }
     const value = argv[++i]; if (!value || value.startsWith('--')) throw ErrorRegistry.createError('CLI_USAGE');
     if (flag === '--input') parsed.source = value; else if (flag === '--lang') parsed.language = value;
     else if (flag === '--scope') parsed.scope = value; else if (flag === '--reason') parsed.reason = value;
@@ -33,7 +35,8 @@ function parse(argv: readonly string[]): Parsed {
   }
   // --input is the AI/JSON path (unchanged contract); --scope/--reason belong to the person's path; --schema stands alone.
   if ((parsed.schema && (parsed.source || parsed.json || parsed.scope || parsed.reason || parsed.verbose)) || (parsed.source && (parsed.scope || parsed.reason))
-    || (parsed.reason !== undefined && (parsed.action !== 'decide' || !parsed.reason.trim())) || (parsed.verbose && parsed.json)) throw ErrorRegistry.createError('CLI_USAGE');
+    || (parsed.reason !== undefined && (parsed.action !== 'decide' || !parsed.reason.trim())) || (parsed.verbose && parsed.json) || (parsed.id !== undefined && (parsed.source || parsed.schema)))
+    throw ErrorRegistry.createError('CLI_USAGE');
   return parsed;
 }
 
@@ -94,8 +97,31 @@ async function scan(list: (input: unknown) => Promise<unknown>, scopeId: string,
   return { records: readableApprovals(raw, Date.now()), truncated: true, raw };
 }
 
+/** L2: the undecided worker tool approvals of one Run's tasks (the same bounded scan as `approvals list`), each with whether it expired:
+ * an expired record has no decision, so its call never ran; one still waiting proves nothing about the call. */
+export async function workerApprovalsLeft(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string, runId: string) {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.flatMap(record => { const origin = 'origin' in record.request ? record.request.origin : undefined;
+    const subject = approvalSubject(record.request), tool = 'tool' in subject && typeof subject.tool === 'string' ? subject.tool : undefined;
+    // A5 #14: a denied call is part of the Run's record too (it never ran); an allowed one is not a cause.
+    const denied = record.status === 'decided' && record.decision?.decision === 'deny', resource = 'resource' in subject && typeof subject.resource === 'string' ? subject.resource : undefined;
+    return origin?.identity.runId === runId && (record.status !== 'decided' || denied) ? [{ taskId: origin.identity.taskId, approvalId: record.request.approvalId, expired: !denied && !isPending(record, now), expiresAt: record.request.expiresAt,
+      ...(tool ? { tool } : {}), ...(denied ? { denied: true as const, ...(resource ? { resource } : {}) } : {}) }] : []; });
+}
+/** A5: a worker's pending tool approvals in a scope (origin `worker-tool-call`, the same records `run inspect` reads); doctor names them. */
+export async function workerApprovalsWaiting(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string): Promise<number> {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.filter(record => 'origin' in record.request && record.request.origin?.kind === 'worker-tool-call' && isPending(record, now)).length;
+}
+
+/** B4 F6: the pending plan card (run-create approval) of a Run id the person typed, whole or by its head; null when none waits. */
+export async function waitingPlanCard(list: (input: unknown) => Promise<unknown>, root: string, options: Readonly<{ env: NodeJS.ProcessEnv }>, scopeId: string, typed: string): Promise<string | null> {
+  const now = Date.now(), { records } = await scan(list, scopeId, (await loadConfig(root, options)).approvals.pageSize);
+  return records.find(record => { const subject = approvalSubject(record.request); return subject.kind === 'run-create' && subject.runId.startsWith(typed) && isPending(record, now); })?.request.approvalId ?? null;
+}
+
 async function personApprovals(args: Parsed, context: ApprovalCommandContext, locale: Locale, approvals: Readonly<{ pageSize: number; sessionTtlMs: number }>): Promise<void | ExitCode> {
-  if (args.action === 'inspect' || args.action === 'renew') throw missingInput(args.action, locale);
+  if ((args.action === 'inspect' && args.id === undefined) || args.action === 'renew') throw missingInput(args.action, locale);
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, sinks = sinksOf(context), list = context.listApprovals;
   const interactive = cliMode(context, args.json).mode === 'interactive';
   // A decision is never taken off a person's terminal without the AI path's explicit JSON command.
@@ -108,6 +134,12 @@ async function personApprovals(args: Parsed, context: ApprovalCommandContext, lo
   // `decide` keeps its silent 1; a cancelled list pick says that no list was shown.
   if (!scope) return noSelection ?? scopeCancelled(context, locale);
   let view = await scan(list, scope.scopeId, approvals.pageSize);
+  if (args.action === 'inspect') {
+    const typed = args.id!, found = view.records.filter(record => record.request.approvalId.startsWith(typed));
+    if (found.length !== 1) { emit(found.length ? t('cli.approval.ambiguous', { id: typed }, locale) : t('cli.approval.notFound', {}, locale), { level: 'error', ...sinks, json: false }); return EXIT_CODES.error; }
+    if (args.json) { emit(view.raw.find(item => (item as { request?: { approvalId?: unknown } }).request?.approvalId === found[0]!.request.approvalId), { ...sinks, json: true }); return; }
+    emit(approvalLines(found[0]!, Date.now(), locale, args.verbose).join('\n'), sinks); return;
+  }
   if (args.json) { emit(view.raw, { ...sinks, json: true }); return; }
   const print = (text: string) => emit(text, sinks);
   if (args.action === 'list') print(listText(view, scope, locale, cliTableStyle(context)));

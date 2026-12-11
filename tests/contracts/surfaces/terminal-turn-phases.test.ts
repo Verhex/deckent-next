@@ -76,6 +76,13 @@ describe('phase-aware cancel (D5)', () => {
     expect(footerText({ ...unit, cancelledDuring: 'tool' }, catalog, '·')).toBe('52.4s · IPTAL-ARAC');
     const unnamed: FooterUnit = { kind: 'footer', elapsedMs: 52_400, promptTokens: null, completionTokens: null, reasoningTokens: null, finish: 'cancelled' };
     expect(footerText(unnamed, labels, '·')).toBe('52.4s · CANCELLED');
+    // B7 F3: a turn whose plan was refused ends in an error that its note explains (cause and /do step); the footer adds no stream-error words then.
+    const refused = play([[{ kind: 'work', callId: 'w', phase: 'planning', attempt: 1 }, 1_000], [{ kind: 'done', finish: 'error', note: 'cause\n/do x' }, 7_100]]).at(-1)!.footer!;
+    expect(refused.planRefused).toBe(true); expect(footerText(refused, labels, '·')).not.toContain(labels.failed);
+    expect(footerText(play([[{ kind: 'done', finish: 'error', note: 'cause' }, 7_100]]).at(-1)!.footer!, labels, '·')).toContain(labels.failed);
+    const admitted = play([[{ kind: 'work', callId: 'w', phase: 'planning', attempt: 1 }, 1_000], [{ kind: 'work', callId: 'w', phase: 'admitted', runId: 'r' }, 2_000],
+      [{ kind: 'done', finish: 'error', note: 'later' }, 7_100]]).at(-1)!.footer!;
+    expect(footerText(admitted, labels, '·')).toContain(labels.failed); // an error after the plan was admitted is still a stream error
   });
 
   it('shows the cancel hint in the status row only while a turn can be cancelled, and drops it before the elapsed time', () => {

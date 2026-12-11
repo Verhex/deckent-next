@@ -10,9 +10,11 @@ import type { ApprovalCommandContext } from '#surfaces/core/cli-approval/index.j
 
 /** The host operations the kernel commands (doctor, paths, policy vocabulary) use; the CLI's full command context satisfies it. */
 export interface KernelCommandContext extends CliBaseContext, Pick<RunCommandContext, 'inspectRun' | 'inspectSurfaceRunIds'>, Pick<AdminCommandContext, 'verifyAudit' | 'inspectToolchainCurrency' | 'inspectSecretStore' | 'inspectSecretInventory' | 'describeRuntimeService'
-  | 'inspectPoolCapacity' | 'inspectPoolHold' | 'listSecretNames' | 'updateToolchains' | 'inspectAdminPaths' | 'inspectWorkerKinds' | 'inspectWorkerReadiness' | 'readHeadlessLogins'>, Pick<ApprovalCommandContext, 'inspectPolicyAdministration'> {
+  | 'inspectPoolCapacity' | 'inspectPoolHold' | 'listSecretNames' | 'updateToolchains' | 'inspectAdminPaths' | 'inspectWorkerKinds' | 'inspectWorkerReadiness' | 'readHeadlessLogins'>, Pick<ApprovalCommandContext, 'inspectPolicyAdministration' | 'listApprovals'> {
   inspectExecutionPermission?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<NonNullable<DoctorCheckFacts['executionPermission']> | null>;
   inspectLegacyProjectInstructions?: (root: string) => Promise<boolean>;
+  /** F-R1: the chat plan doctor reads for its chat tool row (the terminal's own reader). */
+  describeTerminalChatPlan?: import('#surfaces/core/cli-terminal/index.js').TerminalChatPlanHandler;
   inspectCodingRepository?: (root: string, options: ConfigLoadOptions) => Promise<ExecutionEnvironmentDoctorView>;
   inspectModelBinding?: import('#surfaces/core/cli-models/index.js').ModelCommandContext['inspectModelBinding'];
   inspectProviderSpendAccount?: ProviderSpendAccountInspectionHandler;

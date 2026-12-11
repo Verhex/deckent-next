@@ -110,11 +110,13 @@
   "terminal.info.usage.money",
   "terminal.activeWork.doTitle",
   "terminal.delivery.file",
+  "terminal.delivery.rollbackFiles",
   "terminal.delivery.adoptTarget",
   "memory.column.id",
   "memory.view.author.ai",
   "memory.view.revision",
   "agents.view.revision",
   "agents.view.author.ai",
-  "climodels.roles.card.model"
+  "climodels.roles.card.model",
+  "setup.choices.line"
 ]

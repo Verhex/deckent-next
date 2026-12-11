@@ -97,6 +97,8 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       // U9-7: a relay worker passes the launch gate before any workspace, probe, connection or container; held/unprovable is a typed refusal, never another route.
       if (profile.siwcWorker) assertSiwcWorkerLaunchable({ platform: process.platform, imageCodexVersion: relayed ? relayed.preflight?.cliVersion ?? null : null });
       if (profile.options.outputFiles && profile.options.outputFiles.maxBytes > config.artifacts.maxBytes) throw new DispatchError('DISPATCH_ARTIFACT_REQUIRED');
+      // A connected worker without `execution` (its Git setting) parks the Run with that code and resumes once it is written; it never fails the task.
+      if (native && !config.execution) return await waiting('EXECUTION_NOT_CONFIGURED');
       /* R8b: Docker and relay workers need the Docker settings; a connected CLI worker runs in the host sandbox. */ const executable = config.execution?.docker?.executable; if (!config.execution || !native && !executable) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED'); if (os.uid <= 0 || os.gid < 0) throw ErrorRegistry.createError('EXECUTION_HOST_UNSUPPORTED');
       await preparation.begin(run!); const workspaceRoot = await prepareProductDirectory(layout, 'workspaces');
       const sharedPackagesRoot = dependencies?.state === 'sealed' && installationLayout.root !== layout.root ? [installationLayout.root] : [];

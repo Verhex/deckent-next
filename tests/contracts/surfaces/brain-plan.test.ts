@@ -13,8 +13,10 @@ const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
 const command = { schemaVersion: 1, scopeId: 's', commandId: 'brain', intent: 'Plan purchase readback' };
 it('explains a refused private read in both terminal languages', () => {
-  expect(t('brain.sameTurn.readRefused', {}, 'en')).toBe('The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started. Use /do to request a separate plan.');
-  expect(t('brain.sameTurn.readRefused', {}, 'tr')).toBe('Sistem bu sohbetin kayıtlı yanıtına erişimi doğrulayamadı. Plan onaya sunulmadı ve iş başlamadı. Ayrı bir plan istemek için /do kullanın.');
+  // F-R1: the cause only; its one next step (`/do <request>` on its own line) follows it in the turn's note (same-turn-planning, read-refused rows).
+  expect(t('brain.sameTurn.readRefused', {}, 'en')).toBe('The system could not verify access to the saved reply for this chat. No plan was sent for approval and no Run started.');
+  expect(t('brain.sameTurn.readRefused', {}, 'tr')).toBe('Sistem bu sohbetin kayıtlı yanıtına erişimi doğrulayamadı. Plan onaya sunulmadı ve iş başlamadı.');
+  for (const locale of ['en', 'tr'] as const) expect(t('brain.sameTurn.readRefused', {}, locale)).not.toContain('/do');
 });
 it('CLI do passes one intent contract and returns pending JSON or human TR/EN preview without an approve flag', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-brain-cli-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -62,6 +64,14 @@ it('D1 CLI do warns before planning, also in JSON, and never offers permission r
     expect(order).toEqual(['warning', 'plan']); expect(errors.join('')).toContain(command || (locale === 'en' ? 'no command is offered' : 'komut sunulmuyor'));
     if (!command) expect(errors.join('')).not.toContain('chmod');
     expect(JSON.parse(output.join(''))).toEqual(result);
+  }
+  // Acceptance walk B (L6): no saved default model (one chosen for a session only): the refusal keeps its code and the step is named.
+  for (const locale of ['en', 'tr'] as const) {
+    const errors: string[] = [];
+    const context = { root, env: { HOME: join(root, 'home') }, stdout: { write: () => true }, stderr: { write: (text: string) => { errors.push(text); return true; } },
+      planRun: async () => { throw ErrorRegistry.createError('TERMINAL_CHAT_NOT_CONFIGURED'); } };
+    expect(await main(['do', '--scope', 's', '--request', 'Write the file', '--lang', locale], context)).not.toBe(0);
+    expect(errors.join('')).toContain('TERMINAL_CHAT_NOT_CONFIGURED'); expect(errors.join('')).toContain(t('tui.panel.model.sessionAndDefault', {}, locale));
   }
 });
 

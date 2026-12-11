@@ -78,7 +78,13 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     return 1;
   }
   emit(result, { json: switches.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}), render: value => {
-    const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${terminalSafeText(JSON.stringify(value, null, 2))}`;
+    // Walk B2 (R2): a person's terminal gets one line (source project → this folder, connections); a pipe keeps the record as it was.
+    const record = value as { source?: { projectRoot?: unknown; scopeId?: unknown }; target?: { location?: { canonicalRoot?: unknown } }; scopeId?: unknown; preparation?: { connections?: readonly unknown[] } };
+    const tty = ((context.stdout ?? process.stdout) as { isTTY?: boolean }).isTTY === true && typeof record.source?.projectRoot === 'string' && typeof record.target?.location?.canonicalRoot === 'string';
+    const detail = tty ? t('setup.attach.summary', { source: terminalSafeText(String(record.source!.projectRoot)), sourceScope: terminalSafeText(String(record.source!.scopeId ?? '-')),
+      target: terminalSafeText(String(record.target!.location!.canonicalRoot)), scope: terminalSafeText(String(record.scopeId ?? '-')), count: record.preparation?.connections?.length ?? 0 }, locale)
+      : terminalSafeText(JSON.stringify(value, null, 2));
+    const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${detail}`;
     if (parsed.data.action !== 'preview' && parsed.data.action !== 'register-preview') return output;
     const command = `${PACKAGE_NAME} ${commandPath}${parsed.data.action === 'register-preview' ? ' --register' : ''} --scope ${shellIdentity(parsed.data.scopeId)} --apply --expect ${(value as { planDigest: string }).planDigest}${parsed.data.action === 'preview' ? ` --command-id ${randomUUID()}` : ''}`;
     return output + '\n' + t('setup.attachment.next', { command }, locale);

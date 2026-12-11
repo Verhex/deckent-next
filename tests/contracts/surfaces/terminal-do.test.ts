@@ -66,6 +66,8 @@ it.each(['y', 'n'])('/do preserves the rich-terminal intent; the actual approval
   expect(view.stdout.frame).toContain('UNCOMMITTED. STARTS FROM LAST COMMIT');
   expect(decisions).toEqual([]); expect(plans).toHaveLength(1); expect(plans[0]!.intent).toBe('Prepare purchase api_key=[REDACTED]');
   expect(history).toEqual(['/do Prepare purchase api_key=[REDACTED]']);
+  // F-W2: the card's title names its origin, and the /do request stands in the conversation as the person's message (redacted like history).
+  expect(view.stdout.frame).toContain('Approval needed · plan from /do'); expect(view.stdout.text).toContain('│ you\n│ /do Prepare purchase api_key=[REDACTED]'); expect(view.stdout.text).not.toContain('sk-fixture');
   // R9f: the card's preview adds only what its summary does not say (criteria here); budget, scope and the plan header stay out.
   expect(view.stdout.frame).not.toContain('no total Run spending limit is enforced'); expect(view.stdout.frame).not.toContain('Plan for Run r');
   if (process.env.DECKENT_L1_FRAME_PROOF) appendFileSync(process.env.DECKENT_L1_FRAME_PROOF, `\n## DO approval ${key}\n${view.stdout.frame}\n`);
@@ -213,7 +215,7 @@ it('a cancellation crossing an already-started admission does not hide its retur
   await settle(40); view.stdin.write('/do Prepare purchase\r'); await until(() => view.stdout.frame.includes('PLANNING'), 'handoff');
   await settle(40); view.stdin.write('\u0003'); await until(() => signal?.aborted === true, 'local cancellation');
   release!({ ...pending, run, proposal: { ...pending.proposal, status: 'accepted', reason: null, approval: null } });
-  await until(() => view.stdout.text.includes('Run r admitted. Follow /tasks or /monitor.'), 'returned admission remains visible');
+  await until(() => view.stdout.text.includes('Work started (Run r).'), 'returned admission remains visible');
 });
 const HERE = { title: 'RUN HERE?', effect: 'NO DELIVERY CARD', run: 'RUN-HERE-ROW', setup: 'SETUP-ROW', cancel: 'CANCEL-ROW', noWorkers: 'NEEDS GIT', noModel: 'NO MODEL: use /model', prompt: 'choose', cancelled: 'NOT RUN',
   changed: 'CHANGED {files}', unchanged: 'UNCHANGED', unread: 'UNREAD' };
@@ -227,15 +229,24 @@ it.each(['BRAIN_TIER_REFUSED', 'WORKER_CHANNEL_NOT_ACTIVE', 'WORKER_ASSIGNMENT_N
   await settle(40); view.stdin.write('/do Read package.json\r');
   await until(() => view.stdout.text.includes(`REFUSED ${code}`), 'refusal shown'); await settle(80);
   expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUNS HERE');
+  // F7-3 (A7): the refusal is a conversation line, not a window: the next message sends at once and the refusal stays readable above it.
+  view.stdin.write('next line\r'); await until(() => asked.includes('next line'), 'the next message sends at once'); expect(view.stdout.frame).toContain(`REFUSED ${code}`);
 });
-it('A62: nothing set up runs directly in the terminal every time, with no worker card or raw admission error', async () => {
+it('A62: nothing set up runs directly in the terminal every time, with no worker card; the refusal and its next step come first (B2)', async () => {
   const asked: string[] = [];
   const view = mountWorkline({ ...windowLabels, errorText: error => `REFUSED ${(error as DeckentError).code}`, completeTurn: async messages => { asked.push(String(messages.at(-1)?.content).split('\n')[0]!); return 'LOCAL ANSWER'; },
     doPlan: { ...words, localFallback: 'RUNS HERE', offerHere, here: HERE, lines: () => [], plan: async () => { throw new DeckentError('RUN_ADMISSION_NOT_CONFIGURED', 'x'); } } }); mounted.push(view);
   await settle(40); view.stdin.write('/do First\r'); await until(() => view.stdout.text.includes('LOCAL ANSWER'), 'direct local turn');
-  expect(asked).toEqual(['First']); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUN_ADMISSION_NOT_CONFIGURED');
+  expect(asked).toEqual(['First']); expect(view.stdout.text).not.toContain('RUN HERE?');
+  // B2: the fallback is never silent: the admission refusal (its code and next step, through the shared error text) precedes the run-here notice.
+  expect(view.stdout.text).toContain('REFUSED RUN_ADMISSION_NOT_CONFIGURED');
+  expect(view.stdout.text.indexOf('REFUSED RUN_ADMISSION_NOT_CONFIGURED')).toBeLessThan(view.stdout.text.indexOf('RUNS HERE'));
   expect(view.stdout.text).toContain('NO DELIVERY CARD'); expect(view.stdout.text).toContain('RUNS HERE');
   await until(() => view.stdout.text.includes('UNREAD'), 'honest folder observation');
+  // The person's own error text may hide codes: the refusal line then names the code itself.
+  const plain = mountWorkline({ ...windowLabels, errorText: () => 'NOT SET UP: use /setup', completeTurn: async () => 'LOCAL ANSWER',
+    doPlan: { ...words, localFallback: 'RUNS HERE', offerHere, here: HERE, lines: () => [], plan: async () => { throw new DeckentError('RUN_ADMISSION_NOT_CONFIGURED', 'x'); } } }); mounted.push(plain);
+  await settle(40); plain.stdin.write('/do Third\r'); await until(() => plain.stdout.text.includes('NOT SET UP: use /setup (RUN_ADMISSION_NOT_CONFIGURED)'), 'code named');
   view.stdin.write('/do Second\r'); await until(() => asked.length === 2, 'second direct turn'); expect(asked).toEqual(['First', 'Second']);
 });
 it('A62: direct terminal work preserves the effect explanation and reports the observed changed paths', async () => {
@@ -248,12 +259,12 @@ it('A62: direct terminal work preserves the effect explanation and reports the o
   await until(() => view.stdout.text.includes('CHANGED a.txt, b.txt'), 'two tree reads'); expect(asked).toEqual(['First']);
   expect(view.stdout.text.replace(/\s+/gu, ' ')).toContain(effect); expect(view.stdout.text).not.toContain('RUN HERE?');
 });
-it('A62: no chat model gives one next step without a card, admission code or effect', async () => {
+it('A62: no chat model gives its next step without a card or effect, after the admission refusal (B2)', async () => {
   const asked: string[] = [];
   const view = mountWorkline({ ...windowLabels, errorText: error => `REFUSED ${(error as DeckentError).code}`, completeTurn: async messages => { asked.push(String(messages.at(-1)?.content)); return 'LOCAL ANSWER'; },
     doPlan: { ...words, localFallback: 'RUNS HERE', offerHere, chatReady: async () => false, here: HERE, lines: () => [], plan: async () => { throw new DeckentError('RUN_ADMISSION_NOT_CONFIGURED', 'x'); } } }); mounted.push(view);
   await settle(40); view.stdin.write('/do First\r'); await until(() => view.stdout.text.includes('NO MODEL: use /model'), 'next step');
-  expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).not.toContain('RUN_ADMISSION_NOT_CONFIGURED');
+  expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?'); expect(view.stdout.text).toContain('REFUSED RUN_ADMISSION_NOT_CONFIGURED');
 });
 it('A62: the separate welcome hands a prompt to normal chat, keeps history and never plans a worker Run', async () => {
   const asked: string[] = [], plans: string[] = [];
@@ -290,7 +301,9 @@ it('alpha.60 B (rule b): the waiting setup card opens by itself only before any 
     let prepared!: (opening: unknown) => void; const shown: string[] = [], typed = variant !== 'none';
     const opening = new Promise(resolve => { prepared = resolve; });
     const view = mountWorkline({ completeTurn: async () => 'x', ...(variant === 'carried' ? { initialDraft: { text: 'carried', pastes: [] } } : {}),
-      onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, open: async () => null, ...(variant === 'buffered' ? { pending: () => true } : {}) } as never }); mounted.push(view);
+      onboarding: { opening, modelDraft: 'D', waiting: (count: number) => `SETUP WAITING ${count}`, preparing: 'SETUP PREPARING', open: async () => null, ...(variant === 'buffered' ? { pending: () => true } : {}) } as never }); mounted.push(view);
+    // Walk B5: an opening still preparing after the frame says that setup is coming (and that typing first leaves it for /setup).
+    if (variant === 'none') await until(() => view.stdout.text.includes('SETUP PREPARING'), 'preparing line');
     await settle(40); if (variant === 'before') { view.stdin.write('ab'); await settle(40); }
     prepared({ total: 3, notice: null, show: async () => { shown.push('card'); return { intent: null, notice: { level: 'info', text: 'AFTER THE CARD' } }; } });
     // The gap: the opening's own reaction has run (the old check point) before this key is written; the key still keeps the card closed.
@@ -313,40 +326,51 @@ it('BeUser M-07: a plan rejected because no worker can run it shows its refusal 
   expect(asked).toEqual([]); expect(view.stdout.text).not.toContain('RUN HERE?');
 });
 
-it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quota wait, its one Run card carries /do\'s uncommitted-changes line, and its admitted Run goes to /tasks; combined package rows appear once', async () => {
-  // Lead 2026-11-09: the uncommitted-changes text is one line on the one Run card (no card of its own), for /do (the y/n test above) and the chat AI alike.
-  const dirty = { check: async () => 'STARTS FROM LAST COMMIT', title: 'UNCOMMITTED' }, plans: string[] = [], decided: string[] = [];
-  const packageReview = ['Review this purchase plan', t('coding.dependencies.patternRisk', {}, 'en'), `pkg/last.js · pattern:url-userinfo · SHA-256 ${'d'.repeat(64)}`];
-  let waited!: () => void, answered!: () => void; const wait = new Promise<void>(resolve => { waited = resolve; }), answer = new Promise<void>(resolve => { answered = resolve; });
-  const streamTurn = async function* () {
-    yield { kind: 'tool' as const, phase: 'started' as const, callId: 'w1', name: 'propose_work', target: null, status: null, ms: null };
-    yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 1 };
-    yield { kind: 'work' as const, callId: 'w1', phase: 'quota-wait' as const, untilMs: Date.now() + 60_000, attempt: 2, maxAttempts: 3 };
-    await wait;
-    yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 2 };
-    yield { kind: 'approval' as const, phase: 'requested' as const, callId: 'w1', approvalId: 'run-card', revision: 0, summary: 'Plan · tasks: 1',
-      preview: ['Proposed by the AI in this conversation; you decide.', ...packageReview].join('\n'),
-      expiresAt: Date.now() + 600_000, tool: 'propose_work', target: null };
-    await answer;
-    yield { kind: 'approval' as const, phase: 'settled' as const, callId: 'w1', approvalId: 'run-card', outcome: 'allow' as const };
-    yield { kind: 'work' as const, callId: 'w1', phase: 'admitted' as const, runId: 'r' };
-    yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'w1', name: 'propose_work', target: null, status: 'ok' as const, ms: 5 };
-    yield { kind: 'done' as const, finish: 'stop' as const };
-  };
-  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
-    listApprovalPage: async () => ({ items: [], nextAfter: null }),
-    decideApproval: async (target: { approvalId: string }, decision: string) => { decided.push(`${target.approvalId}:${decision}`); answered(); return { ...target, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided', decision, expiresAt: 0 }; } };
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger: ledger as never, pollMs: 60_000, streamTurn: streamTurn as never,
-    doPlan: { ...words, dirty, quotaWait: progress => ({ body: `WAITING ${progress.attempt}/${progress.maxAttempts}`, hint: 'Esc cancel', untilText: 'soon' }), lines: () => ['PLANNED'],
-      plan: async intent => { plans.push(intent); throw new DeckentError('MODEL_NOT_ACTIVATED', 'x'); } } }); mounted.push(view);
-  await settle(40); view.stdin.write('add a third line\r');
-  await until(() => view.stdout.frame.includes('WAITING 2/3'), 'the /do quota wait window'); waited();
-  await until(() => view.stdout.frame.includes('UNCOMMITTED. STARTS FROM LAST COMMIT'), 'the line on the one Run card');
-  expect(view.stdout.frame).toContain('Proposed by the AI'); expect(view.stdout.frame).not.toContain('WAITING 2/3');
-  for (const line of packageReview) expect(view.stdout.frame.split(line)).toHaveLength(2);
-  expect(view.stdout.frame).toContain('Yes, once');
-  await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
-  await until(() => view.stdout.frame.includes('Watching'), 'the admitted Run handed to /tasks'); expect(plans).toEqual([]); // the chat path never runs /do's own plan
+it('BeUser M-32 + alpha.64 B (v31): a chat turn\'s propose_work shows /do\'s quota wait, its one Run card carries /do\'s uncommitted-changes line, and its admitted Run goes to /tasks (typed or the first task\'s chat line, C8 F1); combined package rows appear once', async () => {
+  for (const via of ['typed', 'first task'] as const) {
+    // Lead 2026-11-09: the uncommitted-changes text is one line on the one Run card (no card of its own), for /do (the y/n test above) and the chat AI alike.
+    const dirty = { check: async () => 'STARTS FROM LAST COMMIT', title: 'UNCOMMITTED' }, plans: string[] = [], decided: string[] = [];
+    const packageReview = ['Review this purchase plan', t('coding.dependencies.patternRisk', {}, 'en'), `pkg/last.js · pattern:url-userinfo · SHA-256 ${'d'.repeat(64)}`];
+    let waited!: () => void, answered!: () => void; const wait = new Promise<void>(resolve => { waited = resolve; }), answer = new Promise<void>(resolve => { answered = resolve; });
+    // Astra 4023 P2-2: the first task's free text may start with an absolute path; it reaches the chat whole and once, never as a slash command.
+    const intent = via === 'typed' ? 'add a third line' : '/notes add a third line', asked: string[] = [];
+    let turns = 0; const streamTurn = async function* (messages: readonly { content: string }[]) {
+      turns++; asked.push(messages.at(-1)!.content);
+      yield { kind: 'tool' as const, phase: 'started' as const, callId: 'w1', name: 'propose_work', target: null, status: null, ms: null };
+      yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 1 };
+      yield { kind: 'work' as const, callId: 'w1', phase: 'quota-wait' as const, untilMs: Date.now() + 60_000, attempt: 2, maxAttempts: 3 };
+      await wait;
+      yield { kind: 'work' as const, callId: 'w1', phase: 'planning' as const, attempt: 2 };
+      yield { kind: 'approval' as const, phase: 'requested' as const, callId: 'w1', approvalId: 'run-card', revision: 0, summary: 'Plan · tasks: 1',
+        preview: ['Proposed by the AI in this conversation; you decide.', ...packageReview].join('\n'),
+        expiresAt: Date.now() + 600_000, tool: 'propose_work', target: null };
+      await answer;
+      yield { kind: 'approval' as const, phase: 'settled' as const, callId: 'w1', approvalId: 'run-card', outcome: 'allow' as const };
+      yield { kind: 'work' as const, callId: 'w1', phase: 'admitted' as const, runId: 'r' };
+      yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'w1', name: 'propose_work', target: null, status: 'ok' as const, ms: 5 };
+      yield { kind: 'done' as const, finish: 'stop' as const };
+    };
+    const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
+      listApprovalPage: async () => ({ items: [], nextAfter: null }),
+      decideApproval: async (target: { approvalId: string }, decision: string) => { decided.push(`${target.approvalId}:${decision}`); answered(); return { ...target, runId: '-', taskId: '-', summary: '', requester: '-', revision: 1, status: 'decided', decision, expiresAt: 0 }; } };
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger: ledger as never, pollMs: 60_000, streamTurn: streamTurn as never,
+      doPlan: { ...words, dirty, quotaWait: progress => ({ body: `WAITING ${progress.attempt}/${progress.maxAttempts}`, hint: 'Esc cancel', untilText: 'soon' }), lines: () => ['PLANNED'],
+        plan: async intent => { plans.push(intent); throw new DeckentError('MODEL_NOT_ACTIVATED', 'x'); } },
+      ...(via === 'first task' ? { onboarding: { initial: { intent, destination: 'chat', scopeId: 's', folder: '', commandId: 'first-job' }, open: async () => null } as never } : {}) }); mounted.push(view);
+    await settle(40); if (via === 'typed') view.stdin.write('add a third line\r');
+    await until(() => view.stdout.frame.includes('WAITING 2/3'), 'the /do quota wait window'); waited();
+    await until(() => view.stdout.frame.includes('UNCOMMITTED. STARTS FROM LAST COMMIT'), 'the line on the one Run card');
+    expect(view.stdout.frame).toContain('Proposed by the AI'); expect(view.stdout.frame).not.toContain('WAITING 2/3');
+    // B5 F4: the same plan card /do opens: the plan's own summary as the sentence, no tool framing.
+    expect(view.stdout.frame).toContain('Plan · tasks: 1'); expect(view.stdout.frame).not.toMatch(/tool propose_work|not classified by the tool/);
+    expect(view.stdout.frame).toContain('Approval needed · plan from your chat request'); // F-W2: the title names the origin
+    for (const line of packageReview) expect(view.stdout.frame.split(line)).toHaveLength(2);
+    expect(view.stdout.frame).toContain('Yes, once');
+    await settle(40); view.stdin.write('y'); await until(() => decided.length === 1, 'decided'); expect(decided).toEqual(['run-card:allow']);
+    await until(() => view.stdout.frame.includes('Watching'), 'the admitted Run handed to /tasks'); expect(plans).toEqual([]); // the chat path never runs /do's own plan
+    // C8 F1: the first task's chat destination covers its own line only; the admitted Run's /tasks hand-off is a command, never a second chat turn.
+    expect(turns).toBe(1); expect(asked[0]!.split('\n')[0]).toBe(intent); expect(view.stdout.text).not.toMatch(/You\s*\n[│ ]*\/tasks/u); expect(view.stdout.text).not.toContain('The chat turn failed');
+  }
 });
 
 it('RC-C1: a company/pool stop during the model preflight cancels before the local turn', async () => {

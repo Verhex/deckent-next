@@ -12,13 +12,18 @@ import { SubscriptionWindow } from './subscription-window.js';
 
 /** `/provider` as a list (T4 PROVIDER-CONNECT): each kind with its state and stored key name; connect (or replace the key) and disconnect. */
 export function providerPanelTree(view: ProviderPanelView, labels: ProviderPanelLabels, models = false, signIn?: string, login?: Readonly<{ kinds: readonly string[]; action: string; existing?: string }>): PickerTree {
-  return { title: view.title, items: view.kinds.map((kind): PickerNode => ({ id: kind.id, label: kind.label, detail: kind.pendingNote ? `${kind.pendingNote} · ${kind.detail}` : kind.detail, keywords: [kind.id, ...(kind.keyName ? [kind.keyName] : [])],
+  // Walk B2: a connected provider comes first, so the cursor starts on it (stable order otherwise).
+  const kinds = [...view.kinds.filter(kind => kind.connected), ...view.kinds.filter(kind => !kind.connected)];
+  return { title: view.title, items: kinds.map((kind): PickerNode => ({ id: kind.id, label: kind.label, detail: kind.pendingNote ? `${kind.pendingNote} · ${kind.detail}` : kind.detail, keywords: [kind.id, ...(kind.keyName ? [kind.keyName] : [])],
     // FIX8b: the ChatGPT sign-in row has no key or catalog: its one action opens the sign-in window.
     ...(kind.blocked ? { blocked: { reason: kind.blocked } } : kind.id === signIn ? { childTitle: kind.label, children: [{ id: 'connect', label: labels.actions.signIn }] } : kind.legacy ? { childTitle: kind.label, children: [{ id: 'disconnect', label: labels.actions.disconnect }] }
-      : { childTitle: kind.label, children: [...(login?.kinds.includes(kind.id) ? [{ id: 'login', label: login.action }] : []), // PV 3: sign in with the CLI, then connect
+      : { childTitle: kind.label, children: [
+      // Walk B2: with models already connected, the existing sign-in comes first; a new sign-in stays one row down.
+      ...(kind.connected && login?.existing && login.kinds.includes(kind.id) ? [{ id: 'existing', label: login.existing }] : []),
+      ...(login?.kinds.includes(kind.id) ? [{ id: 'login', label: login.action }] : []), // PV 3: sign in with the CLI, then connect
       { id: 'connect', label: kind.keyStored ? labels.actions.replace : kind.keyName === null ? labels.actions.connectNoKey : kind.keyRequired ? labels.actions.connect : labels.actions.connectKeyOptional }, // BeUser: a CLI subscription signs in, no key
       // A sign-in that already exists is connected without a new one; the choice is made here, before any card.
-      ...(login?.existing && login.kinds.includes(kind.id) ? [{ id: 'existing', label: login.existing }] : []),
+      ...(!kind.connected && login?.existing && login.kinds.includes(kind.id) ? [{ id: 'existing', label: login.existing }] : []),
       ...(kind.keyStored && kind.grantRequired ? [{ id: 'grant', label: labels.actions.grant }] : []),
       // T4-B: connect one of the kind's models (governed models.connect), offered where the host binds it and the kind lists models.
       ...(models && (kind.models.length || kind.discoversModels) ? [{ id: 'model', label: labels.actions.model, ...(kind.modelBlocked ? { blocked: { reason: kind.modelBlocked } } : {}) }] : []),
@@ -275,7 +280,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     connecting.current = target.id;
     // A filtered list's position is not the provider's position in the full list returned after a refusal.
     const rootPos = view.kinds.indexOf(target);
-    setState({ ...PICKER_INITIAL, pos: rootPos + Number(Boolean(laterLabel) && rootPos > 0) });
+    setState({ ...PICKER_INITIAL, pos: rootPos });
     if (action === 'grant' && target.keyName && port.secretGrant?.check) {
       setStep({ kind: 'busy' }); granting(() => port.secretGrant!.check!(target.keyName!), () => back()); return;
     }
@@ -309,7 +314,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     setStep({ kind: 'refusal', ...card.refusal(row.id, view.kinds.filter(kind => !kind.blocked && !kind.legacy).map(kind => kind.label)) });
   };
   return <PickerWindow submitFilter title={title(listTitle)} body={body} bodyRows={view.notes.length ? REFUSAL_BODY_ROWS : BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey={apiOnly ? 'api-list' : generation} initial={state} onState={setState}
-    tree={{ ...tree, items: [...(laterLabel ? [...tree.items.slice(0, 1), { id: LATER, label: laterLabel }, ...tree.items.slice(1)] : tree.items), ...(!apiOnly ? [{ id: API, label: apiLabel }] : [])] }} onClose={apiOnly ? back : onClose} onResult={result => chosen(result, state)} onOutcome={refused} />;
+    tree={{ ...tree, items: [...tree.items, ...(laterLabel ? [{ id: LATER, label: laterLabel }] : []), ...(!apiOnly ? [{ id: API, label: apiLabel }] : [])] }} onClose={apiOnly ? back : onClose} onResult={result => chosen(result, state)} onOutcome={refused} />;
 }
 /** The body rows every provider window keeps (an empty list's line, the notes and key-only kinds scroll past it). */
 const BODY_ROWS = 1, REFUSAL_BODY_ROWS = 6;

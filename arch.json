@@ -1496,7 +1496,11 @@
         "src/surfaces/core/cli-human",
         "src/platform/core/config-fields",
         "src/surfaces/core/siwc",
-        "src/capabilities/core/native-agent-execution"
+        "src/capabilities/core/native-agent-execution",
+        "src/domain/core/run",
+        "src/domain/core/worker-event",
+        "src/engine/core/toolchain-currency",
+        "src/engine/core/model-use"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -1517,7 +1521,8 @@
         "src/domain/core/recovery",
         "src/surfaces/core/monitor-view",
         "src/platform/core/errors",
-        "src/surfaces/core/cli-identity"
+        "src/surfaces/core/cli-identity",
+        "src/domain/core/provider-catalog"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -2068,7 +2073,9 @@
         "src/adapters/core/sqlite-ledger",
         "src/adapters/core/native-cli-registry",
         "src/composition/core/policy",
-        "src/engine/core/provider-catalog"
+        "src/engine/core/provider-catalog",
+        "src/domain/core/run",
+        "src/adapters/core/native-coding"
       ],
       "plan": "PROVIDERS"
     },
@@ -2477,6 +2484,8 @@
     },
     "src/composition/core/native-coding": {
       "dependencies": [
+        "src/adapters/core/sqlite-ledger",
+        "src/adapters/core/sqlite-model-invocation",
         "src/adapters/core/native-connection",
         "src/engine/core/installation",
         "src/domain/core/run",
@@ -2488,7 +2497,13 @@
         "src/adapters/core/attempt-store",
         "src/composition/core/model-use",
         "src/engine/core/model-use",
-        "src/adapters/core/native-cli-headless"
+        "src/adapters/core/native-cli-headless",
+        "src/adapters/core/setup-detect-coding",
+        "src/engine/core/provider-catalog",
+        "src/composition/core/model-connect",
+        "src/engine/core/model-invocation",
+        "src/capabilities/core/native-agent-execution",
+        "src/domain/core/model-invocation"
       ],
       "plan": "PROVIDERS"
     },
@@ -3759,6 +3774,7 @@
       "dependencies": [
         "src/engine/core/project-instructions",
         "src/platform/core/i18n",
+        "src/platform/core/integrity",
         "src/platform/core/errors",
         "src/platform/core/output",
         "src/platform/core/config",
@@ -4139,7 +4155,8 @@
         "src/platform/core/common",
         "src/surfaces/core/recovery-text",
         "src/engine/core/config",
-        "src/surfaces/core/terminal-ledger"
+        "src/surfaces/core/terminal-ledger",
+        "src/surfaces/core/cli-approval"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -4433,6 +4450,7 @@
       "dependencies": [
         "src/platform/core/crash-reporting",
         "src/surfaces/core/cli-identity",
+        "src/platform/core/integrity",
         "src/platform/core/errors",
         "src/platform/core/output",
         "src/platform/core/i18n",
@@ -5059,7 +5077,8 @@
         "src/surfaces/core/cli-identity",
         "src/surfaces/core/terminal-provider",
         "src/platform/core/config",
-        "src/surfaces/core/terminal-render-ink"
+        "src/surfaces/core/terminal-render-ink",
+        "src/domain/core/provider-catalog"
       ],
       "plan": "SURFACES",
       "ink": true
@@ -5559,6 +5578,7 @@
     },
     "src/engine/core/model-use": {
       "dependencies": [
+        "src/domain/core/run",
         "src/capabilities/core/native-agent-execution",
         "src/platform/core/errors",
         "src/domain/core/project-attachment",
@@ -5675,7 +5695,9 @@
         "src/engine/core/worker-observation",
         "src/platform/core/utils",
         "src/adapters/core/file-lock",
-        "src/platform/core/errors"
+        "src/platform/core/errors",
+        "src/platform/core/host",
+        "src/platform/core/state-root"
       ],
       "plan": "PROVIDERS"
     },
@@ -6048,6 +6070,8 @@
       "CHANGELOG-alpha.md",
       "docs/policy-and-ai.md",
       "docs/policy-and-ai.tr.md",
+      "docs/reference-ideas.md",
+      "docs/reference-ideas.tr.md",
       "docs/reports/ai-floor-compliance.md",
       ".deckent/worker-instructions.md",
       "docs/ai-install.md",

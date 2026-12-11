@@ -80,12 +80,12 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (observation.success) input.onEvents([{ schemaVersion: 1, kind: 'cli.observation', sequence: ++state.sequence, atMs: Math.max(0, Date.now() - state.startMs), observation: observation.data }]);
       };
       const evidence = await transport.runIsolated(entry, { ...launch.spawn, executable: checked.preflight.executable, program: checked.preflight.program, stateDir: input.binding.definition.stateDir,
-        mcp: bridge, now: Date.now }, launch.bounds, AbortSignal.any([combined, gate.signal, ...(claude ? [claude.signal] : [])]), raw => {
+        mcp: bridge, now: Date.now }, launch.bounds, AbortSignal.any([combined, gate.signal, ...(claude ? [claude.signal] : [])]), Object.assign((raw: string) => {
         const stop = claude ? claude.line(raw) === 'stop' : !!turn!.line(raw);
-        if (stop) { lineStopped = true; return 'stop'; }
+        if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
-      }).finally(observe);
+      }, input.onSpawn ? { spawned: input.onSpawn } : {})).finally(observe);
       ended = true; gate.stop(); observer.flush(); input.onEvents?.(flushUnmapped(state) as import('#domain/index.js').WorkerEvent[]);
       const finished = claude?.finish(evidence), result = turn?.end({ exited: evidence.reason === 'exit', exitCode: evidence.exitCode }, evidence.egress);
       // A clean-up failure keeps the established classification below; the turn-only refusal applies to a settled run.

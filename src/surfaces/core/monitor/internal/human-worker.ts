@@ -52,7 +52,7 @@ export function humanWorkerLines(worker: MonitorWorker, locale: Locale, fallback
     h.endedAtMs === null ? line(t('monitor.human.endMissing', {}, locale), 'muted') : line(h.endedAtSource === 'sealed'
       ? t('monitor.human.endSealed', { time: clockText(h.endedAtMs) }, locale) : t('monitor.human.endObserved', { time: clockText(h.endedAtMs) }, locale), 'muted'),
     ...(h.resultBrief ? [] : report ? [line(t('monitor.human.report', { summary: safe(report.summary) }, locale)), ...report.checks.map(check => line(t('monitor.human.check', { command: safe(check.command), outcome: checks[check.outcome] }, locale)))]
-      : [line(t('monitor.human.reportMissing', {}, locale), 'muted')]),
+      : [line(h.endedAtMs === null ? t('monitor.human.reportPending', {}, locale) : t('monitor.human.reportMissing', {}, locale), 'muted')]), // F-W5: a worker still running has no report yet
     ...(h.transcript.state === 'sealed' ? [line(t('monitor.human.transcript', {}, locale), 'muted'), ...h.transcript.excerpt.map(event => [span(`${event.kind}: ${safe(event.summary)}`)])] : [line(transcriptMissing, 'muted')]),
     ...(h.transcript.truncated ? [line(t('monitor.human.bounded', {}, locale), 'muted')] : []),
     line(t('monitor.human.technical', { task: worker.taskId, attempt: worker.identity?.attemptId ?? '—', generation: worker.identity?.generation ?? '—', sha: h.patch.baseCommit ?? '—' }, locale), 'muted'),

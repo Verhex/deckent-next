@@ -1,4 +1,4 @@
-import { openTaskQuestion, runControlActions } from '#surfaces/core/terminal-ledger/index.js';
+import { openTaskQuestion, runControlActions, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import { randomUUID } from 'node:crypto';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { ErrorRegistry, EXIT_CODES, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
@@ -93,6 +93,7 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
       const id = shownId(run.runId);
       print(terminalSafeText(answering ? t('cli.run.control.questionUnavailable', { run: id }, locale)
         : t('run.control.noActionInState', { run: id, state: runStateWord(run, locale) }, locale)));
+      if (!answering && runNeedsClose(run)) print(terminalSafeText(t('run.control.closeNext', { scope: scopeId, run: id }, locale)));
       return EXIT_CODES.error;
     }
     if (question && originalQuestion && (question.text !== originalQuestion.text || !sameAttemptIdentity(question.source, originalQuestion.source))) {

@@ -335,6 +335,10 @@ describe('/provider port: connect a model (T4-B)', () => {
     expect(done.title).toBe('Model connected: gpt-6-luna'); expect(done.summary).toBe('gpt-6-luna is connected; choose it with /model.');
     expect(done.lines.map(line => line.label)).toEqual(['Model', 'Steps', 'Key', 'Spending', 'Service', '']);
     expect(done.lines.at(-1)).toEqual({ label: '', text: 'Choose it with /model (this session, or also as your default).', tone: 'success' });
+    // Walk A7 E7-2: inside onboarding the next card offers the chat model, so the window does not also send the person to /model.
+    const inOnboarding = await providerPanelPort(root, 'scope', { ...secrets(['DECKENT_OPENAI_KEY']).host, ...host([result('connected')]).extra, providerConnect: host([result('connected')]).connect },
+      options, 'en', errorText, undefined, true).connectModel!({ kind: 'openai-api', endpoint: null, model: 'seed:gpt-6-luna' });
+    expect([inOnboarding.summary, inOnboarding.lines.some(line => line.text.includes('/model'))]).toEqual(['gpt-6-luna is connected.', false]);
     expect(done.lines.find(line => line.label === 'Spending')!.tone).toBe('warning');
     expect(JSON.stringify([pending, done, commands])).not.toContain(CANARY);
     // K5: carried and not-carried models are rows of the window; the summary line only counts them.
@@ -463,6 +467,7 @@ describe('/model source', () => {
     // J1: the chosen Brain model is marked on its row (`brain`), not in the detail line the list does not show.
     const brainRow = after.choices.find(choice => choice.reference.modelId === 'chat')!; expect(brainRow.brain).toBe(true); expect(brainRow.detail).not.toContain('plans /do work');
     expect(after.notes.some(note => note.startsWith('No Brain model chosen'))).toBe(false);
+    expect(view.notes).toContain('No chat model is chosen yet: open a model and choose "Use as chat model".'); // walk A4: the chat choice is named
     // Owner 2026-11-06 ("can be Brain", default on): a runnable row offers "Don't offer as Brain"; a switched-off row is not offered as Brain (no
     // "Use as Brain", no recommendation) and offers "Offer as Brain", written to brain_planner.excluded on the layer that holds it.
     expect(row('coder').fixes!.map(fix => fix.id)).toContain('brain-off');
@@ -511,6 +516,12 @@ describe('/model source', () => {
     const legacy = view.kinds.at(-1)!;
     expect(legacy).toMatchObject({ id: 'legacy:DECKENT_OPENAI_COMPATIBLE_KEY', label: 'Old key name DECKENT_OPENAI_COMPATIBLE_KEY', legacy: true });
     expect(providerPanelTree(view, terminalPanelLabels('en').provider, true).items.at(-1)!.children!.map(child => child.id)).toEqual(['disconnect']);
+    // Walk B2: a connected provider is listed first (the cursor starts there), and its existing sign-in is the first action.
+    const pick = view.kinds.findIndex(kind => !kind.blocked && !kind.legacy && kind.id !== 'chatgpt-login' && kind.id !== view.kinds[0]!.id);
+    const marked = { ...view, kinds: view.kinds.map((kind, index) => index === pick ? { ...kind, connected: true as const } : kind) };
+    const tree = providerPanelTree(marked, terminalPanelLabels('en').provider, true, undefined, { kinds: [view.kinds[pick]!.id], action: 'NEW', existing: 'EXISTING' });
+    expect(tree.items[0]!.id).toBe(view.kinds[pick]!.id); expect(tree.items[0]!.children!.slice(0, 2).map(child => child.id)).toEqual(['existing', 'login']);
+    expect(providerPanelTree(view, terminalPanelLabels('en').provider, true).items.map(item => item.id)).toEqual(view.kinds.map(kind => kind.id)); // none connected: order kept
     expect(await port.disconnect(legacy.id)).toEqual(['The stored key DECKENT_OPENAI_COMPATIBLE_KEY was removed.']);
     expect(store.deletes).toEqual([{ schemaVersion: 1, scopeId: 'scope', name: 'DECKENT_OPENAI_COMPATIBLE_KEY' }]);
   });
@@ -700,6 +711,10 @@ it('BeUser D-05b: a CLI worker channel shows its real readiness (channel, sign-i
   // R1a: a subscription has no key and no price list: "connect all" and an unadmitted model are worded as the subscription's.
   expect(text).toContain(t('models.connect.pull.notInCatalogSubscription', { model: 'gpt-old' }, 'en')); expect(text).not.toMatch(/priced|on this key/u);
   expect((await port.inspect()).kinds[0]!.models[0]!.label).toBe(t('tui.provider.pull.subscription', {}, 'en'));
+  // Walk A5 #7: once connected, the pull is named by its connection and count, never by that menu action's label.
+  const named = JSON.stringify(await port.connectModel!({ kind: 'codex-cli-subscription', endpoint: null, model: 'pull:available' }));
+  expect(named).toContain(t('tui.provider.model.connected', { model: t('tui.provider.pull.connectedName', { kind: (await port.inspect()).kinds[0]!.label, count: 1 }, 'en') }, 'en'));
+  expect(named).not.toContain(t('tui.provider.pull.subscription', {}, 'en'));
 });
 
 it('BeUser M-01: Connect on a key-less CLI subscription runs its model connection and shows that check\'s cause, not "The chat turn failed"', async () => {

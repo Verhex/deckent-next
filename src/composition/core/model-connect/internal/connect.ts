@@ -11,7 +11,7 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 import { configuredModelInvocationDeliverySurfaces } from '#composition/core/model-invocation/index.js';
 import { activateConfiguredWorkerModel, carryConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelActivation, inspectConfiguredModelCatalog, inspectConfiguredStaleActivations } from '#composition/core/model-activation/index.js';
 import { listConfiguredConnectionModels, discoverConfiguredConnectionModel, type ModelDiscoveryHost } from './discovery.js';
-import { headlessConnectPorts } from './headless.js';
+import { consentBindingRegistry, headlessConnectPorts } from './headless.js';
 import { connectAuthority } from './connect-authority.js';
 import { inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -142,7 +142,15 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
           currency: registry.profileDefaults.currency, existing: profile.adapter.definition }) : null;
         // submit can reject after publication (e.g. backup pruning); a rejection alone proves no rollback.
         if (change.keyPath === 'provider_invocation_profiles') connectPhase = 'profile-write-started';
+        // A consent rewrite and the work-kind bindings it moves are one governed publish of the written layer (all or nothing). Owner 2026-12-06:
+        // the bindings are built (template conflicts included) and written only when the registry write is allowed outright, decided by the
+        // engine at the write; otherwise the consent is written alone and the surfaces name the binding left behind with its repair step.
+        const document = observed![change.layer], bindings = () => {
+          const value = consentBindingRegistry(document, change.value, scopeId);
+          return value ? { ...input, keyPath: 'admission.registry', value, commandId: `${input.commandId}.bindings` } : null;
+        };
         const outcome = target && profile ? await config.submitCatalogCapabilities(input, { reference: profile.reference, adapter: target.adapter, protocol: target.protocol })
+          : cli && change.keyPath === 'provider_invocation_profiles' ? await config.submitConsentBindings(input, bindings)
           : await config.submit('set', input);
         if (outcome.status === 'applied') own = { layer: change.layer, digest: outcome.result.afterDigest };
         if (change.keyPath === 'provider_invocation_profiles' && outcome.status === 'applied') connectPhase = 'profile-written';

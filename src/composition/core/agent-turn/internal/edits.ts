@@ -34,11 +34,15 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
   return {
     /** The area's Core operation (one side of the call's decision). */
     operation: descriptor.operation,
+    /** D1: the operation's effect class (the chat's routing criterion reads it, never a tool name). */
+    effectClass: descriptor.effectClass,
     /** True when the planned call writes a path of the approval floor (prepare plans before authorize, on the resolved path). */
     floored(tool: string, args: Record<string, unknown>): boolean {
       const planned = plans.get(key(tool, args));
       return planned?.ok === true && area.floored(planned.rel);
     },
+    /** F1 (B5): the folders the planned call creates (what the card and the audit name); empty when none. */
+    folders(tool: string, args: Record<string, unknown>): readonly string[] { const planned = plans.get(key(tool, args)); return planned?.ok ? planned.folders ?? [] : []; },
     /** True when the planned call writes an authority path (`edit-authority`: never lowered, full access included). */
     authority(tool: string, args: Record<string, unknown>): boolean { const planned = plans.get(key(tool, args)); return planned?.ok === true && input.authority?.(planned.rel) === true; },
     selfSource(tool: string, args: Record<string, unknown>): boolean { const planned = plans.get(key(tool, args)); return planned?.ok === true && input.selfSource?.(planned.rel) === true; },
@@ -48,7 +52,9 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
     /** The approval card's preview: the line counts first (always visible on the card), then the planned diff. */
     preview(tool: string, args: Record<string, unknown>): string | undefined {
       const planned = plans.get(key(tool, args));
-      return planned?.ok ? `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${planned.preview}` : undefined;
+      if (!planned?.ok) return undefined;
+      const folders = planned.folders?.length ? `${t('agent.edit.createsFolders', { folders: planned.folders.map(folder => `${area.shown(folder)}/`).join(', ') }, input.locale ?? 'en')}\n` : '';
+      return `${t('agent.edit.previewCounts', { added: planned.added, removed: planned.removed }, input.locale ?? 'en')}\n${folders}${planned.preview}`;
     },
     /** Astra 2431: the card's fields as data — the target and the planned line counts (undefined when not planned). */
     cardCall(tool: string, args: Record<string, unknown>): { readonly kind: 'edit'; readonly path: string; readonly added: number; readonly removed: number } | undefined {
@@ -61,7 +67,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
       if (!planned.ok) return agentToolResult({ status: 'error' as const, text: `[deckent] ${tool}: error=${planned.error}` }, planned);
       const commandId = agentFileEffectCommandId(scopeId, turnId, execution, callKey, planned.beforeVersion);
       const command: EffectCommand = { schemaVersion: 1, commandId, scopeId, operation: descriptor.operation,
-        target: { kind: descriptor.targetKind, id: area.targetId(planned.rel) }, idempotencyKey: commandId, input: { content: planned.after },
+        target: { kind: descriptor.targetKind, id: area.targetId(planned.rel) }, idempotencyKey: commandId, input: { content: planned.after, ...(planned.folders?.length ? { folders: planned.folders } : {}) },
         expectedVersion: planned.beforeVersion };
       const clock = new SystemTrustedClock();
       const sessions = await (input.sessions ? input.sessions() : input.peer ? createLocalPeerSession(input.peer, context.principal.scopeIds, context.config.approvals.sessionTtlMs, clock) : Promise.reject(new SessionAuthenticationError('SESSION_REQUIRED')));
@@ -73,7 +79,8 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
         } }, { resolve: kind => kind === descriptor.targetKind ? target : null }, store, gate, sessions,
         new OperationPolicyAuthorization(context.policy), clock, { producer: PRINCIPAL_EFFECT_PRODUCER });
         const result = await effects.execute(command);
-        return { status: 'ok', text: `[deckent] ${tool}: wrote ${area.shown(planned.rel)} (+${planned.added} −${planned.removed} lines, version ${String(result.version).slice(0, 12)})` };
+        const made = planned.folders?.length ? `, created folder ${planned.folders.map(folder => `${area.shown(folder)}/`).join(', ')}` : '';
+        return { status: 'ok', text: `[deckent] ${tool}: wrote ${area.shown(planned.rel)} (+${planned.added} −${planned.removed} lines${made}, version ${String(result.version).slice(0, 12)})` };
       } catch (error) {
         const code = error instanceof EffectError ? error.code : (error as { code?: unknown })?.code;
         const why = code === 'EFFECT_PRECONDITION_CHANGED' ? 'the file changed since it was read; read it again and retry'

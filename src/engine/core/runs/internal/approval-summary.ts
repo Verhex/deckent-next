@@ -17,10 +17,10 @@ function assignmentRows(assignment: WorkerAssignment | undefined, locale: Locale
   const named = agent?.name !== undefined && agent.name !== agent.agentId, seal = agent ? { agentId: field(agent.agentId, limits.assignmentChars, known), name: field(agent.name ?? '', limits.assignmentChars, known), revision: agent.revision, standing: agent.standing === 'active' ? t('agent.standing.active', {}, locale) : t('agent.standing.candidate', {}, locale) } : null, chosen = agent && seal ? [named ? t('agent.card.selectedNamed', seal, locale) : t('agent.card.selected', seal, locale), ...(agent.skills.length ? [t('agent.card.skills', { skills: field(agent.skills.map(row => t('agent.card.skill', { skillId: row.skillId, revision: row.revision }, locale)).join(', '), limits.assignmentChars, known) }, locale)] : [])] : []; // S8-1b; F2-11 pinned skills; a64: the name beside the immutable id in the head, so a name can never stand in for another agent's id
   if (!assignment) return { head: chosen, detail: [] };
   const worker = t('assignment.card.worker', { modelId: field(assignment.modelId, limits.assignmentChars, known), channelId: field(assignment.channelId, limits.assignmentChars, known) }, locale);
-  const how = t('assignment.card.workerChoice', { effort: assignment.effort.level ?? t('assignment.effort.cliDefault', {}, locale), workClass: field(assignment.workClass, limits.workClassChars, known),
-    policy: field(`${assignment.candidatePolicy.id}@${assignment.candidatePolicy.version}`, limits.workClassChars, known), position: assignment.candidateIndex + 1 }, locale), sel = 'selector' in assignment ? assignment.selector : undefined;
-  return { head: [...chosen, worker], detail: [how, ...(sel ? [t('assignment.card.selector', { position: sel.position + 1, expanded: sel.expanded, revision: field(sel.roleRevision, limits.workClassChars, known) }, locale)] : []),
-    ...(assignment.skipped.length ? [t('assignment.card.skipped', { skipped: field(assignment.skipped.map(row => `${row.modelId} (${row.reason})`).join(', '), limits.assignmentChars, known) }, locale)] : [])] };
+  const sel = 'selector' in assignment ? assignment.selector : undefined, choice = { effort: assignment.effort.level ?? t('assignment.effort.cliDefault', {}, locale), workClass: field(assignment.workClass, limits.workClassChars, known), position: assignment.candidateIndex + 1 };
+  const how = !sel && assignment.skipped.length === assignment.candidateIndex ? t('assignment.card.workerChoiceFirst', choice, locale) : t('assignment.card.workerChoice', choice, locale); // A5 #12: plain words
+  // F-W2: no "skipped before it" count: it named no model and no reason; the choice line says the model is the first that can run here.
+  return { head: [...chosen, worker], detail: [how, ...(sel ? [t('assignment.card.selector', { position: sel.position + 1, expanded: sel.expanded, revision: field(sel.roleRevision, limits.workClassChars, known) }, locale)] : [])] };
 }
 /** One catalog for the person's refusal and the model's 'unrecognised (advisory)' marker, so the two paths cannot diverge (accept_mark). */
 export function runProposalPermissionCatalog(registry: WorkClassRegistry | undefined): ProposalPermissionCatalog {
@@ -41,7 +41,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     const profile = executionOf(task.id)?.profile;
     const label = profile ? field(profile.id, limits.assignmentChars, known).replace(/[0-9a-f]{32,}/giu, shortId) : '';
     const boundary = profile && create.execution.workerMode ? profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID
-      ? t('approval.plan.workerMode.native', { profile: label }, locale)
+      ? t('approval.plan.workerMode.native', {}, locale)
       : t('approval.plan.workerMode.profile', { profile: label }, locale) : undefined;
     return [t('approval.plan.task', { title: taskTitle(task) }, locale), ...rows.head,
       ...(boundary ? [boundary] : [])].join('\n');

@@ -5,7 +5,7 @@ import { Text, render } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
 import type { RunView } from '#engine/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
-import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines } from '#surfaces/core/terminal-work/index.js';
+import { ActiveWorkStrip, activeWorkItems, activeWorkRows, activeWorkWindow, runDetailLines, runParkText } from '#surfaces/core/terminal-work/index.js';
 import { formatDuration } from '#surfaces/core/terminal-ledger/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { cells } from '#surfaces/core/terminal-render/index.js';
@@ -40,6 +40,10 @@ describe('active work items (pure projection)', () => {
     }
     const expired = activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 10, runs: [], active: { commandId: 'expired-request', title: 'x', phase: 'waiting', sinceMs: 0, expiresAtMs: 5 } });
     expect(expired[0]!.state).toBe(EN.activeWork!.expired);
+    // F-W6: a finished Run whose delivery row is listed is not counted again (one Run, no "+1 more"); an unfinished one stays.
+    const delivering = activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 100_000, active: null, deliveries: [{ key: 'd', title: 'DELIVER-DONE', sinceMs: 1, runId: 'a' }],
+      runs: [{ run: run(COMPLETED, { phase: 'accepted', title: 'DONE' }, 'a'), sinceMs: 1 }, { run: run(RUNNING, { phase: 'evaluating', title: 'EVAL' }, 'b'), sinceMs: 2 }] });
+    expect(delivering.map(item => item.title)).toEqual(['DELIVER-DONE', 'EVAL']);
     expect(activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 0, runs: [], active: null })).toEqual([]);
   });
 
@@ -110,6 +114,38 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       const window = (run: RunView) => runDetailLines(run, labels).map(line => [...(line.label ?? []), ...line.spans].map(part => part.text).join('')).join('\n');
       expect(window(held)).toContain(labels.jobs!.parkReasons!['operator-hold']); expect(window(held)).toContain('waiting for the vendor');
       expect(window(failed)).toContain('RUN_STORE_CONFLICT');
+      // B3: the same park with its task still active and counted by the pool names the unknown attempt and its cancel key on the row.
+      const holding = { ...view('u', { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 0, deadline: 1 },
+        [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: holding, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['parked']} · ${labels.jobs!.parkReasons!['progression-failed']} · ${labels.jobs!.unknownAttempt}`);
+      // 246a: released on the proof: the slot is free and the state says the outcome stays unknown.
+      const freed = { ...holding, state: { kind: 'running' }, tasks: [{ ...holding.tasks[0]!, phase: 'reconciling', custodyDisposition: 'released' }], pool: { poolId: 'w', occupancy: { execution: 0, inFlight: 0 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: freed, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.releasedUnknown!);
+      // Law 5: a running Run that holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
+      const holdingRun = { ...freed, tasks: [{ ...holding.tasks[0]!, phase: 'active' }], pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+      expect(items(labels, [{ run: holdingRun, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['running']} · ${labels.jobs!.holdsSlot}`);
+      expect(items(labels, [{ run: { ...holdingRun, cancellationRequested: true }, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.cancelHeld!);
+      // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, how the person's cancel frees the slot (246a).
+      const told = runParkText(holding, labels.jobs!)!;
+      expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent run cancel --scope'); // 246a
+      expect(runParkText(held, labels.jobs!)).toBeNull();
+      // A4: a dependency-failed park (task check rejected) says its typed cause and the close step in the conversation.
+      const checkFailed = view('c', { kind: 'parked', reason: 'dependency-failed', since: 0, deadline: 1 }, [{ id: 'check', kind: 'k', phase: 'failed', dependencies: [], acceptanceCriteria: [], taskBrief: brief('CHECK'),
+        resultBrief: { schemaVersion: 1, attemptId: 'a', claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'rejected', reason: 'no-change-produced' }, runDelivery: null, openIssues: null } }]);
+      const said = runParkText(checkFailed, labels.jobs!)!;
+      // A5 #14: a worker call this terminal denied is named with the park (it never ran).
+      expect(runParkText(checkFailed, labels.jobs!, [{ tool: 'run_shell', approvalId: '3779df00-0000-4000-8000-000000000004' }])).toContain(labels === EN ? 'You denied its run_shell call (3779df00); it did not run' : 'run_shell çağrısını (3779df00) reddettiniz');
+      expect(said).toContain(labels === EN ? 'Not accepted: no change produced.' : 'Kabul edilmedi: değişiklik üretilmedi.'); expect(said).toContain('deckent run close --scope');
+      // Walk B8 F1: "did not pass" is said only for a failed acceptance check; an unknown one says the worker could not confirm it, a not-run
+      // one that it did not run it, and without the report the cause names both readings.
+      const claimed = (outcomes: readonly string[] | null, reason = 'declared-check-not-passed') => runParkText({ ...checkFailed, tasks: [{ ...checkFailed.tasks[0]!, resultBrief: { ...checkFailed.tasks[0]!.resultBrief!,
+        evaluation: { verdict: 'rejected', reason }, report: outcomes && { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 's', changedFiles: ['docs/hello.md'],
+          checks: outcomes.map((outcome, index) => ({ command: 'git diff', outcome, checkId: `c${index}`, role: 'acceptance' })), openIssues: [] } } } }] } as RunView, labels.jobs!)!;
+      expect([claimed(['failed']), claimed(['unknown', 'failed']), claimed(['unknown']), claimed(['not-run'], 'acceptance-check-not-run'), claimed(null)].map(text => text.split('\n').find(line => line.startsWith(labels === EN ? 'Not accepted' : 'Kabul edilmedi')))).toEqual(labels === EN
+        ? ['Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: an acceptance check in the worker report did not pass.', 'Not accepted: the worker could not confirm its acceptance check.',
+          'Not accepted: the worker did not run its acceptance check.', 'Not accepted: an acceptance check in the worker report did not pass or could not be confirmed.']
+        : ['Kabul edilmedi: işçi raporundaki bir kabul kontrolü geçmedi.', 'Kabul edilmedi: işçi raporundaki bir kabul kontrolü geçmedi.', 'Kabul edilmedi: işçi kabul kontrolünü doğrulayamadı.',
+          'Kabul edilmedi: işçi kabul kontrolünü çalıştırmadı.', 'Kabul edilmedi: işçi raporundaki bir kabul kontrolü geçmedi ya da doğrulanamadı.']);
       expect(window(over)).toContain(labels.jobs!.parkReasons!['needs-input']); expect(window(over)).toContain('ask the vendor first');
     }
   });
@@ -117,19 +153,21 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
 
 /** A real Workline with a /do whose run-create approval is pending until the person decides it on the card. */
 function harness(decisionArmMs = 0) {
-  let current: RunView = run(RUNNING), release: (() => void) | undefined, decided = false, plans = 0;
+  let current: RunView = run(RUNNING), release: (() => void) | undefined, decided = false, plans = 0, asks: WorklineApproval[] = [];
   const decisions: string[] = [], pending = pendingBrainFixture(), gate = new Promise<void>(resolve => { release = resolve; });
   const approval: WorklineApproval = { approvalId: pending.proposal.approval!.approvalId, runId: 'r', taskId: '-', requester: 'owner', revision: 0,
     status: 'pending', decision: null, summary: 'Create proposed Run', expiresAt: pending.proposal.approval!.expiresAt };
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => current,
-    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: decided ? [] : [approval], nextAfter: null }),
-    decideApproval: async (target: WorklineApproval, answer: 'allow' | 'deny') => { decisions.push(answer); decided = true; return { ...target, revision: 1, status: 'decided', decision: answer }; } } as unknown as WorklineLedgerPorts;
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN }, ledger, pollMs: 25, maxTrackedRuns: 4, decisionArmMs,
-    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+    listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [...decided ? [] : [approval], ...asks], nextAfter: null }),
+    decideApproval: async (target: WorklineApproval, answer: 'allow' | 'deny') => {
+      if (target.approvalId === approval.approvalId) { decisions.push(answer); decided = true; } else { decisions.push(`${target.approvalId}:${answer}`); asks = asks.filter(item => item !== target); }
+      return { ...target, revision: 1, status: 'decided', decision: answer }; } } as unknown as WorklineLedgerPorts;
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN }, ledger, pollMs: 25, approvalPollMs: 40, maxTrackedRuns: 4, decisionArmMs,
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => { plans++; if (!decided) { await gate; return pending; }
         return { ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }; } } }, 160, { rows: 40 });
   mounted.push(view.instance);
-  return { view, decisions, plans: () => plans, release: () => release!(), set: (next: RunView) => { current = next; } };
+  return { view, decisions, plans: () => plans, release: () => release!(), set: (next: RunView) => { current = next; }, ask: (item: WorklineApproval) => { asks = [...asks, item]; } };
 }
 const frame = (h: ReturnType<typeof harness>) => h.view.stdout.frame;
 const press = async (h: ReturnType<typeof harness>, keys: string, ms = 60) => { h.view.stdin.write(keys); await settle(ms); };
@@ -160,15 +198,36 @@ describe('active work strip on the real Workline', () => {
     await until(() => h.plans() === 2 && frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'admitted Run row');
   });
 
-  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened', async () => {
+  it('follows the Run state, opens its existing window from the strip and drops a finished Run once opened; a worker approval of this session\'s Run opens its card by itself, its /do result stepping aside (L1, A4)', async () => {
     const h = harness(); await settle(80);
     await press(h, '/do process order\r'); h.release();
     await until(() => frame(h).includes('Create proposed Run'), 'card');
     await press(h, 'y'); // slice 2: the card holds the keyboard by itself
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
-    await press(h, CTRL_O); await press(h, ESC); // close the automatic /do result
+    // F7-2 (A7): the admitted line stands in the conversation (outside the window, which steps aside and closes); the window shows the rest once.
+    expect(frame(h).split('WORK-STARTED')).toHaveLength(2); expect(frame(h).indexOf('WORK-STARTED')).toBeLessThan(frame(h).indexOf('PLAN-RESULT'));
+    // L1: a worker tool call of the admitted Run asks while the /do result is open; another session's Run only counts in the status line.
+    const worker = { identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'att', generation: 1, layoutRevision: 'l' }, tool: 'run_shell', resource: 'git status --short', argsDigest: 'c'.repeat(64) };
+    h.ask({ approvalId: 'worker-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000, worker });
+    h.ask({ approvalId: 'other-ask', runId: 'other-run', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 600_000,
+      worker: { ...worker, identity: { ...worker.identity, runId: 'other-run' } } });
+    // A4: the Run's own /do result window steps aside for its worker card (no key needed) and comes back after the decision.
+    await until(() => frame(h).includes('Approval: worker-ask'), 'the worker card takes the place of its own /do result');
+    expect(frame(h)).toContain('Run r · task task'); expect(frame(h)).toMatch(/Time: +\d+:\d{2} left/u); // the Run and Task, and the time left
+    await press(h, ESC);
+    await until(() => h.decisions.includes('worker-ask:deny'), 'the person answers on the same card');
+    await until(() => frame(h).includes('PLAN-RESULT'), 'the /do result comes back after the decision');
+    await press(h, CTRL_O); await press(h, ESC); // close the /do result
     await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
     await press(h, CTRL_O); await press(h, ESC);
+    await settle(300); expect(frame(h)).not.toContain('Approval: other-ask'); expect(frame(h)).not.toContain('Approval: worker-ask');
+    // An unanswered card that expires decides nothing, and Esc closes it: a card opened by itself never traps the terminal.
+    h.ask({ approvalId: 'late-ask', runId: 'r', taskId: 'task', requester: 'owner/mcp', revision: 0, status: 'pending', decision: null, summary: 'run_shell', expiresAt: Date.now() + 1500, worker });
+    await until(() => frame(h).includes('Approval: late-ask'), 'the next worker card opens by itself');
+    await until(() => frame(h).includes('Time is up'), 'it expires unanswered', 500);
+    await press(h, ESC);
+    await until(() => !frame(h).includes('Approval: late-ask'), 'Esc closes the expired card');
+    expect(h.decisions.filter(item => item.startsWith('late-ask'))).toEqual([]);
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['running']}`), 'running row');
     h.set({ ...run(NEEDS, { phase: 'pending' }), revision: 2 });
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.activeWork!.needsYou}`), 'needs-you row');
@@ -189,10 +248,11 @@ describe('active work strip on the real Workline', () => {
     await until(() => frame(h).includes('Create proposed Run'), 'card');
     await press(h, 'y'); // slice 2: the card holds the keyboard by itself
     await until(() => frame(h).includes('PLAN-RESULT'), 'result window');
-    await press(h, CTRL_O); await press(h, ESC);
-    await until(() => frame(h).includes(EN.live!.tasksTitle), 'automatic /tasks');
-    await press(h, CTRL_O); await press(h, ESC);
+    // A5 #11: the Run settles while its /do window is open: the window closes by itself (no Ctrl+O, Esc) and the completion line shows.
     h.set({ ...run(COMPLETED, { phase: 'accepted' }), revision: 3 });
+    await until(() => !frame(h).includes('PLAN-RESULT') && frame(h).includes(`Run r [${EN.jobs!.runStates['completed']}]`), 'the settled Run closes its /do window');
+    expect(frame(h)).toContain('WORK-STARTED'); // F7-2: the admitted line outlives its window
+    await settle(200); expect(frame(h)).not.toContain(EN.live!.tasksTitle); // A5 #15: nothing live to follow, so no window opens by itself
     await until(() => frame(h).includes(`ORDER-TASK · r · order · ${EN.jobs!.runStates['completed']}`), 'completed row');
     await press(h, `${command}\r`, 120);
     if (command === '/run') { await until(() => frame(h).includes(EN.live!.runsTitle), 'run picker'); await press(h, '\r', 120); }

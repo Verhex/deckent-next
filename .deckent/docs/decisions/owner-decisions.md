@@ -1600,3 +1600,186 @@ Kaynak: dış `proof/BETA2/OWNER-ROUND-2026-11-12.md` (owner cevapları ve 20 Ka
 - **Çıktı sonu, yalıtım alanında süreç ağacının çıkışıdır (238, 2026-12-06)**
 
   Üretimde çıktı sonu, yalıtım alanındaki süreç ağacının çıkması demektir. CLI'nin çıktısını kapatıp çalışmayı sürdürdüğü uç durum bilinen bir sınırdır: bekletilen çağrı tur zaman aşımında bilinmeyen sonuçla biter ve araç hiç çalışmaz. Ayrı bir çıktı kanalı seçilmedi.
+
+<a id="owner-kararlari-2026-12-06-beta22"></a>
+## Owner kararları — 2026-12-06: ilk işçi kapısı
+
+Recorded on 2026-12-10 with the beta.2.2 documents; the numbers continue after 257, the dates are those of the decisions. The 2026-12-07 answers on parallel work are 241–244.
+
+- **258: the first-worker path is fixed in beta.2.2 (2026-12-06)**
+
+  The journey from a fresh installation to the first accepted worker task is a product gate of beta.2.2. The release and the Codex catalog update (#171) wait until the fixes land and a BeUser acceptance walk passes on the assembled release.
+
+- **259: a changed consent refreshes the worker binding in the same write (2026-12-06)**
+
+  When the person changes what a subscription sign-in may be used for (for example, later allowing AI workers), the worker binding is refreshed inside the same approved write. After review, the owner kept this refresh as one governed write that preserves the bound work kinds, rather than dropping it.
+
+- **260: binding a worker from the command line also writes the missing Git setting (2026-12-06)**
+
+  `deckent init registry --connection` and `deckent coding template --connection` write the Git-only execution setting inside the same approved write when it is missing, as the setup ready card already does. If Git is missing, the existing refusal stays.
+
+- **261: fewer setup cards, and what is deferred (2026-12-06)**
+
+  Automatically choosing a single subscription option was approved and then dropped the same day: the subscription choice is already the ready confirmation, so no step would be saved. Merging the consent card and the ready card goes to beta.2.3 with its own design, because it touches the authority surface.
+
+- **262: `run create` starts the runtime service (2026-12-06)**
+
+  When the runtime service is not running, `deckent run create` starts it, as the terminal already does. Authority does not change.
+
+- **263: the worker model is switched on in the same witnessed write that writes the worker registry (2026-12-06)**
+
+  On the setup ready card and in the command-line worker binding commands, the person-witnessed write that writes the worker registry also activates the model for worker use, through the existing connect operation and with no second writer. Permissions and the person's witness stay the same. This closes the open item of owner decision 139 and removes the dead end where setup waited on a worker that was never switched on.
+
+- **264: two review stops get a visible note, not a contract change (2026-12-06)**
+
+  For the two stops raised in review of the models lane (a cross-layer case and an approval replay case), deckent shows a visible note with a repair step; no contract changes. The approval time gap of a consent-only approval becomes a known limit and is planned for beta.2.3.
+
+- **265: one final fix round, then declared limits (2026-12-06)**
+
+  The first-worker gate gets one final fix round. After it, minor findings in rare cases are written as declared limits instead of being fixed; security and data-loss findings are still fixed. The acceptance walk follows.
+
+<a id="owner-kararlari-2026-12-07-beta22"></a>
+## Owner kararları — 2026-12-07: ilk işçi yolculuğu, ajan işletim sistemi yönü ve paralel işçiler
+
+- **Kabul yürüyüşünün bulguları bu turda kapanır (239, 2026-12-07)**
+
+  Temiz kurulumdan ilk işçi görevine giden yolculuğun kabul yürüyüşündeki bulgular beta.2.2'de düzeltilir; düzeltmelerden sonra iki kol yeni birleşimde yeniden yürünür. Bir işçinin araç onayı, o terminal oturumunun başlattığı bir Run'a aitse mevcut onay kartını kendiliğinden açar; kart, tanık ve karar yolu aynı kalır, yeni yetki eklenmez.
+
+- **Yön: deckent bir ajan işletim sistemidir (240, 2026-12-07)**
+
+  deckent tek işçi yürüten bir katman değildir. Hedef, 10–30 ajanın paralel çalıştığı, kendini geliştiren bir hafızası, göreve göre en iyi skill ve ajan eşleşmesi, başarı ve başarısızlık puanlaması ve kurum seviyesinde güvenliği olan bir yapıdır. Bunların hepsi kişiye düz sohbetle ulaşır. Kabul, 6, 8, 10 ve 15 işçilik havuzlarla ve aynı anda çalışan iki kişilik bir şirketle (8 ve 6 ajan, sistem yüküne göre) ölçülür. deckent, N1 ve ana yüzeyler üzerinden kendini geliştirir; kişi yetkiyi verir, yükü deckent taşır.
+
+- **beta.2.2 düzeltme turundan sonra çıkar (241, 2026-12-07)**
+
+  beta.2.2, ilk işçi düzeltme turu ve yeniden yürüyüşten sonra çıkar. Giriş başına paralel işçiler (P1) ve ölçek yürüyüşü (P2) beta.2.3'ün ilk işidir.
+
+- **Giriş başına işçi sınırı ölçerek artar (242, 2026-12-07)**
+
+  Bir abonelik girişinin aynı anda çalıştıracağı işçi sayısı girişe göre ayarlanır; yalnız kişi, işaretsiz bir terminalde değiştirir. Gerçek Codex girişi 4 ile başlar, kota ve hata izlenerek 6–8'e çıkar; 15'lik havuz sahte CLI ile sınanır. Ön koşul: aynı girişte N oturumun oturum yenilemesini bozmadığı gerçek CLI'de ölçülür; bozuyorsa kilit yalnız yenileme sırasında tutulur ya da P1 durur. Sohbet ve Brain tek yuvada kalır (141, 144).
+
+- **İki kişilik şirket için ara düzen şimdi (243, 2026-12-07)**
+
+  Aynı makinede ikinci bir işletim sistemi kullanıcısı açılır; her kişinin kendi kurulumu, havuzu ve girişi olur (A: Codex, 8 ajan; B: Claude Team ya da API anahtarı, 6 ajan). Kullanıcıyı açan sudo komutunu owner kendi terminalinde çalıştırır. Gerçek ortak kurulum (P3b: kişiler arası defter, Run sahibine göre giriş, kişi başına havuz payı) beta.2.3 ya da beta.2.4'te ayrı tasarım ve kanun denetimiyle gelir; Core sözleşmesi Enterprise paketinden ayrı tutulur.
+
+- **Önce öğrenme haritası, beta.2.3'te (244, 2026-12-07)**
+
+  Ajan çeşitliliği, puanların atamaya geri bağlanması ve evrilen hafıza (P4) beta.2.3'te, N1'in deckent'i paralel ajanlarla geliştirmesinden (P5) önce kartlara dökülür.
+
+<a id="owner-kararlari-2026-12-08-beta22"></a>
+## Owner kararları — 2026-12-08: ilk işçi kapısı, ikinci tur
+
+Kaynak: yürüyüş kolları A5 ve B4 (birleşim b41bc72eb). Aday, iki tur temiz bağlamlı kanun denetiminden geçti.
+
+- **Düz istek işçiye yönlenir, beta.2.2'de (245, 2026-12-08)**
+
+  `/do` olmadan yazılan bir istek bir etki üretecekse, örneğin kod projesinde bir dosya yazımı ya da ERP'de bir işlem, sohbet modeli bu etkiyi doğrudan uygulamaz; istek işçi plan kartına gider. Plan kartı, kişinin onayı ve teslim adımı `/do` ile aynıdır. Ölçüt genel etki sözleşmesinden gelir, dosyaya özgü değildir (kanun 10, karar 232, 240). Bu karar, ipucuyla başlayıp yönlendirmeyi beta.2.3'e bırakan öneriyi reddeder.
+
+- **Sonucu bilinmeyen deneme, sonlanma kanıtıyla yerini bırakır, beta.2.2'de (246, 2026-12-08)**
+
+  Bir işçinin süreci sonuç yazamadan biterse, yerel CLI gözetmeni süreç grubunun bittiğini kanıtlar ve havuz yeri ancak bu kanıtla boşalır. İşin sonucu "bilinmiyor" kalır ve kişiye gösterilir; kendiliğinden yeniden deneme yapılmaz. Bu kararla kanun 5'e istisna tanınmaz. Bilinen sınırlar belgesindeki "iptal yeri boşaltır" satırı yanlıştır ve sürümden önce düzeltilir.
+
+- **Giriş başına ortak işçi sayımı beta.2.3'te (247, 2026-12-08)**
+
+  Aynı girişin işçi sınırı bugün her proje defterinde ayrı sayılır. Kurulum genelinde ortak sayım, paylaşılan kurulum (P3b) ve ölçülü artışla (P2) birlikte beta.2.3'te tasarlanır. beta.2.2'de bu sınır, EN ve TR known-limits satırıyla belgelenir. Bu karar 239'u daraltır.
+
+- **Komut satırından tek adımda teslim beta.2.3'te (248, 2026-12-08)**
+
+  `deckent task deliver --run <id>`, `/deliver` ile aynı akışı tek kartla açar. beta.2.2'de komut satırında teslim üç adım kalır. Bu karar 239'u daraltır.
+
+- **deckent'in yazdığı AGENTS.md, kurulumun Uygula kartında açıkça onaylanır (249, 2026-12-08; AYSE-19'u değiştirir)**
+
+  Kurulumun Uygula kartı şu satırı taşır: "AGENTS.md (digest …) model bağlamı olarak kullanılacak". Kişi bu satırı aynı tanıkla onaylar. Güven yalnız deckent'in yazdığı tam baytları kapsar. Önceden var olan bir dosya, `@` içe aktarmaları ve her içerik değişikliği yine güven penceresine gelir.
+
+- **Kurulum seçimleri tek Uygula kartında (250, 2026-12-08)**
+
+  Dil, profil ve izin seçimleri sonda tek bir "Bu seçimleri uygula" kartında toplanır. İzin satırları kartta ayrı bir bölümde durur. Her satır kendi politika yolundan geçer ve digest bütün listeyi kapsar. Sonuç ve audit madde başına tutulur. Bir satır, dayandığı satır reddedilirse uygulanmaz.
+
+- **Bitmiş kurulumda /setup tek ekran (251, 2026-12-08)**
+
+  Kurulum tamamsa `/setup` tek bir "her şey kurulu" ekranı gösterir. Ekrandan "bir adımı gözden geçir" ve "başka bir CLI ekle" seçilebilir.
+
+- **Süresi dolan işçi onayından sonra iş sürdürülebilir, beta.2.3'te (252, 2026-12-08)**
+
+  Süresi dolan bir işçi onayı Run'ı sürdürülebilir bir beklemeye alır; iş sürdürülünce yeni bir onay istenir. beta.2.2'de Run nedenini ve kapatma adımını gösterir. Bu karar 239'u daraltır.
+
+- **245a: routed chat also gives up its shell and MCP tools (2026-12-08)**
+
+  In a project with a worker path, the chat offers no tool that produces a change: write and edit tools, the shell and MCP tools are all removed. Reading, search, the scratch area and reading from the web stay. Today deckent cannot tell whether a shell command only reads, so the shell is removed too. This narrowing is recorded in the EN and TR known-limits. A closed sandbox shell that discards what it writes is a candidate for beta.2.3.
+
+- **245b: routed chat keeps its MCP server and setting proposals (2026-12-09; an exception to 245a)**
+
+  In a project with a worker path, the chat still offers `propose_mcp_server` and `propose_setting`. Each opens its own person card and has its own audit record, and neither applies anything without the person's approval. The MCP tools themselves stay removed (245a), so a routed turn does not start, trust-check or discover any MCP server.
+
+- **246a: the slot is freed through cancel plus a termination proof (2026-12-08; changes S6R-3)**
+
+  The stored worker identity is widened to the process form the domain already carries (pid, start-time identity). The engine schema and the adapter change and get a version bump.
+  - When the person cancels a Run whose outcome is unknown, the slot is freed only after a machine proof that the process tree has ended in its isolation.
+  - The proof follows decision 238: the recorded pid is the realm's namespace init or launcher, and it is gone together with its start-time identity. The process group is only an extra check.
+  - The freeing step is authorised separately from `run.cancel`, against `attempt.reconcile` and `attempt.release`. A principal without those permissions (MCP, AI) only cancels; the slot stays held.
+  - The S6R-3 rule "only the safety system writes the fence; no manual release" is relaxed only for a machine proof that no caller can supply.
+  - With no proof, nothing is freed. The outcome stays "unknown", it is shown to the person, and nothing is retried.
+
+<a id="owner-kararlari-2026-12-10"></a>
+## Owner kararları — 2026-12-10: Masaüstü ve kurumsal kapsam, rakip fikirleri
+
+Source: the Desktop and Enterprise package draft (v2), which passed a clean-context law audit; the owner chose every recommended option. 257 comes from the competitor analysis session the same day.
+
+- **253: the first Desktop platforms are Linux and Windows (2026-12-10)**
+
+  Desktop ships first for Linux and for Windows, where deckent runs inside WSL and the app guides the person through the WSL install. macOS follows once its test environment exists (planned around 2027-05).
+
+- **254: Solo approval proof follows the person's chosen verification level (2026-12-10)**
+
+  The 2026-11-10 direction applies: the person chooses the verification level. The lead drafts the north star amendment in S0 and the owner approves it; Desktop approvals (S2) start only after that amendment has landed. At the unverified Solo level, a program running under the same OS user cannot be told apart from the person; this gap goes into the EN and TR known-limits.
+
+- **255: the shared company installation is designed in beta.2.3 and built in beta.2.4 (2026-12-10)**
+
+  This covers P3b together with 247 (one worker count per login across projects). Core gives access on the same machine only; remote access, SSO and roles belong to the separately distributed Enterprise package.
+
+- **256: beta.2.3 order; Desktop S0–S6 replaces the 17 roadmap slices (2026-12-10)**
+
+  Promised work comes first: parallel workers per login (P1), the scale walk (P2), one-step CLI delivery (248) and resuming after an expired worker approval (252). Desktop runs in parallel in one separate lane, in the order S0 preparation, S1 observation and chat, S2 approvals in the app, S3 install and update with Windows/WSL, S4 shared installation in Core, S5 local web gate, S6 Enterprise package. Every step is accepted by a BeUser walk on the assembled release.
+  - Roadmap slice 3 (event-based live stream) moves into S1; slice 4 is split between S1 and S3; slice 16 (agent, fleet and library screens) becomes in-chat panels after S6; slice 17 (scale 8→16→32) is replaced by P2 (decision 240); slice 11 (approval volume) stays separate next to S2.
+  - Slices 1, 2 and 13 (scorecard, pool counter, cost per agent) are deferred, and the counter part of slice 2 overlaps 247 and S4; slices 5–10, 12, 14 and 15 are deferred to the agent-organization work (P4, P5).
+  - The M3 and M4 dates move; new dates are set after the first Desktop measurement.
+
+- **257: competitor code is never copied (2026-12-10)**
+
+  Code from other projects, MIT and Apache-2.0 licensed code included, is never copied into deckent. Only ideas and methods are taken, with priority on the places where deckent is stuck. Adding another project's package as a dependency is a separate owner decision. The ideas kept for reference are listed in [reference ideas](../../../docs/reference-ideas.md).
+
+<a id="owner-kararlari-2026-12-10-isci-kontrolu"></a>
+## Owner kararları — 2026-12-10: doğrulanamayan işçi kontrolü
+
+Source: final walk B8 (real Codex, assembly bc66340a8). Two worker tasks were rejected with a correct retained patch, because the worker reported its own acceptance check as `unknown`.
+
+- **266: beta.2.2 keeps D5a; beta.2.3 adds a person-only decision path (2026-12-10)**
+
+  In beta.2.2 a worker check reported as `unknown` still rejects the task (D5a is unchanged). The release fixes the root cause and the wording and declares the limit:
+  - The worker instructions say what the retained patch contains: every change against the base commit, untracked files and deletions included, and how to read it.
+  - The rejection line says "did not pass" only for a failed check; an unknown check reads as one the worker could not confirm, and a check not run as one it did not run.
+  - A known-limits row names the case, with closing the Run and asking again as the person's next step.
+
+  The first item of beta.2.3 is a conditional rule for this case:
+  - Only a person can accept the task, never the AI or an automatic path.
+  - The host's own evidence (the retained patch) is shown before the accept, and the accept is bound to that attempt and revision.
+  - The task gets its own typed reason, `worker-check-unknown`.
+  - A failed or not-run check keeps precedence and still rejects.
+  - Nothing is retried automatically.
+  - For non-code work, the adapter's receipt is the evidence shown.
+
+<a id="owner-kararlari-2026-12-10-dosya-eki"></a>
+## Owner kararları — 2026-12-10: sohbetteki @dosya eki
+
+Source: Astra 4023, 4025 and 4027. Astra 4023 found that a suggested `/do` line can carry the start of a file attached with `@` (P2-1) and that a path-led first task was cut to its slash command (P2-2). The typed field tried for P2-1 changed the pushed `chatTurn` wire (4025), and the separate attachment message that replaced it left two new P2s (4027).
+
+- **267: beta.2.2 keeps the @file message shape and ships the P2-2 fix; beta.2.3 adds a real attachment marker (2026-12-10)**
+
+  beta.2.2 ships the @file message shape of 166732eee with only the P2-2 fix:
+  - The first task's chat line stays one whole chat turn, even when it starts with a path; it no longer meets the opening gate or the window as a slash command.
+  - The typed field and the separate attachment message are backed out; the `chatTurn` wire is unchanged.
+  - 4023 P2-1 is a known limit: when a chat request names a file with `@` and the turn ends without a plan, the suggested `/do` line can include the start of the attached file's text. The person sees the line before sending it, and any plan still needs their approval.
+
+  beta.2.3 gets a real attachment marker:
+  - The terminal's history and session store mark attachment messages, so `/do` names only the typed line.
+  - The streamless window keeps the attachment and its line together.
+  - Lead's technical acceptance criterion (Astra 4029): for a text-only CLI, the attached file content goes in the request's context section and only the person's typed line goes in its current-request section ("The person's new message"), on the first turn and on later turns.

@@ -10,7 +10,7 @@ import { socketOptions } from './socket-options.js';
 import { configuredServiceShutdown } from './shutdown.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { ErrorRegistry, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readBuildIdentity, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
+import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readBuildIdentity, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
@@ -38,6 +38,8 @@ export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellation
   onModelCancellationPage?: ConfiguredModelCancellationRuntimeObserver['onPage'];
   onModelCancellationError?: ConfiguredModelCancellationRuntimeObserver['onError'];
   onLedgerUpgraded?(upgrade: LedgerUpgrade): void | Promise<void>; /** RESTART-HUNT: the start re-created its own empty runtime-socket directory 0700. */ onRuntimeSocketHealed?(event: { readonly reason: 'parent-mode' }): void | Promise<void>;
+  /** B6: a same-turn plan ended unsettled: turn and invocation ids and the recorded refusal reason, never model content. */
+  onSameTurnRefused?(event: Readonly<{ turnId: string; invocationId: string | null; reason: string | null }>): void | Promise<void>;
   /** K6 = A: an automatically started service found itself idle for `afterMs` and begins its governed stop. */ onIdleShutdown?(event: { readonly afterMs: number }): void | Promise<void>;
   /** Close turns left by a stopped service as interrupted; report damaged rows without closing them. */ onAgentTurnsInterrupted?(result: { readonly interrupted: number; readonly corrupt: readonly { readonly scopeId: string; readonly turnId: string }[] }): void | Promise<void>;
   /** Pending tool-call approvals of turns no longer running, closed as expired at this start; `failed` counts records not verified or not closed; `keyUnavailable`: the integrity key could not be opened, so nothing was closed. */ onToolCallApprovalsExpired?(result: { readonly expired: number; readonly failed: number; readonly keyUnavailable: boolean }): void | Promise<void>;
@@ -83,7 +85,8 @@ const closeAnchor = (anchor: LedgerAnchor) => { const db = anchor.db; delete anc
   await loadConfiguredInstallationIdentity(projectRoot, options);
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   /* Name every missing section: an absent config.json lacks both, and the catalog text interpolates `{missing}`. */ const missingCancellation = [...(config.cancellation ? [] : ['cancellation']), ...(config.cancellationRuntime ? [] : ['cancellationRuntime'])];
-  if (missingCancellation.length) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', { params: { missing: missingCancellation.join(', ') } });
+  if (missingCancellation.length) throw ErrorRegistry.createError('CANCELLATION_NOT_CONFIGURED', { params: { missing: missingCancellation.join(', '),
+    init: await setupInitStep(config.productLayout, (config.terminal as { scopeId?: string } | undefined)?.scopeId) } });
   await resolveGitWorkTarget(projectRoot, config.execution, config.productLayout); // WORK-TARGETS: typed refusal before any custody or write
   const endpoint = await prepareRuntimeSocket(config.productLayout, true, reason => { void Promise.resolve(observer.onRuntimeSocketHealed?.({ reason })).catch(() => undefined); });
   /* LEDGER-SINGLETON (Astra 2054 R1): acquire ledger then endpoint custody before upgrade; hold through listener start. */ const guard = await acquireLocalRuntimeSocketGuard(socketOptions(config.service, endpoint), await prepareProductCompanionPath(config.productLayout, 'ledger', '-lock'), config.admission?.graph);
@@ -116,7 +119,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const chatTurnHost = createRuntimeChatTurnHost(modelHost, turnStop.signal, scratchActivity, ports.fetchTransport, ports.shellSandboxes, config.mcp.maxServers,
     createConfiguredNativeChatRuntime(projectRoot, options),
     ports.planWork ? (...args) => withRunProgressionSession(runSession, () => ports.planWork!(...args)) : undefined,
-    ports.proposalViews, ports.planSameTurn, signRefusalTarget);
+    ports.proposalViews, ports.planSameTurn, signRefusalTarget, event => { void Promise.resolve(observer.onSameTurnRefused?.(event)).catch(() => undefined); });
   const workspaceFiles = createRuntimeWorkspaceFileHost();
   const preparedModelCancellation = await prepareConfiguredModelCancellationRuntime(projectRoot, modelHost.controllers, { onPage: (command, result) => observer.onModelCancellationPage?.(command, result), onError: (command, error) => observer.onModelCancellationError?.(command, error), }, options);
   const build = readBuildIdentity();

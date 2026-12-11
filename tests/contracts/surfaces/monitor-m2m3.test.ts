@@ -44,7 +44,23 @@ describe('M2 delivery outlook of an accepted Run', () => {
     expect(en).toContain('Accepted · patch not prepared'); expect(tr).toContain('Kabul edildi · yama hazırlanamadı');
     expect(en).toContain('Failed tests: 7 (first 2): a.test.ts > one; b.test.ts > two'); expect(en).toContain('… 5 more not listed');
     expect(tr).toContain('Başarısız testler: 7 (ilk 2)');
+    // Walk B8 F1: run inspect's evaluation line reads the worker's report: an unknown acceptance check is one the worker could not confirm.
+    const unconfirmed = { ...result, evaluation: { verdict: 'rejected' as const, reason: 'declared-check-not-passed' as const }, report: { schemaVersion: 1 as const, kind: 'native-worker-report' as const,
+      status: 'reported' as const, report: { schemaVersion: 1 as const, summary: 's', changedFiles: [], checks: [{ command: 'git diff', outcome: 'unknown' as const, checkId: 'hello', role: 'acceptance' as const }], openIssues: [] } } };
+    expect(renderBriefLines(undefined, unconfirmed, 'en')).toContain('Evaluation: rejected · Not accepted: the worker could not confirm its acceptance check.');
     expect(renderBriefLines(undefined, { ...result, deliveryOutlook: undefined, failedTests: undefined }, 'en').join('\n')).toContain('Delivery/landing receipt: not recorded');
+    // F-W5: a task not evaluated yet with no report record is still working: no "missing / unreadable" (EN/TR); an evaluated one without a report keeps it.
+    const working = { ...result, deliveryOutlook: undefined, failedTests: undefined, evaluation: { verdict: 'pending' as const } };
+    expect(renderBriefLines(undefined, working, 'en')).toContain('No final report yet (the Run is still working).'); expect(renderBriefLines(undefined, working, 'tr')).toContain('Henüz son rapor yok (iş hâlâ çalışıyor).');
+    expect(renderBriefLines(undefined, working, 'en').join('\n')).not.toContain('missing / unreadable'); expect(en).toContain('Final report claim missing / unreadable');
+    // A5 #16, B4 F5: a delivered task shows its settled receipt once, without the candidate step or the "not proven" caveat (EN + TR).
+    const candidate = { state: 'integrated' as const, commandId: 'cand', targetRef: null, commit: null }, delivered = { state: 'delivered' as const, commandId: 'dlv', targetRef: 'refs/deckent/deliveries/x', commit: 'c'.repeat(40) };
+    const landed = { ...result, deliveryOutlook: undefined, failedTests: undefined, runDelivery: { ...delivered, receipts: [candidate, delivered] } } as never;
+    const shown = renderBriefLines(undefined, landed, 'en').join('\n');
+    expect(shown).toContain('Run receipt · delivered'); expect(shown).not.toContain('candidate ready'); expect(shown).not.toContain('not proven by this receipt alone');
+    expect(shown).toContain('Delivered: the receipt above records that delivery; later edits to those files are not tracked here.'); expect(renderBriefLines(undefined, landed, 'tr').join('\n')).toContain('Teslim edildi: yukarıdaki makbuz');
+    const brief = { schemaVersion: 1, task: 'T', scopePaths: [], acceptance: null, criteria: [], profile: null, model: null, effort: null, contextRefs: [] } as never;
+    expect(renderBriefLines(brief, undefined, 'en').join('\n')).toContain('Requested reasoning effort: none requested; an attempt line names the level that applied when one was recorded.');
   });
   it('BeUser M-33: a set-aside result names its restore command; an unread set-aside record keeps "awaiting delivery" and says why (EN + TR)', () => {
     const result = { schemaVersion: 1 as const, attemptId: 'a', claimLabel: 'CLAIM' as const, report: null, evaluation: { verdict: 'accepted' as const }, runDelivery: null, openIssues: null };
@@ -53,6 +69,9 @@ describe('M2 delivery outlook of an accepted Run', () => {
     expect(renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery', setAside: true }, 'tr', ids).join('\n')).toContain('yama kenara kondu');
     const unread = renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery', dismissalUnread: 'AUDIT_UNAVAILABLE' }, 'en', ids).join('\n');
     expect(unread).toContain('awaiting delivery'); expect(unread).toContain('Set-aside records could not be read (AUDIT_UNAVAILABLE)');
+    // A4: an undelivered accepted result names /deliver and a filled review command, with no placeholder (EN + TR).
+    expect(renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery' }, 'en', ids).join('\n')).toContain('awaiting delivery: nothing has been delivered yet. Deliver it with /deliver in deckent; to review the change first: `deckent task patch-preview --scope s --run r --task t`');
+    expect(renderBriefLines(undefined, { ...result, deliveryOutlook: 'awaiting-delivery' }, 'tr', ids).join('\n')).toContain('deckent içinde /deliver ile teslim edin');
   });
 });
 

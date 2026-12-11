@@ -23,7 +23,8 @@ export function runProgressionWord(input: RunProgressionDiagnostic | undefined, 
 }
 const commandArgument = (value: string) => /^[A-Za-z0-9._/:@%+=,-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested'>>, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
-  if (run.state?.kind === 'terminal' || run.cancellationRequested) return [];
+  // The service gives a diagnosis only for a Run under its automatic progression (an AI actor's intent); none given is no claim, never "unavailable".
+  if (run.state?.kind === 'terminal' || run.cancellationRequested || input === undefined) return [];
   const value = readRunProgressionDiagnostic(run, input), scope = commandArgument(run.scopeId), id = commandArgument(shownRunId);
   const inspect = `deckent run inspect --scope ${scope} --id ${id}`;
   const lines = [runProgressionWord(value, locale)];

@@ -29,6 +29,7 @@ import { workspacePanelPort } from './workspace-panel.js';
 import { protocolPanelPort } from './protocol-panel.js';
 import { providerPanelPort } from '#surfaces/core/terminal-provider/index.js';
 import { policyPanelPort } from './policy-panel.js';
+import { dirtyFilesText } from './dirty-files.js';
 import type { TerminalLaunchContext, TerminalLaunchPorts } from './context.js';
 import { terminalAdminPorts, spendRecoveryView } from '#surfaces/core/terminal-admin/index.js';
 import type { ProjectIdentity, PermissionMode, ModelReference, BrainPlanObserver, BrainPlanProgress } from '#domain/index.js';
@@ -118,7 +119,8 @@ const homeOf = (env: NodeJS.ProcessEnv): string | undefined => env['HOME'] ?? en
  * T3 L4: the `/config` and `/mcp` windows' ports and every panel's words (`/mode`'s port is the workline's own). Where the terminal cannot draw
  * a list (TERM=dumb) there are none and the slash commands stay the text commands.
  */
-function panelProps(root: string, scopeId: string, context: TerminalLaunchContext, ports: TerminalLaunchPorts, options: ConfigLoadOptions, locale: Locale, env: NodeJS.ProcessEnv, config: { cli: { invocationInputMaxBytes: number }; approvals: { sessionTtlMs: number } }) {
+function panelProps(root: string, scopeId: string, context: TerminalLaunchContext, ports: TerminalLaunchPorts, options: ConfigLoadOptions, locale: Locale, env: NodeJS.ProcessEnv, config: { cli: { invocationInputMaxBytes: number }; approvals: { sessionTtlMs: number } },
+  onboarding = false) {
   if (pickerNeedsTextFallback(env, true)) return {};
   const providerConnect = context.providerConnect, grantCard = context.secretGrantCard ? secretGrantCardPort(root, scopeId, options, locale, context.secretGrantCard, homeOf(env)) : undefined;
   // Stage 1: the scope budget window (create / change) in `/model` and `/provider`, when the host binds the spend read and the governed command.
@@ -145,7 +147,7 @@ function panelProps(root: string, scopeId: string, context: TerminalLaunchContex
     ...(context.inspectDeclaredModels && context.streamTerminalChat ? { model: { ...modelPanelSource(root, scopeId, context, options, locale), ...(providerConnect ? { provider: providerPanelPort(root, scopeId, { ...context, providerConnect }, options, locale, error => errorText(error, locale), grantCard) } : {}), ...budget, ...cache, ...protocol, ...workspace } } : {}),
     // PRE-8 v2: the same first-use card as the chat turn when a model list, a model connection or a just-stored key needs a grant here.
     ...(providerConnect ? { provider: Object.assign(providerPanelPort(root, scopeId, { ...context, providerConnect }, options, locale, error => errorText(error, locale),
-      grantCard), budget, cache) } : {}) } } };
+      grantCard, onboarding), budget, cache) } : {}) } } };
 }
 
 /** Line mode is the degraded adapter: it works piped (one turn per input line) and prompts only on a terminal. */
@@ -320,15 +322,29 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const port = lazy(() => openOnboarding(root, scopeId, context.rootResolution?.folder ?? '', options));
     // Astra 2834 R1: onboarding cards copy through the record projection, which also masks this config's known secrets.
     const io = { locale, env, stdin: process.stdin, stdout: process.stdout, known: getConfigKnownSecrets(config), agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
+    // Walk A6 7: result lines from the cards (the cards draw on the screen the workline then covers) are said in the workline when the cards end.
+    const said: string[] = [], drained = () => { const text = said.splice(0).join('\n'); return text ? { level: 'info' as const, text } : null; };
     const ui = (): import('#surfaces/core/terminal-onboarding/index.js').OnboardingUi => {
-      const panels = panelProps(root, scopeId, context, ports, options, locale, env, config).panels;
+      const panels = panelProps(root, scopeId, context, ports, options, locale, env, config, true).panels;
       return { locale, provider: async () => {
         if (!panels?.ports.provider) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
         await (await surface.loadOnboardingProvider()).runOnboardingProvider(panels.ports.provider, panels.labels,
           context.providerConnect?.kinds.filter(row => row.billing === 'subscription').map(row => row.id) ?? [], io);
       },
-      instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale }); },
-      foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' } };
+      instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale, written: line => { said.push(line); } }); },
+      foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' }, said: line => { said.push(line); },
+        // Walk A6 6 (E-4): /model's own source, order and chat-row rule (a row that is not blocked); "use" is its prepare and "make it my default".
+        chatOffer: async () => {
+          const source = panels?.ports.model, view = source?.makeDefault ? await source.inspect() : null, usable = view?.choices.filter(choice => choice.blocked === null) ?? [], first = usable[0];
+          if (!source?.makeDefault || !first || view?.defaultBlocked || new Set(usable.map(choice => choice.reference.providerId)).size !== 1) return null;
+          const model = `${first.label} (${first.providerLabel ?? first.group})`, makeDefault = source.makeDefault;
+          return { model, use: async () => {
+            await source.prepare?.(first);
+            const outcome = await makeDefault(first);
+            return outcome.status === 'applied' ? { used: true, text: [t('onboarding.chat.used', { model }, locale), ...(outcome.shadow ? [t('tui.model.defaultShadowed', {}, locale)] : [])].join(' ') }
+              : { used: false, text: t('onboarding.chat.notSaved', { reason: outcome.lines.join(' ') }, locale) };
+          } };
+        } };
     };
     // Onboarding is presentation: an unreadable observation never keeps the Workline closed; every action there keeps its own owner's checks.
     const unavailable = (error: unknown) => {
@@ -341,10 +357,12 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     const opening = settled.then(async () => {
       closing.signal.throwIfAborted(); const prepared = await (await surface.loadOnboardingScreens()).prepareOnboardingSession(await port(), false, undefined, closing.signal);
       return { total: prepared.total, welcome: prepared.welcome, notice: prepared.total || prepared.welcome ? null : await deferred(prepared.snapshot), show: async (signal: AbortSignal) => {
-        try { return { intent: await prepared.show(ui(), { ...io, signal }, await previous()), notice: await deferred(await (await port()).observe({})) }; } catch (error) { return { intent: null, notice: unavailable(error) }; }
+        try { const intent = await prepared.show(ui(), { ...io, signal }, await previous()), notice = await deferred(await (await port()).observe({})), results = drained();
+          return { intent, notice: results && notice ? { level: notice.level, text: `${results.text}\n${notice.text}` } : results ?? notice }; } catch (error) { return { intent: null, notice: drained() ?? unavailable(error) }; }
       } };
     }).catch((error: unknown) => ({ total: 0, notice: unavailable(error), unavailable: true as const, show: async () => ({ intent: null, notice: null }) }));
     onboarding = { opening, modelDraft: t('onboarding.model.draft', {}, locale), waiting: count => t('terminal.opening.setupWaiting', { count }, locale), pending: () => io.stdin.readableLength > 0,
+      preparing: t('terminal.opening.setupPreparing', {}, locale), results: drained,
       open: async (signal, focus) => (await surface.loadOnboardingScreens()).runOnboardingSession(await port(), ui(), { ...io, signal }, true, focus, await previous()) };
   }
   const historyMessages = chat?.historyMessages ?? DEFAULT_HISTORY_MESSAGES;
@@ -440,7 +458,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ascii = prefersAsciiGlyphs(env);
   const home = homeOf(env), where = shortenHomePath(root, home);
   const startup: WorklineStartup = { clear: presentation.clearOnStart !== false && env['TERM']?.trim().toLowerCase() !== 'dumb', banner: presentation.banner ?? STARTUP_BANNERS[0],
-    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chatName }, ascii) };
+    ...terminalStartupLabels(locale, { version: PACKAGE_VERSION, project: basename(root), path: where, model: chat?.reference ? chatName : null }, ascii) };
   // History is a convenience: an unavailable history file never blocks the terminal.
   const history = context.openTerminalHistory ? lazy(() => context.openTerminalHistory!(root, options).catch(() => null)) : null;
   const inputHistory = history ? { load: async () => await (await history())?.load() ?? [], append: async (entry: Parameters<NonNullable<Awaited<ReturnType<typeof history>>>['append']>[0]) => { await (await history())?.append(entry); } } : null;
@@ -461,7 +479,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
       ...(pickerNeedsTextFallback(env, true) ? {} : { windows: slashWindowLabels(locale), delivery: deliveryWindowLabels(locale) }) },
     ...(instructionPort && !pickerNeedsTextFallback(env, true) ? { projectInstructions: { port: instructionPort, labels: instructionLabels } } : {}),
     // Owner 2026-10-30: in a person's terminal (setup cards at hand) the status row says a missing model is set up with /setup.
-    target, model: shownName ?? chat?.reference?.modelId ?? (onboarding && !await connected() ? t('onboarding.model.status', {}, locale) : chatTarget(chat, locale)),
+    target, model: shownName ?? chat?.reference?.modelId ?? (onboarding && !await connected() ? t('onboarding.model.status', {}, locale) : chatTarget(chat, locale)), modelUnchosen: t('terminal.chat.notConfigured', {}, locale),
     ...(chat?.reference ? { provider: providerDisplayName(chat.reference.providerId, context.providerConnect, locale) } : {}),
     // QW 16b: the plan's tool state (available | none | unknown) reaches the workline once, beside the model name.
     ...(chat?.tools && !chat.governedUse ? { modelTools: chat.tools } : {}),
@@ -476,7 +494,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.planRun ? { doPlan: { warning: async () => { const warning = await context.gitDeliveryPermission?.(root, options); return warning ? ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...warning, reason: 'git-directory-write' }, locale }).message : null; }, planning: t('brain.planning', {}, locale), cancelHint: t('brain.cancelHint', {}, locale), requestHint: t('brain.requestHint', {}, locale), localFallback: t('brain.localFallback', {}, locale), localNoTools: t('brain.localNoTools', {}, locale), offerHere: async (code: unknown) => await context.localRunOffer?.(root, scopeId, options, code).catch(() => false) ?? false, // K2/K3: the one host answer (profile defaults, held pool)
         chatReady: async () => !context.describeTerminalChatPlan || Boolean(await context.describeTerminalChatPlan(root, options).then(plan => plan.status === 'ready' && plan.reference, () => false)),
         ...(context.workingTreeChanges ? { tree: async () => context.workingTreeChanges!(root, options) } : {}), dirty: { title: t('brain.dirty.title', {}, locale), check: async () => { const families = (await (context as { observeSetup?: (root: string, options: ConfigLoadOptions) => Promise<{ observation: { families?: Record<string, unknown> } }> }).observeSetup?.(root, options))?.observation.families ?? {}; const work = families['work'] as { registry?: boolean; pool?: boolean } | undefined; if ((families['coding'] as { changes?: string } | undefined)?.changes !== 'present' || work?.registry !== true || work.pool !== true) return null; // NF-4: worded for the configured delivery mode
-          return deliveryMode((await loadConfig(root, options))['execution'] as Parameters<typeof deliveryMode>[0]) === 'working-tree' ? t('brain.dirty.bodyWorkingTree', {}, locale) : t('brain.dirty.body', {}, locale); } }, here: { title: t('brain.here.title', {}, locale), effect: t('brain.here.effect', {}, locale), run: t('brain.here.run', {}, locale), setup: t('brain.here.setupChoice', {}, locale), cancel: t('brain.here.cancel', {}, locale), noWorkers: t('brain.here.noWorkers', {}, locale), noModel: t('brain.here.noModel', {}, locale), prompt: t('brain.here.prompt', {}, locale), cancelled: t('brain.here.cancelled', {}, locale), changed: t('brain.here.changed', {}, locale), unchanged: t('brain.here.unchanged', {}, locale), unread: t('brain.here.unread', {}, locale),
+          const body = deliveryMode((await loadConfig(root, options))['execution'] as Parameters<typeof deliveryMode>[0]) === 'working-tree' ? t('brain.dirty.bodyWorkingTree', {}, locale) : t('brain.dirty.body', {}, locale);
+          // F-W9: name what is not committed (at most five, then a count), e.g. the AGENTS.md setup wrote, so the person knows what the line is about.
+          const files = [...((await context.workingTreeChanges?.(root, options).catch(() => null))?.files.keys() ?? [])];
+          return files.length ? `${body} ${dirtyFilesText(files, locale)}` : body; } }, here: { title: t('brain.here.title', {}, locale), effect: t('brain.here.effect', {}, locale), run: t('brain.here.run', {}, locale), setup: t('brain.here.setupChoice', {}, locale), cancel: t('brain.here.cancel', {}, locale), noWorkers: t('brain.here.noWorkers', {}, locale), noModel: t('brain.here.noModel', {}, locale), prompt: t('brain.here.prompt', {}, locale), cancelled: t('brain.here.cancelled', {}, locale), changed: t('brain.here.changed', {}, locale), unchanged: t('brain.here.unchanged', {}, locale), unread: t('brain.here.unread', {}, locale),
         canSetup: async () => ((await (context as { observeSetup?: (root: string, options: ConfigLoadOptions) => Promise<{ observation: { families?: Record<string, unknown> } }> }).observeSetup?.(root, options).catch(() => null))?.observation.families?.['coding'] as { repository?: string } | undefined)?.repository === 'present' },
       billingSwitch: t('siwc.switch.notice', { model: '{model}' }, locale),
       quotaWait: (progress: Pick<Extract<BrainPlanProgress, { kind: 'quota-wait' }>, 'attempt' | 'maxAttempts' | 'untilMs'>) => ({ untilText: clockText(progress.untilMs), hint: t('brainwait.cancelHint', {}, locale),
@@ -529,7 +550,12 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     serviceLost: serviceWatch.subscribe, ...(context.ensureRuntimeService && autostart ? { startService: async () => t('terminal.service.startedForTurn', { pid: (await ensure()).pid ?? '-' }, locale) } : {}), ...(context.restartRuntimeService ? { restartService: async () => {
       const building = await context.runningImageBuild?.(root, options).catch(() => false) === true, restarted = await context.restartRuntimeService!(root, options);
       return [t('terminal.service.restarted', { pid: restarted.pid ?? '-', instance: restarted.instanceId }, locale), ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n');
-    }, restartNotes: async () => await context.runningImageBuild?.(root, options).catch(() => false) === true ? [t('cli.runtime.card.imageBuild', {}, locale)] : [] } : {}),
+    }, restartNotes: async () => await context.runningImageBuild?.(root, options).catch(() => false) === true ? [t('cli.runtime.card.imageBuild', {}, locale)] : [],
+    // Acceptance walk L5: after setup, whether the running service still uses older restart-apply values (its own fingerprint against the configuration now).
+    ...(context.describeRuntimeService ? { serviceStaleReason: t('terminal.window.restartSetupReason', {}, locale), serviceStale: async () => runtimeConfigFreshness((await context.describeRuntimeService!(root, options)).configDigest,
+      await loadConfig(root, { ...options, force: true, heal: false })) === 'stale' } : {}),
+    // No work in flight in the terminal's scope pool (the ledger read `runtime shutdown` shows): setup's own restart then needs no card.
+    ...(context.inspectPoolHold && scopeId ? { serviceIdle: async () => (await context.inspectPoolHold!(root, { schemaVersion: 1, scopeId }, options)).occupancy.inFlight === 0 } : {}) } : {}),
     palette: palette(), theme, ascii, startup,
     ...(ledger ? { ledger } : {}), ...(deliveryPort && !pickerNeedsTextFallback(env, true) ? { delivery: { port: deliveryPort, confirmTimeoutMs: config.approvals.sessionTtlMs } } : {}),
     ...(context.stdin ? { stdin: context.stdin as NodeJS.ReadStream } : {}),

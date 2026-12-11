@@ -20,7 +20,8 @@ type Options = ConfigLoadOptions & Readonly<{ person?: boolean; foreground?: boo
 const reachableDocker = (facts: ExecutionFacts) => facts.runtimes.find(row => row.support === 'supported' && row.daemon === 'reachable')?.path ?? null;
 const toolchainsHome = (config: Awaited<ReturnType<typeof loadConfig>>) => join(productResourcePath(config.productLayout, 'workspaces'), 'toolchains');
 /** Second-provider profile add: the CLI host supplies the registry owner, so setup never reaches the coding template composition itself. */
-export type AddCodingProfile = (root: string, input: unknown, options: ConfigLoadOptions, dependencies?: { readonly witness?: { attest(): Promise<boolean> } }) => Promise<{ readonly status: string; readonly digest: string; readonly expect: string; readonly profile: { readonly id: string; readonly version: number | string } }>;
+export type AddCodingProfile = (root: string, input: unknown, options: ConfigLoadOptions, dependencies?: { readonly witness?: { attest(): Promise<boolean> } }) => Promise<{ readonly status: string; readonly digest: string; readonly expect: string; readonly profile: { readonly id: string; readonly version: number | string };
+  readonly workerActivation?: { readonly status: string; readonly code?: string; readonly approvalId?: string; readonly reference?: string; readonly continuation?: readonly string[] } }>;
 type Status = 'applied' | 'refused' | 'not-wired' | 'declined';
 const failure = (error: unknown) => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : 'SETUP_STAGE_FAILED'; };
 
@@ -51,7 +52,11 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const connections = config ? await connectedWorkerClis(config, config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId, env) : [];
     const chosen = connections.find(row => row.id === (options.answers?.['work:kind'] as { connection?: unknown } | undefined)?.connection);
     const onlyOutside = connections.length > 0 && connections.every(row => row.governedUse);
-    const connected = (chosen ? !chosen.governedUse : config?.execution && !config.execution.docker && (!onlyOutside || config.admission?.registry))
+    const registry = executionRegistrySchema.safeParse(config?.admission?.registry);
+    const profile = registry.data?.kinds.find(kind => kind.kind === WORK_DEFAULTS.kind)?.profile;
+    const workerTemplate = registry.data?.profiles.find(row => row.id === profile?.id && row.version === profile.version && row.parameters['worker']);
+    // A first kind already bound to a connection (`init registry --connection`) is the same subscription worker: /setup offers its Git setting.
+    const connected = (chosen ? !chosen.governedUse : config?.execution && !config.execution.docker && (!onlyOutside || config.admission?.registry) || !!workerTemplate && !config?.execution?.docker)
       ? (config?.execution ? 'configured' as const : 'pending' as const) : undefined;
     const executionFamily = executionSetupFamily({ install: dockerInstallOffer(options.person === true), person: options.person === true });
     const family = { ...executionFamily, stages: executionFamily.stages.map(stage => ({ ...stage, evaluate: (context: Parameters<typeof stage.evaluate>[0]) =>
@@ -62,9 +67,6 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       coding: { ...coding, firstCommitRecovery: recovery?.state === 'prepared' ? 'none' : recovery?.state ?? 'none' } } });
     const workerReadiness = observed.observation.folder.configuredScope && config?.admission ? await (host as Pick<KernelCommandContext, 'inspectWorkerReadiness'>).inspectWorkerReadiness?.(root, observed.observation.folder.configuredScope, options, WORK_DEFAULTS.kind)?.catch(() => null) : undefined;
     const installed = ['current', 'upgradable', 'hand-built'].includes(observed.observation.policy.state), firstJob = observed.firstJob && { ...observed.firstJob, ...(workerReadiness !== undefined ? { workerReadiness } : {}), execution: observed.firstJob.execution && worker?.image !== 'missing' };
-    const registry = executionRegistrySchema.safeParse(config?.admission?.registry);
-    const profile = registry.data?.kinds.find(kind => kind.kind === WORK_DEFAULTS.kind)?.profile;
-    const workerTemplate = registry.data?.profiles.find(row => row.id === profile?.id && row.version === profile.version && row.parameters['worker']);
     const scope = observed.observation.folder.configuredScope;
     const permission = installed && scope ? await observeSetupPermissions(root, scope, options).catch(() => ({ state: 'blocked' as const, digest: '', profile: '-', mode: 'standart', effectiveMode: 'standart', principal: '-', selectedProfile: null })) : null;
     const permissionFacts = permission ? { state: permission.state, digest: permission.digest, profile: permission.profile, mode: permission.mode,
@@ -75,7 +77,9 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       images: Object.fromEntries((acquisition?.images ?? []).map(image => [image.provider, image.imageId])), connections,
       // NF-2: `execution` (first job) means Docker; a chosen connection's kind needs only its Git settings, planned after the kind stage.
       ...(chosen ? { connection: chosen, execution: connected === 'configured' } : {}) } };
-    return { ...observed, ...(firstJob ? { firstJob } : {}), observation: { ...observed.observation, families, check: installed ? await verdict(env, root).catch(() => ({ state: 'not-run' as const })) : { state: 'not-run' as const } } };
+    const checked = installed ? await verdict(env, root).catch(() => null) : null, check = checked ? { state: checked.state, pending: checked.pending } : { state: 'not-run' as const };
+    // Walk B7 F5: the counted check ids ride beside the observation (like firstJob); the plan and its digest stay as they are.
+    return { ...observed, ...(firstJob ? { firstJob } : {}), ...(checked ? { checkItems: checked.items } : {}), observation: { ...observed.observation, families, check } };
   };
   const applySetupStage = async (root: string, stage: SetupStage, options: Options) => {
     // Answer 205: a stage's protected writes need the unmarked person of this installation's fresh marker floor, not a terminal alone.
@@ -113,7 +117,10 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       if (op === 'work.registry' && typeof input['connection'] === 'string') {
         const init = await (host as { initializeNativeCodingRegistry: AddCodingProfile }).initializeNativeCodingRegistry(root, { schemaVersion: 1, scopeId, ...input, apply: true,
           ...(options.expectedConfig?.projectDigest ? { expect: options.expectedConfig.projectDigest } : {}) }, options, { witness });
-        return result(init.status === 'applied' || init.status === 'current' ? 'applied' : 'refused');
+        // The kind stands; an activation that did not complete keeps its state on the result, and the work stage's readiness names the repair.
+        const activation = init.workerActivation, done = !activation || activation.status === 'written' || activation.status === 'present';
+        if (init.status !== 'applied' && init.status !== 'current') return result('refused');
+        return done ? result('applied') : { ...result('applied', activation.code ?? `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`), workerActivation: activation };
       }
       if (op === 'work.pool') { const pool = await installConfiguredExecutionPool(root, scopeId, true, options); return pool.status === 'created' || pool.status === 'current' ? result('applied') : result('refused', `POOL_${pool.status.toUpperCase()}`); }
       // Every profile's selection, solo included (SOLO-PROFILE; template data, never authority; the `identity` section is global-layer only,

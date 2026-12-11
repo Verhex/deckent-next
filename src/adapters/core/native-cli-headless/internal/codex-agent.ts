@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 import { parseCodexExecLine } from '#adapters/core/native-connection/index.js';
-import { CODEX_TOOL_ITEM_RESERVATION, type createClaudeAgentDriver, nativeAgentItemReason, nativeAgentToolResultSchema, nativeCliAgentSchema, nativeAgentBridgeSchema, toolSessionSchema, type NativeAgentToolResult, type ToolSession, type ToolSessionPort } from '#capabilities/index.js';
+import { CODEX_TOOL_ITEM_RESERVATION, SAME_TURN_CHALLENGE_PREFIX, type createClaudeAgentDriver, nativeAgentItemReason, nativeAgentToolResultSchema, nativeCliAgentSchema, nativeAgentBridgeSchema, toolSessionSchema, type NativeAgentToolResult, type ToolSession, type ToolSessionPort } from '#capabilities/index.js';
 import type { ModelInvocationDeltaSink } from '#domain/index.js';
 import { EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
 import { refuse } from './contract.js';
@@ -30,11 +30,11 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
   if (!entry || entry.agent.transport.kind !== 'codex-mcp' || !toolSessionSchema.safeParse(session).success || !('maxNotices' in entry.headless.guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
   const beforeDelivery = new Set<string>();
   const base = codexTurn(prepared, preflight, '', undefined, knownSecrets, answer => wire?.active ? wire.response() : answer), active = new Map<string, Record<string, unknown>>(), seen = new Set<string>(), calls = new Set<string>(), pendingText = new Map<string, string>(), maxNotices = entry.headless.guards.maxNotices;
-  let threadId: string | undefined, turnId: string | undefined, conflictingIdentity = false;
-  let proseEndsWithWhitespace = true, toolBetweenProse = false;
+  let threadId: string | undefined, turnId: string | undefined, conflictingIdentity = false, proseEndsWithWhitespace = true, toolBetweenProse = false;
   // Reserve synchronously before either driver can delegate to its tool session.
   const reserved = new WeakMap<object, string>();
-  let thread = false, started = false, completed = false, notices = 0, refusal: Refusal | null = null;
+  let thread = false, started = false, completed = false, notices = 0, turnNotices = 0, refusal: Refusal | null = null;
+  let held: Readonly<{ id: string; text: string }> | null = null; const settle = () => { if (held) { const last = held; held = null; wire!.terminal(last.id, last.text); } }; // B6: the plan is the turn's last message past the result, read at turn end; one capped line held
   const fail = (field: string) => refusal ??= reject('invalid-response', { refusal: 'guard', field });
   return { refusal: () => refusal, accepts(call: Parameters<ToolSessionPort['propose']>[0]): boolean | null { // null: its proposal is not read yet
       if (refusal || completed) return false; if (!started) return null;
@@ -64,6 +64,7 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
         thread = true; threadId = data.thread_id; wire?.session(threadId);
       } else if (type === 'turn.started') { if (!thread || started) return fail('turn'); started = true; }
       else if (type.startsWith('item.')) {
+        if (started && type === 'item.completed' && item?.type === 'error') return ++turnNotices > maxNotices ? fail('notice') : null; // B3: a non-fatal mid-turn notice (fatal: turn.failed), apart from start-up, same bound
         if (nativeAgentItemReason(entry.agent, item)) return fail('item');
         if (item?.type === 'error') { if (!thread || started || type !== 'item.completed' || ++notices > maxNotices) return fail('notice'); return null; }
         if (!started || !item || typeof item.id !== 'string' || !item.id || !['item.started', 'item.updated', 'item.completed'].includes(type)) return fail('item-order');
@@ -106,13 +107,13 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
           if (!wire.delivered) beforeDelivery.add(item.id);
           else if (beforeDelivery.has(item.id) || data.parent_tool_use_id != null || item.parent_id != null || item.parent_tool_use_id != null || data.parent_id != null
             || item.role !== undefined && item.role !== 'assistant' || item.finish_reason != null && item.finish_reason !== 'stop') return fail('planning-message');
-          else if (type === 'item.completed') wire.terminal(item.id, item.text as string);
+          else if (type === 'item.completed') { if (held?.text.startsWith(SAME_TURN_CHALLENGE_PREFIX)) { settle(); wire.terminal(item.id, item.text as string); } else held = { id: item.id, text: item.text as string }; } // a held plan is checked now, an interim gives way
         }
         if (type === 'item.started') { if (pendingText.has(item.id)) return fail('item-order'); pendingText.set(item.id, item.type as string); }
         else if (type === 'item.updated' && !pendingText.has(item.id)) return fail('item-order');
         if (type === 'item.completed') { seen.add(item.id); pendingText.delete(item.id); }
       } else if (type === 'turn.completed') {
-        if (wire?.active && [data.stop_reason, data.finish_reason].some(reason => reason != null && reason !== 'stop')) return fail('planning-finish');
+        if (wire?.active && [data.stop_reason, data.finish_reason].some(reason => reason != null && reason !== 'stop')) return fail('planning-finish'); else if (wire?.active) settle();
         if (!started || active.size) return fail('pending-tools'); if (pendingText.size) return fail('pending-items'); completed = true;
       } else if (wire?.active && type === 'error') return fail('planning-interrupted');
       else if (type !== 'error' && type !== 'turn.failed') return fail('event');

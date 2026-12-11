@@ -11,7 +11,9 @@ import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
  * owner); nothing was written. `declined`: the person said no on the owner's card. A surface never reports a stage as done from an apply
  * result, only from the next observation. */
 export type SetupApplyResult = Readonly<{ stage: string; operation: string; status: 'not-wired' | 'applied' | 'refused' | 'declined';
-  code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail }>;
+  code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail;
+  /** A bound work kind whose worker activation did not complete: its state, pending approval and continuing command, for the person (never stored). */
+  workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 /** U1 S1 (additive): what the fresh installation's secret store default did, on the policy stage's result (store ids, a typed code and the refused
  * directory only; never a name or value). `not-set` keeps the stage `applied`: the installation stands, the default was refused. */
 export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string }>;
@@ -25,7 +27,9 @@ export type SetupObserveOptions = ConfigLoadOptions & Readonly<{ person?: boolea
 /** Read-only observation and the stage registry for one root (I-S2/I-S3 detection). */
 export type SetupObserveHandler = (root: string, options: SetupObserveOptions) => Promise<Readonly<{ observation: SetupObservation; registry: SetupStageRegistry;
   /** I-S7: what the first job still needs after setup (configuration and pool ledger reads only); the `work` family's facts. */
-  firstJob?: FirstJobFacts }>>;
+  firstJob?: FirstJobFacts;
+  /** Walk B7 F5: the doctor check ids the final check counted (beside the observation; the plan and its digest do not carry them). */
+  checkItems?: readonly string[] }>>;
 
 /** The shell realm doctor reports (structural: only the fields setup reads). */
 type SetupShellRealmView = Readonly<{ selected: string | null; rejected: readonly Readonly<{ restricted: boolean }>[];
@@ -57,7 +61,7 @@ export interface SetupCommandContext extends CliBaseContext {
   /** I-D2 (composition/core/setup): the person's foreground Docker install; `present|printed|declined|succeeded|failed|uncertain`. */
   installExecutionEnvironment?: (root: string, scopeId: string, io: CliCardIo) => Promise<string>;
   /** BR1 1b: `init registry`'s and `init pool`'s owners (the CLI host's), run only as foreground stages after the window's Apply and a card. */
-  initializeNativeCodingRegistry?: (root: string, input: InitialRegistryRequest, options: ConfigLoadOptions) => Promise<CodingTemplateResult>;
+  initializeNativeCodingRegistry?: (root: string, input: InitialRegistryRequest, options: ConfigLoadOptions) => Promise<CodingTemplateResult & { readonly workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
   installConfiguredExecutionPool?: (root: string, scopeId: string, apply: boolean) => Promise<InstallationPoolResult>;
   /** BR1 (composition/core/setup): the person's worker image, built after a card or adopted (`imageId`); `present|declined|built|adopted`. */
   prepareWorkerImage?: (root: string, io: CliCardIo, request?: Readonly<{ imageId?: string }>) => Promise<string>;

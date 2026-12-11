@@ -12,7 +12,7 @@ export { isHeadlessDiagnosticCode, headlessDiagnosticIdentifier, isHeadlessDiagn
 export { readHeadlessDiagnosticCase, readHeadlessDiagnosticRecord, readFailureReasonText, isSandboxViewDiagnostic } from '#platform/core/errors/index.js';
 export type { ErrorCategory, HeadlessDiagnosticIdentifier, HeadlessPreflightParams, NpmCheckReason } from '#platform/core/errors/index.js';
 export { ErrorRegistry, ERROR_CODES, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
-export { EXIT_CODES, exitCodeFor } from '#platform/core/errors/index.js';
+export { EXIT_CODES, exitCodeFor, initPolicyArgv, setupInitCommand } from '#platform/core/errors/index.js';
 export type { ExitCode } from '#platform/core/errors/index.js';
 export { lintErrorRegistry, assertErrorRegistry } from '#platform/core/errors/index.js';
 export { mergeErrorDefinitions, ERROR_DEFINITION_FRAGMENTS } from '#platform/core/errors/index.js';
@@ -32,7 +32,7 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 export { resolveProductPaths, resolveProjectRoot, type ProjectRootPorts, type ProjectRootResolution } from '#platform/core/host/index.js';
 export { detectHostMemory, suggestMaxWorkers, calcRecommendedMaxWorkers, describeWorkerRecommendation, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type WorkerRecommendation, suggestMaxWorkersFromCapacity, getSystemProfile, assessNodeSupport, nodeEngineFloors, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type NodeSupport } from '#platform/core/host/index.js';
 export { detectEnvironment } from '#platform/core/host/index.js';
-export { readProcessFile, detectServiceManager, serviceManagerRestartCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ serviceManagerStopCommand, assertRuntimeServiceStoppable, observeUserUnit, disableUserUnit, userUnitLinks, userUnitFile, type UserUnitExec, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ServiceMainPidQuery, recordedProcessState, processExists } from '#platform/core/host/index.js';
+export { readProcessFile, detectServiceManager, serviceManagerRestartCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ serviceManagerStopCommand, assertRuntimeServiceStoppable, observeUserUnit, disableUserUnit, userUnitLinks, userUnitFile, type UserUnitExec, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ServiceMainPidQuery, recordedProcessState, processStartedAtMs, processGroupGone, processExists } from '#platform/core/host/index.js';
 export { readBuildIdentity, isSourceCheckout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type BuildIdentity } from '#platform/core/host/index.js';
 export { privateIpcRoot } from '#platform/core/host/index.js';
 export { readHostMetadata, linuxMountsAt, linuxDeviceNumber } from '#platform/core/host/index.js';
@@ -67,7 +67,7 @@ export { getConfigMetadata } from '#platform/core/config/index.js';
 export { getConfigValue } from '#platform/core/config/index.js';
 export { resolveLocalOsActorId, resolveLocalOsPrincipal, principalToActor, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ assessActorAssurance, assertActorAssurance } from '#platform/core/identity/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PrincipalEvidence, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ActorContext } from '#platform/core/identity/index.js';
-export { colorCapability, colorTier, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ shouldUseColor, stripAnsi, terminalLineEnd, terminalSafeText } from '#platform/core/output/index.js';
+export { colorCapability, colorTier, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ shouldUseColor, stripAnsi, terminalLineEnd, terminalSafeText, shellCommand, activationLine, type WorkerActivationOutcome } from '#platform/core/output/index.js';
 export { terminalRecordText, formatValue, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ formatTable, formatStatus, readMemoryKnowledge } from '#platform/core/output/index.js';
 export { emit, createEmitter } from '#platform/core/output/index.js';
 export type { OutputSink, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EmitOptions } from '#platform/core/output/index.js';
@@ -78,7 +78,7 @@ export { CORE_TURN_ASSURANCE_REFERENCE, getConfigFieldDefault, CONFIG_FIELDS, CO
 export { mergeConfigFields } from '#platform/core/config-fields/index.js';
 export type { ResourceObservationSettings } from '#platform/core/config-fields/index.js';
 export { RESOURCE_OBSERVATION_SETTINGS } from '#platform/core/config-fields/index.js';
-export { resolveProductLayout, productResourcePath, productDataRootIgnorePath, PRODUCT_DATA_ROOT_IGNORE, LayoutError } from '#platform/core/host/index.js';
+export { resolveProductLayout, productResourcePath, setupInitStep, productDataRootIgnorePath, PRODUCT_DATA_ROOT_IGNORE, LayoutError } from '#platform/core/host/index.js';
 export type { ProductLayout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ProductLayoutInput, ProductResource } from '#platform/core/host/index.js';
 export type { SecretResolver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolution } from '#platform/core/config/index.js';
 export { inspectProductLayout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ProductPathInspection } from '#platform/core/host/index.js';

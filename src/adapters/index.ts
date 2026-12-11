@@ -60,7 +60,7 @@ export type { NativeJsonHttpAuthentication } from '#adapters/core/provider-http-
 
 export { createBoundedMcpTransport, mcpToolDeliveryCapacityForProbe } from '#adapters/core/mcp-transport/index.js';
 export { compileNativeCodingDockerProfile, nativeCodingInvocationSchema, NativeCodingProfileError, assertNativeWorkerBinding,
-  nativeCliIdSchema, createNativeCodingTemplate, nativeWorkerEffortCapability, bindNativeWorkerEffort, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NATIVE_CODING_TEMPLATE_ADAPTER, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeCodingTemplateBase, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit, NATIVE_PROMPT_LIMITS } from '#adapters/core/native-coding/index.js';
+  nativeCliIdSchema, createNativeCodingTemplate, rebindNativeCodingTemplate, nativeWorkerEffortCapability, bindNativeWorkerEffort, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NATIVE_CODING_TEMPLATE_ADAPTER, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeCodingTemplateBase, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit, NATIVE_PROMPT_LIMITS } from '#adapters/core/native-coding/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NativeCodingInvocation } from '#adapters/core/native-coding/index.js';
 export { detectNativeCliVersion } from '#adapters/core/native-coding/index.js';
 export { nativeCodingEnvironmentProbes, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ContainerProbeRunner } from '#adapters/core/native-coding/index.js';

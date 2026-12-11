@@ -135,7 +135,7 @@ export function footerText(unit: FooterUnit, labels: AssistantRenderLabels, sepa
   if (unit.context?.windowTokens) parts.push(fillTemplate(labels.context, { approx: unit.context.quality === 'upper-bound' ? '~' : '',
     percent: Math.min(999, Math.ceil(unit.context.promptTokens * 100 / unit.context.windowTokens)), window: formatContextTokens(unit.context.windowTokens, labels.locale) }));
   if (unit.finish === 'cancelled') parts.push(unit.cancelledDuring ? (labels.cancelledDuring ?? NEUTRAL_CANCELLED_DURING)[unit.cancelledDuring] : labels.cancelled);
-  if (unit.finish === 'error') parts.push(labels.failed);
+  if (unit.finish === 'error' && !unit.planRefused) parts.push(labels.failed); // B7 F3: a plan's refusal is explained by its note, not as a stream error
   return parts.join(` ${separator} `);
 }
 
@@ -203,7 +203,7 @@ function UnitBody({ unit, labels, groupView, width }: { readonly unit: Assistant
         {unit.finish === 'error' && providerRejectionHint(unit.note, labels) ? <Text {...palette.error} wrap="wrap">{providerRejectionHint(unit.note, labels)}</Text> : null}
         {unit.note ? <Text {...(unit.finish === 'error' ? palette.error : palette.muted)} wrap="wrap">{unit.note}</Text> : null}
         {!unit.note && unit.cancelledDuring === 'compaction' ? <Text {...palette.muted} wrap="wrap">{labels.compactionCancelled ?? NEUTRAL_COMPACTION_CANCELLED}</Text> : null}
-        <Text {...(unit.finish === 'error' ? palette.error : palette.muted)} wrap="truncate-end">{footerText(unit, labels, glyphs.separator)}</Text>
+        <Text {...(unit.finish === 'error' && !unit.planRefused ? palette.error : palette.muted)} wrap="truncate-end">{footerText(unit, labels, glyphs.separator)}</Text>
       </Box>
     );
   }

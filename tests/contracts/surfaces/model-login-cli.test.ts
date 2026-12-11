@@ -280,7 +280,10 @@ it('the person sees the exact dir on a card first, then the outcome (kind and pl
   expect(await modelsCommand(['models', 'login', '--connection', 'codex-cli-subscription'], { root: codex.root, env: codex.env, stdin: tty(), stdout: out.sink,
     ...handler([], { configDir: DIR, owned: true, exit: 'completed', signedIn: true, authMethod: 'chatgpt', subscriptionType: null }) } as never)).toBeUndefined();
   expect(card.asked.map(request => request.title)).toEqual(['Sign the Brain in for codex-cli-subscription?']);
-  expect(out.text()).toContain('Signed in: chatgpt. Connect the Brain with `deckent models connect --connection codex-cli-subscription ...`');
+  expect(out.text()).toContain('Signed in: chatgpt. Connect it with `deckent models connect --connection codex-cli-subscription` in this project'); expect(out.text()).not.toContain(' ...`'); // walk A4: no `...`
+  // In /provider the connect follows in the same window: the signed-in line names no connect step at all.
+  const signedIn = { configDir: DIR, owned: true, exit: 'completed', signedIn: true, authMethod: 'chatgpt', subscriptionType: null } as const;
+  expect(renderHeadlessLogin(signedIn as never, 'en', 'codex-cli-subscription', false, true)).toContain('Signed in: chatgpt.'); expect(renderHeadlessLogin(signedIn as never, 'en', 'codex-cli-subscription', false, true)).not.toContain('deckent models connect');
   expect(`${card.asked[0]!.body!.join('\n')}\n${out.text()}`).not.toMatch(/Claude/u);
 });
 it('a stopped or unfinished sign-in says so and exits 1; another dir is named as the person\'s own', () => {

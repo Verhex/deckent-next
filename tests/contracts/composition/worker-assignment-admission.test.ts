@@ -65,7 +65,8 @@ it('feature work with no listed model active in the scope is refused naming ever
   const f = await seeded();
   // feature → standard: Opus is registered but not active here; the Codex and Cursor channels are not in this ledger at all.
   await expect(createRun(f.project, run('feature-none'), f.options)).rejects.toMatchObject({ code: 'WORKER_ASSIGNMENT_NONE', params: expect.objectContaining({ taskId: 't',
-    workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; codex-cli-subscription/gpt-6.1-sol: WORKER_CHANNEL_NOT_ACTIVE; '
+    workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; codex-cli-subscription/gpt-6.2-sol: WORKER_CHANNEL_NOT_ACTIVE; '
+      + 'codex-cli-subscription/gpt-6.1-sol: WORKER_CHANNEL_NOT_ACTIVE; '
       + 'cursor-cli-subscription/claude-opus-5-thinking-high: WORKER_CHANNEL_NOT_ACTIVE' }) });
   expect(f.runs()).toBe(0);
 });
@@ -76,7 +77,7 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   const task = f.execution('small');
   expect(readWorkerModelPin(task.profile.parameters)!.pin).toEqual({ channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] });
   expect(isNativeCliWorkerProfile(task.profile as never)).toBe(true); // the tokenless worker on the person's login, never a Docker profile
-  expect(task.assignment).toMatchObject({ workClass: 'small', workClassRevision: 'work-classes-2026-11-09', candidatePolicy: { id: 'light', version: 2 }, candidateIndex: 0,
+  expect(task.assignment).toMatchObject({ workClass: 'small', workClassRevision: 'work-classes-2026-12-06', candidatePolicy: { id: 'light', version: 2 }, candidateIndex: 0,
     modelId: 'claude-sonnet-5-5', effort: { level: null, source: 'cli-default' }, skipped: [] });
   const replay = await createRun(f.project, run('small', 'small'), f.options);
   expect(replay.admission).toEqual(created.admission); expect(f.runs()).toBe(1);

@@ -114,12 +114,24 @@ it('F2-7: a bridged Deckent tool keeps its own class (edit counts as a changed f
   const bridge = new Map([['mcp__deckent__edit_file', 'edit'], ['mcp__deckent__run_shell', 'shell']]), state = createNormalizerState([], 0, undefined, bridge);
   const claude = [{ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'mcp__deckent__edit_file', input: { path: 'notlar.txt' } },
     { type: 'tool_use', id: 't2', name: 'mcp__deckent__run_shell', input: { command: 'tail -n 1 notlar.txt' } }, { type: 'tool_use', id: 't3', name: 'mcp__other__edit_file', input: {} }] } }];
-  const codex = [{ type: 'item.completed', item: { id: 'c1', type: 'mcp_tool_call', server: 'deckent', tool: 'edit_file', arguments: { path: 'b.md' }, status: 'completed' } }];
-  const events = [...claude.flatMap(line => normalizeClaudeLine(JSON.stringify(line), state, 1)), ...codex.flatMap(line => normalizeCodexLine(JSON.stringify(line), state, createCodexState(), 2))]
+  // B5 item 2: a failed bridged call keeps the CLI's own first line as its bounded reason; Claude's is_error content the same; none: no reason.
+  const codex = [{ type: 'item.completed', item: { id: 'c1', type: 'mcp_tool_call', server: 'deckent', tool: 'edit_file', arguments: { path: 'b.md' }, status: 'completed' } },
+    { type: 'item.completed', item: { id: 'c2', type: 'mcp_tool_call', server: 'deckent', tool: 'edit_file', arguments: { path: 'c.md' }, status: 'failed',
+      result: { content: [{ type: 'text', text: '[deckent] write_file: error=parent-not-found\nmore' }] } } },
+    { type: 'item.completed', item: { id: 'c3', type: 'mcp_tool_call', server: 'deckent', tool: 'edit_file', arguments: { path: 'd.md' }, status: 'failed' } }];
+  const claudeResult = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: '[deckent] edit_file: error=denied' },
+    { type: 'tool_result', tool_use_id: 't2', is_error: true, content: 'raw tool output, never kept' }] } };
+  const events = [...[...claude, claudeResult].flatMap(line => normalizeClaudeLine(JSON.stringify(line), state, 1)), ...codex.flatMap(line => normalizeCodexLine(JSON.stringify(line), state, createCodexState(), 2))]
     .map(event => workerEventSchema.parse(event)) as WorkerEvent[];
   expect(events.filter(event => event.kind === 'tool.call').map(event => event.kind === 'tool.call' && [event.toolClass, event.target, event.detail]))
-    .toEqual([['edit', 'notlar.txt', null], ['shell', null, 'tail -n 1 notlar.txt'], ['network', null, null], ['edit', 'b.md', null]]);
-  expect(summarizeWorkerEvents(events).filesTouched).toEqual(['b.md', 'notlar.txt']);
+    .toEqual([['edit', 'notlar.txt', null], ['shell', null, 'tail -n 1 notlar.txt'], ['network', null, null], ['edit', 'b.md', null], ['edit', 'c.md', null], ['edit', 'd.md', null]]);
+  expect(summarizeWorkerEvents(events)).toMatchObject({ filesTouched: ['b.md', 'c.md', 'd.md', 'notlar.txt'], toolErrors: 4,
+    toolErrorReasons: ['[deckent] edit_file: error=denied', '[deckent] write_file: error=parent-not-found'] });
+  expect(JSON.stringify(events)).not.toContain('raw tool output');
+  // REVISE 4019 e: a tool.result with its `reason` is its own published shape (v5); one without stays v1, so its bytes are unchanged.
+  expect(events.filter(event => event.kind === 'tool.result').map(event => [event.schemaVersion, 'reason' in event])).toEqual([[5, true], [1, false], [1, false], [5, true], [1, false]]);
+  const result = { schemaVersion: 1, sequence: 1, atMs: 0, kind: 'tool.result', toolId: 't', status: 'error', bytes: 0 };
+  expect([result, { ...result, reason: 'r' }, { ...result, schemaVersion: 5 }, { ...result, schemaVersion: 5, reason: 'r' }].map(event => workerEventSchema.safeParse(event).success)).toEqual([true, false, false, true]);
 });
 
 it('keeps secrets out of every Codex-derived field, never turns unknown status into success, and survives malformed input (Astra 2066)', () => {

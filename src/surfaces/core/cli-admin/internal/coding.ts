@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
-import { affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
+import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
@@ -72,17 +72,41 @@ function preparationShape(input: unknown, locale: Locale): void {
 
 /** The connection binding a coding profile names (a v2 template's `worker`, a connected worker's wrapper `binding`): one reader for list and template. */
 const workerBinding = (profile: ExecutionProfileDefinition | undefined) => (profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID
-  ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data?.binding : profile?.parameters['worker']) as { profileDigest?: string; connectionId?: string } | undefined;
+  ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data?.binding : profile?.parameters['worker']) as { profileDigest?: string; connectionId?: string; protocolFamily?: string;
+    definition?: { ownerUid?: unknown; configDir?: unknown; executable?: unknown; sourceBinding?: { scopeId?: unknown } } } | undefined;
+/** The login a binding or profile runs on (owner uid, login dir, executable): the rule a Run's pin uses to find the login's current profile. */
+const loginOf = (definition: unknown) => { const value = definition as { ownerUid?: unknown; configDir?: unknown; executable?: unknown } | null | undefined;
+  return value ? JSON.stringify([value.ownerUid, value.configDir, value.executable]) : null; };
 /** The coding profiles task kinds run on: kind, profile, provider and CLI pin, image. Read from the admission registry only. */
-function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly Connection[]) {
+/** The connected profiles whose catalog binding is the current declared one (the resolver's catalog check), read once for a listing. */
+/** A profile's identity is the pair (scope, id). */
+const scopedKey = (row: Pick<Connection, 'scopeId' | 'id'>) => JSON.stringify([row.scopeId, row.id]);
+async function currentlyBound(config: DeckentConfig, connections: readonly Connection[]): Promise<ReadonlySet<string>> {
+  const catalog = new ModelBindingApplication({ read: async () => config.provider_catalog });
+  const bound = await Promise.all(connections.map(row => catalog.inspect(row.reference).then(found => found.status === 'declared' && found.binding.digest === row.bindingDigest, () => false)));
+  return new Set(connections.filter((_, index) => bound[index]).map(scopedKey));
+}
+/** `labels` (optional): each kind's connection as people see it: the resolved profile's CLI · model, or only the login (CLI · login dir) when no
+ * single profile is provable; never another scope's profile picked by its id alone. */
+function codingProfiles(config: DeckentConfig, pins: Pins, connections: readonly Connection[], bound: ReadonlySet<string> = new Set(),
+  labels?: Readonly<{ cli: CliOf; into: Map<string, string> }>) {
   const registry = executionRegistrySchema.safeParse(config.admission?.registry);
   if (!registry.success) return [];
   const byDigest = new Map(connections.map(row => [modelInvocationProfileDigest(row), row]));
   return registry.data.kinds.map(kind => {
     const profile = registry.data.profiles.find(row => row.id === kind.profile.id && row.version === kind.profile.version);
     const worker = workerBinding(profile);
-    const connection = worker ? (worker.profileDigest ? byDigest.get(worker.profileDigest)?.id : undefined) ?? worker.connectionId ?? null : null;
+    // A binding older than its login's current profile still runs on that login (the Run pins it). It names that profile only when exactly one
+    // is provable: the binding's scope, the headless adapter, its family and login, and a current catalog binding; else only the login identity.
+    const scope = worker?.definition?.sourceBinding?.scopeId;
+    const sameLogin = worker ? connections.filter(row => bound.has(scopedKey(row)) && row.scopeId === scope && row.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
+      && row.protocol.family === worker.protocolFamily && loginOf(row.adapter.definition) === loginOf(worker.definition)) : [];
+    const resolved = worker ? (worker.profileDigest ? byDigest.get(worker.profileDigest) : undefined) ?? (sameLogin.length === 1 ? sameLogin[0] : undefined) : undefined;
+    const connection = worker ? resolved?.id ?? worker.connectionId ?? null : null;
     const pin = pins.find(item => item.profile.id === kind.profile.id && item.profile.version === kind.profile.version);
+    const login = typeof worker?.definition?.configDir === 'string' ? worker.definition.configDir : null;
+    // The CLI only: its model is the binding's anchor, not what workers run on (the scope's active worker models, listed under the table).
+    if (labels && worker) labels.into.set(kind.kind, resolved ? labels.cli(resolved) ?? resolved.reference.providerId : login ? `${pin?.provider ?? '-'} · ${login}` : '-');
     return { kind: kind.kind, profile: { id: kind.profile.id, version: kind.profile.version }, provider: pin?.provider ?? null, cliVersion: pin?.cliVersion ?? null,
       imageId: worker ? null : pin?.imageId ?? null, runtime: worker ? 'subscription' as const : 'container' as const, connection };
   });
@@ -93,9 +117,14 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env, heal: false };
   const config = await loadConfig(root, options);
   const workerKinds = await context.inspectWorkerKinds?.(root, options);
-  const all = configuredInvocationProfiles(config), profiles = codingProfiles(config, affectedToolchainProfiles(config), all), configured = config.execution?.docker?.imageId ?? null;
+  const all = configuredInvocationProfiles(config), labels = new Map<string, string>();
+  const profiles = codingProfiles(config, affectedToolchainProfiles(config), all, await currentlyBound(config, all), { cli: cliOf(context), into: labels }), configured = config.execution?.docker?.imageId ?? null;
   const scopeId = (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
   const pool = await assessPoolReadiness(root, context, options, config.admission, scopeId);
+  // The same source and wording as the /setup coding card: the scope's allowed channels' active models, the activation worker admission enforces.
+  const catalog = scopeId ? await context.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null) : null;
+  const activeWorkerModels = catalog ? catalog.channels.filter(channel => channel.access === 'allowed')
+    .flatMap(channel => channel.activation?.state !== 'active' ? [] : channel.models.filter(model => model.activation?.state === 'active').map(model => `${channel.channelId}/${model.modelId}`)) : null;
   // The configured image runs none of the admitted CLIs: `coding template` without `--image` would find no toolchain there.
   const subscriptions: { profile: Connection; governedUse: 'outside-installation' | 'unverified' | undefined }[] = [];
   for (const profile of all.filter(row => row.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID)) {
@@ -109,7 +138,6 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const unused = configured !== null && profiles.some(row => row.runtime === 'container' && row.provider) && !profiles.some(row => row.imageId === configured);
   emit({ schemaVersion: 1 as const, profiles, connections, configuredImageId: configured, workerKinds: workerKinds ?? null,
     ...(missingPool ? { poolStatus: pool.status } : {}) }, { ...sinksOf(context), json: flags.has('--json'), render: data => {
-    const label = (id: string | null) => connectionLabel(cliOf(context), all.find(row => row.id === id));
     const available = t('coding.connections', { connections: subscriptions.map(({ profile }) => connectionLabel(cliOf(context), profile)).join(', ') || '-' }, locale);
     const limits = subscriptions.flatMap(({ profile, governedUse }) => {
       if (!governedUse) return [];
@@ -122,8 +150,9 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
     if (!data.profiles.length) return [t('clisetup.coding.none', {}, locale), available, ...limits].join('\n');
     const columns = t('coding.columns', {}, locale).split('|').map((header, index) => ({ header, shrink: index === 1 }));
     return [t('clisetup.coding.title', { count: data.profiles.length }, locale),
-      renderCliTable(columns, data.profiles.map(row => [row.kind, `${row.profile.id}@${row.profile.version}`, row.provider ?? '-', row.cliVersion ?? '-', shortImage(row.imageId), runtimeLabel(row.runtime === 'subscription', locale), row.connection ? label(row.connection) : '-']),
+      renderCliTable(columns, data.profiles.map(row => [row.kind, `${row.profile.id}@${row.profile.version}`, row.provider ?? '-', row.cliVersion ?? '-', shortImage(row.imageId), runtimeLabel(row.runtime === 'subscription', locale), labels.get(row.kind) ?? '-']),
         cliTableStyle(context)),
+      ...(activeWorkerModels && data.profiles.some(row => row.runtime === 'subscription') ? [t('setup.work.kindSubscription', { active: activeWorkerModels.join(', ') || '—' }, locale)] : []),
       t('clisetup.coding.configuredImage', { image: shortImage(configured) }, locale), ...(unused ? [t('clisetup.coding.imageUnused', {}, locale)] : []),
       ...(data.workerKinds ?? []).flatMap(row => row.notRunnable ? [t('worker.kind.docker-login-closed', { kind: row.kind }, locale), ...(row.rebind ? [t('worker.kind.rebind', { kind: row.kind }, locale)] : [])] // owner 114, as doctor
         : row.reason ? [row.reason === 'image-missing' ? t('worker.kind.image-missing', { kind: row.kind }, locale) : t('worker.kind.image-unverified', { kind: row.kind }, locale),
@@ -135,7 +164,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
 type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; apply: boolean; digest?: string };
 export type CodingTemplateHandler = (root: string, input: TemplateRequest,
   options: ConfigLoadOptions) => Promise<{ status: 'preview' | 'applied' | 'unchanged'; profile: ExecutionProfileDefinition; kind: unknown;
-    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown }>;
+    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 type TemplateResult = Awaited<ReturnType<CodingTemplateHandler>>;
 type DependencyDigests = Readonly<{ listDigest: string; lockfileDigest: string }>;
 type PreparedDependencies = { kind: 'prepared'; written?: string; project: string; workTarget: string; platform: string; layout: typeof NATIVE_NODE_DEPENDENCY_LAYOUT;
@@ -283,6 +312,8 @@ async function template(context: AdminCommandContext, root: string, env: NodeJS.
   request: TemplateRequest, locale: Locale): Promise<TemplateResult> {
   try { return await context.configureCodingTemplate!(root, request, { env, heal: false }); }
   catch (error) {
+    if (isCodedError(error, 'EXECUTION_NOT_CONFIGURED') && error.params?.['reason'] === 'git-missing')
+      throw ErrorRegistry.createError(error.code, { cause: error, locale, suggestion: t('setup.execution.gitMissingNext', {}, locale) });
     if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD') && error.params?.['reason'] === 'coding-template-proposal-changed') {
       throw ErrorRegistry.createError(error.code, { cause: error, locale, suggestion: t('clisetup.coding.card.changed', {}, locale) });
     }
@@ -300,7 +331,7 @@ function unadmittedImage(error: unknown, config: DeckentConfig, request: { provi
     images: images.map(image => imageLabel(image, pins, request.provider)).join('; '), kind: request.kind, admitted: images[0]! } });
 }
 const output = (result: TemplateResult) => ({ schemaVersion: 1 as const, status: result.status, profile: result.profile, kind: result.kind,
-  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write });
+  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) });
 function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf): string[] {
   const parameters = value.profile.parameters as { docker?: { imageId?: string }; invocation?: { provider?: string; cliVersion?: string; discovery?: { mode?: string } } };
   const worker = workerBinding(value.profile);
@@ -315,7 +346,9 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
     ...(discovery === 'disabled' ? [t('clisetup.coding.result.discovery.disabled', {}, locale)]
       : discovery === 'repository' ? [t('clisetup.coding.result.discovery.repository', {}, locale)] : []),
     ...(dependencies ? [t('coding.dependencies.template', { ...NATIVE_NODE_DEPENDENCY_LAYOUT, target: config.execution?.workTargets?.targets[0]?.path ?? '.' }, locale)] : []),
-    t('clisetup.coding.result.registry', { revision: value.registryRevision }, locale)];
+    t('clisetup.coding.result.registry', { revision: value.registryRevision }, locale),
+    ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : []),
+    ...(value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? [activationLine(value.workerActivation, locale)] : [])];
 }
 function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean): string {
   const head = value.status === 'preview' ? t('cli.coding.template.preview', {}, locale)

@@ -1,6 +1,6 @@
 import { messageText, t, type Locale, type OutputSink } from '#platform/index.js';
 import type { InfoChip, InfoChipState, InfoSection, InfoView } from '#surfaces/core/terminal-window/index.js';
-import { doctorHealthText, filesystemIdentityText, type InstallationBindingReport } from '#surfaces/core/doctor/index.js';
+import { doctorHealthText, doctorWorkerBlocked, filesystemIdentityText, personalCustodyCheck, type DoctorRenderInput, type InstallationBindingReport } from '#surfaces/core/doctor/index.js';
 
 /** `/doctor`: the very report `deckent doctor` prints, captured as lines (`run` is the CLI's own doctor command writing to this sink). */
 export async function doctorLines(run: (sink: OutputSink) => Promise<void>): Promise<readonly string[]> {
@@ -19,9 +19,9 @@ async function capture(run: (sink: OutputSink) => Promise<void>): Promise<string
 
 /** The fields of `deckent doctor --json` (schema 2) the window reads; every field is optional here and checked before use. */
 type DoctorJson = Partial<Readonly<{ schemaVersion: number; scope: string; platform: string; status: string;
-  summary: Readonly<{ ok: number; check: number; failed: number; untested: number; checks?: readonly { id?: string; text: string; next?: string }[] }>;
+  summary: Readonly<{ ok: number; check: number; failed: number; untested: number; checks?: readonly { id?: string; state?: string; text: string; next?: string }[] }>;
   host: Readonly<{ cpuCores: number; totalMemMB: number; recommendedMaxWorkers: number }>; company: Readonly<{ companyId: string }>; principal: Readonly<{ id: string }>;
-  secretStore: Readonly<{ backend: string; status: string; code?: string | null }> | null; serviceConfig: string | null;
+  secretStore: DoctorRenderInput['secretStore']; serviceConfig: string | null;
   imageRefresh: Readonly<{ status: string; reason: string | null; imageVersion: string | null }> | null;
   installationBinding: InstallationBindingReport | null;
   poolReadiness: Readonly<{ status: string; code?: string | null }> | null;
@@ -63,13 +63,16 @@ export async function doctorView(locale: Locale, report: ((sink: OutputSink) => 
       { key: t('terminal.info.doctor.key.company', {}, locale), value: !data.company || data.company.companyId === 'default' ? t('terminal.info.doctor.companyDefault', {}, locale) : data.company.companyId },
       { key: t('terminal.info.doctor.key.principal', {}, locale), value: t('terminal.info.doctor.principalValue', {}, locale), ...(data.principal ? { id: data.principal.id } : {}) }] });
     if (data.secretStore) {
-      const ready = data.secretStore.status === 'ready';
+      const ready = data.secretStore.status === 'ready', personal = personalCustodyCheck(data.secretStore, locale);
       const custody = data.secretStore.backend === 'core.secret-store.env@1' ? t('doctor.secretStore.custody.env', {}, locale) : data.secretStore.backend === 'core.secret-store.file@1'
         ? t('doctor.secretStore.custody.file', {}, locale) : data.secretStore.backend === 'core.secret-store.encrypted-file@1' ? t('doctor.secretStore.custody.encryptedFile', {}, locale) : null;
       sections.push({ title: t('terminal.info.doctor.section.secrets', {}, locale), chip: chip(ready ? 'ok' : 'fail'), rows: [
         { key: t('terminal.info.doctor.key.state', {}, locale), value: ready ? t('terminal.info.doctor.secrets.ready', {}, locale) : t('terminal.info.doctor.secrets.unavailable', {}, locale),
           ...(data.secretStore.code ? { chip: { state: 'fail' as const, text: data.secretStore.code } } : {}) },
-        { key: t('terminal.info.doctor.key.backend', {}, locale), value: data.secretStore.backend, muted: true }], ...(custody ? { notes: [custody.trim()] } : {}) });
+        { key: t('terminal.info.doctor.key.backend', {}, locale), value: data.secretStore.backend, muted: true }],
+        // B2: the same ChatGPT sign-in custody row as `deckent doctor` (a refusal names its folder, mode and next step).
+        ...(personal && personal.state !== 'ok' ? { items: [{ text: [personal.text, personal.next].filter(Boolean).join(' · '), chip: { state: personal.state === 'warning' ? 'warn' as const : 'neutral' as const, text: personal.state === 'warning' ? t('terminal.info.chip.check', {}, locale) : t('terminal.info.chip.unknown', {}, locale) } }] } : {}),
+        ...(custody ? { notes: [custody.trim()] } : {}) });
     }
     if (data.serviceConfig) {
       const state: InfoChipState = data.serviceConfig === 'current' ? 'ok' : data.serviceConfig === 'stale' ? 'warn' : 'neutral';
@@ -125,8 +128,10 @@ export async function doctorView(locale: Locale, report: ((sink: OutputSink) => 
   const hasTotals = totals && [totals.ok, totals.check, totals.failed, totals.untested].every(value => Number.isSafeInteger(value) && value >= 0);
   const noPool = data?.poolReadiness?.status === 'unconfigured' || data?.poolReadiness?.status === 'missing';
   const nameInstallation = noPool && Boolean(totals?.checks?.some(check => check.id === 'work.firstWorker'));
-  const verdict = data?.status === 'ready' || data?.status === 'degraded' ? doctorHealthText(data.status === 'degraded', locale, nameInstallation) : null;
-  const untested = hasTotals && totals.untested ? t('doctor.summary.untested', { n: totals.untested }, locale) : null;
+  // B2: never "ready" next to a first worker that cannot start.
+  const verdict = data?.status === 'ready' || data?.status === 'degraded' ? doctorHealthText(data.status === 'degraded' || doctorWorkerBlocked(totals?.checks ?? []), locale, nameInstallation) : null;
+  // A5 #16: the window's report has the counts, not the untested rows; it says where they are named.
+  const untested = hasTotals && totals.untested ? t('terminal.info.doctor.untestedWhere', { n: totals.untested }, locale) : null;
   if (verdict || untested) sections.unshift({ notes: [[verdict, untested].filter(Boolean).join(' · '), ...(totals?.checks ?? []).flatMap(check =>
     (noPool && check.id === 'work.firstWorker' || check.id === 'work.governedSubscription') && check.next ? [check.text, check.next] :
       [[check.text, check.next].filter(Boolean).join(' · ')])] });

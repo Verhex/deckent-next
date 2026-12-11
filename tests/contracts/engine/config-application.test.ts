@@ -8,6 +8,7 @@ import { parseModelInvocationProfile } from '#domain/index.js';
 import type { ConfigSnapshot, ConfigApprovalPort, ConfigChangeSubject } from '#engine/core/config/index.js';
 import { digestText } from '../../../src/platform/core/utils/index.js';
 import { DeckentJsonSchemaValidator, type ConfigSectionSchema } from '#platform/index.js';
+import { fixtureDockerRegistry } from '../support/execution-registry.js';
 
 const principal = { id: 'test', issuer: 'local-os', subject: 'test', assurance: 'os-user', scopeIds: ['test'] } as const;
 const command = { keyPath: 'max_workers', value: 2, principal, scopeId: 'test', commandId: 'config-test' };
@@ -33,6 +34,12 @@ describe('registry config application', () => {
   it('set produces one validated document and one value-free audit event', async () => {
     const f = fixture(); await f.app.set(command); expect(f.published()).toMatchObject({ max_workers: 2 }); expect(f.events).toHaveLength(1);
     expect(JSON.stringify(f.events)).not.toContain('"value"'); validateConfig({ ...createDefaultConfig(), ...f.published() as object });
+    // setAll: several keys of one document in one publish, one audit event each, from one context; no keys is refused.
+    const many = fixture(), { keyPath: _k, value: _v, commandId: _c, ...context } = command; void _k; void _v; void _c;
+    await many.app.setAll(context, [{ keyPath: 'max_workers', value: 3, commandId: 'config-a' }, { keyPath: 'language', value: 'tr', commandId: 'config-b' }]);
+    expect(many.published()).toMatchObject({ max_workers: 3, language: 'tr' }); expect(many.events).toHaveLength(2);
+    expect(many.events.map(event => (event as { subject: { keyPath: string; layer: string } }).subject)).toMatchObject([{ keyPath: 'max_workers', layer: 'project' }, { keyPath: 'language', layer: 'project' }]);
+    const empty = fixture(); await expect(empty.app.setAll(context, [] as never)).rejects.toMatchObject({ code: 'CONFIG_KEY_UNKNOWN' }); expect(empty.published()).toBeUndefined();
   });
   it('PROPFIX: a proposal needs an exact approval under allow, again under the write lock; ordinary writes keep allow', async () => {
     let allow = false, deny = false, withdraw = false, admissions = 0;
@@ -61,6 +68,38 @@ describe('registry config application', () => {
     const unsupported = fixture();
     await expect(unsupported.app.propose(command)).rejects.toMatchObject({ code: 'CONFIG_APPROVAL_REQUIRED' });
     expect(unsupported.published()).toBeUndefined(); expect(unsupported.events).toEqual([]);
+    // REVISE 4005: the consent-and-bindings pair never opens a registry card. Not allowed before the write: the bindings are not even built and
+    // the consent goes alone; allowed first but refused under the layer lock (the publish's own check): the consent goes alone, no card either way.
+    registerProviderConfig(); const consent = { ...command, keyPath: 'provider_invocation_profiles', value: { schemaVersion: 1, profiles: [] } };
+    const registry = { ...consent, keyPath: 'admission.registry', value: fixtureDockerRegistry(['coding']), commandId: 'config-test.bindings' };
+    for (const flip of [false, true]) {
+      let built = 0, cards = 0, publishes = 0, published: Record<string, unknown> | undefined; const events: unknown[] = [];
+      const snapshot = { document: {}, global: {}, project: {}, effective: createDefaultConfig(), digest: null, layer: 'project' as const, env: {} };
+      const pair = new ConfigApplication({ async snapshot() { return snapshot; }, async publish(input, planner) {
+        if (++publishes === 1 && flip) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
+        const plan = await planner(snapshot); published = plan.document;
+        return { keyPath: input.keyPath, layer: 'project', beforeDigest: null, afterDigest: digestText(JSON.stringify(plan.document)), backupPath: null, overridden: false };
+      } }, { approvals: { evaluate: async item => ({ decision: item.keyPath === 'admission.registry' && !flip ? 'require-approval' : 'allow', revision: 'test-policy', ruleId: 'r' }),
+        admit: async () => { cards++; return { pending: { approvalId: 'card', revision: 0, expiresAt: 1000, summary: 'card' } }; } },
+      witness: async () => undefined, async authorize() { return 'test-policy'; }, async audit(event) { events.push(event); } });
+      await expect(pair.submitConsentBindings(consent, () => { built++; return registry; })).resolves.toMatchObject({ status: 'applied', approvalId: null });
+      expect([built, cards, publishes]).toEqual(flip ? [1, 0, 2] : [0, 0, 1]);
+      expect(published).toMatchObject({ provider_invocation_profiles: consent.value }); expect(published).not.toHaveProperty('admission'); expect(events).toHaveLength(1);
+    }
+    // REVISE 4009: the consent itself needs approval (its card is approved) and the registry flips to require-approval between the batch decision and
+    // the per-key one: the registry never reaches a card; the consent goes alone under its own approval.
+    let registryReads = 0; const admitted: string[] = [];
+    const oldRegistry = fixtureDockerRegistry(['coding']), base = { admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: oldRegistry } };
+    const second = { document: base, global: {}, project: base, effective: createDefaultConfig(), digest: null, layer: 'project' as const, env: {} };
+    let secondPublished: Record<string, unknown> | undefined;
+    const approving = new ConfigApplication({ async snapshot() { return second; }, async publish(input, planner) { const plan = await planner(second); secondPublished = plan.document;
+      return { keyPath: input.keyPath, layer: 'project', beforeDigest: null, afterDigest: digestText(JSON.stringify(plan.document)), backupPath: null, overridden: false }; } },
+    { approvals: { evaluate: async item => ({ decision: item.keyPath === 'admission.registry' ? ++registryReads >= 3 ? 'require-approval' : 'allow' : 'require-approval', revision: 'test-policy', ruleId: 'r' }),
+      admit: async item => { admitted.push(item.keyPath); return { approved: { approvalId: 'consent-card', actionDigest: 'exact' } }; } },
+    witness: async () => undefined, async authorize() { return 'test-policy'; }, async audit() { /* counted by publish */ } });
+    await expect(approving.submitConsentBindings(consent, () => ({ ...registry, value: fixtureDockerRegistry(['coding', 'review']) }))).resolves.toMatchObject({ status: 'applied', approvalId: 'consent-card' });
+    expect(registryReads).toBe(3); expect(admitted.every(keyPath => keyPath === 'provider_invocation_profiles')).toBe(true);
+    expect(secondPublished).toMatchObject({ provider_invocation_profiles: consent.value, admission: { registry: oldRegistry } }); // the old registry is kept, only the consent written
   });
   it('denies unauthorized writes before audit and publication', async () => {
     const f = fixture(); const app = new ConfigApplication({ snapshot: async () => { throw Error('should not read'); }, publish: async () => { throw Error('should not publish'); } }, { authorize: async () => { throw new ConfigApplicationError('POLICY_DENIED'); }, audit: async () => { throw Error('should not audit'); } });

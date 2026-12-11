@@ -46,6 +46,6 @@ export interface NativeCliWorkerPorts {
   /** Shared K2/K3 transport composition. Deliberately receives no workspace, Docker socket or task argv. */
   driver(input: Readonly<{ binding: NativeCliWorkerBinding; tools: ToolSessionPort; model: string; system: string; user: string;
     deadlineMs: number; outputBytes: number; execution: NativeAgentExecution; effort?: WorkerEffort; maxTurns?: number;
-    onEvents?: (events: readonly WorkerEvent[]) => void }>, signal: AbortSignal): Promise<NativeCliWorkerDriver>;
+    onEvents?: (events: readonly WorkerEvent[]) => void; /** 246a: the realm launcher's pid right after spawn. */ onSpawn?: (pid: number) => void }>, signal: AbortSignal): Promise<NativeCliWorkerDriver>;
   readonly bridgeLimits: NativeToolBridgeLimits;
 }

@@ -78,6 +78,17 @@ export function createNativeCodingTemplate(limits: unknown, invocation: unknown,
   return profile;
 }
 
+/** Owner 2026-12-06: the same template with only its connection's binding moved (profile digest and definition of the same login); the
+ * Docker limits, invocation (composition included) and dependency layout stay byte for byte, and the content identity follows. */
+export function rebindNativeCodingTemplate(profile: ExecutionProfileDefinition, worker: NativeCliWorkerBinding): ExecutionProfileDefinition {
+  const current = templateParametersSchema.safeParse(profile.parameters);
+  if (!isNativeCodingTemplate(profile) || !current.success || !current.data.worker) throw new NativeCodingProfileError('NATIVE_CODING_TEMPLATE_INVALID');
+  const parameters = immutableJsonObjectSchema.parse(templateParametersSchema.parse({ ...current.data, worker }));
+  const rebound = executionProfileDefinitionSchema.parse({ ...profile, id: `native-coding-template-${createHash('sha256').update(JSON.stringify(parameters)).digest('hex')}`, version: 1, parameters });
+  nativeCodingTemplateBase(rebound);
+  return rebound;
+}
+
 /** Deterministic scope text: one repository path per line, in the author's order. A hand-prepared profile with this text is identical. */
 const renderWorkScope = (paths: readonly string[]) => paths.join('\n');
 

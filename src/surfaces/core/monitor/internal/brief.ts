@@ -9,10 +9,10 @@ const MEMORY_PART = /^memory-[a-f0-9]{16}$/u;
 const short = (text: string) => text.replace(/[0-9a-f]{32,}/giu, hex => hex.slice(0, 8));
 /** PRE-1 B3: an `accepted` verdict names what it rests on (one shared label); callers that print it separately skip theirs when this is true. */
 export const briefQualifiesAcceptance = (task: TaskBrief | undefined, verdict: ResultBrief['evaluation']['verdict']) => verdict === 'accepted' && !!task?.criteria.length;
-export function evaluationText(task: TaskBrief | undefined, evaluation: ResultBrief['evaluation'], locale: Locale): string {
+export function evaluationText(task: TaskBrief | undefined, evaluation: ResultBrief['evaluation'], locale: Locale, report?: ResultBrief['report']): string {
   return t('monitor.human.evaluation', { verdict: verdictLabel(evaluation.verdict, locale) }, locale)
     + (briefQualifiesAcceptance(task, evaluation.verdict) ? ` · ${acceptanceEvidenceQualifier(task!.criteria.map(row => row.evaluator), locale)}` : '')
-    + (evaluation.reason ? ` · ${notAcceptedLabel(evaluation.reason, locale)}` : '');
+    + (evaluation.reason ? ` · ${notAcceptedLabel(evaluation.reason, locale, report)}` : '');
 }
 /** The worker's own final report as claim lines (worker detail, run inspect and the transcript view; F2-6: never the raw JSON in human text). */
 export function reportClaimLines(report: WorkerFinalReport, openIssues: readonly string[] | null | undefined, locale: Locale): string[] {
@@ -33,7 +33,7 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
       t('monitor.brief.acceptance', { value: task.acceptance ? safe(task.acceptance) : missing }, locale),
       t('monitor.brief.profile', { value: task.profile ? short(`${safe(task.profile.id)}@${task.profile.version}`) : missing }, locale),
       t('monitor.brief.model', { value: task.model ? `${safe(task.model.channelId)}/${safe(task.model.modelId)}` : missing }, locale),
-      t('monitor.brief.effort', { value: task.effort ? safe(task.effort) : missing }, locale),
+      task.effort ? t('monitor.brief.effort', { value: safe(task.effort) }, locale) : t('monitor.brief.effortDefault', {}, locale), // B4 F5: none requested is not a missing record
       t('monitor.brief.context', { value: task.contextRefs.length ? task.contextRefs.map(ref => short(`${safe(ref.id)}@${ref.version} (${ref.sha256})`)).join(', ') : missing }, locale));
     // S4B-5: the memory part frozen at admission (only when one was sent), recognised by the id admission gives it (a template's own part could share the prefix).
     const memory = task.contextRefs.filter(ref => MEMORY_PART.test(ref.id));
@@ -41,13 +41,14 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
     for (const criterion of task.criteria) lines.push(t('monitor.brief.criterion', { id: safe(criterion.id), value: safe(criterion.description), evaluator: `${safe(criterion.evaluator.id)}@${criterion.evaluator.version}` }, locale));
   }
   if (result) {
-    lines.push(evaluationText(task, result.evaluation, locale));
+    lines.push(evaluationText(task, result.evaluation, locale, result.report));
     const report = result.report?.status === 'reported' ? result.report.report : null;
     if (report) lines.push(...reportClaimLines(report, result.openIssues, locale));
-    else {
-      lines.push(t('monitor.human.reportMissing', {}, locale), t('monitor.brief.openIssues', { value: missing }, locale));
-    }
-    const receipts = result.runDelivery?.receipts ?? (result.runDelivery ? [result.runDelivery] : []);
+    // F-W5: no report record yet while the task is not evaluated is a Run still working, not a missing or unreadable report.
+    else if (!result.report && (result.evaluation.verdict === null || result.evaluation.verdict === 'pending')) lines.push(t('monitor.human.reportPending', {}, locale));
+    else lines.push(t('monitor.human.reportMissing', {}, locale), t('monitor.brief.openIssues', { value: missing }, locale));
+    // A5 #16, B4 F5: the settled delivery once: the latest receipt by stage (the aggregate), not the candidate step it came through.
+    const receipts = result.runDelivery ? [result.runDelivery] : [], landed = ['delivered', 'adopted'].includes(result.runDelivery?.state ?? '');
     for (const receipt of receipts) lines.push(t('monitor.brief.runReceipt', { state: deliveryLabel(receipt.state, locale), command: receipt.commandId ? short(safe(receipt.commandId)) : missing,
       target: receipt.targetRef ? short(safe(receipt.targetRef)) : missing, commit: receipt.commit ? short(receipt.commit) : missing }, locale));
     if (result.failedTests) {
@@ -55,10 +56,11 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
       if (result.failedTests.count > result.failedTests.names.length) lines.push(t('monitor.brief.failedTestsMore', { more: result.failedTests.count - result.failedTests.names.length }, locale));
     }
     const outlook = result.deliveryOutlook === 'none' ? t('monitor.brief.deliveryNone', {}, locale) : result.deliveryOutlook === 'patch-not-prepared' ? t('monitor.brief.deliveryPatchNotPrepared', {}, locale)
-      : result.deliveryOutlook === 'awaiting-delivery' && result.setAside ? t('monitor.brief.deliverySetAside', ids ? { scope: safe(ids.scope), run: safe(ids.run), task: safe(ids.task) } : { scope: '<scope>', run: '<run>', task: '<task>' }, locale)
-      : result.deliveryOutlook === 'awaiting-delivery' ? t('monitor.brief.deliveryAwaiting', {}, locale) : null;
+      : result.deliveryOutlook === 'awaiting-delivery' && result.setAside ? t('monitor.brief.deliverySetAside', ids ? { scope: safe(ids.scope), run: short(safe(ids.run)), task: safe(ids.task) } : { scope: '<scope>', run: '<run>', task: '<task>' }, locale)
+      // A4: an accepted, undelivered result names /deliver and a filled read-only review command (the CLI delivery itself takes three id-chained steps).
+      : result.deliveryOutlook === 'awaiting-delivery' ? (ids ? t('monitor.brief.deliveryAwaitingNext', { scope: safe(ids.scope), run: short(safe(ids.run)), task: safe(ids.task) }, locale) : t('monitor.brief.deliveryAwaiting', {}, locale)) : null;
     if (result.dismissalUnread && !receipts.length) lines.push(t('monitor.brief.dismissalUnread', { code: result.dismissalUnread }, locale));
-    lines.push(receipts.length ? t('monitor.brief.attribution', {}, locale) : outlook ?? t('monitor.brief.deliveryMissing', {}, locale));
+    lines.push(landed ? t('monitor.brief.attributionLanded', {}, locale) : receipts.length ? t('monitor.brief.attribution', {}, locale) : outlook ?? t('monitor.brief.deliveryMissing', {}, locale));
   }
   return lines;
 }

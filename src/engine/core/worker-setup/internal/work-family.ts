@@ -17,7 +17,7 @@ export const workFactsSchema = z.strictObject({ execution: z.boolean(), registry
 export const WORK_PROVIDERS: readonly string[] = nativeCliIds;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const WORK_DEFAULTS = Object.freeze({ kind: defaults.kind, poolId: defaults.pool, executionSlots: defaults.executionSlots, inFlightSlots: defaults.inFlightSlots });
 const reason = (code: string, params: Record<string, string | number> = {}) => ({ code: `setup.work.${code}`, params });
-function activeModelNames(models: readonly string[] = []): string {
+export function activeModelNames(models: readonly string[] = []): string {
   const names = models.join(', '), suffix = ', …';
   if (names.length <= SETUP_MESSAGE_PARAMETER_MAX_LENGTH) return names || '—';
   return `${names.slice(0, SETUP_MESSAGE_PARAMETER_MAX_LENGTH - suffix.length).replace(/, [^,]*$/u, '')}${suffix}`;

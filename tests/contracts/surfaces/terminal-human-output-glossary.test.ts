@@ -6,8 +6,9 @@ import { MESSAGE_REGISTRY } from '#platform/index.js';
 describe('Turkish glossary in terminal and monitor catalogs', () => {
   const catalog = MESSAGE_REGISTRY.catalogs.tr;
   const swept = Object.entries(catalog).filter(([key]) => /^(terminal|monitor)\./u.test(key) && !/^terminal\.(approval|cancel)\./u.test(key));
-  // Placeholders, slash-command tokens and identifier-like words (`/run`, `<runId>`, `{run}`, `inspectRun`, `r:run`, `config inspection.workers`) are not prose.
-  const prose = (text: string) => text.replace(/\{[^}]*\}|<[^>]*>|`[^`]*`|\/[a-z-]+|\b\w+:\w+|\binspect\w+/gu, ' ');
+  // Placeholders, slash-command tokens, command flags and identifier-like words (`/run`, `<runId>`, `{run}`, `--run`, `inspectRun`, `r:run`,
+  // `config inspection.workers`) are not prose: a printed command line (terminal.delivery.rollbackFiles, F-W10) keeps its flags in Turkish too.
+  const prose = (text: string) => text.replace(/\{[^}]*\}|<[^>]*>|`[^`]*`|\/[a-z-]+|--[\w-]+|\b\w+:\w+|\binspect\w+/gu, ' ');
   it('uses işçi, iş and görev instead of worker, Run and Koşu', () => {
     const offenders = swept.filter(([, text]) => /\b(worker|Run|Koşu)\b/iu.test(prose(text))).map(([key]) => key);
     expect(offenders).toEqual([]);

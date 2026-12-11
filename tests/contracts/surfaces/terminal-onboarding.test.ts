@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stripVTControlCharacters } from 'node:util';
 import { onboardingSteps, settleOnboardingReady, loadOnboardingScreens, deferredOnboardingNotice, guideQuestion, FirstTaskRegistry, firstTaskIntent, firstSignedInHost, createOnboardingSession, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
 import { planSetup, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupStage } from '#engine/index.js';
+import { t } from '#platform/index.js';
 import { personEnv, unsetRunnerMarkers } from '../support/person-env.js';
 import { until, settle } from '../support/workline-harness.js';
 // M1: in-process person journeys: the runner's own markers are not this person's.
@@ -92,7 +93,81 @@ it('U4-1/U4-2/U4-3: observed first signed-in default, dynamic progress, defer/re
   try { await waitForCard(() => frame, 'Enter · Continue'); secondIn.write('\r'); expect(await choosing).toBeNull(); }
   finally { secondIn.destroy(); secondOut.destroy(); }
   expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
-
+  // Acceptance walk B 20-21: a model connected but not chosen. Continue leads to the /model chooser (handed to the Workline), never the provider list.
+  const connectedOnly = { ...observation, model: { connections: 9, selection: null } };
+  frame = ''; deferred.length = 0; current = { ...snapshot, observation: connectedOnly, plan: planSetup(connectedOnly, undefined, new SetupStageRegistry(), { phase: 'onboarding' }), modelUsable: false };
+  const thirdOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const thirdIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return thirdIn; }, ref() { return thirdIn; }, unref() { return thirdIn; } });
+  const toModel = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: thirdIn as never, stdout: thirdOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'No chat model is selected yet.'); thirdIn.write('\r'); expect(await toModel).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { thirdIn.destroy(); thirdOut.destroy(); }
+  expect(providers).toBe(1); expect(deferred).toEqual(['core:model']);
+  { // Owner 251: /setup on a finished install is one screen (no per-step walk); it keeps the uncommitted-instruction commit line (walk A5 #10).
+    // Review of the done model card continues to the /model chooser (round 7), never the provider list; Esc on the screen closes, deferring nothing.
+    // Walk A6 A1.5: the old cards on the visible screen are erased first; Esc on a reviewed card goes back to the screen (observed again), writing nothing.
+    const chosen = { ...observation, model: { connections: 9, selection: 'codex/gpt-6-luna' } }, kept = current, chosenPlan = planSetup(chosen, undefined, new SetupStageRegistry(), { phase: 'onboarding' });
+    const firstCommit: SetupStage = { id: 'coding:first-commit', namespace: 'coding', title: 'setup.coding.firstCommit.title', phase: 'onboarding', state: 'done',
+      reason: { code: 'setup.coding.firstCommit.done', params: {} }, operation: null, question: null, default: null, cli: null, autoEligible: false };
+    (counting as { uncommittedInstructions?: () => Promise<string | null> }).uncommittedInstructions = async () => 'AGENTS.md';
+    current = { ...snapshot, observation: chosen, plan: { ...chosenPlan, stages: [...chosenPlan.stages, firstCommit] }, modelUsable: true, budget: { ...snapshot.budget, needed: false } };
+    for (const keys of [['\r', '\r'], ['\r', '\u001b', '\u001b']]) {
+      frame = ''; deferred.length = 0;
+      const doneOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+      const doneIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return doneIn; }, ref() { return doneIn; }, unref() { return doneIn; } });
+      const reopened = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; } } as never,
+        { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: doneIn as never, stdout: doneOut as never }, true);
+      try {
+        await waitForCard(() => frame, 'Everything is set up');
+        for (const row of ['Review: Model connection', 'Review: First Git commit', 'AGENTS.md is not committed yet', 'git add AGENTS.md && git commit -m']) expect(frame).toContain(row);
+        expect(frame).not.toMatch(/Step \d\/\d/u); doneIn.write(keys[0]!);
+        expect(frame.startsWith('\u001b[?1049h\u001b[H\u001b[2J')).toBe(true); // walk A7 E7-3: its own alternate screen, so no first-open card is seen
+        await waitForCard(() => frame, 'Chat model selected'); expect(frame).toMatch(/Step 1\/1/u); const reviewed = frame.length; doneIn.write(keys[1]!);
+        if (keys[2]) { await waitForCard(() => frame.slice(reviewed), 'Everything is set up'); doneIn.write(keys[2]); }
+        expect(await reopened).toEqual(keys[2] ? null : expect.objectContaining({ intent: '/model', destination: 'command' }));
+        expect(frame.endsWith('\u001b[?1049l')).toBe(true); // and left on every return
+      } finally { doneIn.destroy(); doneOut.destroy(); }
+      expect(deferred).toEqual([]);
+    }
+    expect(providers).toBe(1); current = kept; delete (counting as { uncommittedInstructions?: unknown }).uncommittedInstructions;
+  }
+  // Acceptance walk A3 (E10): the first-open path connects a model in the provider list without choosing one; the same flow then opens /model.
+  const connectedAfter = current; frame = ''; deferred.length = 0; current = chatOnly;
+  const fourthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const fourthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fourthIn; }, ref() { return fourthIn; }, unref() { return fourthIn; } });
+  const connecting = runOnboardingSession(counting, { locale: 'en', provider: async () => { providers++; current = connectedAfter; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fourthIn as never, stdout: fourthOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'Enter · Continue'); fourthIn.write('\r'); expect(await connecting).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { fourthIn.destroy(); fourthOut.destroy(); }
+  expect(providers).toBe(2); expect(deferred).toEqual(['core:model']);
+  // The first-open path: the model observation still counts no connection while the subscription list holds it; /model still opens when the cards end.
+  frame = ''; deferred.length = 0; current = chatOnly;
+  const fifthOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+  const fifthIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return fifthIn; }, ref() { return fifthIn; }, unref() { return fifthIn; } });
+  const usableAfter = runOnboardingSession(counting, { locale: 'en', provider: async () => { current = { ...chatOnly, connections: [{ id: 'codex-subscription', provider: 'codex' }], modelUsable: true }; } } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: fifthIn as never, stdout: fifthOut as never }, true, 'model');
+  try { await waitForCard(() => frame, 'Enter · Continue'); fifthIn.write('\r'); expect(await usableAfter).toMatchObject({ intent: '/model', destination: 'command' }); }
+  finally { fifthIn.destroy(); fifthOut.destroy(); }
+  // Walk A6 6 (E-4): one connection whose models can chat: its first chat row is offered on a card that continues the model step (never applied by
+  // itself). "Use" saves it through /model's writer, "Choose another" opens /model; each answer says one result line. "Later" only records the
+  // choice: the workline's own notice is the one place that names the next step.
+  for (const [keys, intent, line, uses] of [[['\r'], null, 'Chat model: GPT (Codex), saved as your default.', 1],
+    [['\u001b[B', '\r'], '/model', '/model opens when these steps end; choose the chat model there.', 0],
+    [['\u001b[B', '\u001b[B', '\r'], null, 'Chat model: none chosen for now.', 0]] as const) {
+    frame = ''; current = chatOnly; const said: string[] = []; let used = 0;
+    const offerOut = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += String(chunk); done(); } }), { isTTY: true, columns: 120, rows: 40 });
+    const offerIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return offerIn; }, ref() { return offerIn; }, unref() { return offerIn; } });
+    const offered = runOnboardingSession(counting, { locale: 'en', said: (text: string) => said.push(text), provider: async () => { current = { ...chatOnly, connections: [{ id: 'codex-subscription', provider: 'codex' }], modelUsable: true }; },
+      chatOffer: async () => ({ model: 'GPT (Codex)', use: async () => { used++; return { used: true, text: 'Chat model: GPT (Codex), saved as your default.' }; } }) } as never,
+    { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: offerIn as never, stdout: offerOut as never }, true, 'model');
+    try {
+      await waitForCard(() => frame, 'Enter · Continue'); offerIn.write('\r'); await waitForCard(() => frame, 'Use GPT (Codex) for chat (your default)'); expect(used).toBe(0);
+      expect(frame.slice(frame.lastIndexOf('Chat model') - 120)).not.toMatch(/Step \d\/\d/u); // walk A7 E7-2: it continues the model card unnumbered
+      for (const key of keys) { offerIn.write(key); await settle(200); }
+      expect(await offered).toEqual(intent ? expect.objectContaining({ intent, destination: 'command' }) : null);
+    } finally { offerIn.destroy(); offerOut.destroy(); }
+    expect([said, used]).toEqual([[line], uses]);
+  }
 });
 
 it('U4C: a relaunched ready card skips settled owners, refuses a refused write and reobserves before the next owner', async () => {
@@ -113,6 +188,26 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const blocked = { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true),
     { ...stage('execution:worker-settings', true), state: 'blocked' as const }, stage('work:kind', true), stage('work:pool', true)] } };
   expect(onboardingSteps(blocked).find(row => row.kind === 'ready')?.stages[0]?.state).toBe('blocked');
+  // Owner 139 / REVISE 4003: a written kind (and a pool, new or existing) that waits only for its subscription models is repaired from /provider, not a
+  // pending write: the real work-family evaluators decide the stages; the pool is created when new, skipped when present, and a refused pool write stops.
+  const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
+  const real = (pool: boolean) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
+    workerReadiness: { ready: false, code: 'WORKER_CHANNEL_NOT_ACTIVE', cli: gapCli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  let pooled = false, poolWrite: 'applied' | 'refused' = 'applied'; const writes: string[] = [];
+  const realRefresh = async () => ({ schemaVersion: 1 as const, steps: [], completed: 0, total: 0,
+    snapshot: { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker-settings', true), ...real(pooled)] } } });
+  const poolPort = { apply: async (current: SetupStage) => { writes.push(current.id); if (poolWrite === 'applied') pooled = true; return { status: poolWrite }; } } as OnboardingPort;
+  expect(real(false).find(row => row.id === 'work:kind')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } }, cli: gapCli });
+  // The card shows the reason in words (the walk showed the bare `{reason}` template).
+  const { onboardingMessage } = await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js');
+  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, locale)).toMatch(locale === 'en' ? /^The worker is not ready\. The subscription's models .*\/provider/u : /\/provider/u);
+  expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, 'en')).not.toContain('{reason}');
+  expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true);
+  expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: true });
+  expect(real(true).find(row => row.id === 'work:pool')).toMatchObject({ state: 'blocked', reason: { params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } });
+  writes.length = 0; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true); expect(writes).toEqual([]);
+  pooled = false; poolWrite = 'refused'; expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(false);
+  expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: false });
 });
 
 it('R13/R18: the image card follows an answered work choice, the step total is known up front, and a settled deferral is forgotten', async () => {
@@ -124,19 +219,24 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(onboardingSteps(after).map(row => row.id)).toEqual(['execution:worker', 'coding:first-commit']);
   // FIX9: a deferred image card stays in the "Deferred" note while its work choice is open again (that answer lived in the closed session).
   expect(deferredOnboardingNotice({ ...before, deferred: ['execution:worker'] }, 'en')).not.toBeNull();
+  // Walk A4: the done work card names the subscription and the active models, never the 64-hex template id.
+  expect((await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js')).onboardingMessage('setup.work.kindSubscription', { template: `native-coding-template-${'a'.repeat(64)}`, active: 'codex-cli-subscription/gpt-6-luna' }, 'en')).not.toContain('native-coding-template');
+  // Walk B2: a deferred worker-ready card is named by the title it showed ("Execution settings"), never an unseen "Confirm worker readiness".
+  const readyDeferred = { ...before, deferred: ['onboarding:worker-ready'], plan: { ...before.plan, stages: [stage('execution:worker', 'done'), { ...stage('execution:worker-settings', 'ready'), title: 'setup.execution.settingsTitle' }] } };
+  expect(deferredOnboardingNotice(readyDeferred, 'en')).toContain('Execution settings'); expect(deferredOnboardingNotice(readyDeferred, 'en')).not.toContain('Confirm worker readiness');
   let current: OnboardingSnapshot = before; const settled: string[][] = [];
   const port = { observe: async () => current, assertPerson: async () => {}, settle: async (ids: readonly string[]) => { settled.push([...ids]); } } as OnboardingPort;
   const session = createOnboardingSession(port, before);
-  expect(session.model().total).toBe(3);
+  // Walk A6 5 (E-3): the image card that follows a work choice continues it (no number of its own, never counted ahead), so no path changes the total.
+  expect(session.model().total).toBe(2);
   current = after; const answered = await session.finish(session.model().steps[0]!);
-  expect(answered.total).toBe(3); expect(answered.steps[0]?.id).toBe('execution:worker');
-  // Esc · Later on the work card also drops the image card counted ahead for it: that step counts as done, so the counter never shrinks
-  // under the person ("Step 1/3" is followed by "Step 3/3", never by "Step 2/2").
+  expect(answered.total).toBe(2); expect(answered.steps[0]?.id).toBe('execution:worker'); expect(session.continues(answered.steps[0]!)).toBe(true);
+  // Esc · Later on the work card: "Step 1/2" is followed by "Step 2/2".
   const counted = createOnboardingSession({ ...port, defer: async () => {} }, before);
-  expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 3]);
+  expect([counted.model().completed + 1, counted.model().total]).toEqual([1, 2]);
   const later = await counted.defer(counted.model().steps[0]!);
   expect(later.steps.map(row => row.id)).toEqual(['coding:first-commit']);
-  expect([later.completed + 1, later.total]).toEqual([3, 3]);
+  expect([later.completed + 1, later.total]).toEqual([2, 2]);
   // Permissions applied and a usable model elsewhere: both deferrals leave the notice and the store; the open first commit stays deferred.
   current = { ...after, deferred: ['permissions:start-mode', 'core:model', 'coding:first-commit'] };
   expect(deferredOnboardingNotice(current, 'en')).not.toMatch(/model|permission/iu);
@@ -156,9 +256,81 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   // F2-13: one row per subscription CLI (two Claude model profiles are one row), so each row is distinguishable; the first profile answers it.
   // eslint-disable-next-line no-control-regex
   const shown = () => frame.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '');
-  try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
+  try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).toContain('Step 1/2'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
   finally { stdin.destroy(); stdout.destroy(); }
   expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
+  // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
+  expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
+  expect(shown().indexOf('Setting up coding work on claude')).toBeGreaterThan(-1); // walk B2: a progress line while the writes run (no blank screen)
+  // Walk B6 F5: no promised duration; each part is listed as it is written.
+  expect(shown()).not.toContain('half a minute'); for (const part of ['The Git setting is written.', 'The work kind is written.', 'The worker pool is written.']) expect(shown()).toContain(part);
+  // Acceptance walk B2 (R1): a refused worker-ready write is not a finished setup: the session ends, and no "Let's start" welcome follows.
+  frame = ''; applied.length = 0;
+  const refusing = { ...pick, observe: async (values: Readonly<Record<string, unknown>>) => ({ ...(await pick.observe(values)), deferred: [], modelUsable: true }),
+    apply: async (row: SetupStage) => { applied.push(row.id); return row.id === 'work:kind' ? { status: 'refused', code: 'NATIVE_AGENT_RECONNECT_REQUIRED' } : { status: 'applied' }; } } as unknown as OnboardingPort;
+  const refusedOut = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 140, rows: 40 });
+  const refusedIn = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return refusedIn; }, ref() { return refusedIn; }, unref() { return refusedIn; } });
+  const opening = await (await loadOnboardingScreens()).prepareOnboardingSession(refusing);
+  const refusedRun = opening.show({ locale: 'en' } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: refusedIn as never, stdout: refusedOut as never });
+  try {
+    await waitForCard(() => frame, 'Use my codex subscription'); refusedIn.write('\r');
+    let ended = false; void refusedRun.then(() => { ended = true; });
+    for (let tries = 0; !ended && tries < 40; tries++) { await settle(700); if (!ended) refusedIn.write('\u001b'); } // Later on every card that is left
+    expect(await refusedRun).toBeNull();
+  }
+  finally { refusedIn.destroy(); refusedOut.destroy(); }
+  expect(applied).toContain('work:kind'); expect(frame).not.toContain("Let's start");
+  // Walk A6 5 (E-3): a subscription connected in this session leaves the counter as it was (no "Step 2/5" then "Step 3/4").
+  const midway = createOnboardingSession({ ...port, observe: async () => offered } as OnboardingPort, before);
+  expect([midway.model().completed + 1, midway.model().total]).toEqual([1, 2]);
+  const connectedNow = await midway.refresh(); expect([connectedNow.completed + 1, connectedNow.total]).toEqual([1, 2]);
+  // The subscription choice keeps the ready step it confirms folded until it settles: no recount in between raises the total (no 3/4 then 5/5).
+  const op = (id: string, operation: string) => ({ ...stage(id, 'ready'), operation: { id: operation, version: 1, input: {} } });
+  const both = { ...offered, plan: { ...offered.plan, stages: [stage('execution:worker', 'done'), stage('work:kind', 'needs-answer'), op('execution:worker-settings', 'config.set'), op('work:pool', 'work.pool'), stage('coding:first-commit', 'ready')] } };
+  let now: OnboardingSnapshot = both; const folding = createOnboardingSession({ ...port, observe: async () => now } as OnboardingPort, both);
+  const start = folding.model(), work = start.steps.find(row => row.kind === 'work')!;
+  expect(start.steps.map(row => row.kind)).toEqual(expect.arrayContaining(['work', 'ready']));
+  now = { ...both, plan: { ...both.plan, stages: both.plan.stages.map(row => row.id === 'work:kind' ? stage('work:kind', 'done') : row) } };
+  const afterWork = await folding.finish(work); expect(afterWork.total).toBe(start.total);
+  now = { ...now, plan: { ...now.plan, stages: now.plan.stages.map(row => ['execution:worker-settings', 'work:pool'].includes(row.id) ? stage(row.id, 'done') : row) } };
+  const afterReady = await folding.finish(afterWork.steps.find(row => row.kind === 'ready')!);
+  expect([afterReady.completed + 1, afterReady.total]).toEqual([start.total, start.total]);
+  // REVISE 4007/4011, the person path through the real cards: the subscription choice binds the kind while one model's activation waits for approval.
+  // The notice shows that target, its approval and its own continuing command (one shell word per argument). Esc on it leaves the written kind and
+  // writes no pool and completes nothing in this interaction; Ctrl+C ends the session the same way.
+  const continuation = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription', '--reference', 'codex@1/m@1', '--config-dir', '/srv/Deckent Login', '--command-id', 'bind-worker-1'];
+  for (const [key, outcome] of [['\u001b', 'later'], ['\u0003', 'exit']] as const) {
+    let seen = ''; const wrote: string[] = [], finished: string[] = [];
+    const out = Object.assign(new Writable({ write(chunk, _encoding, next) { seen += String(chunk); next(); } }), { isTTY: true, columns: 160, rows: 40 });
+    const input = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return input; }, ref() { return input; }, unref() { return input; } });
+    const plan = () => [stage('execution:worker', 'done'), ...([['execution:worker-settings', 'config.set'], ['work:kind', 'work.registry'], ['work:pool', 'work.pool']] as const)
+      .map(([id, op]) => wrote.includes(id) ? (id === 'work:kind' ? { ...stage(id, 'blocked', 'setup.work.workerMissing'), reason: { code: 'setup.work.workerMissing', params: { code: 'WORKER_CHANNEL_NOT_ACTIVE' } } } : stage(id, 'done'))
+        : { ...stage(id, 'ready'), operation: { id: op, version: 1, input: {} } })];
+    const waiting = { assertPerson: async () => {}, defer: async (id: string) => { finished.push(`defer:${id}`); },
+      apply: async (row: SetupStage) => { wrote.push(row.id); return row.id === 'work:kind' ? { status: 'applied', code: 'WORKER_ACTIVATION_APPROVAL_PENDING',
+        workerActivation: { status: 'approval-pending', results: [{ reference: 'codex@1/m@1', status: 'approval-pending', approvalId: 'approval-9', continuation }, { reference: 'codex@1/n@1', status: 'written' }] } } : { status: 'applied' }; },
+      observe: async (values: Readonly<Record<string, unknown>>) => values['work:kind'] ? { ...offered, connections: [{ id: 'codex-subscription', provider: 'codex' }], plan: { ...offered.plan, stages: plan() } }
+        : { ...offered, connections: [{ id: 'codex-subscription', provider: 'codex' }] } } as unknown as OnboardingPort;
+    const session = (await loadOnboardingScreens()).runOnboardingSession(waiting, { locale: 'en' } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: input as never, stdout: out as never });
+    // eslint-disable-next-line no-control-regex
+    const plain = () => seen.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '').replace(/\s+/gu, ' ');
+    try {
+      await waitForCard(() => plain(), 'Use my codex subscription'); input.write('\r');
+      await waitForCard(() => plain(), 'waits for approval approval-9');
+      expect(plain()).toContain("--config-dir '/srv/Deckent Login' --command-id bind-worker-1"); expect(plain()).not.toContain('codex@1/n@1');
+      input.write(key);
+      if (outcome === 'exit') expect(await session).toBeNull();
+      else { // the written kind stays and no pool was written: the session moves to its next card (the ready step stays open); Ctrl+C then ends it
+        await waitForCard(() => plain(), 'A work kind and its admission registry'); expect(plain()).not.toMatch(/Step 2\//u); input.write('\u0003'); expect(await session).toBeNull(); } // walk B2: the ready card left open continues the choice; no number of its own, the total never grows
+    } finally { input.destroy(); out.destroy(); }
+    expect(wrote).toEqual(['execution:worker-settings', 'work:kind']);
+  }
+  // B2: an attached project's inactive leased models are one line naming the source project and the step there, never /provider here.
+  const { activationLine } = await import('#platform/index.js');
+  const source = activationLine({ status: 'source', results: [{ reference: 'gpt-6-luna, gpt-6.2-sol', status: 'source', source: '/home/u/p1',
+    continuation: ['deckent', 'models', 'connect', '--scope', 'p1', '--connection', 'codex-cli-subscription', '--delegate', 'ai'] }, { reference: 'x', status: 'present' }] }, 'en');
+  expect(source).toBe('The work kind is bound. Its models gpt-6-luna, gpt-6.2-sol come from the source project /home/u/p1 and are not on for workers there; run this in /home/u/p1, then reopen deckent here: deckent models connect --scope p1 --connection codex-cli-subscription --delegate ai');
+  expect(source).not.toContain('/provider');
 });
 
 it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (EN/TR)', async () => {
@@ -180,7 +352,8 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
     let frame = ''; const answers: unknown[] = [], deferred: string[] = [], controller = new AbortController();
     const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 80, rows: 24 });
     const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
-    const main = () => terminalBuffers(frame.replace(/\n/gu, '\r\n'), 80, 24).main;
+    // The screen the person sees: /setup (admitted, a revisit) draws on its own alternate screen (walk A7 E7-3).
+    const main = () => { const view = terminalBuffers(frame.replace(/\n/gu, '\r\n'), 80, 24); return view.alternate ? view.text : view.main; };
     const port = { assertPerson: async () => {}, defer: async (id: string) => { deferred.push(id); },
       observe: async (values: Readonly<Record<string, unknown>>) => { if (values['work:kind']) answers.push(values['work:kind']);
         return values['work:kind'] ? { ...current, plan: { ...current.plan, stages: [] } } : current; } } as unknown as OnboardingPort;
@@ -261,11 +434,11 @@ it('CARD-156: the only subscription is outside the installation, in the choice a
 });
 
 const reopenModelCopy = {
-  en: { step: 'Step 1/1', title: 'Model connection', selected: 'Chat model selected:',
+  en: { done: 'Everything is set up', step: 'Step 1/1', title: 'Model connection', selected: 'Chat model selected:',
     reason: 'Governed chat and workers are not ready because the sign-in folder is outside deckent’s state.',
     next: (id: string) => `From the owning person’s terminal, run deckent models login --connection ${id} without --config-dir. Then reconnect the same model with deckent models connect, also without --config-dir.`,
     action: '> Enter · Continue', hints: 'Enter · Continue · Esc · Later · Ctrl+Y copy (card and options)' },
-  tr: { step: 'Adım 1/1', title: 'Model bağlantısı', selected: 'Seçilen sohbet modeli:',
+  tr: { done: 'Her şey kurulu', step: 'Adım 1/1', title: 'Model bağlantısı', selected: 'Seçilen sohbet modeli:',
     reason: 'Giriş klasörü deckent durum dizininin dışında olduğu için yönetilen sohbet ve işçiler hazır değil.',
     next: (id: string) => `Sahibin terminalinde, --config-dir vermeden deckent models login --connection ${id} komutunu çalıştırın. Ardından aynı modeli deckent models connect ile yine --config-dir vermeden bağlayın.`,
     action: '> Enter · Devam', hints: 'Enter · Devam · Esc · Sonra · Ctrl+Y kopyala (kart ve seçenekler)' },
@@ -290,6 +463,8 @@ it.each([
   const run = runOnboardingSession(port, { locale } as never,
     { locale, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal: controller.signal }, true);
   try {
+    // Owner 251: a finished install (a usable chosen model) opens on the one screen, which carries the outside sign-in's limit; Enter reviews the model card.
+    if (modelUsable) { await waitForCard(() => frame, copy.done); expect(frame).toContain(copy.next('outside-b')); frame = ''; stdin.write('\r'); }
     await until(() => frame.includes(copy.hints), copy.title);
     const lines = stripVTControlCharacters(frame).split('\n').map(line => line.trim()).filter(Boolean);
     expect(lines).toEqual([copy.step, copy.title, `${copy.selected} ${selection}.`,
@@ -351,6 +526,30 @@ it('BeUser ZEY-02/D-04 + walk19R: the rights step follows permission mode and ap
   expect(onboardingSteps({ ...needed, rights: { state: 'current', rules: 0 } }).some(row => row.kind === 'rights')).toBe(false);
   expect(onboardingSteps({ ...needed, deferred: ['permissions:owner-rights'] }).some(row => row.kind === 'rights')).toBe(false);
   expect(onboardingSteps({ ...needed, deferred: ['permissions:owner-rights'] }, true).some(row => row.kind === 'rights')).toBe(true);
+  // Acceptance walk A3 (E12): a CLI-made install that lacks the AI execution permission gets its card; once it is held, no card.
+  const withExecution = { ...needed, execution: { state: 'needed' as const, digest: 'e'.repeat(64), actors: [], scopes: ['s'], changes: ['r'], command: 'c' } };
+  expect(onboardingSteps(withExecution, true).some(row => row.id === 'permissions:ai-execution' && row.kind === 'execution')).toBe(true);
+  expect(onboardingSteps(withExecution).some(row => row.kind === 'execution')).toBe(false); // first open: the init window just asked
+  expect(onboardingSteps({ ...withExecution, attached: true }).some(row => row.kind === 'execution')).toBe(true); // walk A4: an attached project had no init window
+  expect(onboardingSteps({ ...withExecution, execution: { ...withExecution.execution, state: 'current' as const } }, true).some(row => row.kind === 'execution')).toBe(false);
+  // Walks A5/B4: the card says /do workers need it, labels its undo line and shows no digest, rule id or withdrawal wording.
+  const card = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: withExecution }, 'execution', 'en').body;
+  // Walk B6 F5 / A6: the consent facts stay, in plain words, one per line; the login consent card has no policy jargon.
+  expect(card.filter(line => line.startsWith('• '))).toHaveLength(5); expect(card.join('\n')).not.toMatch(/Cancellation is not limited to expiry|not class-specific/u);
+  for (const fact of ['not only work the AI proposed', 'not only when it expires', "only this identity's own work", 'does not restart old stuck work', 'approvals for worker tools', 'propose it again', 'does not undo what already happened', 'its own switch'])
+    expect(card.join(' ')).toContain(fact);
+  expect(t('tui.provider.login.configPolicy', {}, 'en')).toBe('Saving changes settings; one check of your right to do so, for all rows, when you confirm.');
+  // Walk A6 8: the missing permission is named for this project's scope, never the whole installation (each scope has its own).
+  expect(card[0]).toBe('No AI execution permission yet in s: each project scope has its own.');
+  expect(card).toContain('Workers need this permission to carry out your requests, whether you write them in chat or with /do.'); expect(card.join('\n')).not.toContain('/do workers'); // walk B7 F4: decision 245
+  expect(t('setup.aiExecution.workers', {}, 'tr')).toBe('İşçiler, sohbette ya da /do ile yazdığınız istekleri yürütmek için bu izne ihtiyaç duyar.'); expect(card.find(line => line.startsWith('To undo later: deckent policy upgrade --template current --scope'))).toBeDefined();
+  expect(card.join('\n')).not.toMatch(/[0-9a-f]{40}|grant first-run|will be withdrawn/u);
+  // Walk A5 #13: an attached project's UUID scope is named by its folder on the cards; only the exact undo command keeps the id.
+  const uuid = '4d2a2bff-fcec-48fb-b770-1fd582aff7fd', attachedSnapshot = { ...withExecution, scopeId: uuid, folder: '', execution: { ...withExecution.execution, scopes: [uuid] },
+    observation: { ...withExecution.observation, folder: { ...withExecution.observation.folder, suggestedScope: 'proje2' } } }; // the launch folder is relative ('' at the root)
+  const attachedCards = (['execution', 'rights'] as const).map(kind => guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: attachedSnapshot }, kind, 'en').body.join('\n'));
+  expect(attachedCards[1]).toContain('(proje2)'); expect(attachedCards[0]).toContain('in proje2'); expect(attachedCards[0]).toMatch(/^No AI execution permission yet in proje2:/u);
+  for (const text of attachedCards) expect(text.replace(`--scope ${uuid}`, '')).not.toContain(uuid);
   const question = guideQuestion({ schemaVersion: 1, steps: [], completed: 0, total: 3, snapshot: needed }, 'rights', 'en');
   expect(question.body.join('\n')).toContain('pause and resume them in an emergency'); expect(question.body.join('\n')).not.toMatch(/rules|deckent init|owner-baseline/u); expect(question.choices.map(row => row.id)).toEqual(['apply']);
   // walk19R: the profile card stays up while its preview runs and says so; Enter pressed then is visibly not used and never answers the next
@@ -473,6 +672,29 @@ it('A62: first work is never a setup step; the separate welcome routes describe,
       expect(intent).toMatchObject({ destination: 'chat', scopeId: 's', folder: 'orders', intent: choice === 'first' ? 'Faturaları özetle' : t(choice === 'scan' ? 'onboarding.welcome.scanPrompt' : 'onboarding.welcome.describePrompt', {}, 'tr') });
     } finally { stdin.destroy(); stdout.destroy(); }
   }
+  // Acceptance walk A3 (E6): on a real terminal the welcome's input wrapper pauses the TTY when it closes; the free-text card that opens next
+  // must still read every key (a reader attached in that same tick was never read again, and the terminal froze).
+  if (process.platform === 'win32') return;
+  const driver = String.raw`
+import json, os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+out, steps, end = b'', [(b"Let's start", b'\x1b[B'), (b'Briefly', b'\r'), (b'Write your own first task', b'Summarize the invoices'), (b'Summarize the invoices|', b'\r')], time.monotonic() + 15
+while time.monotonic() < end:
+    if steps and steps[0][0] in out: time.sleep(1.5); os.write(fd, steps.pop(0)[1])
+    if select.select([fd], [], [], 0.1)[0]:
+        try: chunk = os.read(fd, 65536)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+else: os.kill(pid, 9)
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode('utf8', 'replace'))
+`;
+  const { execFile } = await import('node:child_process'), { promisify } = await import('node:util'), { resolve } = await import('node:path');
+  const { stdout: screen } = await promisify(execFile)('python3', ['-c', driver, process.execPath, resolve('tests/fixtures/welcome-first-task.mjs')],
+    { timeout: 20_000, env: { ...process.env, TERM: 'xterm-256color', NO_COLOR: '1' } });
+  expect(screen).toContain('{"intent":{'); expect(screen).toContain('"intent":"Summarize the invoices","destination":"chat"');
 });
 it('A62: onboarding follows the exact scoped billingAxis; subscription/local need no budget and metered API keeps its gate', async () => {
   const { onboardingNeedsBudget } = await import('../../../src/composition/core/setup/internal/onboarding-budget.js');

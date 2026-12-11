@@ -65,7 +65,9 @@ async function fixture(family: string, language: 'en' | 'tr' = 'en', responseMax
   ] });
   const owner = readLocalOsIdentity();
   const f = await brainProviderFixture({ headless: { executable, configDir, stateDir, protocolFamily: family,
-    delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } } });
+    delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] } },
+    // D1 (owner 245a): these rows prove the chat's own read, write and shell cards, so the project has no worker path (no registry).
+    workerRegistry: false });
   closers.push(f.close);
   const options = { env: { ...f.options.env, DECKENT_GLOBAL_HOME: global, DECKENT_LANGUAGE: language } };
   const config = JSON.parse(await readFile(join(f.project, '.deckent/config.json'), 'utf8'));

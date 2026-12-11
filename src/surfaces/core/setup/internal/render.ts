@@ -1,5 +1,5 @@
-import { workerReadinessText, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
-import { ErrorRegistry, headlessGovernedUseText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { DOCTOR_SETTLES_LATER, workerReadinessText, type FirstJobFacts } from '#surfaces/core/doctor/index.js';
+import { ErrorRegistry, headlessGovernedUseText, messageText, shellCommand, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupObservation, SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
 import type { SetupApplyResult } from './contract.js';
@@ -60,7 +60,7 @@ export function stageText(plan: SetupPlan, key: string, params: Readonly<Record<
 }
 
 export const stageTitle = (stage: SetupStage, locale: Locale) => setupMessage(stage.title, {}, locale);
-export const stageCommand = (stage: SetupStage) => stage.cli ? stage.cli.map(part => terminalSafeText(part)).join(' ') : null;
+export const stageCommand = (stage: SetupStage) => stage.cli ? shellCommand(stage.cli.map(part => terminalSafeText(part))) : null;
 
 /** One apply result in the person's words, judged by the fresh plan (never by the apply result alone): "applied" only when the stage is now
  * `done`; a declined card says so; an apply after which the stage is still open reports the state observed again. */
@@ -68,6 +68,10 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   const found = plan.stages.find(item => item.id === result.stage), stage = found ? stageTitle(found, locale) : terminalSafeText(result.stage);
   if (result.status === 'not-wired') return t('setup.apply.notWired', { stage }, locale);
   if (result.status === 'declined') return t('setup.apply.declined', { stage }, locale);
+  // Owner 250: a choice on the one Apply card whose policy or profile line was not applied is not applied either.
+  if (result.code === 'SETUP_PREREQUISITE_NOT_APPLIED') return t('setup.apply.prerequisite', { stage }, locale);
+  // REVISE 4019 d2: what the line would apply changed after the card showed it; nothing was written and the new card asks again.
+  if (result.code === 'SETUP_CHOICE_CHANGED') return t('setup.apply.changed', { stage }, locale);
   if (result.status === 'refused') {
     const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
     const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason
@@ -77,17 +81,32 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   return found?.state === 'done' ? t('setup.apply.applied', { stage }, locale) : t('setup.summary.state', { stage, state: stateLabel(found?.state ?? 'blocked', locale) }, locale);
 }
 
+/** Walk B7 F5: a settled final check says which counted items stay open and whether the person must act now: the doctor registry names the
+ * ones deckent offers when it opens next and the ones that fill in by themselves; any other counted item still sends the person to doctor. */
+function finalCheckText(items: readonly string[], locale: Locale): string {
+  const named = (by: 'first-open' | 'self') => DOCTOR_SETTLES_LATER.filter(row => row.by === by && items.includes(row.check)).map(row => messageText(row.label, locale) ?? row.check).join(', ');
+  const others = items.filter(id => !DOCTOR_SETTLES_LATER.some(row => row.check === id)).length, firstOpen = named('first-open'), self = named('self');
+  return [t('setup.check.items', { count: items.length }, locale), ...(firstOpen ? [t('setup.check.firstOpen', { items: firstOpen }, locale)] : []),
+    ...(self ? [t('setup.check.self', { items: self }, locale)] : []), others ? t('setup.check.others', { count: others }, locale) : t('setup.check.nothingNow', {}, locale)].join(' ');
+}
+const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageConfigured': 'setup.reason.languageApplied',
+  'setup.reason.profileConfigured': 'setup.reason.profileApplied', 'setup.reason.policyCurrent': 'setup.reason.policyApplied' };
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
-  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined }>): string {
+  details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number;
+    checkItems?: readonly string[] }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
-    lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${stageStateLabel(stage, locale)} · ${stageText(plan, stage.reason.code, stage.reason.params, locale)}`);
+    // Walk A6 4: a stage this run applied reads "applied", never "already set" (the engine reason is the observation's; only its words change here).
+    const now = stage.state === 'done' && apply.results.some(result => result.stage === stage.id && result.status === 'applied') ? APPLIED_NOW[stage.reason.code] : undefined;
+    const checked = stage.id === 'core:final-check' && stage.state === 'done' && details?.checkItems?.length && ['setup.reason.checkPending', 'setup.reason.checkWarnings'].includes(stage.reason.code)
+      ? finalCheckText(details.checkItems, locale) : null;
+    lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${now ? t('setup.state.applied', {}, locale) : stageStateLabel(stage, locale)} · ${checked ?? stageText(plan, now ?? stage.reason.code, stage.reason.params, locale)}`);
     if (stage.question && stage.state === 'needs-answer') lines.push(`   ? ${stageText(plan, stage.question.key, stage.question.params, locale)}`);
     const command = stageCommand(stage);
     if (command && stage.state !== 'done') lines.push(`   $ ${command}`);
   });
-  for (const result of apply.results) lines.push(applyLine(plan, result, locale));
+  for (const result of apply.results.slice(details?.resultsShown ?? 0)) lines.push(applyLine(plan, result, locale)); // the first ones were printed right after Apply
   const authorityPending = setupAuthority(plan).status === 'authority-pending';
   const postponedPermission = authorityPending ? plan.stages.find(stage =>
     (stage.id === 'core:policy' || stage.id === 'permissions:start-mode') && details?.postponed?.includes(stage.id)) : undefined;
@@ -102,8 +121,10 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
     lines.push('', postponedPermission ? t('setup.permissions.postponed', { stage: stageTitle(postponedPermission, locale) }, locale) : t('setup.permissions.pending', {}, locale));
   }
   // The installation is complete once the final check settled; the first open sets up the provider and the first job (onboarding).
-  if (plan.stages.some(stage => stage.id === 'core:final-check' && stage.state === 'done')) lines.push('', t('setup.install.done', {}, locale));
-  if (details?.firstJob?.poolMissing && !plan.stages.some(stage => stage.id === 'work:pool'))
+  const installed = plan.stages.some(stage => stage.id === 'core:final-check' && stage.state === 'done');
+  if (installed) lines.push('', t('setup.install.done', {}, locale));
+  // Walk A5 #6: once installed, that line already says deckent sets up the first job when it opens; the pool line would be stale right then.
+  if (details?.firstJob?.poolMissing && !installed && !plan.stages.some(stage => stage.id === 'work:pool'))
     lines.push(t('doctor.firstWorker.pool', {}, locale), t('doctor.firstWorker.poolNext', {}, locale));
   const model = details?.model;
   if (model?.externalConnections?.length) {

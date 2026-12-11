@@ -193,6 +193,8 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
           tier: tiers.find(row => row.channelId === choice.reference.providerId && row.modelId === natives.get(exactOf(choice)))?.tier ?? null })));
         // R9b: with no Brain model chosen, the recommended models that can run now are suggested (never chosen for the person).
         const planners = brainNow ? [] : choices.filter(choice => choice.blocked === null && choice.fixes?.some(fix => fix.id === 'brain-project') && recommended.has(`${choice.reference.providerId}@${choice.reference.providerVersion}/${choice.reference.modelId}@${choice.reference.modelVersion}`));
+        // Walk A4: with no chat model chosen, the window says how to choose one, before the optional Brain suggestion.
+        if (!choices.some(choice => choice.configured)) notes.push(t('tui.model.chatChoose', {}, locale));
         if (planners.length) notes.push(t('tui.model.brain.suggest', { models: planners.map(choice => choice.label).join(', ') }, locale));
         return { title, choices, subscriptionChecked: true, fixTitle: t('tui.model.reconcile.title', {}, locale), fixApply: t('cli.init.policyModes.cardApply', {}, locale), fixKeep: t('tui.model.reconcile.keep', {}, locale), notes: [...notes, ...(note ? [note] : [])], defaultBlocked: defaultBlocked() };
       } finally { opening?.dispose(); }

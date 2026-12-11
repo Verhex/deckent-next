@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -63,7 +63,7 @@ async function fixture(loads: unknown[], options: { standing?: { memory: Session
     path: async () => { options.auditStarted?.(); await options.auditWait; return ledger; },
     layout: resolveProductLayout({ projectRoot: root, root: data, platform: process.platform === 'win32' ? 'win32' : 'posix' }), config };
   let plans = 0;
-  const edits = { async plan() { plans++; return { ok: true }; }, floored: () => options.floored ?? false, authority: () => false, selfSource: () => options.selfSource ?? false, target: (_tool: string, given: Record<string, unknown>) => String(given['path']) };
+  const edits = { async plan() { plans++; return { ok: true }; }, floored: () => options.floored ?? false, authority: () => false, selfSource: () => options.selfSource ?? false, folders: () => [], target: (_tool: string, given: Record<string, unknown>) => String(given['path']) };
   const scope = await createWorkspaceScope(root);
   if (options.realAreas) {
     for (const dir of ['src', 'dist', 'scripts', 'assets', '.agents/refactor', '.github', '.deckent']) await mkdir(join(root, dir), { recursive: true });
@@ -97,7 +97,7 @@ async function fixture(loads: unknown[], options: { standing?: { memory: Session
     });
     return { outcome, ...seen };
   };
-  return { decisions, root, scope, realShell, execute, events, auditRecords, knownSecrets: getConfigKnownSecrets(config), plans: () => plans, authority: () => lastAuthority, failAudit: () => { context.config.approvals.keyFile = '/'; } };
+  return { decisions, root, scope, realShell, realEdits, execute, events, auditRecords, knownSecrets: getConfigKnownSecrets(config), plans: () => plans, authority: () => lastAuthority, failAudit: () => { context.config.approvals.keyFile = '/'; } };
 }
 
 /** MODES-3: a policy snapshot with the company grant `permission-mode`/`set` `full-access` (null: none) and a v3 mode entry. */
@@ -347,6 +347,18 @@ describe('SELF-SOURCE-FLOOR R1 classification and normalized session targets', (
       expect(f.decisions.cell(edit, given), path).toBe('edit-floor');
       expect(await f.decisions.remember(edit, given, { round: 1, index: 0 }, 'call', 'approval', liveRemember), path).toBe(false);
     }
+    // F1 (B5): a write under missing folders plans them and the card names them; a floored new file still asks (lib/new/package.json).
+    // A floor-named folder (lib/package.json/, Astra 2182 R3), a link component or a denied folder plans nothing; nothing is made.
+    for (const [path, floored] of [['lib/new/package.json', true], ['notes/deep/first.txt', false]] as const) {
+      const given = { path, content: 'x\n' };
+      expect(await f.realEdits!.plan('write_file', given), path).toMatchObject({ ok: true });
+      expect(f.realEdits!.floored('write_file', given), path).toBe(floored);
+    }
+    expect(f.realEdits!.preview('write_file', { path: 'notes/deep/first.txt', content: 'x\n' })).toContain('Also creates the folder(s): notes/, notes/deep/');
+    expect(f.realEdits!.folders('write_file', { path: 'notes/deep/first.txt', content: 'x\n' })).toEqual(['notes', 'notes/deep']);
+    await symlink(join(f.root, 'src'), join(f.root, 'linked'));
+    for (const path of ['lib/package.json/x.txt', 'linked/new/x.txt', '.git/new/x.txt']) expect(await f.realEdits!.plan('write_file', { path, content: 'x' }), path).toMatchObject({ ok: false });
+    expect(existsSync(join(f.root, 'notes')) || existsSync(join(f.root, 'lib')) || existsSync(join(f.root, 'src', 'new'))).toBe(false);
     const authority = { ...args, path: '.deckent/config.json' };
     expect(await f.decisions.authorize(edit, authority)).toBe('require-approval');
     expect(f.decisions.cell(edit, authority)).toBe('edit-authority');

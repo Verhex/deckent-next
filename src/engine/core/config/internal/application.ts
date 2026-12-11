@@ -9,6 +9,8 @@ import { ConfigApplicationError, type ConfigApprovalPort, type ConfigAuthorityPo
 import { allConfigKeys, isDerivedConfigPath, atConfigPath, configDisplayText, configFieldView, configPath, definitionFor } from './registry.js';
 import { planConfigChange, validateConfigLayers } from './planner.js';
 /** One configuration application contract shared by every surface; no filesystem or policy document ownership here. */
+/** One key of a multi-key write: the document context (layer, principal, scope, expected digest) is the call's, never the entry's. */
+type ConfigWriteEntry = Pick<ConfigWriteInput, 'keyPath' | 'value' | 'commandId'>;
 export class ConfigApplication {
   constructor(private readonly documents: ConfigDocumentPort, private readonly authority: ConfigAuthorityPort) {}
   async inspect(input: { readonly keyPath?: string; readonly layer?: 'project' | 'global'; readonly include?: readonly string[] } = {}) {
@@ -73,6 +75,15 @@ export class ConfigApplication {
   }
   /** Allow-only write (unchanged contract): a policy `require-approval` is `POLICY_APPROVAL_UNSUPPORTED`. */
   async set(input: ConfigWriteInput) { return this.change(input, false); }
+  /** Several keys of ONE document in one governed publish: one layer, principal, scope and expected digest taken once (`context`), at least one key;
+   * one lock and digest check, one audit event per key. For a composition writer that must not leave half a change. */
+  async setAll(context: Omit<ConfigWriteInput, 'keyPath' | 'value' | 'commandId'>,
+    entries: readonly [ConfigWriteEntry, ...ConfigWriteEntry[]]) {
+    if (!entries.length) throw new ConfigApplicationError('CONFIG_KEY_UNKNOWN', { key: '' });
+    const inputs = entries.map(entry => ({ ...context, keyPath: entry.keyPath, value: entry.value, commandId: entry.commandId }));
+    for (const input of inputs) { this.admitInput(input); await this.authority.authorize(input); }
+    return this.write(inputs, false, null, []);
+  }
   async unset(input: ConfigWriteInput) { return this.change(input, true); }
   /**
    * The approval-aware write of every human surface (T3 L2 CONFIG-APPROVAL, Jev 9181d2be). `allow`: the same write as `set`/`unset`.
@@ -94,7 +105,24 @@ export class ConfigApplication {
     if (input.expect !== undefined && input.expect !== snapshot.digest) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
     return this.submitChanges('set', [{ ...input, expect: snapshot.digest }, ...capabilityProfileChange(snapshot, input, target)]);
   }
-  private async submitChanges(action: 'set' | 'unset', inputs: readonly ConfigWriteInput[], proposal = false): Promise<ConfigChangeOutcome> {
+  /**
+   * Trusted connect composition only: a consent rewrite of the invocation profiles and the work-kind bindings it moves share one governed publish on
+   * one layer (every change policy-checked, witnessed and audited; all apply or none). The bindings are built (`build`, which may refuse a template
+   * conflict) only when the registry write is allowed outright, and that write never opens an approval card: when it is not allowed, before or
+   * under the layer lock, the consent is submitted alone exactly as without bindings.
+   */
+  async submitConsentBindings(input: ConfigWriteInput, build: () => ConfigWriteInput | null): Promise<ConfigChangeOutcome> {
+    const approvals = this.authority.approvals, probe = { ...input, keyPath: 'admission.registry', value: undefined };
+    const allowed = !approvals || await approvals.evaluate(probe).then(row => row.decision === 'allow', () => false);
+    const bindings = allowed ? build() : null;
+    if (!bindings) return this.submitChanges('set', [input]);
+    if (input.keyPath !== 'provider_invocation_profiles' || bindings.keyPath !== 'admission.registry' || bindings.layer !== input.layer || bindings.expect !== input.expect)
+      throw new ConfigApplicationError('CONFIG_LAYER_INVALID'); // a composition misuse: exactly this pair, one layer and one digest
+    try { return await this.submitChanges('set', [input, bindings], false, bindings.keyPath); }
+    catch (error) { if (isCodedError(error, 'CONFIG_APPROVAL_REQUIRED') || isCodedError(error, 'POLICY_DENIED')) return this.submitChanges('set', [input]); throw error; }
+  }
+  /** `cardless`: a key whose write may only be applied as allowed, never sent to an approval card (its refusal is CONFIG_APPROVAL_REQUIRED). */
+  private async submitChanges(action: 'set' | 'unset', inputs: readonly ConfigWriteInput[], proposal = false, cardless?: string): Promise<ConfigChangeOutcome> {
     const input = inputs[0]!;
     const unset = action === 'unset', approvals = this.authority.approvals;
     for (const item of inputs) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
@@ -104,6 +132,7 @@ export class ConfigApplication {
       return { status: 'applied', result: await this.write(inputs, unset, null, []), approvalId: null };
     }
     const decisions = await Promise.all(inputs.map(item => approvals.evaluate(item)));
+    if (inputs.some((item, index) => item.keyPath === cardless && decisions[index]!.decision !== 'allow')) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
     if (!proposal && decisions.every(row => row.decision === 'allow')) return { status: 'applied', result: await this.write(inputs, unset, approvals, []), approvalId: null };
     const preview = await this.documents.snapshot(input.layer ?? 'project');
     for (const item of inputs) if (item.expect !== undefined && item.expect !== preview.digest) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
@@ -113,6 +142,7 @@ export class ConfigApplication {
     for (const item of inputs) {
       const authorization = await approvals.evaluate(item);
       if (!proposal && authorization.decision === 'allow') { subjects.push(null); continue; }
+      if (item.keyPath === cardless) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED'); // decided now: a cardless key never reaches a card
       const subject = configChangeSubject(preview, item, unset, authorization.ruleId ?? 'policy');
       const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document));
       if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };

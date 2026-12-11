@@ -17,7 +17,9 @@ type ContextView = Readonly<{ promptTokens: number; windowTokens: number | null;
 export type TurnStage = 'compaction' | 'model' | 'tool';
 /** `cancelledDuring` (TL-A D5): only a cancelled turn carries it, derived here because the engine's note never reaches the surface on Esc. */
 export type FooterUnit = Readonly<{ kind: 'footer'; elapsedMs: number; promptTokens: number | null; completionTokens: number | null;
-  reasoningTokens: number | null; finish: TurnFinish; note?: string | null; context?: ContextView; cancelledDuring?: TurnStage }>;
+  reasoningTokens: number | null; finish: TurnFinish; note?: string | null; context?: ContextView; cancelledDuring?: TurnStage;
+  /** B7 F3: an error ending that is a plan's refusal (the note names the cause and the /do step); the footer then adds no stream-error words. */
+  planRefused?: true }>;
 type ToolDelta = Extract<TurnDelta, { kind: 'tool' }>;
 /** One finished agent tool call: a single visible line (legacy defect: silent tool rounds). `cleanup` (Astra 2124) only ever
  * arrives on a host shell call; the row shows a suffix for `group-ended`/`unverified` and nothing for `clean` or absent.
@@ -68,6 +70,8 @@ export type AssistantStreamState = Readonly<{
   reasoningChars: number;
   reasoningStartedAtMs: number | null;
   answered: boolean;
+  /** B7 F3: a `propose_work` plan is being made in this turn (planning or a quota wait, not yet admitted); an error ending is then that plan's refusal, explained by the turn's note. */
+  planning?: boolean;
   usage: Usage | null;
   /** Completion tokens of earlier rounds of the same turn (a tool round starts a new model round). */
   earlierCompletionTokens: number;
@@ -205,7 +209,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
   }
   if (delta.kind === 'message') return step(noteToolLine(state, delta.message), []);
   // v31: a `propose_work` plan's progress is the workline's /do wait and /tasks handoff, never a scrollback row here.
-  if (delta.kind === 'work') return step(state, []);
+  if (delta.kind === 'work') return step((delta.phase !== 'admitted') === !!state.planning ? state : Object.freeze({ ...state, planning: delta.phase !== 'admitted' }), []);
   // DENY-WORDING: the card's settlement says who refused a call; the line then says "you declined", not a policy refusal.
   // alpha.59 L6: a call that asks for approval is never grouped; the open group settles before its card.
   if (delta.kind === 'approval' && delta.phase === 'requested') {
@@ -287,7 +291,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
   const footer: FooterUnit = Object.freeze({ kind: 'footer', elapsedMs: Math.max(0, nowMs - state.startedAtMs), promptTokens: usage?.promptTokens ?? null,
     completionTokens: usage ? state.earlierCompletionTokens + usage.completionTokens : null, reasoningTokens: usage?.reasoningTokens ?? null, finish: delta.finish,
     ...(delta.note ? { note: delta.note } : {}), ...(state.context ? { context: state.context } : {}),
-    ...(delta.finish === 'cancelled' ? { cancelledDuring: stageOf(state) } : {}) });
+    ...(delta.finish === 'cancelled' ? { cancelledDuring: stageOf(state) } : {}), ...(delta.finish === 'error' && state.planning && delta.note ? { planRefused: true as const } : {}) });
   const done = Object.freeze({ ...state, phase: 'done' as const, answerRecord: EMPTY_RECORD_STREAM, reasoningRecord: EMPTY_RECORD_STREAM, outputRecord: EMPTY_TOOL_RECORD, segmenter: flushed.state, answered: true, activeTool: null,
     toolGroup: [] });
   return step(done, [...groupUnits(state.toolGroup), ...summary, ...answerUnits([...settled.segments, ...flushed.segments], state.answered)], footer);

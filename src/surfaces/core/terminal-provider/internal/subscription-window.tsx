@@ -18,7 +18,7 @@ const DIR_BODY_ROWS = 4;
  * PV 3 (owner S10; proven UX: Claude Code `/login`, Codex login): a CLI subscription from `/provider`. The login dir (the Brain's own first, its
  * path shown), then the terminal is handed to the CLI's own sign-in as for `$EDITOR` (Ink suspended, the host's mouse and focus reports off,
  * SIGINT left to the CLI in the same foreground group; the registry bound ends it), a line break after the CLI's last output (2e), the governed
- * connect, and the person's delegated-use card: system and ai unticked on a first connect (S10), the consent in force ticked on a reconnect, MCP never
+ * connect, and the person's delegated-use card: the consent in force ticked (a first connect takes ai, the default consent; workers need it), MCP never
  * grantable; a widening asks once more on an armed card.
  */
 export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existing = false }: { readonly port: ProviderSubscriptionPort; readonly kind: ProviderPanelKind;
@@ -38,7 +38,7 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
   const connect = (configDir: string | null, delegate?: readonly ProviderDelegateClass[]) => port.connect(kind.id, configDir, delegate);
   const methods = port.methods?.(kind.id) ?? [];
   const chooseMethod = (configDir: string | null) => methods.length > 1 ? show({ kind: 'method', configDir }) : signIn(configDir, methods[0]?.id);
-  // Lead 2026-10-31: the card opens with the consent in force ticked (none on a first connect, S10), so an unchanged Enter keeps it; revoking is an untick.
+  // Lead 2026-10-31: the card opens with the consent in force ticked (ai after a first connect), so an unchanged Enter keeps it; revoking is an untick.
   const connected = async (configDir: string | null, before: readonly PanelLine[]) => {
     const outcome = await connect(configDir), shown = { ...outcome, lines: [...before, ...outcome.lines] };
     if (outcome.state !== 'applied') { onDone(shown); return; }
@@ -85,7 +85,8 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
     labels={labels.picker} position={labels.position} pickerKey={`consent:${ticked.join(',')}`} initial={{ ...PICKER_INITIAL, pos: step.pos }}
     tree={{ title: words.consentTitle, items: [{ id: 'confirm', label: fillTemplate(words.consentConfirm, { who: who(ticked) }) },
       ...CLASSES.map(id => ({ id, label: `${box(id)}${words[id]}`, ...(outcome.delegationBlocked ? { blocked: { reason: outcome.delegationBlocked } } : {}) })),
-      { id: 'mcp', label: `[ ] ${words.mcp}`, blocked: { reason: words.mcpBlocked } }] }}
+      // Walk A5: the row says why it cannot be ticked, not only "[blocked]".
+      { id: 'mcp', label: `[ ] ${words.mcp} · ${words.mcpBlocked}`, blocked: { reason: words.mcpBlocked } }] }}
     onResult={result => {
       // Esc keeps the consent as it is now; Enter on a class ticks or unticks it; the first row confirms what is ticked (nothing: only you).
       if (result.kind !== 'selected') { onDone(outcome); return; }

@@ -10,7 +10,7 @@ import { cardCopyLabels, decisionArmLabels, type CliCardIo } from '#surfaces/cor
 function ProviderScreen({ port, labels, finish, io }: { readonly port: ProviderWindowPort; readonly labels: PanelLabels; readonly finish: (error?: unknown) => void; readonly io: CliCardIo }) {
   const { exit } = useApp();
   const done = (error?: unknown) => { finish(error); exit(); };
-  return <DecisionArmLabelsContext.Provider value={decisionArmLabels(io.locale)}><WindowStackProvider><ProviderPanel port={port} labels={labels} laterLabel={t('onboarding.session.later', {}, io.locale)}
+  return <DecisionArmLabelsContext.Provider value={decisionArmLabels(io.locale)}><WindowStackProvider><ProviderPanel port={port} labels={labels} laterLabel={t('onboarding.session.laterRow', {}, io.locale)}
     push={rows => { for (const row of rows) ((io.stdout ?? process.stdout) as NodeJS.WriteStream).write(`${row.text}\n`); }} onClose={() => done()}
     onError={done} errorText={error => error instanceof DeckentError ? (error.localize?.(io.locale).message ?? error.message) : error instanceof Error ? error.message : String(error)}
     openApproval={() => done(new Error(t('onboarding.provider.approval', {}, io.locale)))} /></WindowStackProvider></DecisionArmLabelsContext.Provider>;

@@ -32,6 +32,12 @@ export const NERVOUS_ACTIVITY_STATES = Object.freeze(['missing', 'created', 'run
 export const NERVOUS_LAUNCHER_BASES = Object.freeze(['same-process', 'alive', 'dead', 'none', 'unreadable'] as const);
 /** Versioned audit event contract (general Core audit port, first slice — owner 2026-09-27 q4/q5). */
 export const AUDIT_EVENT_SCHEMA_VERSION = 1;
+/** REVISE 4019 e (ARCHITECTURE: a published schema change bumps): v2 is the event whose edit summary names the `folders` a write created (B5 F1).
+ * Written only when the folders are present, so every other event stays v1 byte for byte and a v1 reader keeps reading it; v1 never carries them. */
+export const AUDIT_EDIT_FOLDERS_SCHEMA_VERSION = 2;
+/** The version an event with this call summary is written as (the summary-carrying builders call it; all others write v1). */
+export const auditSummaryVersion = (summary: Readonly<{ kind: string; folders?: unknown }> | undefined): 1 | 2 =>
+  summary?.kind === 'edit' && summary.folders !== undefined ? AUDIT_EDIT_FOLDERS_SCHEMA_VERSION : AUDIT_EVENT_SCHEMA_VERSION;
 export const AUDIT_SHELL_HEAD_MAX_CHARS = 200;
 /** FA-TRACKED-WARN: the most workspace-relative paths one `tracked-files-changed` list names (its count is always the full number). */
 export const AUDIT_TRACKED_PATHS_MAX = 50;
@@ -51,10 +57,12 @@ export const auditPrincipalSchema = z.strictObject({ issuer: identitySchema, sub
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
  * What the event summarizes — never the raw command or file content (design note §4): an edit names its workspace-relative
  * path; a shell call keeps the first `AUDIT_SHELL_HEAD_MAX_CHARS` characters (the approval subject's head) and the argument digest;
- * an MCP call its `mcp:<server>/<tool>` name and the argument digest (additive members, schema version 1 unchanged).
+ * an MCP call its `mcp:<server>/<tool>` name and the argument digest (additive members, schema version 1 unchanged; an edit's `folders` is v2).
  */
 export const auditSummarySchema = z.discriminatedUnion('kind', [
-  z.strictObject({ get kind() { return z.literal('edit'); }, get path() { return persistedString(z.string().min(1).max(4096)); } }),
+  z.strictObject({ get kind() { return z.literal('edit'); }, get path() { return persistedString(z.string().min(1).max(4096)); },
+    /** F1 (B5): folders the write created above the file (outermost first); only in a v2 event (REVISE 4019 e), absent when none. */
+    get folders() { return z.array(persistedString(z.string().min(1).max(4096))).min(1).max(64).optional(); } }),
   z.strictObject({ get kind() { return z.literal('shell'); }, get head() { return persistedString(z.string().min(1).max(AUDIT_SHELL_HEAD_MAX_CHARS)); }, argsDigest: digest }),
   /** An MCP tool call (MCP-CLIENT): the tool as the owner names it (`mcp:<server>/<tool>`) and the argument digest, never the arguments. */
   z.strictObject({ get kind() { return z.literal('mcp'); }, get tool() { return persistedString(z.string().min(1).max(AUDIT_SHELL_HEAD_MAX_CHARS)); }, argsDigest: digest }),
@@ -456,8 +464,11 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     get skipped() { return z.array(z.strictObject({ ruleId: identitySchema, heldBy: identitySchema })).min(1).max(8).optional(); },
     get policyDigestBefore() { return digest.optional(); }, get policyDigest() { return digest.optional(); } }),
 ]);
-export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.literal(AUDIT_EVENT_SCHEMA_VERSION); }, eventId: identitySchema, scopeId: identitySchema,
-  principal: auditPrincipalSchema, policyRevision: identitySchema, atMs: counterSchema, subject: auditSubjectSchema }).readonly();
+export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION)]); },
+  eventId: identitySchema, scopeId: identitySchema, principal: auditPrincipalSchema, policyRevision: identitySchema, atMs: counterSchema, subject: auditSubjectSchema })
+  // REVISE 4019 e: the version names the shape, like dispatch v3: an edit summary's `folders` exactly when v2.
+  .superRefine((event, context) => { if (auditSummaryVersion((event.subject as { summary?: { kind: string; folders?: unknown } }).summary) !== event.schemaVersion)
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['schemaVersion'], message: 'AUDIT_EVENT_VERSION_SHAPE' }); }).readonly();
 /** The durable, sealed form: the event, its scope-local sequence and the key that sealed both (the approval MAC line). */
 export const auditRecordSchema = z.strictObject({ event: auditEventSchema, get sequence() { return counterSchema.positive(); }, keyId: identitySchema, mac: digest }).readonly();
 /** Summary counters (owner q5: decisions that were silent already are counted, not recorded): mutable totals, not evidence. */

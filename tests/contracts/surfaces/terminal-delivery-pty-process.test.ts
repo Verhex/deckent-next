@@ -27,11 +27,12 @@ afterEach(async () => {
   clearConfigCache(); for (const root of track.roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-const CTRL_O = '\u000f', ESC = '\u001b';
+const CTRL_O = '\u000f';
 const WINDOW = 'Delivery · Ship useful change', READY_HINT = 'y check, prepare and deliver';
 const CONFIRM_BODY = 'The confirmation card differs from what was shown';
-/** /do admits the fixture Run; its result window is closed explicitly; the delivery window then appears by itself (composer keeps focus). */
-const opening: readonly Step[] = [['READY', '/do ship it\r'], ['PLAN-RESULT', CTRL_O], ['WINDOW-FOCUS', ESC]];
+/** /do admits the fixture Run; its result window closes by itself once the Run settles (A5 #11), and the delivery window then appears by itself
+ * (composer keeps focus). */
+const opening: readonly Step[] = [['READY', '/do ship it\r']];
 
 /** Ctrl+O moves focus to the waiting window; the decision key is typed only once the window counts keys again: after the switch it re-arms and
  * shows its key hints only then (TERMINAL-SABIT-DUZEN slice 2; `fresh`: after this Ctrl+O). */
@@ -107,7 +108,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(await f.refs()).toEqual(before); expect(await f.git('rev-parse', 'HEAD')).toBe(head); expect(await readFile(join(f.project, '.git/index'))).toEqual(index);
     // L1c: the delivered row names the rollback. This fixture's ledger Run is still `running` (only its view is finished), so its private base is kept:
     // a base goes only once the Run is terminal and nothing of it awaits delivery.
-    expect(result.output.replace(/[│┃\s]+/gu, '')).toContain('toputthefilesback:`deckenttaskintegration-rollback--scopes--runr--taskt`'); // the window wraps the exact line
+    expect(result.output.replace(/[│┃\s]+/gu, '')).toContain('toputthefilesback,run:deckenttaskintegration-rollback--scopes--runr--taskt'); // F-W10: the command on its own line, no backticks
     expect(JSON.parse(await readFile(join(runBase, 'deckent-base.json'), 'utf8'))).toMatchObject({ run: { scopeId: 's', runId: 'r' } });
   });
 

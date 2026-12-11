@@ -11,14 +11,19 @@ const initialRegistryDefaults = z.strictObject({ schemaVersion: z.literal(1), or
 export interface NativeTemplatePorts {
   snapshot(): Promise<ConfigSnapshot>;
   principal(scopeId: string): Promise<VerifiedPrincipal>;
-  writer(guard: (snapshot: ConfigSnapshot) => void): Pick<ConfigApplication, 'set'>;
+  writer(guard: (snapshot: ConfigSnapshot) => void): Pick<ConfigApplication, 'set' | 'setAll'>;
+  /** The Git the coding detection finds (the same fact /setup's worker-settings stage writes), or null when none is on the PATH. */
+  git?(): Promise<string | null>;
   template(resources: unknown, invocation: unknown, worker?: NativeCliWorkerBinding, dependencyLayout?: typeof NATIVE_NODE_DEPENDENCY_LAYOUT.id): ExecutionProfileDefinition;
-  connection?(snapshot: ConfigSnapshot, id: string, provider: string): Promise<NativeCliWorkerBinding>; observed?(worker: NativeCliWorkerBinding): Promise<string | null>; // R8: last proved CLI
+  /** B2: `bind` (a witnessed apply) binds the login's capacity resource on first use; a preview only checks that rule. */
+  connection?(snapshot: ConfigSnapshot, id: string, provider: string, bind?: boolean): Promise<NativeCliWorkerBinding>; observed?(worker: NativeCliWorkerBinding): Promise<string | null>; // R8: last proved CLI
   detect(provider: string, settings: NonNullable<NonNullable<DeckentConfig['execution']>['docker']>): Promise<string>;
   beforeWrite?: () => void | Promise<void>;
   /** alpha.55.1: the person's terminal witness (`ConfigAuthorityPort.witness`): `admission` is a protected root, so an apply asks it right after
    * input validation, before any snapshot, discovery, principal or write; absent, an apply is refused (fail closed). */
   witness?: (operation: string) => Promise<void>;
+  /** The same template with only its connection's binding moved (the adapter's `rebindNativeCodingTemplate`): a stale-binding repair keeps the rest. */
+  rebind?(template: ExecutionProfileDefinition, worker: NativeCliWorkerBinding): ExecutionProfileDefinition;
 }
 
 const discoveryModeSchema = z.enum(['disabled', 'repository']);
@@ -32,7 +37,9 @@ const templateRequestSchema = requestSchema.extend({ digest: proposalDigestSchem
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CodingTemplateRequest = z.infer<typeof templateRequestSchema>;
 export type CodingTemplateResult = Readonly<{ schemaVersion: 1; status: 'preview' | 'applied' | 'unchanged' | 'current';
   profile: ExecutionRegistry['profiles'][number]; kind: ExecutionRegistry['kinds'][number]; registry: ExecutionRegistry;
-  expect: string | null; connection?: string | null; write: ConfigWriteResult | null }>;
+  expect: string | null; connection?: string | null; write: ConfigWriteResult | null;
+  /** The Git-only `execution` a connected kind's apply also writes when the installation has none (owner 2026-12-06), as /setup does. */
+  execution?: GitExecution }>;
 function refuse(code: string): never { throw ErrorRegistry.createError(code); }
 /** R8b (owner D1): a connected CLI worker runs in the host sandbox: without Docker settings its template takes the adapter's default limits, no image. */
 function limits(snapshot: ConfigSnapshot, worker: NativeCliWorkerBinding | undefined, image: string | undefined, missing: string) {
@@ -44,6 +51,15 @@ function discoveryRefusal(error: unknown, provider: string, fallback: string): n
   const typed = ({ NATIVE_CODING_DISCOVERY_UNSUPPORTED: 'CODING_DISCOVERY_UNSUPPORTED', NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' } as Record<string, string>)[isCodedError(error, 'NATIVE_CODING_DISCOVERY_UNSUPPORTED') ? error.code : isCodedError(error, 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE') ? error.code : '']; if (typed) throw ErrorRegistry.createError(typed, { params: { provider } });
   refuse(fallback);
 }
+type GitExecution = Readonly<{ git: Readonly<{ gitExecutable: string }> }>;
+/** A connected worker needs only Git (`execution.git`); an installation without `execution` gets the detected one with the registry write. Without a
+ * detectable Git nothing is written: the binding alone would be a half setup (EXECUTION_NOT_CONFIGURED, reason `git-missing`; the surface names the step). */
+async function missingExecution(snapshot: ConfigSnapshot, worker: NativeCliWorkerBinding | undefined, ports: NativeTemplatePorts): Promise<GitExecution | undefined> {
+  if (!worker || snapshot.effective.execution) return undefined;
+  const git = await ports.git?.();
+  if (!git) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED', { params: { reason: 'git-missing' } });
+  return { git: { gitExecutable: git } };
+}
 const connectionBasis = (snapshot: ConfigSnapshot, catalog = true) => JSON.stringify({ profiles: snapshot.effective['provider_invocation_profiles'], ...(catalog ? { catalog: snapshot.effective['provider_catalog'] } : {}) });
 function dependencyLayout(snapshot: ConfigSnapshot, request: CodingTemplateRequest, worker?: NativeCliWorkerBinding) {
   if (!worker) return undefined;
@@ -52,7 +68,8 @@ function dependencyLayout(snapshot: ConfigSnapshot, request: CodingTemplateReque
   const profile = registry?.profiles.find(entry => entry.id === bound?.id && entry.version === bound?.version);
   return request.nodeDependencies || profile?.parameters['dependencyLayout'] === NATIVE_NODE_DEPENDENCY_LAYOUT.id ? NATIVE_NODE_DEPENDENCY_LAYOUT.id : undefined;
 }
-function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding) {
+function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding,
+  rebind?: NativeTemplatePorts['rebind']) {
   const admission = snapshot.effective.admission;
   if (!admission?.poolId || !admission.executionSlots || !admission.inFlightSlots) refuse('CODING_TEMPLATE_ADMISSION_REQUIRED');
   const hold = registryLayerHold(snapshot);
@@ -61,6 +78,8 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   if (!registry.success) refuse('CODING_TEMPLATE_REGISTRY_INVALID');
   const resourceLimits = limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), imageId = resourceLimits?.imageId;
   const bound = registry.data.kinds.find(entry => entry.kind === request.kind);
+  const repair = worker && rebind && bound ? staleBindingRepair(registry.data, bound, request, worker, rebind) : null;
+  if (repair) return repair;
   const discoveryMode = request.discovery ?? (worker ? 'disabled' : undefined);
   if (worker && discoveryMode !== 'disabled') refuse('CODING_TEMPLATE_CONNECTION_DISCOVERY_UNSUPPORTED');
   const pins = affectedToolchainProfiles({ admission: { registry: registry.data } }).filter(pin => pin.provider === request.provider && pin.imageId === imageId
@@ -81,12 +100,32 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   const same = (profile: typeof candidate) => JSON.stringify(profile) === JSON.stringify(candidate);
   const existing = registry.data.profiles.find(profile => profile.id === candidate.id && profile.version === candidate.version);
   if (existing && !same(existing)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
-  const kind = { kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
+  // A rebound kind keeps its own fields (`workspaceDelivery`); only its profile reference moves.
+  const kind = { ...bound, kind: request.kind, profile: { id: candidate.id, version: candidate.version } };
   const replacing = bound && (bound.profile.id !== kind.profile.id || bound.profile.version !== kind.profile.version);
   if (bound && replacing && (!(request.connection || request.detach) || !registry.data.profiles.some(profile => profile.id === bound.profile.id
     && profile.version === bound.profile.version && profile.adapter.id === NATIVE_CODING_TEMPLATE_ADAPTER_ID))) refuse('CODING_TEMPLATE_KIND_CONFLICT');
   if (bound && !replacing) return { status: 'ready' as const, profile: candidate, kind: bound, registry: registry.data, changed: false };
   const next = { ...registry.data, profiles: existing ? registry.data.profiles : [...registry.data.profiles, candidate], kinds: bound ? registry.data.kinds.map(row => row.kind === request.kind ? kind : row) : [...registry.data.kinds, kind] };
+  return { status: 'ready' as const, profile: candidate, kind, registry: executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` }), changed: true };
+}
+/** REVISE 4005 (owner 2026-12-06): a kind whose coding template is bound to an older profile of this same connection (same family, capacity and
+ * login) and no other change asked (image, discovery, dependencies) is repaired by moving only the binding: the template keeps its limits,
+ * invocation (persona, skills) and dependency layout, and the kind its own fields, as the connect's own rebind does. A kind already on the current
+ * profile is left unchanged (no write), so repeating the repair changes nothing. Null when it does not apply. */
+function staleBindingRepair(registry: ExecutionRegistry, bound: ExecutionRegistry['kinds'][number], request: CodingTemplateRequest, worker: NativeCliWorkerBinding,
+  rebind: NonNullable<NativeTemplatePorts['rebind']>) {
+  const current = registry.profiles.find(row => row.id === bound.profile.id && row.version === bound.profile.version);
+  const old = current?.parameters['worker'] as NativeCliWorkerBinding | undefined;
+  const login = (definition: NativeCliWorkerBinding['definition'] | undefined) => JSON.stringify([definition?.ownerUid, definition?.configDir, definition?.executable]);
+  if (!current || current.adapter.id !== NATIVE_CODING_TEMPLATE_ADAPTER_ID || !old || request.image !== undefined || request.discovery !== undefined || request.nodeDependencies
+    || old.protocolFamily !== worker.protocolFamily || old.resourceKey !== worker.resourceKey || login(old.definition) !== login(worker.definition)) return null;
+  // REVISE 4009: already bound to this connection's current profile: nothing to write (same kind reference, fields and registry revision).
+  if (old.profileDigest === worker.profileDigest) return { status: 'ready' as const, profile: current, kind: bound, registry, changed: false };
+  const candidate = rebind(current, worker), existing = registry.profiles.find(row => row.id === candidate.id && row.version === candidate.version);
+  if (existing && JSON.stringify(existing) !== JSON.stringify(candidate)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+  const kind = { ...bound, profile: { id: candidate.id, version: candidate.version } };
+  const next = { ...registry, profiles: existing ? registry.profiles : [...registry.profiles, candidate], kinds: registry.kinds.map(row => row.kind === request.kind ? kind : row) };
   return { status: 'ready' as const, profile: candidate, kind, registry: executionRegistrySchema.parse({ ...next, revision: `coding-template-${sha256(JSON.stringify(next))}` }), changed: true };
 }
 function proposalDigest(read: ConfigSnapshot, plan: Pick<CodingTemplateResult, 'profile' | 'registry'>): string {
@@ -143,20 +182,23 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
     }
     throw error;
   });
-  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
+  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider, request.apply === true) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
   const cliVersion = worker ? await ports.observed?.(worker) ?? worker.definition.minCliVersion : undefined; // Owner R8: the CLI its connection last proved, read once
   const own = (snapshot: ConfigSnapshot) => {
     try { return ports.template(limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), { provider: request.provider, cliVersion: cliVersion!,
       discovery: { schemaVersion: 1, mode: request.discovery ?? 'disabled' }, permissionMode: 'unattended' }, worker, dependencyLayout(snapshot, request, worker)); } catch (error) { discoveryRefusal(error, request.provider, 'EXECUTION_PROFILE_INVALID'); } };
   const planFor = (snapshot: ConfigSnapshot) => {
-    const found = proposal(snapshot, request, ports.template, undefined, worker),
+    const found = proposal(snapshot, request, ports.template, undefined, worker, ports.rebind),
       plan = found.status === 'no-toolchain' && worker ? proposal(snapshot, request, ports.template, own(snapshot), worker) : found;
     if (plan.status === 'no-toolchain') refuse('CODING_TEMPLATE_TOOLCHAIN_REQUIRED');
     return plan;
   };
-  const plan = planFor(read), digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry }));
-  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest };
-  if (!request.apply || !plan.changed) return { ...result, status: plan.changed ? 'preview' : 'unchanged', write: null };
+  const plan = planFor(read), execution = await missingExecution(read, worker, ports), changed = plan.changed || !!execution;
+  // Every key the apply writes, with its value, is in the approved proposal: a different Git (or one already set) is a changed proposal.
+  const digest = sha256(JSON.stringify({ profile: plan.profile, registry: plan.registry, ...(execution ? { execution } : {}) }));
+  const result = { schemaVersion: 1 as const, profile: plan.profile, kind: plan.kind, registry: plan.registry, expect: read.digest, connection: request.connection ?? null, digest,
+    ...(execution ? { execution } : {}) };
+  if (!request.apply || !changed) return { ...result, status: changed ? 'preview' : 'unchanged', write: null };
   if (request.digest !== undefined && request.digest !== digest) {
     throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'coding-template-proposal-changed' } });
   }
@@ -168,11 +210,13 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   const guard = (current: ConfigSnapshot) => {
     if (worker && connectionBasis(current) !== connectionBasis(read)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
     const fresh = planFor(current);
-    if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+    if (JSON.stringify(fresh.profile) !== JSON.stringify(plan.profile) || !!execution === !!current.effective.execution && !!worker) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
   };
+  if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const write = await ports.writer(guard).set({ keyPath: 'admission.registry', value: plan.registry,
-    layer: 'project', principal, scopeId, commandId: randomUUID(), expect: read.digest });
+  const document = { layer: 'project' as const, principal, scopeId, expect: read.digest }, registryWrite = { keyPath: 'admission.registry', value: plan.registry, commandId: randomUUID() };
+  const executionWrite = execution ? [{ keyPath: 'execution', value: execution, commandId: randomUUID() }] : [];
+  const write = await ports.writer(guard).setAll(document, plan.changed ? [registryWrite, ...executionWrite] : [executionWrite[0]!]);
   return { ...result, status: 'applied', write };
 }
 const initializeSchema = requestSchema.omit({ detach: true, nodeDependencies: true }).extend({ schemaVersion: z.literal(1), scopeId: identitySchema,
@@ -225,23 +269,39 @@ export async function initializeNativeRegistry(input: unknown, ports: NativeTemp
   if (request.apply) await assertConfigPersonWitness('set', 'admission', ports.witness);
   const read = await ports.snapshot();
   if (request.expect !== undefined && request.expect !== read.digest) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
-  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
-  const current = currentRegistry(read, request, ports.template, worker);
-  if (current) return { schemaVersion: 1 as const, ...current, expect: read.digest, status: 'current' as const, write: null };
+  const worker = request.connection ? await ports.connection?.(read, request.connection, request.provider, request.apply === true) : undefined; if (request.connection && !worker) refuse('NATIVE_AGENT_RECONNECT_REQUIRED');
+  const current = currentRegistry(read, request, ports.template, worker), pending = current ? await missingExecution(read, worker, ports) : undefined;
+  if (current && !pending) return { schemaVersion: 1 as const, ...current, expect: read.digest, status: 'current' as const, write: null };
+  if (current) { // the bound registry is in place; only its missing Git setting is the work left
+    const shown = { schemaVersion: 1 as const, ...current, expect: read.digest, execution: pending! };
+    if (!request.apply) return { ...shown, status: 'preview' as const, write: null };
+    const principal = await ports.principal(request.scopeId);
+    const guard = (snapshot: ConfigSnapshot) => {
+      if (snapshot.effective.execution || JSON.stringify(snapshot.effective.admission) !== JSON.stringify(read.effective.admission)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+    };
+    await assertConfigPersonWitness('set', 'execution', ports.witness);
+    await ports.beforeWrite?.();
+    const write = await ports.writer(guard).setAll({ layer: 'project', principal, scopeId: request.scopeId, expect: read.digest },
+      [{ keyPath: 'execution', value: pending, commandId: randomUUID() }]);
+    return { ...shown, status: 'applied' as const, write };
+  }
   const settings = initialSource(read, request, false, worker); // R8a: a connected worker records its connection's current CLI version; no detection container
   const cliVersion = worker ? await ports.observed?.(worker) ?? worker.definition.minCliVersion : await ports.detect(request.provider, { executable: read.effective.execution!.docker!.executable, ...settings! });
   const { profile, kind, registry } = initialRegistry(request, settings, cliVersion, ports.template, worker);
   const admission = { ...read.effective.admission, registry, poolId: request.poolId, executionSlots: request.executionSlots,
     inFlightSlots: request.inFlightSlots, ordering: initialRegistryDefaults.ordering };
-  const result = { schemaVersion: 1 as const, profile, kind, registry, expect: read.digest };
+  const execution = await missingExecution(read, worker, ports);
+  const result = { schemaVersion: 1 as const, profile, kind, registry, expect: read.digest, ...(execution ? { execution } : {}) };
   if (!request.apply) return { ...result, status: 'preview' as const, write: null };
   const principal = await ports.principal(request.scopeId);
   const guard = (current: ConfigSnapshot) => {
     if (JSON.stringify(initialSource(current, request, false, worker)) !== JSON.stringify(settings) || JSON.stringify(current.effective.admission) !== JSON.stringify(read.effective.admission)
-      || worker && connectionBasis(current, false) !== connectionBasis(read, false)) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
+      || worker && connectionBasis(current, false) !== connectionBasis(read, false) || execution && current.effective.execution) refuse('CONFIG_CONCURRENT_REVISION_HOLD');
   };
+  if (execution) await assertConfigPersonWitness('set', 'execution', ports.witness);
   await ports.beforeWrite?.();
-  const write = await ports.writer(guard).set({ keyPath: 'admission', value: admission, layer: 'project', principal,
-    scopeId: request.scopeId, commandId: randomUUID(), expect: read.digest });
+  const document = { layer: 'project' as const, principal, scopeId: request.scopeId, expect: read.digest }, admissionWrite = { keyPath: 'admission', value: admission, commandId: randomUUID() };
+  const write = execution ? await ports.writer(guard).setAll(document, [admissionWrite, { keyPath: 'execution', value: execution, commandId: randomUUID() }])
+    : await ports.writer(guard).set({ ...document, ...admissionWrite });
   return { ...result, status: 'applied' as const, write };
 }

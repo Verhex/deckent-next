@@ -19,9 +19,8 @@ const roots: string[] = [];
 /** alpha.55.1: an apply writes the protected `admission` root, so these cases run as the witnessed person at a terminal. */
 const person = { witness: { attest: async () => true } };
 /** alpha.55.1: `init registry --apply` writes the protected `admission` root — refused off a person's terminal (a pipe, `--json`), applied on one,
- * whose text output is the heading, then the result document. */
+ * whose text output is the heading and a one-line summary (the record: `--preview --json`). */
 const onTerminal = <T extends object>(context: T, write: (text: string) => void) => ({ ...context, stdin: { isTTY: true }, stdout: { isTTY: true, columns: 120, write } });
-const resultOf = (output: string) => JSON.parse(output.slice(output.indexOf('\n') + 1)) as Record<string, unknown>;
 const refusedOffTerminal = async (path: string, run: () => Promise<number>, stderr: () => string) => {
   const before = await readFile(path, 'utf8'); expect(await run()).not.toBe(0); expect(stderr()).toContain('AUTHORITY_WITNESS_REQUIRED'); expect(await readFile(path, 'utf8')).toBe(before);
 };
@@ -141,10 +140,19 @@ it('U4E G2: the install controller previews and confirms full-auto through the s
   const context = { ...host, ...wired, root: f.root, env: f.options.env };
   const observed = await wired.observeSetup(f.root, { ...f.options, person: true });
   const controller = createSetupController({ context, root: f.root, locale: 'en', observed, flags: { json: false, yes: false } });
-  await controller.step('core:solo'); await controller.step('apply');
-  expect(controller.model().rows.join('\n')).toContain('Profile Solo');
-  expect(controller.model().options.find(row => row.id === 'apply')?.label).toBe('Confirm the previewed permissions');
+  // Owner 250: the profile and its starting permissions are two lines of one Apply card; each goes through its own owner.
+  await controller.step('core:solo');
+  expect(controller.model().rows.join('\n')).toContain('• Starting permissions: Solo starts in full auto in scope s');
+  expect(controller.model().options.find(row => row.id === 'apply')?.label).toBe('Apply these choices');
+  const sealed = () => { const db = new DatabaseSync(join(f.root, '.deckent/state/ledger.db'), { readOnly: true });
+    try { return db.prepare('SELECT kind, record FROM audit_events ORDER BY sequence').all().map(row => ({ kind: String(row['kind']), subject: JSON.parse(String(row['record'])).event.subject })); } finally { db.close(); } };
+  const before = sealed().length;
   await controller.step('apply');
+  // REVISE 4019 d2: each line the Apply settled has its own sealed audit record (the profile's config change; the start mode's grant and mode change).
+  expect(controller.outcome().results.map(result => [result.stage, result.status])).toEqual([['core:profile', 'applied'], ['permissions:start-mode', 'applied']]);
+  expect(sealed().slice(before)).toEqual([{ kind: 'config-change', subject: expect.objectContaining({ action: 'set', layer: 'global', keyPath: 'identity.profile' }) },
+    { kind: 'authority-change', subject: expect.objectContaining({ counts: expect.objectContaining({ grantsAdded: 1 }) }) },
+    { kind: 'permission-mode-change', subject: expect.objectContaining({ requested: 'full-auto', previous: 'standart', decision: expect.objectContaining({ effect: 'allow' }) }) }]);
   const applied = await observeSetupPermissions(f.root, 's', f.options);
   expect(applied).toMatchObject({ state: 'applied', effectiveMode: 'full-auto' });
   const principal = await resolveConfiguredConfigPrincipal(f.root, 's', f.options);
@@ -344,11 +352,24 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
     output = ''; expect(await main([...args, ...flags], context)).toBe(2); expect(output).toBe('');
   }
   const terminal = onTerminal(context, text => { output += text; }); await refusedOffTerminal(f.path, () => main([...args, '--apply', '--json'], context), () => error);
-  for (const status of ['applied', 'current']) { output = ''; expect(await main([...args, '--apply'], terminal), error).toBe(0); expect(resultOf(output)).toMatchObject({ status, ...(status === 'current' ? { write: null } : {}) }); }
+  // Acceptance walk A3 (E13): `--apply` runs only on a person's terminal, which gets the short summary; the record stays with `--preview --json`.
+  for (const said of ['First admission registry created.', 'already exists and matches this request; nothing was written']) { output = ''; expect(await main([...args, '--apply'], terminal), error).toBe(0);
+    expect(output).toContain(said); expect(output).toContain('Work kind feature on profile native-coding-template'); expect(output).not.toContain('"registry"'); }
   // I-S6 J1 delta: a person sees "already exists, nothing written" for `current`, never "created".
   for (const [locale, said, never] of [['en', 'already exists and matches this request', 'registry created'], ['tr', 'zaten var ve bu istekle aynı', 'kabul kaydı oluşturuldu']] as const) {
     output = ''; expect(await main([...args, '--apply', '--lang', locale], terminal), error).toBe(0); expect(output).toContain(said); expect(output).not.toContain(never);
+    expect(output).toContain('deckent init pool --scope s --preview'); expect(output).not.toContain('<id>'); // acceptance walk A3 (E8): the real scope
   }
+  // A pool that is already set up is said (read-only pool preview), never offered again.
+  const pooled = { ...terminal, installConfiguredExecutionPool: async (_root: string, scopeId: string, apply: boolean) => {
+    expect([scopeId, apply]).toEqual(['s', false]); return { schemaVersion: 1, scopeId, status: 'current', configured: { poolId: 'customer', capacity: { executionSlots: 3, inFlightSlots: 5 } } }; } };
+  output = ''; expect(await main([...args, '--apply', '--lang', 'en'], pooled), error).toBe(0);
+  expect(output).toContain('Pool customer is already configured: execution slots 3, in-flight slots 5.'); expect(output).not.toContain('deckent init pool');
+  // Acceptance walk A3 (E13): a person's terminal (stdout a TTY) gets a short summary instead of the record; --json keeps the record on a TTY too.
+  const tty = { ...pooled, stdout: { isTTY: true, write(text: string) { output += text; } } };
+  output = ''; expect(await main([...args, '--apply', '--lang', 'en'], tty), error).toBe(0);
+  expect(output).toContain('Work kind feature on profile native-coding-template'); expect(output).not.toContain('"registry"');
+  output = ''; expect(await main([...args, '--preview', '--json', '--lang', 'en'], tty), error).toBe(0); expect(JSON.parse(output)).toMatchObject({ status: expect.any(String), registry: expect.any(Object) }); // --json on a TTY: the full record, unchanged
   const different = args.map(value => value === '3' ? '4' : value);
   output = ''; error = ''; expect(await main([...different, '--apply', '--lang', 'tr'], terminal)).toBe(78); expect(error).toContain('deckent coding template');
 });

@@ -51,5 +51,5 @@ export const refusedRequests = (context: RunCommandContext, scopeId: string) => 
   { env: context.env ?? process.env }).catch(() => []) ?? Promise.resolve([]);
 export function refusedLines(rows: readonly Readonly<{ atMs: number; code: string; title: string }>[], locale: Locale): string[] {
   return rows.length ? ['', t('cli.run.refused.title', { count: rows.length }, locale), ...rows.map(row => t('cli.run.refused.row', { ago: formatAgo(row.atMs, Date.now(), locale),
-    code: row.code, title: row.title }, locale))] : [];
+    code: row.code, title: row.title }, locale)), ...(rows.some(row => row.code === 'BRAIN_OUTCOME_UNKNOWN') ? [t('cli.run.refused.outcomeUnknownNext', {}, locale)] : [])] : [];
 }

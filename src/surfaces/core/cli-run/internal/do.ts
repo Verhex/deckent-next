@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { brainPlanCommandSchema } from '#domain/index.js';
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
-import { PACKAGE_NAME, emit, loadConfig, resolveLocale, ErrorRegistry, clockText, t, type Locale } from '#platform/index.js';
+import { PACKAGE_NAME, emit, loadConfig, resolveLocale, ErrorRegistry, clockText, isCodedError, t, type Locale } from '#platform/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
 import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { RunCommandContext } from './context.js';
@@ -31,6 +31,10 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
     : t('brainwait.resumed', { attempt: progress.attempt }, locale)}\n`); };
   const permission = await context.gitDeliveryPermission?.(root, options).catch(() => null);
   if (permission) stderr.write(`${ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...permission, reason: 'git-directory-write' }, locale }).message}\n`);
-  const result = await context.planRun(root, command, { ...options, env: { ...options.env, DECKENT_LANGUAGE: locale } }, context.signal, observe);
+  const result = await context.planRun(root, command, { ...options, env: { ...options.env, DECKENT_LANGUAGE: locale } }, context.signal, observe).catch((error: unknown) => {
+    // Acceptance walk B: `do` plans with the saved default model; a model chosen in the terminal for that session only is not saved, so the step is named.
+    if (isCodedError(error, 'TERMINAL_CHAT_NOT_CONFIGURED')) stderr.write(`${t('climodels.do.defaultModel', { choice: t('tui.panel.model.sessionAndDefault', {}, locale) }, locale)}\n`);
+    throw error;
+  });
   emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: value => [t('cli.do.command', { command: command.commandId }, locale), ...brainProposalLines(value, locale)].join('\n') });
 }

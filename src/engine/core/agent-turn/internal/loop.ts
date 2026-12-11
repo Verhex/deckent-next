@@ -1,6 +1,6 @@
 import { storedToolCalls } from './tool-error.js';
 import { createHash } from 'node:crypto';
-import { toolSessionSchema, nativeAgentCorrelationSchema, withToolErrorClass, toolErrorClass, type ToolErrorClass, type ToolSession, type NativeAgentToolResult, type SameTurnPlanningPort, type SameTurnToolSessionPort } from '#capabilities/index.js';
+import { toolSessionSchema, nativeAgentCorrelationSchema, withToolErrorClass, toolErrorClass, type ToolErrorClass, type ToolSession, type NativeAgentToolResult, type SameTurnPlanningPort, type SameTurnPlanningRefusal, type SameTurnToolSessionPort, sameTurnRefusalText } from '#capabilities/index.js';
 import { AGENT_COMPACTION_HIGH_WATER, renderAgentCompaction, type AgentCompactionSummary } from './compaction.js';
 import { createAgentContextCarry } from './carry.js';
 import { agentSpendFailureNote, agentContextFailureNote, agentHistoryBytes, createAgentCompactionGuard, type AgentContextFailure } from './pressure.js';
@@ -631,7 +631,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
               const { code, params } = (error as { code?: unknown; params?: { reason?: unknown; commandId?: unknown } } | null) ?? {};
               if (code === 'BRAIN_SAME_TURN_REFUSED' && params?.reason === 'read-refused')
                 return finish('error', t('brain.sameTurn.readRefused', {}, input.language));
-              const rendered = typeof code === 'string' ? ErrorRegistry.get(code, input.language)?.message : undefined;
+              const reason = ports.planning?.refusal ?? (typeof params?.reason === 'string' ? params.reason as SameTurnPlanningRefusal : null), rendered = code === 'BRAIN_SAME_TURN_REFUSED' ? sameTurnRefusalText(reason ?? 'not-admitted', input.language) : typeof code === 'string' ? ErrorRegistry.get(code, input.language)?.message : undefined; // B6: the cause in words
               const note = rendered ?? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.language);
               if (code === 'RUN_PROPOSAL_OUTCOME_UNKNOWN' && typeof params?.commandId === 'string')
                 return finish('error', `${note} ${t('cli.do.command', { command: params.commandId }, input.language)}`);
@@ -655,7 +655,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     if (outcome.status === 'failed') {
       if (ports.planning?.active && ports.planning.pin) {
         ports.planning.abandon(ports.planning.pin, signal.aborted ? 'cancelled' : 'native-failed');
-        return finish(signal.aborted ? 'cancelled' : 'error', t('error.BRAIN_SAME_TURN_REFUSED', {}, input.language));
+        return finish(signal.aborted ? 'cancelled' : 'error', sameTurnRefusalText(ports.planning.refusal ?? (signal.aborted ? 'cancelled' : 'native-failed'), input.language)); // B6: the first refusal in words
       }
       const diagnosis = roundFailureDiagnosis(outcome, input.language);
       if (signal.aborted || outcome.state === 'cancelled') {

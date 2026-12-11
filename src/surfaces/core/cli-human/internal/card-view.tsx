@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { useApp } from 'ink';
+import { useEffect, useRef, useState } from 'react';
+import { Text, useApp } from 'ink';
 import { colorCapability, loadConfigTerminalLaunch, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { terminalPalette, TERMINAL_THEME_SETTINGS } from '#surfaces/core/terminal-kit/index.js';
 import { humanRecordText, prefersAsciiGlyphs, projectHumanText, span } from '#surfaces/core/terminal-render/index.js';
@@ -13,7 +13,14 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
   const { exit } = useApp(), done = useRef(false);
   const [state, setState] = useState<QuestionState>({ at: request.options.findIndex(option => option.id === request.initial), ticked: [] });
   const current = useRef(state); current.current = state;
-  const answer = (id: string | null) => { if (done.current) return; done.current = true; finish(id); exit(); };
+  // Walk B6 F3: an answered card leaves one line (title and answer) instead of its options with a stale cursor; it exits after that frame is drawn.
+  const [closed, close] = useState<string | null>(null);
+  useEffect(() => { if (closed !== null) exit(); }, [closed]);
+  const answer = (id: string | null) => {
+    if (done.current) return; done.current = true; finish(id);
+    const title = humanRecordText(request.title, known), label = id === null ? undefined : options.find(option => option.id === id)?.label;
+    close(label === undefined ? t('cli.human.card.unanswered', { title }, locale) : t('cli.human.card.answered', { title, answer: label }, locale));
+  };
   // J2e (lead, C-APPROVE note): option labels are drawn through the terminal-safe text rule like the title and body, so a label built from a stored
   // record (a server, Run or approval name) can never carry a control sequence onto the person's terminal, whatever the caller did.
   const options = request.options.map(option => ({ ...option, label: terminalSafeText(option.label) }));
@@ -22,6 +29,7 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
     const { spans, hiddenCount } = projectHumanText(line, 'exact', known);
     return [{ spans, exact: true }, ...(hiddenCount ? [{ spans: [span(t('terminal.safety.hiddenCount', { count: hiddenCount }, locale), { role: 'warning' })], exact: false }] : [])];
   });
+  if (closed !== null) return <Text>{closed}</Text>;
   return <Window title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
     hints={request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.options.length}
     footer={owns => <QuestionRows kind="single" options={options} state={state} focused={owns} />} onClose={() => answer(null)}

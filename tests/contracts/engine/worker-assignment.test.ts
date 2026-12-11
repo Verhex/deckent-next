@@ -56,12 +56,12 @@ const context = (scopeId = 's', roles: ModelRolePolicy = composeModelRolePolicy(
 const standard = { channel: 'claude-cli-subscription', model: 'claude-opus-5-5' };
 
 it('takes the first admissible candidate of the WorkClass list and seals it; earlier candidates are kept with their typed refusal', async () => {
-  // Core seed: kind `coding` → class `feature` → list `standard` (Opus on Claude, then gpt-6.1-sol on Codex, then a Cursor model).
+  // Core seed: kind `coding` → class `feature` → list `standard` (Opus on Claude, then gpt-6.2-sol and gpt-6.1-sol on Codex, then a Cursor model).
   const { reader } = await catalog({ 's/claude-cli-subscription': ['claude-opus-5-5'] });
   const execution = await resolveWorkerEffortExecution(graph('coding'), registry(), reader, validation, compiler, context());
   const task = execution.tasks[0]!, pin = readWorkerModelPin(task.profile.parameters)!;
   expect(pin.pin).toEqual({ channelId: standard.channel, modelId: standard.model, auxiliaryModelIds: [] });
-  expect(task.assignment).toEqual({ schemaVersion: 1, workClass: 'feature', workClassRevision: 'work-classes-2026-11-09', candidatePolicy: { id: 'standard', version: 2 },
+  expect(task.assignment).toEqual({ schemaVersion: 1, workClass: 'feature', workClassRevision: 'work-classes-2026-12-06', candidatePolicy: { id: 'standard', version: 3 },
     candidateIndex: 0, channelId: standard.channel, modelId: standard.model, catalogRevision: 'claude-cli-subscription-2026-11-09', modelRevision: 7, activationRevision: 5,
     // A1: the Claude catalog declares no vendor default and the list names no deviation, so the CLI's own default stays in place.
     effort: { level: null, source: 'cli-default' }, skipped: [] });
@@ -71,16 +71,17 @@ it('takes the first admissible candidate of the WorkClass list and seals it; ear
 });
 
 it('skips an inactive, an unknown-channel and a CLI-mismatched candidate with their reasons; nothing outside the list is chosen', async () => {
-  // A Codex template: the Claude candidate is the wrong CLI, gpt-6.1-sol is not active in the scope, Cursor is not in the catalog at all.
+  // A Codex template: the Claude candidate is the wrong CLI, gpt-6.2-sol and gpt-6.1-sol are not active in the scope, Cursor is not in the catalog at all.
   const { reader } = await catalog({ 's/codex-cli-subscription': ['gpt-6-luna'] });
   await expect(resolveWorkerEffortExecution(graph('codex-coding', input(), 'feature'), registry(), reader, validation, compiler, context()))
     .rejects.toMatchObject({ code: 'WORKER_ASSIGNMENT_NONE', detail: { taskId: 't', workClass: 'feature', channelId: null, modelId: null,
-      skipped: 'claude-cli-subscription/claude-opus-5-5: WORKER_CHANNEL_MISMATCH; codex-cli-subscription/gpt-6.1-sol: WORKER_MODEL_NOT_ACTIVE; '
+      skipped: 'claude-cli-subscription/claude-opus-5-5: WORKER_CHANNEL_MISMATCH; codex-cli-subscription/gpt-6.2-sol: WORKER_MODEL_NOT_ACTIVE; '
+        + 'codex-cli-subscription/gpt-6.1-sol: WORKER_MODEL_NOT_ACTIVE; '
         + 'cursor-cli-subscription/claude-opus-5-thinking-high: WORKER_CHANNEL_NOT_ACTIVE' } });
   // The light list names gpt-6-luna second: it is chosen, its catalog vendor default (medium) is the effort, and the skip is sealed.
   const execution = await resolveWorkerEffortExecution(graph('codex-coding', input(), 'small'), registry(), reader, validation, compiler, context());
   expect(execution.tasks[0]!.assignment).toMatchObject({ workClass: 'small', candidatePolicy: { id: 'light', version: 2 }, candidateIndex: 1, modelId: 'gpt-6-luna',
-    catalogRevision: 'codex-cli-subscription-2026-10-23', effort: { level: 'medium', source: 'catalog' },
+    catalogRevision: 'codex-cli-subscription-2026-12-06', effort: { level: 'medium', source: 'catalog' },
     skipped: [{ index: 0, channelId: 'claude-cli-subscription', modelId: 'claude-sonnet-5-5', reason: 'WORKER_CHANNEL_MISMATCH' }] });
   expect(readWorkerModelPin(execution.tasks[0]!.profile.parameters)!.reasoningEffort).toMatchObject({ level: 'medium', source: 'policy-default', workClass: 'small', target: 'medium' });
 });
@@ -88,7 +89,7 @@ it('skips an inactive, an unknown-channel and a CLI-mismatched candidate with th
 it('a candidate deviation is the effort target (A1), clamped to what the model supports, and recorded as the candidate\'s', async () => {
   const { reader } = await catalog({ 's/codex-cli-subscription': ['gpt-6.1-sol'] });
   const execution = await resolveWorkerEffortExecution(graph('codex-coding', input(), 'architecture'), registry(), reader, validation, compiler, context());
-  expect(execution.tasks[0]!.assignment).toMatchObject({ candidatePolicy: { id: 'deep', version: 3 }, candidateIndex: 2, modelId: 'gpt-6.1-sol', effort: { level: 'high', source: 'candidate' } });
+  expect(execution.tasks[0]!.assignment).toMatchObject({ candidatePolicy: { id: 'deep', version: 4 }, candidateIndex: 3, modelId: 'gpt-6.1-sol', effort: { level: 'high', source: 'candidate' } });
 });
 
 it('activation is per scope: the same plan is assigned in the scope that activated the model and refused in one that did not', async () => {
@@ -150,10 +151,10 @@ it('an Enterprise overlay replaces a Core list only by compare-and-set and the a
   const replaced = { schemaVersion: 4, revision: 'acme-1', classes: [{ id: 'acme-feature', candidatePolicyId: 'standard', defaultEffort: 'high', acceptanceProfile: {
     schemaVersion: 1, version: 1, criterionTypes: ['completion'], evidenceTypes: ['retained-artifact'], rubric: [{ criterionType: 'completion', evidenceTypes: ['retained-artifact'], weight: 1 }],
     ceilingRules: [], decisionThresholds: { rejectBelow: 0.5, acceptAt: 1 } } }], bindings: [], evidenceExtensions: [],
-    candidatePolicies: [{ id: 'standard', version: 3, override: { previousVersion: 2 }, candidates: [{ channelId: standard.channel, modelId: 'claude-sonnet-5-5', effort: 'medium' }] }] };
+    candidatePolicies: [{ id: 'standard', version: 4, override: { previousVersion: 3 }, candidates: [{ channelId: standard.channel, modelId: 'claude-sonnet-5-5', effort: 'medium' }] }] };
   const execution = await resolveWorkerEffortExecution(graph('coding'), registry(replaced), reader, validation, compiler, context());
-  expect(execution.tasks[0]!.assignment).toMatchObject({ workClass: 'feature', workClassRevision: JSON.stringify(['work-classes-2026-11-09', 'acme-1']),
-    candidatePolicy: { id: 'standard', version: 3 }, candidateIndex: 0, modelId: 'claude-sonnet-5-5', effort: { level: 'medium', source: 'candidate' } });
+  expect(execution.tasks[0]!.assignment).toMatchObject({ workClass: 'feature', workClassRevision: JSON.stringify(['work-classes-2026-12-06', 'acme-1']),
+    candidatePolicy: { id: 'standard', version: 4 }, candidateIndex: 0, modelId: 'claude-sonnet-5-5', effort: { level: 'medium', source: 'candidate' } });
   const stale = { ...replaced, candidatePolicies: [{ ...replaced.candidatePolicies[0]!, override: undefined }] };
   await expect(resolveWorkerEffortExecution(graph('coding'), registry(JSON.parse(JSON.stringify(stale))), reader, validation, compiler, context()))
     .rejects.toThrow('WORK_CLASS_OVERRIDE_DENIED');
@@ -168,7 +169,7 @@ it('assignTaskWorker reads only: it compiles candidates onto the template and re
   expect(compiled).toEqual([standard.model]);
 });
 
-it('the approval card shows the assigned worker, its effort and the list position, and names each skipped candidate (EN/TR)', async () => {
+it('the approval card shows the assigned worker, its effort and the list position, and counts the skipped candidates in plain words (EN/TR)', async () => {
   const { reader } = await catalog({ 's/claude-cli-subscription': ['claude-fable-5-2'] });
   const planned = graph('coding', input(), 'design'), execution = await resolveWorkerEffortExecution(planned, registry(), reader, validation, compiler, context());
   // FABLE52: an active model still refuses an older Claude Code; the catalog's new minimum is enforced, never bypassed.
@@ -181,11 +182,11 @@ it('the approval card shows the assigned worker, its effort and the list positio
   const verdict = { decision: 'require-approval', revision: 'p1', reason: 'APPROVAL_REQUIRED' } as const;
   const en = renderRunCreateApprovalSummary(command, create, verdict, 'en'), tr = renderRunCreateApprovalSummary(command, create, verdict, 'tr');
   // F2-12: the head names the worker; how it was chosen (reasoning level, list, choice) stands under the details.
-  expect(en).toContain('worker: claude-fable-5-2 (claude-cli-subscription)'); expect(en).toContain('chosen with reasoning level high · from the design list deep@3, choice 2');
+  expect(en).toContain('worker: claude-fable-5-2 (claude-cli-subscription)'); expect(en).toContain('chosen with reasoning level high · the first model on the design-task list that can run here');
   expect(en.indexOf('chosen with')).toBeGreaterThan(en.indexOf('Details:'));
-  expect(en).toContain('skipped before it: claude-opus-5-5 (WORKER_MODEL_NOT_ACTIVE)');
-  expect(tr).toContain('işçi: claude-fable-5-2 (claude-cli-subscription)'); expect(tr).toContain('seçim: akıl yürütme düzeyi high · design listesinden (deep@3), 2. seçenek');
-  expect(tr).toContain('ondan önce atlananlar: claude-opus-5-5 (WORKER_MODEL_NOT_ACTIVE)');
+  expect(en).not.toContain('skipped before it'); expect(en).not.toMatch(/deep@4|WORKER_MODEL_NOT_ACTIVE|claude-opus-5-5/u); // A5 #12; F-W2: no count that names no model or reason
+  expect(tr).toContain('işçi: claude-fable-5-2 (claude-cli-subscription)'); expect(tr).toContain('seçim: akıl yürütme düzeyi high · design iş listesinde burada çalışabilen ilk model');
+  expect(tr).not.toContain('ondan önce atlananlar');
   // A pinned task's card is byte-identical to before: no worker line.
   const pinned = graph('coding', input({ model: { channelId: standard.channel, modelId: 'claude-fable-5-2', auxiliaryModelIds: [] } }));
   const pinnedExecution = await resolveWorkerEffortExecution(pinned, registry(), reader, validation, compiler, context());

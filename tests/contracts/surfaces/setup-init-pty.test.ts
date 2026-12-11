@@ -333,14 +333,16 @@ it.skipIf(process.platform !== 'linux')('walk 119: the inline wizard yields its 
   roots.push(home, root);
   const env = personEnv({ HOME: home, XDG_CONFIG_HOME: join(home, '.config'), PATH: process.env['PATH'], TERM: 'xterm-256color', NO_COLOR: '1' });
   const steps = [['Enter confirm', '\r'], ['> 3. Folder', '\r'], ['> 5. Who uses', '\r'], ['> 6. Permissions', '\r'],
-    ['Apply now', '\r'], ['Let AI carry out work?', 'SNAPSHOT'], ['', '\u001b'], ['Enter confirm', '\u001b']];
+    ['Apply these choices', '\r'], ['Let AI carry out work?', 'SNAPSHOT'], ['', '\u001b'], ['Enter confirm', '\u001b']];
   const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify(steps), JSON.stringify([process.execPath, cli, 'init', '--here', '--lang', 'en']), root, '[24,60]'],
     { env, timeout: 100_000, maxBuffer: 8 * 1024 * 1024 }).catch(error => ({ stdout: String(error.stdout ?? '{}') }));
   const result = JSON.parse(stdout);
-  expect(result.timeout, result.output?.slice(-2500)).toBeUndefined(); expect(result.status).toBe(1);
+  expect(result.timeout, result.output?.slice(-2500)).toBeUndefined(); expect(result.status).toBe(0);
   const frame = terminalBuffers(result.output.slice(0, result.marks[5]), 60, 24).text;
   expect(frame).toContain('Grant permission and continue'); expect(frame.match(/[›>] [12]\./gu)).toHaveLength(1);
-  expect(frame).not.toContain('Apply now');
+  // Walks A5/B4: the policy grant lines and the revision digest wait behind "Show the permission lines".
+  expect(frame).toContain('Show the permission lines'); expect(result.output.slice(0, result.marks[5])).not.toMatch(/a-[0-9a-f]{40}|\+ grant first-run/u);
+  expect(frame).not.toContain('Apply these choices');
   const transcripts = process.env['DECKENT_I_S3_TRANSCRIPTS'];
   if (transcripts) await writeFile(join(transcripts, '119-handoff-frame.txt'), frame);
 }, 110_000);

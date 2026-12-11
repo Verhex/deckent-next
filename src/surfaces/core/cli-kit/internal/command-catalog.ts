@@ -127,7 +127,8 @@ export const CLI_CATALOG = [
     action('integration-queue-rollback', 'work', 'queue.cli.summary.rollback', 'queue.cli.help'),
     action('integration-deliver', 'work', 'cli.help.action.integration-deliver', 'cli.help.task', { requires: [...TASK, ...ATTEMPT, '--command-id <id>', '--candidate-command-id <id>'] }),
     action('integration-adopt', 'work', 'cli.help.action.integration-adopt', 'cli.help.task', { requires: [...TASK, ...ATTEMPT, '--command-id <id>', '--delivery-command-id <id>', '--target <ref>'] }),
-    action('integration-rollback', 'work', 'cli.help.action.integration-rollback', 'cli.help.task', { requires: [...TASK, ...ATTEMPT, '--command-id <id>', '--adoption-command-id <id>'] }),
+    // F7-7 (A7): the printed rollback form (scope, run, task) is the one a person needs; the full adoption-rollback form stays in the detail text.
+    action('integration-rollback', 'work', 'cli.help.action.integration-rollback', 'cli.help.task', { requires: TASK }),
     action('integration-dismiss', 'work', 'cli.help.action.integration-dismiss', 'cli.help.task', { requires: [...TASK] }),
     action('integration-restore', 'work', 'cli.help.action.integration-restore', 'cli.help.task', { requires: [...TASK] }),
     action('transcript', 'work', 'cli.help.action.transcript', 'cli.help.task', { requires: TASK, picks: true }),

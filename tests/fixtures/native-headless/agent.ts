@@ -26,6 +26,9 @@ export interface FakeAgentScenario {
   readonly text?: string;
   /** A function body `(prompt, argv, fs) => string` for that answer, when it depends on the request (a Brain plan naming the supplied kinds). */
   readonly textFrom?: string;
+  /** A same-turn plan (propose_work): a function body `(prompt, argv, fs) => string` drafting the plan from the Brain prompt the tool result carries.
+   * The bridge's tool result is the JSON envelope; the final message is its outcome text's challenge line, a newline and that draft, as one new top-level message (the person's plan card follows). */
+  readonly planFrom?: string;
   readonly preamble?: string;
   readonly pluginMismatch?: boolean;
   readonly init?: Record<string, unknown>;
@@ -38,6 +41,8 @@ export interface FakeAgentScenario {
   readonly overlongLine?: boolean;
   /** Codex: each tool call reaches the bridge before its item.started line (the CLI's two channels are not ordered); the line follows 30 ms later. */
   readonly itemAfterCall?: boolean;
+  /** Codex: one native line emitted while the first tool call is pending (B3: Codex's own `error` item arrived mid-call). */
+  readonly noticeDuringCall?: Record<string, unknown>;
   readonly hang?: boolean;
   /** How long the agent call waits before its first tool call: a test acts while the worker runs (a sandboxed worker sees no test-made file). */
   readonly delayMs?: number;
@@ -92,19 +97,26 @@ async function main() {
  if (x.hang) { if(claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:'K16-WAITING '}]}}); else await line({type:'item.completed',item:{id:'waiting',type:'agent_message',text:'K16-WAITING '}}); await new Promise(()=>setInterval(()=>{},1000)); }
  if (x.delayMs) await new Promise(r=>setTimeout(r,x.delayMs));
  if (x.preamble) { if(claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:x.preamble}]}}); else await line({type:'item.completed',item:{id:'preamble',type:'agent_message',text:x.preamble}}); }
- let n=0;
+ let n=0, last;
  for (const call of x.calls ?? []) { const id='use-'+(++n), itemId='item-'+n;
   if (claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'tool_use',id,name:e.bridge.toolPrefix+call.name,input:call.arguments}]}});
   const started={type:'item.started',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:'in_progress',result:null,error:null}};
   if (!claude && !x.itemAfterCall) await line(started);
+  if (!claude && x.noticeDuringCall && n === 1) await line(x.noticeDuringCall);
   const pending=rpc('tools/call',{name:call.name,arguments:call.arguments,_meta:claude?{'claudecode/toolUseId':id}:{callId:'call-'+n,itemId:'fc-'+n}});
   if (claude && x.heartbeat) { const parent=x.heartbeat==='known'?id:'use-unknown'; await line({type:'tool_progress',tool_use_id:parent+'-heartbeat-0',tool_name:e.bridge.toolPrefix+call.name,parent_tool_use_id:parent,elapsed_time_seconds:30,heartbeat:true,session_id:'s-1',uuid:'u-hb'}); }
   if (!claude && x.itemAfterCall) { await new Promise(r=>setTimeout(r,30)); await line(started); }
-  const result=await pending;
+  const result=await pending; last=result;
   if (!claude) await line({type:'item.completed',item:{id:itemId,type:'mcp_tool_call',server:e.bridge.serverName,tool:call.name,arguments:call.arguments,status:x.failedTool && result.isError?'failed':'completed',result,error:null}});
-  else await line({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:result.content}]},parent_tool_use_id:null});
+  else await line({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:result.content}]},parent_tool_use_id:null,...(x.planFrom?{session_id:'s-1'}:{})}); // a same-turn plan checks every line's session
  }
  for (const event of x.eventsAfterCalls ?? []) await line({...event,session_id:'s-1',uuid:'u-after-calls'});
+ if (x.planFrom) { const raw=String((last?.content ?? []).find(c => c.type === 'text')?.text ?? ''), sent=String(JSON.parse(raw).outcome.text), lf=sent.indexOf('\\n'), rest=sent.slice(lf+1);
+  const user=JSON.parse(rest.slice(0, rest.indexOf('\\n'))).filter(m => m.role === 'user').at(-1)?.content, prompt=typeof user === 'string' ? user : (user ?? []).map(part => part.text ?? '').join('');
+  const plan=sent.slice(0, lf)+'\\n'+String(new Function('prompt','argv','fs',x.planFrom)(prompt,argv,fs));
+  if (claude) { await line({...s.assistant,message:{...s.assistant.message,id:'msg-plan',model,content:[{type:'text',text:plan}]}}); await line({...s.result,result:plan,modelUsage:{[model]:{inputTokens:2,outputTokens:9}}}); }
+  else { await line({type:'item.completed',item:{id:'plan',type:'agent_message',text:plan}}); await line(s.codex.at(-1)); }
+  return; }
  const text=(x.answer ?? 'agent completed')+(x.echoToken?' '+token:'')+(x.loginCanary?' '+x.loginCanary:'');
  if (x.loginCanary) console.error(x.loginCanary); if(x.echoToken) console.error(token);
  if (claude) { const half=Math.floor(text.length/2); await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:text.slice(0,half)},{type:'text',text:text.slice(half)}]}}); await line({...s.result,result:text,modelUsage:{[model]:{inputTokens:2,outputTokens:9}},...x.result}); }

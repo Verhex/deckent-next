@@ -79,7 +79,10 @@ değerlendirir. İşin kabulü, yama entegrasyonu ve teslim süreç sonlanmasın
 Başarısız ön koşul, bağımlı görevleri atlanmış olarak kapatabilir; bu görevler başarıyla
 çalışmış sayılmaz. `deckent do` (terminalde `/do`), bağlı ve etkin bir modelden (Brain) bir niyeti
 çalışma önerisine dönüştürmesini ister; plan mevcut kabul ve onay kapılarından geçer, kendisi yetki
-vermez. Kayıtlı bir Git entegrasyon hedefine teslim o hedefin kuyruğundan geçer: yayımlama ve
+vermez. beta.2.2'den beri işçi kaydı ayarlıysa, bir şeyi değiştirecek düz bir sohbet isteği aynı sohbet turunda aynı
+plan kartına dönüşür (`propose_work`); sohbetin kendisi o zaman yazma, düzenleme, kabuk ya da MCP aracı sunmaz, okuma,
+arama, kendi geçici alanı ve web okuması kalır. MCP sunucusu ekleme ve ayar değiştirme, her biri kendi kartıyla öneri
+olarak kalır. Kayıtlı bir Git entegrasyon hedefine teslim o hedefin kuyruğundan geçer: yayımlama ve
 benimseme dondurulmuş partilerini gösterir ve ayrı onay ister; geri alma ayrıca onaylanan bir işlemdir.
 
 İşlemsel SQLite kaydı işleri, ayrılan kaynakları, onayları, etkileri ve makbuzları saklar.
@@ -87,7 +90,9 @@ Mühürlü denetim kayıtları kararları bağlamına bağlar. Kaynak sınırlar
 çökme sonrası kurtarma belirsiz işi sessizce silmek yerine kanıtı korur. Yürütme karar veya
 kanıt beklerken duraklatılabilir. Eksik işçi sonucu başarı değildir. Kaybolan işçinin
 kapanışında halen sınırlar vardır: başlatılmış deneme, sorumluluğu çözümlenene kadar aktif
-kalıp kapasite yerini tutabilir.
+kalıp kapasite yerini tutabilir. Bir işçinin sonucu bilinmiyorsa kişinin iptali, havuz yerini ancak işçinin süreç
+ağacının bittiğine dair bir makine kanıtından sonra boşaltır; sonuç bilinmiyor kalır ve hiçbir şey yeniden denenmez.
+MCP ya da AI iptali yalnız iptal eder.
 
 Dış etkilerde genel işlem sözleşmesi göndermeden önce niyeti kaydeder, tekrar güvenliği
 anahtarı taşır ve hedefte gözlenen ön koşulu denetler. Hedef etkinin kesinleştiğini

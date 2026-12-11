@@ -3,6 +3,7 @@ import { AI_PROPOSAL_REGISTRY, type AgentToolSpec, type AgentTurnMessage, type S
 import { PACKAGE_VERSION, type ProductLayout } from '#platform/index.js';
 import { AGENT_CONTEXT_CARRY_VERSION, AGENT_CONTEXT_RENDER_VERSION } from './carry.js';
 import { renderAgentSessionContext, SCRATCH_EDIT_TOOLS, type AgentSessionSnapshot } from './session-context.js';
+import ROUTE from './worker-route.json' with { type: 'json' };
 
 /**
  * Version of the model-facing system prompt (TL-C D4; v2 SCR-A: the scratch area; v3 FETCH: network access; v4 TERM-FEEDBACK-1: the running
@@ -16,7 +17,7 @@ import { renderAgentSessionContext, SCRATCH_EDIT_TOOLS, type AgentSessionSnapsho
  */
 export const AGENT_TURN_SYSTEM_PROMPT_VERSION = 12;
 /** v13 CHAT-ROUTE: only a text that carries the change-route section (a native agent CLI turn) is v13; every text without it stays v12, byte for byte. */
-const CHANGE_ROUTE_PROMPT_VERSION = 13;
+const CHANGE_ROUTE_PROMPT_VERSION = 13, route = (text: string) => text.replaceAll('{tool}', AI_PROPOSAL_REGISTRY.tools.work); // v14 D1: worker-route.json
 /**
  * v6 PROMPT-POSTURE (live 2026-09-30: a full-access model refused `curl` "by policy" because v5 said "Network access: none" whenever fetch_url
  * was absent): where this turn's shell commands run, as composition resolved it from the realm the turn's shell calls take (the same
@@ -122,15 +123,15 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
   readonly responseStyle?: { readonly id: string; readonly instruction: string | null } | null;
   /** CHAT-ROUTE: the turn runs through a native agent CLI whose own tools are off (its registry agent entry: every effect through deckent's bridge);
    * true renders the section under the v13 header; absent or false adds nothing and keeps v12, so every other text and request digest stay as they were. */
-  readonly bridgedCli?: boolean | null }): string {
-  const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli } = input;
-  const hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
+  readonly bridgedCli?: boolean | null; /** v14 D1 (owner 245): the registry is configured and no change tool is offered; absent keeps v12/v13 byte for byte. */ readonly routeToWorker?: boolean | null; /** v15 B7: same-turn planning (challenge prefix): a routed or bridged section offering the work tool ends with the plan-in-turn line; absent keeps v12-v14 byte for byte. */ readonly planInTurn?: { readonly challengePrefix: string } | null }): string {
+  const { projectRoot, layout, tools, scratch, network, model, mcp, language, shell, outputLimitTokens, session, responseStyle, bridgedCli, routeToWorker, planInTurn } = input, offers = (name: string) => tools.some(tool => tool.name === name);
+  const planned = !!planInTurn && (!!routeToWorker || !!bridgedCli) && offers(AI_PROPOSAL_REGISTRY.tools.work), inTurn = planned ? [route(ROUTE.planInTurn).replaceAll('{prefix}', planInTurn!.challengePrefix)] : [], hosts = network ? (network.allowedHosts.length > NAMED_HOSTS_MAX ? `${network.allowedHosts.length} hosts` : network.allowedHosts.join(', ')) : '';
   const data = shown(projectRoot, layout.root);
   const named = (toolClass: AgentToolSpec['toolClass']) => tools.filter(tool => tool.toolClass === toolClass).map(tool => tool.name).join(', ');
   const classes = [['Read tools', named('read'), ' They change nothing.'], ['Edit tools', named('edit'), ''],
     ['Shell tool', named('shell'), shellNote(shell)]] as const;
   const lines = [
-    `[Deckent runtime instructions v${bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
+    `[Deckent runtime instructions v${planned ? ROUTE.planInTurnVersion : routeToWorker ? ROUTE.version : bridgedCli ? CHANGE_ROUTE_PROMPT_VERSION : AGENT_TURN_SYSTEM_PROMPT_VERSION}]`,
     `Running deckent: ${PACKAGE_VERSION}; channel: ${PACKAGE_VERSION.includes('-') ? PACKAGE_VERSION.split('-')[1]!.split('.')[0] : 'stable'}.`
       + ' This identifies the running service. A project checkout may be a different revision; verify its version before drawing conclusions about live behavior.',
     'These instructions come from the deckent runtime service, not from the user. You are the coding assistant of the deckent operator'
@@ -145,7 +146,7 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
     `- deckent configuration: ${shown(projectRoot, layout.bootstrapConfigPath).text} (readable).`,
     ...(scratch ? [`- Scratch area: ${scratch.dir}. Your own temporary space for this conversation, outside the project: put notes, drafts,`
       + ' intermediate data and diagrams (Mermaid .mmd or SVG source as text) there with scratch_write, and read them with scratch_read and'
-      + ` scratch_list (paths relative to it); run_shell gets it as TMPDIR, and shell commands may address it by this absolute path. It never`
+      + ` scratch_list (paths relative to it)${routeToWorker && !offers('run_shell') ? '' : '; run_shell gets it as TMPDIR, and shell commands may address it by this absolute path'}. It never`
       + ` changes the project; an area unused for ${scratch.retentionDays} days is removed.`] : []),
     '', 'deckent features you may point the user to (commands for the user; they are not among your tools):',
     // v13: line mode runs only /status, /context, /help and /exit (or /quit) locally and cancels a turn at its first approval (cli-terminal runSession, line-stream).
@@ -153,7 +154,7 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       + ' /status, /context, /help and /exit (or /quit). You cannot tell which one the person uses: offer a command as an option, never as certain to work here.',
     '- Approvals depend on that terminal too: the interactive terminal shows the person an approval card to decide; line mode cancels the turn when a call needs'
       + ' approval. Every wait, ask or approval below (policy, tools, session context) means this: never promise that the person can approve it here.'] : []),
-    `- Work: /do <request> ${bridgedCli ? 'asks for a plan; the person decides on any card it opens' : 'plans and runs a job'}; /runs shows jobs; /approvals shows what waits for the user's decision.`,
+    routeToWorker ? route(ROUTE.work) : `- Work: /do <request> ${bridgedCli ? 'asks for a plan; the person decides on any card it opens' : 'plans and runs a job'}; /runs shows jobs; /approvals shows what waits for the user's decision.`,
     '- Setup: /setup reopens the first-open steps; /model picks the model; /config changes settings; deckent doctor checks the installation.',
     '- Agents and skills: deckent agents (define, define-skill; --example prints a filled file).',
     '- Memory: deckent memory (propose, verify, search). Verified entries reach workers only when a job starts and the person turned'
@@ -182,12 +183,12 @@ export function renderAgentTurnSystemPrompt(input: { readonly projectRoot: strin
       '- A read repeated with the same arguments returns a reference to the earlier result, not new content.');
   }
   if (session) lines.push('', renderAgentSessionContext(session));
-  if (bridgedCli) lines.push(...changeRoute(tools, session));
-  const offers = (name: string) => tools.some(tool => tool.name === name);
+  if (routeToWorker) lines.push('', 'Changes in this session:', ...(bridgedCli ? [ROUTE.bridged] : []), route(offers(AI_PROPOSAL_REGISTRY.tools.work) ? ROUTE.propose : ROUTE.noPropose), route(ROUTE.stay + (offers(AI_PROPOSAL_REGISTRY.tools.work) ? ROUTE.staySuffix : '') + '.'), ...inTurn);
+  else if (bridgedCli) lines.push(...changeRoute(tools, session), ...inTurn);
   lines.push('', 'Working style:',
     ...(tools.length ? ['- Between tool rounds, write one short line to the user: what you found or what you will do next.'] : []),
     // v7: a call cut at the output limit is refused (live 2026-09-30: five whole-document writes cut at 8192 tokens in a row).
-    ...(tools.some(tool => tool.toolClass === 'edit') ? [`- One answer, tool call arguments included, may use at most ${outputLimitTokens ? `${outputLimitTokens}` : 'a limited number of'}`
+    ...(tools.some(tool => tool.toolClass === 'edit' && !(routeToWorker && SCRATCH_EDIT_TOOLS.has(tool.name))) ? [`- One answer, tool call arguments included, may use at most ${outputLimitTokens ? `${outputLimitTokens}` : 'a limited number of'}`
       + ' output tokens; a call cut at that limit is refused and nothing runs. Write large content in parts: create the file with its first part, then add each'
       + ` next part with edit_file (old_string = the current last lines)${offers('scratch_write') && offers('run_shell') ? ', or write the parts with scratch_write and'
       + ' join them with one run_shell command' : ''}.`] : []),

@@ -37,7 +37,7 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F1 (verify-not-run outsid
     const before = await globalSnapshot();
     const result = await runInTerminal([process.execPath, binary, 'init'], project, env, [
       { when: '> 1. Language', ready: 'Enter confirm', send: '\r' }, { when: '> 3. Folder', ready: 'Enter confirm', send: '\r' }, { when: '> 5. Who uses', ready: 'Enter confirm', send: '\r' },
-      { when: 'No (n)', ready: 'Enter confirm', send: 'y' }, { when: 'Apply now (y)', ready: 'Enter confirm', send: 'y' },
+      { when: 'No (n)', ready: 'Enter confirm', send: 'y' }, { when: 'Apply these choices (y)', ready: 'Enter confirm', send: 'y' },
       { when: question, ready: 'Esc', send: answer === 'yes' ? 'y' : 'n' },
       ...(answer === 'yes' ? [{ when: 'Let AI carry out work?', ready: 'Ctrl+Y copy', send: 'n' }] : []),
       { when: 'deckent setup', ready: 'Enter confirm', send: '\u001b' },
@@ -46,10 +46,10 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F1 (verify-not-run outsid
       await writeFile(join(process.env['DECKENT_ATTACH_TRANSCRIPTS'], `guided-${answer}.txt`), result.output);
       await writeFile(join(process.env['DECKENT_ATTACH_TRANSCRIPTS'], `guided-${answer}.json`), JSON.stringify({ code: result.code, answered: result.answered, filesystem: { project: await readdir(project, { recursive: true }), global: await readdir(global, { recursive: true }), home: await readdir(home, { recursive: true }) } }));
     }
-    expect(result.answered.slice(0, 5)).toEqual(['> 1. Language', '> 3. Folder', '> 5. Who uses', 'No (n)', 'Apply now (y)']);
+    expect(result.answered.slice(0, 5)).toEqual(['> 1. Language', '> 3. Folder', '> 5. Who uses', 'No (n)', 'Apply these choices (y)']);
     expect(result.output, result.output).toContain(question);
     expect(result.answered.filter(prompt => prompt === question)).toHaveLength(1);
-    expect(result.code, result.output).toBe(1);
+    expect(result.code, result.output).toBe(answer === 'yes' ? 0 : 1); // owner 250: on yes the one Apply finishes the install
     expect((await lstat(project)).mode & 0o777).toBe(answer === 'yes' ? 0o755 : 0o775);
     if (answer === 'yes') {
       expect(result.output).toContain('Permissions: applied');
@@ -90,7 +90,8 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F2 (verify-not-run outsid
     if (answer === 'yes') {
       expect(result.code, result.output).toBe(0); expect(result.output).toContain(question);
       expect((await lstat(project)).mode & 0o777).toBe(0o755);
-      const digest = /"planDigest": "([a-f0-9]{64})"/u.exec(result.output)?.[1]; expect(digest, result.output).toBeDefined();
+      // A TTY preview prints a one-line summary and the next-step command (walk B2 R2); the digest is read from its `--expect`, never from JSON.
+      const digest = /--expect ([a-f0-9]{64})/u.exec(result.output)?.[1]; expect(digest, result.output).toBeDefined();
       const applied = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', digest!, '--command-id', '00000000-0000-4000-8000-000000000002'],
         [{ when: 'Connect this folder to the selected installation?', ready: 'Esc', send: 'y' }]);
       expect(applied.code, applied.output).toBe(0); expect(applied.output).not.toContain(question);
@@ -137,7 +138,7 @@ it.skipIf(process.platform !== 'linux')('ATTACH 0775 real-host first attach (ver
         expect(installed.code, installed.output).toBe(0);
         const preview = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--preview'], [{ when: question, ready: 'Esc', send: 'y' }]);
         expect(preview.code, preview.output).toBe(0);
-        const digest = /"planDigest": "([a-f0-9]{64})"/u.exec(preview.output)?.[1]; expect(digest, preview.output).toBeDefined();
+        const digest = /--expect ([a-f0-9]{64})/u.exec(preview.output)?.[1]; expect(digest, preview.output).toBeDefined(); // the TTY summary's next-step command
         args = ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', digest!, '--command-id', '00000000-0000-4000-8000-000000000001'];
       }
       if (answer === 'json') args.push('--json');

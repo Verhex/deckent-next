@@ -69,6 +69,14 @@ describe('doctor rows (pure)', () => {
     expect.soft([parked('HEADLESS_CREDITS_REQUIRED', 'en'), parked('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([
       'Run run-fixture is parked (HEADLESS_CREDITS_REQUIRED). The subscription asks for extra credits for this request.',
       'run-fixture işi beklemede (HEADLESS_CREDITS_REQUIRED). Abonelik bu istek için ek kredi istiyor.']);
+    // B3/246a: an attempt whose outcome is unknown keeps the pool slot until the person's cancel proves the worker ended; the row names that step.
+    const held = doctorChecks(report, facts({ scopeId: 's', stuckRuns: [{ runId: 'run-fixture', code: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', unknownAttempt: true }] }), 'en').find(row => row.id === 'work.stuckRun');
+    expect(held).toMatchObject({ text: "Run run-fixture is parked (NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED) and its attempt's outcome is unknown; it keeps a pool slot until `deckent run cancel` proves the worker has ended (a Run started before this version keeps it).",
+      next: 'deckent run cancel --scope s --id run-fixture' });
+    // 246a: a slot freed on the proof is its own row: the outcome stays unknown and nothing is retried; no cancel step any more.
+    expect(doctorChecks(report, facts({ scopeId: 's', releasedRuns: ['run-released'] }), 'en').find(row => row.id === 'work.stuckRun')).toMatchObject({
+      text: "Run run-released: its worker is proven gone and its pool slot was freed, but the attempt's outcome is unknown; nothing is retried. A person decides what happens next.",
+      next: 'deckent run inspect --scope s --id run-released' });
   });
   it('the Doctor command accepts a validated dotted version identifier without exposing malformed details', async () => {
     const root = await project();
@@ -382,15 +390,40 @@ describe('first-worker health verdict', () => {
         expect(human.split('\n').slice(1, 3).join('\n')).toContain(row.text);
         expect(model.sections[0]?.notes?.join('\n')).toContain(row.text);
       }
-      expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('doctor.summary.untested', { n: result.summary.untested }, locale)}`);
+      expect(model.summary).toBe(`${verdict} · ${t('terminal.info.doctor.summary', result.summary, locale)} · ${t('terminal.info.doctor.untestedWhere', { n: result.summary.untested }, locale)}`); // A5 #16: says where they are named
     }
-    expect(await doctorVerdict(root, context, { env })).toEqual({ state: pending ? 'warnings' : 'ok', pending });
+    // Walk B7 F5: the verdict also names the checks it counted (setup's closing line says which are offered next).
+    const counted = await doctorVerdict(root, context, { env });
+    expect([counted.state, counted.pending, counted.items.length]).toEqual([pending ? 'warnings' : 'ok', pending, pending]);
   }
   it('reports a measured not-ready first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE', cli: ['deckent', 'models', 'connect', '--scope', 'fixture'] }, 'degraded', 1);
+    // Owner 139: a subscription worker that waits for its models (or its consent) names that /provider repair, not the pool, even before a pool exists.
+    for (const code of ['WORKER_CHANNEL_NOT_ACTIVE', 'HEADLESS_DELEGATION_REFUSED']) {
+      const cli = ['deckent', 'models', 'connect', '--scope', 'live', '--connection', 'codex-cli-subscription'];
+      const gap = facts({ poolStatus: 'unconfigured', workerReadiness: { ready: false, code, cli } });
+      const row = doctorReadinessChecks(gap, doctorChecks(report, gap, 'en'), 'en').find(check => check.id === 'work.firstWorker')!;
+      expect(row).toMatchObject({ state: 'warning', next: cli.join(' ') }); expect(row.text).toContain('/provider → your subscription');
+    }
+    // REVISE 4007: the shown command keeps each argument one shell word (a login directory with spaces is quoted, never split).
+    const spaced = facts({ poolStatus: 'unconfigured', workerReadiness: { ready: false, code: 'HEADLESS_DELEGATION_REFUSED',
+      cli: ['deckent', 'models', 'connect', '--config-dir', '/srv/Deckent Login', '--delegate', 'ai'] } });
+    expect(doctorReadinessChecks(spaced, doctorChecks(report, spaced, 'en'), 'en').find(check => check.id === 'work.firstWorker')!.next)
+      .toBe("deckent models connect --config-dir '/srv/Deckent Login' --delegate ai");
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);
+    // A4/A5: doctor reads the scope's worker approvals from the approval records (the monitor view has no origin); the count itself is K23's.
+    registerProviderConfig();
+    const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
+    let human = ''; const listed: unknown[] = [];
+    await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, stdout: { write: chunk => { human += chunk; } },
+      listApprovals: async (input: unknown) => { listed.push(input); return []; },
+      inspectMonitor: async () => ({ installs: [{ id: 'current', status: 'available', runs: [],
+        pools: [{ poolId: 'fixture-pool', held: false, capacity: 1, inFlight: 1, executionCapacity: 1, executing: 1 }] }] }) as never,
+      inspectExecutionEnvironment: doctorDockerReady, inspectWorkerImage: async () => 'present' as const, inspectWorkerReadiness: async () => ({ ready: true, code: 'WORKER_READY', cli: [] }),
+      inspectPoolCapacity: async () => ({ schemaVersion: 1 as const, poolId: 'fixture-pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, occupancy: { execution: 1, inFlight: 1 }, receipt: null }) } as never);
+    expect(listed[0]).toMatchObject({ scopeId: 'fixture' }); expect(human).toContain('waiting for a pool slot');
   });
   it('reports an unknown first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check(null, 'degraded', 1);
@@ -423,15 +456,16 @@ it.each(['held pool', 'missing image', 'narrow grant'] as const)('3349 doctor re
       return output;
     };
     const data = JSON.parse(await run(['--json'])), human = await run([]);
-    const [first, permission] = data.summary.checks;
+    const checks = data.summary.checks as { id: string }[], first = checks.find(row => row.id === 'work.firstWorker'), permission = checks.find(row => row.id === 'work.aiExecution')!;
     const directory = process.env['DECKENT_I_S3_TRANSCRIPTS'];
     if (directory) await writeFile(join(directory, `3349-doctor-${scenario.replace(' ', '-')}-${locale}.json`),
       JSON.stringify({ text: human.split('\n').slice(1, 3), checks: data.summary.checks }, null, 2));
     expect(data.poolReadiness.status).toBe('ready');
     if (scenario === 'narrow grant') {
       expect(permission).toMatchObject({ id: 'work.aiExecution', state: 'warning',
-        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture.' : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok.' });
-      expect(human).toContain(permission.text);
+        text: locale === 'en' ? 'No scope-wide standing AI execution permission for fixture/mcp/person in fixture. It lets AI tools using this identity (chat, MCP clients) reserve, start and advance work in this scope by themselves; start approvals and worker tool approvals apply either way.'
+          : 'fixture/mcp/person için fixture kapsamının tamamında geçerli kalıcı yapay zekâ yürütme izni yok. Bu izin, bu kimliği kullanan yapay zekâ araçlarının (sohbet, MCP istemcileri) bu kapsamda işi kendi başına ayırmasını, başlatmasını ve ilerletmesini sağlar; başlatma onayları ve işçi araç onayları her durumda geçerlidir.' });
+      expect(human).toContain((permission as { text: string }).text);
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'untested' });
     } else {
       expect(first).toMatchObject({ id: 'work.firstWorker', state: 'warning', next: expect.any(String) });
@@ -533,7 +567,8 @@ describe('deckent doctor (command)', () => {
     expect(withoutLegacy).not.toContain('Legacy DECKENT.md');
     const env = { HOME: join(root, 'h') };
     const verdict = await doctorVerdict(root, { env }, { env });
-    expect(verdict).toEqual({ state: 'warnings', pending: withoutLegacy.split('\n').filter(line => /^ {2}(?:warning|error)\s/u.test(line)).length });
+    expect(verdict).toMatchObject({ state: 'warnings', pending: withoutLegacy.split('\n').filter(line => /^ {2}(?:warning|error)\s/u.test(line)).length });
+    expect(verdict.items).toHaveLength(verdict.pending); // walk B7 F5: the counted ids ride beside the count
     expect(verdict.pending).toBeGreaterThan(0);
     const verbose = await run(['--verbose']);
     expect(verbose).toContain('Details (--verbose):');
@@ -570,12 +605,12 @@ describe('deckent doctor (command)', () => {
     clearConfigCache();
     const healthy = { env, inspectCodingRepository: async () => ({ state: 'skipped', reason: { code: 'fixture.not-applicable', params: {} } }),
       verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'match' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0 });
+    expect(await doctorVerdict(root, healthy, { env })).toEqual({ state: 'ok', pending: 0, items: [] });
     const freshAudit = { ...healthy, verifyAudit: async () => ({ schemaVersion: 1 as const, scopeId: 'fixture', status: 'unknown' as const,
       reason: 'no-checkpoint-yet' as const, head: null, checkpoint: null }) };
-    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1 });
+    expect(await doctorVerdict(root, freshAudit, { env })).toEqual({ state: 'warnings', pending: 1, items: ['security.audit'] });
     for (const context of [healthy, freshAudit]) {
-      const check = await doctorVerdict(root, context, { env });
+      const { state, pending } = await doctorVerdict(root, context, { env }), check = { state, pending };
       const observation: SetupObservation = { schemaVersion: 2, check,
         environment: { platform: 'linux', node: 'supported' }, language: { configured: 'en', requested: null, system: null },
         folder: { installation: 'present', homeRoot: false, configuredScope: 'fixture', suggestedScope: 'fixture' },
@@ -606,7 +641,9 @@ describe('deckent doctor (command)', () => {
       await runKernelCommand(['doctor', '--lang', 'en'], { root, env: { HOME: join(root, 'h') }, inspectModelCatalog: async () => catalog,
         stdout: { write: (v: string) => { out.push(v); } }, stderr: { write() {} } } as never).catch((error: unknown) => out.push(`[${(error as { code?: string }).code}: ${(error as Error).message}]`));
       const text = out.join('');
-      if (warned) expect(text).toContain(`model-later (api-b)`); else expect(text).not.toContain('model-later');
+      if (warned) expect(text).toContain(`model-later (api-b)`); else expect(text).not.toContain('model-later (api-b)');
+      // Lane E handoff: doctor names the scope's active worker models (the /setup coding card's reading).
+      expect(text).toContain('Worker models active in this scope: api-b/model-later.');
       expect(text).toContain(warned ? 'warning' : 'No active model is being retired');
     }
     // BeUser r-rest 3: a scope without a budget is warned about only when it has a metered model connection; subscription or no model: no money row.
@@ -757,7 +794,9 @@ it('parses every doctor next-step command from the generated warning rows throug
     installationBinding: { capability: 'source-invalid', strength: null, source: 'platform' }, auditIntegrity: { status: 'unknown', reason: 'unavailable' },
     modelInvocationDelivery: [{ profileId: 'fixture', reference: { modelId: 'fixture' }, surface: 'mcp' }, { profileId: 'fixture', reference: { modelId: 'fixture' }, surface: 'service' }] }];
   const commands = new Set(reports.flatMap(r => variants.flatMap(f => doctorChecks(r as never, f, 'en'))).flatMap(row => row.next?.match(/deckent [^;\n]+/gu) ?? []));
-  commands.add(t('error.HEADLESS_DELEGATION_REFUSED', {}, 'en').match(/`(deckent [^`]+)`/u)![1]!);
+  // Acceptance walk A3: the refusal's command is filled from the refused profile (engine delegation), never a `<placeholder>` template.
+  commands.add(ErrorRegistry.createError('HEADLESS_DELEGATION_REFUSED', { locale: 'en', params: { needed: 'ai', classes: 'system',
+    command: 'deckent models connect --scope s --connection fixture --model fixture --delegate ai,system' } }).message.match(/`(deckent [^`]+)`/u)![1]!);
   for (const command of commands) {
     const errors: string[] = [];
     const words = command.match(/'[^']*'|"[^"]*"|\S+/gu)!.map(word => word.replace(/^['"]|['"]$/gu, ''));
@@ -954,7 +993,7 @@ it('D2 a recorded pool does not mean the small worker is ready (EN/TR)', () => {
     const rows = doctorChecks(report, facts({ poolStatus: 'ready', workerReadiness } as never), locale);
     const pool = rows.find(row => row.id === 'work.pool')!;
     expect(pool.state).toBe('warning'); expect(pool.next).toBe(workerReadiness.cli.join(' '));
-    expect(pool.text).toContain(locale === 'en' ? 'Small worker is not ready' : 'Küçük iş çalışanı hazır değil');
+    expect(pool.text).toContain(locale === 'en' ? 'The worker is not ready' : 'İş çalışanı hazır değil'); expect(pool.text).not.toMatch(/Small worker|Küçük iş/u);
   }
 });
 
@@ -968,6 +1007,22 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   const closed = facts({ workerReadiness: null, poolHeld: false, poolHasRoom: true, workerKinds: [{ kind: firstJobKind, reason: null, rebind: false, notRunnable: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' }] });
   expect(doctorReadinessChecks(closed, doctorChecks(report, closed, 'en'), 'en').find(row => row.id === 'work.firstWorker'))
     .toMatchObject({ state: 'warning', text: expect.stringContaining(`Task kind ${firstJobKind} cannot run`) });
+  // A4: a full pool held by a Run that waits for the person's approval names /approvals, not a pool wait.
+  const waiting = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, approvalsWaiting: 1 });
+  expect(doctorReadinessChecks(waiting, doctorChecks(report, waiting, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
+    text: 'First worker is not ready (your approval is waiting; a Run holds the pool slot until you answer).', next: '/approvals in deckent, or deckent approval list' });
+  // Law 5: a full pool names the Run that holds the slot and the cancel step, never only "waiting for a pool slot" (a held Run that is running).
+  const held = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, scopeId: 's', slotHolders: ['4935eefb9324204a9ebb'] });
+  expect(doctorReadinessChecks(held, doctorChecks(report, held, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
+    text: expect.stringContaining('waiting for a pool slot held by Run 4935eefb; free it by cancelling that Run'), next: 'deckent run cancel --scope s --id 4935eefb' });
+  // F-R1: the chat tool surface is its own row; doctor never says all is well while the chat cannot verify its tools.
+  const chatRow = (chatTools: 'available' | 'none' | 'unverified') => doctorChecks(report, facts({ scopeId: 's', chatTools }), 'en').find(row => row.id === 'tools.chat');
+  expect(chatRow('available')).toMatchObject({ state: 'ok', text: 'Chat tools: verified for this CLI version.' });
+  expect(chatRow('unverified')).toMatchObject({ state: 'untested', next: 'deckent' });
+  // F7-5 (A7): a verification that only aged out (5 min, the per-turn gate) keeps its ok row with its time; it does not flip to "not tested".
+  expect(doctorChecks(report, facts({ scopeId: 's', chatTools: 'unverified', chatToolsVerifiedAtMs: Date.UTC(2026, 11, 9, 13, 5) }), 'en').find(row => row.id === 'tools.chat'))
+    .toMatchObject({ state: 'ok', text: expect.stringMatching(/^Chat tools: verified at .+ for this CLI version; deckent checks them again with your next message\.$/u) });
+  expect(chatRow('none')).toMatchObject({ state: 'warning', text: expect.stringContaining('a plain request cannot reach the plan card'), next: '/do in deckent' });
 });
 
 it('guides setup without a scope and keeps the permission preview for an unreadable configured scope (EN/TR)', () => {

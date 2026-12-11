@@ -6,11 +6,11 @@ import { promisify } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
-import { DockerCommandFailure, DockerSupervisor, FileArtifactStore, identifyDockerRequest, type DockerCommandRunner } from '#adapters/index.js';
-import { parseRetainedOutputEnvelope, type ReconciliationRecoveryPage } from '#engine/index.js';
+import { DockerCommandFailure, DockerSupervisor, FileArtifactStore, identifyDockerRequest, withLocalPrincipalChannel, type DockerCommandRunner } from '#adapters/index.js';
+import { dispatchFenceReceiptId, parseRetainedOutputEnvelope, type ReconciliationRecoveryPage } from '#engine/index.js';
 import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { prepareConfiguredReconciliationRuntime } from '../../../src/composition/core/runtime/index.js';
-import { createConfiguredRun, reserveConfiguredRunTasks, inspectConfiguredRun, recoverConfiguredReconciliation } from '../../../src/composition/core/runs/index.js';
+import { createConfiguredRun, reserveConfiguredRunTasks, inspectConfiguredRun, recoverConfiguredReconciliation, releaseProvenCancelledAttempt } from '../../../src/composition/core/runs/index.js';
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
 import { registerConfiguredScopesAtStart } from '../../../src/composition/core/scoped-request/index.js';
 import { admitRunAttempts } from '../support/admission.js';
@@ -140,6 +140,13 @@ it.skipIf(process.platform === 'win32')('requires fresh reconcile policy before 
   await poll(async () => recovery.pages.length ? true : undefined, 'DENIED_PAGE_TIMEOUT'); await recovery.stop();
   expect(recovery.pages[0]!.outcomes[0]).toMatchObject({ status: 'failed', reason: 'denied' });
   expect(f.commands).toEqual(commands); expect(await f.store.readDispatch(f.request)).toEqual(before);
+  // 246a: the run-cancel release writes nothing for an MCP/AI principal, and nothing without a machine proof (here a container worker with no
+  // native process incarnation), even for the person holding attempt.reconcile and attempt.release: no fence, no release, the record unchanged.
+  await f.policy(['reconcile', 'release', 'recover-output']);
+  expect(await withLocalPrincipalChannel('mcp', () => releaseProvenCancelledAttempt(f.project, f.identity, f.options))).toBeNull();
+  expect(await releaseProvenCancelledAttempt(f.project, f.identity, f.options)).toBeNull();
+  expect(await f.store.loadRunReceipt('s', dispatchFenceReceiptId(f.identity, 'original-controller'))).toBeNull();
+  expect(await f.store.readDispatch(f.request)).toEqual(before); expect(f.commands).toEqual(commands);
 });
 
 it.skipIf(process.platform === 'win32')('keeps terminal settlement when output recovery is denied and never invents complete output', async () => {

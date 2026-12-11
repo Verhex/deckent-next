@@ -15,7 +15,7 @@ export function brainProposalLines(result: RunPlanningResult, locale: Locale, po
   const statuses = { recorded: t('proposal.status.recorded', {}, locale), pending: t('proposal.status.pending', {}, locale),
     accepted: t('proposal.status.accepted', {}, locale), rejected: t('proposal.status.rejected', {}, locale), parked: t('proposal.status.parked', {}, locale) };
   // F2-12: generated ids show their 8-character head in these human lines (`--json` keeps the whole id).
-  return [...(result.run ? [held ? t('brain.nextHeld', { run: shortId(result.run.runId), ...held }, locale) : t('brain.next', { run: shortId(result.run.runId) }, locale)] : held ? [t('brain.poolHeld', held, locale)] : []),
+  return [...(result.run ? [held ? t('brain.nextHeld', { run: shortId(result.run.runId), ...held }, locale) : t('brain.sameTurn.admitted', { run: shortId(result.run.runId) }, locale)] : held ? [t('brain.poolHeld', held, locale)] : []),
     t('brain.preview', { run: shortId(proposal.runId), status: statuses[record.status] }, locale),
     t('brain.scope', { scope: proposal.scopeId, actor: proposal.proposer.id }, locale),
     ...proposal.graph.tasks.flatMap(task => [t('brain.task', { id: task.id, kind: task.kind, workClass: task.workClass ?? '-', text: task.workInput?.title ?? task.workInput?.task ?? task.id }, locale),

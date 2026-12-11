@@ -40,14 +40,14 @@ it('workers list prints one model row per pinned worker in en and tr, and JSON c
   expect(english.code).toBe(0);
   expect(english.text).toContain('  Task t: Model on claude-cli-subscription: requested claude-sonnet-5-5 (declared auxiliary: claude-haiku-4-5-20251001) → init claude-sonnet-5-5'
     + ' → usage claude-sonnet-5-5, claude-opus-5-5 → SUBSTITUTED (undeclared model; attempt not accepted) [sealed log] · undeclared models used: claude-opus-5-5');
-  expect(english.text).toContain('  Task u: Model on codex-cli: requested gpt-exact-1 (declared auxiliary: none) → init none → usage none → unverified [sealed log]');
-  expect(english.text).toContain('requested model gpt-exact-1; its use could not be verified');
+  expect(english.text).toContain('  Task u: Model on codex-cli: requested gpt-exact-1 (declared auxiliary: none) → init none → usage none → not confirmed (the CLI did not report which model ran) [sealed log]');
+  expect(english.text).toContain('requested model gpt-exact-1; the CLI did not report which model ran, so deckent cannot confirm it (nothing to do unless the result looks wrong)'); // F-W8: what it means, and that nothing is needed
   expect(english.text).not.toContain('Task plain:');
   const turkish = await run(['workers', 'watch', '--scope', 's', '--verbose', '--samples', '1', '--lang', 'tr'], handlers, root);
   expect(turkish.text).toContain('  Görev t: claude-cli-subscription kanalında model: istenen claude-sonnet-5-5');
   expect(turkish.text).toContain('İKAME EDİLDİ (beyan edilmemiş model; deneme kabul edilmez) [mühürlü günlük] · beyan edilmemiş kullanılan modeller: claude-opus-5-5');
-  expect(turkish.text).toContain('→ doğrulanmadı [mühürlü günlük]');
-  expect(turkish.text).toContain('istenen model gpt-exact-1; kullanıldığı doğrulanamadı');
+  expect(turkish.text).toContain('→ doğrulanmadı (CLI hangi modelin çalıştığını bildirmedi) [mühürlü günlük]');
+  expect(turkish.text).toContain('istenen model gpt-exact-1; CLI hangi modelin çalıştığını bildirmedi, deckent bunu doğrulayamaz (sonuç yanlış görünmüyorsa yapacak bir şey yok)');
   const json = await run(['workers', 'list', '--scope', 's', '--json'], handlers, root);
   expect(JSON.parse(json.text).sources[0].workers.map((worker: { model?: unknown }) => worker.model ?? null)).toEqual([substituted, codex, null]);
 });
@@ -56,10 +56,11 @@ it('run inspect and the transcript report view show the same row; the transcript
   const root = await project();
   const view = { schemaVersion: 3, state: { kind: 'running' }, runId: 'r', scopeId: 's', layoutRevision: 'l', registryRevision: 'reg', criteria: [], revision: 3, cancellationRequested: false,
     tasks: [{ id: 't', kind: 'claude', dependencies: [], acceptanceCriteria: ['exit'], profile: { id: 'claude', version: 1 }, phase: 'failed', unresolvedEffects: false }] };
-  const inspectRun = async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...substituted, taskId: 't', attemptId: 'a' }] });
+  const inspectRun = async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...substituted, taskId: 't', attemptId: 'a', toolErrors: { count: 2, reasons: ['[deckent] write_file: error=parent-not-found'] } }] });
   const english = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'en'], { inspectRun }, root);
   expect(english.text).toContain('  Recorded state: Failed');
   expect(english.text).toContain('  Attempt a: Model on claude-cli-subscription: requested claude-sonnet-5-5');
+  expect(english.text).toContain('Tool errors: 2 · [deckent] write_file: error=parent-not-found · no reason recorded');
   const turkish = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', 'tr'], { inspectRun }, root);
   expect(turkish.text).toContain('  Deneme a: claude-cli-subscription kanalında model');
   expect(JSON.parse((await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--json'], { inspectRun }, root)).text).models[0]).toMatchObject({ verdict: 'substituted', taskId: 't' });

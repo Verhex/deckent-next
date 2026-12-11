@@ -52,7 +52,9 @@ export async function runtime(options: { toolGrant?: boolean | 'approval'; token
   /** S9/S11: the sandbox providers a shell call may pick (code-only port); `() => []` is the "no sandbox mechanism usable" host. */
   sandboxes?: ShellSandboxFactory;
   /** LANG-CRASH: the service's own locale (its environment); absent = no locale in the environment (English). */
-  serviceLanguage?: string } = {}) {
+  serviceLanguage?: string;
+  /** D1 (245a): the `admission` section; with a worker registry the chat is routed. */
+  admission?: Record<string, unknown> } = {}) {
   const model = modelWith(options.tokenize === true, options.thinkingSwitch === true), catalog = catalogWith(options.tokenize === true, options.thinkingSwitch === true);
   const root = await mkdtemp(join(tmpdir(), 'deckent-chat-turn-')); roots.push(root);
   const project = join(root, 'project'), data = options.dataRoot ? join(project, options.dataRoot) : options.dataInside ? join(project, '.deckent', 'live-data') : join(root, 'data'), home = join(root, 'home');
@@ -132,6 +134,7 @@ export async function runtime(options: { toolGrant?: boolean | 'approval'; token
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 10, claimTtlMs: 100 },
     cancellationRuntime: { scopeIds: ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
     ...(options.approvalTtlMs ? { approvals: { requestTtlMs: options.approvalTtlMs } } : {}),
+    ...(options.admission ? { admission: options.admission } : {}),
     service: { inputMaxBytes: 262144, responseMaxBytes: 65536, maxConnections: 8, maxConcurrentRequests: 4,
       maxConcurrentExecutions: 2, headerTimeoutMs: 1000, responseTimeoutMs: 1000, shutdownGraceMs: 50 } }), { mode: 0o600 });
   const ledger = await prepareProductFile(resolveProductLayout({ projectRoot: project, root: data }), 'ledger', ['-wal', '-shm', '-journal']);

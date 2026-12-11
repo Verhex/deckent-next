@@ -1,3 +1,4 @@
+import { personalCustodyCheck } from '#surfaces/core/doctor/index.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,7 +158,8 @@ describe('information windows on the real workline (SW-1)', () => {
   it('/doctor groups the structured doctor report by area with chips; without it the doctor text is one section', async () => {
     const root = await project();
     const report = { schemaVersion: 2, scope: 'kernel', platform: 'linux', status: 'degraded', summary: { ok: 3, check: 1, failed: 1, untested: 0 }, host: { cpuCores: 8, totalMemMB: 16000, recommendedMaxWorkers: 4 },
-      company: { companyId: 'default' }, principal: { id: 'host:1000' }, secretStore: { backend: 'core.secret-store.encrypted-file@1', status: 'ready', code: null },
+      company: { companyId: 'default' }, principal: { id: 'host:1000' }, secretStore: { backend: 'core.secret-store.encrypted-file@1', status: 'ready', code: null,
+        globalRoot: { path: '/tmp/h/.deckent', mode: '0700' }, personalCustody: { status: 'refused', reason: 'unsafe-root', path: '/tmp', mode: '1777', folder: 'parent' } },
       serviceConfig: 'stale', imageRefresh: { status: 'failed', reason: 'network', imageVersion: null }, installationBinding: { capability: 'supported', strength: 'machine', source: 'platform',
         filesystemIdentity: { status: 'available', kind: 'linux.ext4.statfs-fsid.v1' } },
       poolReadiness: { status: 'ready', drift: null }, shellRealm: null };
@@ -171,6 +173,11 @@ describe('information windows on the real workline (SW-1)', () => {
     expect(frame).toContain("deckent's workers and sandbox cannot read them; other programs running as your user can.");
     const tr = (await admin(root, {}, { locale: 'tr', doctorReport: async sink => { sink.write(JSON.stringify(report)); } }).info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model;
     expect(infoModelText(tr).join('\n')).toContain("deckent'in işçileri ve yalıtım alanı bu anahtarları okuyamaz; sizin hesabınızla çalışan diğer programlar okuyabilir.");
+    // B2: the ChatGPT sign-in custody refusal is the same row as `deckent doctor` (its folder, mode and next step), EN and TR.
+    const custody = personalCustodyCheck(report.secretStore as never, 'en')!, custodyTr = personalCustodyCheck(report.secretStore as never, 'tr')!;
+    expect(custody.state).toBe('warning'); expect(custody.text).toContain('/tmp (mode 1777)');
+    expect(infoModelText((await ports.info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model).join('\n')).toContain(`${custody.text} · ${custody.next}`);
+    expect(infoModelText(tr).join('\n')).toContain(custodyTr.text);
     expect(frame).toContain('Filesystem identity: available (linux.ext4.statfs-fsid.v1)');
     await type(view, ESC);
     await until(() => view.stdout.frame.includes(`${MARK} · Status: needs attention · Health: 3 ok · 1 to check · 1 failed`), 'doctor summary');
@@ -209,10 +216,11 @@ describe('information windows on the real workline (SW-1)', () => {
       expect(human).toContain(t('doctor.summary.warnings', { n: report.summary.check }, locale));
       const ports = admin(root, {}, { locale, doctorReport: sink => runKernelCommand(['doctor', '--json', '--lang', locale], { root, env, stdout: sink, stderr: sink }) });
       const model = (await ports.info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model;
-      const health = locale === 'en' ? 'Installation health: ready' : 'Kurulum sağlığı: hazır';
+      // B2: the JSON status keeps its rule, but no surface says "ready" next to a first worker that cannot start.
+      const health = locale === 'en' ? 'Installation health: needs attention' : 'Kurulum sağlığı: ilgi bekliyor';
       expect(report.status).toBe('ready');
       expect(human.split('\n')[0]).toContain(health);
-      expect(model.summary).toBe(`${health} · ${t('terminal.info.doctor.summary', report.summary, locale)} · ${t('doctor.summary.untested', { n: report.summary.untested }, locale)}`);
+      expect(model.summary).toBe(`${health} · ${t('terminal.info.doctor.summary', report.summary, locale)} · ${t('terminal.info.doctor.untestedWhere', { n: report.summary.untested }, locale)}`);
       expect(model.sections.find(section => section.title === t('terminal.info.doctor.section.pools', {}, locale))?.chip?.state).toBe('warn');
       expect(human.split('\n').slice(0, 4).join('\n')).toContain(firstWorker);
       expect(infoModelText(model).slice(0, 7)).toEqual(expect.arrayContaining([firstWorker, next]));

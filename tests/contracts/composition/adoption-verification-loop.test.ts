@@ -183,7 +183,9 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     // TESLIM-GUVENLIK: rolling the branch back moves it too — the production CLI asks the same y/N; without a TTY or with n nothing moves.
     const adoptedFence = await f.fence(), rollbacks = () => f.ledger("SELECT command_id FROM workspace_adoptions WHERE command_id LIKE 'rollback%'");
     expect(await f.rollbackCli('rollback')).toMatchObject({ exit: 1, code: 'DELIVERY_INTERACTIVE_REQUIRED' });
-    expect(await f.rollbackCli('rollback', 'n')).toMatchObject({ exit: 1, code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    // A7 F7-7: the person's No prints the plain declined line, exit 1, no error framing; nothing moves (checked below).
+    const declined = await f.rollbackCli('rollback', 'n');
+    expect(declined).toMatchObject({ exit: 1, code: null }); expect(declined.output).toContain('Nothing was rolled back.'); expect(declined.output).not.toMatch(/Error|DELIVERY_CONFIRMATION_DECLINED/u);
     expect(await f.tip()).toBe(f.plan.commit); expect(await f.fence()).toBe(adoptedFence); expect(rollbacks()).toEqual([]);
     const rolled = await f.rollbackCli('rollback', 'y');
     expect(rolled.exit).toBe(0); expect('output' in rolled ? rolled.output : '').toContain('Move the branch back');

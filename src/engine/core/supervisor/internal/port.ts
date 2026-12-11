@@ -2,14 +2,19 @@ import { CodedError } from '#platform/index.js';
 import { z } from 'zod';
 import { containerEvidenceSchema } from './container.js';
 import type { CollectedOutputFile } from './output-files.js';
-import { persistedString, attemptIdentitySchema, sameAttemptIdentity, identitySchema, processExitCauseShape, isValidExitCause } from '#domain/index.js';
+import { persistedInteger, persistedString, attemptIdentitySchema, sameAttemptIdentity, identitySchema, processExitCauseShape, isValidExitCause } from '#domain/index.js';
 
 export const sandboxRequestSchema = z.strictObject({
   protocolVersion: z.literal(1), identity: attemptIdentitySchema,
   workspace: persistedString(z.string().min(1)), argv: z.array(z.string()).min(1).readonly(),
 }).readonly();
 export type SandboxRequest = z.infer<typeof sandboxRequestSchema>;
-export const workerIncarnationSchema = z.strictObject({ kind: z.literal('container'), id: z.string().regex(/^[a-f0-9]{64}$/), startedAt: persistedString(z.string().min(1).max(40)).refine(value => Number.isFinite(Date.parse(value)) && !value.startsWith('0001-')) }).readonly();
+const startedAtSchema = persistedString(z.string().min(1).max(40)).refine(value => Number.isFinite(Date.parse(value)) && !value.startsWith('0001-'));
+/** A worker's retained incarnation: a container (Docker), or (246a, decision 238) the native realm's launcher process with its kernel start-time
+ * identity, recorded at spawn, so a later termination proof never takes a reused pid for the worker. */
+export const workerIncarnationSchema = z.union([
+  z.strictObject({ kind: z.literal('container'), id: z.string().regex(/^[a-f0-9]{64}$/), startedAt: startedAtSchema }).readonly(),
+  z.strictObject({ kind: z.literal('process'), pid: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), startedAt: startedAtSchema }).readonly()]);
 const supervisorResultSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('exited'), ...processExitCauseShape }),
   z.strictObject({ kind: z.literal('unknown'), reasonCode: identitySchema }),
@@ -32,7 +37,9 @@ export function sandboxInterruptCause(stop: 'deadline' | 'signal', reason?: unkn
 }
 /** S6R-1: launch progress the application makes durable. `created` receives the container's immutable id once it exists and its mounts are
  * checked, before anything starts; when it throws, the supervisor starts nothing (the created container stays as evidence). */
-export interface SupervisorLaunchHooks { created(containerId: string): Promise<void> }
+export interface SupervisorLaunchHooks { created?(containerId: string): Promise<void>;
+  /** 246a: a native worker's realm launcher right after spawn; durable before the worker can end without a result. */
+  spawned?(worker: Extract<z.infer<typeof workerIncarnationSchema>, { kind: 'process' }>): Promise<void> }
 export type SupervisorTermination = Readonly<{ worker: import('#domain/index.js').WorkerIncarnation } & ({ kind: 'worker-absent' } | { kind: 'supervisor-exit'; result: import('#domain/index.js').ProcessExitCause })>;
 export interface ExecutionSupervisor {
   /** Exact retained incarnation lookup; missing names/PIDs cannot certify termination. */

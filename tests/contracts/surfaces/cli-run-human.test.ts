@@ -105,8 +105,10 @@ it('run list off a terminal without a scope or a configured default refuses with
 it('a short id resolves on inspect and on the AI control path; an ambiguous prefix refuses before any read; an unknown one reads as typed (RUN_NOT_FOUND, TR, exit 1)', async () => {
   const root = await project();
   const s = store([view(), { ...view(), runId: OTHER }]);
-  const inspected = await run(['run', 'inspect', '--scope', 's', '--id', 'a1b2c3', '--lang', 'en'], s.context, root);
+  // F-W7: the positional form names the Run as --id does; a second id is a usage error.
+  const inspected = await run(['run', 'inspect', '--scope', 's', 'a1b2c3', '--lang', 'en'], s.context, root);
   expect(inspected.code).toBe(0); expect(s.calls).toContain('inspect:a1b2c3'); expect(inspected.text).toContain('Run a1b2c3d4 |');
+  expect((await run(['run', 'inspect', '--scope', 's', 'a1b2c3', '--id', 'a1b2c3'], s.context, root)).code).toBe(2);
   s.calls.length = 0;
   const ambiguous = await run(['run', 'inspect', '--scope', 's', '--id', 'a1b2', '--json'], s.context, root);
   expect(ambiguous.code).toBe(2); expect(JSON.parse(ambiguous.err).code).toBe('CLI_ID_AMBIGUOUS'); expect(s.calls).toEqual(['ids:s']);
@@ -170,19 +172,24 @@ it('TTY control: the picker offers only Runs whose state allows it; declined or 
   expect(printed).toEqual(["No Run in scope s can take 'deckent run cancel' now."]);
 });
 
-it('TTY cancel and close show a named cancelled Run without a card or write', async () => {
+it('TTY cancel, close and resume show a named Run they cannot act on without a card or write; a dependency-failed park names close then /do (L3)', async () => {
   const root = await project();
-  for (const [action, locale, notice] of [
-    ['cancel', 'en', 'Run a1b2c3d4 is cancelled. No action was sent.'],
-    ['close', 'tr', 'a1b2c3d4 işinin durumu: iptal edildi. İşlem gönderilmedi.'],
+  const cancelled = { state: { kind: 'terminal', outcome: 'cancelled', reason: 'cancelled' } }, failed = { state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 } };
+  for (const [action, locale, state, notice] of [
+    ['cancel', 'en', cancelled, ['Run a1b2c3d4 is cancelled. No action was sent.']],
+    ['close', 'tr', cancelled, ['a1b2c3d4 işinin durumu: iptal edildi. İşlem gönderilmedi.']],
+    ['resume', 'en', failed, ['Run a1b2c3d4 is parked (task t0 failed). No action was sent.',
+      'This Run cannot continue. Next: close it with `deckent run close --scope s --id a1b2c3d4`, then ask for the work again.']],
+    ['resume', 'tr', failed, ['a1b2c3d4 işinin durumu: bekletildi: t0 görevi başarısız oldu. İşlem gönderilmedi.',
+      'Bu iş devam edemez. Sonraki adım: `deckent run close --scope s --id a1b2c3d4` ile kapatın, sonra işi yeniden isteyin.']],
   ] as const) {
-    const s = store([view([], { state: { kind: 'terminal', outcome: 'cancelled', reason: 'cancelled' } })]);
+    const s = store([view(state === failed ? [{ phase: 'failed' }] : [], state as never)]);
     const printed: string[] = [], cards = scripted(['yes']);
     const code = await runControlFlow(action, s.context as never, { locale, root, options: { env: {} }, ask: cards.ask as never, print: text => printed.push(text) }, { scopeId: 's', runId: LONG });
     expect.soft(code, action).toBe(1);
     expect.soft(cards.asked, action).toHaveLength(0);
     expect.soft(s.calls, action).toEqual(['ids:s', 'inspect:a1b2c3']);
-    expect.soft(printed, action).toEqual([notice]);
+    expect.soft(printed, action).toEqual(notice);
   }
 });
 

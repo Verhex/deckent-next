@@ -1,4 +1,4 @@
-import { emit, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, activationLine, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupStage } from '#engine/index.js';
 import { askCliCard, lendHeldInput, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import { runKernelCommand, type KernelCommandContext } from '#surfaces/core/cli-observe/index.js';
@@ -33,7 +33,12 @@ async function declareWorkKind(context: SetupCommandContext, root: string, stage
   if (!await confirmed(io, t('setup.work.card.title', params, locale), [t('setup.work.card.body', params, locale), t('setup.work.card.write', {}, locale)], t('setup.work.card.yes', {}, locale))) {
     return result('declined');
   }
-  const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options);
+  const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options), activation = applied.workerActivation;
+  // The kind is bound either way; a worker activation that did not complete is named with its repair, and the stage carries its state.
+  if (activation && activation.status !== 'written' && activation.status !== 'present') {
+    emit(activationLine(activation, locale), { stdout: process.stdout });
+    return { ...result('applied', activation.code ?? `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`), workerActivation: activation };
+  }
   return applied.status === 'applied' || applied.status === 'current' ? result('applied') : result('refused', `INITIAL_REGISTRY_${applied.status.toUpperCase()}`);
 }
 
@@ -86,7 +91,9 @@ export async function runForegroundStage(context: Omit<SetupCommandContext, 'ins
     return result('not-wired');
   } catch (error) {
     // The owner's own typed refusal (no terminal, no witness, no grant, a declined card) is shown as it is; nothing is retried here.
-    emit(t('setup.apply.refused', { stage: terminalSafeText(stage.id), code: code(error) }, locale), { stdout: process.stdout });
+    // Acceptance walk B2 (R1): the refusal's own text carries its next step; the line never drops it.
+    const params = (error as { params?: Record<string, string | number> } | null)?.params, own = ErrorRegistry.get(code(error), locale, params ?? {});
+    emit([t('setup.apply.refused', { stage: terminalSafeText(stage.id), code: code(error) }, locale), own?.message, own?.suggestion].filter(Boolean).join(' '), { stdout: process.stdout });
     return result('refused', code(error));
   }
 }

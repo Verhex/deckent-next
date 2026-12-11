@@ -67,7 +67,7 @@ export function workSurfaceLabels(locale: Locale): WorkSurfaceLabels {
       prompt: t('terminal.runAnswer.prompt', {}, locale), empty: t('terminal.runAnswer.empty', {}, locale), none: t('terminal.runAnswer.none', {}, locale), reread: t('terminal.runAnswer.reread', {}, locale),
       reason: { label: t('terminal.runAnswer.reason.label', {}, locale), hint: t('terminal.runAnswer.reason.hint', {}, locale), empty: t('terminal.runAnswer.reason.empty', {}, locale) } },
     jobs: {
-      locale, completed: t('terminal.jobs.completed', {}, locale), deliveryCounts: t('terminal.jobs.deliveryCounts', {}, locale), deliveryPatch: t('terminal.jobs.deliveryPatch', {}, locale), deliveryNext: t('terminal.jobs.deliveryNext', {}, locale),
+      locale, completed: t('terminal.jobs.completed', {}, locale), deliveryCounts: t('terminal.jobs.deliveryCounts', {}, locale), deliveryParts: { none: t('terminal.jobs.deliveryPart.none', {}, locale), patch: t('terminal.jobs.deliveryPart.patch', {}, locale), awaiting: t('terminal.jobs.deliveryPart.awaiting', {}, locale), unknown: t('terminal.jobs.deliveryPart.unknown', {}, locale) }, deliveryNext: t('terminal.jobs.deliveryNext', {}, locale), deliveryCard: t('terminal.jobs.deliveryCard', {}, locale), deliveryUnknown: t('terminal.jobs.deliveryUnknown', {}, locale),
       detailsUnavailable: t('terminal.jobs.detailsUnavailable', {}, locale), acceptanceEvidence: t('terminal.jobs.acceptanceEvidence', {}, locale), trackingFull: t('terminal.jobs.trackingFull', {}, locale),
       hints: t('terminal.jobs.hints', {}, locale), watchStatus: t('terminal.jobs.watchStatus', {}, locale), push: t('terminal.jobs.push', {}, locale), poll: t('terminal.jobs.poll', {}, locale),
       system: t('terminal.info.systemLabel', {}, locale), cancelPickerTitle: t('terminal.jobs.cancelPickerTitle', {}, locale), runTitle: t('terminal.jobs.runTitle', {}, locale), runFallback: t('terminal.jobs.runFallback', {}, locale),
@@ -76,7 +76,7 @@ export function workSurfaceLabels(locale: Locale): WorkSurfaceLabels {
       clearSession: t('terminal.jobs.clearSession', {}, locale), clearDetail: t('terminal.jobs.clearDetail', {}, locale), kept: t('terminal.jobs.kept', {}, locale),
       closed: t('terminal.jobs.closed', {}, locale), opening: t('terminal.jobs.opening', {}, locale),
       runStates: { 'running': t('terminal.jobs.state.running', {}, locale), 'pool-held': t('terminal.jobs.state.pool-held', {}, locale), 'parked': t('terminal.jobs.state.parked', {}, locale), 'completed': t('terminal.jobs.state.completed', {}, locale), 'incomplete': t('terminal.jobs.state.incomplete', {}, locale), 'failed': t('terminal.jobs.state.failed', {}, locale), 'cancelled': t('terminal.jobs.state.cancelled', {}, locale), 'unknown': t('terminal.jobs.state.unknown', {}, locale), 'integrating': t('terminal.jobs.state.integrating', {}, locale), 'integrated': t('terminal.jobs.state.integrated', {}, locale), 'delivering': t('terminal.jobs.state.delivering', {}, locale), 'delivered': t('terminal.jobs.state.delivered', {}, locale), 'adopting': t('terminal.jobs.state.adopting', {}, locale), 'adopted': t('terminal.jobs.state.adopted', {}, locale), 'rolling-back': t('terminal.jobs.state.rolling-back', {}, locale), 'rolled-back': t('terminal.jobs.state.rolled-back', {}, locale) },
-      parkReasons: { 'dependency-failed': t('terminal.jobs.parked.dependency-failed', {}, locale), 'dependency-cancelled': t('terminal.jobs.parked.dependency-cancelled', {}, locale),
+      unknownAttempt: t('run.control.unknownAttemptShort', {}, locale), releasedUnknown: t('run.control.releasedUnknownShort', {}, locale), holdsSlot: t('run.control.holdsSlotShort', {}, locale), cancelHeld: t('run.control.cancelHeldShort', {}, locale), parkReasons: { 'dependency-failed': t('terminal.jobs.parked.dependency-failed', {}, locale), 'dependency-cancelled': t('terminal.jobs.parked.dependency-cancelled', {}, locale),
         'awaiting-decision': t('terminal.jobs.parked.awaiting-decision', {}, locale), 'evaluation-not-ready': t('terminal.jobs.parked.evaluation-not-ready', {}, locale),
         'needs-input': t('terminal.jobs.parked.needs-input', {}, locale), 'operator-hold': t('terminal.jobs.parked.operator-hold', {}, locale),
         'progression-failed': t('terminal.jobs.parked.progression-failed', {}, locale), 'quota-exhausted': t('terminal.jobs.parked.quota-exhausted', {}, locale), 'quota-ask': t('quotaask.state', {}, locale),
@@ -139,6 +139,7 @@ export function workSurfaceLabels(locale: Locale): WorkSurfaceLabels {
 /** The approval window's catalog (terminal.approval.window.*): field names, tool names and sentences, rule/risk/undo/mode dictionaries. */
 function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow'] {
   return { title: t('terminal.approval.window.title', {}, locale), titleUnknown: t('terminal.approval.window.titleUnknown', {}, locale),
+    titlePlan: { chat: t('terminal.approval.window.titlePlan.chat', {}, locale), do: t('terminal.approval.window.titlePlan.do', {}, locale) },
     field: {
       what: t('terminal.approval.window.field.what', {}, locale),
       command: t('terminal.approval.window.field.command', {}, locale),
@@ -206,7 +207,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       'shell-read-none': t('terminal.approval.window.risk.shell-read-none', {}, locale),
       'shell-read-low': t('terminal.approval.window.risk.shell-read-low', {}, locale),
       'shell-narrow-mutating': t('terminal.approval.window.risk.shell-narrow-mutating', {}, locale),
-      'shell-destructive': t('terminal.approval.window.risk.shell-destructive', {}, locale),
+      'shell-destructive': t('terminal.approval.window.risk.shell-destructive', {}, locale), 'shell-output-truncation': t('terminal.approval.window.risk.shell-output-truncation', {}, locale),
       'shell-always-ask': t('terminal.approval.window.risk.shell-always-ask', {}, locale),
       'shell-other-modify': t('terminal.approval.window.risk.shell-other-modify', {}, locale),
       'fetch-listed': t('terminal.approval.window.risk.fetch-listed', {}, locale),
@@ -219,7 +220,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       authority: t('terminal.approval.window.risk.authority', {}, locale),
       unknown: t('terminal.approval.window.risk.unknown', {}, locale) },
     ...approvalWindowFactLabels(locale),
-    time: t('terminal.approval.window.time', {}, locale), expired: t('terminal.approval.window.expired', {}, locale), ageUnknown: t('terminal.approval.window.ageUnknown', {}, locale), previewCut: t('terminal.approval.window.previewCut', {}, locale), valueMore: t('terminal.approval.window.valueMore', {}, locale),
+    time: t('terminal.approval.window.time', {}, locale), expired: t('terminal.approval.window.expired', {}, locale), ageUnknown: t('terminal.approval.window.ageUnknown', {}, locale), previewCut: t('terminal.approval.window.previewCut', {}, locale), cramped: t('terminal.approval.window.cramped', {}, locale), valueMore: t('terminal.approval.window.valueMore', {}, locale),
     fullCommand: t('terminal.approval.window.fullCommand', {}, locale), noStructured: t('terminal.approval.window.noStructured', {}, locale),
     detail: {
       id: t('terminal.approval.window.detail.id', {}, locale),
@@ -228,7 +229,7 @@ function approvalWindowLabels(locale: Locale): WorkSurfaceLabels['approvalWindow
       kept: t('terminal.approval.window.detail.kept', {}, locale),
       notKept: t('terminal.approval.window.detail.notKept', {}, locale),
       classifier: t('terminal.approval.window.detail.classifier', {}, locale),
-      run: t('terminal.approval.window.detail.run', {}, locale),
+      run: t('terminal.approval.window.detail.run', {}, locale), runOnly: t('terminal.approval.window.detail.runOnly', {}, locale),
       cell: t('terminal.approval.window.detail.cell', {}, locale),
       compensation: t('terminal.approval.window.detail.compensation', {}, locale),
       assurance: t('terminal.approval.window.detail.assurance', {}, locale),
@@ -269,7 +270,7 @@ export function pickerLabels(locale: Locale): PickerLabels {
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
     title: t('terminal.delivery.title', {}, locale), ids: t('terminal.delivery.ids', {}, locale), loading: t('terminal.delivery.loading', {}, locale),
-    check: t('terminal.delivery.check', {}, locale), outOfScope: t('terminal.delivery.outOfScope', {}, locale), summary: t('terminal.delivery.summary', {}, locale),
+    check: t('terminal.delivery.check', {}, locale), outOfScope: t('terminal.delivery.outOfScope', {}, locale), summary: t('terminal.delivery.summary', {}, locale), summaryOne: t('terminal.delivery.summaryOne', {}, locale),
     file: t('terminal.delivery.file', {}, locale), moreFiles: t('terminal.delivery.moreFiles', {}, locale), where: t('terminal.delivery.where', {}, locale),
     adoptionLater: t('terminal.delivery.adoptionLater', {}, locale), reattempt: t('terminal.delivery.reattempt', {}, locale), previewReattempt: t('terminal.delivery.previewReattempt', {}, locale), previewNoReattempt: t('terminal.delivery.previewNoReattempt', {}, locale), hints: t('terminal.delivery.hints', {}, locale),
     working: t('terminal.delivery.working', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
@@ -277,7 +278,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     delivered: t('terminal.delivery.delivered', {}, locale), adoptPrompt: t('terminal.delivery.adoptPrompt', {}, locale),
     adoptTarget: t('terminal.delivery.adoptTarget', {}, locale), adoptHints: t('terminal.delivery.adoptHints', {}, locale),
     adopting: t('terminal.delivery.adopting', {}, locale), adopted: t('terminal.delivery.adopted', {}, locale), permissionHints: t('terminal.delivery.permissionHints', {}, locale), permissionCard: (path, before, after, command) => directoryPermissionCard(path, before, after, locale, command), candidateTitle: t('terminal.delivery.candidateTitle', {}, locale), deliveredTitle: t('terminal.delivery.deliveredTitle', {}, locale), adoptNone: t('terminal.delivery.adoptNone', {}, locale),
-    whereFiles: t('terminal.delivery.whereFiles', {}, locale), confirmFiles: t('terminal.delivery.confirmFiles', {}, locale), deliveredFiles: t('terminal.delivery.deliveredFiles', {}, locale),
+    whereFiles: t('terminal.delivery.whereFiles', {}, locale), confirmFiles: t('terminal.delivery.confirmFiles', {}, locale), deliveredFiles: t('terminal.delivery.deliveredFiles', {}, locale), rollbackFiles: t('terminal.delivery.rollbackFiles', {}, locale),
     summaryWritten: t('terminal.delivery.summaryWritten', {}, locale), setAside: t('cli.task.integration.setAside', {}, locale), nextConflictFiles: t('terminal.delivery.nextConflictFiles', {}, locale), redoFiles: t('terminal.delivery.redoFiles', {}, locale),
     dismissHint: t('terminal.delivery.dismissHint', {}, locale), dismissed: t('terminal.delivery.dismissed', {}, locale), dismissedTitle: t('terminal.delivery.dismissedTitle', {}, locale), restored: t('terminal.delivery.restored', {}, locale), doneHints: t('terminal.delivery.doneHints', {}, locale),
     failedHints: t('terminal.delivery.failedHints', {}, locale), summaryDelivered: t('terminal.delivery.summaryDelivered', {}, locale),

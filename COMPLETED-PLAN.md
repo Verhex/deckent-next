@@ -7,6 +7,8 @@ Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kayde
 - **Durum:** yayımlandı. Sürümün ürün kodunun büyük bölümü (AI yürütme izni, aynı turda planlama, kişi kararı koruması, yeni biçim yazıcıları, mühürlü npm paketleri, dürüst çıkış kodları) sürüm PR'ı #184 ile tek commit olarak (`90497be09`, 988 dosya) main'e alındı. Aşağıdaki tablo ondan önce inen PR'ları ve son satırda #184'ü gösterir. #176–#182 belge, kayıt, host aracı ve test temizliğidir; `src/` değiştirmez. Bu kayıt kabul iddiası değildir.
 - **Açık kalan:** kurulu sürüm yürüyüşü ve kabulü; yeniden bağlama denetim kaydı ve model çağrıları için plan-usage v2 yazılmıyor; tekrarlanan hedef onarımı ve yükleyicinin onarılmış hedefte yeniden koşusu; kişisel sır deposu, kopyayla taşınmayan yetki devri ve `init identity --new` denetiminin yazıcıları beta.2.2'de. Ürün özeti [CHANGELOG.md](CHANGELOG.md)'de, sınırlar [bilinen sınırlarda](docs/known-limits.tr.md).
 - **Sonraki:** beta.2.2 küçük düzeltmeleri, ardından Masaüstü; sıra PLAN'dadır.
+- **PLAN'dan taşınan özet (2026-12-10):** **beta.2.1:** AI'ın önerdiği iş kendi izniyle ilerler ya da nedenini söyler; sohbet aynı turda planlar; kişi kararı AI/CI işaretsiz terminal ister; bağ v3, kayıt v3 ve bağlantı v2 yazıcıları; işçiye mühürlü npm paketleri; dürüst çıkış kodları. Yazılmayanlar: yeniden bağlama denetim kaydı, model çağrıları için plan-usage v2. Ayrıntı [CHANGELOG](CHANGELOG.md).
+- **PLAN'dan taşınan beta serisi satırı (2026-12-10):** **Beta serisi:** alpha.64 son alpha'dır. `1.0.0-beta.1` yayımlandı (PR #148, 2026-11-11); `1.0.0-beta.1.1` yayımlandı (PR #149, terminal görünümü); `1.0.0-beta.1.2` yayımlandı (PR #150; Claude CLI yerleşik plugin'leri sınıf olarak kabul edilir); `1.0.0-beta.2` yayımlandı (PR #152 ve #153, 2026-11-15); `1.0.0-beta.2.1` yayımlandı (PR #184, 2026-12-02). Kanıt ve bağımsız inceleme [COMPLETED-PLAN](COMPLETED-PLAN.md)'da. İyileştirmeler beta.2, beta.3… diye sürer; sekiz kabul kapısı beta serisi içinde kapanır ve beta kabulü ayrıca duyurulur.
 - **Kanıt:** Bağımsız inceleme PR başına, hosted CI ilgili PR koşumuna bağlıdır. #158'in yeşil koşumu `3e8a6e983` ağacını, #160'tan önceki main tabanını kullandı. #160'ın test süre sınırı değişikliği kendi PR'ında yeşildi. Bu koşumlar birleşik adayın kurulu kabulünü karşılamaz. İnceleme kayıtları ve CI makbuzları depo dışında tutulur.
 
 | PR ve baş | Kişinin gördüğü sonuç | Bağımsız inceleme | Hosted CI (yeşil) | Birleşik adayda açık kanıt |
@@ -106,6 +108,29 @@ PLAN'dan taşınan beta.2.1 planı (2026-12-02, sürümden önceki metin):
 - **Geri alma:** defter v73 aynı kaldığı için alpha.57'ye dönüş sürüm işaretçisi geçişidir; alpha.58'in yazdığı kayıtların alpha.57 tarafından geri okunması ölçülmedi, bilinmiyor.
 - **Açık kalan:** beta.1 kabulü verilmedi. Alpha.58 ile yürütülen BeUser denemesi üç yolculukta hatalı persona-stuck RED verdi; harness düzeltmesi alpha.59 paket 1'de, yolculuk kabulü yok. CI test yarışı, F2/F5 ve D2 boyut kilidi açık ([PLAN](PLAN.md)).
 - **Kaynaklar:** dış `proof/ANALIZ-2026-10-29/` (`FULLSUITE-a58/`, `CI-a58/`, `REQUEST_REVIEW-a58-2.md`), `proof/ASTRA-OVERSIGHT-2026-10-30/review2831/`.
+
+PLAN'dan taşınan 2026-10-29 owner sırası maddeleri 1–5 (2026-12-10; madde 6 ve açık satır PLAN'da kalır):
+
+1. **CI kalıcı yeşil + tanı:** 16 dilimle başlandı, tazeleme sonrası PR #122 ölçümü (en uzun iş 353/360 sn, pay %2; ortanca %13) owner koşulunu tetikledi → 20 dilim; süre ağırlıkları `0742d2246`/`7c624d18d` loglarından tazelenir, kayma bekçisi (≥ 5 sn süren ve ağırlığının 2 katını aşan dosya ya da 5'ten fazla ağırlıksız dosya; eşikler `scripts/ci-test-config.json`'da; dilim kesilse de çalışan ayrı CI işi, kaymada kırmızı) ve sürüm prosedürüne “ağırlık tazele” adımı eklenir, model-activation-process testi bölünür. Zaman aşımı yükseltilmez (Jev 76c8e942).
+   Tanı (dış `proof/ANALIZ-2026-10-29/LANES-STEP1/B/DIAGNOSIS.md`): project-instruction-init 30 sn zaman aşımı CI makinesinde ~43 sn'lik yük anı, ürün düzeltmesi yok; RESTART-HUNT gerçek, düşük önemli ürün yarışı: servis kendi soket klasörünü onarırken terminal eski `parent-mode` reddini gösteriyor (`readiness.ts`/`runtime-autostart.ts`), düzeltmesi davranış değiştirir → 3. işle sonraki sürüm paketi, önce kırmızı regresyon testi. Sürümsüz toplu PR; merge owner onayı ve exact-head hosted CI yeşiliyle.
+2. **Belge turu:** yalnız karar kaydı olan işler; davranış değiştirmez.
+3. **Evet/hayır tuş kuralı:** soru tipi ortak soru sözleşmesinde evet/hayır olarak tanımlanır ve (y)/(n) harflerini ortak kart çizicisi türetir; Enter gönderir, Esc vazgeçer; harfsiz evet/hayır sorusunu reddeden sözleşme testi. Harness'in “ilk aynı tekrarda dur” kuralı da gözden geçirilir. Davranış değiştirir → sonraki sürüm paketi. Panel sorularında Enter=iptal ayrı ve açık owner sorusudur.
+4. **BeUser başlangıç durumu portu:** önce `init --yes`'in korumalı yazımları kişi tanığı olmadan yapıp yapamadığı ölçülür (yapabiliyorsa ayrı ürün güvenlik bulgusu); sonra sürümlü `startState`, kataloglu hazırlık adımları, persona kanıtından ayrı hazırlık transkripti ve readback kapısı; ulaşılamayan dal unknown kalır. Tanığı atlatan test bayrağı eklenmez. 3–4 bitince yalnız walk16'nın üç yolculuğu yeniden yürür.
+5. **Node 26.13.0 LTS:** sonraki canlıya giden adayla (Şimdi tablosu; Jev 392734ac).
+
+**Durum:** 1–5 alpha.58 ile yayımlandı, ayrıntı ve BeUser denemesi [COMPLETED-PLAN](COMPLETED-PLAN.md)'da; 6 açık.
+
+PLAN'dan taşınan teslim kayıtları (2026-12-10; Sıradaki 22):
+
+- **Teslim kaydı:** alpha.63 abonelik paritesi ve alpha.63.3 gerçek hesap düzeltmeleri yayımlandı (PR #137, #142; [CHANGELOG-alpha.md](CHANGELOG-alpha.md)); eski R paketi bekleme metni kaldırıldı. Geçmiş yayın kanıtı alpha.64 adayına taşınmaz.
+- **alpha.64 yayımlandı (PR #144):** sohbetten kişi kartıyla iş/ayar önerileri, model başına Brain önerisi anahtarı, A6-1 derin düzeltme, Claude Docker yolunun kapanması, Codex host relay ve untangle paketi [COMPLETED-PLAN](COMPLETED-PLAN.md)'a taşındı. Yayın sonrası BeUser yeniden yürüyüşü ve beta kabul kapıları açıktır.
+
+PLAN'dan taşınan BETA-GOZLEM teslim satırları (2026-12-10; Sıradaki 17):
+
+- **BETA-ISCI-BAGLAM alpha.53'te indi:** Codex keşfi `disabled` (sıkı yapılandırma + gizli yoklama), Cursor checkout şekillendirme (talimat yolları seyrek klonda yok, yama özeti eşit), proje başına işçi talimat özeti `.deckent/worker-instructions.md` (kaynaklar `worker-md|agents-md|none`; güven `deckent coding instructions status|trust|revoke`). Ürün bulgusu: özet iş hedefi klonunun çalışma ağacından okunuyor, klonun HEAD'i benimsemeyle ilerlemediği için bulunamıyor; düzeltme alpha.54 R1 ile yayımlandı (özet iş hedefinin ref ağacından okunur). Kabul açık: aynı küçük görevde şablonu yeniden bağlamadan önce ve sonra girdi token sayısı, `find ..` sayısı ve kabul sonucu ölçülür.
+- **alpha.54 ile yayımlandı:** BETA-SAGLAYICI-GOZLEM'in Codex kısmı CX (token eşlemesi, `client-reported` model adı); TERM-KOPYA-2 T1 (`/copy` ve tur arası boşluk). BETA-CLI-DO-DEVAM yalnız bu maddede izlenir.
+
+PLAN'dan taşınan Gelen kutusu satırı (2026-12-10): - **alpha.50 takipleri (2026-10-21):** (a) yanıltıcı `doctor` "eski yapılandırma" uyarısı alpha.51 DOCTOR-STALE ile kapandı (COMPLETED-PLAN).
 
 PLAN'dan taşınan durum notu (2026-12-02):
 

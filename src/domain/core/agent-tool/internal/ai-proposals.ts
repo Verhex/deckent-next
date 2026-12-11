@@ -12,3 +12,9 @@ export type AiSettingKey = typeof AI_PROPOSAL_REGISTRY.settingKeys[number];
 export const isAiSettingKey = (keyPath: unknown): keyPath is AiSettingKey => (AI_PROPOSAL_REGISTRY.settingKeys as readonly unknown[]).includes(keyPath);
 /** The `config` resource ids (`<layer>:<key>`, as `evaluateConfigWrite` names a write) the v20 setting rule covers. */
 export const aiSettingResourceIds = (): readonly string[] => AI_PROPOSAL_REGISTRY.layers.flatMap(layer => AI_PROPOSAL_REGISTRY.settingKeys.map(key => `${layer}:${key}`));
+/**
+ * D1 (owner 245, 245a, 2026-12-08): the write-class operations the chat keeps when routing is on (the worker registry is configured). Every other
+ * write or irreversible operation a chat tool reaches (project edits, the shell, MCP) goes to the worker plan card through propose_work.
+ * Registry data, keyed by operation id, never by tool name; widening it is the owner's decision.
+ */
+export const CHAT_LOCAL_OPERATIONS: readonly string[] = Object.freeze(['workspace.scratch.write', 'network.fetch']);

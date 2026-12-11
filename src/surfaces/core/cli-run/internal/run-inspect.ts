@@ -7,6 +7,7 @@ import { hasLiveWork } from '#domain/index.js';
 import { briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
 import { runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
+import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
@@ -14,6 +15,7 @@ const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale
 
 type TaskView = RunView['tasks'][number];
 type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
+type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; expiresAt?: number; tool?: string; denied?: true; resource?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
   const phases: Readonly<Record<TaskView['phase'], () => string>> = {
@@ -48,13 +50,28 @@ function exclusionLines(exclusions: Exclusions, locale: Locale, verbose: boolean
 /** f3: what happens to a lost worker's task follows the recovery mode the Run froze at admission (absent: none frozen, recovery off). */
 const unresolvedRecoveryText = (mode: RunView['recoveryMode'], locale: Locale) => mode === 'live' ? t('recovery.unresolved.live', {}, locale)
   : mode === 'shadow' ? t('recovery.unresolved.shadow', {}, locale) : t('recovery.unresolved.off', {}, locale);
-function taskLines(run: RunView, task: TaskView, models: InspectData['models'], locale: Locale, verbose: boolean): string[] {
+const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+function taskLines(run: RunView, task: TaskView, models: InspectData['models'], locale: Locale, verbose: boolean, approvals: readonly ApprovalLeft[]): string[] {
   const brief = renderBriefLines(task.taskBrief, task.resultBrief, locale, { scope: run.scopeId, run: run.runId, task: task.id });
   // With a result, the brief's last line is its delivery line: it closes the task block (request → result → acceptance evidence → delivery).
   const delivery = task.resultBrief ? brief.splice(-1) : [];
   return [t('cli.run.inspect.task', { task: task.id, kind: task.kind }, locale), ...brief,
     t('cli.run.inspect.stateLabel', { phase: task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : phaseText(task.phase, locale) }, locale),
-    ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
+    ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
+      // A5 #14: a denied call names itself; the worker's claims above may report it as a passed check, but it never ran.
+      if (row.denied) return t('cli.run.inspect.approvalDenied', { tool: row.tool ?? '-', approval, command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale);
+      // B5/A5: an approval closed before its deadline was retired because its worker ended (killed, crashed), not because it expired; only a Run
+      // that parked after the deadline shows a real expiry. When the record cannot tell (no park time or deadline), the worker ended without a result.
+      const expiredFirst = row.expiresAt !== undefined && run.state.kind === 'parked' && run.state.since >= row.expiresAt;
+      return !row.expired ? t('cli.run.inspect.approvalUnanswered', { approval }, locale) : expiredFirst ? t('cli.run.inspect.approvalExpired', { approval }, locale)
+        : t('cli.run.inspect.workerEndedFirst', { approval }, locale); }) : []),
+    // A5 #14: on a task that did not fail (accepted), a denied call is a note beside the claims, not the cause.
+    ...(task.phase !== 'failed' ? approvals.filter(row => row.taskId === task.id && row.denied).map(row => t('cli.run.inspect.approvalDeniedNote', { tool: row.tool ?? '-',
+      approval: verbose ? row.approvalId : shownId(row.approvalId), command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale)) : []),
+    // A4: a running task waiting for the person's tool approval says so, with where to answer it.
+    ...(task.phase === 'active' ? approvals.filter(row => row.taskId === task.id && !row.expired && !row.denied).map(row => t('cli.run.inspect.approvalWaiting',
+      { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
+    ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale, task.resultBrief?.report), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
     ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale)] : []),
     ...(task.decision?.question ? [t('cli.run.lifecycle.question', { question: task.decision.question }, locale)] : []),
@@ -63,12 +80,15 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     ...delivery,
     ...(task.agent ? renderTaskAgentLines(task.agent, locale) : []),
     ...(models ?? []).filter(model => model.taskId === task.id).map(model => t('cli.run.inspect.model', {
-      attempt: model.attemptId ? (verbose ? model.attemptId : shownId(model.attemptId)) : '—', line: renderWorkerModelLine(model, locale) }, locale)),
+      attempt: model.attemptId ? (verbose ? model.attemptId : shownId(model.attemptId)) : '—', line: renderWorkerModelLine(model, locale) }, locale)
+      // B5 item 2: failed tool calls with the CLI's own reasons (worker-reported), or that it gave none.
+      + (model.toolErrors ? `\n    ${t('cli.run.inspect.toolErrors', { count: model.toolErrors.count, reasons: [...model.toolErrors.reasons.map(reason => terminalSafeText(reason)),
+        ...(model.toolErrors.reasons.length < model.toolErrors.count ? [t('cli.task.transcript.toolErrorNoReason', {}, locale)] : [])].join(' · ') }, locale)}` : '')),
     ...(task.handoffs ?? []).map(receipt => (receipt.kind === 'workspace-started-from-patch'
       ? t('cli.run.inspect.workspaceStartedFromPatch', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale)
       : t('cli.run.inspect.handoffReceived', { source: receipt.source.taskId, attempt: receipt.source.attemptId, digest: receipt.digest }, locale))),
     ...(task.configExclusions ? exclusionLines(task.configExclusions, locale, verbose) : []),
-    ...(task.unresolvedEffects ? [t('cli.run.inspect.unresolved', {}, locale), unresolvedRecoveryText(run.recoveryMode, locale)] : []),
+    ...(task.unresolvedEffects ? [task.custodyDisposition === 'released' ? t('cli.run.inspect.unresolvedReleased', {}, locale) : t('cli.run.inspect.unresolved', {}, locale), unresolvedRecoveryText(run.recoveryMode, locale)] : []),
     ...(verbose && task.acceptance ? [renderAcceptanceLine(task.acceptance, locale)] : []),
     ...(verbose ? [t('cli.run.inspect.profile', { profile: task.profile.id, version: task.profile.version, criteria: task.acceptanceCriteria.join(', ') }, locale)] : []),
   ];
@@ -85,7 +105,7 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
 /** C3: an encoded failure in its diagnosis alone; any other code in the progression line, then the shared reason reader's line. */
 function failureLines(code: string, locale: Locale): string[] {
   // The crash-loop and environment-timeout codes keep their own dedicated line below instead.
-  const encoded = readHeadlessDiagnosticIdentifier(code, locale), dedicated = code === 'DISPATCH_PREPARATION_ABORTED' || code === 'EXECUTION_ENVIRONMENT_TIMED_OUT';
+  const encoded = readHeadlessDiagnosticIdentifier(code, locale), dedicated = code === 'DISPATCH_PREPARATION_ABORTED' || code === 'EXECUTION_ENVIRONMENT_TIMED_OUT' || code === 'EXECUTION_NOT_CONFIGURED';
   const sentence = encoded || dedicated ? undefined : readFailureReasonText(code, locale);
   return encoded ? [encoded] : [t('cli.run.lifecycle.failure', { code }, locale), ...(sentence ? [sentence] : [])];
 }
@@ -98,16 +118,18 @@ function cancelledBeforeLaunch(run: RunView): boolean {
   return run.tasks.some(task => task.phase === 'cancelled') && run.tasks.every(task => !hasLiveWork(task)
     && (task.phase !== 'cancelled' || (task.cancellation?.reason === 'prevented-before-launch' && !waiting.has(task.id))));
 }
-export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = []): string {
+export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = [], approvals: readonly ApprovalLeft[] = []): string {
   const run = data.run;
   if (!run) return '';
   const runShown = verbose ? run.runId : shownId(run.runId);
   return terminalSafeText([...notice,
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
     t('cli.run.inspect.request', { title: runTitle(run, locale) }, locale),
-    ...(run.proposal ? [t('proposal.budget.notice', {}, locale)] : []),
+    // A4: a not-metered (subscription or local) Run says so, as its plan card did, instead of the API spending notice.
+    ...(run.proposal ? [run.proposal.admission?.budgetSemantics === 'not-metered' ? t('proposal.budget.notMetered', {}, locale) : t('proposal.budget.notice', {}, locale)] : []),
+    // F6: a dependency-failed park names the failed task (the state word) and carries no progression diagnosis (it cannot progress; its next step is below).
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
-    ...runProgressionLines(run, data.progression, locale, runShown),
+    ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-exhausted' ? [quotaWaitText(run.state.deadline, (run.quotaWaits ?? []).every(wait => wait.resetsAtMs !== null), locale, (run.quotaWaits ?? []).some(wait => wait.retryLimitReached))] : []),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-ask' ? quotaAskLines((run.quotaWaits ?? []).map(wait => wait.resetsAtMs), locale) : []),
@@ -119,12 +141,19 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(run.state.kind === 'parked' && run.state.failureCode === 'DISPATCH_PREPARATION_ABORTED' ? [t('error.DISPATCH_PREPARATION_ABORTED.summary', {}, locale)] : []),
     // E1: a timed-out environment check holds the Run (no answer, not an installation defect); its next step is an explicit re-run.
     ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_ENVIRONMENT_TIMED_OUT' ? [t('cli.run.lifecycle.environmentTimedOut', { run: runShown }, locale)] : []),
+    ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_NOT_CONFIGURED' ? [t('error.EXECUTION_NOT_CONFIGURED.next', { run: runShown, scope: run.scopeId, revision: run.revision }, locale)] : []),
     // S6R-6: the hold (own park or overlay) in words — a system note is its catalog text with the case reference and next step, never the raw code.
     ...holdLines(run, locale),
+    // L3: a dependency-failed park cannot resume; its next step is close, then a new /do.
+    ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
+    // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
+    ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
-    !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
+    !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale)
+      // 246a: the person's cancel freed the slot on a machine proof; the outcome stays unknown (the task line says so).
+      : run.tasks.some(task => task.custodyDisposition === 'released') ? t('cli.run.inspect.cancelReleased', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),
-    ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose)),
+    ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose, approvals)),
     ...(verbose ? [
       ...(run.authority ? [t('cli.run.inspect.authority', { record: run.authority.decision.eventId, sequence: run.authority.decision.sequence, approval: run.authority.approval?.approvalId ?? '-' }, locale)] : []),
       ...(run.costReport ? [renderCostSummary(run.costReport, locale)] : []),

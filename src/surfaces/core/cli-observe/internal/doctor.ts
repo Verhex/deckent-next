@@ -5,11 +5,12 @@ import {
   type ConfigLoadOptions,
 } from '#platform/index.js';
 import { executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID } from '#domain/index.js';
-import { configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
+import { activeWorkerModels, configuredInvocationProfiles, configServiceState, hasCapacityRoom } from '#engine/index.js';
 import { firstJobKind, DOCTOR_NATIVE_PLUGIN_SCAN, DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_RETIREMENT_STATES, doctorChecks, doctorReadinessChecks, doctorCounts, doctorNeedsAttention, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 import { assessPoolReadiness, poolReadinessLines } from '#surfaces/core/cli-admin/index.js';
 import { modelRetirementWarnings, scopeHasMeteredModel, spendPeriodLines } from '#surfaces/core/cli-models/index.js';
 import { cliMode } from '#surfaces/core/cli-human/index.js';
+import { workerApprovalsWaiting } from '#surfaces/core/cli-approval/index.js';
 import type { KernelCommandContext } from './context.js';
 import type { KernelCall } from './kernel.js';
 import { offerDoctorFixes } from './doctor-fix.js';
@@ -99,12 +100,31 @@ async function checkFacts(root: string, config: DoctorConfig, context: KernelCom
     nativePlugins: context.inspectNativePlugins && scopeId ? await context.inspectNativePlugins(root, scopeId, DOCTOR_NATIVE_PLUGIN_SCAN, options).catch(() => null) : null,
     pendingRoleModels: roles === null ? null : roles.models.filter(entry => entry.state === 'pending').map(entry => ({ modelId: entry.modelId, channelId: entry.channelId })),
     siwcConnections: context.inspectSiwcConnections && scopeId ? await context.inspectSiwcConnections(root, scopeId, options).catch(() => null) : null,
+    workerModels: catalog === null ? null : activeWorkerModels(catalog),
+    // A5: a worker's tool approval (origin worker-tool-call, subject agent-tool-call) holds the pool slot while it waits; plan cards and chat tool
+    // approvals do not. The same approval records `run inspect` reads; the monitor view carries no origin.
+    approvalsWaiting: scopeId && context.listApprovals ? await workerApprovalsWaiting(context.listApprovals, root, { env: options.env ?? process.env }, scopeId).catch(() => undefined) : undefined,
     // BeUser D-05: Runs parked with a typed failure code (progression failures, the crash-loop breaker), read from the ledger without the service.
     stuckRuns: monitor?.installs.flatMap(install => install.runs)
       .flatMap(run => {
         const code = run.blocker?.code === 'parked' ? run.blocker.detail : null;
-        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code }] : [];
+        // B3: a progression park whose task is still active with a started attempt: its outcome is unknown and it holds a pool slot.
+        const unknownAttempt = (run.tasks ?? []).some(task => task.phase === 'active' && task.lastAttempt?.startedAtMs != null);
+        // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, nothing holds a slot (its own row below).
+        if ((run.tasks ?? []).some(task => task.custodyDisposition === 'released')) return [];
+        return code && (/^[A-Z][A-Z0-9_]+$/u.test(code) || isHeadlessDiagnosticIdentifier(code)) ? [{ runId: run.runId, code, ...(unknownAttempt ? { unknownAttempt } : {}) }] : [];
       }) ?? null,
+    // Law 5: the Runs whose tasks hold a pool slot (active or reconciling, not released), named when the first worker waits for a slot.
+    slotHolders: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state)
+      && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')).map(run => run.runId) ?? null,
+    releasedRuns: monitor?.installs.flatMap(install => install.runs).filter(run => !['accepted', 'failed', 'cancelled'].includes(run.state) && (run.tasks ?? []).some(task => task.custodyDisposition === 'released'))
+      .map(run => run.runId) ?? null,
+    // F-R1: the chat's tool surface as `deckent terminal status` reads it (null: no chat model configured or unreadable); F7-5: with the time of a
+    // verification that only aged out.
+    ...await (async () => {
+      const plan = context.describeTerminalChatPlan ? await context.describeTerminalChatPlan(root, options, scopeId ?? undefined).catch(() => null) : null;
+      return { chatTools: plan?.reference ? plan.tools ?? null : null, ...plan?.reference && plan.toolsVerifiedAtMs !== undefined ? { chatToolsVerifiedAtMs: plan.toolsVerifiedAtMs } : {} };
+    })(),
     headlessLogins: context.readHeadlessLogins && scopeId ? await context.readHeadlessLogins({ profiles: configuredInvocationProfiles(config) }, scopeId, options).catch(() => null) : null,
   };
 }
@@ -200,12 +220,13 @@ async function measure(call: KernelCall, context: KernelCommandContext) {
 
 /** I-S3: `deckent init`'s final check reads the same measurement as the grouped view (read-only, heal:false), never printing or offering a fix:
  * any error row → errors, else warnings or untested rows marked needsAttention → warnings, else ok. Untested optional checks do not count as pending. */
-export async function doctorVerdict(root: string, context: KernelCommandContext, options: ConfigLoadOptions): Promise<{ state: 'ok' | 'warnings' | 'errors'; pending: number }> {
+export async function doctorVerdict(root: string, context: KernelCommandContext, options: ConfigLoadOptions): Promise<{ state: 'ok' | 'warnings' | 'errors'; pending: number; items: readonly string[] }> {
   const env = options.env ?? process.env, call: KernelCall = { args: { positionals: ['doctor'], json: true, global: false, dryRun: false, toolchains: false, verbose: false },
     root, env, options: { env }, locale: 'en', mode: 'json', output: () => undefined };
   const { checks } = await measure(call, context);
-  const pending = checks.filter(check => check.state === 'warning' || check.state === 'error' || check.needsAttention === true).length;
-  return { state: checks.some(check => check.state === 'error') ? 'errors' : pending ? 'warnings' : 'ok', pending };
+  const counted = checks.filter(check => check.state === 'warning' || check.state === 'error' || check.needsAttention === true), pending = counted.length;
+  // Walk B7 F5 (additive): the ids of the counted checks, so setup's closing line can say which ones are offered next.
+  return { state: checks.some(check => check.state === 'error') ? 'errors' : pending ? 'warnings' : 'ok', pending, items: counted.map(check => check.id) };
 }
 
 /**

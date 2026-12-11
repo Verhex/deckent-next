@@ -31,6 +31,10 @@ interface WorkSurfaceInput {
   readonly approvalPollMs?: number;
   /** What the approval window names besides the approval itself: the project path and the session's mode (display only). */
   readonly context?: ApprovalWindowContext;
+  /** L1: every observed set of pending approvals (complete: no page was left unread), so the host can open its own Runs' cards. */
+  readonly onPending?: (pending: readonly WorklineApproval[], complete: boolean) => void;
+  /** A5 #14: a worker tool call this terminal denied (recorded); the host names it with its Run's park. */
+  readonly onDenied?: (approval: WorklineApproval) => void;
 }
 /** A tool call of the running turn waiting for the owner (T-L4): its preview is shown; the decision goes through `decideApproval`. */
 export type TurnApprovalRequest = Readonly<{ approvalId: string; revision: number; summary: string; preview: string; expiresAt: number;
@@ -45,7 +49,7 @@ function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
 }
-export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context }: WorkSurfaceInput) {
+export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending, onDenied }: WorkSurfaceInput) {
   const work = labels.work;
   const [workers, setWorkers] = useState<readonly WorkLedgerWorkerEntry[]>([]);
   const presentation = panel.presentation(state);
@@ -61,8 +65,8 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
   const observeApprovals = useCallback((items: readonly WorklineApproval[], truncated = true) => {
     const pending = items.filter(item => isPendingApproval(item, Date.now()));
     approvalWatch.current = approvalWatchStep(EMPTY_APPROVAL_WATCH, { items: pending, nextAfter: null }, Date.now()).state;
-    if (work) setApprovalStatus(approvalNotice(work!, pending.length, truncated));
-  }, [work]);
+    if (work) setApprovalStatus(approvalNotice(work!, pending.length, truncated)); onPending?.(pending, !truncated);
+  }, [work, onPending]);
   const observeRuns = useCallback(() => { const snapshot = panel.controller.snapshot(); if (panel.presentation(snapshot)?.kind === 'runs-window') panel.choose(snapshot.picker?.pickerHandle, 'refresh'); }, [panel]);
   const observeWorkers = useCallback((entries: readonly WorkLedgerEntry[]) => { setWorkers(entries.filter((entry): entry is WorkLedgerWorkerEntry => entry.kind === 'worker')); }, []);
   // Without push snapshots: one bounded approval page per tick, never faster than APPROVAL_NOTIFY_MIN_MS.
@@ -73,10 +77,11 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     const { state } = approvalWatchStep(approvalWatch.current, page, Date.now());
     approvalWatch.current = state;
     // Notification memory is capped and may contain older pages: only this page supplies a current lower bound.
-    setApprovalStatus(approvalNotice(work!, page.items.filter(item => isPendingApproval(item, Date.now())).length, after !== null || page.nextAfter !== null));
+    const pending = page.items.filter(item => isPendingApproval(item, Date.now()));
+    setApprovalStatus(approvalNotice(work!, pending.length, after !== null || page.nextAfter !== null)); onPending?.(pending, after === null && page.nextAfter === null);
   }, error => setApprovalStatus(`${work!.approvalPollFailed}: ${errorText(error)}`));
-  const run = async (command: 'approvals' | 'cancel' | 'runs', _args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string): Promise<void> => {
-    if (!work || !ledger) return;
+  const run = async (command: 'approvals' | 'cancel' | 'runs', _args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto = false): Promise<void> => {
+    if (!work || !ledger) return; let quiet = false;
     const title = command === 'approvals' ? work.window.approvalsTitle : command === 'runs' ? work.live!.runsTitle : work.jobs!.runTitle;
     slashSummary.current = [];
     try {
@@ -93,6 +98,8 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       }
       const { pending, truncated } = await scanPendingApprovals(ledger.listApprovalPage!, Date.now());
       setApprovalStatus(approvalNotice(work!, pending.length, truncated));
+      // L1: a card opened by itself whose approval was answered, withdrawn or expired meanwhile opens nothing and says nothing.
+      if (auto && !pending.some(item => item.approvalId === selectedApprovalId)) { quiet = true; return; }
       const clearSession = ledger.clearSessionStanding && work.sessionStandingClear ? work.jobs!.clearSession : undefined;
       const status = truncated ? fillTemplate(work.approvalsTruncated, { pages: APPROVAL_SCAN_MAX_PAGES }) : approvalNotice(work!, pending.length, false);
       if (!pending.length && !clearSession) {
@@ -117,7 +124,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       }
       while (!execution.signal.aborted) {
         pickedReason.current = undefined;
-        const answer = await panel.pick(execution, { kind: 'approval', approval: target, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', 'deny']);
+        const answer = await panel.pick(execution, { kind: 'approval', approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', 'deny']);
         if (answer === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
         try { await decideApproval(target, pending.length - 1, answer === 'allow', undefined, pickedReason.current); return; }
         catch (error) {
@@ -130,7 +137,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       if (!slashSummary.current?.some(text => text.includes(errorText(error)))) output(errorText(error));
     } finally {
       const summary = slashSummary.current; slashSummary.current = null;
-      if (!execution.signal.aborted) push([systemSummaryEntry(summary?.length ? summary.join(' · ') : fillTemplate(work.jobs!.closed, { title }))]);
+      if (!execution.signal.aborted && !quiet) push([systemSummaryEntry(summary?.length ? summary.join(' · ') : fillTemplate(work.jobs!.closed, { title }))]);
     }
   };
   // T2 integration: a decision notice names the approval by its short id; the full id is a detail line under it (never the primary line).
@@ -142,6 +149,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       setApprovalStatus(work!.approvalCountUnknown ?? work!.approvalPollFailed);
       const decision = record.decision ?? (yes ? 'allow' : 'deny');
       result.push(identified(decision === 'allow' ? work!.approvalAllowed : work!.approvalDenied, record.approvalId));
+      if (decision === 'deny') onDenied?.(approval);
       if (record.deciderLabel) result.push(record.deciderLabel);
       if (standing && work!.approvalStanding) result.push(standingAnswerNotice(shortId(record.approvalId), standing, record.standing, work!.approvalStanding).text);
       if (remaining > 0) result.push(fillTemplate(work!.approvalMore, { count: remaining }));
@@ -152,7 +160,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       if (!['APPROVAL_ASSURANCE_INSUFFICIENT', 'APPROVAL_SURFACE_RESTRICTED'].some(code => isCodedError(error, code))) result.push(identified(work!.approvalUnsettled, approval.approvalId));
       output(result.join(' · ')); throw error;
     }
-  }, [errorText, identified, ledger, output, work]);
+  }, [errorText, identified, ledger, onDenied, output, work]);
   const cancelRun = useCallback(async (view: RunView, yes: boolean) => {
     try {
       if (!yes) { output(fillTemplate(work!.cancelKept, { run: shortId(view.runId) })); return; }
@@ -175,7 +183,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       onDecide={(yes, standing, reason) => {
         if (state.approval) panel.decide(state.approval.cardHandle, yes, standing, reason ?? '');
         else { pickedReason.current = reason; panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }
-      }} />;
+      }} onClose={() => { if (!state.approval) panel.choose(state.picker?.pickerHandle, null); }} />;
   } else if (work?.runControl && modal?.kind === 'runs-window') {
     card = <RunsControlWindow key={state.picker?.pickerHandle} value={modal} labels={work.runControl} position={work.window.position} onSelect={runId => { runSelection.current = runId; }} onAnswer={choice => { panel.choose(state.picker?.pickerHandle, choice); }} />;
   } else if (work?.runControl && modal?.kind === 'run-control') {
@@ -201,7 +209,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       {card}
     </>
   );
-  return { openApproval: (approvalId: string, execution: LocalExecution) => run('approvals', '', execution, approvalId), approvalStatus, observeWorkers, observeApprovals, observeRuns, run, decideApproval, noteUnsettled, modalOpen: modal !== null, pickerOpen, region, workers };
+  return { openApproval: (approvalId: string, execution: LocalExecution, auto = false) => run('approvals', '', execution, approvalId, undefined, undefined, auto), approvalStatus, observeWorkers, observeApprovals, observeRuns, run, decideApproval, noteUnsettled, modalOpen: modal !== null, pickerOpen, region, workers };
 }
 /** Legacy string compatibility; the actual card consumes completed spans/counts in a Provider child. */
 export function approvalCardLines(approval: WorklineApproval, work: WorkSurfaceLabels, preview: string | undefined, covers: string | null, context: ApprovalWindowContext = {}, now = Date.now()): string[] {

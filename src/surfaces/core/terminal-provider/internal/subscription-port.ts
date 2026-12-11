@@ -80,7 +80,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         const followUp = !refused && view.cleanupIssue;
         return { signedIn, refused, title,
           lines: [...(signedIn && view.statusIssue ? [{ label: '', text: title, tone: 'warning' as const }] : []),
-            ...renderHeadlessLogin(view, locale, kind, process.stdin.isTTY && process.stdout.isTTY).split('\n').map((text, index) => ({ label: '', text, ...(index === 0 ? { tone: 'muted' as const } : signedIn ? {} : { tone: 'warning' as const }) })),
+            ...renderHeadlessLogin(view, locale, kind, process.stdin.isTTY && process.stdout.isTTY, true).split('\n').map((text, index) => ({ label: '', text, ...(index === 0 ? { tone: 'muted' as const } : signedIn ? {} : { tone: 'warning' as const }) })),
             ...(followUp ? [{ label: '', tone: 'warning' as const, text: followUp.params?.['check'] === 'realm-gateway-close'
               ? t('headless.login.gatewayDirectoryCleanup', {}, locale) : followUp.localize?.(locale).message ?? followUp.message },
               { label: '', tone: 'warning' as const, text: t('headless.login.followUpCleanupNext', {}, locale) }] : [])] };
@@ -102,7 +102,8 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         const state = failureState ?? 'unknown';
         const summary = state === 'not-applied' ? t('tui.provider.login.notApplied', {}, locale)
           : state === 'applied-unverified' ? t('tui.provider.login.appliedUnverified', {}, locale) : t('tui.provider.login.unknown', {}, locale);
-        return { ...outcome, delegationBlocked: blocked, title: summary, summary, state, delegate: null,
+        // Walk B2 (R2): the summary is said once (its line), under the provider's name as the title, then its cause.
+        return { ...outcome, delegationBlocked: blocked, title: outcome.title, summary, state, delegate: null,
           lines: [{ label: '', text: summary, tone: 'warning' }, ...outcome.lines, ...(blocked ? [{ label: words.configPolicy, text: blocked, tone: 'warning' as const }] : [])] };
       }
       if (result.status === 'approval-pending') return { ...outcome, delegationBlocked: blocked, state: 'approval-pending', delegate: null };

@@ -66,13 +66,14 @@ it('PROOF: a new model added only as data (catalog row + role row + activation) 
   const execution = await assign(reader, policy), task = execution.tasks[0]!;
   expect(readWorkerModelPin(task.profile.parameters)!.pin).toEqual({ channelId: CHANNEL, modelId: id, auxiliaryModelIds: [] });
   const expansionDigest = createHash('sha256').update(JSON.stringify([{ role: 'worker', minTier: 'frontier' }, policy.revision, [[CHANNEL, id]]]), 'utf8').digest('hex');
-  expect(task.assignment).toEqual({ schemaVersion: 2, workClass: 'feature', workClassRevision: 'work-classes-2026-11-09', candidatePolicy: { id: 'standard', version: 2 },
-    candidateIndex: 3, channelId: CHANNEL, modelId: id, catalogRevision: packaged.revision, modelRevision: 7, activationRevision: 5,
+  expect(task.assignment).toEqual({ schemaVersion: 2, workClass: 'feature', workClassRevision: 'work-classes-2026-12-06', candidatePolicy: { id: 'standard', version: 3 },
+    candidateIndex: 4, channelId: CHANNEL, modelId: id, catalogRevision: packaged.revision, modelRevision: 7, activationRevision: 5,
     effort: { level: null, source: 'cli-default' },
-    selector: { roleRevision: JSON.stringify(['model-roles-2026-11-09', 'acme-roles-1']), expanded: 1, position: 0, expansionDigest },
+    selector: { roleRevision: JSON.stringify(['model-roles-2026-11-18', 'acme-roles-1']), expanded: 1, position: 0, expansionDigest },
     skipped: [{ index: 0, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_NOT_ACTIVE' },
-      { index: 1, channelId: 'codex-cli-subscription', modelId: 'gpt-6.1-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },
-      { index: 2, channelId: 'cursor-cli-subscription', modelId: 'claude-opus-5-thinking-high', reason: 'WORKER_CHANNEL_NOT_ACTIVE' }] });
+      { index: 1, channelId: 'codex-cli-subscription', modelId: 'gpt-6.2-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },
+      { index: 2, channelId: 'codex-cli-subscription', modelId: 'gpt-6.1-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },
+      { index: 3, channelId: 'cursor-cli-subscription', modelId: 'claude-opus-5-thinking-high', reason: 'WORKER_CHANNEL_NOT_ACTIVE' }] });
   expect(assertRunExecution(graph(), execution).tasks[0]!.assignment).toEqual(task.assignment);
   // Replay of the same admission inputs seals byte-identical execution.
   expect(JSON.stringify(await assign(reader, policy))).toBe(JSON.stringify(execution));
@@ -89,11 +90,11 @@ it('an exact candidate without the worker role is skipped typed (the bypass is c
   const policy = roles([roleRow('claude-opus-5-5', 'frontier', ['brain'], { version: 2, override: { previousVersion: 1 } })]);
   const reader = catalog(['claude-opus-5-5', 'claude-fable-5-2']);
   const execution = await assign(reader, policy), seal = execution.tasks[0]!.assignment!;
-  expect(seal).toMatchObject({ schemaVersion: 2, candidateIndex: 3, modelId: 'claude-fable-5-2', selector: { expanded: 1, position: 0 } });
+  expect(seal).toMatchObject({ schemaVersion: 2, candidateIndex: 4, modelId: 'claude-fable-5-2', selector: { expanded: 1, position: 0 } });
   expect(seal.skipped[0]).toEqual({ index: 0, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_ROLE_REFUSED' });
   // The design list names Fable second: no selector reached, so the seal is the alpha.54 v1 shape (rollback-readable).
   const deep = (await assign(reader, policy, 'design')).tasks[0]!.assignment!;
-  expect(deep).toMatchObject({ schemaVersion: 1, candidatePolicy: { id: 'deep', version: 3 }, candidateIndex: 1, modelId: 'claude-fable-5-2', effort: { source: 'candidate' } });
+  expect(deep).toMatchObject({ schemaVersion: 1, candidatePolicy: { id: 'deep', version: 4 }, candidateIndex: 1, modelId: 'claude-fable-5-2', effort: { source: 'candidate' } });
   expect('selector' in deep).toBe(false);
 });
 

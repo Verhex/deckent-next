@@ -730,6 +730,34 @@ it('tells the model its per-answer output limit and how to write large content i
   const plainLines = render(changeTools, 8192);
   expect(plainLines.join('\n')).toBe(renderAgentTurnSystemPrompt({ projectRoot: '/p', layout, tools: changeTools.map(([name, toolClass]) => spec(name, toolClass)), model, language: 'tr',
     outputLimitTokens: 8192, bridgedCli: false })); expect(plainLines).not.toContain('Changes in this session:');
+  // v14 D1 (owner 245, 245a): with the worker registry configured composition offers no change tool; the prompt routes changes to propose_work, or names
+  // /do when it is not offered. v12 and v13 above stay byte for byte (the same calls without routeToWorker).
+  const kept: [string, AgentToolSpec['toolClass']][] = [['read_file', 'read'], ['scratch_write', 'edit'], ['propose_work', 'read']];
+  const worker = (names: [string, AgentToolSpec['toolClass']][], bridged = false) => renderAgentTurnSystemPrompt({ projectRoot: '/p', layout, model, language: 'en', outputLimitTokens: 8192,
+    tools: names.map(([name, toolClass]) => spec(name, toolClass)), scratch: { dir: '/s', retentionDays: 7 }, bridgedCli: bridged, routeToWorker: true }).split('\n');
+  const routeLines = worker(kept), propose = '- Changes to project files, commands that change things and operations on external systems go to a worker: call propose_work'
+    + ' with the request in the person\'s words. deckent plans the work and shows the person the plan card; nothing changes until they approve it, and the change'
+    + ' reaches their files only when they deliver it. Make the call instead of saying that you cannot change files, and do not change them another way.';
+  expect(routeLines[0]).toBe('[Deckent runtime instructions v14]'); expect(section(routeLines)).toEqual(['Changes in this session:', propose,
+    '- Questions, explanations, reading or searching the project and your scratch area stay in this chat: answer them directly, without propose_work.']);
+  expect(routeLines.join('\n')).not.toMatch(/run_shell gets it as TMPDIR|One answer, tool call arguments included/u); // no shell, only scratch edits
+  expect(routeLines).toContain('- Work: /do <request> asks for a plan a worker carries out; a request in this chat that changes something becomes the same plan card through'
+    + ' propose_work; /runs shows jobs; /approvals shows what waits for the user\'s decision.');
+  expect(section(worker(kept.slice(0, 2)))[1]).toContain('no proposal tool is offered in this turn: tell the person to ask for the change with /do <request> in the'
+    + ' interactive deckent terminal.');
+  expect(section(worker(kept, true))[1]).toContain('You run inside a CLI whose own built-in tools are off'); expect(worker(kept, true)[0]).toBe('[Deckent runtime instructions v14]');
+  // v15 B7 (real GPT-6.2-Sol answered propose_work's result with a summary, the plan instruction only inside that result): a turn whose CLI writes the
+  // plan in the turn is told so in its system prompt; without the work tool, or without same-turn planning, the text stays v14 byte for byte.
+  const inTurn = (names: [string, AgentToolSpec['toolClass']][]) => renderAgentTurnSystemPrompt({ projectRoot: '/p', layout, model, language: 'en', outputLimitTokens: 8192,
+    tools: names.map(([name, toolClass]) => spec(name, toolClass)), scratch: { dir: '/s', retentionDays: 7 }, bridgedCli: true, routeToWorker: true,
+    planInTurn: { challengePrefix: 'DECKENT-PLAN-CHALLENGE/1 ' } }).split('\n');
+  expect(inTurn(kept)[0]).toBe('[Deckent runtime instructions v15]');
+  // B9 (real Codex asked "Do you want me to propose …?" and stopped): the same line says to call the tool at once; the plan card is the confirmation.
+  expect(inTurn(kept)).toContain('- When the person asks for a change, call propose_work at once in that turn: its plan card is their confirmation, so never ask first whether to'
+    + ' propose it. When the result of propose_work begins with the line DECKENT-PLAN-CHALLENGE/1 <value>, deckent asks you to write the plan in this turn.'
+    + ' Your next and last message is then that first line copied exactly, one line break, and the one BrainDraft JSON object the result describes. Write nothing'
+    + ' before or after it (no summary, no note that a plan was requested) and call no other tool; deckent checks that message and shows the person the plan card from it.');
+  expect(inTurn(kept.slice(0, 2)).join('\n')).toBe(worker(kept.slice(0, 2), true).join('\n'));
 });
 
 it('keeps the text streamed before a cancellation in the history, ending with the cancelled-mid-answer line', async () => {

@@ -171,6 +171,10 @@ function correctedInvocation(command: BrainPlanCommand, invocation: ModelInvocat
     after: { commandId: invocation.commandId, invocationId: receipt.claim.invocationId } })),
     nativeRequest: { ...invocation.nativeRequest, messages: [...(messages as readonly unknown[]).slice(0, -1), { ...last, content: `${last.content}\n\n${correction}` }] } as unknown as ModelInvocationCommand['nativeRequest'] };
 }
+/** F5: the refusal names the planning call (its scope, id and model) so the person can read its receipt. */
+const brainOutcomeUnknown = (receipt: ModelInvocationResult['receipt']) => ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN', { params: { scope: receipt.request.scopeId,
+  invocation: receipt.claim.invocationId, provider: receipt.request.reference.providerId, providerVersion: receipt.request.reference.providerVersion,
+  model: receipt.request.reference.modelId, modelVersion: receipt.request.reference.modelVersion } });
 /** One model step (a correctable refusal may re-plan within `correctionRetries`, D-02); no tool loop, Run writer or approval decision. */
 export class BrainPlanApplication {
   constructor(private readonly verifier: PrincipalVerifier, private readonly ports: BrainPlanPorts) {}
@@ -182,7 +186,7 @@ export class BrainPlanApplication {
    * quota refusal is the typed refusal at once. */
   /** The responded answer as a checked draft: content, truncation, JSON and schema, the assignment rule and the registered kinds (typed refusals). */
   private validated(prepared: BrainPreparation, result: ModelInvocationResult, invocation: ModelInvocationCommand, exact = false): ReturnType<typeof parseBrainDraft> {
-    if (result.receipt.outcome?.state !== 'responded') throw ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN');
+    if (result.receipt.outcome?.state !== 'responded') throw brainOutcomeUnknown(result.receipt);
     const text = this.ports.text(result);
     const outputCap = invocation.nativeRequest['max_completion_tokens'];
     if (!text) throw this.ports.stoppedAtLength(result)
@@ -295,7 +299,7 @@ export class BrainPlanApplication {
     propose?: SameTurnPlanningPorts['propose']): Promise<RunProposalResult> {
     const runId = brainRunId(command);
     const receipt = result.receipt;
-    if (receipt.outcome?.state !== 'responded') throw ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN'); // narrowed; validated() already refused otherwise
+    if (receipt.outcome?.state !== 'responded') throw brainOutcomeUnknown(receipt); // narrowed; validated() already refused otherwise
     const usage = openAiChatUsageSchema.safeParse(result.response?.usage);
     const prompt = prepared.prompt, limit = prompt.summaryChars;
     // The system, not the model, bounds the declared ceiling: at most the money left after this planning call (live 2026-10-17: a copied

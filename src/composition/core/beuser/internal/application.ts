@@ -178,7 +178,7 @@ export async function executeConfiguredBeuserAttempt(root: string, request: Sand
     async execute(_request, signal, hooks) {
       // The dispatch grant was committed before this call. Publish actual container custody before start.
       const admitted = { ...context, signal: AbortSignal.any([context.signal, ...(signal ? [signal] : [])]) };
-      harness = await createConfiguredBeuserHarness(root, admitted, request, profile, store, artifacts, owner, options, id => hooks?.created(id) ?? Promise.resolve());
+      harness = await createConfiguredBeuserHarness(root, admitted, request, profile, store, artifacts, owner, options, id => hooks?.created?.(id) ?? Promise.resolve());
       const { result, evidence, diagnostic } = await harness.walk(budget);
       const lease = await harness.custody.load({ ...context, signal: new AbortController().signal });
       const observed = lease?.handle ? beuserWalkSandboxResult(`beuser-${lease.handle.incarnation}`, result) : null;

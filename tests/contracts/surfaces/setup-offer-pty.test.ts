@@ -226,7 +226,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await f.empty()).toEqual({ root: [], home: [] });
   }, 120_000);
 
-  it('Yes opens guided setup (also for `deckent --lang en`, which the setup keeps). Leaving it unfinished keeps the setup explanation and exits 1, even with a readable scope', async () => {
+  it('Yes opens guided setup (also for `deckent --lang en`, which the setup keeps). Leaving it unfinished, also with Not now on the one Apply card, keeps the setup explanation and exits 1', async () => {
     await access(cli);
     const f = await fixture(true);
     // A Turkish system with `--lang en`: the global option still offers setup, in English, and the guided setup asks in English too.
@@ -241,13 +241,13 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await readdir(f.root)).toEqual(['.git']);
 
     const partial = await fixture(true);
-    const unfinished = await partial.pty('yes-close-with-scope', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
-    const pid = /Runtime service started in the background \(pid (\d+)/u.exec(unfinished.output)?.[1];
-    if (pid) services.push({ pid: Number(pid), root: partial.home });
+    // Owner 250: every choice is answered, then Not now on the one Apply card: nothing is written and the setup says what was put off.
+    const unfinished = await partial.pty('yes-close-not-applied', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
+      ['> 6. Permissions', '1\r'], ['Apply these choices', 'n'], ['deckent setup', '\u001b']]);
     expect(unfinished.timeout, unfinished.output.slice(-3000)).toBeUndefined();
-    expect(unfinished.output).toContain('Authority pending. Open deckent terminal');
-    expect(JSON.parse(await readFile(join(partial.root, '.deckent/config.json'), 'utf8'))).toMatchObject({ terminal: { scopeId: 'erp-demo' } });
+    expect(unfinished.output).toContain('You postponed “Permissions”. Run deckent init in this folder to continue.');
+    expect(unfinished.output).toContain('Nothing was applied.');
+    expect(await readdir(partial.root)).toEqual(['.git']);
     expect(unfinished.output).not.toMatch(/deckent workline|Step 1\/|TERMINAL_SCOPE_REQUIRED/u);
     expect(unfinished.status, unfinished.output.slice(-2000)).toBe(1);
     expect(run.status, run.output.slice(-2000)).toBe(1);
@@ -257,18 +257,20 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     await access(cli);
     const f = await fixture(true);
     const run = await f.pty('yes-setup-terminal', [[CARD, 'y'], ['Continue in English?', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
-      ['Confirm the previewed permissions', '1\r'], ['Starting permissions: applied', '\u001b'],
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['Nothing more to answer here', '\u001b'],
       // The Git folder offers worker setup even without a host CLI. Follow each card by title: Later can change the remaining step count.
       ['Your management rights', '\u001b'], ['Model connection', '\u001b'],
       ['No coding CLI is installed', '\u001b'], ['First Git commit', '\u001b'], ['Project instructions', '\u001b'], ['Connect a model with /provider', '/exit\r']]);
     const pid = /Runtime service started in the background \(pid (\d+)/u.exec(run.output)?.[1];
+    expect(run.output).toContain('it outlives this terminal'); // walk A5: never "keeps running" against the idle stop
     if (pid) services.push({ pid: Number(pid), root: f.home });
     expect(run.timeout, run.output.slice(-3000)).toBeUndefined();
     expect(run.output).toContain(`Folder: ${f.root}`);
     expect(run.status, run.output.slice(-3000)).toBe(0);
     const complete = run.output.indexOf('Installation complete.');
     expect(complete).toBeGreaterThan(run.output.indexOf('Starting permissions: applied'));
+    // Walk A5 #6: "Installation complete" already says deckent sets up the first job when it opens; no stale "no worker pool … open /setup" after it.
+    expect(run.output.slice(complete, run.output.indexOf('deckent workline'))).not.toContain('no worker pool is set up');
     expect(run.output.indexOf('deckent workline')).toBeGreaterThan(complete);
     expect(run.output.indexOf('deckent workline')).toBeLessThan(run.output.indexOf('Step 1/'));
     expect(run.output.lastIndexOf('deckent workline')).toBeGreaterThan(run.output.indexOf('Project instructions'));
@@ -296,10 +298,14 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     const declined = await f.pty('attachment-esc', [[offer, '\u001b']], {}, [], target);
     expect(declined.timeout, declined.output).toBeUndefined();
     expect.soft(declined.status, 'declined session offer').toBe(1);
-    const declinedScope = /Scope: ([a-f0-9-]{36})/u.exec(declined.output)?.[1];
+    // Walk A6 #2: the card names the new scope's real id with its folder, the same id the decline's command carries.
+    const declinedScope = /--scope ([a-f0-9-]{36}) --preview/u.exec(declined.output)?.[1];
+    expect(declined.output.replace(/[│\r]/gu, ' ').replace(/\s+/gu, ' ')).toContain(`Scope: new, ${declinedScope} (for this folder, attached); commands use this id`);
     const cancelled = (scope: string | undefined) => `Connection cancelled. No new connection was made in this step. To see the connection plan again, run \`deckent terminal attach --scope ${scope} --preview\` in this folder. \`deckent init\` starts a new, separate installation here.`;
     expect.soft(declined.output.replaceAll('\r', ''), 'declined session offer').toContain(cancelled(declinedScope));
     expect(declined.output).not.toMatch(/deckent workline|Start setup\?/u);
+    // Walk B6 F3: an answered card leaves one line with its answer; no frame with the options (and a stale cursor) is drawn after it.
+    expect(declined.output).toContain(`${offer} · no answer; nothing was chosen.`);
     const explicit = await f.pty('explicit-attachment-ctrl-d', [['Connect this folder to the selected installation?', '\u0004']], {},
       ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', 'a'.repeat(64), '--command-id', '11111111-1111-4111-8111-111111111111'], target);
     expect(explicit.timeout, explicit.output).toBeUndefined();
@@ -308,11 +314,12 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(await readdir(target), 'declines write nothing').toEqual([]);
     const pending = await f.pty('attachment-pending', [[offer, 'y']], { NODE_ENV: 'production' }, [], target, PENDING_ENTRY);
     expect(pending.timeout, pending.output).toBeUndefined();
-    const scope = /Scope: ([a-f0-9-]{36})/u.exec(pending.output)?.[1];
+    const scope = /--scope ([a-f0-9-]{36}) --preview/u.exec(pending.output)?.[1];
     expect(scope, pending.output).toBeDefined();
     expect(pending.output).toContain(`The attachment did not complete. Preview the current plan with \`deckent terminal attach --scope ${scope} --preview\`. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]`);
     expect.soft(pending.status, 'unfinished attachment').toBe(1);
     expect(pending.output).not.toMatch(/deckent workline|Step 1\/|Runtime service started/u);
+    expect(pending.output.lastIndexOf('2. No (n)')).toBeLessThan(pending.output.indexOf(`${offer} · answered: Yes`));
     expect(await readdir(target), 'an unfinished attachment writes nothing').toEqual([]);
     const attached = await f.pty('attachment-yes', [[offer, 'y'], ['Step 1/', '\u0003'], ['Connect a model with /provider', '/exit\r']], {}, [], target);
     const attachedPid = /Runtime service started in the background \(pid (\d+)/u.exec(attached.output)?.[1];

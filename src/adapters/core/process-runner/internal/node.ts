@@ -3,7 +3,9 @@ import { spawn } from 'node:child_process';
 import { processCommandSchema, validateProcessEvidence, ProcessRunnerError, type ProcessCommand, type ProcessEvidence } from './contract.js';
 /** A v2 stdout line consumer: complete lines in order (UTF-8, without the newline); `stop` ends the process group at once (reason `stopped`).
  * `ended` runs once when stdout has ended (in the sandbox: the tree exited) and its last (partial) line was consumed; unsandboxed, that can be while the process itself still runs. */
-export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void };
+export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void;
+  /** 246a: the spawned process (the group leader: the realm's launcher) right after spawn; the worker's incarnation is recorded from it. */
+  readonly spawned?: (pid: number) => void };
 /** Linux comparison profile: explicit environment, closed (v1) or bounded (v2) stdin, owned process group, raw bounded output.
  * This reports the command process, never the Docker container or a Task's success.
  */
@@ -22,6 +24,7 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     let child;
     try { child = spawn(command.executable, [...command.args], { cwd: command.cwd, env: { ...command.env }, detached: true, shell: false, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', ...(bindFd === undefined ? [] : [bindFd])] }); }
     catch { resolve(evidence({})); return; }
+    if (child.pid !== undefined) { try { onLine?.spawned?.(child.pid); } catch { /* reporting never stops the process */ } }
     const out = child.stdout!, err = child.stderr!;
     const stdout: Buffer[] = []; const stderr: Buffer[] = []; let outBytes = 0; let errBytes = 0; let pending = Buffer.alloc(0);
     let started = false, closed = false; let reason: ProcessEvidence['reason'] | undefined; let stdoutTruncated = false; let stderrTruncated = false;

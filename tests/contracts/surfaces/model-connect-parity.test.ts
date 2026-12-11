@@ -3,7 +3,10 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { ModelConnectCommand, ModelConnectResult } from '#domain/index.js';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
-import { modelsCommand } from '#surfaces/core/cli-models/index.js';
+import { modelsCommand, renderModelConnect, connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
+import { modelConnectLines } from '#surfaces/core/work-labels/index.js';
+import { createNativeCodingTemplate } from '#adapters/index.js';
+import { t } from '#platform/index.js';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
 import { PROVIDER_CONNECT_KINDS, providerConnectFamily, providerConnectHelpKinds } from '#adapters/core/provider-connect/index.js';
 import { main as cliMain } from '#surfaces/core/cli/index.js';
@@ -91,7 +94,7 @@ describe('models.connect surface parity', () => {
   });
 
   it('S3-3: the CLI kind takes the executable, the login dir and the consent choice into the same command; the result names the login and the consent', async () => {
-    const seen: unknown[] = [], out: string[] = [], cli = { ...result, connection: 'claude-cli-subscription', credentialRef: null, keyStored: null, cli: { configDir: '/home/p/.claude', delegate: ['ai'] } };
+    const seen: unknown[] = [], out: string[] = [], cli = { ...result, connection: 'claude-cli-subscription', credentialRef: null, keyStored: null, cli: { configDir: '/home/p/.claude', delegate: ['ai'] }, worker: 'image-required' as const };
     const run = (extra: string[]) => modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'claude-cli-subscription', '--model', 'vendor-model', '--command-id', 'c-9', ...extra],
       { root: '/project', env: {}, stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async (_root, input) => { seen.push(input); return cli; } });
     await run(['--executable', '/opt/cli', '--config-dir', '/home/p/.claude', '--delegate', 'ai', '--lang', 'en']);
@@ -99,11 +102,59 @@ describe('models.connect surface parity', () => {
     await run([]);
     const base = { schemaVersion: 1, commandId: 'c-9', scopeId: 'scope', connection: 'claude-cli-subscription', endpoint: null, model: { nativeId: 'vendor-model' } };
     expect(seen).toEqual([{ ...base, cli: { executable: '/opt/cli', configDir: '/home/p/.claude' }, delegate: ['ai'] }, { ...base, delegate: [] }, base]);
-    expect(out[0]).toContain('CLI login used: /home/p/.claude'); expect(out[0]).toContain('Besides you, these may use this login after your consent: AI actors (ai): agents that work for you.'); // R1b: the consent card's words
+    expect(out[0]).toContain('CLI login used: /home/p/.claude'); expect(out[0]).toContain('Besides you, these may use this login after your consent: AI actors (ai): agents that work for you, coding workers included (workers need this).'); // R1b: the consent card's words
+    // No readable configuration here: one-shot only and no claim about work kinds (neither the /setup steps nor a worker image).
+    expect(out[0]).toContain('whether a work kind uses this subscription is not known'); expect(out[0]).not.toContain('worker image'); expect(out[0]).not.toContain('open /setup');
+    // No work kind and no CLI pin: the step that makes it a worker.
+    expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en')).toContain('open /setup and choose this subscription for coding work'); expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en')).not.toMatch(/BeUser|<[a-z-]+>/u); // walk A4
+    expect(modelConnectLines(cli, 'x', 'tr', 'subscription', [connectWorkerNote(cli, { bound: false, pinned: false }, 'tr')!]).map(row => row.text)).toContain(t('headless.connect.workerKindRequired', {}, 'tr'));
+    // A kind bound to this login, or any kind's CLI pin (a Docker template), keeps the pinned-CLI wording; both are read from the registry.
+    const template = createNativeCodingTemplate(undefined, { provider: 'claude', cliVersion: '2.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' },
+      { schemaVersion: 1, connectionId: 'aabbccdd-1234-4123-8123-123456789abc', protocolFamily: 'claude-code-stream-json', profileDigest: 'b'.repeat(64), resourceKey: 'opaque',
+        definition: { schemaVersion: 1, executable: '/opt/cli', configDir: '/home/p/.claude', stateDir: '/fixture/state', ownerUid: 1000, minCliVersion: '2.1.0', delegatedUse: null } });
+    const config = { admission: { registry: { schemaVersion: 1, revision: 'r', profiles: [template], kinds: [{ kind: 'code', profile: { id: template.id, version: template.version } }],
+      evaluators: [{ id: 'process-exit', version: 1, implementation: { id: 'process-exit', version: 1 } }] } } };
+    expect([await connectWorkerFacts(config, cli), await connectWorkerFacts(config, { ...cli, cli: { ...cli.cli, configDir: '/other/login' } })]).toMatchObject([{ bound: true, pinned: true }, { bound: false, pinned: true }]);
+    const docker = createNativeCodingTemplate({ imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 268435456, pids: 64, cpus: 1, logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216, deadlineMs: 20000,
+      controlTimeoutMs: 10000, outputBytes: 65536 }, { provider: 'codex', cliVersion: 'codex-cli 9.1.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' });
+    const imaged = { admission: { registry: { ...config.admission.registry, profiles: [docker], kinds: [{ kind: 'code', profile: { id: docker.id, version: docker.version } }] } } };
+    expect(await connectWorkerFacts(imaged, cli)).toMatchObject({ bound: false, pinned: true });
+    for (const facts of [{ bound: true, pinned: true }, { bound: false, pinned: true }]) expect(renderModelConnect(cli, 'en', undefined, 'subscription', facts)).toContain(t('models.connect.workerImageRequired', {}, 'en'));
+    // A consent without AI actors: the one-shot note names the consent step too, and a bound kind is warned even when its worker was activated.
+    // Every field of the step comes from ONE verified profile (model, executable, login dir, its own classes), never the shared `cli` field.
+    const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } };
+    const source = { model: 'vendor-model', executable: '/opt/my cli', configDir: '/home/p/.claude', owned: false, classes: ['system'] };
+    const step = "deckent models connect --scope scope --connection claude-cli-subscription --model vendor-model --executable '/opt/my cli' --config-dir /home/p/.claude --delegate ai,system";
+    expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: source }, 'en')).toContain(step);
+    // Walk A6 5 (E-3): inside onboarding the next card chooses the work kind: no "open /setup" sentence; the consent step stays; the CLI keeps both.
+    expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: source }, 'en', true)).toBe(t('headless.connect.workerConsent', { command: step }, 'en'));
+    expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en', true) ?? '').not.toContain('open /setup');
+    expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: true, pinned: true, consent: source }, 'en')).toBe(`${t('headless.connect.workerRefused', {}, 'en')} ${t('headless.connect.workerConsent', { command: step }, 'en')}`);
+    // The Brain's own login dir needs no --config-dir; a bulk connect whose shared field says `ai` still follows the source profile's own classes.
+    expect(connectWorkerNote(cli, { bound: false, pinned: false, consent: { ...source, owned: true } }, 'en')).toContain("--executable '/opt/my cli' --delegate ai,system");
+    // Unverified (unreadable configuration or catalog, no profile): no exact command, only what is missing; an unreadable configuration names no bound kind.
+    expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: { missing: 'catalog' } }, 'en'))
+      .toContain(t('headless.connect.workerConsentUnverified', { missing: t('headless.connect.consentMissing.catalog', {}, 'en') }, 'en'));
+    expect(connectWorkerNote(systemOnly, null, 'en')).not.toContain('deckent models connect --scope');
+    expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, null, 'en')).toBeNull();
+    // A stale binding with several provable targets offers the choice; with none, no command is guessed.
+    const notes = connectBindingNotes({ bound: true, pinned: true, stale: [{ kind: 'coding', targets: ['p-a', 'p-b'] }, { kind: 'review', targets: [] },
+      { kind: 'audit', targets: ['p-c'], scope: 'other', elsewhere: true }] }, 'en');
+    // Each choice is its own line; a binding of another scope gets no command, only where and how to repair it.
+    expect(notes.slice(1, 3)).toEqual(['deckent coding template --connection p-a --kind coding --apply', 'deckent coding template --connection p-b --kind coding --apply']);
+    expect(notes.slice(3)).toEqual([t('headless.connect.bindingNotMovedUnknown', { kind: 'review' }, 'en'), t('headless.connect.bindingNotMovedOtherScope', { kind: 'audit', scope: 'other' }, 'en')]);
+    expect([connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: false, pinned: true, consent: source }, 'en'), connectWorkerNote({ ...cli, worker: 'written' }, { bound: true, pinned: true, consent: { ...source, classes: ['ai'] } }, 'en')]).toEqual([null, null]);
+    // Acceptance walk A3 (E11): a `--model` connect gave this model `ai`, but a kind on this login may pick another model that still lacks it.
+    // A connect without --model rewrites every model's consent on the connection, so one command covers them (no per-model line, no guessed model).
+    const lacking = { kinds: ['code'], models: ['m-2', 'm-3'], scope: 'scope', connection: 'claude-cli-subscription' };
+    const wide = connectBindingNotes({ bound: true, pinned: true, consent: { ...source, owned: true, classes: ['ai', 'system'] }, lacking }, 'en');
+    expect(wide).toEqual([t('headless.connect.kindsLackConsent', { kinds: 'code', models: 'm-2, m-3',
+      command: "deckent models connect --scope scope --connection claude-cli-subscription --executable '/opt/my cli' --delegate ai,system" }, 'en')]);
+    expect(connectBindingNotes({ bound: true, pinned: true, consent: source, lacking }, 'en')).toEqual([]); // still without ai: the worker note says it
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];
     await modelsCommand(['models', 'connect', '--help', '--lang', 'tr'], { root: '/p', env: {}, stdout: { write: (text: string) => { help.push(text); return true; } } as never, connectModel: async () => cli });
-    expect(help.join('')).toContain('--delegate none|ai|system|ai,system');
+    expect(help.join('')).toContain('--delegate none|ai|system|ai,system'); expect(help.join('')).toContain('kodlama işçileri ai ister');
   });
 
   it('MCP connect_model takes the same command schema and returns the same result', async () => {
@@ -158,6 +209,6 @@ it('connect help lists current connectable kinds from host data in both language
       helpParams: async key => key === 'cli.help.modelsConnect' ? { kinds: providerConnectHelpKinds() } : {},
       loadHost: async () => { throw new Error('help must not initialize the host'); } })).toBe(0);
     expect(out.join('')).toContain('openrouter'); expect(out.join('')).toContain('claude-cli-subscription'); expect(out.join('')).toContain('chatgpt-login');
-    expect(out.join('')).not.toContain('{kinds}');
+    expect(out.join('')).not.toContain('{kinds}'); expect(out.join('')).toContain(locale === 'en' ? 'coding workers need' : 'işçileri ai ister'); // the real help names the worker consent
   }
 });

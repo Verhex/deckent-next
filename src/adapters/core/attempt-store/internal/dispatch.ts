@@ -69,7 +69,7 @@ export class SqliteDispatchJournal {
       const existing = this.read(claim.request);
       if (!existing || existing.owner !== claim.owner || existing.launch !== 'granted') throw new DispatchError('DISPATCH_CONFLICT');
       if (readDispatchFence(this.db, existing)) throw new DispatchError('DISPATCH_FENCED');
-      const merged = { ...existing, ...evidence }, same = (key: 'containerId' | 'worker') => JSON.stringify(existing[key]) === JSON.stringify(merged[key]);
+      const merged = { ...existing, ...evidence, ...('worker' in evidence && evidence.worker.kind === 'process' ? { schemaVersion: 3 as const } : {}) }, same = (key: 'containerId' | 'worker') => JSON.stringify(existing[key]) === JSON.stringify(merged[key]);
       if ((existing.containerId !== undefined && !same('containerId')) || (existing.worker && !same('worker'))) throw new DispatchError('DISPATCH_CONFLICT');
       const parsed = dispatchRecordSchema.safeParse(merged);
       if (!parsed.success) throw new DispatchError('DISPATCH_CONFLICT');

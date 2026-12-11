@@ -184,6 +184,10 @@ it('K23 witnessed worker approval writes only its Attempt; denial and unattended
     expect(f.port.recordedError?.({ id: 'denied-output', name: 'write_file', argumentsJson: JSON.stringify({ path: 'src/denied.ts', content: 'denied-output' }) }, deniedResult)).toBe('ordinary');
     expect(deniedResult.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('denied-by-owner') });
     await expect(readFile(join(f.attempt, 'src/denied.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A5 #14: run inspect reads the denied call from the same records: denied, with its tool and the call it refused (it never ran).
+    const { workerApprovalsLeft } = await import('#surfaces/core/cli-approval/index.js');
+    expect((await workerApprovalsLeft(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope', 'worker-run'))
+      .find(row => row.approvalId === deniedCard.request.approvalId)).toMatchObject({ denied: true, expired: false, tool: 'write_file', resource: expect.stringContaining('denied.ts') });
     // KG4 F1 (X3): the worker settles like the chat. Policy denies the call after the owner allowed it: the policy's refusal, in the turn's audit record.
     const revoked = f.propose('revoked-output', 'src/revoked.ts'), revokedCard = await f.pending();
     const policyPath = join(f.data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
@@ -206,9 +210,19 @@ it('K23 the bridge deadline before the card TTL still expires durably and overri
   try {
     const deadline = new AbortController(), write = f.propose('expired-output', 'src/expired.ts', deadline.signal), card = await f.pending();
     expect(card.request.expiresAt).toBeGreaterThan(Date.now());
+    // L2: `run inspect` reads the Run's undecided worker approvals from the store; only an expired record proves its call never ran. The card's own
+    // deadline rides along (lead item 5): a record closed before it was retired because its worker ended, not by expiry.
+    const { workerApprovalsLeft, workerApprovalsWaiting } = await import('#surfaces/core/cli-approval/index.js');
+    const left = () => workerApprovalsLeft(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope', 'worker-run');
+    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: false, expiresAt: card.request.expiresAt, tool: 'write_file' }]);
+    // A5: doctor counts the same pending worker-origin record (subject agent-tool-call, never 'task'); an expired one is not waiting.
+    const waiting = () => workerApprovalsWaiting(input => f.client.listApprovals(input), f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: join(f.project, '..', 'global') } }, 'scope');
+    expect(await waiting()).toBe(1); expect(((await import('#domain/index.js')).approvalSubject(card.request)).kind).toBe('agent-tool-call'); // why 759b32c27's 'task' filter saw 0
     deadline.abort(new DOMException('bridge deadline', 'TimeoutError'));
     expect((await write).outcome).toMatchObject({ status: 'error', text: expect.stringContaining('cancelled') });
     expect(await f.client.inspectApproval({ schemaVersion: 1, scopeId: 'scope', approvalId: card.request.approvalId })).toMatchObject({ status: 'expired' });
+    expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: true, expiresAt: card.request.expiresAt, tool: 'write_file' }]);
+    expect(await waiting()).toBe(0);
     expect(f.port.terminalFailure?.()).toBe('approval-expired');
     const gate = nativeWorkerToolGate(f.port, new AbortController().signal);
     expect(nativeWorkerProcessResult({ reason: 'exit', limit: null, stdoutTruncated: false, stderrTruncated: false }, false, false,

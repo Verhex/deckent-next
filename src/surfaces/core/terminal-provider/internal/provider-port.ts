@@ -1,5 +1,6 @@
 import type { SecretProjectTarget } from '#engine/index.js';
 import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
+import { connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { randomUUID } from 'node:crypto';
 import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
@@ -102,13 +103,18 @@ function discoveryPort(root: string, scopeId: string, connect: NonNullable<Host[
   } };
 }
 export function providerPanelPort(root: string, scopeId: string, host: Host & { providerConnect: NonNullable<Host['providerConnect']> }, options: ConfigLoadOptions, locale: Locale,
-  errorText: (error: unknown) => string, secretGrant?: ProviderSecretGrantPort): ProviderWindowPort {
+  errorText: (error: unknown) => string, secretGrant?: ProviderSecretGrantPort, onboarding = false): ProviderWindowPort {
   let consentTarget: SecretProjectTarget | undefined;
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
   const subscriptionReadiness = subscriptionReadinessPort(root, scopeId, host, options);
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
   const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
+  /** The connect's worker note from the facts read after the connect (unreadable configuration: null, no claim about work kinds). */
+  const workerNote = async (result: ModelConnectResult) => {
+    const facts = await loadConfig(root, { ...options, heal: false }).then(config => connectWorkerFacts(config, result)).catch(() => null), note = connectWorkerNote(result, facts, locale, onboarding);
+    return [...(note ? [note] : []), ...connectBindingNotes(facts, locale)];
+  };
   /** `connected`: the governed connection's own status (R2b), never inferred from the tone of a readiness row. */
   const pullModels = async (kind: ProviderConnectKindView, endpoint: string | null, lines: PanelLine[], workspaceRequired: boolean):
     Promise<Readonly<{ connected: boolean; workspaces?: readonly Readonly<{ id: string; name: string }>[] }>> => {
@@ -119,7 +125,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       if (workspaceRequired && !workspaces.length) { lines.push({ label: '', text: t('tui.workspace.required', {}, locale), tone: 'warning' }); return { connected: false }; }
       const result = await host.connectModel(root, { schemaVersion: 1, commandId: `provider-${randomUUID()}`, scopeId, connection: kind.id, endpoint,
         model: { pull: 'available' }, ...(workspaces[0] ? { workspaceId: workspaces[0].id } : {}) }, options);
-      lines.push(...modelConnectLines(result, kindLabel(kind, kind.id, locale), locale, kind.billing).filter(row => row.text !== t('tui.provider.model.next', {}, locale))); for (const model of result.models ?? []) if (model.reference) answered.add(model.reference.providerId);
+      lines.push(...modelConnectLines(result, kindLabel(kind, kind.id, locale), locale, kind.billing, await workerNote(result)).filter(row => row.text !== t('tui.provider.model.next', {}, locale))); for (const model of result.models ?? []) if (model.reference) answered.add(model.reference.providerId);
       const reading = await host.inspectInvocableModels?.(root, scopeId, options);
       const usable = reading?.models.find(row => row.availability.invocable && result.models?.some(model => model.reference && referenceKey(model.reference) === referenceKey(row.reference)));
       const done = { connected: result.status === 'connected' };
@@ -161,7 +167,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     }
     if (result.status === 'approval-pending') pendingConnections.set(pendingKey, command.commandId); else pendingConnections.delete(pendingKey);
     while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
-    const lines = modelConnectLines(result, `${label} · ${shown}`, locale, kind?.billing);
+    // Walk A5 #7: a pull is named by its connection and what it connected, never by the menu action that started it.
+    const named = request.model === PULL && result.status === 'connected' ? t('tui.provider.pull.connectedName', { kind: label, count: result.models?.filter(model => model.state === 'connected').length ?? 0 }, locale) : shown;
+    const lines = modelConnectLines(result, named === shown ? `${label} · ${shown}` : named, locale, kind?.billing, await workerNote(result));
     let reading;
     try { reading = result.status === 'connected' ? await host.inspectInvocableModels?.(root, scopeId, options) : null; }
     catch (error) {
@@ -180,12 +188,13 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     const unavailable = prerequisite && (prerequisite.state === 'unavailable' || governedLimit) ? subscriptionReadinessText(prerequisite, locale, request.kind) : brainOnly(kind, candidates.map(row => row.availability)) ? t('tui.provider.login.brainOnly', {}, locale)
       : t('tui.provider.pull.blocked', { reason: candidates[0] ? modelInvocabilityText(candidates[0].availability, locale) : t('tui.provider.unavailable', {}, locale) }, locale);
     const brain = !usable && brainOnly(kind, candidates.map(row => row.availability));
-    if (result.status === 'connected') lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
+    // Walk A7 E7-2: inside onboarding the next card offers the chat model itself, so the window does not also send the person to /model.
+    if (result.status === 'connected' && !(usable && onboarding)) lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
     return { result, outcome: result.status === 'connected'
-      ? { connected: true, title: t('tui.provider.model.connected', { model: shown }, locale), lines, approvalId: null,
+      ? { connected: true, title: t('tui.provider.model.connected', { model: named }, locale), lines, approvalId: null,
         summary: !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
-          ? t('tui.provider.model.summaryNotCarried', { model: shown, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
-          : t('tui.provider.model.summary', { model: shown }, locale) }
+          ? t('tui.provider.model.summaryNotCarried', { model: named, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
+          : onboarding ? t('tui.provider.model.summaryOnboarding', { model: named }, locale) : t('tui.provider.model.summary', { model: named }, locale) }
       : { connected: false, title: t('tui.provider.model.pending', { model: shown }, locale), lines, summary: t('tui.provider.model.summaryPending', { model: shown }, locale),
         approvalId: result.approval?.approvalId ?? null } };
   }
@@ -309,7 +318,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           const row: ProviderPanelKind = { id: kind.id, billing: kind.billing ?? 'metered', label: kindLabel(kind, kind.id, locale), detail: kind.terminalTextChat ? detail : kind.presentation === 'beta' ? join(t('tui.provider.beta', {}, locale)) : kind.billing === 'subscription' && kind.available ? join(t('tui.provider.billing.subscription', {}, locale)) : detail,
             blocked: !kind.available ? `${t('tui.provider.unavailable', {}, locale)} ${t('siwc.card.apiKey', {}, locale)}` : kind.headlessLogin && isolation ? isolationReason : null, keyName, keyStored: stored, grantRequired,
             endpointEditable: kind.endpointEditable, endpointDefault: kind.endpointDefault, keyRequired: kind.keyRequired, endpointChoices: choicesOf(kind),
-            models: models.get(kind.id) ?? [], discoversModels: Boolean(kind.connectFamily && !kind.seeded && connect.discoverModels), ...(pending ? { pendingNote: pending } : {}),
+            models: models.get(kind.id) ?? [], discoversModels: Boolean(kind.connectFamily && !kind.seeded && connect.discoverModels), ...(pending ? { pendingNote: pending } : {}), ...(on || linked || stored ? { connected: true as const } : {}),
             // A vendor key must be stored before a model is bound to it (the generic row's name depends on the address chosen next: checked on connect).
             modelBlocked: kind.keyRequired && keyName !== null ? grantBlocked ?? (!stored ? t('tui.provider.model.needsKey', {}, locale) : null) : null };
           const at = checkingRows.findIndex(row => row.id === kind.id); checkingRows[at] = row;

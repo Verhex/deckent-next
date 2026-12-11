@@ -5,6 +5,7 @@ import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths
 import { DeckentError } from './error.js';
 import { errorTable, plainErrors, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
 import { mergeErrorDefinitions } from './merge.js';
+import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
 export type { ErrorEntry } from './definition.js';
 const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unverified'] as const).flatMap(reason => {
@@ -125,7 +126,8 @@ function workerInstructionsUnavailable(p: Params, l: Locale): string {
     case 'target': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.target', p, l);
     case 'no-execution': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.noExecution', p, l);
     case 'source-none': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.sourceNone', p, l);
-    case 'absent': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent', p, l);
+    case 'absent': return typeof p['file'] !== 'string' ? t('error.WORKER_INSTRUCTIONS_UNAVAILABLE', p, l) // walk A4: names the file and its real step
+      : p['inFolder'] === 'no' ? t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.missing', p, l) : t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.absent', p, l);
     case 'store': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.store', p, l);
     case 'size': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.size', p, l);
     case 'unsafe': return t('error.WORKER_INSTRUCTIONS_UNAVAILABLE.unsafe', p, l);
@@ -184,7 +186,15 @@ function siwcCustodyMessage(p: Params, l: Locale): string {
   return reason === 'profile-unresolved' ? t('siwc.custody.profileRequired', p, l) : reason === 'cleanup-pending' ? t('siwc.custody.cleanupPending', p, l)
     : reason === 'non-person-owner' ? t('siwc.custody.nonPersonOwner', p, l) : t('error.SIWC_STORE_NOT_PERSONAL', p, l);
 }
+/** F5: a planning call with no confirmed response names the exact read of its receipt and the next step; a record without its identity keeps the plain text. */
+function brainOutcomeUnknownMessage(p: Params, l: Locale): string {
+  const { scope, invocation, provider, providerVersion, model, modelVersion } = p;
+  if (![scope, invocation, provider, model].every(value => typeof value === 'string') || typeof providerVersion !== 'number' || typeof modelVersion !== 'number') return t('error.BRAIN_OUTCOME_UNKNOWN', p, l);
+  const query = JSON.stringify({ schemaVersion: 2, scopeId: scope, invocationId: invocation, reference: { providerId: provider, providerVersion, modelId: model, modelVersion } });
+  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' '${query.replaceAll("'", "'\\''")}' | deckent models invocation --input -` }, l);
+}
 const coreDefinitions: ErrorDefinitions = errorTable('core', {
+  BRAIN_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: brainOutcomeUnknownMessage(p, l) }) },
   SIWC_ACCOUNT_STILL_CONNECTED: { category: 'error', render: (p, l) => ({ message: t('siwc.account.signOutFirst', p, l) }) },
   SIWC_USAGE_UNAVAILABLE: { category: 'error', render: (p, l) => ({ message: t('siwc.usageUnavailable', p, l) }) },
   SIWC_SERVICE_UNAVAILABLE: { category: 'error', render: (p, l) => ({ message: t('siwc.serviceUnavailable', p, l) }) },
@@ -212,7 +222,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   INSTALLATION_ROOT_TRACKED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'unknown' ? t('error.INSTALLATION_ROOT_TRACKED.unknown', p, l) : t('error.INSTALLATION_ROOT_TRACKED', p, l) }) },
   PROJECT_ATTACHMENT_DENIED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'declined' ? t('error.PROJECT_ATTACHMENT_DENIED.declined', p, l) : p['reason'] === 'location-write' ? t('error.PROJECT_ATTACHMENT_DENIED.location-write', p, l) : p['reason'] === 'location' ? t('error.PROJECT_ATTACHMENT_DENIED.location', p, l)
     : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
-      : t('error.PROJECT_ATTACHMENT_DENIED', p, l) }) },
+      : typeof p['source'] === 'string' && p['source'] ? t('error.PROJECT_ATTACHMENT_DENIED', p, l) : t('error.PROJECT_ATTACHMENT_DENIED.unmatched', p, l) }) },
   PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l)
     : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
@@ -347,7 +357,10 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   RUNTIME_SERVICE_EXTERNALLY_MANAGED: { category: 'error', render: (p, l) => ({ message: p['action'] === 'stop' ? t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED.stop', p, l)
     : p['action'] === 'stop-via-manager' ? t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED.stopViaManager', p, l) : t('error.RUNTIME_SERVICE_EXTERNALLY_MANAGED', p, l) }) },
-}, plainErrors('error.', { RUNTIME_AUTOSTART_FAILED: 'error', TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
+  // Acceptance walk A3: a service that cannot start because the project is not set up names the setup step, not the foreground start that fails the same way.
+  RUNTIME_AUTOSTART_FAILED: { category: 'error', render: (p, l) => ({ message: t('error.RUNTIME_AUTOSTART_FAILED', { log: p['log'] ?? '-',
+    next: typeof p['init'] === 'string' ? t('error.CANCELLATION_NOT_CONFIGURED.init', { init: p['init'] }, l) : t('error.RUNTIME_AUTOSTART_FAILED.foreground', {}, l) }, l) }) },
+}, plainErrors('error.', { TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
   LOCAL_RUNTIME_ENDPOINT_UNSAFE: { category: 'error', render: (p, l) => ({ message: runtimeEndpointUnsafe(p, l) }) },
 }, plainErrors('error.', {
   LOCAL_RUNTIME_ALREADY_RUNNING: 'error', LOCAL_RUNTIME_TRANSPORT: 'error', RUNTIME_SERVICE_TRANSPORT: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
@@ -365,7 +378,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   CANCELLATION_NOT_CONFIGURED: { category: 'error', render: (p, l) => ({
     message: t('error.CANCELLATION_NOT_CONFIGURED', { ...p, missing: p['missing'] ?? t('output.unknown', {}, l) }, l),
-    suggestion: t('error.CANCELLATION_NOT_CONFIGURED.init', {}, l),
+    suggestion: t('error.CANCELLATION_NOT_CONFIGURED.init', { init: typeof p['init'] === 'string' ? p['init'] : setupInitCommand(null) }, l),
   }) },
   EXECUTION_PROFILE_INVALID: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.EXECUTION_PROFILE_INVALID', p, l) }) },
 }, plainErrors('error.', { EXECUTION_RESOURCE_CEILING: 'config' }), {
@@ -494,7 +507,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     ? t('error.BRAIN_GRAPH_INVALID.unusableKind', { ...p, detail: workerKindIssues(p, l) }, l)
     : p['rule'] === 'TASK_KIND_NOT_REGISTERED' && typeof p['kinds'] === 'string' ? t('error.BRAIN_GRAPH_INVALID.kind', p, l) : t('error.BRAIN_GRAPH_INVALID', p, l) }) },
 }, plainErrors('error.', {
-  BRAIN_PROVIDER_REJECTED: 'error', BRAIN_OUTCOME_UNKNOWN: 'error', BRAIN_CANCELLED: 'error', RUN_ADMISSION_NOT_CONFIGURED: 'error', RUN_STORE_CORRUPT: 'error',
+  BRAIN_PROVIDER_REJECTED: 'error', BRAIN_CANCELLED: 'error', RUN_ADMISSION_NOT_CONFIGURED: 'error', RUN_STORE_CORRUPT: 'error',
   RUN_PROPOSAL_BUDGET_SCOPE: 'error', RUN_PROPOSAL_BUDGET_CURRENCY: 'error', RUN_PROPOSAL_VERSION: 'error', RUN_PROPOSAL_GRAPH_INVALID: 'error',
   RUN_PROPOSAL_INVALID: 'error', RUN_PROPOSAL_PERMISSION_UNKNOWN: 'error', RUN_PROPOSAL_BUDGET_MISSING: 'error',
 }), {
@@ -510,9 +523,11 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   RUN_STORE_CONFLICT: { category: 'error', render: (p, l) => ({ message: t('error.RUN_STORE_CONFLICT', p, l), suggestion: t('remedy.RUN_STORE_CONFLICT', p, l) }) },
   RUN_CONTROL_BINDING_CHANGED: { category: 'error', render: (p, l) => ({ message: t('error.RUN_CONTROL_BINDING_CHANGED', p, l) }) },
+  // B4 F6: an id from a plan card that still waits is not a Run yet; the refusal names that card.
+  RUN_NOT_FOUND: { category: 'error', render: (p, l) => ({ message: t('error.RUN_NOT_FOUND', p, l), ...(typeof p['approval'] === 'string' ? { suggestion: t('remedy.RUN_NOT_FOUND.planWaiting', p, l) } : {}) }) },
 }, plainErrors('error.', {
   HANDOFF_SOURCE_NOT_ACCEPTED: 'error', HANDOFF_ARTIFACT_MISMATCH: 'error', HANDOFF_PATCH_UNAPPLICABLE: 'error', HANDOFF_INVALID: 'error',
-  HANDOFF_LIMIT_EXCEEDED: 'error', RUN_NOT_FOUND: 'error', RUN_COMMAND_CONFLICT: 'error', RUN_POOL_REQUIRED: 'error', RUN_POOL_CONFLICT: 'error', RUN_POOL_FULL: 'error',
+  HANDOFF_LIMIT_EXCEEDED: 'error', RUN_COMMAND_CONFLICT: 'error', RUN_POOL_REQUIRED: 'error', RUN_POOL_CONFLICT: 'error', RUN_POOL_FULL: 'error',
   RUN_POOL_CAPACITY_OCCUPIED: 'error', RUN_POOL_HELD: 'error',
 }), {
   RUN_CAPACITY_OR_ORDER: { category: 'error', render: (p, l) => ({ message:

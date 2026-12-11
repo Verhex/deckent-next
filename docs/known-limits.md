@@ -158,6 +158,65 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (`HEADLESS_OUTCOME_UNKNOWN`); meanwhile the worker slot stays held and the CLI's allowed provider traffic may continue. The tool never
   runs and nothing reaches the target system. This case was not observed with the real Codex CLI. The owner declared it a limit
   (2026-12-06); no separate output channel was added. *Workaround:* none needed; cancelling the turn frees the slot earlier.
+- **A subscription consent change that a policy sends to approval cannot complete (beta.2.2; planned for beta.2.3).** Precondition: the
+  person's connect changes a subscription login's consent (`deckent models connect … --delegate …` or the /provider consent card) and the
+  active policy answers `require-approval` for writing `provider_invocation_profiles`. The consent records the time it was given, so each
+  retry of the same command plans a new value: the first card's approval never matches, and every retry opens a new card. *Impact:* under
+  such a policy the consent change does not complete. *Workaround:* let the policy allow that write for the person, then connect again.
+- **A consent change does not move every bound work kind, and only the CLI and the terminal say so (beta.2.2).** A consent-only reconnect
+  moves the coding-template kinds bound to that profile in the same write, but not when the profiles and the kind's registry sit in
+  different config layers, or when the registry write would need approval (the consent is then written alone). The kind keeps running on
+  the login's current profile. `deckent models connect` and /provider name each such recorded binding with its repair step (`deckent coding
+  template --connection <profile-id> --kind <kind> --apply`, one line per choice when several profiles qualify; a binding of another scope gets
+  no command, only that scope and `/setup` there), which moves only that binding, keeps the template's persona, skills and limits, and writes
+  nothing when repeated. That step writes `admission.registry` directly in the project configuration, so it works
+  only where the policy allows that write without approval and the registry is not kept in the global configuration; otherwise the binding
+  stays as recorded. `--json`, MCP `connect_model` and the SDK result carry no such note.
+- **A bulk connect whose models carry different consents shows one model's consent (beta.2.2).** Precondition: one `deckent models connect`
+  covers several models of the same subscription login, and their recorded consents differ. The worker warning and its consent step come
+  from the reference model's own profile, while the summary line under them shows the consent of the whole connect. When the reference
+  model already allows `ai` but the model a work kind runs on does not, no warning appears; when the reference profile cannot be verified
+  and the connect already gives `ai`, the missing-information note does not appear either. *Impact:* display only. The consent step names
+  one model and never changes another model's consent, and nothing is written automatically; whether a worker may run is still decided when
+  the Run starts, from the kind's assigned model and that model's own consent. *Workaround:* connect the model in question on its own
+  (`--model <id>`) to see its consent and its exact step.
+- **A config change while a bind's worker activation waits for approval needs a new approval (beta.2.2).** Precondition: binding a work
+  kind to a subscription connection (`deckent init registry --connection …`, `deckent coding template --connection … --apply` or the
+  /setup ready card) turns that login's models on for workers through `deckent models connect`, and the active policy answers
+  `require-approval` for that connect's configuration write. The approval covers exactly that command, key and value, previewed against
+  the configuration layer as it was then; if that layer changes before the write, the approval no longer matches, although the notice says
+  the same command id reuses it. *Impact:* after such a change the continuation the notice shows (`deckent models connect … --command-id
+  bind-worker-…`) opens a new approval and again reports that it waits for approval. If the layer changes while that run is writing, it
+  stops with `CONFIG_APPROVAL_STALE`. The work kind stays bound and nothing else is written. *Workaround:* have the new approval allowed,
+  then run the same continuation command again; it previews against the current configuration.
+- **A plain chat request that changes something goes to the worker plan card (beta.2.2, owner 245 and 245a).** Precondition: the worker
+  registry is configured (`deckent setup` finished the coding work). *Impact:* the chat no longer edits project files, runs shell commands
+  or calls MCP tools itself, in every permission mode and in every surface that uses the chat turn (every client that runs a chat turn
+  through the service, the terminal and line mode included). It keeps reading and searching the project, its scratch area and `fetch_url`; a
+  change request becomes a `propose_work` plan card (the same card, approval and delivery as `/do`), and the change reaches your files only
+  after you deliver it. Two proposals stay (owner 245b): adding an MCP server (`propose_mcp_server`) and changing a setting
+  (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
+  line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed read-only shell for the chat
+  is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
+- **A second mid-turn Codex notice in one turn still parks the Run (beta.2.2).** Precondition: a Codex worker's turn sends two non-fatal
+  `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped
+  item:error`); the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`. If a call was pending, the
+  launched attempt's outcome is unknown and it keeps its pool slot in that project's ledger; other projects' pools are unaffected. `run
+  inspect`, `deckent doctor`, the status line and the conversation say the outcome is unknown and the slot is kept. *Workaround (246a):* the
+  person's `deckent run cancel --scope <scope> --id <run>` frees the slot once deckent proves the worker has ended: the worker's realm runs
+  in its own PID namespace and its launcher (pid and kernel start time, recorded at spawn) must be gone. The outcome stays unknown and
+  nothing is retried. An MCP or AI actor's cancel only cancels; a launcher still running, or a pid now held by another process, keeps the
+  slot; a Run dispatched before this version recorded no launcher and keeps its slot.
+- **Rolling back to beta.2.1 after beta.2.2 wrote records (version limit).** beta.2.2 writes three record shapes that beta.2.1's strict
+  schemas refuse, each under its own version: a native worker's dispatch record version 3 (its launcher pid and start time, 246a), a
+  failed worker tool call's `tool.result.reason` in the sealed worker events (worker event version 5), and the `folders` a `write_file`
+  created, in the audit edit summary (audit event version 2). Each is written only when that field is present; every other record keeps
+  its beta.2.1 version and bytes, and beta.2.2 reads both. The edit effect's `folders` input is stored only as a digest and does not
+  matter. Records written by pre-release beta.2.2 builds before these versions (disposable walk installs only) are not readable. Read from the beta.2.1 code (1.0.0-beta.2.1, 90497be09), not from running it:
+  `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first such audit record (new audit records still append);
+  loading a version-3 dispatch record, and the dispatch inventory page that holds one, stop with `DISPATCH_CORRUPT`; a worker's transcript
+  and model line read its sealed events as invalid. *Workaround:* none in beta.2.1; rolling back needs the ledger and artifact backup taken
+  before the switch, and restoring it drops what beta.2.2 recorded since.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until
@@ -847,6 +906,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   separate call outside a chat turn and is not part of this nesting. A Brain on another sign-in or on an API connection
   avoids the clash by source reading; that path has not been walked. beta.2.1 plans such work inside the chat turn when the
   chat's model supports it: one call, one draft, one card; installed acceptance remains open. *Workaround on beta.2 (not walked):* use `/do`, or set the Brain to a model on another sign-in or API connection.
+- **A suggested `/do` line can include the start of a file you attached with `@` (beta.2.2).** When a chat request names a file
+  with `@` and the turn ends without a plan, the suggested `/do` line is built from your message, and the attached file's text is
+  part of that message, so the line can carry the start of that text. *Impact:* you see the line before you send it, and any plan
+  it starts still needs your approval. *Workaround:* type your own `/do` request. beta.2.3
+  plans to mark attachment messages in the terminal's history and session store, so that `/do` names only the line you typed
+  (owner decision 267).
 
 ## Budgets and spend
 
@@ -862,6 +927,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A call that never reported final usage stays held** until you resolve it with `deckent models reconcile-spending`.
 
 ## Delivery and adoption
+
+- **A worker that cannot confirm its own acceptance check gets its task rejected, even with a correct retained patch (beta.2.2).**
+  When the worker reports an acceptance check as `unknown` (it ran the check but could not confirm the result), the task fails as
+  `declared-check-not-passed` and its Run parks, even when the change it made is correct. The worker instructions now say what the
+  retained patch contains (untracked files and deletions included), which removes the cause seen in walk B8. *Impact:* the work
+  is not delivered. *Workaround:* close the Run (`/runs`, or `deckent run close`) and ask for the work again. beta.2.3 plans a
+  person-only decision path that shows the host's retained patch before you accept it (owner decision 266).
 
 - **A work task needs a valid result report, but a worker CLI without one is not checked.** Since 1.0.0-alpha.47 a work task that
   exits 0 without a valid report fails as `report-missing` or `report-invalid`. Since 1.0.0-alpha.52 this includes Cursor workers, which end with the report JSON as their final answer (`final-text-json`). A CLI whose installed

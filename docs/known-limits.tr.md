@@ -157,6 +157,65 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   bu sırada işçi yuvası dolu kalır ve CLI'nin izin verilen sağlayıcı trafiği sürebilir. Araç hiç çalışmaz ve hedef sisteme hiçbir şey
   ulaşmaz. Bu durum gerçek Codex CLI ile gözlenmedi. Owner bunu sınır olarak ilan etti (2026-12-06); ayrı bir çıktı kanalı eklenmedi.
   *Yol:* gerekmez; turu iptal etmek yuvayı daha erken boşaltır.
+- **Politikanın onaya gönderdiği bir abonelik onayı değişikliği tamamlanamaz (beta.2.2; beta.2.3 için planlandı).** Ön koşul: kişinin
+  bağlantısı bir abonelik girişinin onayını değiştirir (`deckent models connect … --delegate …` ya da /provider onay kartı) ve etkin
+  politika `provider_invocation_profiles` yazımı için `require-approval` yanıtı verir. Onay verildiği zamanı kaydeder; bu yüzden aynı
+  komutun her yeniden denemesi yeni bir değer planlar: ilk kartın onayı hiç eşleşmez ve her deneme yeni bir kart açar. *Etki:* böyle bir
+  politikada onay değişikliği tamamlanmaz. *Yol:* politikanın bu yazımı kişi için izin vermesini sağlayın, sonra yeniden bağlayın.
+- **Bir onay değişikliği bağlı her iş türünü taşımaz ve bunu yalnız CLI ile terminal söyler (beta.2.2).** Yalnız onayı değiştiren yeniden
+  bağlantı, o profile bağlı kodlama şablonu iş türlerini aynı yazımda taşır; ama profiller ile iş türünün kaydı farklı yapılandırma
+  katmanlarındaysa ya da kayıt yazımı onay gerektirecekse taşımaz (onay o zaman tek başına yazılır). İş türü girişin güncel profilinde
+  çalışmayı sürdürür. `deckent models connect` ve /provider her böyle kayıtlı bağı onarım adımıyla adlandırır (`deckent coding template
+  --connection <profil-kimliği> --kind <tür> --apply`, birden çok profil uyuyorsa her seçenek ayrı satırda; başka bir kapsamın bağı komut almaz,
+  yalnız o kapsamı ve oradaki `/setup`'ı); bu adım yalnız o bağı taşır, şablonun kişiliğini, becerilerini ve sınırlarını korur ve
+  yinelendiğinde hiçbir şey yazmaz. Adım `admission.registry`'yi doğrudan proje yapılandırmasına yazar; bu yüzden yalnız politika
+  bu yazımı onaysız izin veriyorsa ve kayıt genel yapılandırmada tutulmuyorsa çalışır, aksi halde bağ kaydedildiği gibi kalır. `--json`, MCP
+  `connect_model` ve SDK sonucu böyle bir not taşımaz.
+- **Modelleri farklı onay taşıyan toplu bir bağlantı tek bir modelin onayını gösterir (beta.2.2).** Ön koşul: tek bir `deckent models
+  connect` aynı abonelik girişinin birden çok modelini kapsar ve kayıtlı onayları farklıdır. İşçi uyarısı ve onay adımı başvuru modelinin
+  kendi profilinden gelir; altındaki özet satırı ise bağlantının tamamının onayını gösterir. Başvuru modeli `ai`'ye zaten izin veriyor ama bir
+  iş türünün çalıştığı model vermiyorsa uyarı çıkmaz; başvuru profili doğrulanamıyor ve bağlantı zaten `ai` veriyorsa eksik bilgi notu da
+  çıkmaz. *Etki:* yalnız gösterim. Onay adımı tek bir modeli adlandırır, başka bir modelin onayını değiştirmez ve hiçbir şey kendiliğinden
+  yazılmaz; bir işçinin çalışıp çalışamayacağına yine Run başlarken, iş türüne atanan model ve o modelin kendi onayı karar verir. *Yol:* ilgili
+  modeli tek başına bağlayın (`--model <kimlik>`); onayı ve kesin adımı görünür.
+- **Bir bağlamanın işçi etkinleştirmesi onay beklerken yapılan bir yapılandırma değişikliği yeni bir onay gerektirir (beta.2.2).** Ön
+  koşul: bir iş türünü abonelik bağlantısına bağlamak (`deckent init registry --connection …`, `deckent coding template --connection …
+  --apply` ya da /setup hazır kartı) o girişin modellerini `deckent models connect` ile işçiler için açar ve etkin politika bu bağlantının
+  yapılandırma yazımı için `require-approval` yanıtı verir. Onay tam olarak o komutu, anahtarı ve değeri, yapılandırma katmanının o anki
+  haline göre önizlenmiş biçimde kapsar; bildirim aynı komut kimliğinin onayı yeniden kullandığını söylese de, o katman yazımdan önce
+  değişirse onay artık eşleşmez. *Etki:* böyle bir değişiklikten sonra bildirimin gösterdiği devam komutu (`deckent models connect …
+  --command-id bind-worker-…`) yeni bir onay açar ve yine onay beklediğini bildirir. Katman bu çalıştırma yazarken değişirse
+  `CONFIG_APPROVAL_STALE` ile durur. İş türü bağlı kalır, başka hiçbir şey yazılmaz. *Yol:* yeni onayın verilmesini sağlayın, sonra aynı
+  devam komutunu yeniden çalıştırın; komut güncel yapılandırmaya göre önizler.
+- **Değişiklik yapan düz bir sohbet isteği işçi plan kartına gider (beta.2.2, owner 245 ve 245a).** Önkoşul: işçi kaydı kurulu (`deckent
+  setup` kodlama işini tamamlamış). *Etki:* sohbet artık hiçbir izin modunda ve sohbet turunu kullanan hiçbir yüzeyde (sohbet turunu servis
+  üzerinden çalıştıran her istemci; terminal ve satır modu dahil) proje dosyalarını kendisi düzenlemez, shell komutu çalıştırmaz ve MCP
+  araçlarını çağırmaz. Projeyi okumayı ve aramayı, kendi geçici alanını ve `fetch_url`'yi korur; bir değişiklik isteği `propose_work` plan
+  kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. İki öneri kalır
+  (owner 245b): MCP sunucusu ekleme (`propose_mcp_server`) ve ayar değiştirme (`propose_setting`); her birinin kendi kartı ve audit kaydı
+  vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
+  kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
+  adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
+- **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül
+  olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her
+  beklenmeyen öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir. Bir çağrı beklemedeyse başlatılmış denemenin sonucu
+  bilinmez ve o projenin defterinde havuz yerini tutar; diğer projelerin havuzları etkilenmez. `run inspect`, `deckent doctor`, durum satırı
+  ve konuşma sonucun bilinmediğini ve yerin tutulduğunu söyler. *Çözüm (246a):* kişinin `deckent run cancel --scope <kapsam> --id <iş>`
+  komutu, deckent işçinin bittiğini kanıtladığında yeri boşaltır: işçinin ortamı kendi PID ad alanında çalışır ve başlatıcısı (başlarken
+  kaydedilen pid ve çekirdek başlangıç zamanı) bitmiş olmalıdır. Sonuç bilinmez kalır ve hiçbir şey yeniden denenmez. Bir MCP veya AI
+  aktörünün iptali yalnız iptal eder; hâlâ çalışan bir başlatıcı veya artık başka bir sürecin tuttuğu bir pid yeri tutar; bu sürümden önce
+  gönderilmiş bir iş başlatıcı kaydetmemiştir ve yerini tutar.
+- **beta.2.2 kayıt yazdıktan sonra beta.2.1'e geri dönmek (sürüm sınırı).** beta.2.2, beta.2.1'in katı şemalarının reddettiği üç kayıt
+  biçimi yazar: yerel bir işçinin gönderim kaydı sürüm 3 (başlatıcısının pid'i ve başlangıç zamanı, 246a), başarısız bir işçi araç
+  çağrısının mühürlü işçi olaylarındaki `tool.result.reason` alanı (işçi olayı sürüm 5) ve bir `write_file` çağrısının oluşturduğu
+  klasörler (`folders`) denetim düzenleme özetinde (denetim olayı sürüm 2). Her biri kendi sürümüyle ve yalnız o alan varken yazılır;
+  diğer bütün kayıtlar beta.2.1 sürümünü ve baytlarını korur, beta.2.2 ikisini de okur. Düzenleme etkisinin `folders` girdisi yalnız
+  özet (digest) olarak saklanır ve etkisi yoktur. Bu sürümlerden önce yayın öncesi beta.2.2 derlemelerinin yazdığı kayıtlar (yalnız
+  atılabilir yürüyüş kurulumları) okunamaz. beta.2.1 kodundan okunmuştur
+  (1.0.0-beta.2.1, 90497be09), çalıştırılarak değil: `deckent audit list`, `verify` ve `show` ilk böyle denetim kaydında `AUDIT_INTEGRITY` ile
+  durur (yeni denetim kayıtları yine eklenir); sürüm 3 bir gönderim kaydını ve onu içeren gönderim envanteri sayfasını yüklemek
+  `DISPATCH_CORRUPT` ile durur; bir işçinin dökümü ve model satırı mühürlü olaylarını geçersiz okur. *Çözüm:* beta.2.1'de yok; geri dönmek
+  geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek beta.2.2'nin o zamandan beri kaydettiklerini düşürür.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller
@@ -843,6 +902,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   dışında ayrı bir çağrıdır ve bu iç içe çağrının parçası değildir. Başka bir girişteki ya da API bağlantısındaki Brain, kaynak
   okumasına göre bu çakışmayı önler; o yol yürünmedi. beta.2.1 sohbetin modeli destekliyorsa bu işi sohbet
   turunun içinde planlar: tek çağrı, tek taslak, tek kart; kurulu kabul açıktır. *beta.2’de yol (yürünmedi):* `/do` kullanın ya da Brain'i başka bir girişteki ya da API bağlantısındaki bir modele ayarlayın.
+- **Önerilen `/do` satırı `@` ile eklediğiniz bir dosyanın başını içerebilir (beta.2.2).** Bir sohbet isteği `@` ile bir dosya
+  adlandırır ve tur plansız biterse önerilen `/do` satırı mesajınızdan kurulur; eklenen dosyanın metni o mesajın parçası olduğundan
+  satır bu metnin başını taşıyabilir. *Etkisi:* satırı göndermeden önce görürsünüz ve başlattığı her plan yine sizin onayınızı
+  ister. *Geçici çözüm:* kendi `/do` isteğinizi yazın. beta.2.3, terminalin geçmişinde ve
+  oturum deposunda ek mesajlarını işaretlemeyi planlıyor; böylece `/do` yalnız yazdığınız satırı adlandırır (owner kararı 267).
 
 ## Bütçe ve harcama
 
@@ -858,6 +922,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Son kullanımı hiç bildirilmeyen çağrı tutulu kalır;** `deckent models reconcile-spending` ile çözene kadar.
 
 ## Teslim ve dala alma
+
+- **Kendi kabul kontrolünü doğrulayamayan bir işçinin görevi, bıraktığı yama doğru olsa bile reddedilir (beta.2.2).**
+  İşçi bir kabul kontrolünü `unknown` olarak bildirirse (kontrolü çalıştırdı ama sonucunu doğrulayamadı), görev
+  `declared-check-not-passed` ile başarısız olur ve işi park eder; yaptığı değişiklik doğru olsa bile. İşçi talimatı artık saklanan
+  yamanın neyi içerdiğini söylüyor (izlenmeyen dosyalar ve silmeler dahil); bu, B8 yürüyüşünde görülen nedeni kaldırır. *Etkisi:*
+  iş teslim edilmez. *Geçici çözüm:* işi kapatın (`/runs` ya da `deckent run close`) ve işi yeniden isteyin. beta.2.3, sunucunun
+  sakladığı yamayı siz kabul etmeden önce gösteren, yalnız kişinin verebileceği bir karar yolu planlıyor (owner kararı 266).
 
 - **Bir iş görevi geçerli bir sonuç raporu ister, ama raporu olmayan bir işçi CLI'ı denetlenmez.** 1.0.0-alpha.47'den beri 0 ile
   çıkan ve geçerli rapor bırakmayan bir iş görevi `report-missing` ya da `report-invalid` ile başarısız olur. 1.0.0-alpha.52'den beri bu, raporu JSON olarak son yanıt biçiminde bırakan (`final-text-json`) Cursor işçilerini de kapsar. Kurulu sürümü sonuç

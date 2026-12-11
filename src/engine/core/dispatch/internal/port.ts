@@ -18,7 +18,8 @@ export const dispatchAdmissionSchema = claimObject.extend({ profile: supervisorP
  * omit it. */
 const containerIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const dispatchRecordSchema = claimObject.extend({
-  schemaVersion: z.literal(2), containerId: containerIdSchema.optional(), worker: workerIncarnationSchema.optional(), profile: supervisorProfileSchema,
+  // 246a: v3 retains a native process incarnation; v2 rows (container or none) keep reading unchanged.
+  schemaVersion: z.union([z.literal(2), z.literal(3)]), containerId: containerIdSchema.optional(), worker: workerIncarnationSchema.optional(), profile: supervisorProfileSchema,
   launch: z.enum(['pending', 'granted', 'prevented-before-launch']),
   grant: z.strictObject({ generation: counterSchema.positive(), grantedAt: counterSchema, principal: actorSchema }).readonly().optional(),
   prevention: z.strictObject({ reason: z.literal('cancel-requested') }).readonly().optional(),
@@ -26,7 +27,8 @@ export const dispatchRecordSchema = claimObject.extend({
 }).strict().superRefine((record, context) => {
   const invalid = () => context.addIssue({ code: z.ZodIssueCode.custom, path: ['launch'], message: 'DISPATCH_LAUNCH_EVIDENCE_CONFLICT' });
   if (record.patch && (!record.terminal || record.patch.scopeId !== record.request.identity.scopeId)) invalid();
-  if (record.containerId !== undefined && record.worker !== undefined && record.worker.id !== record.containerId) invalid();
+  if (record.containerId !== undefined && record.worker !== undefined && (record.worker.kind !== 'container' || record.worker.id !== record.containerId)) invalid();
+  if ((record.worker?.kind === 'process') !== (record.schemaVersion === 3)) invalid();
   if (record.launch === 'granted') {
     if (!record.grant || record.grant.generation !== record.request.identity.generation || record.prevention) invalid();
   } else {

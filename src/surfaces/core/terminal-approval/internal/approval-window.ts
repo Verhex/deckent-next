@@ -13,10 +13,11 @@ import { fillTemplate, span, sliceSpans, plainText, shortenHomePath, type Span, 
  */
 type ApprovalToolKind = 'shell' | 'edit' | 'write' | 'fetch' | 'mcp' | 'other';
 type Fields = 'what' | 'command' | 'file' | 'address' | 'target' | 'where' | 'onBehalf' | 'scope' | 'why' | 'risk' | 'undo' | 'time' | 'preview' | 'detail';
-type Details = 'id' | 'binding' | 'digest' | 'kept' | 'notKept' | 'classifier' | 'run' | 'cell' | 'compensation' | 'assurance' | 'requester' | 'engine';
+type Details = 'id' | 'binding' | 'digest' | 'kept' | 'notKept' | 'classifier' | 'run' | 'runOnly' | 'cell' | 'compensation' | 'assurance' | 'requester' | 'engine';
 export interface ApprovalWindowLabels {
   /** `{tool}`: the tool's human name; `titleUnknown` when no tool is known. */
   readonly title: string; readonly titleUnknown: string;
+  /** F-W2: a plan card's title names where the plan came from: the person's chat request or their /do. */ readonly titlePlan: Readonly<{ chat: string; do: string }>;
   readonly field: Readonly<Record<Fields, string>>;
   /** Human tool names; `mcp` and `other` take `{tool}` (and `{server}`). */
   readonly tool: Readonly<Record<ApprovalToolKind, string>>;
@@ -45,6 +46,8 @@ export interface ApprovalWindowLabels {
   readonly ageUnknown: string;
   /** `{shown}`, `{total}`, `{bytes}`, `{totalBytes}`. */
   readonly previewCut: string;
+  /** B7 F6: `{total}`: in place of a card body of which at most one row fits the terminal height. */
+  readonly cramped?: string;
   /** `{count}`: rows of a long value (a heredoc command) not shown in its field; `fullCommand` (`{count}` rows) heads the whole command below. */
   readonly valueMore: string; readonly fullCommand: string;
   /** The card has no producer fields (an older service): the preview below is shown whole instead. */
@@ -63,6 +66,7 @@ export interface ApprovalWindowLabels {
 /** What the window knows of one approval (display copies only; no capability, revision or authority DTO). */
 type ApprovalWindowInput = Readonly<{
   approvalId: string; summary: string; requester: string; runId: string; taskId: string; expiresAt: number;
+  /** B5 F4: a Run plan card, `true` from a chat proposal and 'do' from /do: no tool rule, risk or undo to name. */ plan?: true | 'do' | undefined;
   tool?: string | undefined; target?: string | null | undefined; preview?: string | undefined; risk?: string | null | undefined; undo?: string | null | undefined;
   requiredAssurance?: string | undefined; assuranceLine?: ApprovalDecisionLine | null;
   standing?: Readonly<{ scopes: readonly StandingScope[]; pattern: string }> | null;
@@ -176,6 +180,7 @@ function postureRows(posture: AgentShellPosture, labels: ApprovalWindowLabels): 
 /** The window title (tool's human name) as projected spans. */
 export function approvalWindowTitle(input: ApprovalWindowInput, labels: ApprovalWindowLabels, known?: KnownSecretSnapshot): ApprovalDecisionLine {
   if (input.config && labels.config) return approvalTemplateLine(labels.config.title, {});
+  if (input.plan) return approvalTemplateLine(input.plan === 'do' ? labels.titlePlan.do : labels.titlePlan.chat, {});
   const call = approvalCallOf(input);
   if (!call) return approvalTemplateLine(labels.titleUnknown, {});
   const kind = approvalToolKind(call.tool), parts = approvalToolParts(call.tool), p = (text: string) => projectApprovalDecisionText(text, known);
@@ -235,8 +240,10 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   }
   // R9e: a Run's card with no call, cell or setting (a plan's Run-create card) has no tool rule, risk or undo to name; its summary says what it
   // starts. An in-turn card (runId '-', e.g. an MCP trust card) always says when the tool declared nothing.
-  const named = call || cell || setting || input.runId === '-';
-  if (named) rows.push(lineOf([span(riskText(cell, labels), { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
+  const named = call || cell || setting || (input.runId === '-' && !input.plan);
+  // B2: a `>` redirect is "destructive" because it can replace a file, not because it deletes one; the words say what it can do.
+  const risk = card?.kind === 'shell' && card.reason === 'shell.destructive.output-truncation' && labels.risk['shell-output-truncation'] ? labels.risk['shell-output-truncation'] : riskText(cell, labels);
+  if (named) rows.push(lineOf([span(risk, { role: cell === 'shell-destructive' || cell === 'edit-authority' || cell === 'mcp-floor' ? 'warning' : 'muted' })], [], f.risk));
   // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
   if (named || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
   const left = input.expiresAt - now;
@@ -253,7 +260,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
     if (cut) rows.push(lineOf([span(fillTemplate(labels.previewCut, { shown: cut.shown, total: cut.total, bytes: cut.bytes, totalBytes: cut.totalBytes }), { role: 'warning' })]));
     if (preview) {
       // A chat proposal can carry a combined plan and package review as one preview.
-      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' }));
+      const shown = projectedRows(p(preview)).map(row => ({ ...row, exact: !call && input.runId === '-' && !input.plan }));
       rows.push(...(kind === 'edit' || kind === 'write' ? diffRows(shown) : shown));
     }
     if (input.packagePreview) rows.push(...projectedRows(input.packagePreview));
@@ -263,8 +270,8 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   detail(labels.detail.id, { id: p(input.approvalId) });
   if (input.previewNotice) rows.push(lineOf([span(input.previewNotice, { role: 'warning' })]));
   if (call) detail(labels.detail.binding, { summary: p(input.summary) });
-  if (input.runId !== '-') detail(labels.detail.run, { run: p(shortId(input.runId)), task: p(input.taskId) });
-  if (cell) detail(labels.detail.cell, { risk: p(riskText(cell, labels)), cell: p(cell) }); // F2-10: the rule in words, its id beside it
+  if (input.runId !== '-') detail(input.taskId === '-' ? labels.detail.runOnly : labels.detail.run, { run: p(shortId(input.runId)), task: p(input.taskId) }); // F-W2: a Run-create card has no task to name
+  if (cell) detail(labels.detail.cell, { risk: p(risk), cell: p(cell) }); // F2-10: the rule in words, its id beside it
   if (input.undo && input.undo !== 'none' && !TOOL_UNDO.has(input.undo)) detail(labels.detail.compensation, { operation: p(input.undo) });
   if (card?.kind === 'shell') detail(labels.detail.classifier, { classifier: p(`${card.tier} (${card.reason})`) });
   if (cut) { detail(labels.detail.digest, { digest: cut.digest }); detail(cut.kept ? labels.detail.kept : labels.detail.notKept, { path: p(cut.kept ?? '') }); }

@@ -41,12 +41,15 @@ const recordedWorkerEventSchema = z.discriminatedUnion('kind', [
   /** Host-generated when caps drop events; never produced by a worker. */
   z.strictObject({ ...base, get kind() { return z.literal('dropped'); }, get reason() { return z.enum(['event-cap', 'byte-cap', 'invalid', 'order']); }, get count() { return z.number().refine(Number.isInteger, { params: { legacyCode: 'invalid_type' } }).meta({ type: 'integer' }).positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); } }),
 ]);
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Only the host model-verification evidence advances; worker-reported protocol events remain v1. Recorded v1 verdicts stay readable. */
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The host model-verification evidence advances (v2-v4); of the worker-reported events only a failed tool result's reason does (v5). Recorded v1 verdicts stay readable. */
 export const WORKER_MODEL_VERIFICATION_SCHEMA_VERSION = 2;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v3 (owner K1/K2 2026-10-22) carries only the two session-start-name verdicts, so every verdict a v2 reader knows is still written as v2. */
 export const WORKER_MODEL_VERIFICATION_START_NAME_SCHEMA_VERSION = 3;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v4 (owner Q4 2026-10-23) carries only the two client-reported verdicts, by the same rule. */
 export const WORKER_MODEL_VERIFICATION_CLIENT_REPORTED_SCHEMA_VERSION = 4;
+/** REVISE 4019 e: v5 is a `tool.result` that carries the reason the CLI gave for a failed call (B5 item 2: redacted, bounded). Written only when
+ * there is a reason, so every other tool result stays v1 byte for byte; a v1 tool result never carries one. */
+export const WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION = 5;
 const LEGACY_VERIFICATION_STATUSES = ['verified', 'substituted', 'unverified'] as const;
 const START_NAME_VERIFICATION_STATUSES = ['start-name-matched', 'provider-chosen'] as const;
 const CLIENT_REPORTED_VERIFICATION_STATUSES = ['client-reported', 'client-reported-mismatch'] as const;
@@ -59,7 +62,9 @@ export const workerEventSchema = z.union([recordedWorkerEventSchema,
   z.strictObject({ ...verificationFields, get schemaVersion() { return z.literal(WORKER_MODEL_VERIFICATION_START_NAME_SCHEMA_VERSION); },
     get evidenceCapability() { return z.literal('session-start-name'); }, get status() { return z.enum(START_NAME_VERIFICATION_STATUSES); } }),
   z.strictObject({ ...verificationFields, get schemaVersion() { return z.literal(WORKER_MODEL_VERIFICATION_CLIENT_REPORTED_SCHEMA_VERSION); },
-    get evidenceCapability() { return z.literal('client-reported'); }, get status() { return z.enum(CLIENT_REPORTED_VERIFICATION_STATUSES); } })]);
+    get evidenceCapability() { return z.literal('client-reported'); }, get status() { return z.enum(CLIENT_REPORTED_VERIFICATION_STATUSES); } }),
+  z.strictObject({ ...base, get schemaVersion() { return z.literal(WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION); }, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); },
+    get status() { return z.enum(['ok', 'error']); }, bytes: count, get reason() { return text(200); } })]);
 export type WorkerEvent = z.infer<typeof workerEventSchema>;
 
 /** Deterministic, human-readable phase of a worker from its latest meaningful event (no model call, no scoring). */
@@ -84,7 +89,8 @@ export interface WorkerEventSummary {
   /** True only when an event reported tokens, including explicit zero; absent on older projections. */
   readonly tokenUsageRecorded?: boolean;
   readonly tokens: WorkerTokens; readonly cacheReadRatio: number | null; readonly costUsd: number | null; readonly costBasis: string | null;
-  readonly toolCalls: Readonly<Record<WorkerToolClass, number>>; readonly toolErrors: number; readonly filesTouched: readonly string[];
+  readonly toolCalls: Readonly<Record<WorkerToolClass, number>>; readonly toolErrors: number;
+  /** B5 item 2: the first reasons the CLI gave for failed calls (at most 3); fewer than `toolErrors` when some gave none. */ readonly toolErrorReasons?: readonly string[]; readonly filesTouched: readonly string[];
   readonly messages: number; readonly quota: readonly { readonly window: string; readonly utilization: number }[];
   readonly unmapped: number; readonly dropped: number; readonly events: number;
   /** Models the provider reported for the session (session model-usage keys) and the host verdict, when present. */
@@ -98,12 +104,12 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
   const running = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: null as number | null };
   const files = new Set<string>(), quota = new Map<string, number>();
   let provider: string | null = null, model: string | null = null, ended: Extract<WorkerEvent, { kind: 'session.ended' }> | null = null;
-  let toolErrors = 0, messages = 0, unmapped = 0, dropped = 0, tokenUsageRecorded = false;
+  let toolErrors = 0, messages = 0, unmapped = 0, dropped = 0, tokenUsageRecorded = false; const reasons: string[] = [];
   let verification: WorkerEventSummary['modelVerification'] = null;
   for (const event of events) {
     if (event.kind === 'session.started') { provider = event.provider; model = event.model; }
     else if (event.kind === 'tool.call') { toolCalls[event.toolClass]++; if (event.target && (event.toolClass === 'edit' || event.toolClass === 'write') && files.size < MAX_FILES) files.add(event.target); }
-    else if (event.kind === 'tool.result' && event.status === 'error') toolErrors++;
+    else if (event.kind === 'tool.result' && event.status === 'error') { toolErrors++; if ('reason' in event && reasons.length < 3) reasons.push(event.reason); }
     else if (event.kind === 'message') messages++;
     else if (event.kind === 'usage') {
       tokenUsageRecorded = true;
@@ -121,7 +127,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
   const prompt = total.input + total.cacheRead + total.cacheWrite;
   return Object.freeze({ provider, model, outcome: ended?.outcome ?? 'running', turns: ended?.turns ?? null, durationMs: ended?.durationMs ?? null,
     apiDurationMs: ended?.apiDurationMs ?? null, tokenUsageRecorded, tokens: Object.freeze({ ...total }), cacheReadRatio: prompt > 0 ? total.cacheRead / prompt : null,
-    costUsd: ended?.costUsd ?? null, costBasis: ended?.costBasis ?? null, toolCalls: Object.freeze(toolCalls), toolErrors,
+    costUsd: ended?.costUsd ?? null, costBasis: ended?.costBasis ?? null, toolCalls: Object.freeze(toolCalls), toolErrors, ...(reasons.length ? { toolErrorReasons: Object.freeze(reasons) } : {}),
     filesTouched: Object.freeze([...files].sort()), messages, quota: Object.freeze([...quota].map(([window, utilization]) => Object.freeze({ window, utilization }))),
     unmapped, dropped, events: events.length, models: ended?.models ?? null, modelVerification: verification });
 }

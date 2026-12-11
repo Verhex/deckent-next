@@ -158,7 +158,7 @@ function harness(options: PortOptions & { port?: boolean; scopeRuns?: readonly R
     listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts;
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN, delivery: WORDS }, ledger, pollMs: 25, maxTrackedRuns: 4,
     ...(options.port === false ? {} : { delivery: { port: recorded.port, confirmTimeoutMs: 60_000 } }),
-    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
     ...(options.fullscreen ? { fullscreen: true } : {}), decisionArmMs: options.decisionArmMs ?? 0 }, 160, { rows: options.rows ?? 48 });
   mounted.push(view.instance);
@@ -414,10 +414,13 @@ describe('delivery window on the real Workline', () => {
     expect(h.views).toHaveLength(1); expect(frame(h)).not.toContain(WORDS.confirmBody);
     expect(transcript(h)).toContain(`Delivered ORDER-TASK: commit ${COMMIT.slice(0, 12)} at ${REF}`);
     expect(frame(h)).not.toContain(WORDS.adoptHints); // no adoption targets configured: no branch choice at all
-    await press(h, '\r', 100);
-    expect(frame(h)).not.toContain(windowTitle); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
-    await press(h, 'after'); expect(frame(h)).toContain('after'); await press(h, CTRL_U); // the composer holds input again
-    await press(h, '/deliver\r', 150);
+    // B5 F10: the delivered result is the card's own read-only pane: typing stays in the composer while it shows; Ctrl+O, then Enter closes it.
+    await press(h, 'after'); expect(frame(h)).toContain('after'); expect(frame(h)).toContain(windowTitle); expect(frame(h)).toContain('INPUT-FOCUS'); await press(h, CTRL_U);
+    // F-W4: behind the composer the pane names no keys of its own (no "Enter/Esc close"), and a slash command typed now runs: the pane steps aside for it.
+    expect(frame(h)).not.toContain(WORDS.doneHints); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
+    await press(h, '/tasks\r', 150); await until(() => frame(h).includes(EN.live!.tasksTitle), '/tasks shows at once'); expect(frame(h)).not.toContain(windowTitle);
+    expect(frame(h)).toContain('WINDOW-FOCUS'); // the window the person opened takes the keys (owner journey J2: its x reached the composer)
+    await press(h, ESC, 100); await press(h, '/deliver\r', 150);
     await until(() => frame(h).includes(WORDS.none), 'nothing more to deliver'); // a task delivered in this session is never offered again
   });
 
@@ -510,11 +513,11 @@ describe('delivery window on the real Workline', () => {
     await type(h, 'x', () => asked, 'set-aside pending');
     await type(h, ESC, () => !frame(h).includes(windowTitle), 'closed while setting aside');
     await type(h, '/deliver\r', () => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'reopened');
-    letGo(); await until(() => setAside && frame(h).includes(WORDS.doneHints), 'reopened window shows the set-aside');
+    letGo(); await until(() => setAside && squeeze(frame(h)).includes(squeeze('Set aside: ORDER-TASK')), 'reopened window shows the set-aside'); // F-W4: read-only behind the composer, no keys of its own
     expect(h.calls.filter(call => call === 'dismiss:r/task')).toHaveLength(2); expect(frame(h)).toContain(windowTitle); expect(frame(h)).not.toContain(WORDS.hints);
     expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
     // M1 round 7/8: a refocus through /deliver without Esc is the same opening, so the set-aside's own result closes that window (and its lane row).
-    await type(h, ESC, () => !frame(h).includes(windowTitle), 'set-aside window closed');
+    await press(h, CTRL_O, h.armMs + 60); await type(h, ESC, () => !frame(h).includes(windowTitle), 'set-aside window closed'); // B5 F10: a read-only result
     await type(h, '/deliver\r', () => frame(h).includes('ORDER-TASK — set aside; Enter brings it back'), 'set-aside row');
     await type(h, '\r', () => frame(h).includes(windowTitle) && frame(h).includes(WORDS.hints), 'brought back');
     let letGoAgain = () => {}, askedAgain = false, setAsideAgain = false; const heldAgain = new Promise<void>(resolve => { letGoAgain = resolve; });
@@ -819,7 +822,8 @@ describe('delivery window on the real Workline', () => {
     await type(written, 'r', () => squeeze(frame(written)).includes(squeeze(`Recorded as written into your files for this Attempt (no commit): command ${writtenId}.`)), 'r shows the files record');
     expect(squeeze(frame(written))).not.toContain(squeeze(`commit ${COMMIT.slice(0, 12)} at ${REF}`)); expect(unknownShown(written)).toBe(true); expect(written.calls).not.toContain('replay');
     await type(written, 'y', () => frame(written).includes('Written into your files'), 'its y settles it');
-    expect(written.calls.filter(call => call === 'publish')).toHaveLength(1); expect(frame(written)).toContain(WORDS.doneHints);
+    expect(frame(written)).toMatch(/^[│┃ ]*deckent task integration-rollback --scope s --run \S+ --task \S+ *[│┃]? *$/mu); // F-W10: the rollback command is one unbroken row
+    expect(written.calls.filter(call => call === 'publish')).toHaveLength(1); expect(frame(written)).not.toContain(WORDS.doneHints); // F-W4: the result pane waits read-only behind the composer
   });
 
   it('the suggested command keeps every hostile identity one shell word and runs no side command (Astra 2543 P1)', () => {
@@ -837,6 +841,13 @@ describe('delivery window on the real Workline', () => {
     expect(argv).toEqual(['task', 'integration-adopt', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task, '--attempt', hostile.attempt,
       '--generation', '1', '--layout-revision', hostile.layout, '--command-id', 'adopt-1', '--delivery-command-id', "d'1 $(x)", '--target', hostile.target,
       '--verification-run', 'v-1']);
+    // F-W10: a files delivery's rollback command is its own word-wrapped row, each identity one shell word; the sentence row above it wraps between words too.
+    const files = deliveryLines({ target: { key: 'k', scopeId: hostile.scope, runId: hostile.run, taskId: hostile.task, title: 'ORDER-TASK' } as never, stage: { kind: 'delivered' }, selected: 0, adopted: null,
+      delivered: { ref: REF, commit: COMMIT, commandId: 'terminal-delivery-1', application: 'working-tree' } } as never, WORDS);
+    const back = files.find(row => row.spans.map(part => part.text).join('').startsWith('deckent task integration-rollback'))!;
+    expect(back.exact).toBeUndefined(); expect(files.some(row => row.exact && row.spans.some(part => part.text.includes('terminal-delivery-1')))).toBe(false);
+    expect(execFileSync('sh', ['-c', back.spans.map(part => part.text).join('').replace(/^deckent /u, "printf '%s\\n' ")], { encoding: 'utf8' }).trimEnd().split('\n'))
+      .toEqual(['task', 'integration-rollback', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task]);
     expect(existsSync(marker)).toBe(false);
     expect(shellWord('refs/heads/main')).toBe('refs/heads/main'); expect(shellWord("a'b")).toBe(`'a'\\''b'`);
   });
@@ -1131,7 +1142,7 @@ it('routes a registered target into the queue and asks each exact batch card wit
   state = 'awaiting-confirmation'; await press(h, 'r'); await press(h, 'y');
   // The refused confirmation names the next step; the ticket survives, r reads it again and a fresh y asks the cards.
   await until(() => frame(h).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)) && phase === 0, 'refused confirmation, ticket kept');
-  expect(squeeze(frame(h))).toContain(squeeze('From the earlier preview of Attempt a#1 (not read again): 1 files changed')); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.where)); // DW round 8
+  expect(squeeze(frame(h))).toContain(squeeze('From the earlier preview of Attempt a#1 (not read again): 1 file changed')); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.where)); // DW round 8
   await press(h, 'r'); await press(h, 'y');
   await until(() => frame(h).includes('Publish delivery references'), 'exact publication card');
   await press(h, 'yy'); await press(h, '\u0019'); expect(phase).toBe(0);
@@ -1478,7 +1489,7 @@ function permissionTransition(workingTree = true) {
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATIVE: separately read held y keys cannot answer the new permission question', async () => {
   const fixture = permissionTransition(), { h } = fixture;
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     // Each write is a separate read, inside the production quiet period; no paste/burst is involved.
@@ -1494,7 +1505,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATI
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition POSITIVE: a fresh y after quiet narrows the pinned root and delivery proceeds once', async () => {
   const fixture = permissionTransition(), { h } = fixture;
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     await press(h, 'y'); // carried-over single key, before the new question has armed
@@ -1513,7 +1524,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 delayed adoption 
   const work = new Promise<void>(resolve => { finishWork = resolve; });
   h.port.deliver = async (...args) => { const outcome = await deliver(...args); await work; return outcome; };
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     await settle(DECISION_ARM_DEFAULT + 60); await press(h, 'y');
@@ -1541,7 +1552,7 @@ it('D1 the delivery permission card requires its own explicit answer; no leaves 
       if (!await permission!("/project's/.git", '0775', '0755', command)) throw ErrorRegistry.createError('PATCH_UNSAFE', { params: { reason: 'git-directory-declined', path: "/project's/.git", command } });
       return original(preview, ids, answer);
     };
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 files changed'), 'delivery preview');
+    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     expect(frame(h)).toContain("/project's/.git"); expect(frame(h)).toContain('0775 → 0755');

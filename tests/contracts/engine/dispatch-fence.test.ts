@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAttempt, applyAttemptObservation, decideDispatchLoss, type AttemptIdentity,
   type DispatchLossRecord, type DispatchFence, type DispatchTerminationProof, type WorkerIncarnation } from '#domain/index.js';
-import { assessLostDispatch, dispatchFenceReceiptId, type DispatchRecord } from '#engine/core/dispatch/index.js';
+import { assessLostDispatch, dispatchFenceReceiptId, dispatchRecordSchema, type DispatchRecord } from '#engine/core/dispatch/index.js';
 import { custodyProfile } from '../support/custody.js';
 
 const identity: AttemptIdentity = { runId: 'r', taskId: 't', attemptId: 'a', scopeId: 's', layoutRevision: 'l', generation: 1 };
@@ -85,5 +85,12 @@ describe('lost dispatch capacity assessment', () => {
     expect(unknown.lastObservation?.result.kind).toBe('unknown');
     expect(assessLostDispatch(dispatch, unknown, worker, fence, null, 'effect')).toEqual({ kind: 'reject-late-write', code: 'DISPATCH_FENCED' });
     expect(() => assessLostDispatch(dispatch, createAttempt({ ...identity, generation: 2 }), worker, fence, proof)).toThrow('DISPATCH_CONFLICT');
+    // 246a: a native launcher process incarnation needs the v3 record; v2 rows (a container or none) keep reading unchanged.
+    const processWorker = { kind: 'process' as const, pid: 4242, startedAt: '2026-10-11T01:00:00.000Z' };
+    expect(dispatchRecordSchema.safeParse(dispatch).success).toBe(true);
+    expect(dispatchRecordSchema.safeParse({ ...dispatch, schemaVersion: 3, worker: processWorker }).success).toBe(true);
+    expect(dispatchRecordSchema.safeParse({ ...dispatch, worker: processWorker }).success).toBe(false);
+    expect(dispatchRecordSchema.safeParse({ ...dispatch, schemaVersion: 3, worker: { kind: 'container', id: 'a'.repeat(64), startedAt: '2026-10-11T01:00:00Z' } }).success).toBe(false);
+    expect(dispatchRecordSchema.safeParse({ ...dispatch, schemaVersion: 3, worker: processWorker, containerId: 'a'.repeat(64) }).success).toBe(false);
   });
 });

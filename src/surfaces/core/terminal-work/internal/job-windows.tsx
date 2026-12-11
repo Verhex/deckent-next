@@ -5,7 +5,7 @@ import { readWorkerToolCard } from '#capabilities/index.js';
 import { renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
-import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, ledgerEntriesForWorkers, fillTemplate, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
+import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -14,7 +14,7 @@ import type { LocalExecution, WorklinePanel } from './workline-panel.js';
 import { pinWorkerOrdinal, showWorkerNumbering, workerDisplayOrdinal, type WorkSurfaceLabels } from './workline-actions.js';
 
 export interface JobWindowLabels {
-  readonly locale: Locale; readonly completed: string; readonly deliveryCounts: string; readonly deliveryPatch: string; readonly deliveryNext: string; readonly detailsUnavailable: string; readonly acceptanceEvidence: string; readonly trackingFull: string;
+  readonly locale: Locale; readonly completed: string; readonly deliveryCounts: string; readonly deliveryParts: Readonly<Record<'none' | 'patch' | 'awaiting' | 'unknown', string>>; readonly deliveryNext: string; readonly deliveryCard: string; readonly deliveryUnknown: string; readonly detailsUnavailable: string; readonly acceptanceEvidence: string; readonly trackingFull: string;
   readonly hints: string; readonly watchStatus: string; readonly push: string; readonly poll: string;
   readonly cancelPickerTitle: string; readonly system: string; readonly runTitle: string; readonly runFallback: string; readonly transcriptTitle: string;
   readonly state: string; readonly tasks: string; readonly attempts: string; readonly delivery: string; readonly unknown: string;
@@ -23,7 +23,7 @@ export interface JobWindowLabels {
   readonly opening: string;
   readonly runStates: Readonly<Record<string, string>>;
   /** Owner 2026-10-17: why a parked Run waits (`parked` state reasons), and the window's `{code}` / `{note}` lines. */
-  readonly parkReasons?: Readonly<Record<string, string>>; readonly parkCode?: string; readonly parkNote?: string;
+  readonly parkReasons?: Readonly<Record<string, string>>; readonly parkCode?: string; readonly parkNote?: string; readonly releasedUnknown?: string; readonly holdsSlot?: string; readonly cancelHeld?: string; readonly unknownAttempt?: string;
   /** alpha.54 g: a hold laid over another park (`operatorHold`), said next to the park's own reason. */
   readonly heldOver?: string;
 }
@@ -43,11 +43,20 @@ export function runTitle(run: RunView, labels: JobWindowLabels): string {
   return task ? task.trim().split(/\r?\n/u)[0]!.replace(/\s+/gu, ' ').trim() : labels.runFallback;
 }
 /** A parked Run's reason in the catalog's words, or null when the Run is not parked or the words are absent. */
-export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | null => run.state?.kind === 'parked' ? labels.parkReasons?.[run.state.reason] ?? null : null;
+/** A dependency-failed park names the failed task (`{tasks}` in its words). */
+export const parkReasonText = (run: RunView, labels: JobWindowLabels): string | null => run.state?.kind === 'parked' && labels.parkReasons?.[run.state.reason]
+  ? fillTemplate(labels.parkReasons[run.state.reason]!, { tasks: (run.tasks ?? []).filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-' })
+    + (run.tasks && runHoldsUnknownAttempt(run) && labels.unknownAttempt ? ` · ${labels.unknownAttempt}` : '') : null;
 /** S6R-6: a held Run's hold in words (the shared renderer: a system hold's catalog text and case reference, never its raw code). */
 export const runHoldText = (run: RunView, labels: JobWindowLabels) => runHoldReasonText(run.state, labels.locale);
 export function runStateText(run: RunView, labels: JobWindowLabels): string {
-  return fillTemplate(labels.runStates[runStatusKey(run)] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }); // BeUser DR3-02: one status mapping
+  // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, said next to the state.
+  const released = run.tasks && runReleasedUnknownAttempt(run) ? labels.releasedUnknown : undefined;
+  // Law 5: a Run that is not parked but holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
+  const holding = run.state?.kind !== 'parked' && run.state?.kind !== 'terminal' && (run.pool?.occupancy?.execution ?? 0) > 0
+    ? run.cancellationRequested ? labels.cancelHeld : labels.holdsSlot : undefined;
+  return [fillTemplate(labels.runStates[runStatusKey(run)] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
+    .filter((part): part is string => Boolean(part)).join(' · ');
 }
 /**
  * SLASH-WINDOWS I-5 (owner 2026-10-08, Jev 59f75361): the one opening system line when the start snapshot shows running work — runs that

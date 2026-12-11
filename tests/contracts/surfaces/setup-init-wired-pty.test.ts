@@ -112,7 +112,7 @@ it.skipIf(process.platform !== 'linux')('owner 155: declining to narrow the fold
   const f = await fixture();
   await chmod(f.root, 0o775);
   const run = await f.pty('declined-folder', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'],
-    ['> 5. Who uses', '1\r'], ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['narrow the permission?', 'n'], ['Setup did not continue.', '\u001b']]);
+    ['> 5. Who uses', '1\r'], ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['narrow the permission?', 'n'], ['Setup did not continue.', '\u001b']]);
   expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
   expect(run.output).toContain('Setup did not continue.');
   expect(run.output).toContain('Nothing was applied.');
@@ -124,9 +124,9 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     await access(cli);
     const f = await fixture();
     const run = await f.pty('full-init', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
-      // U4E G2: a person's interactive install ends in the profile's starting mode (core:solo: full auto) through the previewed carrier card.
-      ['Confirm the previewed permissions', '1\r'], ['Starting permissions: applied', '\u001b']], { DOCKER_HOST: 'unix:///nonexistent/docker.sock' });
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'],
+      // U4E G2 + owner 250: one Apply card ends the install in the profile's starting mode (core:solo: full auto), each line through its own owner.
+      ['Nothing more to answer here', '\u001b']], { DOCKER_HOST: 'unix:///nonexistent/docker.sock' });
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.status, run.output.slice(-2000)).toBe(0);
     const permissions = run.output.indexOf('Permissions: applied');
@@ -137,15 +137,16 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     expect(run.output.indexOf('Language: applied', permissions)).toBeGreaterThan(permissions);
     expect(run.output.indexOf('Who uses this installation: applied')).toBeGreaterThan(run.output.indexOf('Language: applied', permissions));
     const summary = screen(run.output);
-    for (const line of ['1. Language · done', '6. Permissions · done', '3. Folder and scope · done', '5. Who uses this installation · done', '7. Starting permissions · done',
+    // Walk A6 4 (E-2): what this run applied reads "applied", never "already".
+    for (const line of ['1. Language · applied', '6. Permissions · applied', '3. Folder and scope · done', '5. Who uses this installation · applied', '7. Starting permissions · done',
       '9. Final check · check ran']) expect(summary).toContain(line);
     for (const result of ['Permissions: applied', 'Language: applied', 'Who uses this installation: applied', 'Starting permissions: applied']) expect(summary).toContain(result);
     for (const title of ['Model connection', 'Worker image', 'Execution environment', 'Project instructions', 'First work kind', 'Worker pool']) expect(summary).not.toContain(title);
     expect(summary).not.toContain('Final check: applied'); // KUR-14: the observed warnings settle; no read-only apply loop.
     expect(summary).toContain('Installation complete.'); // KUR-14: install finishes here; onboarding opens with deckent.
-    // R05: the start-permission preview wraps inside the window (its last words are on screen), never cut with "…"; the profile reads as its label.
-    const confirm = run.output.indexOf('Confirm the previewed permissions'), preview = screen(run.output.slice(0, confirm)); expect(preview).toMatch(/keep their approval rules\./u);
-    expect(run.output).toContain('Profile Solo will start');
+    // R05 + owner 250: the Apply card's starting-permissions line wraps inside the window (its last words are on screen), never cut with "…"; the profile reads as its label.
+    const card = screen(run.output.slice(0, run.output.indexOf('nothing is applied before Apply.') + 40)).replace(/[│╭╮╰╯─]/gu, ' ').replace(/\s+/gu, ' ');
+    expect(card).toMatch(/Solo starts in full auto in scope erp-demo; protected settings, secrets and destructive actions keep their approval rules \(\/mode changes it later\)/u);
     expect(JSON.parse(await readFile(join(f.home, '.deckent', 'config.json'), 'utf8'))).toMatchObject({ language: 'en', identity: { profile: { id: 'core:solo', version: 1 } } });
     expect(JSON.parse(await readFile(join(f.root, '.deckent', 'config.json'), 'utf8'))).not.toHaveProperty('language');
     expect((await readdir(f.root)).sort()).toEqual(['.deckent']);
@@ -174,11 +175,11 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     // NEGATIVE: without the first-run anchor the document is hand-written and setup leaves it unchanged.
     await writeFile(path, JSON.stringify({ ...chained, grants: chained.grants.filter(rule => rule.id !== 'first-run-read-tools') }), { mode: 0o600 });
     expect(await f.plan()).toMatchObject({ 'core:policy': 'skipped:setup.reason.policyHandBuilt' });
-    // A new project under the same HOME (language and profile already saved): granting AI execution rewrites the policy just before the
-    // starting-permissions stage, which then applies on a fresh observation instead of being refused as a concurrent change.
+    // A new project under the same HOME (language and profile already saved): the one Apply card installs the permissions and the starting mode
+    // (owner 250); granting AI execution afterwards rewrites the policy revision and the starting permissions stay settled.
     const next = await fixture('second-project');
-    const granted = await next.pty('grant-then-start', [process.execPath, cli, 'init'], [['> 3. Folder', '1\r'], ['> 6. Permissions', '1\r'], ['Apply now', '1\r'],
-      ['Let AI carry out work?', 'y'], ['Confirm the previewed permissions', '1\r'], ['Starting permissions:', '\u001b']],
+    const granted = await next.pty('grant-then-start', [process.execPath, cli, 'init'], [['> 3. Folder', '1\r'], ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'],
+      ['Let AI carry out work?', 'y'], ['Nothing more to answer here', '\u001b']],
     { HOME: f.home, XDG_CONFIG_HOME: join(f.home, '.config'), DOCKER_HOST: 'unix:///nonexistent/docker.sock' });
     expect(granted.timeout, granted.output?.slice(-3000)).toBeUndefined();
     expect(granted.output).toContain('Execution permissions added: second-project.');
@@ -187,17 +188,17 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     expect(granted.status, granted.output.slice(-2000)).toBe(0);
   }, 240_000);
 
-  it('interrupted after the permissions (Esc): the next run shows them done and asks the unsaved selections again', async () => {
+  it('Not now on the one Apply card (owner 250): nothing is written, and the next run asks the unsaved selections again', async () => {
     await access(cli);
     const f = await fixture();
-    // BeUser walk16: the yes/no cards of the same flow take the letter they show, (y) on the question and (y) on its apply step.
-    const run = await f.pty('interrupt', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['No (n)', 'y'], ['Apply now (y)', 'y'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
+    // BeUser walk16: the yes/no cards of the same flow take the letter they show, (y) on the question and (n) on the Apply card.
+    const run = await f.pty('not-applied', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
+      ['No (n)', 'y'], ['Apply these choices (y)', 'n'], ['deckent setup', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.output).toContain('Yes (y)'); expect(run.output).toContain('Not now (n)');
     expect(run.status).toBe(1);
-    expect(await f.plan()).toMatchObject({ 'core:policy': 'done:setup.reason.policyCurrent', 'core:folder': 'done:setup.reason.scopeConfigured',
-      'core:language': 'needs-answer:setup.reason.languageDetected' });
+    expect(await readdir(f.root)).toEqual([]);
+    expect(await f.plan()).toMatchObject({ 'core:policy': 'blocked:setup.reason.waitsFor', 'core:language': 'needs-answer:setup.reason.languageDetected' });
     expect(await readFile(join(f.home, '.deckent', 'config.json'), 'utf8').catch(() => '')).not.toContain('core:solo');
   }, 240_000);
 
@@ -220,9 +221,9 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     expect(pending.stages.find((stage: { id: string }) => stage.id === 'core:policy')).toMatchObject({ state: 'needs-answer', reason: { code: 'setup.reason.policyPending' } });
     expect(await readFile(join(f.root, '.deckent', 'installation', 'journal.json'), 'utf8')).toBe(journal);
     const run = await f.pty('resume-pending', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['deckent setup', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
-    expect(run.status).toBe(1);
+    expect(run.status).toBe(0); // owner 250: the one Apply also saves the language and profile, so the install finishes
     expect(run.output).toContain('An earlier install stopped midway; what it wrote is unknown');
     expect(await f.plan()).toMatchObject({ 'core:policy': 'done:setup.reason.policyCurrent', 'core:folder': 'done:setup.reason.scopeConfigured' });
     expect(await readFile(join(f.root, '.deckent', 'installation', 'journal.json'), 'utf8').catch(() => '')).not.toContain('"pending"');
@@ -232,8 +233,7 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     await access(cli);
     const f = await fixture();
     const run = await f.pty('team-profile', [process.execPath, cli, 'init'], [['> 1. Language', '1\r'], ['> 3. Folder', '1\r'], ['> 5. Who uses', '2\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Let AI carry out work?', 'n'], ['> 1. Language · ready', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
-      ['Who uses this installation: applied', '\u001b']]);
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Let AI carry out work?', 'n'], ['Nothing more to answer here', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
     expect(run.status).toBe(0);
     expect(screen(run.output)).toContain('Who uses this installation: applied');
@@ -249,10 +249,10 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init on a real PTY (
     const delta: readonly string[] = FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS;
     await writeFile(path, JSON.stringify({ ...current, revision: `first-run-template-v${FIRST_RUN_POLICY_TEMPLATE_VERSION - 1}`, grants: current.grants.filter(rule => !delta.includes(rule.id)) }), { mode: 0o600 });
     expect(await f.plan()).toMatchObject({ 'core:policy': 'needs-answer:setup.reason.policyUpgrade' });
-    const run = await f.pty('policy-upgrade', [process.execPath, cli, 'init'], [['> 5. Who uses', '1\r'], ['> 5. Who uses this installation · ready', '1\r'],
-      ['> 6. Permissions', '1\r'], ['Apply now', '1\r'], ['Add these rules', 'y'], ['Let AI carry out work?', 'n'], ['Permissions: applied', '\u001b']]);
+    const run = await f.pty('policy-upgrade', [process.execPath, cli, 'init'], [['> 5. Who uses', '1\r'],
+      ['> 6. Permissions', '1\r'], ['Apply these choices', '1\r'], ['Add these rules', 'y'], ['Let AI carry out work?', 'n'], ['deckent setup', '\u001b']]);
     expect(run.timeout, run.output?.slice(-3000)).toBeUndefined();
-    expect(run.status).toBe(1);
+    expect(run.status).toBe(0); // owner 250: the one Apply also saves the profile and its starting mode
     const card = run.output.indexOf('Upgrade the permissions'), reopened = run.output.indexOf('Permissions: applied', card);
     expect(card).toBeGreaterThan(0); expect(reopened).toBeGreaterThan(card);
     for (const id of delta) expect(run.output.slice(card, reopened)).toContain(id);

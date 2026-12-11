@@ -17,7 +17,7 @@ import { admittedToolchains } from '../../../src/engine/core/toolchain-currency/
 import { assertNativeWorkerBinding, compileNativeCodingDockerProfile, FileArtifactStore, gitRefFileSource, nativeCodingTemplateBase, openHostProjectInstructionReader, openSqliteAttemptStore,
   resolveNativeCliWorkerProfile } from '#adapters/index.js';
 import { bindTaskAcceptance, encodeExecutionProfileDefinition, readWorkerModelPin, validateTaskGraph, workerTaskParameters, TASK_GRAPH_SCHEMA_VERSION, type AttemptIdentity } from '#domain/index.js';
-import { clearConfigCache, prepareProductDirectory } from '#platform/index.js';
+import { ErrorRegistry, clearConfigCache, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -42,7 +42,7 @@ const workInput = (modelId = 'claude-sonnet-5-5', extra: object = {}, auxiliaryM
 const handPrepared = (id: string, maxTurns = 40, policy = false) => ({ ...compileNativeCodingDockerProfile(
   { id: 'coding', version: 1, adapter: { id: 'docker', version: 2 }, parameters: { argv: ['unused'], ...docker } },
   { schemaVersion: 4, ...claudeInvocation, maxTurns, model: { channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [HAIKU] },
-    composition: { schemaVersion: 1, ...parts, task: TASK, scope: 'note.txt\nsrc/notes/**', acceptance: ACCEPTANCE } }, policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-11-09', target: 'xhigh' } : undefined), id });
+    composition: { schemaVersion: 1, ...parts, task: TASK, scope: 'note.txt\nsrc/notes/**', acceptance: ACCEPTANCE } }, policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-12-06', target: 'xhigh' } : undefined), id });
 const profiles = [template('coding', claudeInvocation), template('codex-coding', codexInvocation), handPrepared('hand')];
 const registry = { schemaVersion: 1 as const, revision: 'k3', profiles, kinds: [{ kind: 'coding', profile: { id: 'coding', version: 1 } },
   { kind: 'codex-coding', profile: { id: 'codex-coding', version: 1 } }, { kind: 'hand', profile: { id: 'hand', version: 1 } }],
@@ -97,7 +97,7 @@ async function seeded(localRegistry: object = registry, suppliedCatalog?: object
   const codingTemplate = workers.template('coding', docker, { maxTurns: 40, composition: parts });
   const handPrepared = (id: string, maxTurns = 40, policy = false) => workers.prepared({ ...nativeCodingTemplateBase(codingTemplate), id }, { maxTurns,
     model: { channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] }, composition: { schemaVersion: 1, ...parts, task: TASK, scope: 'note.txt\nsrc/notes/**', acceptance: ACCEPTANCE } },
-  policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-11-09', target: 'xhigh' } : undefined);
+  policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-12-06', target: 'xhigh' } : undefined);
   const local = localRegistry as typeof registry;
   config.admission.registry = { ...local, profiles: local.profiles.map(profile => profile.id === 'coding' ? codingTemplate : profile.id === 'hand' ? handPrepared('hand') : profile) };
   await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
@@ -339,7 +339,7 @@ describe.skipIf(process.platform === 'win32')('fixed-Ultra opt-in producer to su
     const request = run(`fixed-${choice}`, kind, input), created = await createRun(f.project, request, f.options);
     const boundary = choice === 'unmapped' || choice === 'design';
     const selected = boundary ? { schemaVersion: 1, level: null, source: 'cli-default', status: 'ultra-opt-in-required', ...(choice === 'design' ? {
-      workClass: 'design', policyRevision: 'work-classes-2026-11-09', target: 'max' } : {}) }
+      workClass: 'design', policyRevision: 'work-classes-2026-12-06', target: 'max' } : {}) }
       : choice === 'explicit' ? { schemaVersion: 1, level: 'ultra', source: 'explicit', status: 'selected' }
         : { schemaVersion: 1, level: 'ultra', source: 'policy-default', status: 'selected', workClass: 'deep', policyRevision: 'deliberate-ultra', target: 'ultra' };
     const frozen = f.snapshotProfile(request.runId).tasks[0]!.profile;
@@ -379,7 +379,7 @@ describe.skipIf(process.platform === 'win32')('fixed-Ultra opt-in producer to su
         : lang === 'en' ? `Reasoning effort: ultra (${choice === 'explicit' ? 'explicit' : 'policy default'}` : `Muhakeme eforu: ultra (${choice === 'explicit' ? 'açık istek' : 'politika varsayılanı'}`;
       expect(output).toContain(expected); expect(detail).toContain(expected);
       expect(output).toContain(lang === 'en' ? `Task text: ${TASK}` : `İş metni: ${TASK}`);
-      expect(output).toContain(lang === 'en' ? 'Requested reasoning effort (application not proven):' : 'İstenen akıl yürütme düzeyi (uygulandığı kanıtlanmadı):');
+      expect(output).toMatch(lang === 'en' ? /Requested reasoning effort( \(application not proven\))?:/u : /İstenen akıl yürütme düzeyi( \(uygulandığı kanıtlanmadı\))?:/u); // B4 F5: none requested names the class default
     }
   });
 
@@ -536,7 +536,11 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     expect(await status()).toMatchObject({ target: null, source: 'worker-md', state: 'absent', off: null });
     const forged = { target: null, root: f.project, rootDev: 0, rootIno: 0, source: 'worker-md', file: '.deckent/worker-instructions.md', ref: null, path: file, commit: null, blobOid: null,
       fileDev: 0, fileIno: 0, digest: 'ab'.repeat(32) };
-    await expect(change('trust', forged)).rejects.toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent' } });
+    const absent = await change('trust', forged).then(() => null, (error: Error) => error);
+    expect(absent).toMatchObject({ code: 'WORKER_INSTRUCTIONS_UNAVAILABLE', params: { reason: 'absent', file: '.deckent/worker-instructions.md', inFolder: 'no' } });
+    // Walk A4: a file that does not exist names creating it or reading AGENTS.md instead; one only uncommitted names the commit step.
+    expect(absent!.message).toContain('.deckent/worker-instructions.md does not exist'); expect(absent!.message).toContain(`deckent config set execution.workerInstructions '{"schemaVersion":1,"source":"agents-md"}'`);
+    expect(ErrorRegistry.createError('WORKER_INSTRUCTIONS_UNAVAILABLE', { params: { reason: 'absent', file: 'AGENTS.md', inFolder: 'yes' } }).message).toContain('git add AGENTS.md');
     await writeFile(file, 'Run npm test before reporting.\nKeep changes small.');
     const shown = await status();
     expect(shown).toMatchObject({ state: 'untrusted', bytes: 50, preview: ['Run npm test before reporting.', 'Keep changes small.'] });

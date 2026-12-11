@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
 import { clearConfigCache } from '#platform/index.js';
+import { dirtyFilesText } from '#surfaces/core/cli-terminal/index.js';
 
 /**
  * SEC-5S (claude-security F1, F35, F37): worker- and model-written text reaches the owner's terminal only through `terminalSafeText`.
@@ -134,6 +135,8 @@ it('sweep: run inspect and task inspect neutralise worker-tree config-exclusion 
     expect(text).toContain('pkg/evil\nname.js');
   }
   expect(JSON.parse((await run(['task', 'inspect', '--scope', 's', '--run', 'r', '--task', 't', '--json'], { inspectRun }, root)).text).task.configExclusions.entries).toEqual(entries);
+  // F-W9: the plan card's uncommitted-changes line names the files (five, then a count), terminal-safe.
+  expect(dirtyFilesText(['AGENTS.md', 'a', 'b', 'c', 'd\u001b[31m', 'e'], 'en')).toBe('Not committed: AGENTS.md, a, b, c, d (+1).');
 });
 
 it('F1: a CRLF line ending is a line end, not an overwrite — CRLF files diff line for line without phantom marker lines', async () => {

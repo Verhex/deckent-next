@@ -1,11 +1,11 @@
 import { previewFirstCommit, observeFirstCommitRecovery } from '#adapters/index.js';
 import { randomUUID } from 'node:crypto';
-import { opendir, realpath } from 'node:fs/promises';
+import { opendir, realpath, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { onboardingNeedsBudget } from './onboarding-budget.js';
 import { OWNER_BASELINE_DEFAULT_FAMILIES } from '#domain/index.js';
 import { configuredInvocationProfiles, planSetup, affectedToolchainProfiles, assertAuthorityWitness, RunPolicyAuthorization, type SetupStage, type RunIntentRecord } from '#engine/index.js';
-import { ErrorRegistry, sha256, loadConfig, productResourcePath, prepareProductFile, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, sha256, loadConfig, productResourcePath, prepareProductFile, t, type ConfigLoadOptions } from '#platform/index.js';
 import { openOnboardingDeferrals, openSqliteRunProposalReader, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
 import { loadModelsSurface } from '#surfaces/index.js';
 import type { TerminalLaunchContext } from '#surfaces/index.js';
@@ -73,16 +73,34 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
         pending.push(intent);
       }
     } finally { reader.close(); }
-    return { configBasis, plan: planned, observation: observed.observation, answers: values, deferred: (await store.list(principal, folder)).map(row => row.stageId),
+    return { configBasis, plan: planned, observation: observed.observation, answers: values, attached: Boolean((config as { installation?: { sharedRegistrationId?: unknown } }).installation?.sharedRegistrationId), deferred: (await store.list(principal, folder)).map(row => row.stageId),
       modelUsable, localRun: await terminal.localRunOffer?.(root, scopeId, options).catch(() => false) ?? false, folder, folderFacts: { kind, entries: visible }, scopeId,
       connections: work?.connections ?? [], ready: { provider: typeof values['work:kind'] === 'string' ? values['work:kind'] : work?.connection?.provider ?? null, connection: work?.connection?.id ?? null, imageId: selectedImage, fallbackBefore: config.execution?.docker?.imageId ?? null, fallbackAfter: stages.find(row => row.id === 'execution:worker-settings')?.operation ? selectedImage : config.execution?.docker?.imageId ?? selectedImage },
       admittedProviders: work?.providers ?? [],
       hosts: coding?.hosts ?? [], budget: { needed: onboardingNeedsBudget(profiles, scopeId, chat?.reference ?? null, legacyMetered, currentUsd), presetUsd: SCOPE_BUDGET_CHOICES.defaultPresetUsd,
-        presetsUsd: SCOPE_BUDGET_CHOICES.presetsUsd, currentUsd, ...(budgetReason ? { reason: budgetReason } : {}) }, permissions: await observeSetupPermissions(root, scopeId, options), pending, ...await rights() };
+        presetsUsd: SCOPE_BUDGET_CHOICES.presetsUsd, currentUsd, ...(budgetReason ? { reason: budgetReason } : {}) }, permissions: await observeSetupPermissions(root, scopeId, options), pending, ...await rights(), ...await execution() };
   };
   const baseline = (apply: boolean, expect?: string) => terminal.openOwnerBaselineInstallation!(root, scopeId, { families: OWNER_BASELINE_DEFAULT_FAMILIES, apply, ...(expect ? { expect } : {}) }); // BeUser ZEY-02/D-04: the existing founder card
   const rights = async () => { const view = terminal.openOwnerBaselineInstallation ? await baseline(false).catch(() => null) : null; return view ? { rights: { state: view.status === 'preview' ? 'needed' as const : view.status === 'current' ? 'current' as const : 'unavailable' as const, ...(view.expect ? { digest: view.expect } : {}), rules: view.added.length } } : {}; };
+  // Acceptance walk A3 (E12): the AI execution permission on the route doctor names (`policy upgrade --template current --only ai-execution`): a
+  // preview here, the apply with its expected revision after the person check. A CLI-made install lacks it; this is the same governed upgrade.
+  const upgrade = terminal.upgradePolicyTemplate, env = options.env ?? process.env;
+  const executionCommand = `deckent policy upgrade --template current --only ai-execution --scope ${scopeId} --preview`;
+  type ExecutionView = Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; actors: readonly string[]; scopes: readonly string[]; changes: readonly string[]; command: string }>;
+  const execution = async (): Promise<{ execution?: ExecutionView }> => {
+    const preview = upgrade ? await upgrade(root, scopeId, { mode: 'preview', only: 'ai-execution', reason: t('cli.policy.upgrade.reason', {}, 'en') }, { env }).catch(() => null) : null;
+    if (!preview) return {};
+    const ready = preview.status === 'preview' && !!preview.rules?.length && !preview.missing.length && !preview.conflicts?.length;
+    return { execution: { state: ready ? 'needed' as const : preview.status === 'current' ? 'current' as const : 'unavailable' as const, ...(ready ? { digest: preview.revision } : {}),
+      actors: [...new Set(((preview.rules ?? []) as readonly { principals?: 'all' | readonly { issuer: string; subject: string }[] }[])
+        .flatMap(rule => rule.principals && rule.principals !== 'all' ? rule.principals.map(actor => `${actor.issuer}/${actor.subject}`) : []))],
+      scopes: [...(preview.executionScopes ?? [scopeId])], changes: (preview.rules ?? []).map(rule => rule.id), command: executionCommand } };
+  };
   return { observe, assertPerson, async rights(digest: string) { await assertPerson(); return { status: (await baseline(true, digest)).status }; },
+    async execution(digest: string) {
+      await assertPerson();
+      return { status: (await upgrade!(root, scopeId, { mode: 'apply', only: 'ai-execution', expect: digest, reason: t('cli.policy.upgrade.reason', {}, 'en') }, { env })).status };
+    },
     async previewFirstCommit(message: string, include: readonly string[] = []) {
       await assertPerson(); return previewFirstCommit({ root: directory, env: options.env ?? process.env, message, include });
     },
@@ -102,6 +120,12 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
       await store.defer({ principal, folder, stageId, planDigest, deferredAt: Date.now() }); }, async settle(stageIds: readonly string[]) { await assertPerson(); await store.settle(principal, folder, stageIds); },
     async apply(stage: SetupStage, basis: Readonly<{ projectDigest: string | null; globalDigest: string }>) { await assertPerson(); return setup.applySetupStage(root, stage, { ...options, scopeId, expectedConfig: basis }); },
     async previewConsent(provider: string) { await assertPerson(); return previewOnboardingConsent(root, provider, options); },
+    // Read-only: `coding instructions status` (the host's read); a work target reads its committed tree, so a file absent there but in the folder is uncommitted.
+    async uncommittedInstructions() {
+      const read = (host as { inspectWorkerInstructions?: (root: string, options: ConfigLoadOptions) => Promise<{ targets: readonly { state: string; ref: string | null; file: string | null }[] }> }).inspectWorkerInstructions;
+      const status = read ? await read(root, options).catch(() => null) : null, target = status?.targets.find(row => row.state === 'absent' && row.ref !== null && row.file);
+      return target?.file && await stat(join(base, target.file)).then(entry => entry.isFile(), () => false) ? target.file : null;
+    },
     async consent(provider: string, digest: string, imageId?: string) {
       await assertPerson();
       const offered = imageId ? await previewOnboardingConsent(root, provider, options) : null;

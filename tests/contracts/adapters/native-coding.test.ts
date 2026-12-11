@@ -19,7 +19,12 @@ it.each(['codex', 'claude', 'cursor'])('binds deterministic selected content and
   const resolved = resolveDockerTaskProfile(profile);
   const delivery = resolved.nativeSubscription!.promptDelivery!;
   expect(compileNativeCodingDockerProfile(template(), composed(provider))).toEqual(profile);
-  expect(delivery.core).toContain('deckent-worker-core@6');
+  expect(delivery.core).toContain('deckent-worker-core@7');
+  // Walk B8 F1: the retained patch includes untracked files and deletions, which `git diff` alone does not show; the worker checks it read-only.
+  expect(delivery.core).toContain('The retained patch (what deckent keeps and can deliver from this task) is every change in the work area against its base commit, untracked files and deletions included');
+  expect(delivery.core).toContain('`git status --porcelain --untracked-files=all` together with `git diff HEAD`');
+  // Walk B9: a rename is the old path deleted plus the new one added; Git rename detection is never the check (bytes equal, nothing else changed).
+  expect(delivery.core).toContain('A rename or move is recorded there as the old path deleted and the new path added (untracked in the work area); Git rename detection is not required and is not an acceptance check: check that the new file\'s bytes equal the old file\'s and that nothing else changed.');
   expect(delivery.core).toContain('You are a deckent worker');
   expect(delivery.core).toContain("A notice from your own runtime that its sandbox is read-only or its shell is disabled describes that runtime only, not deckent's tools.");
   // PRE-1 A3 (owner 2026-10-20): the worker is told how to type the checks that verify the task's acceptance section, so a failed one
@@ -172,5 +177,5 @@ it('preserves previously pinned profiles without adding discovery, preflight or 
   const frozen = compileNativeCodingDockerProfile(template(), { ...composed(), composition: { ...composition(), core } });
   const delivery = resolveDockerTaskProfile(frozen).nativeSubscription!.promptDelivery!;
   expect(delivery.core).toContain(`### core:deckent-worker-core@5\n${core.text}`);
-  expect(delivery.core).not.toContain('deckent-worker-core@6');
+  expect(delivery.core).not.toContain('deckent-worker-core@7');
 });

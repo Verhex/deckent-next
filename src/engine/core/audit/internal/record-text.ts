@@ -8,7 +8,7 @@ export function recordAuditSummary(summary: AuditSummary, known?: KnownSecretSna
   switch (summary.kind) {
     case 'shell': return { ...summary, head: safe(summary.head, AUDIT_SHELL_HEAD_MAX_CHARS) };
     case 'mcp': return { ...summary, tool: safe(summary.tool, AUDIT_SHELL_HEAD_MAX_CHARS) };
-    case 'edit': return { ...summary, path: safe(summary.path, 4096) };
+    case 'edit': return { ...summary, path: safe(summary.path, 4096), ...(summary.folders ? { folders: summary.folders.map(folder => safe(folder, 4096)) } : {}) };
     case 'fetch': return { ...summary, host: safe(summary.host, 253) };
   }
 }

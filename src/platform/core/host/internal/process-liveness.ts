@@ -23,3 +23,21 @@ export function recordedProcessState(pid: number, startedAtMs: number, read: Pro
     return holderStartedMs > startedAtMs + processStartToleranceMs ? 'gone' : 'alive';
   } catch { return 'alive'; }
 }
+/** 246a (decision 238): the kernel start time of `pid` in epoch ms (Linux `/proc/<pid>/stat` starttime over `/proc/stat` btime); null when it cannot be read.
+ * Recorded at spawn, it is the start-time identity a later termination proof compares, so a reused pid is never taken for the worker. */
+export function processStartedAtMs(pid: number, read: ProcessFileReader = readProcessFile): number | null {
+  if (process.platform !== 'linux' || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    const stat = read(`/proc/${pid}/stat`), boot = /^btime\s+(\d+)\s*$/mu.exec(read('/proc/stat') ?? '')?.[1];
+    const fields = stat && stat.includes(')') ? stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/u) : [];
+    const ticks = Number(fields[19]), btime = Number(boot);
+    if (!fields[19] || !Number.isSafeInteger(ticks) || !boot || !Number.isSafeInteger(btime)) return null;
+    const { msPerSecond, procClockTicksPerSecond } = HOST_LIMITS_REGISTRY;
+    return Math.round((btime + ticks / procClockTicksPerSecond) * msPerSecond);
+  } catch { return null; }
+}
+/** 246a: an extra check only: no process is left in the group `pgid` (ESRCH). Any other answer reads as members left. */
+export function processGroupGone(pgid: number): boolean {
+  if (!Number.isSafeInteger(pgid) || pgid <= 0) return false;
+  try { process.kill(-pgid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}

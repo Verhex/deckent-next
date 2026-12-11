@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { projectAttachmentOfferSchema } from '#domain/index.js';
 import { ErrorRegistry, isCodedError, redactSensitive, reportFatal, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { askCliCard } from '#surfaces/core/cli-human/index.js';
@@ -13,11 +14,15 @@ export async function offerAttachedSession(context: CommandContext, locale: Loca
   const options = { env, heal: false }, scopeId = randomUUID();
   const offer = projectAttachmentOfferSchema.parse(await context.projectAttachment(root, { action: 'offer', scopeId }, options));
   if (offer.kind === 'none') return null;
-  const connections = offer.preparation.connections.map(row => `${row.reference.providerId} / ${row.reference.modelId}`).join(', ');
+  // Walk B4 F10: one provider with its models, not the provider repeated before each model.
+  const byProvider = new Map<string, string[]>();
+  for (const row of offer.preparation.connections) byProvider.set(row.reference.providerId, [...byProvider.get(row.reference.providerId) ?? [], row.reference.modelId]);
+  const connections = [...byProvider].map(([provider, models]) => `${provider}: ${models.join(', ')}`).join('; ');
   const billing = { subscription: t('billing.subscription', {}, locale), metered: t('billing.metered', {}, locale), local: t('billing.local', {}, locale) };
   const costs = [...new Set(offer.preparation.connections.map(row => billing[row.billing]))].join(', ');
+  // Walk A5 #13 / A6 #2: the new scope's id is a generated UUID; the card names it with the folder it is for, since every command uses the id.
   const answer = await askCliCard({ title: t('setup.session.title', {}, locale), body: [
-    t('setup.session.body', { path: terminalSafeText(offer.path), scope: terminalSafeText(offer.scopeId),
+    t('setup.session.body', { path: terminalSafeText(offer.path), scope: t('setup.session.newScope', { id: terminalSafeText(offer.scopeId), name: terminalSafeText(basename(offer.path)) }, locale),
       connections: terminalSafeText(connections || t('setup.session.noConnection', {}, locale)), costs: terminalSafeText(costs || t('setup.session.noConnection', {}, locale)),
       writeRoot: terminalSafeText(offer.writeRoot) }, locale)],
     options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
