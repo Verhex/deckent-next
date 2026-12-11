@@ -63,9 +63,10 @@ bir yazma, asla iki kez uygulanamayan bir yeniden gönderme, kanıta dayalı kab
 planlı bir geri alma (telafi). Core bu sözleşmeyi ve genel bir HTTP hedefini içerir;
 belirli ERP ürünleri için bağlayıcılar henüz yapılmadı.
 
-Açık kaynak Core (Apache-2.0) tek başına çalışır. Kapalı kaynak (ticari) Enterprise sürümü, Core'u değiştirmeden
-Core'un eklenti kaydına takılan ayrı bir dağıtım olarak planlanıyor; Enterprise SSO, filo yönetimi ve ERP
-bağlayıcıları orada yer alır. Aşağıda geçen kapsam (scope), çalışma ve onay gibi terimleri [sözlük](docs/glossary.tr.md) açıklar.
+Açık kaynak Core (Apache-2.0) ücretsizdir ve tek başına çalışır; planlanan Masaüstü uygulaması da onun parçasıdır. Ücretli
+Team ve Enterprise paketleri, Core'u değiştirmeden Core'un eklenti kaydına takılan ayrı dağıtımlar olarak planlanıyor:
+Team kişi yönetimi (kişi dizini, rol düzenleme), Enterprise SSO, filo yönetimi ve ERP bağlayıcıları
+içindir. Aşağıda geçen kapsam (scope), çalışma ve onay gibi terimleri [sözlük](docs/glossary.tr.md) açıklar.
 
 ## Nasıl çalışır
 
@@ -584,13 +585,14 @@ sekiz beta kabul koşulunun tamamı hâlâ açıktır.
 npm paketi planlanıyor; ayrı ChatGPT tarayıcı girişi işçisi, ortak paket Hub'ı ve native Windows/macOS desteği hazır
 sayılmadan önce doğrulanmayı bekliyor.
 Masaüstü geliştirmesi planlanan iş koordinasyonu özelliklerine bağlıdır; genel tanıtım proje sahibinin bu uygulamayı
-kabul etmesini bekler, ayrı Enterprise sürümü de şirket yönetimi ve ERP bağlayıcılarını getirecektir.
+kabul etmesini bekler; ayrı ücretli Team ve Enterprise paketleri de kişi yönetimi, SSO, filo yönetimi ve ERP
+bağlayıcıları için planlanıyor.
 
 ```mermaid
 flowchart LR
   N["Şimdi · beta.1 adayı<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
   C --> B["Beta iyileştirmeleri<br/>npm paketi planı<br/>katmanlar gerçek kullanım ve testlerle gelişir<br/>paralelde masaüstü uygulaması geliştirmesi"]
-  B --> E["Enterprise · ayrı dağıtım<br/>SSO · filo · merkezi policy<br/>ERP bağlayıcıları"]
+  B --> E["Ücretli Team ve Enterprise paketleri<br/>kişi dizini · rol düzenleme<br/>SSO · filo · merkezi policy · ERP bağlayıcıları"]
 ```
 
 **Brain** isteği plana çevirir ve sonuçları kabul eder; **Nervous** katmanı çalışan işi izler, iş takıldığında ya da

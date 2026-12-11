@@ -1,6 +1,6 @@
 # Deckent
 
-> Deckent is a customer-installed Agent Control & Execution Plane for authorized, isolated work and durable business processes. Secure Core runs independently; proprietary Enterprise is separate.
+> Deckent is a customer-installed Agent Control & Execution Plane for authorized, isolated work and durable business processes. Secure Core is free and runs independently; paid Team and Enterprise packages are planned and separate.
 
 These Markdown sources describe a pre-release. Read the AI installation guide first and preserve its person-only steps. The guide's commands were re-checked on 2026-12-02 against beta.2.1 (`81fc02f89`); npm publication and site deployment are separate release gates.
 

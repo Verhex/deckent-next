@@ -252,7 +252,7 @@ Bulk automated PRs require prior agreement with maintainers in an issue before s
 - Keep the change focused, preserve existing behavior and include relevant failure-path coverage.
 - List exact commands and results, including skipped tests, missing prerequisites and unverified platforms.
 - Update affected documentation and both English and Turkish product strings.
-- Keep secrets, local state and separately distributed proprietary Enterprise code out of the PR.
+- Keep secrets, local state and the separately distributed paid Team and Enterprise code out of the PR.
 - Use descriptive commits; `docs: clarify the scope example` or `fix(policy): preserve a deny` follows existing practice.
 
 The current PR template includes maintainer tracking fields. External contributors can mark private

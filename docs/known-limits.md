@@ -1166,8 +1166,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   prints a filled catalog and target with every field explained, and `deckent operation execute --example` a command for it.
 - **ERP effect results are not yet written to the audit trail as their own events.** Authority and policy changes are audited;
   the generic effect path records its result in the ledger.
-- **Enterprise SSO, fleet management and the central policy service are not available.** The policy module's remaining
-  parts (founder-admin recovery with a card, two-person handover, role editing, signed packages) are not built.
+- **The paid Team and Enterprise packages are not available yet.** Enterprise SSO, fleet management and the central
+  policy service are not available. The policy module's remaining parts (founder-admin recovery with a card, two-person
+  handover, role editing, signed packages) are not built; role editing, the person directory and handover screens are
+  planned for Team, the rest for Core.
 - **`deckent policy grants --all` shows a start time only for governed standing approvals.** The "since" column comes from the
   sealed audit change that created the rule; a rule written by hand or before the audit existed shows "—", and only the
   first 10 000 policy changes of a scope are searched (the page then says the times are partial). People are shown as

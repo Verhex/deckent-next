@@ -24,8 +24,9 @@ these names imply neither customers, endorsements nor proven suitability.
   verification and no organization policy changes it by plain approval, shown to the person. Without verification,
   a program under the same OS account cannot be told apart from the person: a documented known limit, against which
   verification is the protection.
-- Solo, team, on-prem, customer cloud and air-gapped deployment. Secure Core stands alone;
-  proprietary Enterprise stays separately distributed. Organization policy can narrow authority.
+- Solo, team, on-prem, customer cloud and air-gapped deployment. Secure Core stands alone and is free;
+  Team and Enterprise are paid, separately distributed packages that extend Core through its public
+  extension points. Organization policy can narrow authority.
   Installation is the hosting/trust boundary; company is a scoped data boundary, not a filesystem root.
   Accepted scope: installation > company > optional site/unit > project > session; default one company.
 - Human and direct-AI operation share identity, scope, policy, approval, error and result semantics.

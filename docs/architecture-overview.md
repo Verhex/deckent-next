@@ -5,8 +5,8 @@
 deckent is a customer-installed Agent Control & Execution Plane. It combines authorization
 and execution: a person, model or tool proposes work; policy determines whether it may run;
 a configured execution environment performs it; durable records describe the outcome.
-The open Core is Apache-2.0 and can operate independently. Proprietary Enterprise packages
-are designed to extend its public contracts and remain separately distributed.
+The open Core is Apache-2.0, free and can operate independently. Paid Team and Enterprise packages
+are planned to extend its public contracts and remain separately distributed.
 
 This is a reading guide to the source architecture, last checked against source on 2026-10-24, package
 `1.0.0-alpha.55`. It describes mechanisms and boundaries, not installed/live acceptance, a security certification or
@@ -172,7 +172,8 @@ person's own login, connect and consent. Recovery promotion/grant/review cards e
 until a person promotes a measured rule, grants its exact action and enables the mode; real-use acceptance remains open. See [core layers](../.deckent/docs/architecture/modules/core-layers.md).
 
 Mission-level coordination of multi-step business processes, a remote HTTP API,
-Desktop, Dashboard, Enterprise SSO/fleet management and microVM isolation remain future work.
+Desktop, Dashboard, the paid Team and Enterprise packages (Enterprise SSO/fleet management included)
+and microVM isolation remain future work.
 Local checks do not establish fleet-scale performance or a supported production deployment on
 an untested platform. Evaluate a selected provider, operation and isolation configuration with
 its actual success, refusal, cancellation and recovery paths before adopting it. [Known limits](known-limits.md) lists in plain

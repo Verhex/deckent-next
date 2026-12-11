@@ -9,7 +9,7 @@ Ortak ürün/geliştirme ölçütü: [.deckent/docs/core-memory/project_product_
 Owner 2026-09-21: dar dilimler ürün hedefini küçültmez; mevcut kararlar yeni kanıt olmadan yeniden açılmaz.
 
 deckent, müşterinin kendi altyapısına kurulan bir Agent Control & Execution Plane'dir (owner 2026-10-07; önceki adı "Agent OS"): insan ve AI ajanlarının her eylemini yetkilendirir, yalıtır, çalıştırır ve kanıtlar; niyeti güvenli, paralel ve doğrulanmış işe dönüştürür. Alt etiketler: policy-driven agent runtime, governed execution, self-hosted agent control plane.
-- **Ürün:** basit sohbetten solo/team/on-prem/air-gapped kullanıma; güvenli Core, ayrı proprietary Enterprise.
+- **Ürün:** basit sohbetten solo/team/on-prem/air-gapped kullanıma; güvenli ve ücretsiz Core (Masaüstü dahil), ayrı dağıtılan ücretli Team ve Enterprise paketleri (owner 2026-12-11; paketler planlı).
 - **İş:** Task iş, Run yürütme, Mission opsiyonel hedef koordinasyonu; tek uygulama ve durum otoritesi.
 - **AI:** provider-native message/tool/stream/usage/effort yetenekleri sürümlü adapter sözleşmeleriyle korunur;
   desteklenmeyen özellik açık sonuç verir. Sabit model/fiyat/efor eşlemesi ve sessiz semantik kayıp yok.
@@ -180,14 +180,17 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   configuration reads schema versions 4–6 without rewriting authored bytes. Explicit v3 normalizes on read; a later
   governed write persists v4. Unsupported versions are refused. Layout registry 4 (SCR-A, owner 2026-09-28: `scratch`
   resource) and doctor JSON 2 retain their own version rules.
-- Development is in deckent-next. Public deckent receives only the completed Core distribution. Proprietary
-  Enterprise sources/packages remain separately controlled from their first implementation, consume public Core
-  APIs and are excluded from public source, history and package artifacts. Core installs without Enterprise.
+- deckent-next is the public Core repository; Core, the planned Desktop app included, is free (owner 2026-12-11, 268–279).
+  Paid Team and Enterprise sources live in a separate private repository from their first line, consume public Core
+  APIs, ship as separately distributed closed packages that stay passive without a Verhex license key, and are
+  excluded from Core source, history and package artifacts. Only the paid packages verify a license; Core installs
+  without them. These packages, the license check and their extension seams are planned, not built.
 - Target responsibility layers: platform, domain, capabilities, engine, adapters, surfaces. Domain is pure:
   it can depend on pure contracts/types, never config/filesystem/database drivers. Engine owns application
   transitions and ports; adapters implement ports. An explicit composition root imports and wires adapters.
   Existing kernel/providers/runtime/orchestration packages migrate only after a reviewed mapping and stable WIP. Owner 2026-11-01, Z2: legacy persisted scalar acceptance lives in pure `domain/core/primitives`; platform keeps an identical local copy in `platform/core/validate`. Existing dependency boundaries select the copy; a contract test pins the source expressions and acceptance table. Input JSON Schema conversion remains in platform. This placement grants no architecture exception.
-- Tiers (core/base/enterprise/custom/user) describe distribution and extension; they do not grant authority.
+- Tiers describe distribution and extension; they do not grant authority. The module manifest still lists
+  core/base/enterprise/custom/user; the accepted target is core/team/enterprise/custom (owner 2026-12-11, 275), a later code card.
   Security policy can narrow permissions; a user override cannot relax a mandatory organization deny.
 - Every transition has one owner. Existing shared legacy services are port inputs, not presumed absent.
   Brain plans/evaluates/accepts; deterministic scheduling dispatches eligible work; independent Auditor checks;
@@ -317,7 +320,8 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   above stays as decision history.)
 - Task kind describes the work domain, independently of execution entry, scheduling and permission.
   Owner examples: code, routine, daily and purchase. Exact canonical IDs remain a contract decision.
-  Use versioned modular definitions/profiles for personal/team/Enterprise use; future purchase refinements
+  Use versioned modular definitions/profiles for personal/team/Enterprise use (team/enterprise profile rows move to the
+  paid packages, owner 2026-12-11, 276; they still ship in Core today); future purchase refinements
   (internal/external, etc.) can extend the domain without multiplying execution engines. A daily preset
   may propose a schedule; the actual schedule is explicit and separately validated. Kind grants no authority.
 - Owner 2026-09-22: `do` is intent → versioned, receipted RunProposal → deterministic task-graph compilation → scope/cost/effect gates → existing Run admission, with approval when required.
@@ -677,8 +681,8 @@ refresh, usage and dogfood closure remain open.
 
 ### Enterprise layering, effect settlement and ERP adapters — owner 2026-09-23 (accepted target; Lane B)
 
-deckent-Enterprise is the commercial target; Core is standalone open source (Apache-2.0, DEPS-P0 2026-09-29). Enterprise is layered on published
-Core contracts and never requires editing Core. Core-memory law 10 records this rule (Jev 124d141b, two lanes 0.99).
+The commercial layers are the paid Team and Enterprise packages (owner 2026-12-11, 268–279); Core, the planned Desktop app included, is free, standalone open source (Apache-2.0, DEPS-P0 2026-09-29). The paid packages are layered on published
+Core contracts, never require editing Core and alone verify a license. Core-memory law 10 records this rule (Jev 124d141b, two lanes 0.99).
 
 - **Contract gate.** New external effects use one Core effect-settlement port, never another module-specific
   intent/claim/effect/finish flow. The port carries: a versioned operation (catalog id/version, effect class,
@@ -694,8 +698,8 @@ Core contracts and never requires editing Core. Core-memory law 10 records this 
   Four-eyes/separation of duties remain organization policy data.
 - **Registry overlay.** Adapters, policy sources, identity providers, operation catalogs, ledger extension
   namespaces and surfaces are registered through a versioned registry with module manifests (tier, version,
-  required Core API range, capabilities). Composition resolves registered units; a separately distributed Enterprise
-  package proves overlay without Core edits before Enterprise features are claimed. Tiers never grant authority.
+  required Core API range, capabilities). Composition resolves registered units; a separately distributed Team or Enterprise
+  package proves overlay without Core edits before paid features are claimed. Tiers never grant authority.
   Current state (2026-10-07, wave 4): the package entry `deckent/extensions` registers provider/config units before one
   composition root seals the registries (late registration is a typed refusal; the SDK root exports no `register*` except the allow-listed `registerConfigSection`, `sdkRegisterAllow`).
   EXT-SERVICE-ENTRY (2026-10-08, W2): a distribution registers its modules, then calls
