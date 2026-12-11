@@ -16,13 +16,24 @@ these names imply neither customers, endorsements nor proven suitability.
 ## Product criteria
 
 - Enterprise-grade security, reliability, ergonomics and performance from each delivered slice.
-  No MVP ceiling, reduced product ambition or permission shortcuts for solo users.
+  No MVP ceiling, reduced product ambition or permission shortcuts for solo users beyond the person's choice of
+  verification level (owner 2026-11-10, 254): with one person and no organization policy, the person chooses the
+  verification level of person-reserved decisions; the chosen level and each decision's evidence level are recorded
+  and shown to the person as they are, and no surface presents a decision as better verified than its record.
+  Lowering a verification or autonomy level takes the verification level in force; only an installation with no
+  verification and no organization policy changes it by plain approval, shown to the person. Without verification,
+  a program under the same OS account cannot be told apart from the person: a documented known limit, against which
+  verification is the protection.
 - Solo, team, on-prem, customer cloud and air-gapped deployment. Secure Core stands alone;
   proprietary Enterprise stays separately distributed. Organization policy can narrow authority.
   Installation is the hosting/trust boundary; company is a scoped data boundary, not a filesystem root.
   Accepted scope: installation > company > optional site/unit > project > session; default one company.
 - Human and direct-AI operation share identity, scope, policy, approval, error and result semantics.
-  Persona, model advice, UI convenience and timeouts never grant authority.
+  Persona, model advice and timeouts never grant authority. A user interface creates no authority; it makes the
+  authority the person already holds easier to use. Organization policy can raise the verification level and never
+  set it below the level the person or the product floor requires. AI agents, workers and MCP clients that deckent
+  runs or serves never make or declare a person's decision; a program the service cannot tell apart is the limit
+  stated above.
 - Deterministic validated transitions, scheduling and effects have one owner and durable evidence.
   AI can propose intent and plans; it cannot bypass authorization or choose internal SQL.
   External model responses are probabilistic: do not claim deterministic outputs from them.

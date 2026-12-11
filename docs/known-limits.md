@@ -1626,6 +1626,11 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
 - **There is no Desktop app, no Dashboard and no remote HTTP API.** Use the terminal, the `deckent` command, MCP or the SDK.
   `deckent monitor` is a read-only live view. Desktop app development starts during the beta, after the core layers are in
   place; it is not shipped today.
+- **Planned for Desktop approvals (after beta.2.3): an unverified one-person installation records a declared decision.** In a
+  one-person installation with no verification and no organization policy, a person-reserved decision taken in the app will be
+  recorded as declared, not verified; a program under the same operating system account cannot be told apart from the person.
+  Turning on verification is the protection; lowering a level then needs the level in force. Today the Desktop app cannot take
+  these decisions.
 - **`deckent runtime` does not show since when the service runs.** The current runtime protocol (v32) carries no start time; it waits for
   the next protocol version. The status shows build, configuration, running work and socket only.
 - **The monitor shows only the pools you may inspect** (`pool inspect`); other pools appear as one count ("Other work: N
