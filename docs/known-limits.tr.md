@@ -1626,9 +1626,9 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   `deckent monitor` salt okunur canlı bir görünümdür. Masaüstü uygulamasının geliştirilmesi betada, çekirdek katmanlar
   tamamlandıktan sonra başlar; bugün yayımlanmış değildir.
 - **Masaüstü onayları için planlandı (beta.2.3 sonrası): doğrulaması açılmamış tek kişilik kurulum kararı beyan olarak kaydeder.**
-  Doğrulaması açılmamış tek kişilik kurulumda uygulamadan verilen kişiye ayrılmış karar "beyan, doğrulanmadı" olarak kaydedilecek;
-  aynı işletim sistemi hesabındaki bir program kişiden ayırt edilemez. Koruma doğrulamayı açmaktır; ondan sonra düzey düşürmek o an
-  geçerli düzeyi ister. Bugün bu kararlar yalnız işaretsiz terminalde verilir.
+  Doğrulaması açılmamış ve kuruluş politikası olmayan tek kişilik kurulumda uygulamadan verilen kişiye ayrılmış karar "beyan,
+  doğrulanmadı" olarak kaydedilecek; aynı işletim sistemi hesabındaki bir program kişiden ayırt edilemez. Koruma doğrulamayı
+  açmaktır; ondan sonra düzey düşürmek o an geçerli düzeyi ister. Bugün Masaüstü uygulaması bu kararları veremez.
 - **`deckent runtime` servisin ne zamandan beri çalıştığını göstermez.** Güncel çalışma protokolü (v32) başlangıç zamanı taşımaz; bir
   sonraki protokol sürümünü bekler. Durum yalnız derleme, yapılandırma, çalışan işler ve soketi gösterir.
 - **Monitor yalnız inceleme izniniz olan havuzları gösterir** (`pool inspect`); diğer havuzlar tek bir sayı olarak görünür
