@@ -291,7 +291,7 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
     const untouched = await readFile(f.path, 'utf8');
     await expect(connect('c-cn', 'zai-cn-api', 'glm-5.3')).rejects.toMatchObject({ code: 'MODEL_CONNECT_TARIFF_UNVERIFIED' });
     expect(await readFile(f.path, 'utf8')).toBe(untouched);
-    for (const model of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna']) {
+    for (const model of ['gpt-6-astra', 'gpt-6.3-astra', 'gpt-6.1-sol', 'gpt-6-luna']) {
       expect(await connect(`c-${model}`, 'openai-api', model)).toMatchObject({ status: 'connected', tariff: 'published' });
     }
     for (const model of ['glm-5.3', 'glm-4.7-flash']) {
@@ -309,7 +309,7 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
     const byVendor = Object.fromEntries(profiles.map(profile => [profile.reference.providerId, profile.adapter.definition]));
     expect(byVendor['deepseek-api']).toMatchObject({ endpoint: 'https://api.deepseek.com/chat/completions', authentication: { type: 'bearer', credentialRef: 'DECKENT_DEEPSEEK_KEY' } });
     expect(byVendor['deepseek-api']!.tariff).toEqual(lookupOpenAiCompatibleTariff('https://api.deepseek.com/chat/completions', 'deepseek-flash'));
-    expect(profiles.map(profile => profile.reference.providerId).sort()).toEqual(['deepseek-api', 'local-openai', 'openai-api', 'openai-api', 'openai-api', 'zai-api', 'zai-api']);
+    expect(profiles.map(profile => profile.reference.providerId).sort()).toEqual(['deepseek-api', 'local-openai', 'openai-api', 'openai-api', 'openai-api', 'openai-api', 'zai-api', 'zai-api']);
     // Owner 2026-10-08: the generic row's remote address needs a declared price (SPEND-SETTLEMENT) before any paid call; nothing is written.
     const before = await readFile(f.path, 'utf8');
     await expect(connectConfiguredModel(f.project, { schemaVersion: 1, commandId: 'c-g', scopeId: 'scope', connection: 'openai-compatible', endpoint: 'https://llm.example.com/v1',
@@ -317,16 +317,16 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
     expect(await readFile(f.path, 'utf8')).toBe(before);
   }, 60_000);
 
-  it('OpenRouter connects both approved seed models through governed config, catalog and activation with v5 metadata pricing', async () => {
+  it('OpenRouter connects approved seed models through governed config, catalog and activation with v5 metadata pricing', async () => {
     const f = await harness();
-    for (const nativeId of ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.1-sol']) {
+    for (const nativeId of ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.1-sol', 'openai/gpt-6.3-astra']) {
       const result = await connectConfiguredModel(f.project, { schemaVersion: 1, commandId: `or-${nativeId.replaceAll('/', '-')}`, scopeId: 'scope',
         connection: 'openrouter', endpoint: null, model: { nativeId } }, f.options, { listSecretNames: async () => ({ names: ['DECKENT_OPENROUTER_KEY'] }) });
       expect(result).toMatchObject({ status: 'connected', tariff: 'published', keyStored: true, credentialRef: 'DECKENT_OPENROUTER_KEY',
         reference: { providerId: 'openrouter-api', modelId: nativeId } });
     }
     const profiles = (await f.config()).provider_invocation_profiles.profiles.filter(p => JSON.stringify(p.reference).includes('openrouter-api'));
-    expect(profiles).toHaveLength(2);
+    expect(profiles).toHaveLength(3);
     for (const profile of profiles) expect(profile.adapter).toMatchObject({ id: 'openai-chat-http', version: 5, definition: {
       endpoint: 'https://openrouter.ai/api/v1/chat/completions', dialect: { tokenLimitField: 'max_tokens', streamUsage: 'omit', finalUsageChoice: 'repeat-finish' },
       tariff: { kind: 'openrouter-endpoint', currency: 'USD' } } });

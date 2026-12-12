@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "codex-cli-subscription-2026-12-06",
+  "revision": "codex-cli-subscription-2026-12-12",
   "providers": [
     {
       "id": "codex-cli-subscription",
@@ -887,6 +887,84 @@
             "fetchedOn": "2026-12-06T01:32:45Z",
             "clientVersion": "0.174.0"
           }
+        },
+        {
+          "id": "gpt-6.3-astra",
+          "version": 1,
+          "nativeId": "gpt-6.3-astra",
+          "protocols": [
+            {
+              "family": "codex-jsonl",
+              "version": "v1",
+              "capabilities": []
+            }
+          ],
+          "lifecycle": {
+            "state": "active",
+            "deprecatedOn": null,
+            "retireNotBefore": null,
+            "retiredOn": null,
+            "source": null
+          },
+          "minCliVersion": "0.177.3",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "aliases": [],
+          "channelModelId": "gpt-6.3-astra",
+          "vendorId": "openai",
+          "canonicalModelId": "gpt-6.3-astra",
+          "displayName": "GPT-6.3-Astra",
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "output": []
+          },
+          "contextWindow": 272000,
+          "maxOutputTokens": null,
+          "reasoning": {
+            "supportedEfforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
+            "defaultEffort": "low"
+          },
+          "capabilities": {
+            "tools": "unknown",
+            "vision": "supported",
+            "pdf": "unknown",
+            "structuredOutput": "unknown",
+            "promptCaching": "unknown",
+            "streaming": "unknown"
+          },
+          "pricing": {
+            "kind": "subscription",
+            "source": {
+              "sourceUrl": "https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/codex-rs/models-manager/models.json",
+              "fetchedOn": "2026-12-12",
+              "clientVersion": "0.177.3"
+            },
+            "asOf": "2026-12-12"
+          },
+          "minClientVersion": "0.177.3",
+          "provenance": {
+            "sourceUrl": "https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/codex-rs/models-manager/models.json",
+            "fetchedOn": "2026-12-12",
+            "clientVersion": "0.177.3"
+          },
+          "visibility": "list"
         }
       ]
     }

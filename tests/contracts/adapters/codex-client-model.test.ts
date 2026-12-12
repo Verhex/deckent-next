@@ -140,13 +140,13 @@ describe('packaged Codex catalog records the client-reported names', () => {
       expect('reportedNames' in model && model.reportedNames).toEqual([{ name: model.nativeId, cliVersion: '0.163.0',
       source: 'codex rollout turn_context.model', observedAt: '2026-10-23' }]);
     }
-    for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+    for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra']) {
       expect(models.find(row => row.nativeId === id)).not.toHaveProperty('reportedNames');
       expect(catalogPinModelEvidence(models, id)).toEqual({ otherReportedNames: [...existingIds].sort() });
     }
     const evidence = catalogPinModelEvidence(models, 'gpt-6-luna');
     expect(evidence.reportedNames).toEqual(['gpt-6-luna']);
     expect(evidence.otherReportedNames).toEqual(existingIds.filter(id => id !== 'gpt-6-luna').sort());
-    expect(raw.revision).toBe('codex-cli-subscription-2026-12-06');
+    expect(raw.revision).toBe('codex-cli-subscription-2026-12-12');
   });
 });

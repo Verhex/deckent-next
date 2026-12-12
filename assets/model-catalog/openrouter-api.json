@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "openrouter-api-v5-2026-10-08",
+  "revision": "openrouter-api-v6-2026-12-12",
   "providers": [
     {
       "id": "openrouter-api",
@@ -776,6 +776,95 @@
             "fetchedOn": "2026-10-08"
           },
           "description": "OpenRouter endpoint tag of the vendor's own provider: z-ai/fp8 (read 2026-10-08)."
+        },
+        {
+          "id": "openai/gpt-6.3-astra",
+          "version": 1,
+          "nativeId": "openai/gpt-6.3-astra",
+          "protocols": [
+            {
+              "family": "openrouter-chat-completions",
+              "version": "v1",
+              "capabilities": [
+                {
+                  "id": "tool-calls",
+                  "version": 1,
+                  "state": "supported"
+                }
+              ]
+            },
+            {
+              "family": "openai-chat-completions",
+              "version": "v1",
+              "capabilities": [
+                {
+                  "id": "tool-calls",
+                  "version": 1,
+                  "state": "supported"
+                }
+              ]
+            }
+          ],
+          "lifecycle": {
+            "state": "active",
+            "deprecatedOn": null,
+            "retireNotBefore": null,
+            "retiredOn": null,
+            "source": {
+              "url": "https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints",
+              "observedOn": "2026-12-12"
+            }
+          },
+          "minCliVersion": null,
+          "efforts": [],
+          "aliases": [],
+          "channelModelId": "openai/gpt-6.3-astra",
+          "vendorId": "openai",
+          "canonicalModelId": "openai/gpt-6.3-astra",
+          "displayName": "GPT-6.3 Astra (OpenRouter)",
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio",
+              "file"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "contextWindow": 1050000,
+          "maxOutputTokens": 128000,
+          "reasoning": {
+            "supportedEfforts": [],
+            "defaultEffort": null
+          },
+          "capabilities": {
+            "tools": "supported",
+            "vision": "supported",
+            "pdf": "unknown",
+            "structuredOutput": "supported",
+            "promptCaching": "supported",
+            "streaming": "unknown"
+          },
+          "pricing": {
+            "kind": "per-token",
+            "source": {
+              "sourceUrl": "https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints",
+              "fetchedOn": "2026-12-12"
+            },
+            "asOf": "2026-12-12",
+            "inputPerMTok": "8",
+            "outputPerMTok": "40",
+            "cacheReadPerMTok": "0.4",
+            "cacheWritePerMTok": "10"
+          },
+          "minClientVersion": null,
+          "provenance": {
+            "sourceUrl": "https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints",
+            "fetchedOn": "2026-12-12"
+          },
+          "description": "OpenRouter endpoint tag of the vendor's own provider: openai (read 2026-12-12)."
         }
       ]
     }
