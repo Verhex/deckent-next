@@ -32,7 +32,8 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
       return context;
     };
     const initial = await loadContext(control && !channel ? selected : undefined), { config, layout, document, principal, path } = initial;
-    const binding = control ? initial.runControlBinding() : undefined, boundContext = () => loadContext(binding);
+    // Owner 266: the person accept binds its first context as a control does: the shown patch's source, the locked policy and the written ledger.
+    const binding = control || person ? initial.runControlBinding() : undefined, boundContext = () => loadContext(binding);
     const source = { async load() { return (await boundContext()).document; } }, verifier = verifiedPrincipal(principal), authorization = new RunPolicyAuthorization(source);
     let store: SqliteInventoryReader | undefined;
     const reader = async () => store ??= await openSqliteInventoryReader(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
@@ -51,7 +52,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
           if (accept === undefined) return attest();
           if (!person || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents) || !await attest()) return false;
           if (accept === null) throw ErrorRegistry.createError('RUN_DECISION_NOT_READY');
-          await previewConfiguredWorkspacePatch(projectRoot, accept, options);
+          await previewConfiguredWorkspacePatch(projectRoot, accept, options, binding);
           return true;
         }, Date.now, config.approvals.requestTtlMs, config.approvals.requestTtlMs, resolveLocale(undefined, options.env ?? process.env, config.language));
       try {
@@ -60,8 +61,8 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
         loadRunReceipt: async (scope, commandId) => (await reader()).loadRunReceipt(scope, commandId),
         async commitRunLifecycle(write, audit, recheck) {
           const commit = async () => {
-            // A control and the accept of an unconfirmed worker check (both rechecked) re-read the policy in force under its lock.
-            const admitted = control ? await boundContext() : recheck ? await loadContext() : initial;
+            // A control and the accept of an unconfirmed worker check (both rechecked) re-read the policy in force under its lock, in the bound context.
+            const admitted = control || recheck ? await boundContext() : initial;
             if (recheck) write = await recheck(admitted.document);
             if (control) {
               await admitted.admitWrite();

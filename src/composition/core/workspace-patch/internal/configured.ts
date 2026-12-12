@@ -7,8 +7,10 @@ import { verifiedPrincipal, AttemptCustodyReleaseApplication, assertSameWorkSour
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-export async function workspacePatchContext(root: string, input: unknown, options: ConfigLoadOptions, preparing: boolean, access: ScopeAccess, readsTarget = true, firstUse: FirstUse = 'create') {
+export async function workspacePatchContext(root: string, input: unknown, options: ConfigLoadOptions, preparing: boolean, access: ScopeAccess, readsTarget = true, firstUse: FirstUse = 'create', binding?: string) {
   const identity = attemptIdentitySchema.parse(input), context = await loadConfiguredScopeContext(root, identity.scopeId, options, access, undefined, undefined, firstUse);
+  // A caller's bound context (the person accept of an unconfirmed check): the patch is read only where that context's ledger and authority are.
+  if (binding !== undefined && context.runControlBinding() !== binding) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
   const { config, layout, principal } = context, policy = contextPolicySource({ layout, config }), authorization = workTargetAttemptAuthorization(new DispatchPolicyAuthorization(policy), policy, selectWorkTarget(config.execution)?.id ?? null, readsTarget);
   await authorization.authorizeIdentity('read-output', identity, principal);
   if (preparing) await authorization.authorizeIdentity('recover-output', identity, principal);
@@ -41,9 +43,9 @@ async function preparePatch(root: string, input: AttemptIdentity, options: Confi
     } finally { store.close(); }
   } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
 }
-export async function previewConfiguredWorkspacePatch(root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}) {
+export async function previewConfiguredWorkspacePatch(root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, binding?: string) {
   try {
-    const c = await workspacePatchContext(root, input, options, false, 'read', false);
+    const c = await workspacePatchContext(root, input, options, false, 'read', false, 'create', binding);
     const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
     try { return await new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode).preview(c.identity); }
     finally { store.close(); }

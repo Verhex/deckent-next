@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
@@ -98,13 +98,17 @@ export function taskDecisionStatus(taskId: string, locale: Locale, task?: TaskVi
 export const acceptsUncheckedTask = (kind: string, task: TaskView | undefined) => kind === 'accept' && task?.decision?.reason === 'worker-check-unknown';
 export const uncheckedAcceptLines = (attempt: string, locale: Locale) => [t('cli.task.accept.checkUnknown', { attempt }, locale), t('cli.task.accept.personOnly', {}, locale)];
 
-/** Owner 266: an unconfirmed worker check whose attempt has no retained patch to show cannot be accepted (the ledger refuses it); the menu asks the
- * same authorized patch read the accept uses, and only its typed PATCH_UNAVAILABLE answer withdraws accept. */
-async function patchUnavailable(context: TaskCommandContext, io: TaskMenuIo, target: TaskTarget, task: TaskView): Promise<boolean> {
-  if (task.phase !== 'awaiting-decision' || task.decision?.reason !== 'worker-check-unknown' || !context.inspectInventory || !context.previewWorkspacePatch) return false;
-  try { await context.previewWorkspacePatch(io.root, await resolveLatestAttempt(context.inspectInventory, io.root, target.scopeId, target.runId, target.taskId, io.options), io.options); }
-  catch (error) { if ((error as { code?: unknown } | null)?.code === 'PATCH_UNAVAILABLE') return true; throw error; }
-  return false;
+/** Owner 266: an unconfirmed worker check is accepted only after its attempt's retained patch is shown. The menu asks the same authorized patch read
+ * the accept uses; when that read fails (no patch, an unreadable patch, no output-read grant) only accept is withheld, and this line says why. */
+async function patchRefusal(context: TaskCommandContext, io: TaskMenuIo, target: TaskTarget, task: TaskView): Promise<string | null> {
+  if (task.phase !== 'awaiting-decision' || task.decision?.reason !== 'worker-check-unknown' || !context.inspectInventory || !context.previewWorkspacePatch) return null;
+  try { await context.previewWorkspacePatch(io.root, await resolveLatestAttempt(context.inspectInventory, io.root, target.scopeId, target.runId, target.taskId, io.options), io.options); return null; }
+  catch (error) {
+    const code = (error as { code?: unknown } | null)?.code, params = { attempt: task.resultBrief?.attemptId ?? '-', scope: target.scopeId, run: target.runId };
+    if (code === 'PATCH_UNAVAILABLE') return t('cli.task.menu.noPatch', params, io.locale);
+    const known = error instanceof DeckentError && ErrorRegistry.has(error.code) ? ErrorRegistry.get(error.code, io.locale, error.params ?? {})?.message : undefined;
+    return t('cli.task.menu.patchUnreadable', { ...params, code: typeof code === 'string' ? code : '-', reason: known ?? t('cli.task.menu.patchReadFailed', {}, io.locale) }, io.locale);
+  }
 }
 
 /** Accept or reject with the revision read just before the card and a system command id; a Run that changed meanwhile is read again and asked again (bounded). */
@@ -122,7 +126,10 @@ async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: Ta
     ], options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
     if (answer !== 'yes') { print(t('cli.task.menu.left', {}, locale)); return 1; }
     try {
-      const result = await context.applyRunLifecycle(io.root, runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId: `cli-decide-${randomUUID()}`, scopeId: target.scopeId,
+      // The person entry only for the accept whose first read showed the unconfirmed check and whose patch was shown; anything else is the public entry.
+      const apply = unchecked ? context.applyPersonRunLifecycle : context.applyRunLifecycle;
+      if (!apply) throw ErrorRegistry.createError(unchecked ? 'TASK_ACCEPT_PERSON_REQUIRED' : 'INVENTORY_UNAVAILABLE');
+      const result = await apply(io.root, runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId: `cli-decide-${randomUUID()}`, scopeId: target.scopeId,
         runId: target.runId, taskId: target.taskId, action: kind, expectedRevision: run.revision, ...(unchecked ? { attemptId } : {}) }), io.options);
       const after = taskFromDecisionReceipt(result?.lifecycle.run, target.taskId);
       print(taskDecisionStatus(target.taskId, locale, after));
@@ -148,10 +155,10 @@ export async function taskMenu(context: TaskCommandContext, io: TaskMenuIo, give
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: target.runId } });
     if (!task) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: target.runId, task: target.taskId } });
-    const patchless = await patchUnavailable(context, io, target, task), actions = taskActions(run, task, Boolean(io.deliveryPort), patchless);
+    const refusal = await patchRefusal(context, io, target, task), actions = taskActions(run, task, Boolean(io.deliveryPort), refusal !== null);
     const choice = await io.ask({ title: t('cli.task.menu.title', { task: task.id, phase: phaseWord(task.phase, io.locale) }, io.locale),
       body: [title(task), t('cli.task.menu.runLine', { run: target.runId.slice(0, 12), scope: target.scopeId }, io.locale),
-        ...(patchless ? [t('cli.task.menu.noPatch', { attempt: task.resultBrief?.attemptId ?? '-', scope: target.scopeId, run: target.runId }, io.locale)] : [])].filter(Boolean),
+        ...(refusal ? [refusal] : [])].filter(Boolean),
       options: [...actions, 'exit' as const].map(action => ({ id: action, label: actionLabel(action, io.locale), ...(action === 'exit' ? { key: 'q' } : {}) })) });
     if (choice === null || choice === 'exit' || !actions.includes(choice as TaskMenuAction)) return exit;
     if (choice === 'inspect' || choice === 'transcript') await io.show(choice, target);

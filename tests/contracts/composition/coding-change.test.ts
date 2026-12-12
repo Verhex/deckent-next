@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -211,6 +211,14 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     const before = witness.mock.calls.length; witness.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
     expect(witness.mock.calls.length - before).toBe(2); await unchanged();
+    // Lead 4065-2: the patch shown, the policy locked and the ledger written stay in the first context: a project that moves to another ledger
+    // after the patch was read refuses inside the lock, before anything is written.
+    const config = join(g.project, '.deckent/config.json'), kept = await readFile(config, 'utf8'), read = FileArtifactStore.prototype.read;
+    const moved = vi.spyOn(FileArtifactStore.prototype, 'read').mockImplementationOnce(async function (this: FileArtifactStore, ...args) {
+      const bytes = await read.apply(this, args); await writeFile(config, kept.replace('/data"', '/moved"')); clearConfigCache(); return bytes; });
+    try { await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); }
+    finally { moved.mockRestore(); await writeFile(config, kept); clearConfigCache(); }
+    await unchanged();
     const accepted = (await accept({ attemptId: 'a' }))!.lifecycle.run;
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).
     expect(accepted.tasks[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown', resultBrief: { evaluation: { verdict: 'accepted-unverified' } } });

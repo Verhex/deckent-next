@@ -67,6 +67,8 @@
   "cli.task.accept.checkUnknown": "The worker could not confirm its acceptance check. Above is the retained patch of attempt {attempt}; accept only if it is the work you asked for.",
   "cli.task.accept.personOnly": "Only you can accept this, at this terminal: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.",
   "cli.task.menu.noPatch": "The worker could not confirm its check, and there is no retained patch of attempt {attempt} to show, so this task cannot be accepted. Next: reject it here, or close the Run with `deckent run close --scope {scope} --id {run}`.",
+  "cli.task.menu.patchUnreadable": "The retained patch of attempt {attempt} could not be read ({code}: {reason}), so this task cannot be accepted. Next: reject it here, or close the Run with `deckent run close --scope {scope} --id {run}`.",
+  "cli.task.menu.patchReadFailed": "the read failed",
   "cli.task.menu.decide.reread": "The Run changed meanwhile; this card shows its current state.",
   "cli.task.menu.decide.stale": "The Run changed before your decision was written; reading it again.",
   "cli.task.menu.decide.closed": "Task {task} no longer awaits a decision ({phase}); nothing was written.",

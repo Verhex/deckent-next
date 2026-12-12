@@ -195,7 +195,11 @@ describe('terminal lifecycle port over the CLI handler', () => {
     const accepted = { ...lifecycle(), lifecycle: { schemaVersion: 1 as const, commandId: 'x', run: { ...runs[RUNNING]!, revision: 8,
       tasks: [{ ...runs[RUNNING]!.tasks[0]!, phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown' }] } as RunView } };
     const acceptApply = vi.fn<(root: string, command: unknown) => Promise<typeof accepted>>(async () => accepted);
-    const said = await make(acceptApply).acceptTask!(RUNNING, 'task-id', 'attempt-k', 7), sentAccept = acceptApply.mock.calls[0]![1] as Record<string, unknown>;
+    // Lead 4065-1: the card's accept goes through the person entry only; the public entry alone gives no accept port.
+    expect(make(acceptApply).acceptTask).toBeUndefined();
+    const personPorts = createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: { env: {} }, locale: 'en', renderRunCancellation: () => '',
+      inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never, applyRunLifecycle: vi.fn() as never, applyPersonRunLifecycle: acceptApply as never })!;
+    const said = await personPorts.acceptTask!(RUNNING, 'task-id', 'attempt-k', 7), sentAccept = acceptApply.mock.calls[0]![1] as Record<string, unknown>;
     expect(runLifecycleCommandSchema.parse(sentAccept)).toEqual(sentAccept);
     expect(sentAccept).toEqual({ schemaVersion: 1, commandId: sentAccept['commandId'], scopeId: 'scope-a', runId: RUNNING, action: 'accept', taskId: 'task-id', attemptId: 'attempt-k', expectedRevision: 7 });
     expect(said).toBe(`Run 3f2a9c1e, task task-id: Accepted by you; the worker could not confirm its check; model evidence unverified · your accept: declared, not verified (revision 8). Command ${String(sentAccept['commandId'])}`);

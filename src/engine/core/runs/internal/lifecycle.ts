@@ -198,7 +198,7 @@ export class RunLifecycleApplication {
         throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
       let decision = this.decisions ? await this.decisions.authorize(command, principal, run, replay) : undefined;
       if (!decision && command.action === 'resume' && isAiPrincipal(principal)) throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
-      const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined, now = counterSchema.parse(this.now());
+      const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined; let now = counterSchema.parse(this.now());
       const write = { ...withQuotaAnswer(command as typeof command & { choice?: 'wait' | 'next-candidate' }, this.quota), ...(decision ? { decision } : {}), actor: { id: principal.id, issuer: principal.issuer,
         subject: principal.subject, assurance: principal.assurance }, now, timeoutMs: this.timeoutMs };
       if (control) {
@@ -217,7 +217,7 @@ export class RunLifecycleApplication {
             throw new PolicyAuthorizationError('POLICY_DENIED');
           throw error;
         }
-        return { ...write, decision };
+        return { ...write, decision, now: now = counterSchema.parse(this.now()) }; // the time at the write, under the lock (expiry and audit)
       } : undefined;
       return await this.store.commitRunLifecycle(write, (store, snapshot) => {
         const cause = command.action === 'accept' ? snapshot.progress.find(task => task.taskId === command.taskId)?.acceptedCause : undefined, subject = { kind: 'run-lifecycle' as const, action: command.action, deciderClass: decision?.deciderClass ?? 'system',

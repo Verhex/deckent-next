@@ -74,12 +74,12 @@ async function decideTask(action: 'accept' | 'reject', values: ReadonlyMap<strin
   if (values.has('--layout-revision') || values.has('--generation')) throw usage(values.has('--layout-revision') ? '--layout-revision' : '--generation');
   if (!context.applyRunLifecycle) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const locale = commandLocale(context, values.get('--lang')), options = { env: context.env ?? process.env };
-  let attemptId = values.get('--attempt');
+  let attemptId = values.get('--attempt'), apply = context.applyRunLifecycle;
   // Owner 266 (Q8): the accept of an unconfirmed worker check shows the bound attempt's retained patch and asks in this same command, at a terminal
   // only. Without a Run read nothing is shown and the write carries no attempt, so the ledger refuses that accept (RUN_DECISION_ATTEMPT_STALE).
   const run = action === 'accept' && context.inspectRun ? (await context.inspectRun(context.root ?? process.cwd(), runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), options)).run : null;
   if (acceptsUncheckedTask(action, run?.tasks.find(value => value.id === taskId))) {
-    if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED');
+    if (cliMode(context, json).mode !== 'interactive' || !context.applyPersonRunLifecycle) throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED');
     // The write binds the revision shown: a Run that moved since the caller's read stops (the ledger's own conflict) before anything is shown.
     if (run!.revision !== Number(revision)) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
     const bound = await latestAttempt(context, scopeId, runId, taskId);
@@ -89,9 +89,11 @@ async function decideTask(action: 'accept' | 'reject', values: ReadonlyMap<strin
     const io = await menuIo(context, locale), yes = await io.ask({ title: t('cli.task.menu.decide.acceptTitle', { task: taskId }, locale), body: uncheckedAcceptLines(bound.attemptId, locale),
       options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
     if (yes !== 'yes') { io.print(t('cli.task.menu.left', {}, locale)); return 1; }
-    attemptId = bound.attemptId;
+    // Only this branch (the first read showed the unconfirmed check, its patch was shown, the person said yes) takes the person entry; every other
+    // accept takes the public one, which refuses an unconfirmed check that appeared after the first read.
+    attemptId = bound.attemptId; apply = context.applyPersonRunLifecycle;
   }
-  const result = await context.applyRunLifecycle(context.root ?? process.cwd(), runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId, scopeId, runId, taskId,
+  const result = await apply(context.root ?? process.cwd(), runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId, scopeId, runId, taskId,
     action, expectedRevision: Number(revision), ...(attemptId ? { attemptId } : {}) }), options);
   const task = taskFromDecisionReceipt(result?.lifecycle.run, taskId);
   emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}),

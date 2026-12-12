@@ -117,6 +117,9 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   inspectRunControl?: (root: string, query: RunQuery, options: ConfigLoadOptions, answerTaskId?: string | null, binding?: string) => ReturnType<RunQueryHandler>;
   deliverRunCancellation?: RunCancellationDeliveryHandler;
   applyRunLifecycle?: RunLifecycleHandler;
+  /** Owner 266: the person entry, used only for the accept of an unconfirmed worker check after its first read showed that state and its patch
+   * was shown and the person answered (`task accept`, the bare menu, the /runs card); every other lifecycle command takes `applyRunLifecycle`. */
+  applyPersonRunLifecycle?: RunLifecycleHandler;
   inspectWorkerTranscript?: WorkerTranscriptHandler;
   listApprovals?: (input: unknown) => Promise<unknown>;
   decideApproval?: (input: unknown) => Promise<unknown>;
