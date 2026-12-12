@@ -6,6 +6,7 @@
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -108,29 +109,46 @@ pub fn find<T>(program: &OsStr, folders: &[PathBuf], timeout: Duration, mut ask:
     Err(band)
 }
 
-/// The last folder whose service answered, only from a regular 0600 file of this user in a 0700 folder of this user; anything else is
-/// ignored (never trusted, never repaired).
+/// The preference folder, opened without following a link and only when it is a 0700 folder of this user. Reads and writes go through
+/// the opened folder (`/proc/self/fd/<n>/…`), so a folder replaced by a link after this check is never followed.
+fn private_folder(directory: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let uid = std::fs::metadata("/proc/self")?.uid();
+    let folder = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(directory)?;
+    let meta = folder.metadata()?;
+    if !(meta.is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o777 == 0o700) { return Err(std::io::ErrorKind::PermissionDenied.into()); }
+    let through = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+    Ok((folder, through))
+}
+
+/// The last folder whose service answered, only from a regular 0600 file of this user in a 0700 folder of this user (neither a link);
+/// anything else is ignored (never trusted, never repaired).
 pub fn read_last(directory: &Path) -> Option<PathBuf> {
     let uid = std::fs::metadata("/proc/self").ok()?.uid();
-    let owned = |path: &Path, mode: u32, file: bool| std::fs::symlink_metadata(path).ok()
-        .filter(|meta| meta.uid() == uid && meta.permissions().mode() & 0o777 == mode && if file { meta.is_file() } else { meta.is_dir() });
-    owned(directory, 0o700, false)?;
-    let path = directory.join(PREFERENCE);
-    owned(&path, 0o600, true)?;
+    let (_folder, through) = private_folder(directory).ok()?;
+    // Non-blocking: a FIFO in its place is opened at once (and refused below), never waited on.
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(through.join(PREFERENCE)).ok()?;
+    let meta = file.metadata().ok()?;
+    if !(meta.is_file() && meta.uid() == uid && meta.permissions().mode() & 0o777 == 0o600) { return None; }
     let mut text = String::new();
-    std::fs::File::open(&path).ok()?.take(4096).read_to_string(&mut text).ok()?;
+    file.take(4096).read_to_string(&mut text).ok()?;
     let folder = PathBuf::from(text.trim_end_matches('\n'));
     (folder.is_absolute() && !text.is_empty()).then_some(folder)
 }
 
-/// Records the folder whose service answered: the folder is created 0700, the file is written 0600 beside it and renamed into place.
+/// Records the folder whose service answered. The preference folder is created 0700 when missing; an existing one must be this user's
+/// 0700 folder and not a link, or nothing is written and the preference there stays as it was. The file is written 0600 beside the
+/// preference inside the opened folder and renamed into place.
 pub fn write_last(directory: &Path, folder: &Path) -> std::io::Result<()> {
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(directory)?;
     let text = folder.to_str().filter(|text| !text.contains('\n')).ok_or(std::io::ErrorKind::InvalidInput)?;
-    let staged = directory.join(format!(".{PREFERENCE}.{}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&staged)?;
+    if let Some(parent) = directory.parent() { std::fs::create_dir_all(parent)?; }
+    if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(directory) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists { return Err(error); }
+    }
+    let (_folder, through) = private_folder(directory)?;
+    let staged = through.join(format!(".{PREFERENCE}.{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&staged)?;
     file.write_all(format!("{text}\n").as_bytes()).and_then(|()| file.sync_all())
-        .and_then(|()| std::fs::rename(&staged, directory.join(PREFERENCE)))
+        .and_then(|()| std::fs::rename(&staged, through.join(PREFERENCE)))
         .inspect_err(|_| { let _ = std::fs::remove_file(&staged); })
 }
 
@@ -222,9 +240,21 @@ mod tests {
         std::fs::write(&file, "relative/project\n").unwrap();
         assert_eq!(read_last(&directory), None);
         assert!(write_last(&directory, Path::new("/a\nb")).is_err());
+        // A folder that is not this user's private folder (open to others, or a link to another folder) is never written: the preference
+        // there keeps its content, the link's target gets nothing, and nothing is left behind.
+        std::fs::write(&file, "/kept\n").unwrap();
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
-        write_last(&directory, Path::new("/p")).unwrap();
+        assert!(write_last(&directory, Path::new("/p")).is_err());
         assert_eq!(read_last(&directory), None);
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let linked = std::env::temp_dir().join(format!("dk-desktop-preference-{}-link", std::process::id()));
+        std::os::unix::fs::symlink(&directory, &linked).unwrap();
+        assert!(write_last(&linked, Path::new("/p")).is_err());
+        assert_eq!(read_last(&linked), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "/kept\n");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        assert_eq!(read_last(&directory), Some(PathBuf::from("/kept")));
+        std::fs::remove_file(&linked).unwrap();
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_dir(&directory).unwrap();
     }
