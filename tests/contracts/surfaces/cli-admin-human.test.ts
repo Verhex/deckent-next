@@ -447,12 +447,15 @@ it('paths: grouped tables with exists/missing for a person, the unchanged layout
   const json = io(f);
   expect(await main(['paths', '--json'], json.context)).toBe(0);
   expect(JSON.parse(json.out.text())).toEqual({ ...JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))), runtimeEndpoint: null });
-  // The machine-readable endpoint is the CLI's own resolver answer, and only for this installation (not --global).
-  const inspectAdminPaths = async () => ({ schemaVersion: 1 as const, runtimeSocket: '/tmp/dk-1000-x/s', mcp: null, headlessLogins: null, secretStore: { store: 'fixture', files: [], keyFile: null } });
-  for (const [argv, endpoint] of [[['paths', '--json'], '/tmp/dk-1000-x/s'], [['paths', '--global', '--json'], null]] as const) {
+  // The machine-readable endpoint is the CLI's own resolver answer, and only for this installation: --global never reads the project.
+  let reads = 0;
+  const inspectAdminPaths = async () => { reads += 1; return { schemaVersion: 1 as const, runtimeSocket: '/tmp/dk-1000-x/s', mcp: null, headlessLogins: null, secretStore: { store: 'fixture', files: [], keyFile: null } }; };
+  for (const [argv, endpoint, read] of [[['paths', '--json'], '/tmp/dk-1000-x/s', 1], [['paths', '--global', '--json'], null, 0], [['paths', '--global'], undefined, 0]] as const) {
     const resolved = io(f);
+    reads = 0;
     expect(await main([...argv], { ...resolved.context, inspectAdminPaths })).toBe(0);
-    expect(JSON.parse(resolved.out.text()).runtimeEndpoint).toBe(endpoint);
+    if (endpoint !== undefined) expect(JSON.parse(resolved.out.text()).runtimeEndpoint).toBe(endpoint);
+    expect(reads).toBe(read);
   }
 });
 
