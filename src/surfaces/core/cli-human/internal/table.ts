@@ -33,6 +33,11 @@ function cut(text: string, width: number, ellipsis: string): string {
   return kept + ellipsis;
 }
 
+/** Sanitize a record without shortening identifiers or collapsing the report's lines. */
+export function cliRecordText(text: string, known?: KnownSecretSnapshot): string {
+  return text.split('\n').map(line => redactForRecord(terminalSafeText(redactForRecord(line, known)), known)).join('\n');
+}
+
 /** A cell as shown: known secrets and credential patterns redacted over the whole value first, terminal controls removed, one line, bounded. */
 export function safeCell(value: unknown, known?: KnownSecretSnapshot): string {
   const text = value === null || value === undefined ? '' : String(value);

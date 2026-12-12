@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
+import { projectResultBrief, queueTicketCommandIds } from '#engine/index.js';
 import { ErrorRegistry, clearConfigCache } from '#platform/index.js';
 import { CLI_CATALOG } from '#surfaces/core/cli-kit/index.js';
 import { TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
@@ -25,8 +26,10 @@ async function project(config: Record<string, unknown> = {}) {
 }
 async function run(argv: string[], handlers: Record<string, unknown>, root: string, env: Record<string, string> = {}) {
   const out: string[] = [], err: string[] = [];
+  const stdout = handlers['stdout'] as { isTTY?: boolean; write?(value: string): unknown } | undefined;
   const code = await main(argv, { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h'), NO_COLOR: '1', ...env }, initialize() {},
-    stdout: { write(value: string) { out.push(value); } }, stderr: { write(value: string) { err.push(value); } }, ...handlers } as never);
+    stderr: { write(value: string) { err.push(value); } }, ...handlers,
+    stdout: { ...stdout, write(value: string) { out.push(value); return stdout?.write?.(value); } } } as never);
   return { code, text: out.join(''), err: err.join('') };
 }
 
@@ -159,6 +162,15 @@ it('the TTY pick: read scope rule (configured default named), Run card from the 
 });
 
 it('bare `deckent task` off a person terminal (pipe, agent, --json) is never asked: the four groups and the missing argument, exit-2 code', async () => {
+  const root = await project();
+  const delivery = ['task', 'deliver', '--run', LONG];
+  const forbidden = vi.fn();
+  const handlers = { inspectRun: forbidden, prepareWorkspaceIntegration: forbidden };
+  expect.soft(JSON.parse((await run([...delivery, '--json'], handlers, root)).err)).toMatchObject({ code: 'DELIVERY_INTERACTIVE_REQUIRED' });
+  for (const args of [['task', 'deliver'], [...delivery, '--yes'], [...delivery, '--run', OTHER], [...delivery, '--no-color', '--no-color']]) {
+    expect.soft((await run(args, handlers, root)).code).toBe(2);
+  }
+  expect(forbidden).not.toHaveBeenCalled();
   const tty = { isTTY: true, setRawMode() {}, on() {}, off() {} };
   const contexts = [{ env: { NO_COLOR: '1' } }, { env: { NO_COLOR: '1', CLAUDECODE: '1' }, stdin: tty, stdout: { isTTY: true, write() {} } }];
   for (const [index, context] of contexts.entries()) {
@@ -308,17 +320,19 @@ it('accept: the revision is read before the card; declining writes nothing; a st
 });
 
 function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[];
-  verification?: { required: boolean; kind: string }; verificationRuns?: { runId: string; taskId: string }[]; capped?: number; summary?: boolean; workingTree?: boolean } = {}) {
+  verification?: { required: boolean; kind: string }; verificationRuns?: { runId: string; taskId: string }[]; capped?: number; summary?: boolean; workingTree?: boolean; drift?: boolean; lastReadFails?: boolean } = {}) {
   const deliverView = { operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', commandId: 'd', title: 'Add the file', resource: 'refs/deckent/delivery/x',
     from: 'base', to: 'cand', files: ['src/a.ts'], added: 1, removed: 0 };
-  const preview = { target: { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, identity: {}, files: [{ path: 'src/a.ts', added: 1, removed: 0 }], added: 1, removed: 0,
+  const preview = { target: { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', generation: 1, layoutRevision: 'l' }, diffs: [{ path: 'src/a.ts', lines: ['+first preview'], hidden: 0, unavailable: null }], files: [{ path: 'src/a.ts', added: 1, removed: 0 }], added: 1, removed: 0,
     source: 'src', base: 'base', proposal: 'p', outOfScope: [], adoptionTargets: options.targets ?? [], verification: options.verification ?? null, ...(options.queue ? { queueTarget: 'refs/heads/main' } : {}),
     ...(options.summary ? { summary: deliverySummaryFixture() } : {}), ...(options.workingTree ? { workingTree: true as const } : {}) };
   const refuse = () => Object.assign(new Error('declined'), { code: 'DELIVERY_CONFIRMATION_DECLINED' });
   return {
+    async assertAvailable() {},
     async preview() { log.push('preview'); return preview; },
-    async deliver(_p: unknown, _ids: unknown, answer: (view: unknown) => Promise<boolean>) {
-      if (!await answer(deliverView)) throw refuse();
+    async deliver(p: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) {
+      expect(p).toBe(preview);
+      if (!await answer({ ...deliverView, commandId: ids.delivery, from: options.drift ? 'new-base' : 'base' })) throw refuse();
       log.push('delivered'); return { ref: deliverView.resource, commit: 'c0ffee'.repeat(7).slice(0, 40), commandId: 'cli-delivery' };
     },
     async adopt(_p: unknown, _d: unknown, targetRef: string, commandId: string, answer: (view: unknown) => Promise<boolean>, _run?: string, send?: { kind?: string }) {
@@ -331,7 +345,7 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       async prepareCurrent(_t: unknown, commandId: string) { log.push('enqueued'); return { commandId, state: options.queue?.state ?? 'awaiting-confirmation', target: { kind: 'git-ref', id: 'refs/heads/main' },
         display: { labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.next.prepare-current' }, basis: null,
         position: 1, outcome: options.queue?.outcome ?? null, reason: null, responsibility: 'human', nextAction: 'confirm-batch' }; },
-      async reattempt() { return false; }, async inspect() { return null; },
+      async reattempt() { return false; }, async inspect() { if (options.lastReadFails) throw Object.assign(new Error('offline'), { code: 'RUNTIME_SERVICE_TRANSPORT' }); return null; },
       async confirm(_s: string, commandId: string, ask: (view: unknown, summaries: readonly unknown[]) => Promise<boolean>) { if (!await ask({ operation: 'publish', target: { kind: 'git-ref', id: 'refs/heads/main' }, display: { labelKey: 'queue.git.target' }, digest: 'd'.repeat(64),
         expiresAt: 0, items: [] }, options.summary ? [deliverySummaryFixture()] : [])) throw refuse(); log.push('confirmed');
         const state = options.queue?.item;
@@ -351,69 +365,86 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
       .catch((error: { code?: string }) => { log.push(`error:${error.code}`); });
     return { status: status ?? 0, log, printed, cards: script.cards };
   };
+  // A confirmed send can still lose its reply when the output filter prevents printing the exact command.
+  const printed: string[] = [], port = fakePort([]);
+  const uncertain = { ...port, async deliver(...args: Parameters<typeof port.deliver>) {
+    await port.deliver(...args);
+    throw ErrorRegistry.createError('ATTEMPT_STORE_READ_UNAVAILABLE');
+  } };
+  await expect(taskMenu(delivering as never, ioFor(scripted(['deliver', 'yes']).ask, printed,
+    { deliveryPort: uncertain, canPrintExactCommand: () => false }) as never, target)).rejects.toMatchObject({ code: 'ATTEMPT_STORE_READ_UNAVAILABLE' });
+  expect(printed.join(' ')).toContain('original candidate (C)');
+  expect(printed.join(' ')).not.toMatch(/deckent task deliver|integration-deliver|command below/u);
   // Preview card declined: nothing prepared.
   expect.soft(await run(['deliver', 'no', 'exit'])).toMatchObject({ status: 1, log: ['preview'] });
-  expect(await run(['deliver', 'deliver', 'yes', 'no', 'exit'], { targets: ['refs/heads/main'] }))
+  expect(await run(['deliver', 'yes', 'no', 'exit'], { targets: ['refs/heads/main'] }))
     .toMatchObject({ status: 0, log: ['preview', 'delivered'] });
   const required = { targets: ['refs/heads/main'], verification: { required: true, kind: 'review' } };
-  const missing = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'exit'], required);
+  const missing = await run(['deliver', 'yes', 'ref:refs/heads/main', 'exit'], required);
   expect.soft(missing.status).toBe(1);
   expect(missing.log).toEqual(['preview', 'delivered', 'verification-runs']);
-  expect(missing.cards).toHaveLength(5);
-  expect(missing.printed).toEqual([
+  expect(missing.cards).toHaveLength(3);
+  expect(missing.printed.slice(1)).toEqual([
     'Delivered commit c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff at refs/deckent/delivery/x. Source HEAD, index and working files are unchanged.',
+    'Delivery receipt cli-delivery.',
     'Adoption needs an accepted review Run on this commit; none exists yet. Delivered, not adopted (--delivery-command-id cli-delivery).',
   ]);
   // A capped search never says that none exists; with candidates the card says the search stopped at its limit; the chosen Run's adoption carries the listed kind.
-  const cappedNone = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'exit'], { ...required, capped: 200 });
-  expect(cappedNone.printed[1]).toBe('Adoption needs an accepted review Run on this commit; none was found before the search stopped at its limit of 200 Runs of this scope, and one may still exist (name it with --verification-run). Delivered, not adopted (--delivery-command-id cli-delivery).');
-  const cappedPick = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'run:review-run', 'yes', 'exit'],
+  const cappedNone = await run(['deliver', 'yes', 'ref:refs/heads/main', 'exit'], { ...required, capped: 200 });
+  expect(cappedNone.printed[3]).toBe('Adoption needs an accepted review Run on this commit; none was found before the search stopped at its limit of 200 Runs of this scope, and one may still exist (name it with --verification-run). Delivered, not adopted (--delivery-command-id cli-delivery).');
+  const cappedPick = await run(['deliver', 'yes', 'ref:refs/heads/main', 'run:review-run', 'yes', 'exit'],
     { ...required, capped: 200, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });
-  expect(cappedPick.cards[4]!.body).toEqual(['The search stopped at its limit of 200 Runs of this scope; more accepted Runs of kind review may exist in the scope and are not listed here.']);
+  expect(cappedPick.cards[3]!.body).toEqual(['The search stopped at its limit of 200 Runs of this scope; more accepted Runs of kind review may exist in the scope and are not listed here.']);
   expect(cappedPick.log).toEqual(['preview', 'delivered', 'verification-runs', 'adopt-kind:review', 'adopted:refs/heads/main']);
-  const unselected = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', null, null],
+  const unselected = await run(['deliver', 'yes', 'ref:refs/heads/main', null, null],
     { ...required, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });
-  expect(unselected.cards[4]).toMatchObject({ title: 'Which accepted review Run verifies this commit?',
+  expect(unselected.cards[3]).toMatchObject({ title: 'Which accepted review Run verifies this commit?',
     options: [{ id: 'run:review-run', label: 'Run review-run · task review-task' }] });
   expect(unselected.log).toEqual(['preview', 'delivered', 'verification-runs']);
-  expect(unselected.printed).toEqual([missing.printed[0],
+  expect(unselected.printed.slice(1)).toEqual([missing.printed[1], missing.printed[2],
     'Delivered, not adopted. Adopt later in /deliver (it lists delivered results), or: deckent task integration-adopt --scope <scope> --run <run> --target refs/heads/<branch>']);
   expect.soft(unselected.status).toBe(1);
-  const laterSuccess = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'deliver', 'deliver', 'yes', 'no', 'exit'], required);
-  expect.soft(laterSuccess.status).toBe(1);
-  expect(laterSuccess.log).toEqual(['preview', 'delivered', 'verification-runs', 'preview', 'delivered']);
+  // The menu exits after a delivery, even when the Run projection has not caught up yet.
+  const repeatedChoice = await run(['deliver', 'yes', 'deliver', 'yes']);
+  expect(repeatedChoice.log).toEqual(['preview', 'delivered']);
+  expect(repeatedChoice.cards).toHaveLength(2);
+  expect(repeatedChoice.cards[1]).toMatchObject({ explicitDecision: true, diffBody: ['src/a.ts', '+first preview'] });
+  expect(await run(['deliver', null])).toMatchObject({ status: 1, log: ['preview'] });
   // Delivery confirmation card (the port's exact card) declined: the port refuses, nothing delivered.
-  const declined = await run(['deliver', 'deliver', 'no']);
+  const declined = await run(['deliver', 'yes', 'no'], { drift: true });
   expect(declined.log).toEqual(['preview', 'error:DELIVERY_CONFIRMATION_DECLINED']);
   expect(declined.cards[2]!.body).toContain('Write refs/deckent/delivery/x?');
   // Delivered; the adoption card is declined: the branch does not move.
-  const adoptDeclined = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'no'], { targets: ['refs/heads/main'] });
+  const adoptDeclined = await run(['deliver', 'yes', 'ref:refs/heads/main', 'no'], { targets: ['refs/heads/main'] });
   expect(adoptDeclined.log).toEqual(['preview', 'delivered', 'error:DELIVERY_CONFIRMATION_DECLINED']);
-  expect(adoptDeclined.cards[4]!.body).toContain('Move refs/heads/main to this commit?');
+  expect(adoptDeclined.cards[3]!.body).toContain('Move refs/heads/main to this commit?');
   // Delivered and adopted, each after its own yes.
-  const adopted = await run(['deliver', 'deliver', 'yes', 'ref:refs/heads/main', 'yes', 'exit'], { targets: ['refs/heads/main'] });
+  const adopted = await run(['deliver', 'yes', 'ref:refs/heads/main', 'yes', 'exit'], { targets: ['refs/heads/main'] });
   expect(adopted.log).toEqual(['preview', 'delivered', 'adopted:refs/heads/main']);
   expect(adopted.printed.join('\n')).toContain('Delivered commit');
-  const files = await run(['deliver', 'deliver', 'yes', 'exit'], { workingTree: true, targets: ['refs/heads/main'] });
+  const files = await run(['deliver', 'yes', 'exit'], { workingTree: true, targets: ['refs/heads/main'] });
   expect(files.log).toEqual(['preview', 'delivered']); expect(files.printed.join('\n')).toContain('Written into your files. No commit was made; index and branches are unchanged.');
   expect(files.cards.some(card => card.title.startsWith('Adopt'))).toBe(false);
   // A queue target: enqueue, then the exact batch card; declining it publishes nothing.
-  const queued = await run(['deliver', 'deliver', 'no'], { queue: {} });
+  const queued = await run(['deliver', 'yes', 'no'], { queue: {} });
   for (const [state, outcome, status] of [
     ['queued', undefined, 1], ['reconciling', undefined, 1], ['settled', 'verification-failed', 1],
     ['settled', 'adopted', 0], ['settled', 're-prepared+adopted', 0],
   ] as const) {
-    expect.soft(await run(['deliver', 'deliver', 'exit'], { queue: { state, ...(outcome ? { outcome } : {}) } }), `${state}/${outcome}`).toMatchObject({ status, log: ['preview', 'enqueued'] });
+    expect.soft(await run(['deliver', 'yes', 'exit'], { queue: { state, ...(outcome ? { outcome } : {}) } }), `${state}/${outcome}`).toMatchObject({ status, log: ['preview', 'enqueued'] });
   }
-  for (const [item, status] of [['settled', 0], ['refused', 1], ['unknown', 1]] as const) {
-    expect.soft(await run(['deliver', 'deliver', 'yes', 'exit'], { queue: { item } }), item).toMatchObject({ status, log: ['preview', 'enqueued', 'confirmed'] });
+  for (const item of ['settled', 'refused', 'unknown'] as const) {
+    expect.soft(await run(['deliver', 'yes', 'yes'], { queue: { item } }), item).toMatchObject({ status: 1, log: ['preview', 'enqueued', 'confirmed'] });
   }
+  const disconnected = await run(['deliver', 'yes', 'yes'], { queue: { item: 'settled' }, lastReadFails: true });
+  expect(disconnected.log).toEqual(['preview', 'enqueued', 'confirmed', 'error:RUNTIME_SERVICE_TRANSPORT']);
+  expect(disconnected.printed.join('\n')).toContain('settled (published)');
   expect(queued.log).toEqual(['preview', 'enqueued', 'error:DELIVERY_CONFIRMATION_DECLINED']);
   expect(queued.printed.join('\n')).toContain('Awaiting human confirmation');
   expect(queued.cards[2]!.body).toContain('Write refs/heads/main?');
   // alpha.53 A3: the same flow with summaries: the preview card names claim/acceptance/risk (files stay its own), the status carries the ticket summary,
   // and the exact batch card keeps its title with the summary block first in its body (no shadow line).
-  const summarized = await run(['deliver', 'deliver', 'no'], { queue: {}, summary: true });
+  const summarized = await run(['deliver', 'yes', 'no'], { queue: {}, summary: true });
   const previewBody = summarized.cards[1]!.body.join('\n');
   expect(previewBody).toContain("Worker's own report (a claim, not checked): Banner fixed."); expect(previewBody).not.toContain('Work: Login banner fix');
   expect(summarized.printed.join('\n')).toMatch(/Work: Login banner fix[\s\S]*Awaiting human confirmation/u);
@@ -492,8 +523,221 @@ it('BeUser M-33: setting a result aside or bringing it back is the person\'s ter
 });
 
 it('D1 CLI prints each delivery kind truthfully and a denied adoption of delivered files stays exit 78', async () => {
+  const directRoot = await project(), identity = { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', generation: 1, layoutRevision: 'l' };
+  const task = { phase: 'accepted', resultBrief: brief('awaiting-delivery'), taskBrief: { task: 'Ship one file' } };
+  const prepare = vi.fn<(root: string, command: { commandId: string }) => Promise<object>>(async () => ({}));
+  const askedScopes: string[] = [], deliveries: unknown[] = [];
+  let scopes = ['s'], tasks = [task], runIds = [LONG], settled: Record<string, unknown> | undefined;
+  let witness = true, failAfterYes = false;
+  const human = await import('#surfaces/core/cli-human/index.js');
+  const tty = { stdin: { isTTY: true, setRawMode() {} }, stdout: { isTTY: true, write() {} } };
+  const host = { ...tty, configChoiceSources: () => ({ list: async () => scopes.map(value => ({ value })) }),
+    inspectSurfaceRunIds: async (_root: string, scope: string) => { askedScopes.push(scope); return runIds; },
+    inspectRun: async () => ({ run: view(settled ? [settled] : tasks) }),
+    inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }),
+    previewWorkspacePatch: async () => patchResult('after\n'),
+    checkWorkspaceIntegration: async () => ({ scope: { status: 'unscoped' }, observation: { head: 'base', source: 'source' }, proposal: 'p' }),
+    prepareWorkspaceIntegration: prepare, renderUnifiedDiff: unifiedDiff,
+    interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({
+      async assertAvailable() { if (!witness) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); },
+      async deliver(_root: string, command: { identity: unknown; commandId: string; integrationCommandId: string }) {
+        if (!await answer({ operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', from: 'base', files: ['src/a.ts'], commandId: command.commandId })) {
+          throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+        }
+        if (failAfterYes) throw ErrorRegistry.createError('ATTEMPT_STORE_READ_UNAVAILABLE');
+        deliveries.push(command);
+        settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'delivered', application: 'reference-only', commandId: command.commandId, commit: 'c', targetRef: 'ref' } } };
+        return { plan: { ref: 'ref', commit: 'c' } };
+      },
+    }) };
+  const direct = ['task', 'deliver', '--run', LONG.slice(0, 8)];
+  const ask = vi.spyOn(human, 'askCliCard').mockResolvedValue(null);
+  try {
+    for (const env of [{ AI_AGENT: '1' }, { CI: 'true' }, { TERM: 'dumb' }]) {
+      expect((await run(direct, host, directRoot, env)).err).toContain('DELIVERY_INTERACTIVE_REQUIRED');
+    }
+    expect(ask).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    tasks = [task, { ...task, id: 'other' } as typeof task];
+    scopes = ['s', 'other-scope'];
+    ask.mockResolvedValueOnce('s').mockResolvedValueOnce(null);
+    expect((await run(direct, host, directRoot)).code).toBe(1);
+    expect(ask.mock.calls[1]![0].options.map(option => option.id)).toEqual(['t', 'other']);
+    expect(askedScopes).toEqual(['s']);
+    expect(prepare).not.toHaveBeenCalled();
+    runIds = [LONG, `${LONG.slice(0, 8)}-${OTHER}`];
+    const ambiguous = await run([...direct, '--scope', 's'], host, directRoot);
+    expect(ambiguous.code).toBe(2);
+    expect(ambiguous.err).toContain('CLI_ID_AMBIGUOUS');
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(prepare).not.toHaveBeenCalled();
+    runIds = [LONG];
+    expect((await run([...direct, '--scope', 's', '--task', 'wrong'], host, directRoot)).err).toContain('ATTEMPT_NOT_FOUND');
+    scopes = ['s']; tasks = [task];
+    ask.mockClear().mockResolvedValueOnce('yes');
+    expect((await run(direct, host, directRoot)).code).toBe(0);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0]![0]).toMatchObject({ explicitDecision: true, body: expect.arrayContaining([expect.stringContaining(`Scope s · Run ${LONG} · task t · attempt att`)]), diffBody: expect.arrayContaining(['+after']) });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(deliveries).toEqual([expect.objectContaining({ identity, integrationCommandId: expect.stringMatching(/^cli-candidate-/) })]);
+    ask.mockClear();
+    expect((await run(direct, host, directRoot)).code).toBe(0);
+    expect(ask).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(deliveries).toHaveLength(1);
+    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+      state: 'delivering', commit: null, commandId: 'open-d', receipts: [{ state: 'integrated', commit: null, commandId: 'ready-c' }],
+    }, { deliveryOutlook: 'awaiting-delivery' }) };
+    for (const lang of ['en', 'tr']) {
+      const pending = await run([...direct, '--lang', lang], host, directRoot);
+      expect(pending.code).toBe(1);
+      expect.soft(pending.text).not.toContain('deckent task integration-deliver');
+      expect.soft(pending.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
+    }
+    settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'delivering', commandId: 'open-d',
+      receipts: [{ state: 'integrated', commandId: 'ready-c' }, { state: 'integrated', commandId: 'other-c' }] } } };
+    const multipleCandidates = await run(direct, host, directRoot);
+    expect(multipleCandidates.code).toBe(1);
+    expect.soft(multipleCandidates.text).not.toContain('deckent task integration-deliver');
+    for (const commandId of [null, '[REDACTED]', 'token=fixture-synthetic-value', 'open-\u0085d', ' open-d']) {
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state: 'delivering', commit: null, commandId, receipts: [{ state: 'integrated', commit: null, commandId: 'ready-c' }],
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      for (const lang of ['en', 'tr']) {
+        const unavailableCommand = await run([...direct, '--lang', lang], host, directRoot);
+        expect.soft(unavailableCommand.code).toBe(1);
+        expect.soft(unavailableCommand.text).not.toContain('deckent task integration-deliver');
+        expect.soft(unavailableCommand.text).not.toContain('fixture-synthetic-value');
+        expect.soft(unavailableCommand.text).not.toMatch(/angle brackets|< > ile gösterilen/u);
+        expect.soft(unavailableCommand.text).not.toContain('deckent task deliver');
+        expect.soft(unavailableCommand.text).toContain(lang === 'en' ? 'original candidate (C)' : 'özgün aday (C)');
+        expect.soft(unavailableCommand.text).toContain('deckent queue');
+      }
+    }
+    const queued = queueTicketCommandIds('s', 'ticket');
+    expect(queued.delivery).toMatch(/^queue-delivery-[0-9a-f]{64}$/u);
+    for (const [commandId, queueFormat] of [[queued.delivery, true], ['queue-delivery-manual', false],
+      [queued.delivery + 'a', false], [queued.delivery.replace(/.$/u, 'A'), false]] as const) {
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state: 'delivering', commit: null, commandId, receipts: [{ state: 'integrated', commit: null, commandId: 'ready-c' }],
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      for (const lang of ['en', 'tr']) {
+        const result = await run([...direct, '--lang', lang], host, directRoot);
+        expect.soft(result.code).toBe(1);
+        expect.soft(result.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
+        expect.soft(result.text.includes('inspect_delivery_queue')).toBe(queueFormat);
+        expect.soft(result.text).not.toContain('deckent task integration-deliver');
+      }
+    }
+    expect(ask).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(deliveries).toHaveLength(1);
+    settled = undefined;
+    const interrupted = new AbortController();
+    ask.mockImplementationOnce(async () => { interrupted.abort(); return 'yes'; });
+    expect((await run(direct, { ...host, signal: interrupted.signal }, directRoot)).code).toBe(1);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(deliveries).toHaveLength(1);
+
+    const now = performance.now();
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      ask.mockImplementationOnce(async () => { clock.mockReturnValue(now + 86_400_000); return 'yes'; });
+      expect((await run(direct, host, directRoot)).code).toBe(1);
+    } finally { clock.mockRestore(); }
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(deliveries).toHaveLength(1);
+
+    ask.mockImplementationOnce(async () => { witness = false; return 'yes'; });
+    expect((await run(direct, host, directRoot)).err).toContain('DELIVERY_INTERACTIVE_REQUIRED');
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(deliveries).toHaveLength(1);
+    witness = true;
+
+    ask.mockClear();
+    const stale = await run(direct, { ...host, async checkWorkspaceIntegration() {
+      witness = false;
+      throw ErrorRegistry.createError('PATCH_BASE_ADVANCED');
+    } }, directRoot);
+    expect.soft(stale.err).toContain('PATCH_BASE_ADVANCED');
+    expect(ask).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    witness = true;
+
+    failAfterYes = true;
+    ask.mockResolvedValueOnce('yes');
+    const uncertain = await run(direct, host, directRoot);
+    expect(uncertain.err).toContain('ATTEMPT_STORE_READ_UNAVAILABLE');
+    expect.soft(uncertain.text).toMatch(/Candidate cli-candidate-[a-f0-9-]+\b.*command below/u);
+    expect.soft(uncertain.text).toMatch(new RegExp(`deckent task integration-deliver --scope s --run ${LONG} --task t --attempt att --generation 1 --layout-revision l --command-id cli-delivery-[a-f0-9-]+ --candidate-command-id cli-candidate-[a-f0-9-]+`, 'u'));
+    expect(deliveries).toHaveLength(1);
+
+    ask.mockClear();
+    for (const state of ['integrated', 'integrating', 'delivered'] as const) {
+      const completed = { state: 'integrated', commandId: 'open-\u0085c', commit: null } as const;
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state, commandId: state === 'integrating' ? 'unfinished-c' : state === 'delivered' ? 'open-\u0085d' : completed.commandId,
+        commit: state === 'delivered' ? 'c' : null, receipts: [completed],
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      const blocked = await run(direct, host, directRoot);
+      expect.soft(blocked.code).toBe(1);
+      expect.soft(blocked.text).toContain('original');
+      expect.soft(blocked.text).not.toContain('[REDACTED]');
+    }
+    expect.soft(ask).not.toHaveBeenCalled();
+    settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'integrated', commandId: 'token=fixture-synthetic-value' } } };
+    const maskedUncertain = await run(direct, host, directRoot);
+    expect.soft(ask).not.toHaveBeenCalled();
+    expect.soft(maskedUncertain.code).toBe(1);
+    expect.soft(maskedUncertain.text).not.toMatch(/task deliver|integration-deliver|fixture-synthetic-value|angle brackets|command below/u);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(deliveries).toHaveLength(1);
+
+    failAfterYes = false;
+    settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'integrating', commandId: 'unfinished-c',
+      receipts: [{ state: 'integrated', commandId: 'completed-c' }] } } };
+    ask.mockClear().mockResolvedValueOnce('exit');
+    expect((await run(['task', '--scope', 's', '--run', LONG, '--task', 't'], host, directRoot)).code).toBe(0);
+    expect.soft(ask.mock.calls[0]?.[0].options.map(option => option.id)).toContain('deliver');
+    ask.mockResolvedValueOnce('yes');
+    expect.soft((await run(direct, host, directRoot)).code).toBe(0);
+    expect.soft(prepare).toHaveBeenCalledTimes(2);
+    expect.soft(deliveries.at(-1)).toMatchObject({ integrationCommandId: 'completed-c' });
+
+    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+      state: 'integrated', commandId: 'ready-c', commit: null,
+    }, { deliveryOutlook: 'awaiting-delivery' }) };
+    ask.mockResolvedValueOnce('yes');
+    expect.soft((await run(direct, host, directRoot)).code).toBe(0);
+    expect.soft(deliveries.at(-1)).toMatchObject({ integrationCommandId: 'ready-c' });
+
+    settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'integrating', commandId: 'unfinished-c1', receipts: [] } } };
+    ask.mockClear().mockResolvedValueOnce('yes');
+    expect.soft((await run(direct, host, directRoot)).code).toBe(0);
+    const newCandidate = prepare.mock.lastCall?.[1];
+    expect.soft(prepare).toHaveBeenCalledTimes(3);
+    expect.soft(newCandidate?.commandId).toMatch(/^cli-candidate-/u);
+    expect.soft(deliveries).toHaveLength(4);
+    expect.soft(deliveries.at(-1)).toMatchObject({ integrationCommandId: newCandidate?.commandId });
+  } finally { ask.mockRestore(); }
   const root = await project(), args = ['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', 'd', '--candidate-command-id', 'c'];
   let attempts = 0;
+  for (const [commandId, lang] of [['queue-delivery-manual', 'en'], ['queue-delivery-' + 'a'.repeat(64), 'tr']]) {
+    const reserved = ['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', commandId!, '--candidate-command-id', 'c', '--lang', lang!, '--json'];
+    const refused = await run(reserved, {
+      async deliverWorkspaceIntegration() { throw ErrorRegistry.createError('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED'); },
+    }, root);
+    expect.soft(refused.code).toBe(2);
+    expect.soft(refused.err).toContain('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED');
+    expect.soft(refused.err).toContain(lang === 'en' ? 'reserved for the queue' : 'kuyruk için ayrılmıştır');
+    expect.soft(refused.err).toContain(lang === 'en' ? 'only for a new personal delivery that has never been submitted' : 'yalnızca henüz gönderilmemiş yeni bir kişisel teslim için');
+    expect.soft(refused.err).toContain(lang === 'en' ? 'stop and keep the original candidate and delivery IDs' : 'durun ve özgün aday ve teslim kimliklerini koruyun');
+    const reconcile = vi.fn(async () => ({ status: 'reference-delivered', plan: { ref: 'ref', commit: 'c' } }));
+    const replay = await run(reserved, { deliverWorkspaceIntegration: reconcile }, root);
+    expect.soft(replay.code).toBe(0);
+    expect.soft(reconcile).toHaveBeenCalledExactlyOnceWith(root, { schemaVersion: 1, commandId, integrationCommandId: 'c',
+      identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } }, expect.anything());
+  }
   for (const command of ["chmod go-w -- '/project/.git'", '']) {
     const warning = { path: '/project/.git', command, before: '0775', after: '0755' };
     for (const env of [{}, { AI_AGENT: '1' }]) {

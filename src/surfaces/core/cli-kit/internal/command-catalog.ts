@@ -117,6 +117,7 @@ export const CLI_CATALOG = [
     action('reject', 'work', 'cli.help.action.reject', 'cli.help.task', { requires: [...TASK, '--command-id <id>', '--expected-revision <n>'] }),
     action('patch-prepare', 'work', 'cli.help.action.patch-prepare', 'cli.help.task', { requires: [...TASK, ...ATTEMPT] }),
     action('patch-preview', 'work', 'cli.help.action.patch-preview', 'cli.help.task', { requires: TASK, picks: true }),
+    action('deliver', 'work', 'cli.help.action.task.deliver', 'cli.help.task', { requires: ['--run <id>'] }),
     action('integration-check', 'work', 'cli.help.action.integration-check', 'cli.help.task', { requires: [...TASK, ...ATTEMPT] }),
     action('integration-prepare', 'work', 'cli.help.action.integration-prepare', 'cli.help.task', { requires: [...TASK, ...ATTEMPT, '--command-id <id>', '--proposal <code>'] }),
     action('integration-inspect', 'work', 'cli.help.action.integration-inspect', 'cli.help.task'),

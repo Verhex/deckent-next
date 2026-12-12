@@ -333,17 +333,31 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
       await expect(prepareConfiguredWorkspaceIntegration(f.project, { ...command, commandId: 'bad', replacesCommandId: 'missing' }, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     } finally { await paused.stop(); }
   });
-  it('reconciles real SIGKILL after Git publication before ledger settlement without reapplying or moving newer HEAD', async () => {
+  it('reconciles a legacy reserved delivery ID after SIGKILL after publication, without reapplying or moving newer HEAD', async () => {
     const f = await readyDeliveryFixture(); await prepareConfiguredWorkspaceIntegration(f.project, f.command, f.options);
-    const command = { schemaVersion: 1 as const, commandId: 'interrupted-delivery', identity: f.identity, integrationCommandId: 'candidate' };
+    const command = { schemaVersion: 1 as const, commandId: 'queue-delivery-manual', identity: f.identity, integrationCommandId: 'candidate' };
+    const deliver = (integrationCommandId = command.integrationCommandId) => f.cli('integration-deliver',
+      ['--command-id', command.commandId, '--candidate-command-id', integrationCommandId]);
+    await expect(deliver()).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED') });
+    expect(await f.runtime.store.loadDelivery(command)).toBeNull();
+    // The trusted test broker publishes under the ID accepted by the old CLI, then the child dies before closing the receipt.
     const paused = await pausedWriter(f, 'delivery', command); await paused.stop();
     expect(paused.child.signalCode).toBe('SIGKILL');
-    const db = new DatabaseSync(productResourcePath(f.runtime.layout, 'ledger'));
-    expect(db.prepare('SELECT delivered FROM workspace_deliveries WHERE command_id=?').get(command.commandId)?.delivered).toBe(0); db.close();
+    const before = await f.runtime.store.loadDelivery(command);
+    expect(before).toMatchObject({ delivered: false, intent: { command, plan: paused.marker } });
+    await expect(deliver('different-candidate')).rejects.toMatchObject({ stderr: expect.stringContaining('PATCH_CONFLICT') });
+    await f.git('update-ref', '-d', paused.marker.ref, paused.marker.commit);
+    await expect(deliver()).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED') });
+    expect(await f.runtime.store.loadDelivery(command)).toEqual(before);
+    await expect(f.git('rev-parse', '--verify', paused.marker.ref)).rejects.toBeDefined();
+    await f.git('update-ref', paused.marker.ref, paused.marker.commit);
     await f.git('commit', '--allow-empty', '-m', 'owner moves after publication'); const head = await f.git('rev-parse', 'HEAD');
-    const result = await confirmedDelivery(f.project, command, f.options);
+    const refs = await f.git('for-each-ref', '--format=%(refname) %(objectname)');
+    const result = await deliver() as unknown as Awaited<ReturnType<typeof deliverConfiguredWorkspaceIntegration>>;
+    expect(result.command).toEqual(command);
     expect(result.plan).toEqual(paused.marker); expect(await f.git('rev-parse', 'HEAD')).toBe(head);
-    expect(await f.git('rev-parse', result.plan.ref)).toBe(result.plan.commit);
+    expect(await f.git('for-each-ref', '--format=%(refname) %(objectname)')).toBe(refs);
+    expect(await f.runtime.store.loadDelivery(command)).toEqual({ ...before, delivered: true });
     expect(await deliverConfiguredWorkspaceIntegration(f.project, command, f.options)).toEqual(result);
   });
   it('rejects drift and atomically refuses a changed HEAD at publication', async () => {

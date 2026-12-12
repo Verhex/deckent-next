@@ -77,8 +77,8 @@ sys.stdout.write(json.dumps({'status': status, 'output': out.decode('utf8', 'rep
 export type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next']
   | readonly [wait: string, keys: string, fresh: 'fresh' | 'next', write: readonly [path: string, text: string]];
 /** Runs `node <program> <mode>` on its own controlling PTY in `project` and types the steps (see DRIVER). */
-export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty') {
-  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin],
+export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty', untilExit = false) {
+  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin, ...(untilExit ? ['until-exit'] : [])],
     { cwd: project, env: { ...process.env, ...env }, timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
   const result = JSON.parse(stdout) as { status?: number | string; timeout?: string; output: string };
   if (result.timeout) throw new Error(`waited for ${JSON.stringify(result.timeout)}\n${result.output.slice(-6000)}`);

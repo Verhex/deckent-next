@@ -52,7 +52,7 @@ Execute work:
       [--scope <id>] [--id <id>]
   task        Execute, evaluate and deliver Tasks
       inspect | execute | evaluate | accept | reject | patch-prepare |
-      patch-preview | integration-check | integration-prepare |
+      patch-preview | deliver | integration-check | integration-prepare |
       integration-inspect | integration-queue-enqueue | integration-queue-list |
       integration-queue-inspect | integration-queue-confirm |
       integration-queue-rollback | integration-deliver | integration-adopt |

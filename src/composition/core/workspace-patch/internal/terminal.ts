@@ -1,11 +1,17 @@
 import { resolve } from 'node:path';
 import { ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import { queueDeliveryCommandId } from '#engine/index.js';
 import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { workspacePatchContext } from './configured.js';
 import { inspectConfiguredWorkspaceIntegration } from './integration.js';
+
+// Receipt replay and verified reconciliation happen before the delivery application requests publication authority.
+const refuseReservedDeliveryPublication = async () => { throw ErrorRegistry.createError('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED'); };
+const reservedDeliveryConfirmation: EffectConfirmation = { assertAvailable: refuseReservedDeliveryPublication, confirm: refuseReservedDeliveryPublication };
+
 /** Only the trusted CLI/Terminal composition calls this. The answer function is local surface I/O,
  * never a command field. Neither the exported SDK producers nor MCP install this capability.
  * `person` (M1, owner 618/691): the host's witness — a controlling terminal and none of the installation's AI-agent or CI markers. */
@@ -38,7 +44,8 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
     },
   });
   return { assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
-    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions) => deliverWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
+    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
+      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options)),
     adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
     rollback: (root: string, input: IntegrationRollbackCommand, options: ConfigLoadOptions) => rollbackWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
     rollbackFiles: (root: string, input: WorkingTreeRollbackCommand, options: ConfigLoadOptions) => rollbackWorkingTreeDeliveryWithConfirmation(root, input, options, port(root, input, options)),

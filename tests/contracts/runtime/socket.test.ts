@@ -127,6 +127,11 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       // Owner 266 (v33 only): a v32 run read gets the typed refusal and no run state, so no v32 reader shows a v33 task decision wrongly.
       const runRead = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-v32-run', operation: 'inspectRun', input: { schemaVersion: 1, scopeId: 'scope', runId: 'run' } });
       expect(runRead).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } }); expect(runRead).not.toHaveProperty('result');
+      const oldQueue = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-old-queue', operation: 'enqueueTargetQueue',
+        input: { schemaVersion: 1, commandId: 'q', identity: { scopeId: 'scope', runId: 'run', taskId: 'task', attemptId: 'attempt', layoutRevision: 'layout', generation: 1 },
+          target: { kind: 'git-ref', id: 'refs/heads/main' } } });
+      expect(oldQueue).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
+      expect(oldQueue).not.toHaveProperty('result');
       // A lifecycle envelope older than the window ([33, 32] since v33) is outside it and never dispatched: it gets the same refusal.
       expect(await reply({ schemaVersion: 22, requestId: 'request-4', operation: 'describeService', input: {} }))
         .toMatchObject({ schemaVersion: 22, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 22 } } });

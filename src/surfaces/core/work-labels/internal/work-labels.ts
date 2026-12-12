@@ -272,11 +272,12 @@ export function pickerLabels(locale: Locale): PickerLabels {
 /** TESLIM-PENCERESI: the words of the terminal delivery window; `next` names the next step of the typed refusals it explains (others: `nextDefault`). */
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
+    unavailableId: t('cli.task.deliver.unavailableId', {}, locale),
     title: t('terminal.delivery.title', {}, locale), ids: t('terminal.delivery.ids', {}, locale), loading: t('terminal.delivery.loading', {}, locale),
     check: t('terminal.delivery.check', {}, locale), outOfScope: t('terminal.delivery.outOfScope', {}, locale), summary: t('terminal.delivery.summary', {}, locale), summaryOne: t('terminal.delivery.summaryOne', {}, locale),
     file: t('terminal.delivery.file', {}, locale), moreFiles: t('terminal.delivery.moreFiles', {}, locale), where: t('terminal.delivery.where', {}, locale),
     adoptionLater: t('terminal.delivery.adoptionLater', {}, locale), reattempt: t('terminal.delivery.reattempt', {}, locale), previewReattempt: t('terminal.delivery.previewReattempt', {}, locale), previewNoReattempt: t('terminal.delivery.previewNoReattempt', {}, locale), hints: t('terminal.delivery.hints', {}, locale),
-    working: t('terminal.delivery.working', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
+    working: t('terminal.delivery.working', {}, locale), sending: t('cli.task.deliver.sending', {}, locale), previewExpired: t('terminal.delivery.previewExpired', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
     confirmRef: t('terminal.delivery.confirmRef', {}, locale), confirmHints: t('terminal.delivery.confirmHints', {}, locale),
     delivered: t('terminal.delivery.delivered', {}, locale), adoptPrompt: t('terminal.delivery.adoptPrompt', {}, locale),
     adoptTarget: t('terminal.delivery.adoptTarget', {}, locale), adoptHints: t('terminal.delivery.adoptHints', {}, locale),

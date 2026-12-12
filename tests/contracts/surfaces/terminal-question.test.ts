@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { render } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
-import { QuestionWindow, WindowStackProvider, optionKey, questionStep, type QuestionOption } from '#surfaces/core/terminal-window/index.js';
+import { QuestionWindow, WindowStackProvider, explicitDecisionStep, optionKey, questionStep, type QuestionOption } from '#surfaces/core/terminal-window/index.js';
 import { WorklinePaletteProvider, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import type { TurnDelta } from '#surfaces/core/terminal-kit/index.js';
 import type { Key } from 'ink';
@@ -51,6 +51,14 @@ describe('question model', () => {
     expect(questionStep('single', yesNo, at(0), '', key({ return: true }))).toEqual({ kind: 'submit', ids: ['later'] });
     expect(questionStep('single', yesNo, at(0), '3', key())).toEqual({ kind: 'submit', ids: ['cancel'] });
     expect(questionStep('multi', yesNo, at(0), 'y', key())).toEqual({ kind: 'ignored' });
+    for (const [input, pressed] of [['1', key()], ['y', key({ ctrl: true })], ['y', key({ meta: true })],
+      ['yes', key()], ['', key({ return: true })], ['', key({ upArrow: true })], ['', key({ downArrow: true })]] as const) {
+      expect(explicitDecisionStep(yesNo, input, pressed)).toEqual({ kind: 'ignored' });
+    }
+    expect(explicitDecisionStep(yesNo, 'y', key())).toEqual({ kind: 'submit', ids: ['apply'] });
+    expect(explicitDecisionStep(yesNo, 'n', key())).toEqual({ kind: 'submit', ids: ['cancel'] });
+    expect(explicitDecisionStep(yesNo, '', key({ escape: true }))).toEqual({ kind: 'cancel' });
+    expect(explicitDecisionStep(yesNo, 'c', key({ ctrl: true }))).toEqual({ kind: 'cancel' });
     expect(yesNo.map(option => optionKey(option))).toEqual([undefined, 'y', 'n']);
     expect(optionKey({ id: 'session', label: 'Session', key: 's' })).toBe('s');
     // @ts-expect-error a yes/no answer never carries a hand-written letter

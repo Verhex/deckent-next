@@ -43,7 +43,7 @@ export type { AdoptionVerification, AdoptionVerificationPolicy, AdoptionVerifica
 export type { IntegrationCommitMetadata } from '#engine/core/workspace-patch-contract/index.js';
 
 export { bindIntegrationCandidate } from './internal/candidate-binding.js';
-export { queueCommandIds, queueTicketCommandIds, queueGenerationRef, queueGenerationSchema, assertQueueGitTarget } from './internal/queue-git.js';
+export { queueCommandIds, queueDeliveryCommandId, queueTicketCommandIds, queueGenerationRef, queueGenerationSchema, assertQueueGitTarget } from './internal/queue-git.js';
 export type { GitQueueFence } from './internal/queue-git.js';
 export { queueVerificationGraph, assertQueueVerification } from './internal/queue-verification.js';
 export { readQueueCandidate, queueCommitMetadata, planQueueCommit, describeWorkspaceQueueCandidate } from './internal/queue-custody.js';

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Text, type Key } from 'ink';
+import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { useCardCopyOptions } from './card-copy.js';
@@ -30,6 +31,13 @@ type QuestionStep = Readonly<{ kind: 'move'; state: QuestionState }> | Readonly<
 function submitOption(option: QuestionOption | undefined): QuestionStep {
   if (!option) return { kind: 'ignored' };
   return option.disabled ? { kind: 'unavailable' } : { kind: 'submit', ids: [option.id] };
+}
+
+/** An effect card takes only explicit y/n, with no default, row number or highlighted choice. */
+export function explicitDecisionStep(options: readonly QuestionOption[], input: string, key: Key): QuestionStep {
+  if (key.escape || key.ctrl && input === 'c') return { kind: 'cancel' };
+  const decision = key.return ? null : decisionKey(input, key);
+  return submitOption(decision ? options.find(option => option.role === decision) : undefined);
 }
 
 export function questionStep(kind: QuestionKind, options: readonly QuestionOption[], state: QuestionState, input: string, key: Key): QuestionStep {

@@ -1,12 +1,12 @@
 import { isCodedError, optionalField, loadConfig, patchBody, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
-import type { AttemptIdentity } from '#domain/index.js';
+import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
   type QueueSubmitClient, type RunQuery, type RunView, type TargetBatchExecution, type TargetQueueView, type WorkspaceAdoptionApplication, type WorkspaceDeliveryApplication,
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
 import type { InventoryQueryHandler } from '#surfaces/core/monitor/index.js';
-import { queueConfigRefusal, type CommandRecord, type DeliveryAnswer, type QueueSend, type DeliveryFileDiff, type DeliveryFileStat, type TerminalDeliveryPort, type VerificationCandidate } from './contract.js';
+import { queueConfigRefusal, ticketOf, type CommandRecord, type DeliveryAnswer, type QueueSend, type DeliveryFileDiff, type DeliveryFileStat, type TerminalDeliveryPort, type VerificationCandidate } from './contract.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
 /** The handlers the delivery port reads (KG9 F3: one Ink-free delivery-port unit): the terminal's launch context and the `task` command's context both satisfy it. */
@@ -86,21 +86,27 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const execution = (await loadConfig(root, options)).execution;
       return execution?.workTargets?.targets[0] ? queueConfigRefusal(execution) : ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
     },
+    async currentRequest(target: Parameters<TerminalDeliveryPort['preview']>[0]) {
+      const config = await loadConfig(root, options), refusal = queueConfigRefusal(config.execution);
+      if (refusal) throw refusal;
+      const ref = config.execution?.workTargets?.targets[0]?.baseRef;
+      if (!ref) throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
+      const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options);
+      return Object.freeze({ identity, target: ref, reattempt: config.targetQueue.reattempts > 0 });
+    },
     async prepareCurrent(target: Parameters<TerminalDeliveryPort['preview']>[0], commandId: string, send?: QueueSend) {
-      let request = send?.request;
-      if (!request) {
-        const refusal = queueConfigRefusal((await loadConfig(root, options)).execution);
-        if (refusal) throw refusal; // named before anything is queued
-        const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options), config = await loadConfig(root, options);
-        const ref = config.execution?.workTargets?.targets[0]?.baseRef;
-        if (!ref) throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
-        // Owner 2026-10-18 (A): this window always asks for the one bounded service re-attempt, unless the installation disables it (0).
-        request = Object.freeze({ identity, target: ref, reattempt: config.targetQueue.reattempts > 0 });
-      }
+      const request = send?.request ?? await this.currentRequest(target);
+      if (send?.expected && (!sameAttemptIdentity(request.identity, send.expected.identity) || request.target !== send.expected.target ||
+        request.reattempt !== send.expected.reattempt)) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
+      if (send?.active?.() === false) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+      await interactiveDelivery(async () => false).assertAvailable();
+      if (send?.active?.() === false) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
       send?.sent?.(request);
       try {
-        return await context.deliveryQueue!.enqueueTargetQueue({ schemaVersion: 1, commandId, identity: request.identity, target: { kind: 'git-ref', id: request.target },
+        const ticket = await context.deliveryQueue!.enqueueTargetQueue({ schemaVersion: 1, commandId, identity: request.identity, target: { kind: 'git-ref', id: request.target },
           ...(request.reattempt ? { deliveryIntent: 'service-reattempt' as const } : {}) });
+        if (!ticketOf(ticket, commandId, request)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+        return ticket;
       } catch (error) {
         // DW (owner 11-30): BUSY is refused at the service's admission before the operation starts (service-lifecycle.ts admitBounded, runtime-service
         // server.ts), and the client retries only BUSY, so a final BUSY means no attempt of this request was accepted (runtime client.ts busyRetrying).
@@ -138,6 +144,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const config = await loadConfig(root, options), stat = patchStat(preview.patch.changes, renderUnifiedDiff), diffs = patchDiffs(preview.patch.changes, renderUnifiedDiff), verification = config.execution?.adoption.verification;
       // The direct path writes a dedicated delivery ref (no target branch yet, no system verification Run); the window lists the files itself.
       const summary = describe ? (await summaries([{ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 }]))[0] ?? null : undefined;
+      if (config.execution?.workTargets?.targets[0] && !queue) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       const files = workingTreeSource(preview.patch.source); // R9p/R9n: the Run's own mode; the yes writes these exact before/after contents into the files
       return Object.freeze({ target, identity, ...stat, diffs, ...optionalField('summary', summary), source: checked.observation.source, base: checked.observation.head, proposal: checked.proposal,
         ...(files ? { workingTree: true as const, changes: patchChangeDigests(preview.patch, 'forward') } : {}),
@@ -160,16 +167,20 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       return Object.freeze({ target, identity, ...stat, source: '', base: '', proposal: '', outOfScope: [], adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
         verification: bar ? Object.freeze({ kind: bar.kind, required: bar.required }) : null, ...(files ? { workingTree: true as const } : {}) }); },
     async assertAvailable() { await interactiveDelivery(async () => false).assertAvailable(); },
-    async deliver(preview, ids, answer, permission) {
+    async deliver(preview, ids, answer, permission, active = () => true) {
       const handlers = interactiveDelivery(answer);
       // A session that is not a verified human terminal is refused before any candidate is prepared.
       await handlers.assertAvailable();
       const candidate = preview.target.candidateCommandId ?? ids.candidate;
       const delivered = await withGitDeliveryPermission(async () => {
+        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
+        await handlers.assertAvailable();
+        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
         if (!preview.target.candidateCommandId) await prepareWorkspaceIntegration(root, { schemaVersion: 1, commandId: candidate, identity: preview.identity, proposal: preview.proposal }, options);
+        if (!active()) throw ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED');
         return handlers.deliver(root, { schemaVersion: 1, commandId: ids.delivery, identity: preview.identity, integrationCommandId: candidate }, options);
       }, context, root, options, permission);
-      return Object.freeze({ ref: delivered.plan.ref, commit: delivered.plan.commit, commandId: ids.delivery, setAside: delivered.setAside });
+      return Object.freeze({ ref: delivered.plan.ref, commit: delivered.plan.commit, commandId: ids.delivery, setAside: delivered.setAside, application: delivered.application });
     },
     async adopt(preview, delivery, targetRef, commandId, answer, verificationRunId, send) {
       // `task integration-adopt --verification-run`: the verifying kind is the installation's (config, read now; DW: a repeat sends its first send's kind

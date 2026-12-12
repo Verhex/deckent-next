@@ -3,6 +3,13 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const queueDeliveryPrefix = 'queue-delivery-';
+const hasQueueDeliveryPrefix = (value: string) => value.startsWith(queueDeliveryPrefix);
+export const queueDeliveryCommandId = {
+  fromDigest: (key: string) => `${queueDeliveryPrefix}${key}`,
+  matches: (value: string) => hasQueueDeliveryPrefix(value) && /^[0-9a-f]{64}$/u.test(value.slice(queueDeliveryPrefix.length)),
+  hasReservedPrefix: hasQueueDeliveryPrefix,
+} as const;
 export const queueGenerationRef = (target: string) => `refs/deckent/queue-generations/${digest(target)}`;
 export const queueGenerationSchema = z.strictObject({ schemaVersion: z.literal(1), key: z.string().regex(/^[a-f0-9]{64}$/),
   owner: identitySchema, epoch: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) });
@@ -12,7 +19,7 @@ export function queueCommandIds(record: Pick<TargetQueueRecord, 'request'>) { re
 /** The same names from a ticket's scope and command id alone (a read-only caller holding only the queue view, e.g. its verification Run). */
 export function queueTicketCommandIds(scopeId: string, commandId: string) {
   const key = digest({ scopeId, commandId });
-  return { candidate: `queue-candidate-${key}`, delivery: `queue-delivery-${key}`, adoption: `queue-adopt-${key}`,
+  return { candidate: `queue-candidate-${key}`, delivery: queueDeliveryCommandId.fromDigest(key), adoption: `queue-adopt-${key}`,
     verificationRun: `queue-verify-${key}`, verificationCreate: `queue-create-${key}` };
 }
 export function assertQueueGitTarget(ref: string, registered: string | undefined, allowed: readonly string[], protectedRefs: readonly string[], checkedOut: boolean): void {

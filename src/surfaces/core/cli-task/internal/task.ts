@@ -2,10 +2,10 @@ import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
 import { withGitDeliveryPermission } from '#surfaces/core/delivery-port/index.js';
 import { queueCommand } from '#surfaces/core/delivery-queue/index.js';
 import { inspectTask, phaseWord } from './task-inspect.js';
-import { acceptsUncheckedTask, groupedTaskActions, pickTaskTarget, taskDecisionStatus, taskFromDecisionReceipt, taskMenu, uncheckedAcceptLines, type TaskMenuIo } from './task-menu.js';
+import { acceptsUncheckedTask, deliverRunTask, groupedTaskActions, pickTaskTarget, taskDecisionStatus, taskFromDecisionReceipt, taskMenu, uncheckedAcceptLines, type TaskMenuIo } from './task-menu.js';
 import { cliUsage, commandLocale, hasCliAction } from '#surfaces/core/cli-kit/index.js';
-import { askCliCard, cliMode, listRunIds, matchIdPrefix, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
-import { isCodedError, ErrorRegistry, EXIT_CODES, emit, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
+import { askCliCard, cliMode, cliRecordText, listRunIds, matchIdPrefix, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { isCodedError, ErrorRegistry, EXIT_CODES, emit, getConfigKnownSecrets, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { runQuerySchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
@@ -135,9 +135,24 @@ async function evaluateTask(values: ReadonlyMap<string, string>, context: TaskCo
  * several candidates refuse (CLI_ID_AMBIGUOUS, exit 2). Anything else goes on as typed, so the AI path's full ids and an older Run outside
  * the listed page reach the application unchanged (RUN_NOT_FOUND keeps its meaning). A list that cannot be read resolves nothing.
  */
-async function resolveRun(context: TaskCommandContext, scopeId: string, typed: string): Promise<string> {
+async function resolveRun(context: TaskCommandContext, scopeId: string, typed: string, complete = false): Promise<string> {
   let ids: readonly string[];
-  try { ids = await listRunIds(context, context.root ?? process.cwd(), scopeId, { env: context.env ?? process.env }); } catch { return typed; }
+  const options = { env: context.env ?? process.env }, root = context.root ?? process.cwd();
+  try {
+    if (complete && !context.inspectSurfaceRunIds && context.inspectInventory) {
+      const all = new Set<string>(); let after: string | null = null;
+      do {
+        const result = await context.inspectInventory(root, { schemaVersion: 1, scopeId, after }, options);
+        for (const entry of result.page.entries) all.add(entry.identity.runId);
+        after = result.page.nextAfter;
+      } while (after !== null);
+      ids = [...all];
+    } else ids = await listRunIds(context, root, scopeId, options);
+  } catch (error) {
+    if (complete) throw error;
+    return typed;
+  }
+  if (complete && context.inspectSurfaceRunIds && !ids.includes(typed) && ids.length >= (await loadConfig(root, { ...options, heal: false })).inspection.workers.maxEntries) return typed;
   const match = matchIdPrefix(typed, ids);
   if (match.kind === 'ambiguous') requireIdPrefix(typed, ids);
   return match.kind === 'unique' ? match.id : typed;
@@ -145,9 +160,10 @@ async function resolveRun(context: TaskCommandContext, scopeId: string, typed: s
 /** The menu's I/O on the person's terminal: CLI cards bounded by the session approval time (silence answers nothing) and this family's own read views. */
 async function menuIo(context: TaskCommandContext, locale: Locale): Promise<TaskMenuIo> {
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, out = context.stdout ?? process.stdout;
-  const ttlMs = (await loadConfig(root, options)).approvals.sessionTtlMs;
-  return { locale, root, options, print: text => out.write(`${text}\n`),
-    ask: request => askCliCard(request, { locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
+  const config = await loadConfig(root, { ...options, heal: false }), ttlMs = config.approvals.sessionTtlMs, known = getConfigKnownSecrets(config);
+  return { locale, root, options, decisionTtlMs: ttlMs, active: () => !context.signal?.aborted, print: text => out.write(`${cliRecordText(text, known)}\n`),
+    canPrintExactCommand: command => cliRecordText(command, known) === command,
+    ask: request => askCliCard(request, { locale, env: options.env, known, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}), agentEnvironment: context.agentEnvironment }),
     show: async (view, target) => {
       let shown: (ShownAcceptPatch & { attemptId: string }) | undefined;
@@ -220,16 +236,25 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   const usage = (flag?: string) => cliUsage('task', action, earlyLocale, flag);
   if (!hasCliAction('task', action)) throw usage();
   const flags = action === 'patch-preview' ? ['--stat', '--diff'] : action === 'inspect' ? ['--verbose'] : action === 'accept' ? ['--patch'] : [];
-  const allowed = ['evaluate', 'accept', 'reject'].includes(action ?? '') ? [...identityFlags, '--command-id', '--expected-revision'] : action === 'integration-prepare' ? [...identityFlags, '--command-id', '--proposal', '--replaces-command-id'] : action === 'integration-deliver' ? [...identityFlags, '--command-id', '--candidate-command-id'] : action === 'integration-adopt' ? [...identityFlags, '--command-id', '--delivery-command-id', '--target', '--verification-run'] : action === 'integration-rollback' ? [...identityFlags, '--command-id', '--adoption-command-id', '--delivery-command-id'] : action === 'integration-inspect' ? [...identityFlags, '--command-id'] : identityFlags;
+  const allowed = action === 'deliver' ? ['--scope', '--run', '--task', '--lang'] : ['evaluate', 'accept', 'reject'].includes(action ?? '') ? [...identityFlags, '--command-id', '--expected-revision'] : action === 'integration-prepare' ? [...identityFlags, '--command-id', '--proposal', '--replaces-command-id'] : action === 'integration-deliver' ? [...identityFlags, '--command-id', '--candidate-command-id'] : action === 'integration-adopt' ? [...identityFlags, '--command-id', '--delivery-command-id', '--target', '--verification-run'] : action === 'integration-rollback' ? [...identityFlags, '--command-id', '--adoption-command-id', '--delivery-command-id'] : action === 'integration-inspect' ? [...identityFlags, '--command-id'] : identityFlags;
   const values = new Map<string, string>(), switches = new Set<string>(); let json = false;
   for (let i = 2; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '--json') { if (json) throw usage(); json = true; continue; }
-    if (arg === '--no-color') continue;
+    if (arg === '--no-color') { if (action === 'deliver' && switches.has(arg)) throw usage(arg); switches.add(arg); continue; }
     if (flags.includes(arg)) { if (switches.has(arg)) throw usage(arg); switches.add(arg); continue; }
     if (!allowed.includes(arg)) throw usage();
     if (values.has(arg)) throw usage(arg);
     const value = argv[++i]; if (!value || value.startsWith('--')) throw usage(arg); values.set(arg, value);
+  }
+  if (action === 'deliver') {
+    const typed = values.get('--run');
+    if (!typed) throw usage('--run');
+    const language = values.get('--lang');
+    if (language !== undefined && language !== 'en' && language !== 'tr') throw usage('--lang');
+    if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
+    const io = await menuIo(context, earlyLocale);
+    return deliverRunTask(context, io, values.get('--scope'), values.get('--task'), scope => resolveRun(context, scope, typed, true));
   }
   const stat = switches.has('--stat'), diff = switches.has('--diff');
   if ((stat && diff) || (json && (stat || diff))) throw usage(stat ? '--stat' : '--diff');

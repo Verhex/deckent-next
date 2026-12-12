@@ -520,6 +520,7 @@
   "error.CLI_ID_TOO_SHORT": "'{prefix}' is too short: type at least {min} characters of the identifier, or all of it.",
   "cli.human.scope.pickBodyRead": "Choose the scope to read. Nothing is changed.",
   "error.CLI_ARGUMENT_MISSING": "Incomplete command: {command}.\n{usage}",
+  "error.CLI_TASK_DELIVERY_COMMAND_ID_RESERVED": "Delivery command IDs starting with queue-delivery- are reserved for the queue. Use a different prefix only for a new personal delivery that has never been submitted. If the delivery was submitted or its outcome is uncertain, stop and keep the original candidate and delivery IDs.",
   "error.CLI_INSTALLATION_MISSING": "No deckent installation in this folder. Run `deckent init` to set it up.",
   "mcp.tool.inspectModelRoles": "List which exact catalog model may serve which role (Brain, worker, recovery decision, memory evaluator) as one scope sees it: maker, price evidence, tier, roles, and models whose role is still pending. Read only; assigning a role is a person's terminal card.",
   "cli.operation.example.intro": "Example: a purchase-order approval on your ERP's record service. Save the JSON below as operations.json (or write it alone: deckent operation --example --json > operations.json) and change kind, baseUrl and the operation ids:",
