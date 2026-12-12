@@ -162,6 +162,11 @@ async function menuIo(context: TaskCommandContext, locale: Locale): Promise<Task
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, out = context.stdout ?? process.stdout;
   const config = await loadConfig(root, { ...options, heal: false }), ttlMs = config.approvals.sessionTtlMs, known = getConfigKnownSecrets(config);
   return { locale, root, options, decisionTtlMs: ttlMs, active: () => !context.signal?.aborted, print: text => out.write(`${cliRecordText(text, known)}\n`),
+    printExactCommand: command => {
+      if (cliRecordText(command, known) !== command) return false;
+      out.write(`${command}\n`);
+      return true;
+    },
     ask: request => askCliCard(request, { locale, env: options.env, known, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}), agentEnvironment: context.agentEnvironment }),
     show: async (view, target) => {

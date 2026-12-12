@@ -6,6 +6,6 @@
     "deliver": ["deliver", "patch-prepare", "integration-check", "integration-prepare", "integration-deliver", "integration-adopt", "integration-rollback", "integration-dismiss", "integration-restore"],
     "queue": ["integration-queue-enqueue", "integration-queue-list", "integration-queue-inspect", "integration-queue-confirm", "integration-queue-rollback"]
   },
-  "menu": { "runsShown": 20, "tasksShown": 50, "filesShown": 50, "staleRetries": 2, "staleCodes": ["RUN_STORE_CONFLICT"] },
+  "menu": { "runsShown": 20, "tasksShown": 50, "staleRetries": 2, "staleCodes": ["RUN_STORE_CONFLICT"] },
   "inspect": { "denyPathsShown": 5, "exclusionsListedUpTo": 5 }
 }

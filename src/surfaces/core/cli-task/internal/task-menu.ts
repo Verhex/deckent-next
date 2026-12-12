@@ -6,14 +6,14 @@ import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine
 import { awaitingDeliveryTargets, deliveredTargets, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
-import { deliverTask, type TaskCardAsk } from './task-deliver.js';
+import { deliverTask, printDeliveryReconciliation, type TaskDeliveryIo } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
 import REGISTRY from './task.json' with { type: 'json' };
 
 export type TaskTarget = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 type TaskView = RunView['tasks'][number];
 export type TaskMenuAction = 'inspect' | 'transcript' | 'diff' | 'accept' | 'reject' | 'deliver';
-export type TaskMenuIo = Readonly<{ locale: Locale; ask: TaskCardAsk; active?: (() => boolean) | undefined; decisionTtlMs?: number | undefined; print: (text: string) => void; root: string; options: ConfigLoadOptions;
+export type TaskMenuIo = TaskDeliveryIo & Readonly<{ root: string; options: ConfigLoadOptions;
   /** The family's own read handlers for one task (`task inspect|transcript|patch-preview`): the menu never renders a second view. A patch view returns
    * what it showed (owner 266: the target binding, the patch receipt digest and its attempt), which a person's accept carries. */
   show: (action: 'inspect' | 'transcript' | 'patch-preview', target: TaskTarget) => Promise<(ShownAcceptPatch & { attemptId: string }) | undefined | void>;
@@ -169,9 +169,19 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
     if (taskId && !run.tasks.some(task => task.id === taskId)) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: runId, task: taskId } });
     const pending = run.tasks.filter(task => taskId === undefined || task.id === taskId)
       .filter(task => task.resultBrief?.runDelivery?.state === 'delivering');
-    if (pending.length) for (const task of pending) print(t('cli.task.deliver.pending', {
-      scope: scopeId, run: runId, task: task.id, delivery: task.resultBrief!.runDelivery!.commandId ?? '-',
-    }, locale));
+    if (pending.length) for (const task of pending) {
+      const brief = task.resultBrief!, receipt = brief.runDelivery!;
+      // Receipt history is scoped to this attempt. With several completed candidates it does not identify which one D used.
+      const candidates = receipt.receipts?.filter(value => value.state === 'integrated') ?? [];
+      const candidate = candidates.length === 1 ? candidates[0]?.commandId : undefined;
+      const identity = receipt.commandId && brief.attemptId && context.inspectInventory
+        ? await resolveLatestAttempt(context.inspectInventory, root, scopeId, runId, task.id, options).catch(() => undefined) : undefined;
+      const bound = identity?.attemptId === brief.attemptId && identity?.layoutRevision === run.layoutRevision ? identity : undefined;
+      print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: receipt.commandId ?? '<D>' }, locale));
+      const shown = receipt.commandId && printDeliveryReconciliation(io, { scopeId, runId, taskId: task.id, attemptId: brief.attemptId ?? '<A>',
+        generation: bound?.generation ?? '<G>', layoutRevision: bound?.layoutRevision ?? '<L>' }, { candidate: candidate ?? '<C>', delivery: receipt.commandId });
+      if (!bound || !candidate || !shown) print(t('cli.task.deliver.reconcileInputs', {}, locale));
+    }
     else print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
     return 1;
   }

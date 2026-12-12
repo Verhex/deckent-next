@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, isCodedError, t, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, shellCommand, t, type ExitCode, type Locale } from '#platform/index.js';
 import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 import { submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
@@ -9,9 +9,22 @@ import { directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
 export type TaskDeliveryIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print: (text: string) => void;
+  printExactCommand?: ((command: string) => boolean) | undefined;
   active?: (() => boolean) | undefined; decisionTtlMs?: number | undefined }>;
 
 const yesNo = (locale: Locale) => [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' as const }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' as const }];
+
+export function printDeliveryReconciliation(io: TaskDeliveryIo, identity: Omit<DeliveryPreview['identity'], 'generation'> & { generation: number | string },
+  { candidate, delivery }: Readonly<{ candidate: string; delivery: string }>): boolean {
+  const command = shellCommand(['deckent', 'task', 'integration-deliver', '--scope', identity.scopeId, '--run', identity.runId, '--task', identity.taskId,
+    '--attempt', identity.attemptId, '--generation', String(identity.generation), '--layout-revision', identity.layoutRevision,
+    '--command-id', delivery, '--candidate-command-id', candidate]);
+  // The result brief may already be redacted. A changed D could start a new delivery.
+  if (command.includes('[REDACTED]')) return false;
+  if (io.printExactCommand) return io.printExactCommand(command);
+  io.print(command);
+  return true;
+}
 
 /**
  * The confirmation port's exact card (the same `cli.task.delivery.card` text the plain `task integration-*` commands print), answered on
@@ -110,7 +123,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
             return deliverByQueue(queue, { ...stored, queueTarget: request.target, ...(request.reattempt ? { reattempt: true as const } : {}) }, { ...io, ask });
           }
         }
-        await ask(storedPatchCard(stored, locale));
+        // Showing the retained patch is optional. A missing terminal witness must not hide the preview refusal.
+        await ask(storedPatchCard(stored, locale)).catch(() => undefined);
       }
       throw error;
     }
@@ -120,7 +134,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     const choice = await ask(previewCard(preview, locale));
     if (choice !== 'yes' || !fresh()) { print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
     if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask });
-    const ids = { candidate: target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };
+    const ids = { candidate: preview.target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };
     print(t('cli.task.deliver.sending', { ...ids, attempt: preview.identity.attemptId }, locale));
     let accepted: EffectConfirmationView | undefined;
     try {
@@ -129,6 +143,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     } catch (error) {
       const params = { ...ids, scope: target.scopeId, run: target.runId, task: target.taskId };
       print(accepted ? t('cli.task.deliver.uncertain', params, locale) : t('cli.task.deliver.stopped', params, locale));
+      if (accepted && !printDeliveryReconciliation(io, preview.identity, ids)) print(t('cli.task.deliver.reconcileInputs', {}, locale));
       throw error;
     }
     const files = delivered.application ? delivered.application === 'working-tree' : Boolean(preview.workingTree);

@@ -182,8 +182,8 @@ export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle:
       const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
       const key = deliveryTargetKey(identity), title = taskTitle(task, fallbackTitle);
       const delivery = task.resultBrief?.runDelivery;
-      if (delivery?.state === 'integrating' || delivery?.state === 'delivering' || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
-        delivery?.state === 'adopted' || delivery?.state === 'delivered' || task.resultBrief?.dismissalUnread) continue;
+      if (delivery?.state === 'delivering' || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
+        delivery?.state === 'adopted' || delivery?.state === 'delivered') continue;
       const candidate = delivery?.state === 'integrated' ? delivery.commandId : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1)?.commandId;
       if (!targets.has(key)) targets.set(key, Object.freeze({ key, ...identity, title, request: instruction, ...(candidate ? { candidateCommandId: candidate } : {}), ...(aside ? { setAside: title } : {}) }));
     }

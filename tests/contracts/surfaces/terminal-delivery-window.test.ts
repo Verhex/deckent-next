@@ -192,6 +192,9 @@ describe('delivery window — pure rules', () => {
     expect(awaitingDeliveryTargets([awaiting('a'), run(RUNNING, 'accepted', 'awaiting-delivery', 'b'), run(COMPLETED, 'accepted', 'none', 'c'), run(COMPLETED, 'failed', 'awaiting-delivery', 'd'),
       { ...awaiting('e'), tasks: [{ ...awaiting('e').tasks[0]!, taskBrief: { ...awaiting('e').tasks[0]!.taskBrief!, task: null } }] } as RunView], 'FALLBACK').map(target => target.runId)).toEqual(['a']);
     expect(awaitingDeliveryTargets([awaiting('a', 'First line\nsecond')], 'FALLBACK')[0]).toMatchObject({ key: 'delivery:["s","a","task"]', title: 'First line' });
+    const pending = awaiting('pending'), task = pending.tasks[0]!;
+    expect(awaitingDeliveryTargets([{ ...pending, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, dismissalUnread: 'AUDIT_UNAVAILABLE' } }] }], 'FALLBACK'))
+      .toEqual([expect.objectContaining({ runId: 'pending' })]);
     // F2-5: the Brain's title wins over the instruction (the summary after delivery names the title, never the whole request).
     const titled = awaiting('a', 'Append the sixth line to notlar.txt with this exact wording');
     expect(awaitingDeliveryTargets([{ ...titled, tasks: [{ ...titled.tasks[0]!, taskBrief: { ...titled.tasks[0]!.taskBrief!, title: 'Add a line' } }] } as RunView], 'FALLBACK')[0]!.title).toBe('Add a line');
@@ -334,7 +337,7 @@ describe('queue preparation without a work target (cli-terminal port)', () => {
 
 // Owner 2026-10-18 (A): the verified-terminal /deliver window always asks for the one bounded service re-attempt on its queue enqueue, unless the installation disables re-attempts (`targetQueue.reattempts: 0`): then neither the intent is recorded nor the line shown.
 /** The real cli-terminal port over a tmp installation with one work target; the queue client records each enqueue request. */
-function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePreview = false, enqueueError?: Error) {
+function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePreview = false, enqueueError?: Error, assertAvailable = async () => {}) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-queue-intent-')); mkdirSync(join(root, '.deckent'));
   writeFileSync(join(root, '.deckent', 'config.json'), JSON.stringify({ ...(targetQueue ? { targetQueue } : {}), execution: { docker: { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 2147483648, pids: 128, cpus: 2,
     logMaxSizeKiB: 1024, logMaxFiles: 2, tmpBytes: 1048576, deadlineMs: 60000, controlTimeoutMs: 5000, outputBytes: 65536 }, git: { gitExecutable: 'git', timeoutMs: 5000 }, adoption: { targets: ['refs/heads/integration'] }, // a branch the queue accepts (BeUser DR2-06 refuses others before enqueue)
@@ -343,7 +346,7 @@ function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePre
   const handlers = { inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
     previewWorkspacePatch: async () => ({ patch: { changes: [] } }),
     checkWorkspaceIntegration: async () => { if (refusePreview) throw Object.assign(new Error('base advanced'), { code: 'PATCH_BASE_ADVANCED' }); return { observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }; },
-    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({ async assertAvailable() {} }),
+    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({ assertAvailable }),
     deliveryQueue: { async enqueueTargetQueue(input: Record<string, unknown>) { enqueued.push(input); if (enqueueError) throw enqueueError; if (refusePreview) throw new Error('queue-recorded'); return { ...input, operation: 'delivery', recorded: true }; } },
     confirmDeliveryQueue: async () => { throw new Error('must-not-confirm'); } };
   return { subject: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, enqueued };
@@ -374,6 +377,11 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
     }
     await expect(checked.subject.queue!.prepareCurrent(target, 'q-closed', { expected, active: () => false })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
     expect(checked.enqueued).toEqual([]);
+    const denied = realQueuePort(undefined, false, undefined, async () => { throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); });
+    const deniedSent = vi.fn();
+    await expect(denied.subject.queue!.prepareCurrent(target, 'q-witness-lost', { sent: deniedSent }))
+      .rejects.toMatchObject({ code: 'DELIVERY_INTERACTIVE_REQUIRED' });
+    expect(deniedSent).not.toHaveBeenCalled(); expect(denied.enqueued).toEqual([]);
     await expect(lost.subject.queue!.prepareCurrent(target, 'q-held', { request: held })).rejects.toThrow('RESPONSE-LOST');
     expect(lost.enqueued.at(-1)).toEqual({ schemaVersion: 1, commandId: 'q-held', identity: held.identity, target: { kind: 'git-ref', id: 'refs/heads/held' } });
   });
@@ -493,7 +501,8 @@ describe('delivery window on the real Workline', () => {
   });
 
   it('keeps both colon-containing deliveries in the pending strip and opens the selected one', async () => {
-    const [first, second] = collidingDeliveries(), scopeRuns = [first!];
+    const [first, second] = collidingDeliveries(), task = first!.tasks[0]!;
+    const scopeRuns: RunView[] = [{ ...first!, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, runDelivery: { state: 'integrating', commandId: 'unfinished-c', commit: null } } }] }];
     const h = harness({ scopeRuns }); await settle(80);
     await press(h, '/deliver\r');
     await until(() => frame(h).includes('Delivery · FIRST-COLLISION') && frame(h).includes(WORDS.hints), 'first delivery opens');
@@ -897,6 +906,15 @@ describe('delivery window on the real Workline', () => {
   });
 
   it('a port card that differs from what was shown is displayed exactly and needs a fresh y; n declines without writing', async () => {
+    const expired = harness({ scopeRuns: [awaiting()] });
+    await until(() => frame(expired).includes('READY'), 'workline ready');
+    await type(expired, '/deliver\r', () => frame(expired).includes(WORDS.hints), 'preview ready');
+    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60_001);
+    try {
+      await type(expired, 'y', () => expired.calls.filter(call => call === 'preview:r').length === 2
+        && squeeze(transcript(expired)).includes(squeeze(WORDS.previewExpired!)), 'expired preview refreshed');
+      expect(expired.calls).toEqual(['preview:r', 'preview:r']);
+    } finally { now.mockRestore(); }
     const h = harness({ viewFiles: ['note.txt', 'unexpected.txt'] }); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
     await press(h, CTRL_O); await press(h, 'y', 120);
