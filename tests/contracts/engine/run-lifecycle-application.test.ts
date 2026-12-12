@@ -20,8 +20,8 @@ it('refuses caller-authored actor, timeout or decision evidence', async () => {
   }
 });
 
-import { createRun, parkTaskAwaitingDecision, resolveTaskDecision, type RunSnapshot } from '#domain/index.js';
-import { AuditApplication, RunLifecycleRuntimeLoop } from '#engine/index.js';
+import { createRun, parkTaskAwaitingDecision, resolveTaskDecision, runSnapshotSchema, type RunSnapshot } from '#domain/index.js';
+import { AuditApplication, RunLifecycleRuntimeLoop, proposeRunLifecycleWrite } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 const graph = { schemaVersion: 2, revision: 1, tasks: [{ id: 't', kind: 'test', dependencies: [], acceptanceCriteria: ['ok'] }],
@@ -37,7 +37,7 @@ it('authorizes attempt:evaluate for the exact binding and records a typed princi
   const run = waiting(), audits: unknown[] = [], authorization = { authorize: vi.fn() };
   const store = { async loadRun() { return run; }, async commitRunLifecycle(write: import('#engine/index.js').RunLifecycleWrite, audit: (store: never, snapshot: RunSnapshot) => void) {
     const snapshot = resolveTaskDecision(run, write.expectedRevision, write.taskId!, write.action as 'accept', write.now, write.timeoutMs);
-    audit({} as never, snapshot); return { commandId: write.commandId, command: JSON.stringify(write), snapshot };
+    audit({} as never, snapshot, write.now); return { commandId: write.commandId, command: JSON.stringify(write), snapshot };
   } };
   const integrity = createHmacIntegrity('audit', new Uint8Array(32).fill(1));
   const records = { append(_event: unknown, seal: (sequence: number) => unknown) { const record = seal(1); audits.push(record); return record; } };
@@ -47,6 +47,34 @@ it('authorizes attempt:evaluate for the exact binding and records a typed princi
   expect(authorization.authorize).toHaveBeenCalledWith(identity, principal);
   expect(result.snapshot.progress[0].acceptedEvidence).toBe('model-unverified');
   expect(audits[0]).toMatchObject({ principal: { issuer: 'host', subject: '1000' }, policyRevision: 'policy', subject: { kind: 'run-lifecycle', action: 'accept', evidence: 'model-unverified' } });
+  expect(audits[0]).toMatchObject({ schemaVersion: 1 }); expect((audits[0] as { subject: object }).subject).not.toHaveProperty('attemptId');
+  // Owner 266 (lead Q6, 254): a person's accept of an unconfirmed worker check whose sealed model evidence was verified keeps both facts: the
+  // model evidence as recorded and the cause; the sealed v3 audit binds the attempt and the required and met verification levels.
+  const unchecked = runSnapshotSchema.parse({ ...run, progress: run.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) });
+  const writes: import('#engine/index.js').RunLifecycleWrite[] = [];
+  // Lead 4061-2: the writer re-runs the broker against the policy in force at write time; the receipt and the audit carry that one decision.
+  let clock = 100, lockedAt = 150; // the clock when the writer holds the lock
+  const inForce = { revision: 'in-force' }, decide = vi.fn(async () => ({ schemaVersion: 1 as const, deciderClass: 'human-tty' as const, policyRevision: 'policy', requiredAssurance: 'peer-session' as const, metAssurance: 'peer-session' as const }));
+  const ledger = { async loadRun() { return unchecked; }, async commitRunLifecycle(write: import('#engine/index.js').RunLifecycleWrite, audit: (store: never, snapshot: RunSnapshot, at: number) => void,
+    recheck?: (policy: never) => Promise<import('#engine/index.js').RunLifecycleWrite>, at?: () => number) {
+    if (recheck) write = await recheck(inForce as never); clock = lockedAt; write = { ...write, now: at!() }; // the ledger reads the clock holding its write lock
+    writes.push(write); const snapshot = proposeRunLifecycleWrite(unchecked, write, true, undefined, { retainedPatch: true, modelVerified: true });
+    audit({} as never, snapshot, write.now); return { commandId: write.commandId, command: JSON.stringify(write), snapshot };
+  } };
+  const person = new RunLifecycleApplication(ledger as never, { async verify() { return principal; } }, { authorize: vi.fn() }, authorization,
+    () => ({ record(event: unknown) { audits.push(event); return new AuditApplication(records as never, integrity).record(event); } }), () => clock, 1000, 'policy',
+    { authorize: decide });
+  const accepted = await person.execute({ ...command, commandId: 'person', attemptId: 'a' });
+  expect(decide).toHaveBeenCalledTimes(2); expect(decide.mock.calls[1]).toContain(inForce);
+  expect(accepted.snapshot.progress[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' });
+  expect(writes[0]).toMatchObject({ attemptId: 'a', decision: { deciderClass: 'human-tty', requiredAssurance: 'peer-session', metAssurance: 'peer-session' } });
+  expect(audits.at(-2)).toMatchObject({ schemaVersion: 3, subject: { action: 'accept', attemptId: 'a', evidence: 'worker-check-unknown', requiredAssurance: 'peer-session', metAssurance: 'peer-session' } });
+  expect(proposeRunLifecycleWrite(unchecked, { ...writes[0]!, commandId: 'other' }, true, undefined, { retainedPatch: true, modelVerified: false }).progress[0]).toMatchObject({ acceptedEvidence: 'model-unverified' });
+  // Lead 4065-3: the decision's expiry and the audit time are read at the write, under the lock: a deadline passed while waiting for it accepts nothing.
+  expect(writes[0]!.now).toBe(150); clock = 100; lockedAt = unchecked.progress[0]!.decision!.deadline; const sealed = audits.length;
+  await expect(person.execute({ ...command, commandId: 'late', attemptId: 'a' })).rejects.toMatchObject({ code: 'RUN_DECISION_EXPIRED' });
+  expect(writes.at(-1)!.now).toBe(lockedAt); expect(audits).toHaveLength(sealed);
+  expect(audits.at(-2)).toMatchObject({ atMs: 150 }); // the audit time is the one read under the lock
 });
 it('a denied attempt decision never writes or records an acceptance', async () => {
   const f = fixture('os-user'); f.store.loadRun.mockResolvedValue(waiting());

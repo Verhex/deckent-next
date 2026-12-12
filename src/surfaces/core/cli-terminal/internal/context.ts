@@ -28,6 +28,9 @@ export type RunQueryHandler = (root: string, query: RunQuery, options: ConfigLoa
 /** Same handler as `deckent run hold|resume|close` (the CLI's in-process lifecycle application); the terminal's Runs window keys use it through the ledger ports. */
 export type RunLifecycleHandler = (root: string, input: import('#engine/index.js').RunLifecycleCommand, options: ConfigLoadOptions, binding?: string) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout;
   lifecycle: Readonly<{ schemaVersion: 1; commandId: string; run: RunView }> }> | null>;
+/** Owner 266: what the person was shown before an accept of an unconfirmed worker check: the target binding and the receipt digest of the patch shown. */
+export type ShownAcceptPatch = Readonly<{ binding: string; patch: string }>;
+export type PersonRunLifecycleHandler = (root: string, input: import('#engine/index.js').RunLifecycleCommand, options: ConfigLoadOptions, shown: ShownAcceptPatch) => ReturnType<RunLifecycleHandler>;
 export type RunCancellationDeliveryHandler = (root: string, command: RunCommand, options: ConfigLoadOptions) => Promise<Readonly<{ schemaVersion: 1; layout: ProductLayout; delivery: Readonly<{ schemaVersion: 2; runId: string; scopeId: string; cancellationRequested: true; outcomes: readonly RunCancellationOutcome[] }>;
   /** 246a: attempts whose slot the person's cancel freed on a machine proof (absent: none). */ released?: readonly unknown[] }>>;
 interface RuntimeServiceReadinessView {
@@ -117,6 +120,9 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   inspectRunControl?: (root: string, query: RunQuery, options: ConfigLoadOptions, answerTaskId?: string | null, binding?: string) => ReturnType<RunQueryHandler>;
   deliverRunCancellation?: RunCancellationDeliveryHandler;
   applyRunLifecycle?: RunLifecycleHandler;
+  /** Owner 266: the person entry, used only for the accept of an unconfirmed worker check after its first read showed that state and its patch
+   * was shown and the person answered (`task accept`, the bare menu, the /runs card); every other lifecycle command takes `applyRunLifecycle`. */
+  applyPersonRunLifecycle?: PersonRunLifecycleHandler;
   inspectWorkerTranscript?: WorkerTranscriptHandler;
   listApprovals?: (input: unknown) => Promise<unknown>;
   decideApproval?: (input: unknown) => Promise<unknown>;

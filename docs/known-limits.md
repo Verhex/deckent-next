@@ -928,12 +928,33 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 
 ## Delivery and adoption
 
-- **A worker that cannot confirm its own acceptance check gets its task rejected, even with a correct retained patch (beta.2.2).**
-  When the worker reports an acceptance check as `unknown` (it ran the check but could not confirm the result), the task fails as
-  `declared-check-not-passed` and its Run parks, even when the change it made is correct. The worker instructions now say what the
-  retained patch contains (untracked files and deletions included), which removes the cause seen in walk B8. *Impact:* the work
-  is not delivered. *Workaround:* close the Run (`/runs`, or `deckent run close`) and ask for the work again. beta.2.3 plans a
-  person-only decision path that shows the host's retained patch before you accept it (owner decision 266).
+- **A task whose worker could not confirm its acceptance check waits for you, and only you can accept it, at a terminal (beta.2.3,
+  owner decision 266).** When the worker reports a check as `unknown` (it ran but the result could not be confirmed), the task waits
+  for your decision (`worker-check-unknown`) instead of failing. `/runs` (`k`), `deckent task` and `deckent task accept` show the
+  retained patch of the attempt first and ask; the accept is bound to that attempt and to the Run revision you saw. No AI, MCP client,
+  SDK call, script, policy cell or approval card can accept it, and a policy that requires a higher verification level than the
+  terminal witness refuses it, also when it changes just before the write. The accept is recorded at the terminal witness's level
+  and shown as "declared, not verified". The witness is the live terminal connection, checked at the moment of the write; no witness
+  is stored, so none can be reused later or expire. The accept reads the retained patch again and writes nothing if it cannot be
+  read, if it is not the patch you were shown, or if the project now points at another installation or ledger than the one it was
+  shown from. The decision deadline is checked when the ledger is locked for the write, and the audit records that time. With no retained patch the task still waits as `worker-check-unknown` and can only be rejected. Reject, expiry and close fail
+  the task as `worker-check-unknown`; nothing is retried by itself. The accepted task reads "accepted by you; the worker could not
+  confirm its check" with the model evidence as recorded, never as a plain accept. A failed or not-run check still rejects as before.
+  *Impact:* only work tasks with a worker report reach this decision; a task without a worker report (for example an operation task)
+  never does. *Workaround:* none needed; to have the work redone, reject it and ask again.
+- **The Desktop app cannot give this accept (beta.2.3).** Accepting an unconfirmed worker check needs a person at a terminal; the
+  Desktop app gets it only once it can witness a person (planned for Desktop S2). *Workaround:* accept in the terminal (`/runs`)
+  or with `deckent task accept`.
+- **An `unknown` check caused by your environment still counts against the agent when you reject it (beta.2.3).** If the check
+  could not be confirmed because of the machine (a missing tool, no network) rather than the worker's change, your reject is still
+  recorded as `human-rejected` in the agent's statistics. *Workaround:* when the environment is the cause, fix it and ask for the
+  work again; keep it in mind when you read the agent's statistics.
+- **Verifying an audit trail that holds such an accept needs beta.2.3 or newer (version limit).** A person's accept of an
+  unconfirmed worker check, and an accept or reject given for a named attempt (`--attempt`), is sealed as audit event version 3
+  (the attempt, and for that accept the required and met verification levels); every other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
+  such record; they never skip it or report success. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
+  *Workaround:* rolling back to beta.2.2 needs the ledger and artifact backup taken before the switch, and restoring it drops what
+  beta.2.3 recorded since.
 
 - **A work task needs a valid result report, but a worker CLI without one is not checked.** Since 1.0.0-alpha.47 a work task that
   exits 0 without a valid report fails as `report-missing` or `report-invalid`. Since 1.0.0-alpha.52 this includes Cursor workers, which end with the report JSON as their final answer (`final-text-json`). A CLI whose installed

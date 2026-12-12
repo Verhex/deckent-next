@@ -235,6 +235,76 @@ it('accept: the revision is read before the card; declining writes nothing; a st
     expect(writes).toHaveLength(2);
     expect(result.code).toBe(1);
   } finally { ask.mockRestore(); }
+  // Owner 266 (rows 3, 10): an unconfirmed worker check. The menu shows the retained patch before every question, names why it waits and who
+  // alone can accept, and binds the attempt it showed; the result says the person accepted, the check stayed unconfirmed, and the model evidence.
+  const unknown = { reason: 'worker-check-unknown', deadline: 1, since: 0 }, shown: string[] = [], bound: { attemptId?: string }[] = [], publicCalls: object[] = [];
+  const unchecked = { async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'awaiting-decision', decision: unknown, resultBrief: brief('none') }], { state: { kind: 'running' }, revision: 9 }) }; },
+    async applyPersonRunLifecycle(_root: string, command: { attemptId?: string; commandId: string }, _options: object, seen: object) { bound.push({ ...command, seen });
+      return { schemaVersion: 1, layout: {}, lifecycle: { schemaVersion: 1, commandId: command.commandId, run: view([{ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }]) } }; },
+    // Lead 4065-1: the public entry, like the service, refuses the accept of an unconfirmed check; only the shown-and-answered branch takes the person entry.
+    async applyRunLifecycle(_root: string, command: { commandId: string }) { publicCalls.push(command); throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED'); } };
+  const person = scripted(['accept', 'yes', 'exit']), said: string[] = [];
+  // Lead 4069-1: the accept carries what the patch view showed (target binding, patch digest, its attempt); a view that showed none sends nothing.
+  const view266 = (seen?: object) => async (action: string) => { shown.push(`${action}@${person.cards.length}`); return seen; };
+  await taskMenu(unchecked as never, ioFor(person.ask, said, { show: view266({ binding: 'target', patch: 'digest', attemptId: 'att' }) }) as never, target);
+  expect(shown).toEqual(['patch-preview@1']); expect(bound).toMatchObject([{ attemptId: 'att', action: 'accept', expectedRevision: 9, seen: { binding: 'target', patch: 'digest' } }]);
+  const unseen = scripted(['accept', 'yes', 'exit']);
+  await expect(taskMenu(unchecked as never, ioFor(unseen.ask, [], { show: view266() }) as never, target)).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' }); expect(bound).toHaveLength(1);
+  expect(person.cards[1]!.body).toEqual(expect.arrayContaining(['The worker could not confirm its acceptance check. Above is the retained patch of attempt att; accept only if it is the work you asked for.',
+    'Only you can accept this, at this terminal: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.']));
+  expect(said).toContain('Accepted by you; the worker could not confirm its check; model evidence verified · your accept: declared, not verified');
+  // With no retained patch to show (the same authorized read answers PATCH_UNAVAILABLE) the menu does not offer accept: it says why and names the
+  // next steps, reject here or closing the Run (EN/TR). Lead 4065-4: any other read failure withholds accept too, with its own reason; the other
+  // actions stay.
+  const attempt = { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', layoutRevision: 'l', generation: 1 };
+  const gone = (code: string) => ({ ...unchecked, async inspectInventory() { return { page: { entries: [{ identity: attempt }], nextAfter: null } }; },
+    async previewWorkspacePatch() { throw Object.assign(new Error(code), { code }); } });
+  for (const [locale, line] of [['en', `The worker could not confirm its check, and there is no retained patch of attempt att to show, so this task cannot be accepted. Next: reject it here, or close the Run with \`deckent run close --scope s --id ${LONG}\`.`],
+    ['tr', `İşçi kontrolünü doğrulayamadı ve att denemesinin gösterilecek saklı yaması yok, bu yüzden bu görev kabul edilemez. Sonraki adım: burada reddedin ya da işi \`deckent run close --scope s --id ${LONG}\` ile kapatın.`]] as const) {
+    const left = scripted(['exit']);
+    await taskMenu(gone('PATCH_UNAVAILABLE') as never, ioFor(left.ask, [], { locale }) as never, target);
+    expect(left.cards[0]!.options.map(option => option.id)).toEqual(['inspect', 'transcript', 'diff', 'reject', 'exit']); expect(left.cards[0]!.body).toContain(line);
+  }
+  for (const code of ['PATCH_CORRUPT', 'POLICY_DENIED']) {
+    const left = scripted(['exit']), broken = { ...gone(code), async previewWorkspacePatch() { throw ErrorRegistry.createError(code); } };
+    await taskMenu(broken as never, ioFor(left.ask, []) as never, target);
+    expect(left.cards[0]!.options.map(option => option.id)).toEqual(['inspect', 'transcript', 'diff', 'reject', 'exit']);
+    expect(left.cards[0]!.body).toContain(`The retained patch of attempt att could not be read (${code}: ${ErrorRegistry.get(code, 'en', {})!.message}), so this task cannot be accepted. Next: reject it here, or close the Run with \`deckent run close --scope s --id ${LONG}\`.`);
+  }
+  // `deckent task accept`: a pipe or agent is refused before any write; at a terminal the bound attempt's patch is printed in the same command, then
+  // the person is asked; a different --attempt is stale before anything is shown; declining writes nothing.
+  const root = await project(), identity = { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', layoutRevision: 'l', generation: 1 };
+  const read = patchResult('ok();\nnew();\n'), shownRead = { ...read, receipt: { digest: 'd'.repeat(64) }, binding: 'target', patch: { ...read.patch, identity } };
+  const cli = { ...unchecked, async inspectInventory() { return { page: { entries: [{ identity }], nextAfter: null } }; }, async previewWorkspacePatch() { return shownRead; }, renderUnifiedDiff: unifiedDiff };
+  const accept = ['task', 'accept', '--scope', 's', '--run', LONG, '--task', 't', '--command-id', 'c', '--expected-revision', '9'];
+  const piped = await run([...accept, '--json'], cli, root);
+  expect(JSON.parse(piped.err)).toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' }); expect(bound).toHaveLength(1);
+  const tty = { stdin: { isTTY: true }, stdout: { isTTY: true, write(value: string) { out.push(value); return true; } } }, out: string[] = [];
+  const confirm = vi.spyOn(human, 'askCliCard').mockResolvedValueOnce('no').mockResolvedValueOnce('yes');
+  try {
+    expect((await run([...accept, '--attempt', 'older'], { ...cli, ...tty }, root)).err).toContain('RUN_DECISION_ATTEMPT_STALE'); expect(out).toEqual([]);
+    // Lead 4061-3: an --expected-revision other than the Run just read stops before anything is shown; the write binds the revision shown.
+    expect((await run([...accept.slice(0, -1), '8'], { ...cli, ...tty }, root)).err).toContain('RUN_STORE_CONFLICT'); expect(out).toEqual([]); expect(bound).toHaveLength(1);
+    expect((await run(accept, { ...cli, ...tty }, root)).code).toBe(1); expect(bound).toHaveLength(1);
+    expect(out.join('')).toContain('src/a.ts | +1 -1'); expect(confirm.mock.calls[0]![0]).toMatchObject({ body: expect.arrayContaining([expect.stringContaining('attempt att')]) });
+    out.length = 0; expect((await run([...accept, '--patch', '--lang', 'tr'], { ...cli, ...tty }, root)).code).toBe(0);
+    expect(out.join('')).toContain('+new();'); expect(bound.at(-1)).toMatchObject({ attemptId: 'att', commandId: 'c', expectedRevision: 9, seen: { binding: 'target', patch: 'd'.repeat(64) } });
+    expect(out.join('')).toContain('Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı · kabulünüz: beyan, doğrulanmadı');
+    // Lead 4081: the same arguments repeated once the decision is gone take the public entry with no attempt (the ledger returns the first
+    // receipt for it); an explicit other --attempt is sent as given (and conflicts there). Nothing is shown or asked.
+    const replays: object[] = [], done = { ...cli, async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }], { revision: 10 }) }; },
+      async applyRunLifecycle(_root: string, command: { commandId: string }) { replays.push(command); return { schemaVersion: 1, layout: {}, lifecycle: { schemaVersion: 1, commandId: command.commandId, run: view([{ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }], { revision: 10 }) } }; } };
+    out.length = 0; const before = confirm.mock.calls.length;
+    expect((await run([...accept, '--patch', '--lang', 'tr'], { ...done, ...tty }, root)).code).toBe(0); await run([...accept, '--attempt', 'other'], { ...done, ...tty }, root);
+    expect(replays).toEqual([expect.not.objectContaining({ attemptId: expect.anything() }), expect.objectContaining({ attemptId: 'other' })]);
+    expect(replays[0]).toMatchObject({ commandId: 'c', action: 'accept', expectedRevision: 9 }); expect(bound).toHaveLength(2); expect(confirm.mock.calls.length).toBe(before); expect(out.join('')).not.toContain('+new();');
+    // Lead 4065-1: a first read that showed an ordinary decision takes the public entry; an unconfirmed check that appeared before the write is
+    // refused there, nothing shown, nothing asked, nothing written by the person entry.
+    const ordinary = { ...cli, async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'awaiting-decision', decision: { ...unknown, reason: 'evaluation-unknown' }, resultBrief: brief('none') }], { state: { kind: 'running' }, revision: 9 }) }; } };
+    out.length = 0; const asked = confirm.mock.calls.length;
+    expect((await run(accept, { ...ordinary, ...tty }, root)).err).toContain('TASK_ACCEPT_PERSON_REQUIRED');
+    expect(publicCalls).toHaveLength(1); expect(bound).toHaveLength(2); expect(out).toEqual([]); expect(confirm.mock.calls.length).toBe(asked);
+  } finally { confirm.mockRestore(); }
 });
 
 function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[];

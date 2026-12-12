@@ -6,7 +6,7 @@ import { settleRunCancellation } from './run-settlement.js';
 import { SqliteExecutionPools } from './pools.js';
 import { type RunAdmissionFilter, assertLostDispatchReleaseReplay, assertLostDispatchReleaseAudit, dispatchReleaseReceiptId, encodeLostDispatchWrite, proposeLostDispatchFence, assertLostDispatchAudit, assertLostDispatchReplay, DispatchError, type LostDispatchWrite, type LostDispatchAudit, runCancellationSchema, type RunCancellation, runCreateSchema, runReservationSchema, runProjectionSchema, RunStoreError, planSchedulingWave, assertRunExecution, assertTaskEvaluationCustody, diagnoseReservationWave, proposeTaskEvaluationCommit, taskEvaluationCommitSchema, type TaskEvaluationCommit, type ExecutionPool, runExecutionPolicySchema, type RunCapacityBinding, type RunCreate, type RunReservation, type RunProjection, type RunReceipt, type RunWorkspaceCustody, matchRunLifecycleCommand, proposeRunLifecycleWrite, runLifecycleWriteSchema, RunLifecycleError, type RunLifecycleWrite, type AuditStore } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { releaseWorkerCustody, verifiedPrincipalSchema, readWorkerModelPin, identitySchema, requestRunCancellation, createRun, reserveRunTasks, runSnapshotSchema, createAttempt, attemptSnapshotSchema, observeRunAttempt, observeRunAttemptClosure, closesAttemptWithoutExit, RunError, TaskEvaluationError } from '#domain/index.js';
+import { releaseWorkerCustody, verifiedPrincipalSchema, readWorkerModelPin, identitySchema, requestRunCancellation, createRun, reserveRunTasks, runSnapshotSchema, createAttempt, attemptSnapshotSchema, observeRunAttempt, observeRunAttemptClosure, closesAttemptWithoutExit, RunError, TaskEvaluationError, type TaskDecisionHostEvidence } from '#domain/index.js';
 import { readRunBoundDispatch } from './run-dispatch-lookup.js';
 import { readTaskHandoffEvaluation } from './handoff-evaluation.js';
 import { SqliteRunWorkspaceCustody } from './run-workspace-custody.js';
@@ -157,8 +157,10 @@ export class SqliteRunJournal {
       recordAcceptanceMetric(this.db, parsed.commandId, proposed.snapshot); return receipt;
     });
   }
-  /** Decision, CAS snapshot, replay receipt and the sealed audit event share one transaction. */
-  async commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: import('#domain/index.js').RunSnapshot) => void): Promise<RunReceipt> {
+  /** Decision, CAS snapshot, replay receipt and the sealed audit event share one transaction. `clock` (a decision's time) is read only inside it,
+   * holding the ledger's write lock, so a deadline that passed while the writer waited for the lock refuses; the audit records that same time. */
+  async commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, clock?: () => number,
+    sameFile?: () => boolean): Promise<RunReceipt> {
     const parsed = runLifecycleWriteSchema.parse(input), command = JSON.stringify({ operation: 'run-lifecycle', ...parsed });
     const { scopeId, runId, commandId, expectedRevision, now } = parsed;
     const matches = (prior: string) => matchRunLifecycleCommand(prior, command);
@@ -172,6 +174,8 @@ export class SqliteRunJournal {
       if (!due) return Object.freeze({ commandId, command, snapshot: current });
     }
     return ledgerTransaction(this.db, () => {
+      // Owner 266: the person's accept writes only to the ledger file its shown target was read from (another file at this path refuses).
+      if (sameFile && !sameFile()) throw new RunStoreError('RUN_CONTROL_BINDING_CHANGED');
       const replay = this.receipt(scopeId, runId, commandId, command, prior => {
         try { return matches(prior); } catch { throw new RunStoreError('RUN_STORE_CORRUPT'); }
       }); if (replay) return replay;
@@ -180,19 +184,27 @@ export class SqliteRunJournal {
       const current = decodeRunSnapshot(row.snapshot, scopeId, runId);
       if (current.revision !== row.revision) throw new RunStoreError('RUN_STORE_CORRUPT');
       const binding = current.bindings.find(value => value.identity.taskId === parsed.taskId);
+      let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {
+        // ...and only while that attempt's retained patch is still the one the person was shown.
+        if (parsed.shownPatch !== undefined && readRunBoundDispatch(this.db, binding.identity).dispatch?.patch?.digest !== parsed.shownPatch) throw new RunStoreError('RUN_CONTROL_BINDING_CHANGED');
         const evaluation = readTaskHandoffEvaluation(this.db, binding.identity);
         if (evaluation && bindOperationEvidenceUse(this.db, current, evaluation).criteria.some(row => row.reason === 'OPERATION_EVIDENCE_OTHER_RUN')) throw new TaskEvaluationError('OPERATION_EVIDENCE_OTHER_RUN');
+        // Owner 266: the host evidence is this attempt's own retained patch, the one its evaluation recorded (logs and output never qualify).
+        const patch = evaluation?.workspaceChange?.patchDigest;
+        host = { retainedPatch: patch !== undefined && readEvaluationDigests(this.db, binding.identity).patch === patch,
+          modelVerified: evaluation?.model?.verdict === 'verified' && evaluation.model.evidence === 'sealed' };
       }
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
-      const snapshot = proposeRunLifecycleWrite(current, parsed, !!audit, evidence);
+      const write = clock ? runLifecycleWriteSchema.parse({ ...parsed, now: clock() }) : parsed;
+      const snapshot = proposeRunLifecycleWrite(current, write, !!audit, evidence, host);
       // Runtime checks that found no transition write neither a revision nor a replay receipt on every poll.
       if (parsed.action === 'expire' && snapshot.revision === current.revision) return Object.freeze({ commandId, command, snapshot });
       const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
-      audit?.(new SqliteAuditStore(this.db), snapshot);
-      const receipt = this.record({ commandId, command, snapshot });
+      audit?.(new SqliteAuditStore(this.db), snapshot, write.now);
+      const receipt = this.record({ commandId, command: clock ? JSON.stringify({ operation: 'run-lifecycle', ...write }) : command, snapshot });
       recordAcceptanceMetric(this.db, commandId, snapshot); return receipt;
     });
   }

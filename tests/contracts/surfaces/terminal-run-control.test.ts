@@ -6,6 +6,7 @@ import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { createWorklineLedgerPorts } from '#surfaces/core/cli-terminal/index.js';
 import { runControlActions, runRunsControl, type LocalExecution, type WorklinePanel } from '#surfaces/core/terminal-work/index.js';
 import { execution, graph } from '../domain/acceptance-fixture.js';
+import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
 import { exitTypedText, mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 // Y1 (owner 2026-10-14): the Runs window's hold / resume / close keys. Each key opens a y/N card; only a single typed y sends the command to
@@ -38,14 +39,47 @@ const press = async (h: ReturnType<typeof mountWorkline>, keys: string, ms = 60)
 const squeeze = (text: string) => text.replace(/[│┃\s]+/gu, '');
 
 describe('Runs window control keys', () => {
-  it('lists the runs with a selection and offers only the keys each state allows', async () => {
+  it('lists the runs with a selection and offers only the keys each state allows; k shows the retained patch before the accept question and accepts the shown attempt', async () => {
     const h = await open(ports(vi.fn()));
     expect(h.stdout.frame).toMatch(/› Fix checkout \[running\]/u);
     expect(h.stdout.frame).toContain(`${EN.runControl!.hints} · ${EN.runControl!.keyHold}`); expect(h.stdout.frame).not.toContain(EN.runControl!.keyResume);
+    expect(h.stdout.frame).not.toContain(EN.runControl!.keyAccept!);
     await press(h, DOWN);
     expect(h.stdout.frame).toContain(`${EN.runControl!.hints} · ${EN.runControl!.keyResume} · ${EN.runControl!.keyClose}`);
     await press(h, DOWN);
     expect(h.stdout.frame).toContain(`${EN.runControl!.hints} · ${EN.runControl!.noKeys}`);
+    // Owner 266 (§5.5, 10): a task whose worker could not confirm its check offers k; the card shows the attempt's retained patch first, then why it
+    // waits and who alone can accept; n keeps; one typed y accepts the attempt the card showed at the shown revision.
+    const UNCHECKED = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a', base = view(UNCHECKED, { kind: 'running' }, 'Add the file', 6);
+    const waiting = { ...base, tasks: [{ ...base.tasks[0]!, id: 'task-k', phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown', since: 1, deadline: 2 } }] } as unknown as RunView;
+    const accept = vi.fn(async () => 'ACCEPT-RESULT'), k = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger: { ...ports(vi.fn()), listRunIds: async () => [UNCHECKED],
+      inspectRun: async () => waiting, inspectTaskPatch: async () => ({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 3, removed: 1 }, ...Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, added: 1, removed: 0 }))], added: 15, removed: 1, shown: { binding: 'target', patch: 'digest' } }), acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
+    mounted.push(k); await settle(30); k.stdin.write('/runs\r'); await until(() => k.stdout.frame.includes('› Add the file'), 'unchecked run row');
+    expect(k.stdout.frame).toContain(EN.runControl!.keyAccept!);
+    await press(k, 'k', 120); await until(() => k.stdout.frame.includes('Accept the work of run 5d4c3b2a: Add the file?'), 'accept card');
+    const card = squeeze(k.stdout.frame);
+    expect(card.indexOf(squeeze('Retained patch of attempt attempt-k: 13 files, +15 -1'))).toBeGreaterThan(-1);
+    expect(card).toContain(squeeze('and 1 more files (deckent task patch-preview shows them all)')); expect(card).not.toContain('src/f11.ts');
+    expect(card.indexOf(squeeze('src/a.ts: +3 -1 lines'))).toBeLessThan(card.indexOf(squeeze('The worker could not confirm its acceptance check')));
+    expect(card).toContain(squeeze('Only you can accept this, here: no AI, script, policy or card can.'));
+    await press(k, 'n', 150); await until(() => k.stdout.frame.includes('Run 5d4c3b2a unchanged; nothing was sent.'), 'kept'); expect(accept).not.toHaveBeenCalled();
+    await press(k, 'k', 120); await until(() => k.stdout.frame.includes('Accept the work of run'), 'card again');
+    await press(k, 'y', 150); await until(() => accept.mock.calls.length === 1, 'accept sent');
+    expect(accept).toHaveBeenCalledWith(UNCHECKED, 'task-k', 'attempt-k', 6, { binding: 'target', patch: 'digest' }); // Lead 4069-1: what the card showed
+    await until(() => k.stdout.frame.includes('ACCEPT-RESULT'), 'result as window status');
+    // With no retained patch to show (the same read's typed PATCH_UNAVAILABLE) the row offers no k and says why, with the next steps; any other
+    // read failure keeps k, whose card surfaces it as before.
+    const parked = { ...waiting, state: { kind: 'parked', reason: 'awaiting-decision', since: 1, deadline: 2 },
+      tasks: [{ ...waiting.tasks[0]!, resultBrief: { schemaVersion: 1, attemptId: 'att', claimLabel: 'CLAIM', report: null, evaluation: null, runDelivery: null, openIssues: null } }] } as unknown as RunView;
+    for (const code of ['PATCH_UNAVAILABLE', 'PATCH_CORRUPT']) {
+      const gone = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger: { ...ports(vi.fn()), listRunIds: async () => [UNCHECKED], inspectRun: async () => parked,
+        inspectTaskPatch: async () => { throw Object.assign(new Error(code), { code }); }, acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
+      mounted.push(gone); await settle(30); gone.stdin.write('/runs\r'); await until(() => gone.stdout.frame.includes('› Add the file'), `${code} row`);
+      const note = squeeze('The worker could not confirm its check, and there is no retained patch of attempt att to show, so this task cannot be accepted. Next: close the Run here (c), or reject the task in `deckent task`.');
+      expect(squeeze(gone.stdout.frame).includes(note)).toBe(code === 'PATCH_UNAVAILABLE'); expect(gone.stdout.frame.includes(EN.runControl!.keyAccept!)).toBe(code !== 'PATCH_UNAVAILABLE');
+      expect(gone.stdout.frame).toContain(EN.runControl!.keyClose);
+    }
+    expect(accept).toHaveBeenCalledTimes(1);
   });
 
   it('h opens the hold card (Alt+h, Ctrl+H, coalesced hh do not); Ctrl+Y, Alt+y, Ctrl+O y never hold; a single typed y holds at the shown revision', async () => {
@@ -157,6 +191,24 @@ describe('terminal lifecycle port over the CLI handler', () => {
       expect(sent).toEqual({ schemaVersion: 1, commandId: sent['commandId'], scopeId: 'scope-a', runId: HELD, action, expectedRevision: 4 });
     }
     expect(await make(vi.fn<(root: string, command: unknown) => Promise<ReturnType<typeof lifecycle>>>(async () => lifecycle()), 'tr').controlRun!(RUNNING, 'resume', 7)).toMatch(/^3f2a9c1e işi için sürdürme kaydedildi, şimdi çalışıyor \(revizyon 8\)\. Komut terminal-run-resume-/u);
+    // Owner 266: the accept is `deckent task accept --attempt`'s command, bound to the attempt the card showed; its patch is patch-preview's own read.
+    const accepted = { ...lifecycle(), lifecycle: { schemaVersion: 1 as const, commandId: 'x', run: { ...runs[RUNNING]!, revision: 8,
+      tasks: [{ ...runs[RUNNING]!.tasks[0]!, phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown' }] } as RunView } };
+    const acceptApply = vi.fn<(root: string, command: unknown, options: unknown, shown: unknown) => Promise<typeof accepted>>(async () => accepted);
+    // Lead 4065-1: the card's accept goes through the person entry only; the public entry alone gives no accept port.
+    expect(make(acceptApply).acceptTask).toBeUndefined();
+    const personPorts = createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: { env: {} }, locale: 'en', renderRunCancellation: () => '',
+      inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never, applyRunLifecycle: vi.fn() as never, applyPersonRunLifecycle: acceptApply as never })!;
+    const said = await personPorts.acceptTask!(RUNNING, 'task-id', 'attempt-k', 7, { binding: 'target', patch: 'digest' }), sentAccept = acceptApply.mock.calls[0]![1] as Record<string, unknown>;
+    expect(runLifecycleCommandSchema.parse(sentAccept)).toEqual(sentAccept); expect(acceptApply.mock.calls[0]![3]).toEqual({ binding: 'target', patch: 'digest' });
+    expect(sentAccept).toEqual({ schemaVersion: 1, commandId: sentAccept['commandId'], scopeId: 'scope-a', runId: RUNNING, action: 'accept', taskId: 'task-id', attemptId: 'attempt-k', expectedRevision: 7 });
+    expect(said).toBe(`Run 3f2a9c1e, task task-id: Accepted by you; the worker could not confirm its check; model evidence unverified · your accept: declared, not verified (revision 8). Command ${String(sentAccept['commandId'])}`);
+    const identity = { scopeId: 'scope-a', runId: RUNNING, taskId: 'task-id', attemptId: 'attempt-k', layoutRevision: 'l', generation: 1 };
+    const patchPort = createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: {}, renderRunCancellation: () => '', inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never,
+      inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }) as never, renderUnifiedDiff: unifiedDiff,
+      previewWorkspacePatch: async () => ({ receipt: { digest: 'digest' }, binding: 'target', patch: { changes: [{ path: 'src/a.ts', before: null, after: { mode: '100644', text: 'a\nb\n', digest: 'a'.repeat(64) } }] } }) as never })!;
+    expect(await patchPort.inspectTaskPatch!(RUNNING, 'task-id')).toEqual({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 2, removed: 0 }], added: 2, removed: 0, shown: { binding: 'target', patch: 'digest' } });
+    expect(make(apply).inspectTaskPatch).toBeUndefined();
   });
 
   it('a refusal is the application\'s typed error, unchanged; without the handler there is no port', async () => {

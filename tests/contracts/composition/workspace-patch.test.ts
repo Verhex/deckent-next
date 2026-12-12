@@ -20,6 +20,8 @@ afterEach(async () => {
 const fixture = (restartable = false) => workspacePatchFixture({ roots, cleanup }, { restartable });
 /** EXEC-RELEASE: preparation also reports the custody outcome (here held: the fixture policy grants no `release`); preview has none. */
 const view = <T extends { custody?: unknown }>(prepared: T) => { const { custody: _custody, ...rest } = prepared; void _custody; return rest; };
+/** A configured preview also names the target it was read in (owner 266: a person's accept of an unconfirmed check carries it back). */
+const read = <T extends { custody?: unknown }>(prepared: T) => ({ ...view(prepared), binding: expect.stringMatching(/^[a-f0-9]{64}:[a-f0-9]{64}$/) });
 it('rejects path traversal, control characters and protected metadata in patch documents', () => {
   for (const path of ['../escape', '/absolute', 'a//b', 'a/./b', 'a\\b', 'a\nb', '.codex/auth.json', 'x/.env.local', '.git/config']) expect(patchPathSchema.safeParse(path).success).toBe(false);
 });
@@ -36,10 +38,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await expect(readFile(join(workspace, 'hook-fired'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await Promise.all([f.prepare(), f.prepare()])).toEqual([prepared, prepared]);
     expect(prepared.custody).toEqual({ schemaVersion: 1, status: 'held', reason: 'release-denied', code: 'POLICY_DENIED' });
-    expect(await f.preview()).toEqual(view(prepared)); expect(await f.cli('patch-preview')).toEqual(view(prepared));
+    expect(await f.preview()).toEqual(read(prepared)); expect(await f.cli('patch-preview')).toEqual(read(prepared));
     const record = (await f.runtime.store.loadBoundDispatch(f.identity))!;
     await (await DockerSupervisor.restoreProfile(record.profile)).release(record.request);
-    expect(await f.preview()).toEqual(view(prepared));
+    expect(await f.preview()).toEqual(read(prepared));
     const artifact = await f.runtime.artifacts.prepareReadOnlyFile('s', prepared.receipt);
     await writeFile(artifact.path, 'broken', { mode: 0o600 });
     await expect(f.preview()).rejects.toMatchObject({ code: 'PATCH_CORRUPT' });
@@ -57,8 +59,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
   it('rejects changed snapshots without replacing the first producer receipt, authorizes every read, and binds exact identity', async () => {
     const f = await fixture(); const workspace = await f.run(); const first = await f.prepare();
     await writeFile(join(workspace, 'added.txt'), 'changed\n');
-    await expect(f.prepare()).rejects.toMatchObject({ code: 'PATCH_CONFLICT' }); expect(await f.preview()).toEqual(view(first));
-    await f.policy(['read-output']); await expect(f.prepare()).rejects.toMatchObject({ code: 'POLICY_DENIED' }); expect(await f.preview()).toEqual(view(first));
+    await expect(f.prepare()).rejects.toMatchObject({ code: 'PATCH_CONFLICT' }); expect(await f.preview()).toEqual(read(first));
+    await f.policy(['read-output']); await expect(f.prepare()).rejects.toMatchObject({ code: 'POLICY_DENIED' }); expect(await f.preview()).toEqual(read(first));
     await f.policy(['execute']); await expect(f.preview()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     await f.policy(); await expect(previewConfiguredWorkspacePatch(f.project, { ...f.identity, taskId: 'other' }, f.options)).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     await expect(previewConfiguredWorkspacePatch(f.project, { ...f.identity, scopeId: 'other' }, f.options)).rejects.toMatchObject({ code: 'POLICY_DENIED' });

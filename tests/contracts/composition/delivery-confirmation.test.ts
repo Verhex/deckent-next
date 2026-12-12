@@ -92,6 +92,14 @@ describe.skipIf(process.platform !== 'linux')('delivery/adoption verified human 
     expect(await f.git('show', '-s', '--format=%an <%ae>|%at|%ct', commit)).toBe(`deckent <delivery@deckent.invalid>|${f.time / 1000}|${f.time / 1000}`);
     const replay = await f.execute('deliver-sdk', '', 'piped-input'); expect(replay.ok).toBe(true); expect(replay.result).toEqual(result.result);
     expect(replay.output).not.toContain('y/N: ');
+    // Owner 266: a person's accept of an unconfirmed worker check says so in the commit, with the model evidence as recorded (never a bare accept).
+    for (const [evidence, word] of [['verified', 'verified'], ['model-unverified', 'unverified']] as const) {
+      const g = await fixture(), path = join(g.root, 'input.json'), data = JSON.parse(await readFile(path, 'utf8'));
+      data.run.progress[0] = { ...data.run.progress[0], acceptedEvidence: evidence, acceptedCause: 'worker-check-unknown' }; await writeFile(path, JSON.stringify(data));
+      const done = await g.execute(); expect(done.ok, done.output).toBe(true);
+      expect(await g.git('show', '-s', '--format=%B', done.result.plan.commit))
+        .toBe(`Ship useful change\n\nRun: r\nTask: t\nAcceptance: Task accepted (accepted by a person; the worker could not confirm its check; model evidence ${word}); criteria 1; run revision 7`);
+    }
   });
   it('redacts the full admitted title before bounding; omits worker free text and retains configured author identity', async () => {
     const f = await fixture(), path = join(f.root, 'input.json'), data = JSON.parse(await readFile(path, 'utf8'));

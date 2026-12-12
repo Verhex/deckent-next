@@ -6,12 +6,13 @@ import { z } from 'zod';
 import { optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
-import type { RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
-import { renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
+import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
+import { acceptedLabel, renderWorkerTranscript, type WorkerObservationHandler, type InventoryQueryHandler, type WorkerTranscriptHandler } from '#surfaces/core/monitor/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 
 import { ticketSummaryBlock, queueSummaryRequest, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
 import { withSurfaceSnapshot } from '#surfaces/core/terminal-admin/index.js';
+import { patchStat, resolveLatestAttempt, type DeliveryPortHost } from '#surfaces/core/delivery-port/index.js';
 
 const approvalPageSchema = z.array(approvalRecordSchema);
 
@@ -68,14 +69,19 @@ export function createWorklineLedgerPorts(input: {
   readonly inspectSurfaceAccess?: () => Promise<SurfaceSnapshotAccess | null>;
   readonly inspectSurfaceRunIds?: () => Promise<readonly string[]>;
   readonly deliverRunCancellation?: RunCancellationDeliveryHandler;
+  /** Owner 266: `deckent task patch-preview`'s own handlers, so the accept card shows the retained patch; absent: no accept key. */
+  readonly previewWorkspacePatch?: (...args: Parameters<NonNullable<DeliveryPortHost['previewWorkspacePatch']>>) => Promise<Awaited<ReturnType<NonNullable<DeliveryPortHost['previewWorkspacePatch']>>>
+    & Readonly<{ receipt?: Readonly<{ digest: string }>; binding?: string }>>; readonly renderUnifiedDiff?: DeliveryPortHost['renderUnifiedDiff'];
   /** `deckent run hold|resume|close`'s own lifecycle application (Y1); absent: the Runs window offers no control keys. */
   readonly applyRunLifecycle?: RunLifecycleHandler;
+  /** Owner 266: the person entry, for the card's accept only (absent: no accept key). */
+  readonly applyPersonRunLifecycle?: PersonRunLifecycleHandler;
   /** The host's cancellation text (CLI `run cancel`), given as a port. */
   readonly renderRunCancellation: RunCancellationRenderer;
 }): WorklineLedgerPorts | undefined {
   if (!input.inspectWorkers || !input.inspectRun) return undefined;
   const { root, scopeId, options, inspectWorkers, inspectRun, inspectInventory, workerHeartbeatMs, inspectWorkerTranscript, listApprovals, decideApproval,
-    deliverRunCancellation, renderRunCancellation, followEvents, applyRunLifecycle } = input;
+    deliverRunCancellation, renderRunCancellation, followEvents, applyRunLifecycle, applyPersonRunLifecycle } = input;
   const locale = input.locale ?? 'en', pageSize = input.approvalPageSize ?? 100;
   return withSurfaceSnapshot({
     scopeId,
@@ -108,6 +114,12 @@ export function createWorklineLedgerPorts(input: {
         return Object.freeze([...ids]);
       },
     } : {}),
+    // Owner 266: the same latest-attempt patch read as `deckent task patch-preview --stat` (the attempt `read-output` policy applies there).
+    ...(inspectInventory && input.previewWorkspacePatch && input.renderUnifiedDiff ? { async inspectTaskPatch(runId: string, taskId: string) {
+      const identity = await resolveLatestAttempt(inspectInventory, root, scopeId, runId, taskId, options);
+      const read = await input.previewWorkspacePatch!(root, identity, options); // what the card shows, which its accept carries
+      return { attemptId: identity.attemptId, ...patchStat(read.patch.changes, input.renderUnifiedDiff!), ...(read.binding && read.receipt ? { shown: { binding: read.binding, patch: read.receipt.digest } } : {}) };
+    } } : {}),
     // Same local SDK/CLI producer as `deckent task transcript`; attempt `read-output` is enforced there.
     ...(inspectWorkerTranscript ? {
       async inspectTranscript(attempt) {
@@ -169,6 +181,16 @@ export function createWorklineLedgerPorts(input: {
         const command = runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId, scopeId, runId, action: 'answer', taskId, answer, expectedRevision });
         const result = await applyRunLifecycle(root, command, options), run = result?.lifecycle.run;
         return t('terminal.runAnswer.result', { run: shortId(runId), command: commandId, revision: run?.revision ?? '—', state: run ? runStateWord(run.state, locale) : '—' }, locale);
+      },
+    } : {}),
+    // Owner 266: the same lifecycle command as `deckent task accept --attempt`, bound to the attempt whose patch the card showed, through the person entry;
+    // the service witnesses the person.
+    ...(applyPersonRunLifecycle ? {
+      async acceptTask(runId: string, taskId: string, attemptId: string, expectedRevision: number, shown: Readonly<{ binding: string; patch: string }>) {
+        const commandId = `terminal-run-accept-${randomUUID()}`;
+        const command = runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId, scopeId, runId, action: 'accept', taskId, attemptId, expectedRevision });
+        const result = await applyPersonRunLifecycle(root, command, options, shown), run = result?.lifecycle.run, task = run?.tasks.find(value => value.id === taskId);
+        return t('terminal.runAccept.result', { run: shortId(runId), task: taskId, command: commandId, revision: run?.revision ?? '—', outcome: task ? acceptedLabel(task, locale) ?? task.phase : '—' }, locale);
       },
     } : {}),
   }, input.inspectSurfaceAccess);

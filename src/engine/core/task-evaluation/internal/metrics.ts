@@ -11,9 +11,10 @@ const UNREACHABLE = new Set(['OPERATION_EVIDENCE_UNAVAILABLE', 'OPERATION_COMPEN
  * S8-1b `failure-cause` v1 (S8-DESIGN §4 fold B): why a system-decided task failed, from the sealed evaluation and the dispatch record only, in one
  * fixed precedence: an operator cancel; a stall, no clean exit (no terminal, a signal, an interruption, a non-zero exit) or an unreachable evidence
  * source → infra; a model substitution or mismatch → model; an invalid handoff → dependency; an installed evaluator's fail → criteria-failed; the
- * worker's own report (not passed, missing, invalid, oversized) → worker-report-failed, its acceptance checks not run → infra; else unattributed.
+ * worker's own report (not passed, missing, invalid, oversized, or unconfirmed when that is the recorded failure reason) → worker-report-failed, its
+ * acceptance checks not run → infra; else unattributed.
  */
-function deriveFailureCause(evaluation: TaskEvaluation, dispatch: TaskEvaluationCommit['dispatch']): FailureCause {
+function deriveFailureCause(evaluation: TaskEvaluation, dispatch: TaskEvaluationCommit['dispatch'], reason: string | undefined): FailureCause {
   const end = dispatch.terminal, report = evaluation.report;
   if (dispatch.cancellation) return 'operator';
   if (evaluation.stall || !end || end.signal !== undefined || end.interrupted === true || end.exitCode !== 0) return 'infra';
@@ -23,7 +24,7 @@ function deriveFailureCause(evaluation: TaskEvaluation, dispatch: TaskEvaluation
   if (failed.some(row => row.reason !== undefined && UNREACHABLE.has(row.reason))) return 'infra';
   if (failed.length) return 'criteria-failed';
   if (report?.acceptanceChecks === 'not-run') return 'infra';
-  if (report && (report.acceptanceChecks === 'not-passed' || ['missing', 'invalid', 'oversized'].includes(report.status))) return 'worker-report-failed';
+  if (report && (report.acceptanceChecks === 'not-passed' || report.acceptanceChecks === 'unknown' && reason === 'worker-check-unknown' || ['missing', 'invalid', 'oversized'].includes(report.status))) return 'worker-report-failed';
   return 'unattributed';
 }
 
@@ -58,7 +59,7 @@ export function deriveAcceptanceMetrics(command: string, input: RunSnapshot, pri
     // A quota park ran no evaluator: its row names no verdict evidence.
     const kinds = evaluation.quota ? [] : evaluation.criteria.map(row => evaluatorEvidence(run.execution.criteria.find(value => value.criterionId === row.criterionId)?.evaluator ?? { id: '' }).kind);
     const container = commit.dispatch.terminal?.container, model = evaluation.model;
-    rows.push({ identity: evaluation.identity, outcome, evaluation, kinds, references, ...(outcome.kind === 'task' && outcome.status === 'failed' ? { cause: deriveFailureCause(evaluation, commit.dispatch) } : {}),
+    rows.push({ identity: evaluation.identity, outcome, evaluation, kinds, references, ...(outcome.kind === 'task' && outcome.status === 'failed' ? { cause: deriveFailureCause(evaluation, commit.dispatch, run.progress.find(row => row.taskId === evaluation.identity.taskId)?.notAcceptedReason) } : {}),
       measured: { startedAtMs: container?.startedAt ? Date.parse(container.startedAt) : null, endedAtMs: container?.finishedAt ? Date.parse(container.finishedAt) : null },
       carried: { acceptanceScore: evaluation.acceptance?.score ?? null, actualModel: model ? { reported: model.init ?? (model.usage?.length === 1 ? model.usage[0]! : null),
         verdict: model.verdict, evidence: model.evidence, capability: model.evidenceCapability } : null } });

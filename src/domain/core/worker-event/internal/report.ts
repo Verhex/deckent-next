@@ -70,27 +70,29 @@ export function readWorkerFinalReport(stdout: string): WorkerFinalReportResult {
 }
 /** R5 (owner D5a): the host-read status of a worker's structured result report, recorded with the evaluation. Generic: the report
  * of a coding patch and of a business operation alike. `acceptanceChecks` summarises the last outcome of the acceptance checks:
- * `not-passed` when one ran and did not pass (`failed`, or `unknown` = ran with an unreadable outcome), else `not-run` (PRE-7) when one
- * was reported as not run. Both refuse the task; `not-run` is an observed worker claim, never an environment verdict (Law 1). */
+ * `not-passed` when one failed, else `not-run` (PRE-7) when one was reported as not run, else `unknown` (owner 266) when the worker could
+ * not confirm one. The first two refuse the task; `unknown` holds it for a person's decision. Records before 266 stored an unknown check as
+ * `not-passed` and are never rewritten. `not-run` is an observed worker claim, never an environment verdict (Law 1). */
 export const workerReportEvidenceSchema = z.strictObject({ status: z.enum(['reported', 'missing', 'invalid', 'oversized', 'unsupported']),
-  acceptanceChecks: z.enum(['not-passed', 'not-run']).optional(), /** S4B-2: a malformed optional `lessons` claim was dropped; acceptance is unaffected. */ lessons: z.literal('invalid').optional(),
+  acceptanceChecks: z.enum(['not-passed', 'not-run', 'unknown']).optional(), /** S4B-2: a malformed optional `lessons` claim was dropped; acceptance is unaffected. */ lessons: z.literal('invalid').optional(),
 }).refine(value => value.status === 'reported' || (value.acceptanceChecks === undefined && value.lessons === undefined)).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type WorkerReportEvidence = z.infer<typeof workerReportEvidenceSchema>;
-/** The refusing outcome of a report's acceptance checks (the last outcome per checkId; untyped acceptance checks each count): a failed
- * one outranks an unknown one, which outranks one not run; null when none refuses. One owner for the evidence below and its wording. */
-export function acceptanceCheckOutcome(report: WorkerFinalReport): 'failed' | 'unknown' | 'not-run' | null {
+/** The deciding outcome of a report's acceptance checks (the last outcome per checkId; untyped acceptance checks each count): a failed
+ * one outranks one not run, which outranks an unknown one (owner 266: failed or not-run keeps precedence); null when every one passed.
+ * One owner for the evidence below and its wording. */
+export function acceptanceCheckOutcome(report: WorkerFinalReport): 'failed' | 'not-run' | 'unknown' | null {
   const last = new Map<string, string>(), untyped: string[] = [];
   for (const check of report.checks) if (check.role === 'acceptance') {
     if (check.checkId === undefined) untyped.push(check.outcome); else last.set(check.checkId, check.outcome);
   }
   const outcomes = [...untyped, ...last.values()];
-  return (['failed', 'unknown', 'not-run'] as const).find(outcome => outcomes.includes(outcome)) ?? null;
+  return (['failed', 'not-run', 'unknown'] as const).find(outcome => outcomes.includes(outcome)) ?? null;
 }
 export function workerReportEvidence(result: WorkerFinalReportResult): WorkerReportEvidence {
   if (result.status !== 'reported') return { status: result.reason };
   const outcome = acceptanceCheckOutcome(result.report), marker = result.lessons ? { lessons: 'invalid' as const } : {};
-  if (outcome === 'failed' || outcome === 'unknown') return { status: 'reported', acceptanceChecks: 'not-passed', ...marker };
-  return outcome === 'not-run' ? { status: 'reported', acceptanceChecks: 'not-run', ...marker } : { status: 'reported', ...marker };
+  if (outcome === null) return { status: 'reported', ...marker };
+  return { status: 'reported', acceptanceChecks: outcome === 'failed' ? 'not-passed' : outcome, ...marker };
 }
 /** The typed refusal of a work task's report evidence. Absence of a valid report fails (missing evidence, never a claim of success);
  * `unsupported` (the worker CLI declares no structured result channel) is not gated and stays visible on the evaluation. */
@@ -98,4 +100,9 @@ export function workerReportRefusal(evidence: WorkerReportEvidence): 'report-mis
   if (evidence.status === 'missing') return 'report-missing';
   if (evidence.status === 'invalid' || evidence.status === 'oversized') return 'report-invalid';
   return evidence.acceptanceChecks === 'not-passed' ? 'declared-check-not-passed' : evidence.acceptanceChecks === 'not-run' ? 'acceptance-check-not-run' : null;
+}
+/** Owner 266: a report whose acceptance check the worker could not confirm (and none failed or was not run) holds the task for a person's
+ * accept; it never refuses or accepts by itself. */
+export function workerReportHold(evidence: WorkerReportEvidence): 'worker-check-unknown' | null {
+  return evidence.status === 'reported' && evidence.acceptanceChecks === 'unknown' ? 'worker-check-unknown' : null;
 }

@@ -6,7 +6,7 @@ import type { TaskEvaluationHandler, TaskExecutionHandler, TaskIntegrationAdoptH
   TaskIntegrationPrepareHandler, TaskIntegrationRollbackHandler, TaskPatchHandler } from './task.js';
 
 /** The host operations the `task` command uses; the CLI's full command context satisfies it. */
-export interface TaskCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'applyRunLifecycle' | 'inspectInventory' | 'inspectRun' | 'inspectWorkerTranscript'
+export interface TaskCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'applyRunLifecycle' | 'applyPersonRunLifecycle' | 'inspectInventory' | 'inspectRun' | 'inspectWorkerTranscript'
   | 'deliveryQueue' | 'confirmDeliveryQueue' | 'inspectSurfaceRunIds' | 'interactiveDelivery' | 'configChoiceSources' | 'describeDeliverySummaries' | 'readAutonomyShadow' | 'changeDeliveryDismissal'> {
   deliverWorkspaceIntegration?: TaskIntegrationDeliverHandler;
   adoptWorkspaceIntegration?: TaskIntegrationAdoptHandler;

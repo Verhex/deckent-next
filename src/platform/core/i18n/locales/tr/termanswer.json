@@ -10,5 +10,16 @@
   "terminal.runAnswer.empty": "{run} işi: cevap yazılmadı; hiçbir şey gönderilmedi.",
   "terminal.runAnswer.none": "{run} işi artık cevap beklemiyor; hiçbir şey gönderilmedi.",
   "terminal.runAnswer.reread": "İş bu arada değişti ve yeniden okundu; soruyu ve cevabı bir kez daha kontrol edin.",
-  "terminal.runAnswer.result": "{run} işi için cevap kaydedildi, şimdi {state} (revizyon {revision}). Komut {command}"
+  "terminal.runAnswer.result": "{run} işi için cevap kaydedildi, şimdi {state} (revizyon {revision}). Komut {command}",
+  "terminal.runAccept.key": "k kabul et",
+  "terminal.runAccept.title": "{run} işinin çıktısı kabul edilsin mi: {title}?",
+  "terminal.runAccept.patch": "{attempt} denemesinin saklanan yaması: {count} dosya, +{added} -{removed}",
+  "terminal.runAccept.file": "  {path}: +{added} -{removed} satır",
+  "terminal.runAccept.more": "  ve {count} dosya daha (deckent task patch-preview hepsini gösterir)",
+  "terminal.runAccept.check": "İşçi kabul kontrolünü doğrulayamadı; yalnız bu yama istediğiniz işse kabul edin.",
+  "terminal.runAccept.personOnly": "Bunu yalnız siz, burada kabul edebilirsiniz: hiçbir AI, betik, politika ya da kart edemez. Reddederseniz ya da süresi dolarsa görev başarısız olur ve hiçbir şey yeniden denenmez.",
+  "terminal.runAccept.prompt": "y bu denemeyi kabul et · n koru · Enter/Esc koru (varsayılan)",
+  "terminal.runAccept.none": "{run} işi artık kabulünüzü beklemiyor; hiçbir şey gönderilmedi.",
+  "terminal.runAccept.noPatch": "İşçi kontrolünü doğrulayamadı ve {attempt} denemesinin gösterilecek saklı yaması yok, bu yüzden bu görev kabul edilemez. Sonraki adım: işi burada kapatın (c) ya da görevi `deckent task` içinde reddedin.",
+  "terminal.runAccept.result": "{run} işi, {task} görevi: {outcome} (revizyon {revision}). Komut {command}"
 }

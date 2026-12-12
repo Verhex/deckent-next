@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, applyAttemptObservation, createAttempt, createRun, executionRegistrySchema, observeRunAttempt, recoverStalledTask, reserveRunTasks, resolveTaskDecision, runSnapshotSchema,
+import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, applyAttemptObservation, createAttempt, createRun, executionRegistrySchema, observeRunAttempt, recoverStalledTask, reserveRunTasks, resolveTaskDecision, runSnapshotSchema, advanceRunLifecycle, closeParkedRun,
   type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { proposeTaskEvaluationCommit } from '#engine/core/task-evaluation/index.js';
 import { DispatchApplication, RunReservationApplication, TaskEvaluationApplication, deriveRunBlocker, projectRunView, reservationRefusalOutcome, inactivityVerdict, inactivityWatch, resolveExecutionRegistry, sandboxInterruptCause, type ExecutionSupervisor } from '#engine/index.js';
@@ -166,6 +166,19 @@ describe('the one retry owner (domain) through the evaluation transition the sto
     // Without the stall evidence (no frozen policy / not proven retryable) the S4 floor fails at once, unchanged.
     expect(proposeTaskEvaluationCommit(f.run, f.attempt, f.dispatch, f.run.revision, { ...report(id()), stall: undefined }, timing).snapshot.progress[0])
       .toMatchObject({ phase: 'failed', notAcceptedReason: 'report-missing' });
+    // Owner 266: a worker check reported `unknown` is never a stall cause (no retry); it waits for a person, and every way out of the
+    // wait that is not that person's accept (reject, expiry, operator close, an extension's `fail` disposition) fails it typed.
+    const held = { ...stall(id(), 'report-missing'), stall: undefined, report: { status: 'reported', acceptanceChecks: 'unknown' }, criteria: [{ ...unknown[0]!, verdict: 'pass' }] };
+    expect(() => proposeTaskEvaluationCommit(f.run, f.attempt, f.dispatch, f.run.revision, { ...held, stall: { cause: 'report-invalid', backoffMs: 50 } }, timing)).toThrow('TASK_EVALUATION_INVALID');
+    const waiting = proposeTaskEvaluationCommit(f.run, f.attempt, f.dispatch, f.run.revision, held, timing).snapshot;
+    expect(waiting.progress[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
+    expect(waiting.previousBindings ?? []).toEqual([]);
+    expect(proposeTaskEvaluationCommit(f.run, f.attempt, f.dispatch, f.run.revision, held, { ...timing, unknownDisposition: 'fail' }).snapshot.progress[0])
+      .toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' });
+    const failed = { phase: 'failed', notAcceptedReason: 'worker-check-unknown' };
+    expect(resolveTaskDecision(waiting, waiting.revision, 't', 'reject', 200, 1000).progress[0]).toMatchObject(failed);
+    expect(advanceRunLifecycle(waiting, waiting.revision, 1_200, 1000).progress[0]).toMatchObject(failed);
+    expect(closeParkedRun(waiting, waiting.revision, 200, 1000).progress[0]).toMatchObject(failed);
   });
 });
 

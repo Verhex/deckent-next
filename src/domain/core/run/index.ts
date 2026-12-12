@@ -23,8 +23,8 @@ export { executionRegistrySchema, executionProfileDefinitionSchema, evaluatorDef
 export type { ExecutionRegistry, ExecutionProfileDefinition, EvaluatorDefinition } from './internal/registry.js';
 export { runExecutionSnapshotSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ taskStallPolicySchema } from './internal/registry.js';
 export type { RunExecutionSnapshot, TaskStallPolicy } from './internal/registry.js';
-export { reconcileRunLifecycle, advanceRunLifecycle, expireParkedRun, closeParkedRun, resumeParkedRun, parkTaskAwaitingDecision, resolveTaskDecision } from './internal/lifecycle.js';
-export type { RunLifecycleTiming, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TaskDecisionReason } from './internal/lifecycle.js';
+export { reconcileRunLifecycle, advanceRunLifecycle, expireParkedRun, closeParkedRun, resumeParkedRun, parkTaskAwaitingDecision, resolveTaskDecision, acceptsUncheckedWork, acceptedUnverified } from './internal/lifecycle.js';
+export type { RunLifecycleTiming, TaskDecisionGate, TaskDecisionHostEvidence, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TaskDecisionReason } from './internal/lifecycle.js';
 
 export { workClassRegistrySchema, workClassAcceptanceProfileSchema, coreEvidenceTypeSchema, mergeWorkClassRegistries, resolveTaskWorkClass, lowRiskTaskIds, evidenceExtensionSchema, CORE_WORK_CLASSES, selectWorkerEffort, WorkerEffortError, WorkClassRegistryError,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ candidatePolicySchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ candidateSelectorSchema, isCandidateSelector, WORK_CLASS_WORKER_ROLE, WORK_CLASS_LIMITS, resolveWorkClassCandidates, catalogDefaultEffort } from './internal/work-class.js';

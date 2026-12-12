@@ -2,8 +2,8 @@ import { CodedError, DeckentError } from '#platform/index.js';
 import { persistedString, clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
-import { AUDIT_EVENT_SCHEMA_VERSION, workerReportLimits, parkRunProgression, holdRun, answerRunQuotaWrite, quotaAnswerFields, quotaAnswerShapeInvalid, withQuotaAnswer, answerTaskInput, closeParkedRun, resumeParkedRun, expireParkedRun, parkTaskAwaitingDecision, resolveTaskDecision,
-  deciderClassSchema, isAiPrincipal, aiAuthorityFloor, readRunHold, safetyHoldSourceSchema, counterSchema, identitySchema, parseRun, runSnapshotSchema, RunError, type AttemptIdentity, type VerifiedPrincipal,
+import { AUDIT_EVENT_SCHEMA_VERSION, auditEventVersion, type TaskDecisionHostEvidence, workerReportLimits, parkRunProgression, holdRun, answerRunQuotaWrite, quotaAnswerFields, quotaAnswerShapeInvalid, withQuotaAnswer, answerTaskInput, closeParkedRun, resumeParkedRun, expireParkedRun, parkTaskAwaitingDecision, resolveTaskDecision,
+  deciderClassSchema, isAiPrincipal, aiAuthorityFloor, acceptsUncheckedWork, readRunHold, safetyHoldSourceSchema, counterSchema, identitySchema, parseRun, runSnapshotSchema, RunError, type AttemptIdentity, type VerifiedPrincipal,
   type TaskProgress, type Policy, type RunSnapshot, type SafetyHoldSource, type RunQuotaAskPolicy } from '#domain/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { AuditStore } from '#engine/core/audit/index.js';
@@ -25,7 +25,7 @@ export const runLifecycleCommandSchema = z.discriminatedUnion('action', [
   base.extend({ action: z.enum(['close', 'resume']) }).strict(),
   base.extend({ action: z.literal('hold'), holdReason }).strict(),
   base.extend({ action: z.literal('answer'), taskId: identitySchema, answer }).strict(),
-  base.extend({ action: z.enum(['accept', 'reject']), taskId: identitySchema }).strict(),
+  base.extend({ action: z.enum(['accept', 'reject']), taskId: identitySchema, attemptId: identitySchema.optional() }).strict(), // 266: the attempt whose evidence the person saw
   base.extend({ action: z.literal('quota-answer'), choice: z.enum(['wait', 'next-candidate']) }).strict(),
 ]);
 export const runProgressionParkCommandSchema = base.extend({ failureCode: identitySchema }).strict();
@@ -37,16 +37,16 @@ export type RunLifecycleCommand = z.infer<typeof runLifecycleCommandSchema>;
 /** Trusted, freshly authenticated application-to-ledger transition. */
 export const runLifecycleWriteSchema = base.extend({ action: z.enum(['close', 'resume', 'hold', 'answer', 'expire', 'park-task', 'park-progression', 'accept', 'reject', 'quota-answer']),
   holdReason: holdReason.optional(), holdSource: safetyHoldSourceSchema.optional(), answer: answer.optional(), failureCode: identitySchema.optional(),
-  ...quotaAnswerFields, taskId: identitySchema.optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready']).optional(),
+  ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), shownPatch: z.string().regex(/^[a-f0-9]{64}$/).optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'worker-check-unknown']).optional(),
   actor: z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema,
     assurance: z.enum(['os-user', 'token-verified', 'workload-verified']) }),
   decision: z.strictObject({ schemaVersion: z.literal(1), deciderClass: deciderClassSchema, policyRevision: identitySchema,
-    step: z.enum(['operator-control', 'human-step']).optional(), ruleId: identitySchema.optional(), approvalId: identitySchema.optional() }).optional(),
+    step: z.enum(['operator-control', 'human-step']).optional(), ruleId: identitySchema.optional(), approvalId: identitySchema.optional(), requiredAssurance: identitySchema.optional(), metAssurance: identitySchema.optional() }).optional(),
   now: counterSchema, timeoutMs: counterSchema.positive(),
 }).strict().superRefine((value, context) => {
   if ((['accept', 'reject', 'answer', 'park-task'].includes(value.action) !== (value.taskId !== undefined))
     || ((value.action === 'hold') !== (value.holdReason !== undefined)) || (value.holdSource !== undefined && value.action !== 'hold') || ((value.action === 'answer') !== (value.answer !== undefined))
-    || ((value.action === 'park-progression') !== (value.failureCode !== undefined))
+    || ((value.action === 'park-progression') !== (value.failureCode !== undefined)) || (value.attemptId !== undefined && !['accept', 'reject'].includes(value.action)) || (value.shownPatch !== undefined && value.action !== 'accept')
     || ((value.action === 'park-task') !== (value.reason !== undefined)) || quotaAnswerShapeInvalid(value)) context.addIssue({ code: z.ZodIssueCode.custom, message: 'RUN_INVALID' });
 });
 export type RunLifecycleWrite = z.infer<typeof runLifecycleWriteSchema>;
@@ -60,7 +60,7 @@ export function matchRunLifecycleCommand(prior: string, current: string): boolea
   const previous = read(prior), next = read(current);
   const fingerprint = (value: RunLifecycleWrite) => {
     const data: Partial<RunLifecycleWrite> = { ...value }; delete data.now; delete data.timeoutMs;
-    if (previous.decision === undefined) delete data.decision;
+    if (previous.decision === undefined) delete data.decision; if (next.shownPatch === undefined) delete data.shownPatch; if (next.attemptId === undefined) delete data.attemptId; // evidence a repeat may omit
     return JSON.stringify(data);
   };
   return fingerprint(previous) === fingerprint(next);
@@ -68,12 +68,12 @@ export function matchRunLifecycleCommand(prior: string, current: string): boolea
 export interface RunLifecycleStore extends Pick<RunStore, 'loadRun'> {
   loadRunReceipt?(scopeId: string, commandId: string): Promise<RunReceipt | null>;
   hasTaskEvaluation?(identity: AttemptIdentity, revision: number): Promise<boolean>;
-  commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: RunSnapshot) => void,
-    recheck?: (policy: Policy) => Promise<RunLifecycleWrite>): Promise<RunReceipt>;
+  commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: RunSnapshot, at: number) => void, // `clock`: read inside the write transaction
+    recheck?: (policy: Policy) => Promise<RunLifecycleWrite>, clock?: () => number): Promise<RunReceipt>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type RunLifecycleAuditRecorder = (store: AuditStore) => { record(event: unknown): unknown };
 export class RunLifecycleError extends CodedError {
-  constructor(override readonly code: 'TASK_DECISION_HUMAN_REQUIRED' | 'TASK_DECISION_APPROVAL_REQUIRED' | 'RUN_HOLD_PERSON_REQUIRED' | 'RUN_QUOTA_PERSON_REQUIRED' | 'RUN_NOT_FOUND', readonly approvalId?: string,
+  constructor(override readonly code: 'TASK_DECISION_HUMAN_REQUIRED' | 'TASK_DECISION_APPROVAL_REQUIRED' | 'RUN_HOLD_PERSON_REQUIRED' | 'RUN_QUOTA_PERSON_REQUIRED' | 'TASK_ACCEPT_PERSON_REQUIRED' | 'RUN_NOT_FOUND', readonly approvalId?: string,
     readonly runId?: string) { super(code); this.name = 'RunLifecycleError'; }
 }
 export type RunDecisionEvidence = NonNullable<RunLifecycleWrite['decision']>;
@@ -81,7 +81,7 @@ export interface RunDecisionAuthorization {
   authorize(command: RunLifecycleCommand, principal: VerifiedPrincipal, run: RunSnapshot, replay?: RunLifecycleWrite, snapshot?: Policy): Promise<RunDecisionEvidence>;
 }
 /** Trusted ledger transition proposal; the adapter owns CAS, receipt and atomic audit persistence. */
-export function proposeRunLifecycleWrite(current: RunSnapshot, write: RunLifecycleWrite, audited: boolean, evidence?: readonly string[]): RunSnapshot {
+export function proposeRunLifecycleWrite(current: RunSnapshot, write: RunLifecycleWrite, audited: boolean, evidence?: readonly string[], host?: TaskDecisionHostEvidence): RunSnapshot {
   const { action, expectedRevision, now, timeoutMs } = write;
   // S5b (Auditor owner decision 6): every resume is a decision, an operator hold's included; an AI actor needs its explicit cell (MCP1).
   const needsDecision = ['accept', 'reject', 'answer', 'close', 'resume', 'quota-answer'].includes(action);
@@ -103,7 +103,7 @@ export function proposeRunLifecycleWrite(current: RunSnapshot, write: RunLifecyc
   if (action === 'resume') return resumeParkedRun(current, expectedRevision, now, timeoutMs);
   if (action === 'expire') return expireParkedRun(current, expectedRevision, now, timeoutMs);
   if (action === 'park-task') return parkTaskAwaitingDecision(current, expectedRevision, write.taskId!, write.reason!, now, timeoutMs, undefined, evidence);
-  return resolveTaskDecision(current, expectedRevision, write.taskId!, action, now, timeoutMs);
+  return resolveTaskDecision(current, expectedRevision, write.taskId!, action, now, timeoutMs, { attemptId: write.attemptId, deciderClass: write.decision?.deciderClass, aiActor: aiAuthorityFloor(write.actor, { kind: 'task-decision', id: 'worker-check-unknown' }, 'accept'), retainedPatch: host?.retainedPatch === true, modelVerified: host?.modelVerified === true });
 }
 /** Every surface shares this ingress. Only human decisions require os-user assurance. */
 export class RunLifecycleApplication {
@@ -198,8 +198,7 @@ export class RunLifecycleApplication {
         throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
       let decision = this.decisions ? await this.decisions.authorize(command, principal, run, replay) : undefined;
       if (!decision && command.action === 'resume' && isAiPrincipal(principal)) throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
-      const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined;
-      const now = counterSchema.parse(this.now());
+      const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined; const now = counterSchema.parse(this.now());
       const write = { ...withQuotaAnswer(command as typeof command & { choice?: 'wait' | 'next-candidate' }, this.quota), ...(decision ? { decision } : {}), actor: { id: principal.id, issuer: principal.issuer,
         subject: principal.subject, assurance: principal.assurance }, now, timeoutMs: this.timeoutMs };
       if (control) {
@@ -211,7 +210,7 @@ export class RunLifecycleApplication {
         // Check the same transition before write admission. The ledger rechecks current state and revision.
         proposeRunLifecycleWrite(run, write, true);
       }
-      const recheck = control && this.decisions ? async (policy: Policy) => {
+      const recheck = (control || acceptsUncheckedWork(run, command)) && this.decisions ? async (policy: Policy) => { // 266: an unchecked accept re-reads floor and witness
         try { decision = await this.decisions!.authorize(command, principal, run, undefined, policy); }
         catch (error) {
           if (error instanceof PolicyAuthorizationError || error instanceof RunLifecycleError && error.code === 'TASK_DECISION_HUMAN_REQUIRED')
@@ -220,16 +219,16 @@ export class RunLifecycleApplication {
         }
         return { ...write, decision };
       } : undefined;
-      return await this.store.commitRunLifecycle(write, (store, snapshot) => {
-        this.recorder(store).record({ schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId: command.scopeId,
-          principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision: decision?.policyRevision ?? this.policyRevision, atMs: now,
-          subject: { kind: 'run-lifecycle', action: command.action, deciderClass: decision?.deciderClass ?? 'system',
+      return await this.store.commitRunLifecycle(write, (store, snapshot, at) => {
+        const cause = command.action === 'accept' ? snapshot.progress.find(task => task.taskId === command.taskId)?.acceptedCause : undefined, subject = { kind: 'run-lifecycle' as const, action: command.action, deciderClass: decision?.deciderClass ?? 'system',
             ...(decision?.ruleId ? { decisionRuleId: decision.ruleId } : {}), ...(decision?.approvalId ? { approvalId: decision.approvalId } : {}),
             ...(lifted && lifted !== 'operator' ? { holdSource: lifted } : {}), runId: command.runId, commandId: command.commandId,
             ...(command.action === 'hold' || command.action === 'answer' ? { inputDigest: createHash('sha256').update(command.action === 'hold' ? command.holdReason : command.answer).digest('hex') } : {}),
-            taskId: 'taskId' in command ? command.taskId : null, revision: snapshot.revision,
-            evidence: command.action === 'accept' ? 'model-unverified' : null } });
-      }, recheck);
+            taskId: 'taskId' in command ? command.taskId : null, revision: snapshot.revision, ...('attemptId' in command && command.attemptId ? { attemptId: command.attemptId } : {}), // 266: audit v3 binds the attempt and the levels
+            ...(cause && decision?.requiredAssurance && decision.metAssurance ? { requiredAssurance: decision.requiredAssurance, metAssurance: decision.metAssurance } : {}), evidence: cause ?? (command.action === 'accept' ? 'model-unverified' as const : null) };
+        this.recorder(store).record({ schemaVersion: auditEventVersion(subject), eventId: randomUUID(), scopeId: command.scopeId,
+          principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision: decision?.policyRevision ?? this.policyRevision, atMs: at, subject });
+      }, recheck, () => counterSchema.parse(this.now())); // a decision's or control's time: read by the ledger at the write
     } catch (error) {
       if (control && (error instanceof RunLifecycleError && ['RUN_NOT_FOUND', 'RUN_HOLD_PERSON_REQUIRED', 'TASK_DECISION_HUMAN_REQUIRED'].includes(error.code)
         || error instanceof RunError && ['RUN_REVISION_CONFLICT', 'RUN_PARKED', 'RUN_TERMINAL', 'RUN_NOT_PARKED', 'RUN_DECISION_NOT_READY'].includes(error.code)

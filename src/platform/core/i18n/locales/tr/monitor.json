@@ -58,7 +58,7 @@
   "monitor.blocker.awaitingDecision": "insan kararı bekliyor",
   "monitor.phase.skipped": "atlandı",
   "monitor.phase.awaitingDecision": "insan kararı bekliyor",
-  "monitor.verdict.acceptedUnverified": "kabul — model kanıtı doğrulanamadı",
+  "monitor.verdict.acceptedUnverified": "kabul — bağımsız olarak doğrulanmadı",
   "monitor.detail.poolWait": "    {reason}: havuz {pool}, doluluk {execution}/{inFlight}, etkin kapasite {executionSlots}/{inFlightSlots}",
   "monitor.human.title": "İş: {title} ({source})",
   "monitor.human.noTitle": "başlık yok",

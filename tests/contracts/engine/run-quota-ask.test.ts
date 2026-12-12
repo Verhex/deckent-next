@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteAttemptStore, openSqliteApprovalStore } from '#adapters/index.js';
-import { createRun, advanceRunLifecycle, policySchema, aiAuthorityFloor, type VerifiedPrincipal, type RunSnapshot } from '#domain/index.js';
-import { RunLifecycleApplication, RunDecisionApprovalBroker, RunPolicyAuthorization, DispatchPolicyAuthorization, AuditApplication, proposeRunLifecycleWrite } from '#engine/index.js';
+import { createRun, advanceRunLifecycle, parkTaskAwaitingDecision, policySchema, aiAuthorityFloor, runSnapshotSchema, type Policy, type VerifiedPrincipal, type RunSnapshot } from '#domain/index.js';
+import { RunLifecycleApplication, RunDecisionApprovalBroker, RunPolicyAuthorization, DispatchPolicyAuthorization, AuditApplication, proposeRunLifecycleWrite, type RunLifecycleWrite } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 
@@ -41,26 +41,46 @@ async function fixture(snapshot: RunSnapshot, withQuota = true) {
   const db = new DatabaseSync(path);
   try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(snapshot.revision, JSON.stringify(snapshot), 's', 'r'); } finally { db.close(); }
   const approvals = openSqliteApprovalStore(path, options); closers.push(() => approvals.close());
-  let person = human, witness = true, delegated = false;
-  // Every actor holds the ordinary Run control grants; `delegate()` adds the explicit `run-decision resume` cell (the strongest AI policy there is).
-  const source = { async load() { return policySchema.parse({ schemaVersion: 1, revision: 'p', restrictions: [], grants: [human, ai].flatMap(actor => [
-    grant('run', ['reserve', 'cancel', 'inspect'], actor), ...(delegated ? [grant('run-decision', ['resume', 'close'], actor)] : [])]) }); } };
+  let person = human, witness = true, delegated = false, raised = false;
+  // Every actor holds the ordinary Run control grants; `delegate()` adds the explicit `run-decision resume` and `task-decision accept` cells and
+  // attempt evaluation (the strongest AI policy there is); `raise()` makes the policy in force require a verification level above the terminal witness.
+  const grants = () => [human, ai].flatMap(actor => [grant('run', ['reserve', 'cancel', 'inspect'], actor),
+    ...(delegated ? [grant('run-decision', ['resume', 'close'], actor), grant('task-decision', ['accept', 'reject'], actor), grant('attempt', ['evaluate'], actor)] : [])]);
+  const source = { async load() { return policySchema.parse(raised ? { schemaVersion: 2, revision: 'p+b', policyRevision: 'p', roles: [], restrictions: [], separationOfDuties: [],
+    grants: grants(), bindings: { revision: 'b', entries: [] }, approvalAssurance: [{ id: 'task-step-up', scopes: 'all', subject: 'task', minimum: 'turn-bound' }] }
+    : { schemaVersion: 1, revision: 'p', restrictions: [], grants: grants() }); } };
   const verifier = { async verify() { return person; } }, integrity = createHmacIntegrity('test', new Uint8Array(32).fill(1)), audits: unknown[] = [];
   const broker = new RunDecisionApprovalBroker(approvals.store, integrity, source, async principal => witness && principal.assurance === 'os-user', () => 100, 1000, 1000, 'en');
-  const lifecycle = new RunLifecycleApplication(store, verifier, new RunPolicyAuthorization(source),
+  // The composition's writer: a rechecked command re-reads the policy in force at write time; `raiseAtWrite()` raises it between broker and write.
+  let atWrite = false;
+  const ledger = new Proxy(store, { get(target, key) {
+    if (key === 'commitRunLifecycle') return async (write: RunLifecycleWrite, audit: never, recheck?: (policy: Policy) => Promise<RunLifecycleWrite>) => {
+      if (atWrite) raised = true; return target.commitRunLifecycle(recheck ? await recheck(await source.load()) : write, audit); };
+    const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const lifecycle = new RunLifecycleApplication(ledger, verifier, new RunPolicyAuthorization(source),
     { authorize: (identity, principal) => new DispatchPolicyAuthorization(source).authorizeIdentity('evaluate', identity, principal) },
     audit => ({ record(event) { audits.push(event); return new AuditApplication(audit, integrity).record(event); } }), () => 100, 1000, 'p', broker, withQuota ? { maxWaitMs: 5000, maxRewaits: 1 } : undefined);
   const raw = () => { const read = new DatabaseSync(path, { readOnly: true }); try { return String(read.prepare('SELECT snapshot FROM runs WHERE run_id=?').get('r')!.snapshot); } finally { read.close(); } };
   const read = async () => (await store.loadRun('s', 'r'))!;
-  return { lifecycle, store, audits, raw, read,
-    as(value: VerifiedPrincipal, tty = true) { person = value; witness = tty; }, delegate() { delegated = true; } };
+  const cards = () => { const db = new DatabaseSync(path, { readOnly: true }); try { return Number(db.prepare('SELECT count(*) AS n FROM approvals').get()!.n); } finally { db.close(); } };
+  return { lifecycle, store, audits, raw, read, cards,
+    as(value: VerifiedPrincipal, tty = true) { person = value; witness = tty; }, delegate() { delegated = true; }, raise() { raised = true; }, raiseAtWrite() { atWrite = true; } };
 }
 
 
 const asked = (): RunSnapshot => { const run = quotaRun(); return advanceRunLifecycle(run, run.revision, 1010, 1000); };
 const quotaCommand = (revision: number, choice: string, commandId = `cmd-${choice}`) => command('quota-answer', revision, { choice, commandId });
 
-it('AI, MCP, a delegated decision cell and an unwitnessed script cannot answer the quota question; nothing is written or cancelled', async () => {
+/** Owner 266: a task whose worker could not confirm its check, waiting for a person's decision on its exited attempt `work-a`. */
+function uncheckedRun(): RunSnapshot {
+  const run = baseRun(), identity = { ...run.identity, taskId: 't', attemptId: 'work-a', generation: 1 };
+  const parked = parkTaskAwaitingDecision({ ...run, revision: 1, progress: run.progress.map(task => ({ ...task, phase: 'evaluating' })),
+    bindings: [{ identity, observedKind: 'exited', observedRevision: 1 }] }, 1, 't', 'evaluation-unknown', 10, 1000);
+  return runSnapshotSchema.parse({ ...parked, progress: parked.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) });
+}
+
+it('AI, MCP, a delegated decision cell and an unwitnessed script cannot answer the quota question or accept an unconfirmed worker check; nothing is written or cancelled', async () => {
   const ask = asked(), f = await fixture(ask); f.delegate();
   for (const [actor, tty] of [[ai, true], [ai, false], [human, false]] as const) {
     f.as(actor, tty);
@@ -74,6 +94,24 @@ it('AI, MCP, a delegated decision cell and an unwitnessed script cannot answer t
   delete (write as { choice?: string }).choice;
   for (const decision of [undefined, { deciderClass: 'ai-policy', ruleId: 'x' }, { deciderClass: 'human-tty' }])
     expect(() => proposeRunLifecycleWrite(ask, { ...write, ...(decision ? { decision: { schemaVersion: 1, policyRevision: 'p', ...decision } } : {}) } as never, true)).toThrow(/RUN_QUOTA_PERSON_REQUIRED|TASK_DECISION_HUMAN_REQUIRED/u);
+  // Owner 266: the same floor for accepting an unconfirmed worker check, refused by the broker before any card opens (MCP has no accept tool at all).
+  const unchecked = uncheckedRun(), u = await fixture(unchecked); u.delegate();
+  const accept = (commandId: string) => command('accept', unchecked.revision, { taskId: 't', attemptId: 'work-a', commandId });
+  for (const [actor, tty] of [[ai, true], [ai, false], [human, false]] as const) {
+    u.as(actor, tty);
+    await expect(u.lifecycle.execute(accept(`accept-${actor.id}-${tty}`))).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
+  }
+  // Lead 4061-2: a policy that raises the required level between the broker and the write refuses at write time; nothing is written.
+  u.as(human, true); u.raiseAtWrite();
+  await expect(u.lifecycle.execute(accept('accept-raised-at-write'))).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+  expect(await u.read()).toEqual(unchecked); expect(u.audits).toHaveLength(0); expect(u.cards()).toBe(0);
+  // 254 (Astra 4053-1): a witnessed person whose policy in force requires a higher verification level than the terminal witness meets is refused too.
+  u.raise();
+  await expect(u.lifecycle.execute(accept('accept-raised'))).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+  expect(await u.read()).toEqual(unchecked); expect(u.audits).toHaveLength(0); expect(u.cards()).toBe(0);
+  expect(aiAuthorityFloor(ai, { kind: 'task-decision', id: 'worker-check-unknown' }, 'accept')).toBe(true);
+  expect(aiAuthorityFloor(human, { kind: 'task-decision', id: 'worker-check-unknown' }, 'accept')).toBe(false);
+  expect(aiAuthorityFloor(ai, { kind: 'task-decision', id: 'worker-check-unknown' }, 'reject')).toBe(false);
 });
 it('a witnessed person keeps waiting (counted, bounded by config) or takes the next candidate; the audit names the person and the Run is never cancelled', async () => {
   const ask = asked(), f = await fixture(ask); f.as(human, true);

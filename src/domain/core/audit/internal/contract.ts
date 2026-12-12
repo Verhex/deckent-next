@@ -38,6 +38,14 @@ export const AUDIT_EDIT_FOLDERS_SCHEMA_VERSION = 2;
 /** The version an event with this call summary is written as (the summary-carrying builders call it; all others write v1). */
 export const auditSummaryVersion = (summary: Readonly<{ kind: string; folders?: unknown }> | undefined): 1 | 2 =>
   summary?.kind === 'edit' && summary.folders !== undefined ? AUDIT_EDIT_FOLDERS_SCHEMA_VERSION : AUDIT_EVENT_SCHEMA_VERSION;
+/** Owner 266: v3 is the run-lifecycle event that binds a task decision to its attempt and verification levels, or records a person's accept of an
+ * unconfirmed worker check. Every other event keeps v1/v2 byte for byte; an older auditor (v1/v2 only) refuses a v3 record as an integrity
+ * failure, never a skip or a pass, so verifying such a chain needs this auditor or newer (known limit). */
+export const AUDIT_RUN_DECISION_SCHEMA_VERSION = 3;
+type VersionedSubject = Readonly<{ kind: string; summary?: Readonly<{ kind: string; folders?: unknown }>; attemptId?: unknown; requiredAssurance?: unknown; evidence?: unknown }>;
+/** The version an event with this subject is written as, chosen by its content. */
+export const auditEventVersion = (subject: VersionedSubject): 1 | 2 | 3 => subject.kind === 'run-lifecycle'
+  && (subject.attemptId !== undefined || subject.requiredAssurance !== undefined || subject.evidence === 'worker-check-unknown') ? AUDIT_RUN_DECISION_SCHEMA_VERSION : auditSummaryVersion(subject.summary);
 export const AUDIT_SHELL_HEAD_MAX_CHARS = 200;
 /** FA-TRACKED-WARN: the most workspace-relative paths one `tracked-files-changed` list names (its count is always the full number). */
 export const AUDIT_TRACKED_PATHS_MAX = 50;
@@ -124,7 +132,9 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
     // S5b: present only for a safety hold and its resume, so every operator event keeps its earlier shape.
     get holdSource() { return runSafetyHoldSourceSchema.optional(); },
     runId: identitySchema, commandId: identitySchema, get taskId() { return identitySchema.nullable(); }, revision: counterSchema,
-    get evidence() { return z.literal('model-unverified').nullable(); } }),
+    // Owner 266 (v3 only): the attempt a task decision is bound to and, for a person's accept of an unconfirmed worker check, the levels.
+    get attemptId() { return identitySchema.optional(); }, get requiredAssurance() { return identitySchema.optional(); }, get metAssurance() { return identitySchema.optional(); },
+    get evidence() { return z.enum(['model-unverified', 'worker-check-unknown']).nullable(); } }),
   z.strictObject({get kind() { return z.literal('decision-port'); },get action() { return z.enum(['ask','record','outcome']); },get phase() { return z.enum(['admitted','observed']); },
     decisionId:identitySchema,caseDigest:digest,get adviceDigest() { return digest.nullable(); },get selectedOption() { return identitySchema.nullable(); }}),
   /**
@@ -464,10 +474,11 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     get skipped() { return z.array(z.strictObject({ ruleId: identitySchema, heldBy: identitySchema })).min(1).max(8).optional(); },
     get policyDigestBefore() { return digest.optional(); }, get policyDigest() { return digest.optional(); } }),
 ]);
-export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION)]); },
+export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION), z.literal(AUDIT_RUN_DECISION_SCHEMA_VERSION)]); },
   eventId: identitySchema, scopeId: identitySchema, principal: auditPrincipalSchema, policyRevision: identitySchema, atMs: counterSchema, subject: auditSubjectSchema })
   // REVISE 4019 e: the version names the shape, like dispatch v3: an edit summary's `folders` exactly when v2.
-  .superRefine((event, context) => { if (auditSummaryVersion((event.subject as { summary?: { kind: string; folders?: unknown } }).summary) !== event.schemaVersion)
+  .superRefine((event, context) => { if (auditEventVersion(event.subject as VersionedSubject) !== event.schemaVersion
+    || (event.subject.kind === 'run-lifecycle' && (event.subject.requiredAssurance === undefined) !== (event.subject.metAssurance === undefined)))
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['schemaVersion'], message: 'AUDIT_EVENT_VERSION_SHAPE' }); }).readonly();
 /** The durable, sealed form: the event, its scope-local sequence and the key that sealed both (the approval MAC line). */
 export const auditRecordSchema = z.strictObject({ event: auditEventSchema, get sequence() { return counterSchema.positive(); }, keyId: identitySchema, mac: digest }).readonly();

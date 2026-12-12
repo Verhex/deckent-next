@@ -923,12 +923,35 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 
 ## Teslim ve dala alma
 
-- **Kendi kabul kontrolünü doğrulayamayan bir işçinin görevi, bıraktığı yama doğru olsa bile reddedilir (beta.2.2).**
-  İşçi bir kabul kontrolünü `unknown` olarak bildirirse (kontrolü çalıştırdı ama sonucunu doğrulayamadı), görev
-  `declared-check-not-passed` ile başarısız olur ve işi park eder; yaptığı değişiklik doğru olsa bile. İşçi talimatı artık saklanan
-  yamanın neyi içerdiğini söylüyor (izlenmeyen dosyalar ve silmeler dahil); bu, B8 yürüyüşünde görülen nedeni kaldırır. *Etkisi:*
-  iş teslim edilmez. *Geçici çözüm:* işi kapatın (`/runs` ya da `deckent run close`) ve işi yeniden isteyin. beta.2.3, sunucunun
-  sakladığı yamayı siz kabul etmeden önce gösteren, yalnız kişinin verebileceği bir karar yolu planlıyor (owner kararı 266).
+- **İşçisi kabul kontrolünü doğrulayamayan bir görev sizi bekler ve onu yalnız siz, bir terminalde kabul edebilirsiniz (beta.2.3,
+  owner kararı 266).** İşçi bir kontrolü `unknown` olarak bildirirse (kontrol çalıştı ama sonucu doğrulanamadı), görev başarısız
+  olmak yerine kararınızı bekler (`worker-check-unknown`). `/runs` (`k`), `deckent task` ve `deckent task accept` önce denemenin
+  saklanan yamasını gösterir, sonra sorar; kabul o denemeye ve gördüğünüz iş revizyonuna bağlanır. Hiçbir AI, MCP istemcisi,
+  SDK çağrısı, betik, politika hücresi ya da onay kartı onu kabul edemez; terminal tanıklığından yüksek bir doğrulama düzeyi isteyen
+  politika, yazmadan hemen önce değişse bile, kabulü reddeder. Kabul terminal tanıklığının düzeyinde kaydedilir ve "beyan,
+  doğrulanmadı" olarak gösterilir. Tanıklık, yazma anındaki canlı terminal bağlantısıdır; hiçbir tanıklık saklanmaz, bu yüzden
+  sonradan yeniden kullanılamaz ya da süresi dolamaz. Kabul saklanan yamayı yeniden okur; okunamazsa, size gösterilen yama değilse
+  ya da proje artık gösterildiği kurulumdan veya defterden başkasını gösteriyorsa hiçbir şey yazmaz. Karar süresi, defter yazma için
+  kilitlendiğinde denetlenir ve denetim kaydı o zamanı tutar. Saklanan
+  yama yoksa görev yine `worker-check-unknown` olarak bekler ve yalnız reddedilebilir. Ret, süre dolması ve kapatma görevi
+  `worker-check-unknown` ile başarısız yapar; hiçbir şey kendiliğinden yeniden denenmez. Kabul edilen görev "sizin kabulünüz; işçi
+  kontrolünü doğrulayamadı" olarak, model kanıtı kaydedildiği gibi okunur, hiçbir zaman düz kabul olarak değil. Başarısız ya da
+  çalıştırılmamış bir kontrol eskisi gibi reddeder. *Etkisi:* bu karara yalnız işçi raporu olan iş görevleri gelir; işçi raporu
+  olmayan bir görev (örneğin bir işlem görevi) hiç gelmez. *Geçici çözüm:* gerekmez; işin yeniden yapılması için reddedip yeniden
+  isteyin.
+- **Desktop uygulaması bu kabulü veremez (beta.2.3).** Doğrulanamamış bir işçi kontrolünü kabul etmek terminalde bir kişi ister;
+  Desktop uygulaması bunu ancak bir kişiyi tanıklayabildiğinde alır (Desktop S2 için planlandı). *Geçici çözüm:* terminalde
+  (`/runs`) ya da `deckent task accept` ile kabul edin.
+- **Ortamınızdan kaynaklanan bir `unknown` kontrol, reddettiğinizde yine ajanın aleyhine sayılır (beta.2.3).** Kontrol işçinin
+  değişikliği yüzünden değil makine yüzünden (eksik bir araç, ağ yok) doğrulanamadıysa da reddiniz ajanın istatistiklerinde
+  `human-rejected` olarak kaydedilir. *Geçici çözüm:* neden ortamsa onu düzeltip işi yeniden isteyin; ajanın istatistiklerini
+  okurken bunu göz önünde tutun.
+- **Böyle bir kabul içeren denetim izini doğrulamak beta.2.3 ya da daha yenisini gerektirir (sürüm sınırı).** Doğrulanamamış bir
+  işçi kontrolünün kişi tarafından kabulü ve belirli bir deneme için (`--attempt`) verilen kabul ya da ret denetim olayı sürüm 3
+  olarak mühürlenir (deneme ve o kabulde istenen ile karşılanan doğrulama düzeyleri); diğer bütün kayıtlar sürümünü korur. beta.2.2'nin `deckent audit list`, `verify` ve `show` komutları ilk böyle kayıtta
+  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.3 defteri de sürüm 76'ya taşır; beta.2.2 onu açmayı reddeder.
+  *Geçici çözüm:* beta.2.2'ye geri dönmek geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek
+  beta.2.3'ün o zamandan beri kaydettiklerini düşürür.
 
 - **Bir iş görevi geçerli bir sonuç raporu ister, ama raporu olmayan bir işçi CLI'ı denetlenmez.** 1.0.0-alpha.47'den beri 0 ile
   çıkan ve geçerli rapor bırakmayan bir iş görevi `report-missing` ya da `report-invalid` ile başarısız olur. 1.0.0-alpha.52'den beri bu, raporu JSON olarak son yanıt biçiminde bırakan (`final-text-json`) Cursor işçilerini de kapsar. Kurulu sürümü sonuç

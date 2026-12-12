@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
-import { awaitingDeliveryTargets, deliveryTargetKey, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { awaitingDeliveryTargets, deliveryTargetKey, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
+import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
 import { deliverTask, type TaskCardAsk } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
 import REGISTRY from './task.json' with { type: 'json' };
@@ -12,8 +14,9 @@ export type TaskTarget = Readonly<{ scopeId: string; runId: string; taskId: stri
 type TaskView = RunView['tasks'][number];
 export type TaskMenuAction = 'inspect' | 'transcript' | 'diff' | 'accept' | 'reject' | 'deliver';
 export type TaskMenuIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print: (text: string) => void; root: string; options: ConfigLoadOptions;
-  /** The family's own read handlers for one task (`task inspect|transcript|patch-preview`): the menu never renders a second view. */
-  show: (action: 'inspect' | 'transcript' | 'patch-preview', target: TaskTarget) => Promise<void>;
+  /** The family's own read handlers for one task (`task inspect|transcript|patch-preview`): the menu never renders a second view. A patch view returns
+   * what it showed (owner 266: the target binding, the patch receipt digest and its attempt), which a person's accept carries. */
+  show: (action: 'inspect' | 'transcript' | 'patch-preview', target: TaskTarget) => Promise<(ShownAcceptPatch & { attemptId: string }) | undefined | void>;
   /** The terminal `/deliver` port over the same CLI handlers; absent: delivery is not offered. */
   deliveryPort?: TerminalDeliveryPort | undefined }>;
 
@@ -36,11 +39,11 @@ function decisionOpen(run: RunView, task: TaskView, kind: 'accept' | 'reject'): 
  * (the diff once the attempt finished); accept/reject while a decision is open; delivery for an accepted patch awaiting delivery.
  * Execute and evaluate are not offered: the Run's progression and the AI/automation path own them (`task execute|evaluate`).
  */
-export function taskActions(run: RunView, task: TaskView, delivery: boolean): readonly TaskMenuAction[] {
+export function taskActions(run: RunView, task: TaskView, delivery: boolean, patchless = false): readonly TaskMenuAction[] {
   const attempt = Boolean(task.resultBrief?.attemptId);
   return [
     'inspect', ...(attempt ? ['transcript' as const] : []), ...(attempt && ['awaiting-decision', 'accepted', 'failed'].includes(task.phase) ? ['diff' as const] : []),
-    ...(decisionOpen(run, task, 'accept') ? ['accept' as const] : []), ...(decisionOpen(run, task, 'reject') ? ['reject' as const] : []),
+    ...(decisionOpen(run, task, 'accept') && !patchless ? ['accept' as const] : []), ...(decisionOpen(run, task, 'reject') ? ['reject' as const] : []),
     ...(delivery && task.phase === 'accepted' && task.resultBrief?.deliveryOutlook === 'awaiting-delivery' && !task.resultBrief.setAside ? ['deliver' as const] : []),
   ];
 }
@@ -91,7 +94,23 @@ export function taskFromDecisionReceipt(run: RunView | undefined, taskId: string
 }
 
 export function taskDecisionStatus(taskId: string, locale: Locale, task?: TaskView): string {
-  return t('cli.task.menu.decide.done', { task: taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale);
+  return task && acceptedLabel(task, locale) || t('cli.task.menu.decide.done', { task: taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale);
+}
+/** Owner 266: an accept of a task whose worker could not confirm its check; the retained patch is shown before these lines and the question. */
+export const acceptsUncheckedTask = (kind: string, task: TaskView | undefined) => kind === 'accept' && task?.decision?.reason === 'worker-check-unknown';
+export const uncheckedAcceptLines = (attempt: string, locale: Locale) => [t('cli.task.accept.checkUnknown', { attempt }, locale), t('cli.task.accept.personOnly', {}, locale)];
+
+/** Owner 266: an unconfirmed worker check is accepted only after its attempt's retained patch is shown. The menu asks the same authorized patch read
+ * the accept uses; when that read fails (no patch, an unreadable patch, no output-read grant) only accept is withheld, and this line says why. */
+async function patchRefusal(context: TaskCommandContext, io: TaskMenuIo, target: TaskTarget, task: TaskView): Promise<string | null> {
+  if (task.phase !== 'awaiting-decision' || task.decision?.reason !== 'worker-check-unknown' || !context.inspectInventory || !context.previewWorkspacePatch) return null;
+  try { await context.previewWorkspacePatch(io.root, await resolveLatestAttempt(context.inspectInventory, io.root, target.scopeId, target.runId, target.taskId, io.options), io.options); return null; }
+  catch (error) {
+    const code = (error as { code?: unknown } | null)?.code, params = { attempt: task.resultBrief?.attemptId ?? '-', scope: target.scopeId, run: target.runId };
+    if (code === 'PATCH_UNAVAILABLE') return t('cli.task.menu.noPatch', params, io.locale);
+    const known = error instanceof DeckentError && ErrorRegistry.has(error.code) ? ErrorRegistry.get(error.code, io.locale, error.params ?? {})?.message : undefined;
+    return t('cli.task.menu.patchUnreadable', { ...params, code: typeof code === 'string' ? code : '-', reason: known ?? t('cli.task.menu.patchReadFailed', {}, io.locale) }, io.locale);
+  }
 }
 
 /** Accept or reject with the revision read just before the card and a system command id; a Run that changed meanwhile is read again and asked again (bounded). */
@@ -101,17 +120,23 @@ async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: Ta
   for (let round = 0; ; round++) {
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run || !task || !decisionOpen(run, task, kind)) { print(t('cli.task.menu.decide.closed', { task: target.taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale)); return 1; }
+    const unchecked = acceptsUncheckedTask(kind, task), shown = unchecked ? await io.show('patch-preview', target) : undefined; // evidence first, before every question
+    const attemptId = shown ? shown.attemptId : task.resultBrief?.attemptId ?? '-';
     const answer = await ask({ title: kind === 'accept' ? t('cli.task.menu.decide.acceptTitle', { task: task.id }, locale) : t('cli.task.menu.decide.rejectTitle', { task: task.id }, locale), body: [
       t('cli.task.menu.decide.body', { run: target.runId.slice(0, 12), revision: run.revision, title: title(task) }, locale),
-      ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : []),
+      ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(unchecked ? uncheckedAcceptLines(attemptId, locale) : kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : []),
     ], options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
     if (answer !== 'yes') { print(t('cli.task.menu.left', {}, locale)); return 1; }
     try {
-      const result = await context.applyRunLifecycle(io.root, runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId: `cli-decide-${randomUUID()}`, scopeId: target.scopeId,
-        runId: target.runId, taskId: target.taskId, action: kind, expectedRevision: run.revision }), io.options);
+      // The person entry only for the accept whose first read showed the unconfirmed check and whose patch was shown; anything else is the public entry.
+      // It carries what was shown; without a shown patch (or the entry) nothing is sent.
+      const person = context.applyPersonRunLifecycle, apply: RunLifecycleHandler | undefined = !unchecked ? context.applyRunLifecycle
+        : person && shown ? (root, command, options) => person(root, command, options, shown) : undefined;
+      if (!apply) throw ErrorRegistry.createError(unchecked ? 'TASK_ACCEPT_PERSON_REQUIRED' : 'INVENTORY_UNAVAILABLE');
+      const result = await apply(io.root, runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId: `cli-decide-${randomUUID()}`, scopeId: target.scopeId,
+        runId: target.runId, taskId: target.taskId, action: kind, expectedRevision: run.revision, ...(unchecked ? { attemptId } : {}) }), io.options);
       const after = taskFromDecisionReceipt(result?.lifecycle.run, target.taskId);
-      print(after?.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale)
-        : taskDecisionStatus(target.taskId, locale, after));
+      print(taskDecisionStatus(target.taskId, locale, after));
       if (!after) return 1;
       return;
     } catch (error) {
@@ -134,9 +159,10 @@ export async function taskMenu(context: TaskCommandContext, io: TaskMenuIo, give
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: target.runId } });
     if (!task) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: target.runId, task: target.taskId } });
-    const actions = taskActions(run, task, Boolean(io.deliveryPort));
+    const refusal = await patchRefusal(context, io, target, task), actions = taskActions(run, task, Boolean(io.deliveryPort), refusal !== null);
     const choice = await io.ask({ title: t('cli.task.menu.title', { task: task.id, phase: phaseWord(task.phase, io.locale) }, io.locale),
-      body: [title(task), t('cli.task.menu.runLine', { run: target.runId.slice(0, 12), scope: target.scopeId }, io.locale)].filter(Boolean),
+      body: [title(task), t('cli.task.menu.runLine', { run: target.runId.slice(0, 12), scope: target.scopeId }, io.locale),
+        ...(refusal ? [refusal] : [])].filter(Boolean),
       options: [...actions, 'exit' as const].map(action => ({ id: action, label: actionLabel(action, io.locale), ...(action === 'exit' ? { key: 'q' } : {}) })) });
     if (choice === null || choice === 'exit' || !actions.includes(choice as TaskMenuAction)) return exit;
     if (choice === 'inspect' || choice === 'transcript') await io.show(choice, target);
@@ -144,7 +170,7 @@ export async function taskMenu(context: TaskCommandContext, io: TaskMenuIo, give
     else {
       const result = choice === 'accept' || choice === 'reject' ? await decide(choice, target, context, io)
         : await deliverTask(io.deliveryPort!, awaitingDeliveryTargets([run], task.id).find(value => value.taskId === target.taskId) ?? { key: deliveryTargetKey(target), ...target, title: title(task) || task.id },
-          { locale: io.locale, ask: io.ask, print: io.print, diff: () => io.show('patch-preview', target) });
+          { locale: io.locale, ask: io.ask, print: io.print, diff: async () => { await io.show('patch-preview', target); } });
       exit = result ?? exit;
     }
   }

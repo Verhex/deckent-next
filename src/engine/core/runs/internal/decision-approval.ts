@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { approvalDecisionClass, approvalRequestSchema, encodeCommandProjection, evaluatePolicy, explicitDecisionGrant, isAiPrincipal, readRunHold,
-  ApprovalError, type Policy, type RunSnapshot, type VerifiedPrincipal } from '#domain/index.js';
+import { APPROVAL_ASSURANCE, acceptsUncheckedWork, approvalDecisionClass, approvalRequestSchema, encodeCommandProjection, evaluatePolicy, explicitDecisionGrant, isAiPrincipal, readRunHold,
+  ApprovalError, type AttemptIdentity, type Policy, type RunSnapshot, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256, t, type IntegrityAuthority, type Locale } from '#platform/index.js';
 import { RunLifecycleError, type RunDecisionAuthorization, type RunDecisionEvidence, type RunLifecycleCommand, type RunLifecycleWrite } from './lifecycle.js';
 import { PolicyAuthorizationError, policyVerdictRefusal, type PolicySource } from '#engine/core/policy/index.js';
@@ -8,12 +8,12 @@ import { admitDecided, expireDue, sealApproval, verifyApproval, minimumApprovalA
 /** Decision routing reuses the existing task subject, command-bound digest, sealed store and approval decision owner. */
 export class RunDecisionApprovalBroker implements RunDecisionAuthorization {
   constructor(private readonly store: ApprovalStore, private readonly integrity: IntegrityAuthority, private readonly policy: PolicySource,
-    private readonly interactive: (principal: VerifiedPrincipal) => Promise<boolean>, private readonly now: () => number,
+    private readonly interactive: (principal: VerifiedPrincipal, accept?: AttemptIdentity | null) => Promise<boolean>, private readonly now: () => number, // the live witness; an unchecked accept also passes its bound attempt (null: none)
     private readonly ttlMs: number, private readonly admitWithinMs: number, private readonly locale: Locale) {
     for (const value of [ttlMs, admitWithinMs]) if (!Number.isSafeInteger(value) || value < 1) throw new ApprovalError('APPROVAL_INVALID');
   }
   async authorize(command: RunLifecycleCommand, principal: VerifiedPrincipal, run: RunSnapshot, replay?: RunLifecycleWrite, snapshot?: Policy): Promise<RunDecisionEvidence> {
-    const ai = isAiPrincipal(principal), witness = !ai && await this.interactive(principal);
+    const ai = isAiPrincipal(principal), unchecked = acceptsUncheckedWork(run, command), witness = !ai && await this.interactive(principal, unchecked ? run.bindings.find(value => 'taskId' in command && value.identity.taskId === command.taskId)?.identity ?? null : undefined);
     const policy = snapshot ?? await this.policy.load();
     const taskStep = 'taskId' in command, kind = taskStep ? 'task-decision' : 'run-decision', id = taskStep ? command.taskId : command.runId;
     const sameReplayActor = replay?.actor.issuer === principal.issuer && replay.actor.subject === principal.subject && replay.actor.id === principal.id;
@@ -31,6 +31,8 @@ export class RunDecisionApprovalBroker implements RunDecisionAuthorization {
     const ruleId = ordinary ? control.ruleId : explicitDecisionGrant(policy, principal, command.scopeId, kind, id, command.action);
     const evidence = (deciderClass: RunDecisionEvidence['deciderClass'], rule?: string, approvalId?: string): RunDecisionEvidence => ({ schemaVersion: 1,
       deciderClass, step: ordinary ? 'operator-control' : 'human-step', policyRevision: policy.revision, ...(rule ? { ruleId: rule } : {}), ...(approvalId ? { approvalId } : {}) });
+    if (unchecked && (!witness || minimumApprovalAssurance(policy, command.scopeId, 'task', null) !== APPROVAL_ASSURANCE.peerSession)) throw witness ? new ApprovalError('APPROVAL_ASSURANCE_INSUFFICIENT') : new RunLifecycleError('TASK_ACCEPT_PERSON_REQUIRED');
+    if (unchecked) return sameReplayActor && replay?.decision ? replay.decision : { ...evidence('human-tty'), requiredAssurance: APPROVAL_ASSURANCE.peerSession, metAssurance: APPROVAL_ASSURANCE.peerSession }; // 266 (254): a witnessed person alone, no card or cell, at the unverified Solo level the witness meets
     // Accept/reject by a script/AI always opens a card, including when that actor has a delegated decision cell.
     if (command.action !== 'accept' && command.action !== 'reject') {
       if (witness) return sameReplayActor && replay?.decision ? replay.decision : evidence('human-tty');
@@ -39,8 +41,7 @@ export class RunDecisionApprovalBroker implements RunDecisionAuthorization {
       if (ruleId) return sameReplayActor && replay?.decision ? replay.decision : evidence('ai-policy', ruleId);
       throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
     }
-    const requester = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
-    const digest = sha256(encodeCommandProjection('task-decision-approval:1', { command, requester }));
+    const requester = { id: principal.id, issuer: principal.issuer, subject: principal.subject }, digest = sha256(encodeCommandProjection('task-decision-approval:1', { command, requester }));
     let record = this.store.find(command.scopeId, command.runId, command.taskId, digest);
     // An existing routed request cannot be bypassed by returning in a terminal or changing policy.
     if (!record && witness) return sameReplayActor && replay?.decision ? replay.decision : evidence('human-tty');

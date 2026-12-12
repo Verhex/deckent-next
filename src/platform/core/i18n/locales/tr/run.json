@@ -348,6 +348,8 @@
   "error.HANDOFF_LIMIT_EXCEEDED": "Devir notları yapılandırılmış sınırları aşıyor.",
   "error.RUN_HOLD_PERSON_REQUIRED": "Güvenlik bekletmesini (izleyici duraklatması veya denetçi parkı) yalnızca etkileşimli terminaldeki bir kişi kaldırır; hiçbir yetki politikası izni bunun yerini tutmaz. Hiçbir şey değişmedi.",
   "error.RUN_QUOTA_PERSON_REQUIRED": "Süresi dolan abonelik kota beklemesini yalnızca etkileşimli terminaldeki bir kişi yanıtlar; hiçbir yapay zekâ, politika hücresi veya betik yanıtlayamaz.",
+  "error.TASK_ACCEPT_PERSON_REQUIRED": "İşçinin kontrolünü doğrulayamadığı bir görevi, saklanan yamasını gördükten sonra yalnızca etkileşimli terminaldeki bir kişi kabul edebilir; hiçbir yapay zekâ, politika hücresi, kart veya betik kabul edemez. Hiçbir şey yazılmadı. Kendiniz bir terminalde kabul edin: /runs veya deckent task.",
+  "error.RUN_DECISION_ATTEMPT_STALE": "Görevin gördüğünüzden daha yeni bir denemesi var ya da karar bir deneme belirtmiyor. Hiçbir şey yazılmadı. Yeni denemenin kanıtını görmek için /runs veya deckent task komutunu yeniden açın.",
   "error.RUN_QUOTA_WAIT_LIMIT": "Beklemeyi sürdürme artık sunulmuyor: ayarlanan bekleme sayısı doldu. Sıradaki adayı seçin veya işi kendiniz kapatın; iş sizin yerinize hiçbir zaman iptal edilmez.",
   "error.NERVOUS_RULES_UNREADABLE": "Nervous kural kaydı okunamadı ya da geçersiz; kaybolan çalışan dedektörü başlamadı ve hiçbir kural sessizce atlanmadı. Hiçbir şey değişmedi.",
   "error.NERVOUS_SIGNAL_INVALID": "Nervous dedektörü başka bir kapsamı ya da sırası bozuk bir denetim kaydını içeren sinyal grubunu reddetti; hiçbir şey kaydedilmedi.",

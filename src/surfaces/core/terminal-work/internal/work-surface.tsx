@@ -10,7 +10,7 @@ import type { ApprovalDecisionLabels } from '#surfaces/core/approval-presentatio
 import { ApprovalDecisionCard, ApprovalDecisionPicker, approvalRowPresentation, approvalCardPresentation, approvalDecisionCardLines, CancellationDecisionCard, cancellationCardPresentation, PanelWindow,
   type ApprovalWindowContext } from '#surfaces/core/terminal-approval/index.js';
 import { JobWindow, pickRun, runTitle } from './job-windows.js';
-import { RunAnswerDecisionCard, RunControlDecisionCard, RunsControlWindow, runRunsControl } from './run-control.js';
+import { RunAcceptDecisionCard, RunAnswerDecisionCard, RunControlDecisionCard, RunsControlWindow, runRunsControl } from './run-control.js';
 import { systemSummaryEntry } from './system-summary.js';
 import { plainText } from '#surfaces/core/terminal-render/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
@@ -54,7 +54,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
   const [workers, setWorkers] = useState<readonly WorkLedgerWorkerEntry[]>([]);
   const presentation = panel.presentation(state);
   const modal = presentation?.kind === 'approval' || presentation?.kind === 'cancel' || presentation?.kind === 'window' || presentation?.kind === 'job-window' || presentation?.kind === 'job-picker'
-    || presentation?.kind === 'runs-window' || presentation?.kind === 'run-control' || presentation?.kind === 'run-answer' ? presentation : null;
+    || presentation?.kind === 'runs-window' || presentation?.kind === 'run-control' || presentation?.kind === 'run-answer' || presentation?.kind === 'run-accept' ? presentation : null;
   // A list window's decision carries the reason typed on the approval window it opened (the picker answer itself is only allow/deny).
   const pickedReason = useRef<string | undefined>(undefined), slashSummary = useRef<string[] | null>(null);
   const picker = presentation?.kind === 'approvals' && state.picker ? presentation.rows : null;
@@ -192,6 +192,9 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
   } else if (work?.runAnswer && work.runControl && modal?.kind === 'run-answer') {
     card = <RunAnswerDecisionCard key={`run-answer:${state.picker?.pickerHandle}`} value={modal} work={work} labels={labels.render ?? {}} pending={!state.picker}
       onDecide={(yes, text) => { pickedReason.current = text; panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }} />;
+  } else if (work?.runAccept && work.runControl && modal?.kind === 'run-accept') {
+    card = <RunAcceptDecisionCard key={`run-accept:${state.picker?.pickerHandle}`} value={modal} work={work} labels={labels.render ?? {}} pending={!state.picker}
+      onDecide={yes => { panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }} />;
   } else if (work && modal?.kind === 'cancel') {
     const view = modal.run;
     card = <CancellationDecisionCard key={`cancel:${view.runId}`} presentation={cancellationCardPresentation(view)} work={work} labels={labels.render ?? {}}
