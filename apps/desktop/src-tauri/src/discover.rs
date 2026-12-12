@@ -22,7 +22,35 @@ const PREFERENCE: &str = "last-project";
 /// configuration it names is a file. The answer stays in Rust.
 pub fn runtime_endpoint(program: &OsStr, folder: &Path, timeout: Duration) -> Result<Option<String>, ServiceError> {
     let invalid = ServiceError::DeckentAnswerInvalid;
-    let mut child = Command::new(program).args(["paths", "--json"]).current_dir(folder)
+    let answer = run_json(program, folder, &["paths", "--json"], timeout)?;
+    let members = answer.as_object().ok_or(ServiceError::DeckentAnswerInvalid)?;
+    let config = members.get("bootstrapConfigPath").and_then(Value::as_str).filter(|path| path.starts_with('/')).ok_or(ServiceError::DeckentAnswerInvalid)?;
+    // A layout answer without the field comes from a deckent older than this window.
+    let endpoint = match members.get("runtimeEndpoint") {
+        None => return Err(ServiceError::VersionMismatch),
+        Some(Value::Null) => None,
+        Some(Value::String(endpoint)) if !endpoint.is_empty() => Some(endpoint.clone()),
+        Some(_) => return Err(invalid),
+    };
+    match (endpoint, Path::new(config).is_file()) {
+        (_, false) => Ok(None),
+        (Some(endpoint), true) => Ok(Some(endpoint)),
+        // An installation whose socket the CLI cannot name: its configuration is not readable, which `deckent init` would not fix.
+        (None, true) => Err(invalid),
+    }
+}
+
+/// The installation's configured language (`deckent config get language --json`, the project layer over the installation's), when it is
+/// a two-letter code; anything else (unset, an error, another shape) leaves the window's own language in place.
+pub fn installation_language(program: &OsStr, folder: &Path, timeout: Duration) -> Option<String> {
+    let answer = run_json(program, folder, &["config", "get", "language", "--json"], timeout).ok()?;
+    answer.as_str().filter(|code| code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_lowercase())).map(str::to_string)
+}
+
+/// One `<program> <args>` in `folder`, bounded in time and size; its standard output must be one JSON value and its exit a success.
+fn run_json(program: &OsStr, folder: &Path, args: &[&str], timeout: Duration) -> Result<Value, ServiceError> {
+    let invalid = ServiceError::DeckentAnswerInvalid;
+    let mut child = Command::new(program).args(args).current_dir(folder)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|error| if error.kind() == std::io::ErrorKind::NotFound { ServiceError::DeckentMissing } else { ServiceError::DeckentAnswerInvalid })?;
     let stdout = child.stdout.take().ok_or(ServiceError::DeckentAnswerInvalid)?;
@@ -37,17 +65,7 @@ pub fn runtime_endpoint(program: &OsStr, folder: &Path, timeout: Duration) -> Re
     };
     let text = reader.join().map_err(|_| ServiceError::DeckentAnswerInvalid)?.map_err(|_| ServiceError::DeckentAnswerInvalid)?;
     if !status.success() || text.len() as u64 > ANSWER_MAX { return Err(invalid); }
-    let answer: Value = serde_json::from_slice(&text).map_err(|_| ServiceError::DeckentAnswerInvalid)?;
-    let members = answer.as_object().ok_or(ServiceError::DeckentAnswerInvalid)?;
-    let config = members.get("bootstrapConfigPath").and_then(Value::as_str).filter(|path| path.starts_with('/')).ok_or(ServiceError::DeckentAnswerInvalid)?;
-    // A layout answer without the field comes from a deckent older than this window.
-    let endpoint = match members.get("runtimeEndpoint") {
-        None => return Err(ServiceError::VersionMismatch),
-        Some(Value::Null) => None,
-        Some(Value::String(endpoint)) if !endpoint.is_empty() => Some(endpoint.clone()),
-        Some(_) => return Err(invalid),
-    };
-    Ok(endpoint.filter(|_| Path::new(config).is_file()))
+    serde_json::from_slice(&text).map_err(|_| ServiceError::DeckentAnswerInvalid)
 }
 
 /// The folders to ask, in order, without repeats.
@@ -111,7 +129,14 @@ mod tests {
         let here = std::env::temp_dir();
         let ask = |name: &str, body: &str| runtime_endpoint(program(name, body).as_os_str(), &here, PATHS_TIMEOUT);
         assert_eq!(ask("ok", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(Some("/tmp/dk-1-x/s".into())));
-        assert_eq!(ask("none", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":null}'"#), Ok(None));
+        // An installation (its configuration is a file) whose socket the CLI cannot name is unreadable, not missing.
+        assert_eq!(ask("none", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":null}'"#), Err(ServiceError::DeckentAnswerInvalid));
+        assert_eq!(ask("none-uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/config.json","runtimeEndpoint":null}'"#), Ok(None));
+        let language = |name: &str, body: &str| installation_language(program(name, body).as_os_str(), &here, PATHS_TIMEOUT);
+        assert_eq!(language("tr", r#"[ "$*" = "config get language --json" ] && echo '"tr"'"#), Some("tr".into()));
+        for (name, body) in [("unset", "echo null"), ("upper", r#"echo '"TR"'"#), ("long", r#"echo '"tr-TR"'"#), ("failed", "exit 1")] {
+            assert_eq!(language(name, body), None, "{name}");
+        }
         assert_eq!(ask("old", r#"echo '{"bootstrapConfigPath":"/proc/self/status"}'"#), Err(ServiceError::VersionMismatch));
         // A folder the CLI gives a layout but no installation (its bootstrap configuration is not a file): no installation here.
         assert_eq!(ask("uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/.deckent/config.json","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(None));
@@ -129,7 +154,7 @@ mod tests {
         assert_eq!(runtime_endpoint(program("hang", "exec sleep 30").as_os_str(), &here, Duration::from_millis(200)), Err(ServiceError::DeckentAnswerInvalid));
         assert!(started.elapsed() < Duration::from_secs(5));
         // Folder order: the start folder, then the last project; a folder without an installation moves on, none at all is its own band.
-        let by_folder = program("folders", r#"case "$PWD" in *-b) echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/b/s"}';; *) echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":null}';; esac"#);
+        let by_folder = program("folders", r#"case "$PWD" in *-b) echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/b/s"}';; *) echo '{"bootstrapConfigPath":"/nonexistent/config.json","runtimeEndpoint":"/tmp/a/s"}';; esac"#);
         let (a, b) = (here.join(format!("dk-desktop-discover-{}-a", std::process::id())), here.join(format!("dk-desktop-discover-{}-b", std::process::id())));
         for folder in [&a, &b] { std::fs::create_dir_all(folder).unwrap(); }
         assert_eq!(folders(Some(a.clone()), Some(a.clone())), vec![a.clone()]);

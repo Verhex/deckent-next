@@ -22,3 +22,9 @@ export function statusFrom(outcome, t, locale) {
   return { state: 'running', text: t('desktop.service.running', { instance: instanceId.slice(0, 8), started: new Date(startedAt).toLocaleString(locale) }),
     detail: sourceCommit ? t('desktop.service.build', { build: sourceCommit.slice(0, 12) }) : null };
 }
+
+/** The installation's configured language a successful describe carries (`en`, `tr`, …), or undefined. */
+export function languageOf(outcome) {
+  if (!('answer' in outcome)) return undefined;
+  try { const { language } = JSON.parse(outcome.answer) ?? {}; return typeof language === 'string' && /^[a-z]{2}$/u.test(language) ? language : undefined; } catch { return undefined; }
+}

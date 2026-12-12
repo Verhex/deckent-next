@@ -54,7 +54,8 @@ async function walk(name, { cwd = project, path = windowPath, lang = 'en_US.UTF-
       connectionRetryCount: 0, connectionRetryTimeout: LIMIT_MS }).catch(() => null));
     const status = await session.$('#service-status');
     await status.waitUntil(async () => (await status.getAttribute('data-state')) === state, { timeout: LIMIT_MS, interval: POLL_MS });
-    const text = await status.getText(), page = await session.execute(() => ({ tauri: typeof window.__TAURI_INTERNALS__, body: globalThis.document.body.innerText }));
+    const text = await status.getText(), page = await session.execute(() => ({ tauri: typeof window.__TAURI_INTERNALS__, body: globalThis.document.body.innerText,
+      lang: globalThis.document.querySelector('main')?.lang }));
     await session.saveScreenshot(join(shots, `${name}.png`));
     return { text, page };
   } finally {
@@ -65,20 +66,20 @@ async function walk(name, { cwd = project, path = windowPath, lang = 'en_US.UTF-
 }
 
 const service = spawn(process.execPath, [cli, 'runtime', 'serve'], { cwd: project, env, stdio: ['ignore', 'pipe', 'inherit'] });
-const results = {}, unwalked = [];
+const results = {};
 try {
   const instance = await until('the disposable service', () => existsSync(endpoint) && JSON.parse(deckent('runtime', 'describe', '--json')).instanceId);
   const running = await walk('running-en', { state: 'running' });
   results.running = { insideTauri: running.page.tauri === 'object', instanceShown: running.text.includes(instance.slice(0, 8)),
     socketNeverReachesRenderer: !running.page.body.includes(endpoint),
     projectRemembered: existsSync(preference) && readFileSync(preference, 'utf8') === `${project}\n` && (statSync(preference).mode & 0o777) === 0o600 };
-  // Turkish window language: the same status, in the Turkish catalog line. The window's language comes from the C library locale, so the
-  // walk needs a Turkish locale on this host; without one it is reported as not walked, never as passed.
-  const turkishLocale = execFileSync('locale', ['-a'], { encoding: 'utf8' }).split('\n').find(name => /^tr_TR\.utf-?8$/iu.test(name));
-  if (turkishLocale) {
-    const turkish = await walk('running-tr', { state: 'running', lang: turkishLocale });
-    results.turkish = { title: turkish.page.body.includes(catalogs.tr['desktop.service.title']), running: turkish.text.startsWith(catalogs.tr['desktop.service.running'].split(' ')[0]) };
-  } else unwalked.push('running-tr: no Turkish locale on this host (locale -a)');
+  // The installation's language: set to Turkish, the window (whose own language is English) speaks Turkish; then back to English.
+  deckent('config', 'set', '--global', 'language', '"tr"');
+  try {
+    const turkish = await walk('running-tr', { state: 'running' });
+    results.turkish = { lang: turkish.page.lang === 'tr', title: turkish.page.body.includes(catalogs.tr['desktop.service.title']),
+      running: turkish.text.startsWith(catalogs.tr['desktop.service.running'].split(' ')[0]), retry: turkish.page.body.includes(catalogs.tr['desktop.service.retry']) };
+  } finally { deckent('config', 'set', '--global', 'language', '"en"'); }
   // Started outside any project, with an empty HOME: the last project remembered above is found instead.
   const elsewhere = join(scratch, 'elsewhere'); mkdirSync(elsewhere);
   results.lastProject = { running: (await walk('last-project', { cwd: elsewhere, state: 'running' })).text.includes(instance.slice(0, 8)) };
@@ -112,6 +113,6 @@ if (older) {
     try { run('runtime', 'shutdown', '--reason', 'desktop smoke done'); } catch { olderService.kill('SIGTERM'); }
   }
 }
-console.log(JSON.stringify({ screenshots: shots, results, unwalked }));
+console.log(JSON.stringify({ screenshots: shots, results }));
 const flat = Object.values(results).flatMap(value => (typeof value === 'object' ? Object.values(value) : [value]));
 if (!flat.every(Boolean)) process.exitCode = 1;

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FAILURES, statusFrom } from '../src/status.js';
+import { FAILURES, languageOf, statusFrom } from '../src/status.js';
 
 const catalog = locale => JSON.parse(readFileSync(new URL(`../../../src/platform/core/i18n/locales/${locale}/desktop.json`, import.meta.url), 'utf8'));
 const t = (key, params = {}) => `${key}${Object.keys(params).length ? ` ${JSON.stringify(params)}` : ''}`;
@@ -30,4 +30,10 @@ test('an unknown typed code is a refusal that names it; anything else is the inv
   assert.match(running.text, /^desktop\.service\.running .*"instance":"653f62ff"/u);
   assert.equal(running.detail, 'desktop.service.build {"build":"407faf6c71e7"}');
   assert.equal(statusFrom(answer({ ...real, sourceCommit: null }), t, 'en').detail, null);
+});
+
+test('the installation language comes only from a successful answer that carries a two-letter code', () => {
+  assert.equal(languageOf(answer({ ...real, language: 'tr' })), 'tr');
+  for (const outcome of [answer(real), answer({ ...real, language: null }), answer({ ...real, language: 'TR' }), answer({ ...real, language: 'tr-TR' }),
+    { answer: 'not json' }, { error: 'LOCAL_RUNTIME_TRANSPORT' }]) assert.equal(languageOf(outcome), undefined, JSON.stringify(outcome));
 });
