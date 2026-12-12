@@ -54,7 +54,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect(prepared.patch.changes.map(change => change.path)).toEqual(['added.txt', 'note.txt', 'removed.txt']);
     expect(prepared.patch.changes[1]).toMatchObject({ before: { mode: '100644', text: 'before\n' }, after: { mode: '100755', text: 'after\n' } });
     const { custody: _custody, ...patchView } = prepared; void _custody;
-    expect(await f.preview()).toEqual(patchView);
+    // The preview also names the target it was read in (installation, project, principal and ledger file digests), which a person's accept carries back.
+    expect(await f.preview()).toEqual({ ...patchView, binding: expect.stringMatching(/^[a-f0-9]{64}:[a-f0-9]{64}$/) });
     // Replay after release: the retained patch answers (no new capture); nothing is left to remove.
     expect(await f.prepare()).toEqual({ ...patchView, custody: released('absent', 'absent') });
     const workers = (await inspectConfiguredWorkers(f.project, { schemaVersion: 1, scopeId: 's' }, f.options)).sources[0]!.workers;
