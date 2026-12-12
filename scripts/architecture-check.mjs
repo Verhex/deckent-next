@@ -18,7 +18,7 @@ import { lintConfigVocabulary } from './config-vocabulary.mjs';
 import { lintDependencies, loadRegistry, ownsImport, packageName } from './dependencies.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
 // Fresh per-call state: fixture edits, policies and Git history are always re-read.
 export function analyzeArchitecture(root, { mode = 'full', today = new Date().toISOString().slice(0, 10) } = {}) {
@@ -950,8 +950,10 @@ if (!Array.isArray(fileRoots) || !fileRoots.length || !Array.isArray(textExtensi
   || !Number.isSafeInteger(designTargetLines) || designTargetLines < 1 || designTargetLines > maxLinesPerFile) {
   fail('budget-config', 'arch.json', 'invalid file scope or line limits');
 }
+// Generated files under apps/ are not written code: lockfiles by name and an app's Tauri build output (`src-tauri/gen`, `src-tauri/target`).
+const generated = (p) => rel(p).startsWith('apps/') && (['package-lock.json', 'Cargo.lock'].includes(basename(p)) || /^apps\/[^/]+\/src-tauri\/(gen|target)\//.test(rel(p)));
 const textFiles = [...new Set((Array.isArray(fileRoots) ? fileRoots : []).flatMap(dir => walk(join(ROOT, dir),
-  p => Array.isArray(textExtensions) && textExtensions.includes(extname(p)))))];
+  p => Array.isArray(textExtensions) && textExtensions.includes(extname(p)) && !generated(p))))];
 let aboveDesignTarget = 0;
 for (const file of textFiles) {
   if (arch.budgets.evidenceFiles?.includes(rel(file))) continue;

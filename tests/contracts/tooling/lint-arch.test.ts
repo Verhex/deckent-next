@@ -198,14 +198,18 @@ describe('lint-arch tier contract', () => {
     expect((await lint(root)).out).toContain('[import-map]');
   });
 
-  it('enforces the shared file cap for native and application sources without an extra EOF line', async () => {
+  it('enforces the shared file cap for native and application sources without an extra EOF line; generated lockfiles and Tauri output are not walked', async () => {
+    const big = '{}\n'.repeat(1601);
     const root = await fixture({
       'native/supervisor/main.go': '// line\n'.repeat(1600),
       'native/authority/main.c': '// line\n'.repeat(1600),
       'apps/desktop/view.js': '// line\n'.repeat(1600),
+      'apps/desktop/package-lock.json': big, 'apps/desktop/src-tauri/gen/schemas/desktop-schema.json': big, 'apps/desktop/src-tauri/target/out.json': big,
+      // Only under apps/: the app's own `src-tauri/gen` and `src-tauri/target`, and lockfiles; the same names elsewhere stay capped (below).
+      'apps/desktop/gen/schema.json': '{}\n'.repeat(1600), 'apps/desktop/target/out.json': '{}\n'.repeat(1600), 'native/package-lock.json': '{}\n'.repeat(1600),
     });
     expect((await lint(root)).code).toBe(0);
-    for (const file of ['native/supervisor/main.go', 'native/authority/main.c', 'apps/desktop/view.js']) {
+    for (const file of ['native/supervisor/main.go', 'native/authority/main.c', 'apps/desktop/view.js', 'apps/desktop/gen/schema.json', 'apps/desktop/target/out.json', 'native/package-lock.json']) {
       await writeFile(join(root, file), '// line\n'.repeat(1601));
       expect((await lint(root)).out).toContain(`[file-size] ${file}`);
       await writeFile(join(root, file), '// line\n'.repeat(1600));

@@ -1,9 +1,11 @@
 import { open, readFile, readlink, stat } from 'node:fs/promises';
 import LAUNCH from './launch-evidence.json' with { type: 'json' };
+import { localPrincipalSurface } from './channel.js';
 
-/** Service-held process evidence, never a client TTY flag. Both input and output must use its controlling terminal. */
+/** Service-held process evidence, never a client TTY flag. Both input and output must use its controlling terminal. A desktop app started from a
+ * shell has one too, so a request carrying the `desktop` label is never terminal evidence, for any process. */
 export async function captureLocalInteractiveTerminal(pid = process.pid, uid = process.getuid?.() ?? -1): Promise<{ processStart: string; terminal: string } | null> {
-  if (process.platform !== 'linux' || !Number.isSafeInteger(pid) || pid < 1) return null;
+  if (process.platform !== 'linux' || !Number.isSafeInteger(pid) || pid < 1 || localPrincipalSurface() === 'desktop') return null;
   try {
     const base = `/proc/${pid}`;
     const [before, owner, input, output, inDevice, outDevice] = await Promise.all([

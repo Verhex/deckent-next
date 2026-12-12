@@ -1,9 +1,9 @@
-import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts } from '#engine/index.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startLocalRuntimeSocketServer, turnLocalRuntime, type LocalRuntimeSocketOptions,
+import { followLocalRuntime, startLocalRuntimeSocketServer, turnLocalRuntime, type LocalRuntimeSocketOptions,
   type RuntimeServiceTurnChannel } from '../../../src/adapters/core/local-runtime-socket/index.js';
 import type { AgentTurnStreamEvent } from '../../../src/domain/index.js';
 
@@ -22,8 +22,16 @@ const toolMessage = (i: number): AgentTurnStreamEvent => ({ kind: 'message', mes
 describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream', () => {
   it('delivers every event in order, far past any per-response total, before exactly one final response', async () => {
     const options = await fixture();
-    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, stream, turn) => {
+    const mark = (seq: number) => `${'a'.repeat(32)}.${seq}.${'b'.repeat(16)}`, change = (seq: number) => ({ type: 'change' as const, kind: 'run' as const, id: `run-${seq}`, position: mark(seq) });
+    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, stream, turn, surface) => {
       expect(stream).toBeUndefined();
+      // v33 subscription frames ride the same bounded channel as `surface` frames: ordered, pulled, then one final response.
+      if (request.operation === 'followSurfaceEvents') {
+        expect(turn).toBeUndefined();
+        for (let i = 1; i <= 120; i++) { surface!.emit(change(i)); if (i % 10 === 0) await surface!.drained(); }
+        return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { schemaVersion: 1, end: 'stopping', position: mark(120) } };
+      }
+      expect(surface).toBeUndefined();
       // 200 tool messages of ~1 KiB each: ~50 × responseMaxBytes, with the producer waiting for the peer between steps.
       for (let i = 0; i < 200; i++) { turn!.emit(toolMessage(i)); if (i % 10 === 9) await turn!.drained(); }
       turn!.emit({ kind: 'text', text: 'It ' }); turn!.emit({ kind: 'text', text: 'exports a.' });
@@ -38,6 +46,11 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
       // Adjacent text is coalesced, never reordered.
       expect(events.filter(event => event.kind === 'text')).toEqual([{ kind: 'text', text: 'It exports a.' }]);
       expect(events.at(-1)).toEqual({ kind: 'text', text: 'It exports a.' });
+      const followed: unknown[] = [];
+      await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'follow-1', operation: 'followSurfaceEvents', delivery: { maxResultBytes: 2048 },
+        input: { schemaVersion: 1, scopeId: 'scope-1', position: null } }, batch => followed.push(...batch)))
+        .resolves.toMatchObject({ ok: true, result: { end: 'stopping', position: mark(120) } });
+      expect(followed).toEqual(Array.from({ length: 120 }, (_, i) => change(i + 1)));
     } finally { await server.dispose(); }
   });
 
@@ -70,7 +83,12 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
 
   it('fails closed instead of dropping a structured event that cannot fit one frame', async () => {
     const options = await fixture(2048); let signal: AbortSignal | undefined;
-    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, _stream, turn) => {
+    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, _stream, turn, surface) => {
+      // A subscription frame that cannot fit is the same typed capacity failure, never `ok` with a clean stop.
+      if (surface) {
+        surface.emit({ type: 'change', kind: 'run', id: 'x'.repeat(4096), position: `${'a'.repeat(32)}.1.${'b'.repeat(16)}` }); await surface.drained();
+        return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { schemaVersion: 1, end: 'stopping', position: null } };
+      }
       signal = turn!.signal;
       turn!.emit({ kind: 'message', message: { role: 'tool', toolCallId: 'c1', name: 'read_file', content: 'x'.repeat(4096) } });
       await turn!.drained();
@@ -81,12 +99,29 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
       const response = await turnLocalRuntime(options, turnRequest(), batch => events.push(...batch));
       expect(events).toEqual([]);
       expect(response).toMatchObject({ ok: false, error: { code: 'RUNTIME_CHAT_EVENT_TOO_LARGE' } }); expect(signal?.aborted).toBe(true);
+      await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'follow-1', operation: 'followSurfaceEvents', delivery: { maxResultBytes: 2048 },
+        input: { schemaVersion: 1, scopeId: 'scope-1', position: null } }, () => undefined)).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+      // The producer refuses before emitting (its typed failure is the request's answer): an empty snapshot larger than one frame, or a first
+      // change larger than one frame.
+      const journal = new SurfaceJournal(4), producer = (eventBytes: number): SurfaceSubscriberPorts => ({ journal, signal: new AbortController().signal, frameEvents: 64,
+        eventBytes, heartbeatMs: 60_000, authorize: async () => ({ binding: 'b', kinds: ['run'] }), emit: () => { throw new Error('emitted past capacity'); },
+        snapshot: async () => ({ items: { approval: [], run: [], worker: [], delivery: [], operation: [] }, truncated: false }), drained: async () => true });
+      await expect(followSurfaceSubscription(producer(16), null)).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' });
+      const emitted: unknown[] = [], roomy = { ...producer(512), emit: (event: unknown) => { emitted.push(event); } };
+      const following = followSurfaceSubscription(roomy, null);
+      await expect.poll(() => emitted.length).toBe(1);
+      journal.append([{ kind: 'run', id: 'x'.repeat(600) }]);
+      await expect(following).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' });
+      expect(emitted).toEqual([expect.objectContaining({ type: 'snapshot', reason: 'start' })]);
     } finally { await server.dispose(); }
   });
 
   it('refuses a turn stream for a non-turn operation before connecting', async () => {
     const options = await fixture();
     await expect(turnLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'r', operation: 'inspectRun', input: {} }, () => undefined))
+      .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
+    // The same for a subscription follow of anything but `followSurfaceEvents` (nothing is listening on the fixture endpoint).
+    await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'r', operation: 'inspectRun', input: {} }, () => undefined))
       .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
   });
 });

@@ -145,8 +145,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] r
     socket.end(encodeServiceFrame({ schemaVersion: 15, requestId: 'v15-op', operation: 'executeOperation', input: f.command('v15'),
       delivery: { maxResultBytes: 512 } }, 65536));
     await once(socket, 'close');
-    // Closed unanswered: the client sees the typed transport failure; nothing ran.
-    expect(answer).toBe(''); expect(f.rows('effect_intents', 'v15')).toEqual([]); expect(f.server.operations).toHaveLength(0);
+    // v33: only the typed version refusal comes back; nothing ran.
+    expect(answer).toContain('"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED"'); expect(answer).not.toContain('"ok":true');
+    expect(f.rows('effect_intents', 'v15')).toEqual([]); expect(f.server.operations).toHaveLength(0);
     // An input larger than the delivery: the settled outcome fits, the inspected record (carrying the input) is a typed limit.
     const large = f.command('large', { input: { note: 'x'.repeat(2048) } });
     expect(await f.client.executeOperation(large)).toMatchObject({ status: 'settled' });

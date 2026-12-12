@@ -197,6 +197,46 @@ jobs:
           path: .pack/journey-evidence/
           if-no-files-found: warn
           retention-days: 7
+  desktop:
+    # apps/desktop (Tauri 2) on Linux: its own lock and Rust tests, the release-build check (no WebDriver plugin, no e2e capability,
+    # no TCP listener) and one embedded-WebDriver smoke against a disposable service built from this run. Not a required check.
+    needs: prepare
+    name: desktop (linux, node 26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '26'
+          check-latest: true
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+      - run: node scripts/ci-temporary-environment.mjs
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: build-node26-${{ github.run_attempt }}
+          path: .pack/download
+      - run: tar -xzf .pack/download/ci-build.tar.gz
+      - name: Install WebKitGTK build packages and xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+      - name: Build and check apps/desktop
+        working-directory: apps/desktop
+        run: |
+          rustup toolchain install stable --profile minimal
+          npm ci --no-audit --no-fund
+          npm run test:rust
+          npm run build:release
+          npm run build:e2e
+          xvfb-run -a npm run check:release
+          xvfb-run -a npm run e2e
   weights:
     # Main push, nightly and manual runs only (owner 2026-11-02): report drift as a warning, then refresh the weights from this
     # run's receipts into the cache every later run's prepare restores. Never commits; not a required check.

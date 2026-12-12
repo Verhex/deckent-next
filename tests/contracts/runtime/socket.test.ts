@@ -1,5 +1,5 @@
 import { largeResourceProposalFixture } from '../support/run-proposal.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, acceptRuntimeClientResponse, parseRuntimeServiceLifecycleResponse, type RuntimeServiceLifecycleVersion, type RuntimeServiceResponse } from '#engine/index.js';
 import { authenticateSession } from '../../../src/engine/core/authentication/index.js';
 import { SystemTrustedClock } from '../../../src/platform/core/clock/index.js';
 import { chmod, lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -105,30 +105,40 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
     } finally { await narrowed.dispose(); }
   });
 
-  it('keeps describe and shutdown reachable in the previous protocol version and answers in that version; nothing else', async () => {
+  it('keeps describe and shutdown reachable in the previous protocol version and answers in that version; anything else gets a typed version refusal, never a dispatch', async () => {
     const { options } = await fixture(); const seen: string[] = [];
     const server = await startLocalRuntimeSocketServer(options, async request => {
-      seen.push(`${request.schemaVersion}:${request.operation}`); return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { operation: request.operation } };
+      seen.push(`${request.schemaVersion}:${request.operation}`); return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { operation: request.operation, startedAt: 1, limits: { responseMaxBytes: 1 } } };
     });
     try {
-      // A previous-version (window) client describing the current service receives its own envelope version.
+      // A previous-version (window) client describing the current service receives its own envelope version and the strict v32 descriptor (no v33 startedAt or limits),
+      // so an unchanged v32 terminal still parses the descriptor and shows its build-skew line.
       await expect(requestLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-1', operation: 'describeService', input: {} }))
-        .resolves.toMatchObject({ requestId: 'request-1', ok: true, result: { operation: 'describeService' } });
+        .resolves.toEqual({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'request-1', ok: true, result: { operation: 'describeService' } });
       // Effectful or other operations stay current-version only (refused before dispatch, no client-side downgrade either).
       await expect(requestLocalRuntime(options, { schemaVersion: 24, requestId: 'request-2', operation: 'inspectRun', input: {} } as never)).rejects.toThrow();
-      const raw = await connect(options.endpoint);
-      raw.end(encodeServiceFrame({ schemaVersion: 24, requestId: 'request-3', operation: 'inspectRun', input: {} }, options.inputMaxBytes));
-      await once(raw, 'close');
-      // A lifecycle envelope older than the window ([32, 31] since v32) is outside it and never dispatched.
-      const outside = await connect(options.endpoint);
-      outside.end(encodeServiceFrame({ schemaVersion: 22, requestId: 'request-4', operation: 'describeService', input: {} }, options.inputMaxBytes));
-      await once(outside, 'close');
-      // v30 (L0), v31, v32: an older terminal's chat turn (here a v31 one) is closed unanswered — no byte comes back, so its client raises the typed LOCAL_RUNTIME_TRANSPORT.
-      const v29 = await connect(options.endpoint), answered: Buffer[] = []; v29.on('data', chunk => answered.push(chunk));
-      v29.end(encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-5', operation: 'chatTurn', delivery: { maxResultBytes: 4096 },
-        input: { schemaVersion: 1, scopeId: 'scope', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] } }, options.inputMaxBytes));
-      await once(v29, 'close');
-      expect(answered).toEqual([]);
+      const reply = async (frame: Record<string, unknown>) => {
+        const socket = await connect(options.endpoint), chunks: Buffer[] = []; socket.on('data', chunk => chunks.push(chunk));
+        socket.end(encodeServiceFrame(frame, options.inputMaxBytes)); await once(socket, 'close');
+        return JSON.parse(Buffer.concat(chunks).subarray(4).toString('utf8')) as RuntimeServiceResponse;
+      };
+      expect(await reply({ schemaVersion: 24, requestId: 'request-3', operation: 'inspectRun', input: {} }))
+        .toMatchObject({ schemaVersion: 24, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 24 } } });
+      // A lifecycle envelope older than the window ([33, 32] since v33) is outside it and never dispatched: it gets the same refusal.
+      expect(await reply({ schemaVersion: 22, requestId: 'request-4', operation: 'describeService', input: {} }))
+        .toMatchObject({ schemaVersion: 22, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 22 } } });
+      // v33: an older terminal's chat turn (here a v32 one) is answered with the typed refusal in its own envelope, never dispatched.
+      const wire = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-5', operation: 'chatTurn', delivery: { maxResultBytes: 4096 },
+        input: { schemaVersion: 1, scopeId: 'scope', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] } });
+      expect(wire).toEqual({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-5', ok: false,
+        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: RUNTIME_SERVICE_SCHEMA_VERSION - 1 } } });
+      // Both read it through the strict envelope parse of their version. A v33+ client renders it with its next step; the unchanged v32 client does not
+      // know the code and shows its generic transport text (no run state). The released v32 build's own output is recorded from a real run, not here.
+      const refusal = parseRuntimeServiceLifecycleResponse('request-5', RUNTIME_SERVICE_SCHEMA_VERSION - 1 as RuntimeServiceLifecycleVersion, wire);
+      expect(() => acceptRuntimeClientResponse(refusal)).toThrow(expect.objectContaining({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED',
+        message: `The runtime service speaks protocol version ${RUNTIME_SERVICE_SCHEMA_VERSION}, this program speaks version ${RUNTIME_SERVICE_SCHEMA_VERSION - 1}. Nothing was run. Reopen the terminal (or the app) on the installed deckent build, then retry.` }));
+      expect(() => acceptRuntimeClientResponse({ ...refusal, error: { ...refusal.error, code: 'CODE_UNKNOWN_TO_THIS_BUILD' } } as RuntimeServiceResponse)).toThrow(expect.objectContaining({
+        code: 'RUNTIME_SERVICE_TRANSPORT', message: 'The runtime response could not be delivered safely. Inspect recorded state before retrying.' }));
       // A turn closed unanswered is that typed error on the client (seen here from a v30 client at a service that does not speak v30).
       const older = createServer(socket => socket.once('data', () => socket.destroy())), olderEndpoint = join(dirname(options.endpoint), 'older.sock');
       await new Promise<void>(resolve => older.listen(olderEndpoint, resolve)); await chmod(olderEndpoint, 0o600);
@@ -161,10 +171,12 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       calls++; return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: null };
     });
     try {
-      const socket = await connect(options.endpoint);
+      const socket = await connect(options.endpoint), answered: Buffer[] = []; socket.on('data', chunk => answered.push(chunk));
       socket.end(encodeServiceFrame({ schemaVersion: 7, requestId: 'retired-v7', operation: 'inspectRun', input: {} }, 4096));
       await new Promise<void>(resolve => socket.once('close', () => resolve()));
       expect(calls).toBe(0);
+      expect(JSON.parse(Buffer.concat(answered).subarray(4).toString('utf8'))).toMatchObject({ schemaVersion: 7, requestId: 'retired-v7', ok: false,
+        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: 7 } } });
     } finally { await server.dispose(); }
   });
 

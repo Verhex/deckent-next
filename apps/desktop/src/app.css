@@ -1,0 +1,12 @@
+/* Owner themes: "Kâğıt ve Mürekkep" (light, primary) and "Gece Gölü" (dark). The state is carried by the words, never colour alone. */
+:root {
+  --canvas: #F6F2EA; --text: #24211C; --accent: #2E4A68;
+  color-scheme: light dark; background: var(--canvas); color: var(--text);
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root { --canvas: #191B1A; --text: #E7E3D9; --accent: #A9BFD6; } }
+main { max-width: 40rem; margin: 3rem auto; padding: 0 1.5rem; line-height: 1.5; }
+h1 { font-size: 1.25rem; font-weight: 600; }
+[data-state="unavailable"], [data-state="refused"] { border-left: 3px solid var(--accent); padding-left: 0.75rem; }
+button { font: inherit; padding: 0.4rem 1rem; color: var(--canvas); background: var(--accent); border: 0; border-radius: 4px; }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }

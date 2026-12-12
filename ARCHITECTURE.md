@@ -665,11 +665,42 @@ refresh, usage and dogfood closure remain open.
   v18 was introduced 2026-09-29 (SECRET-WRITE, lead decision under this rule) as the single v18 package: the control operations
   `setSecret` / `deleteSecret`; lifecycle window [18,17]; every other v17 operation is unchanged in v18. It is unreleased until pushed, and
   further v18 items add to it without another bump. Like every bump, the window's older version is lifecycle-only: a v17 client can
-  describe and stop a v18 service, nothing else; a mismatched envelope is closed unanswered (the client's typed `LOCAL_RUNTIME_TRANSPORT` —
-  there is no dedicated version-refusal code), and a v18 terminal's describe of a v17 service retries at v17 and shows the build skew.
+  describe and stop a v18 service, nothing else; until v33 a mismatched envelope was closed unanswered (the client's typed `LOCAL_RUNTIME_TRANSPORT`;
+  v33 answers it with `RUNTIME_SERVICE_VERSION_UNSUPPORTED`, below), and a v18 terminal's describe of a v17 service retries at v17 and shows the build skew.
   FA-TRACKED-WARN adds no
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
+- **v33 (the Desktop channel, owner Desktop S1 card v5).** Lifecycle window [33, 32]. Additions, one writer (`engine/core/runtime/internal/service-protocol.ts`
+  and the composition dispatch):
+  - *Version refusal.* A well-formed envelope of another version is answered, never dispatched, with `RUNTIME_SERVICE_VERSION_UNSUPPORTED {service, client}`
+    in the caller's own envelope version (EN/TR next step: reopen the terminal or app on the installed build); anything malformed is still closed.
+    Lifecycle retries treat it like a closed connection. *v32 boundary:* an unchanged v32 client still describes a v33 service in its window
+    (the describe result drops the v33 `startedAt` and `limits`, so the strict v32 descriptor parses and the v32 terminal shows its `terminal.service.buildSkew`
+    line); its other requests get the refusal, whose code it does not know, so it prints its generic `RUNTIME_SERVICE_TRANSPORT` text and no run state.
+  - *`describeService`* carries `startedAt` (epoch ms, optional for descriptors written before v33) and `limits` (the configured
+    `service.responseMaxBytes`, `headerTimeoutMs`, `responseTimeoutMs`): a Desktop client reads only that first describe with a bounded bootstrap cap.
+  - *`desktop` label.* `channel: 'desktop'` is a label, not an actor: the request runs as the person's own host actor (the MCP actor is never selected
+    by it), a closed server-side allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, the same list as the Desktop client) refuses anything else first
+    with `RUNTIME_SERVICE_CHANNEL_REFUSED`, and under the label `captureLocalInteractiveTerminal` yields no terminal witness for any process, nested
+    principal contexts (a `chatTurn`'s sub-tools) included, so witness-requiring operations and person-witness grades never pass and every sub-tool
+    keeps its policy. Plan, approval and other authority decisions stay in the terminal. The label is not persisted in audit records.
+  - *`listProjects`* (bounded): this service's project (scope = configured terminal default, null when none) and active attached projects whose
+    scope the caller may read; others are counted as `hidden`. *`inspectWorkers`* (bounded): the existing authorized worker/attempt snapshot.
+  - *`followSurfaceEvents`* `{scopeId, position|null}`: one long-lived subscription per connection, `surface` frames of id-only events
+    (`snapshot` start|gap|overflow, `resumed`, `change` of kind approval|run|worker|delivery|operation, `heartbeat`), ended by one response
+    `{end: stopping|denied, position}`. Capacity is a separate share of the connection limit, `service.maxConnections - service.maxConcurrentRequests`
+    (no new key; full: `RUNTIME_SERVICE_SUBSCRIPTIONS_FULL`), so ordinary requests keep their slots. Authorization (the in-process follower's scope
+    read decision) runs before any ledger read, again on every reconnect and before every delivered batch or heartbeat; a narrowed grant ends it
+    `denied`. Positions are `epoch.seq.bindingTag` of a bounded journal per opened source (company, ledger as resolved for the caller at
+    subscribe time, scope; `inspection.workers.maxEntries`, ledger tail paced by `inspection.workers.heartbeatMs`); a source that resolves
+    differently later ends the subscriptions held on the earlier one `denied` and never reuses its tail. When its last subscriber leaves, the
+    tail closes and the journal is dropped. An unknown, expired, evicted, other-instance or other-principal position gets an explicit `gap`
+    snapshot; a consumer that falls behind the ring gets an `overflow` snapshot and its position, never silently lost rows; a publication whose
+    run skipped revisions is a `gap` snapshot, never a seamless change. A required frame that cannot fit (even an empty snapshot, or one change)
+    ends the request with `RUNTIME_SERVICE_RESPONSE_LIMIT`, never `stopping`.
+    Snapshots hold the newest ids per kind (`inspection.maxPageSize`) that fit one frame, `truncated` otherwise. Shutdown never waits for a
+    subscription (it ends `stopping`); a closed peer frees its slot at the next heartbeat write. An open subscription keeps an auto-started
+    service from idling out. Wire field names avoid one vendor-slug word (lint rule), hence `position`.
 - Schema evolution has backup/restore, exclusive migration ownership, expand/contract where applicable and an
   explicit rollback floor. Installing an older binary is not a rollback after an incompatible data migration.
 - Legacy successes and known bugs are separate acceptance inputs. HMAC authenticity is not an asymmetric
@@ -1006,6 +1037,7 @@ Full per-area text:
 
 - Public API is `index.ts`; everything else is internal.
 - Every configured text source file ≤ 1,600 lines (eslint + lint-arch; 800 design target), functions ≤ 150 lines (warning).
+  Generated files are not counted: lockfiles (`package-lock.json`, `Cargo.lock`) and an app's Tauri output (`apps/*/src-tauri/gen`, `target`).
 - Package line budgets and the total budget live in `arch.json` (`budgets`); growth past a budget is a
   design decision, not a lint fix.
 - lint-arch geliştirme kapıları (ARCH-GUARDS, 2026-10-06): src-boundary, test-host-import, host-word, host-path (2026-10-18), slug-cap, tier-direction, tier-budget, effect-flow; `arch.json guards`, `budgets.tierLines`, `literals.allowUnits`; ayrıntı [platform-and-layers](.deckent/docs/architecture/modules/platform-and-layers.md).

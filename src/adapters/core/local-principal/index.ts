@@ -3,5 +3,5 @@ import authenticators from './internal/authenticators.json' with { type: 'json' 
 export const LOCAL_AUTHENTICATOR_INVENTORY = authenticators;
 export { LocalOsPrincipalVerifier, readLocalOsIdentity, readLocalOsOwner } from './internal/local.js';
 export { LocalOsSessionAuthority } from './internal/session.js';
-export { localPrincipalChannel, localPrincipalPeer, withMcpPrincipal, withLocalPrincipalChannel } from './internal/channel.js';
+export { localPrincipalChannel, localPrincipalPeer, localPrincipalSurface, withMcpPrincipal, withLocalPrincipalChannel } from './internal/channel.js';
 export { attestLocalInteractiveTerminal, captureLocalInteractiveTerminal, classifyLocalPeerLaunch, type LocalPeerLaunch } from './internal/interactive.js';
