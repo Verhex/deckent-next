@@ -198,7 +198,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   desktop:
-    # apps/desktop (Tauri 2) on Linux: its own lock and Rust tests, the release-build check (no WebDriver plugin, no e2e capability,
+    # apps/desktop (Tauri 2) on Linux: its own lock, Rust and renderer-rule tests, the release-build check (no WebDriver plugin, no e2e capability,
     # no TCP listener) and one embedded-WebDriver smoke against a disposable service built from this run. Not a required check.
     needs: prepare
     name: desktop (linux, node 26)
@@ -233,6 +233,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           npm ci --no-audit --no-fund
           npm run test:rust
+          npm test
           npm run build:release
           npm run build:e2e
           xvfb-run -a npm run check:release
