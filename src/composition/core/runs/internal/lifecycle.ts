@@ -7,8 +7,10 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 import { previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 export const applyConfiguredRunLifecycle = (root: string, command: unknown, options: ConfigLoadOptions = {}, binding?: string) => applyLifecycle(root, command, options, false, binding);
 /** Owner 266: only the person surfaces that show the retained patch and ask before the write (task accept, the bare menu, the terminal /runs card)
- * wire this entry; the public SDK and MCP keep the one above, which refuses the accept of an unconfirmed worker check. */
-export const applyConfiguredPersonRunLifecycle = (root: string, command: unknown, options: ConfigLoadOptions = {}, binding?: string) => applyLifecycle(root, command, options, false, binding, true);
+ * wire this entry; the public SDK and MCP keep the one above, which refuses the accept of an unconfirmed worker check. `shown` is what the person
+ * saw: the target binding and the receipt digest that patch preview returned; another target or patch now refuses before anything is written. */
+export const applyConfiguredPersonRunLifecycle = (root: string, command: unknown, options: ConfigLoadOptions, shown: Readonly<{ binding: string; patch: string }>) =>
+  applyLifecycle(root, command, options, false, undefined, shown);
 export const parkConfiguredRunProgression = (root: string, command: unknown, options: ConfigLoadOptions = {}) => applyLifecycle(root, command, options, 'park');
 export const advanceConfiguredRunLifecycle = (root: string, query: RunQuery, options: ConfigLoadOptions = {}) => applyLifecycle(root, query, options, true);
 /** S6R-3: the Nervous broker's safety hold (source bound here, never by a caller; not exported to any surface). */
@@ -17,7 +19,8 @@ export const holdConfiguredRunForNervous = (root: string, command: unknown, opti
 const controlOnly = new Proxy({} as ConstructorParameters<typeof RunDecisionApprovalBroker>[0] & IntegrityAuthority, {
   get() { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); },
 });
-async function applyLifecycle(projectRoot: string, input: unknown, options: ConfigLoadOptions, maintain: boolean | 'park' | 'nervous', selected?: string, person = false) {
+async function applyLifecycle(projectRoot: string, input: unknown, options: ConfigLoadOptions, maintain: boolean | 'park' | 'nervous', selected?: string,
+  shown?: Readonly<{ binding: string; patch: string }>) {
   try {
     const command = maintain === 'park' ? runProgressionParkCommandSchema.parse(input) : maintain === 'nervous' ? runSafetyHoldOnceSchema.parse(input) : maintain ? runQuerySchema.parse(input) : runLifecycleCommandSchema.parse(input);
     const control = !maintain && 'action' in command && (command.action === 'hold' || command.action === 'resume'), channel = control ? localPrincipalChannel() : undefined;
@@ -31,9 +34,10 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
       if (expected !== undefined) verifyBinding(expected, context.runControlBinding());
       return context;
     };
-    const initial = await loadContext(control && !channel ? selected : undefined), { config, layout, document, principal, path } = initial;
-    // Owner 266: the person accept binds its first context as a control does: the shown patch's source, the locked policy and the written ledger.
-    const binding = control || person ? initial.runControlBinding() : undefined, boundContext = () => loadContext(binding);
+    // Owner 266: the person accept binds its first context to the target its patch was shown in, as a control binds the one it read (checked before
+    // any first-use identity is made); the same binding holds the patch read, the locked policy and the written ledger.
+    const initial = await loadContext(control && !channel ? selected : shown?.binding), { config, layout, document, principal, path } = initial;
+    const binding = control || shown ? initial.runControlBinding() : undefined, boundContext = () => loadContext(binding);
     const source = { async load() { return (await boundContext()).document; } }, verifier = verifiedPrincipal(principal), authorization = new RunPolicyAuthorization(source);
     let store: SqliteInventoryReader | undefined;
     const reader = async () => store ??= await openSqliteInventoryReader(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
@@ -50,16 +54,17 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
           const agents = config.cli.agentEnvironment, attest = () => attestLocalInteractiveTerminal(peer?.pid, peer?.uid);
           if (channel) return false;
           if (accept === undefined) return attest();
-          if (!person || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents) || !await attest()) return false;
+          if (!shown || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents) || !await attest()) return false;
           if (accept === null) throw ErrorRegistry.createError('RUN_DECISION_NOT_READY');
-          await previewConfiguredWorkspacePatch(projectRoot, accept, options, binding);
+          // The patch read now must be the one the person was shown.
+          if ((await previewConfiguredWorkspacePatch(projectRoot, accept, options, binding)).receipt.digest !== shown.patch) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
           return true;
         }, Date.now, config.approvals.requestTtlMs, config.approvals.requestTtlMs, resolveLocale(undefined, options.env ?? process.env, config.language));
       try {
       const policy = new DispatchPolicyAuthorization(source);
       const app = new RunLifecycleApplication({ loadRun: async (scope, run) => (await reader()).loadRun(scope, run), hasTaskEvaluation: async (identity, revision) => (await reader()).hasTaskEvaluation(identity, revision),
         loadRunReceipt: async (scope, commandId) => (await reader()).loadRunReceipt(scope, commandId),
-        async commitRunLifecycle(write, audit, recheck) {
+        async commitRunLifecycle(write, audit, recheck, clock) {
           const commit = async () => {
             // A control and the accept of an unconfirmed worker check (both rechecked) re-read the policy in force under its lock, in the bound context.
             const admitted = control || recheck ? await boundContext() : initial;
@@ -69,7 +74,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
               integrity = await openLocalIntegrityAuthority(admitted.layout, admitted.config.approvals.keyFile, true);
             }
             const writer = await openConfiguredLedger(admitted, { migration: 'forbid' });
-            try { return await writer.commitRunLifecycle(write, audit); } finally { writer.close(); }
+            try { return await writer.commitRunLifecycle(write, audit, undefined, clock); } finally { writer.close(); }
           };
           if (!channel && !recheck) return commit();
           let entered = false;

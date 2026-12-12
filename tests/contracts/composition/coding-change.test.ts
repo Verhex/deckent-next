@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +8,7 @@ import { FileArtifactStore, readMonitorLedger, openSqliteAttemptStore } from '#a
 import * as adapters from '#adapters/index.js';
 import { patchDigest, patchExclusions, projectMonitorRun } from '#engine/index.js';
 import { applyConfiguredPersonRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
-import { applyRunLifecycle, inspectRun } from '../../../src/index.js';
+import { applyRunLifecycle, inspectRun, previewConfiguredWorkspacePatch } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { main } from '#surfaces/index.js';
 import { inspectMonitor } from '../../../src/composition/core/monitor/index.js';
@@ -191,7 +191,9 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
   expect(waiting.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
   const command = (extra: object = {}, revision = waiting.revision) => ({ schemaVersion: 1, commandId: `accept-${randomUUID()}`, scopeId: 's', runId: 'r', taskId: 't',
     action: 'accept', expectedRevision: revision, ...extra });
-  const accept = (extra: object = {}, options = g.options) => applyConfiguredPersonRunLifecycle(g.project, command(extra), options);
+  // The person surfaces carry what their patch read showed (its target binding and receipt digest; lead 4069-1).
+  const show = async (f = g) => { const read = await previewConfiguredWorkspacePatch(f.project, f.identity, f.options); return { binding: read.binding, patch: read.receipt.digest }; };
+  const accept = async (extra: object = {}, options = g.options, seen?: { binding: string; patch: string }) => applyConfiguredPersonRunLifecycle(g.project, command(extra), options, seen ?? await show());
   const unchanged = async () => expect((await inspectRun(g.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, g.options)).run!.revision).toBe(waiting.revision);
   // The person entry without a witnessed terminal (a script, an AI) is refused before any card; nothing is written.
   await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
@@ -204,20 +206,41 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     await expect(accept({ attemptId: 'a' }, { ...g.options, env: { ...g.options.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' } })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
     await expect(accept()).rejects.toMatchObject({ code: 'RUN_DECISION_ATTEMPT_STALE' });
     // The retained patch is read through its authorized read in the accept call itself: an unreadable patch refuses with no receipt.
-    const unreadable = vi.spyOn(FileArtifactStore.prototype, 'read').mockRejectedValueOnce(new ArtifactError('ARTIFACT_CORRUPT'));
-    try { await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'PATCH_CORRUPT' }); } finally { unreadable.mockRestore(); }
+    const seen = await show(), unreadable = vi.spyOn(FileArtifactStore.prototype, 'read').mockRejectedValueOnce(new ArtifactError('ARTIFACT_CORRUPT'));
+    try { await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'PATCH_CORRUPT' }); } finally { unreadable.mockRestore(); }
     await unchanged();
     // Lead 4061-2: the live witness is checked again at write time; a terminal gone between the broker and the write refuses, nothing is written.
     const before = witness.mock.calls.length; witness.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
+    await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
     expect(witness.mock.calls.length - before).toBe(2); await unchanged();
     // Lead 4065-2: the patch shown, the policy locked and the ledger written stay in the first context: a project that moves to another ledger
     // after the patch was read refuses inside the lock, before anything is written.
     const config = join(g.project, '.deckent/config.json'), kept = await readFile(config, 'utf8'), read = FileArtifactStore.prototype.read;
     const moved = vi.spyOn(FileArtifactStore.prototype, 'read').mockImplementationOnce(async function (this: FileArtifactStore, ...args) {
       const bytes = await read.apply(this, args); await writeFile(config, kept.replace('/data"', '/moved"')); clearConfigCache(); return bytes; });
-    try { await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); }
+    try { await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); }
     finally { moved.mockRestore(); await writeFile(config, kept); clearConfigCache(); }
+    await unchanged();
+    // Lead 4069-1: while the question is open the project moves to a copy of its ledger with the same identities, Run and revision: the accept of
+    // what was shown refuses there before anything is written, in either ledger.
+    const data = JSON.parse(kept).layout.root as string, copy = `${data}-copy`; await cp(data, copy, { recursive: true });
+    await writeFile(config, kept.replace('/data"', '/data-copy"')); clearConfigCache();
+    try {
+      await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' });
+      const other = new DatabaseSync(g.path.replace(data, copy), { readOnly: true });
+      try {
+        expect(other.prepare('SELECT revision FROM runs').get()).toEqual({ revision: waiting.revision });
+        expect(other.prepare("SELECT count(*) AS n FROM run_receipts WHERE command LIKE '%\"accept\"%'").get()).toEqual({ n: 0 });
+      } finally { other.close(); }
+    } finally { await writeFile(config, kept); clearConfigCache(); }
+    await unchanged();
+    // The same target whose retained patch is now another one than the one shown refuses too.
+    const other = await g.artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity: g.identity,
+      source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'c'.repeat(64) }, baseCommit: 'a'.repeat(40), snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions,
+      changes: [{ path: 'other.txt', before: null, after: { mode: '100644', text: 'other\n', digest: patchDigest('other\n') } }] })));
+    const raw = new DatabaseSync(g.path), record = String(raw.prepare('SELECT record FROM dispatches').get()!.record), swap = (value: string) => raw.prepare('UPDATE dispatches SET record=?').run(value);
+    try { swap(JSON.stringify({ ...JSON.parse(record), patch: other })); await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); }
+    finally { swap(record); raw.close(); }
     await unchanged();
     const accepted = (await accept({ attemptId: 'a' }))!.lifecycle.run;
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).
@@ -233,8 +256,10 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     } finally { db.close(); }
     // Lead 4061-4: without a retained patch the unconfirmed report keeps its reason, its output digest recorded on the decision; the accept is refused
     // for lack of a usable patch. A patch retained later returns the task once to the same decision, now acceptable; a reject keeps the reason.
-    const decide = (f: typeof g, action: 'accept' | 'reject', revision: number) => (action === 'accept' ? applyConfiguredPersonRunLifecycle : applyRunLifecycle)(f.project,
-      { schemaVersion: 1, commandId: `${action}-${randomUUID()}`, scopeId: 's', runId: 'r', taskId: 't', action, expectedRevision: revision, ...(action === 'accept' ? { attemptId: 'a' } : {}) }, f.options);
+    const decide = async (f: typeof g, action: 'accept' | 'reject', revision: number) => {
+      const decision = { schemaVersion: 1, commandId: `${action}-${randomUUID()}`, scopeId: 's', runId: 'r', taskId: 't', action, expectedRevision: revision };
+      return action === 'accept' ? applyConfiguredPersonRunLifecycle(f.project, { ...decision, attemptId: 'a' }, f.options, await show(f)) : applyRunLifecycle(f.project, decision, f.options);
+    };
     for (const action of ['accept', 'reject'] as const) {
       const h = await fixture(context, null, undefined, unknown), bare = (await evaluateConfiguredTask(h.project, h.command, h.options)).evaluation.run;
       expect(bare.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });

@@ -45,9 +45,11 @@ export interface WorklineLedgerPorts {
   /** Owner 266: the retained patch of a task's bound attempt, as the accept card shows it before the question. */
   readonly inspectTaskPatch?: (runId: string, taskId: string) => Promise<TaskPatchEvidence>;
   /** Owner 266: a person's accept of a task whose worker could not confirm its check, bound to the attempt whose patch the card showed. */
-  readonly acceptTask?: (runId: string, taskId: string, attemptId: string, expectedRevision: number) => Promise<string>;
+  readonly acceptTask?: (runId: string, taskId: string, attemptId: string, expectedRevision: number, shown: Readonly<{ binding: string; patch: string }>) => Promise<string>;
 }
-export type TaskPatchEvidence = Readonly<{ attemptId: string; files: readonly Readonly<{ path: string; added: number; removed: number }>[]; added: number; removed: number }>;
+/** `shown`: the target binding and receipt digest of the patch read, which the accept carries (owner 266); absent: the card cannot be accepted. */
+export type TaskPatchEvidence = Readonly<{ attemptId: string; files: readonly Readonly<{ path: string; added: number; removed: number }>[]; added: number; removed: number;
+  shown?: Readonly<{ binding: string; patch: string }> }>;
 /** The human Run controls the terminal offers; `answer` (`answerTask`), `accept` and `reject` are separate decisions and are not here. */
 export type RunControlAction = 'hold' | 'resume' | 'close';
 

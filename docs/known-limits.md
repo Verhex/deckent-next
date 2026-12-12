@@ -936,7 +936,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   terminal witness refuses it, also when it changes just before the write. The accept is recorded at the terminal witness's level
   and shown as "declared, not verified". The witness is the live terminal connection, checked at the moment of the write; no witness
   is stored, so none can be reused later or expire. The accept reads the retained patch again and writes nothing if it cannot be
-  read. With no retained patch the task still waits as `worker-check-unknown` and can only be rejected. Reject, expiry and close fail
+  read, if it is not the patch you were shown, or if the project now points at another installation or ledger than the one it was
+  shown from. The decision deadline is checked when the ledger is locked for the write, and the audit records that time. With no retained patch the task still waits as `worker-check-unknown` and can only be rejected. Reject, expiry and close fail
   the task as `worker-check-unknown`; nothing is retried by itself. The accepted task reads "accepted by you; the worker could not
   confirm its check" with the model evidence as recorded, never as a plain accept. A failed or not-run check still rejects as before.
   *Impact:* only work tasks with a worker report reach this decision; a task without a worker report (for example an operation task)

@@ -83,6 +83,11 @@ it('commits the human principal audit and unverified acceptance atomically, with
   const write = f.write('accept', { taskId: 'task', expectedRevision: 1, now: 20 });
   await expect(f.store.commitRunLifecycle(write, () => { throw new Error('AUDIT_UNAVAILABLE'); })).rejects.toThrow('AUDIT_UNAVAILABLE');
   expect((await f.store.loadRun('s', 'r'))!.revision).toBe(1); expect(await f.store.loadRunReceipt('s', 'accept')).toBeNull();
+  // Lead 4069-2: a decision's time is read holding the ledger's write lock (another writer cannot begin): the deadline (110) passed while the writer
+  // waited for the lock, so nothing is accepted, receipted or audited.
+  const lockedClock = () => { const other = new DatabaseSync(f.path, { timeout: 0 }); try { expect(() => other.exec('BEGIN IMMEDIATE')).toThrow(); } finally { other.close(); } return 200; };
+  await expect(f.store.commitRunLifecycle(write, audit, undefined, lockedClock)).rejects.toMatchObject({ code: 'RUN_DECISION_EXPIRED' });
+  expect((await f.store.loadRun('s', 'r'))!.revision).toBe(1); expect(await f.store.loadRunReceipt('s', 'accept')).toBeNull(); expect(auditCalls).toBe(0);
   const accepted = await f.store.commitRunLifecycle(write, audit);
   expect(accepted.snapshot.progress[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'model-unverified' });
   expect(await f.store.commitRunLifecycle(write, audit)).toEqual(accepted); expect(auditCalls).toBe(1);

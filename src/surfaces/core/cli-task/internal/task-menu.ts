@@ -5,6 +5,7 @@ import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import { awaitingDeliveryTargets, deliveryTargetKey, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
+import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
 import { deliverTask, type TaskCardAsk } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
 import REGISTRY from './task.json' with { type: 'json' };
@@ -13,8 +14,9 @@ export type TaskTarget = Readonly<{ scopeId: string; runId: string; taskId: stri
 type TaskView = RunView['tasks'][number];
 export type TaskMenuAction = 'inspect' | 'transcript' | 'diff' | 'accept' | 'reject' | 'deliver';
 export type TaskMenuIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print: (text: string) => void; root: string; options: ConfigLoadOptions;
-  /** The family's own read handlers for one task (`task inspect|transcript|patch-preview`): the menu never renders a second view. */
-  show: (action: 'inspect' | 'transcript' | 'patch-preview', target: TaskTarget) => Promise<void>;
+  /** The family's own read handlers for one task (`task inspect|transcript|patch-preview`): the menu never renders a second view. A patch view returns
+   * what it showed (owner 266: the target binding, the patch receipt digest and its attempt), which a person's accept carries. */
+  show: (action: 'inspect' | 'transcript' | 'patch-preview', target: TaskTarget) => Promise<(ShownAcceptPatch & { attemptId: string }) | undefined | void>;
   /** The terminal `/deliver` port over the same CLI handlers; absent: delivery is not offered. */
   deliveryPort?: TerminalDeliveryPort | undefined }>;
 
@@ -118,8 +120,8 @@ async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: Ta
   for (let round = 0; ; round++) {
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run || !task || !decisionOpen(run, task, kind)) { print(t('cli.task.menu.decide.closed', { task: target.taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale)); return 1; }
-    const unchecked = acceptsUncheckedTask(kind, task), attemptId = task.resultBrief?.attemptId ?? '-';
-    if (unchecked) await io.show('patch-preview', target); // evidence first, before every question
+    const unchecked = acceptsUncheckedTask(kind, task), shown = unchecked ? await io.show('patch-preview', target) : undefined; // evidence first, before every question
+    const attemptId = shown ? shown.attemptId : task.resultBrief?.attemptId ?? '-';
     const answer = await ask({ title: kind === 'accept' ? t('cli.task.menu.decide.acceptTitle', { task: task.id }, locale) : t('cli.task.menu.decide.rejectTitle', { task: task.id }, locale), body: [
       t('cli.task.menu.decide.body', { run: target.runId.slice(0, 12), revision: run.revision, title: title(task) }, locale),
       ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(unchecked ? uncheckedAcceptLines(attemptId, locale) : kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : []),
@@ -127,7 +129,9 @@ async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: Ta
     if (answer !== 'yes') { print(t('cli.task.menu.left', {}, locale)); return 1; }
     try {
       // The person entry only for the accept whose first read showed the unconfirmed check and whose patch was shown; anything else is the public entry.
-      const apply = unchecked ? context.applyPersonRunLifecycle : context.applyRunLifecycle;
+      // It carries what was shown; without a shown patch (or the entry) nothing is sent.
+      const person = context.applyPersonRunLifecycle, apply: RunLifecycleHandler | undefined = !unchecked ? context.applyRunLifecycle
+        : person && shown ? (root, command, options) => person(root, command, options, shown) : undefined;
       if (!apply) throw ErrorRegistry.createError(unchecked ? 'TASK_ACCEPT_PERSON_REQUIRED' : 'INVENTORY_UNAVAILABLE');
       const result = await apply(io.root, runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId: `cli-decide-${randomUUID()}`, scopeId: target.scopeId,
         runId: target.runId, taskId: target.taskId, action: kind, expectedRevision: run.revision, ...(unchecked ? { attemptId } : {}) }), io.options);
@@ -166,7 +170,7 @@ export async function taskMenu(context: TaskCommandContext, io: TaskMenuIo, give
     else {
       const result = choice === 'accept' || choice === 'reject' ? await decide(choice, target, context, io)
         : await deliverTask(io.deliveryPort!, awaitingDeliveryTargets([run], task.id).find(value => value.taskId === target.taskId) ?? { key: deliveryTargetKey(target), ...target, title: title(task) || task.id },
-          { locale: io.locale, ask: io.ask, print: io.print, diff: () => io.show('patch-preview', target) });
+          { locale: io.locale, ask: io.ask, print: io.print, diff: async () => { await io.show('patch-preview', target); } });
       exit = result ?? exit;
     }
   }

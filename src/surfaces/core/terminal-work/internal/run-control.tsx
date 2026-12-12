@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { RunView } from '#engine/index.js';
-import { shortId, t } from '#platform/index.js';
+import { ErrorRegistry, shortId, t } from '#platform/index.js';
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLabels, DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
 import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
@@ -136,7 +136,10 @@ async function runAcceptFlow(panel: WorklinePanel, execution: LocalExecution, le
     const decision = await panel.pick(execution, { kind: 'run-accept', run: fresh, taskId: task.id, patch }, ['allow', 'deny']);
     if (execution.signal.aborted) return null;
     if (decision !== 'allow') return fillTemplate(work.runControl!.kept, { run: shortId(fresh.runId) });
-    try { return await ledger.acceptTask!(fresh.runId, task.id, patch.attemptId, fresh.revision); }
+    try {
+      if (!patch.shown) throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED');
+      return await ledger.acceptTask!(fresh.runId, task.id, patch.attemptId, fresh.revision, patch.shown);
+    }
     catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       if (typeof code !== 'string' || !RUN_CONTROL.staleCodes.includes(code) || round >= RUN_CONTROL.staleRetries) return errorText(error);

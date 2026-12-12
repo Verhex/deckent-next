@@ -53,7 +53,7 @@ describe('Runs window control keys', () => {
     const UNCHECKED = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a', base = view(UNCHECKED, { kind: 'running' }, 'Add the file', 6);
     const waiting = { ...base, tasks: [{ ...base.tasks[0]!, id: 'task-k', phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown', since: 1, deadline: 2 } }] } as unknown as RunView;
     const accept = vi.fn(async () => 'ACCEPT-RESULT'), k = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger: { ...ports(vi.fn()), listRunIds: async () => [UNCHECKED],
-      inspectRun: async () => waiting, inspectTaskPatch: async () => ({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 3, removed: 1 }, ...Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, added: 1, removed: 0 }))], added: 15, removed: 1 }), acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
+      inspectRun: async () => waiting, inspectTaskPatch: async () => ({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 3, removed: 1 }, ...Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, added: 1, removed: 0 }))], added: 15, removed: 1, shown: { binding: 'target', patch: 'digest' } }), acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
     mounted.push(k); await settle(30); k.stdin.write('/runs\r'); await until(() => k.stdout.frame.includes('› Add the file'), 'unchecked run row');
     expect(k.stdout.frame).toContain(EN.runControl!.keyAccept!);
     await press(k, 'k', 120); await until(() => k.stdout.frame.includes('Accept the work of run 5d4c3b2a: Add the file?'), 'accept card');
@@ -65,7 +65,7 @@ describe('Runs window control keys', () => {
     await press(k, 'n', 150); await until(() => k.stdout.frame.includes('Run 5d4c3b2a unchanged; nothing was sent.'), 'kept'); expect(accept).not.toHaveBeenCalled();
     await press(k, 'k', 120); await until(() => k.stdout.frame.includes('Accept the work of run'), 'card again');
     await press(k, 'y', 150); await until(() => accept.mock.calls.length === 1, 'accept sent');
-    expect(accept).toHaveBeenCalledWith(UNCHECKED, 'task-k', 'attempt-k', 6);
+    expect(accept).toHaveBeenCalledWith(UNCHECKED, 'task-k', 'attempt-k', 6, { binding: 'target', patch: 'digest' }); // Lead 4069-1: what the card showed
     await until(() => k.stdout.frame.includes('ACCEPT-RESULT'), 'result as window status');
     // With no retained patch to show (the same read's typed PATCH_UNAVAILABLE) the row offers no k and says why, with the next steps; any other
     // read failure keeps k, whose card surfaces it as before.
@@ -194,20 +194,20 @@ describe('terminal lifecycle port over the CLI handler', () => {
     // Owner 266: the accept is `deckent task accept --attempt`'s command, bound to the attempt the card showed; its patch is patch-preview's own read.
     const accepted = { ...lifecycle(), lifecycle: { schemaVersion: 1 as const, commandId: 'x', run: { ...runs[RUNNING]!, revision: 8,
       tasks: [{ ...runs[RUNNING]!.tasks[0]!, phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown' }] } as RunView } };
-    const acceptApply = vi.fn<(root: string, command: unknown) => Promise<typeof accepted>>(async () => accepted);
+    const acceptApply = vi.fn<(root: string, command: unknown, options: unknown, shown: unknown) => Promise<typeof accepted>>(async () => accepted);
     // Lead 4065-1: the card's accept goes through the person entry only; the public entry alone gives no accept port.
     expect(make(acceptApply).acceptTask).toBeUndefined();
     const personPorts = createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: { env: {} }, locale: 'en', renderRunCancellation: () => '',
       inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never, applyRunLifecycle: vi.fn() as never, applyPersonRunLifecycle: acceptApply as never })!;
-    const said = await personPorts.acceptTask!(RUNNING, 'task-id', 'attempt-k', 7), sentAccept = acceptApply.mock.calls[0]![1] as Record<string, unknown>;
-    expect(runLifecycleCommandSchema.parse(sentAccept)).toEqual(sentAccept);
+    const said = await personPorts.acceptTask!(RUNNING, 'task-id', 'attempt-k', 7, { binding: 'target', patch: 'digest' }), sentAccept = acceptApply.mock.calls[0]![1] as Record<string, unknown>;
+    expect(runLifecycleCommandSchema.parse(sentAccept)).toEqual(sentAccept); expect(acceptApply.mock.calls[0]![3]).toEqual({ binding: 'target', patch: 'digest' });
     expect(sentAccept).toEqual({ schemaVersion: 1, commandId: sentAccept['commandId'], scopeId: 'scope-a', runId: RUNNING, action: 'accept', taskId: 'task-id', attemptId: 'attempt-k', expectedRevision: 7 });
     expect(said).toBe(`Run 3f2a9c1e, task task-id: Accepted by you; the worker could not confirm its check; model evidence unverified · your accept: declared, not verified (revision 8). Command ${String(sentAccept['commandId'])}`);
     const identity = { scopeId: 'scope-a', runId: RUNNING, taskId: 'task-id', attemptId: 'attempt-k', layoutRevision: 'l', generation: 1 };
     const patchPort = createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: {}, renderRunCancellation: () => '', inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never,
       inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }) as never, renderUnifiedDiff: unifiedDiff,
-      previewWorkspacePatch: async () => ({ patch: { changes: [{ path: 'src/a.ts', before: null, after: { mode: '100644', text: 'a\nb\n', digest: 'a'.repeat(64) } }] } }) as never })!;
-    expect(await patchPort.inspectTaskPatch!(RUNNING, 'task-id')).toEqual({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 2, removed: 0 }], added: 2, removed: 0 });
+      previewWorkspacePatch: async () => ({ receipt: { digest: 'digest' }, binding: 'target', patch: { changes: [{ path: 'src/a.ts', before: null, after: { mode: '100644', text: 'a\nb\n', digest: 'a'.repeat(64) } }] } }) as never })!;
+    expect(await patchPort.inspectTaskPatch!(RUNNING, 'task-id')).toEqual({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 2, removed: 0 }], added: 2, removed: 0, shown: { binding: 'target', patch: 'digest' } });
     expect(make(apply).inspectTaskPatch).toBeUndefined();
   });
 

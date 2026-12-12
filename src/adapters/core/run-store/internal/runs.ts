@@ -157,8 +157,9 @@ export class SqliteRunJournal {
       recordAcceptanceMetric(this.db, parsed.commandId, proposed.snapshot); return receipt;
     });
   }
-  /** Decision, CAS snapshot, replay receipt and the sealed audit event share one transaction. */
-  async commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: import('#domain/index.js').RunSnapshot) => void): Promise<RunReceipt> {
+  /** Decision, CAS snapshot, replay receipt and the sealed audit event share one transaction. `clock` (a decision's time) is read only inside it,
+   * holding the ledger's write lock, so a deadline that passed while the writer waited for the lock refuses; the audit records that same time. */
+  async commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, clock?: () => number): Promise<RunReceipt> {
     const parsed = runLifecycleWriteSchema.parse(input), command = JSON.stringify({ operation: 'run-lifecycle', ...parsed });
     const { scopeId, runId, commandId, expectedRevision, now } = parsed;
     const matches = (prior: string) => matchRunLifecycleCommand(prior, command);
@@ -190,14 +191,15 @@ export class SqliteRunJournal {
           modelVerified: evaluation?.model?.verdict === 'verified' && evaluation.model.evidence === 'sealed' };
       }
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
-      const snapshot = proposeRunLifecycleWrite(current, parsed, !!audit, evidence, host);
+      const write = clock ? runLifecycleWriteSchema.parse({ ...parsed, now: clock() }) : parsed;
+      const snapshot = proposeRunLifecycleWrite(current, write, !!audit, evidence, host);
       // Runtime checks that found no transition write neither a revision nor a replay receipt on every poll.
       if (parsed.action === 'expire' && snapshot.revision === current.revision) return Object.freeze({ commandId, command, snapshot });
       const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
-      audit?.(new SqliteAuditStore(this.db), snapshot);
-      const receipt = this.record({ commandId, command, snapshot });
+      audit?.(new SqliteAuditStore(this.db), snapshot, write.now);
+      const receipt = this.record({ commandId, command: clock ? JSON.stringify({ operation: 'run-lifecycle', ...write }) : command, snapshot });
       recordAcceptanceMetric(this.db, commandId, snapshot); return receipt;
     });
   }

@@ -47,7 +47,8 @@ export async function previewConfiguredWorkspacePatch(root: string, input: Attem
   try {
     const c = await workspacePatchContext(root, input, options, false, 'read', false, 'create', binding);
     const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-    try { return await new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode).preview(c.identity); }
+    // `binding`: the target this patch was read in, which a person's accept of what was shown carries back (owner 266).
+    try { return Object.freeze({ ...await new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode).preview(c.identity), binding: c.runControlBinding() }); }
     finally { store.close(); }
   } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
 }

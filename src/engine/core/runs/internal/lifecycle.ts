@@ -68,8 +68,8 @@ export function matchRunLifecycleCommand(prior: string, current: string): boolea
 export interface RunLifecycleStore extends Pick<RunStore, 'loadRun'> {
   loadRunReceipt?(scopeId: string, commandId: string): Promise<RunReceipt | null>;
   hasTaskEvaluation?(identity: AttemptIdentity, revision: number): Promise<boolean>;
-  commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: RunSnapshot) => void,
-    recheck?: (policy: Policy) => Promise<RunLifecycleWrite>): Promise<RunReceipt>;
+  commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: RunSnapshot, at: number) => void, // `clock`: read inside the write transaction
+    recheck?: (policy: Policy) => Promise<RunLifecycleWrite>, clock?: () => number): Promise<RunReceipt>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type RunLifecycleAuditRecorder = (store: AuditStore) => { record(event: unknown): unknown };
 export class RunLifecycleError extends CodedError {
@@ -198,7 +198,7 @@ export class RunLifecycleApplication {
         throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
       let decision = this.decisions ? await this.decisions.authorize(command, principal, run, replay) : undefined;
       if (!decision && command.action === 'resume' && isAiPrincipal(principal)) throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
-      const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined; let now = counterSchema.parse(this.now());
+      const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined; const now = counterSchema.parse(this.now());
       const write = { ...withQuotaAnswer(command as typeof command & { choice?: 'wait' | 'next-candidate' }, this.quota), ...(decision ? { decision } : {}), actor: { id: principal.id, issuer: principal.issuer,
         subject: principal.subject, assurance: principal.assurance }, now, timeoutMs: this.timeoutMs };
       if (control) {
@@ -217,9 +217,9 @@ export class RunLifecycleApplication {
             throw new PolicyAuthorizationError('POLICY_DENIED');
           throw error;
         }
-        return { ...write, decision, now: now = counterSchema.parse(this.now()) }; // the time at the write, under the lock (expiry and audit)
+        return { ...write, decision };
       } : undefined;
-      return await this.store.commitRunLifecycle(write, (store, snapshot) => {
+      return await this.store.commitRunLifecycle(write, (store, snapshot, at) => {
         const cause = command.action === 'accept' ? snapshot.progress.find(task => task.taskId === command.taskId)?.acceptedCause : undefined, subject = { kind: 'run-lifecycle' as const, action: command.action, deciderClass: decision?.deciderClass ?? 'system',
             ...(decision?.ruleId ? { decisionRuleId: decision.ruleId } : {}), ...(decision?.approvalId ? { approvalId: decision.approvalId } : {}),
             ...(lifted && lifted !== 'operator' ? { holdSource: lifted } : {}), runId: command.runId, commandId: command.commandId,
@@ -227,8 +227,8 @@ export class RunLifecycleApplication {
             taskId: 'taskId' in command ? command.taskId : null, revision: snapshot.revision, ...('attemptId' in command && command.attemptId ? { attemptId: command.attemptId } : {}), // 266: audit v3 binds the attempt and the levels
             ...(cause && decision?.requiredAssurance && decision.metAssurance ? { requiredAssurance: decision.requiredAssurance, metAssurance: decision.metAssurance } : {}), evidence: cause ?? (command.action === 'accept' ? 'model-unverified' as const : null) };
         this.recorder(store).record({ schemaVersion: auditEventVersion(subject), eventId: randomUUID(), scopeId: command.scopeId,
-          principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision: decision?.policyRevision ?? this.policyRevision, atMs: now, subject });
-      }, recheck);
+          principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision: decision?.policyRevision ?? this.policyRevision, atMs: at, subject });
+      }, recheck, command.action === 'accept' || command.action === 'reject' ? () => counterSchema.parse(this.now()) : undefined); // a decision's time: at the write
     } catch (error) {
       if (control && (error instanceof RunLifecycleError && ['RUN_NOT_FOUND', 'RUN_HOLD_PERSON_REQUIRED', 'TASK_DECISION_HUMAN_REQUIRED'].includes(error.code)
         || error instanceof RunError && ['RUN_REVISION_CONFLICT', 'RUN_PARKED', 'RUN_TERMINAL', 'RUN_NOT_PARKED', 'RUN_DECISION_NOT_READY'].includes(error.code)

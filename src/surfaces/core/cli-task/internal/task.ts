@@ -18,7 +18,17 @@ export type TaskIntegrationRollbackHandler = (root: string, command: Integration
 export type TaskIntegrationInspectHandler = (root: string, query: IntegrationQuery, options: ConfigLoadOptions) => ReturnType<WorkspaceIntegrationInspection['inspect']>;
 export type TaskIntegrationCheckHandler = (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => ReturnType<WorkspaceIntegrationApplication['check']>;
 export type TaskIntegrationPrepareHandler = (root: string, command: IntegrationCommand, options: ConfigLoadOptions) => ReturnType<WorkspaceIntegrationApplication['prepare']>;
-export type TaskPatchHandler = (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => Promise<Readonly<{ schemaVersion: 1; receipt: ArtifactReceipt; patch: WorkspacePatch; scope: PatchScope; application: 'not-applied' }>>;
+export type TaskPatchHandler = (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => Promise<Readonly<{ schemaVersion: 1; receipt: ArtifactReceipt; patch: WorkspacePatch; scope: PatchScope;
+  application: 'not-applied'; binding?: string }>>;
+/** Owner 266: the context whose patch read records what the person is shown (the target binding, that patch's receipt digest and its attempt). */
+export const showing = (context: TaskCommandContext, seen: (shown: ShownAcceptPatch & { attemptId: string }) => void): TaskCommandContext => {
+  const preview = context.previewWorkspacePatch;
+  return preview ? { ...context, async previewWorkspacePatch(root, identity, options) {
+    const read = await preview(root, identity, options);
+    if (read.binding) seen({ binding: read.binding, patch: read.receipt.digest, attemptId: read.patch.identity.attemptId });
+    return read;
+  } } : context;
+};
 /** K6: one human line for the derived scope classification (prepare, preview, integration check); JSON carries the typed object. */
 function scopeLine(scope: PatchScope, locale: Locale) {
   const line = scope.status === 'unscoped' ? t('cli.task.patch.scope.unscoped', { mode: scope.mode }, locale)
@@ -30,6 +40,7 @@ function scopeLine(scope: PatchScope, locale: Locale) {
     ? [t('cli.task.patch.scope.enforced', {}, locale)] : [])].join('\n');
 }
 import type { TaskCommandContext } from './context.js';
+import type { ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
 import { patchStat, resolveLatestAttempt, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { acceptedLabel, notAcceptedLabel, notAcceptedNextStep, renderWorkerTranscript } from '#surfaces/core/monitor/index.js';
 /**
@@ -84,14 +95,17 @@ async function decideTask(action: 'accept' | 'reject', values: ReadonlyMap<strin
     if (run!.revision !== Number(revision)) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
     const bound = await latestAttempt(context, scopeId, runId, taskId);
     if (attemptId !== undefined && attemptId !== bound.attemptId) throw ErrorRegistry.createError('RUN_DECISION_ATTEMPT_STALE');
+    let shown: ShownAcceptPatch | undefined; // the accept carries what this read showed; the service refuses another target or patch
     await taskCommand(['task', 'patch-preview', '--scope', scopeId, '--run', runId, '--task', taskId, '--attempt', bound.attemptId, '--generation', String(bound.generation),
-      '--layout-revision', bound.layoutRevision, ...(whole ? [] : ['--stat']), '--lang', locale], context);
+      '--layout-revision', bound.layoutRevision, ...(whole ? [] : ['--stat']), '--lang', locale], showing(context, value => { shown = value; }));
+    if (!shown) throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED');
     const io = await menuIo(context, locale), yes = await io.ask({ title: t('cli.task.menu.decide.acceptTitle', { task: taskId }, locale), body: uncheckedAcceptLines(bound.attemptId, locale),
       options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
     if (yes !== 'yes') { io.print(t('cli.task.menu.left', {}, locale)); return 1; }
     // Only this branch (the first read showed the unconfirmed check, its patch was shown, the person said yes) takes the person entry; every other
     // accept takes the public one, which refuses an unconfirmed check that appeared after the first read.
-    attemptId = bound.attemptId; apply = context.applyPersonRunLifecycle;
+    attemptId = bound.attemptId; const person = context.applyPersonRunLifecycle, seen = shown;
+    apply = (root, command, loadOptions) => person(root, command, loadOptions, seen);
   }
   const result = await apply(context.root ?? process.cwd(), runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId, scopeId, runId, taskId,
     action, expectedRevision: Number(revision), ...(attemptId ? { attemptId } : {}) }), options);
@@ -135,7 +149,11 @@ async function menuIo(context: TaskCommandContext, locale: Locale): Promise<Task
   return { locale, root, options, print: text => out.write(`${text}\n`),
     ask: request => askCliCard(request, { locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}), agentEnvironment: context.agentEnvironment }),
-    show: async (view, target) => { await taskCommand(['task', view, '--scope', target.scopeId, '--run', target.runId, '--task', target.taskId, '--lang', locale], context); },
+    show: async (view, target) => {
+      let shown: (ShownAcceptPatch & { attemptId: string }) | undefined;
+      await taskCommand(['task', view, '--scope', target.scopeId, '--run', target.runId, '--task', target.taskId, '--lang', locale], showing(context, value => { shown = value; }));
+      return shown;
+    },
     deliveryPort: terminalDeliveryPort(root, context, options) };
 }
 /**

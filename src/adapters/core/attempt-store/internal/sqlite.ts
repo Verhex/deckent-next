@@ -77,8 +77,8 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async fenceLostDispatch(...args: Parameters<import('#engine/index.js').LostDispatchStore['fenceLostDispatch']>) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).fenceLostDispatch(...args); }
   async cancelRun(input: RunCancellation) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).cancelRun(input); }
   async commitRunLifecycle(input: import('#engine/index.js').RunLifecycleWrite,
-    audit?: (store: import('#engine/index.js').AuditStore, snapshot: import('#domain/index.js').RunSnapshot) => void) {
-    return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).commitRunLifecycle(input, audit);
+    audit?: (store: import('#engine/index.js').AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, _recheck?: unknown, clock?: () => number) {
+    return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).commitRunLifecycle(input, audit, clock);
   }
   async createExecutionPool(input: ExecutionPool) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).createExecutionPool(input); }
   // K5 typed pool hold (ledger v44): status read, the one hold/resume writer, and a refusal's audit event.

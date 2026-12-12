@@ -930,7 +930,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   SDK çağrısı, betik, politika hücresi ya da onay kartı onu kabul edemez; terminal tanıklığından yüksek bir doğrulama düzeyi isteyen
   politika, yazmadan hemen önce değişse bile, kabulü reddeder. Kabul terminal tanıklığının düzeyinde kaydedilir ve "beyan,
   doğrulanmadı" olarak gösterilir. Tanıklık, yazma anındaki canlı terminal bağlantısıdır; hiçbir tanıklık saklanmaz, bu yüzden
-  sonradan yeniden kullanılamaz ya da süresi dolamaz. Kabul saklanan yamayı yeniden okur; okunamazsa hiçbir şey yazmaz. Saklanan
+  sonradan yeniden kullanılamaz ya da süresi dolamaz. Kabul saklanan yamayı yeniden okur; okunamazsa, size gösterilen yama değilse
+  ya da proje artık gösterildiği kurulumdan veya defterden başkasını gösteriyorsa hiçbir şey yazmaz. Karar süresi, defter yazma için
+  kilitlendiğinde denetlenir ve denetim kaydı o zamanı tutar. Saklanan
   yama yoksa görev yine `worker-check-unknown` olarak bekler ve yalnız reddedilebilir. Ret, süre dolması ve kapatma görevi
   `worker-check-unknown` ile başarısız yapar; hiçbir şey kendiliğinden yeniden denenmez. Kabul edilen görev "sizin kabulünüz; işçi
   kontrolünü doğrulayamadı" olarak, model kanıtı kaydedildiği gibi okunur, hiçbir zaman düz kabul olarak değil. Başarısız ya da

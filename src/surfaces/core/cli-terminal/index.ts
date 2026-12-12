@@ -2,7 +2,7 @@ export { launchTerminal } from './internal/lazy.js';
 export { dirtyFilesText } from './internal/dirty-files.js';
 export { createWorklineLedgerPorts } from './internal/terminal-ledger.js';
 export { patchDiffs, patchStat, resolveLatestAttempt, terminalDeliveryPort } from './internal/deliver-port.js';
-export type { RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler, TerminalLaunchContext, TerminalLaunchPorts, ProviderConnectHost, ProviderConnectKindView, ProviderConnectProbeView } from './internal/context.js';
+export type { RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, PersonRunLifecycleHandler, ShownAcceptPatch, RunQueryHandler, TerminalLaunchContext, TerminalLaunchPorts, ProviderConnectHost, ProviderConnectKindView, ProviderConnectProbeView } from './internal/context.js';
 export type { TerminalChatPlanHandler, TerminalChatPlanView, TerminalChatStreamHandler, TerminalChatTurnHandler, TerminalMentionAttachHandler, TerminalMentionFindHandler, TerminalPermissionModeInspectHandler, TerminalPermissionModeSetHandler, TerminalScratchClearHandler, TerminalScratchInspectHandler } from './internal/terminal-chat.js';
 export { mcpPanelPort, mcpServerStateWord, mcpTrustQuestion, type McpPanelRequest, type McpPanelRun } from '#surfaces/core/mcp-presentation/index.js';
 export { secretGrantCardPort, type TerminalSecretGrantHandlers } from './internal/secret-grant-card.js';
