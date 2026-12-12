@@ -257,7 +257,12 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     try { await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); expect(reads).toBe(2); expect(sealed(ledger)).toEqual(baseline); }
     finally { replaced.mockRestore(); await rename(original, ledger); }
     await unchanged();
-    const accepted = (await accept({ attemptId: 'a' }))!.lifecycle.run;
+    const accepted = (await accept({ attemptId: 'a', commandId: 'person-accept' }))!.lifecycle.run, recorded = sealed(ledger);
+    // Lead 4079: the same command repeated after the accept (the public entry, nothing shown) returns the first receipt and writes nothing; one
+    // that names another shown patch conflicts.
+    expect((await applyRunLifecycle(g.project, command({ attemptId: 'a', commandId: 'person-accept' }), g.options))!.lifecycle.run).toEqual(accepted);
+    await expect(accept({ attemptId: 'a', commandId: 'person-accept' }, g.options, { ...seen, patch: 'e'.repeat(64) })).rejects.toMatchObject({ code: 'RUN_COMMAND_CONFLICT' });
+    expect(sealed(ledger)).toEqual(recorded);
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).
     expect(accepted.tasks[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown', resultBrief: { evaluation: { verdict: 'accepted-unverified' } } });
     const db = new DatabaseSync(g.path, { readOnly: true });
