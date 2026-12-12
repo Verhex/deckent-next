@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { processCommandSchema, runNodeProcess } from '#adapters/core/process-runner/index.js';
+import { createProcessMeasurement, processCommandSchema, runNodeProcess } from '#adapters/core/process-runner/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function v2(code: string, extra: Record<string, unknown> = {}) {
@@ -27,6 +27,25 @@ describe.skipIf(process.platform !== 'linux')('process runner v2 (S3-2): stdin, 
     expect(result).toMatchObject({ reason: 'exit', exitCode: 0 });
     expect(lines).toEqual(['a', 'HELLO STDIN', 'last']);
     expect(text(result.stdoutBase64)).toBe('a\nHELLO STDIN\nlast');
+    const memberPath = join(input.cwd, 'membership'), programPath = join(input.cwd, 'pinned-program');
+    await writeFile(programPath, 'program-pin\n');
+    const membership = await open(memberPath, 'w+');
+    try {
+      for (const writable of [true, false]) {
+        const pinned = await open(programPath, 'r');
+        const fd = writable ? membership.fd : pinned.fd;
+        let reportedPid = 0, joined = false;
+        const meter = createProcessMeasurement({ intervalMs: 20, maxReadBytes: 4096, maxProcesses: 32 });
+        const command = { ...input, executable: '/bin/sh', args: ['-c', 'trap "" INT; exec "$0" "$@"', '/bin/sh', '-c',
+          'test ! -e /proc/self/fd/4 && test ! -e /proc/self/fd/5 && read -r pin <&3 && printf "%s\\n%s\\n" "$$" "$pin"'] };
+        const observed = await runNodeProcess(command, undefined, Object.assign(() => undefined, { spawned: (pid: number) => { reportedPid = pid; } }),
+          pinned.fd, { ...meter, async prepare() { return fd; }, joinedCgroup() { joined = true; } }).finally(() => pinned.close());
+        expect(observed).toMatchObject({ reason: 'exit', exitCode: 0, stderrBase64: '' });
+        expect(text(observed.stdoutBase64)).toBe(`${reportedPid}\nprogram-pin\n`);
+        expect(joined).toBe(writable);
+        if (joined) expect(await readFile(memberPath, 'utf8')).toBe(`${reportedPid}\n`);
+      }
+    } finally { await membership.close(); }
   });
   it('lets the line consumer stop the process group at once and ignores later lines', async () => {
     const lines: string[] = [];

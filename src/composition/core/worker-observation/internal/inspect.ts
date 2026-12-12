@@ -39,19 +39,21 @@ export async function inspectConfiguredWorkers(root: string, input: WorkerObserv
             while (after && entries.length < remaining);
             return { target, nextAfter: after, entries: await mapBounded(entries, HOST_LIMITS_REGISTRY.observationConcurrency, async entry => {
               const refused = await authorization.authorizeIdentity('read-output', entry.identity, target.principal).then(() => null, (error: unknown) => denied(error) ? 'output-denied' : 'observation-unavailable');
-              return { entry, refused, record: refused || (query.open && entry.terminal) ? null : await reader.loadBoundDispatch(entry.identity).catch(() => { failed = true; return null; }) }; }), failed };
+              const receipt = refused || !entry.terminal ? null : await reader.loadAttemptResourceReceipt(entry.identity).catch(() => { failed = true; return null; });
+              return { entry, refused, receipt, record: refused || (query.open && entry.terminal) ? null : await reader.loadBoundDispatch(entry.identity).catch(() => { failed = true; return null; }) }; }), failed };
           } finally { reader.close(); }
         }, value => !value.failed);
         // Live part (every call): resource traces, process activity, sidecars; worker models are recalled per attempt and live usage summary.
         const { target, entries } = ledger, views = await inspectConfiguredResources(target.config, target.layout, entries.map(value => value.entry.identity)); let opened: ReturnType<typeof openSqliteInventoryReader> | undefined;
         const artifacts = FileArtifactStore.reader(() => inspectProductDirectory(target.layout, 'artifacts'), target.config.artifacts.maxBytes);
         const reader = () => opened ??= inspectProductFile(target.layout, 'ledger', ['-wal', '-shm', '-journal']).then(path => openSqliteInventoryReader(path, { busyTimeoutMs: target.config.storage.sqlite.busyTimeoutMs }));
-        const workers = await mapBounded(entries, HOST_LIMITS_REGISTRY.observationConcurrency, async ({ entry, refused, record }, index): Promise<WorkerObservation> => {
+        const workers = await mapBounded(entries, HOST_LIMITS_REGISTRY.observationConcurrency, async ({ entry, refused, record, receipt }, index): Promise<WorkerObservation> => {
           const basic: WorkerObservation = { taskId: entry.identity.taskId, identity: entry.identity, authority: 'next-ledger',
             provider: 'unknown', workspace: null, process: 'unknown', handle: entry.terminal?.handle ?? null,
             terminal: entry.terminal, outputRecorded: entry.outputRecorded, patchRecorded: false, files: null, diagnostics: [] };
           if (refused) return { ...basic, diagnostics: [...(query.open && entry.terminal ? ['info:ledger-only'] : []), refused] };
-          const resources = views[index]!;
+          const view = views[index]!;
+          const resources = receipt ? { ...view, approximate: true as const, receipt } : view;
           if (query.open && entry.terminal) return { ...basic, resources, diagnostics: ['info:ledger-only'] };
           try {
             if (!record) throw new WorkerObservationError('WORKER_OBSERVATION_UNAVAILABLE');

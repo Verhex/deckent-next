@@ -1,0 +1,20 @@
+export type ResourceUse = Readonly<{ userCpuUsec: number | null; systemCpuUsec: number | null; durationMs: number | null; peakMemoryBytes: number | null }>;
+
+/** An authorized receipt-page subtotal. Missing receipt history cannot be reconstructed from acceptance rows. */
+export function agentResourceTotals(receipts: readonly ResourceUse[], sinceMs: number, throughMs: number) {
+  const totals = { cpuUsec: null as number | null, durationMs: null as number | null, peakMemoryBytes: null as number | null };
+  const count = { cpu: 0, duration: 0, memory: 0 };
+  for (const row of receipts) {
+    if (row.userCpuUsec !== null && row.systemCpuUsec !== null) {
+      totals.cpuUsec = (totals.cpuUsec ?? 0) + row.userCpuUsec + row.systemCpuUsec;
+      count.cpu++;
+    }
+    if (row.durationMs !== null) { totals.durationMs = (totals.durationMs ?? 0) + row.durationMs; count.duration++; }
+    if (row.peakMemoryBytes !== null) { totals.peakMemoryBytes = Math.max(totals.peakMemoryBytes ?? 0, row.peakMemoryBytes); count.memory++; }
+  }
+  const bounded = (value: number | null) => Number.isSafeInteger(value) ? value : null;
+  return Object.freeze({ schemaVersion: 1 as const, approximate: true as const, partial: true as const, sinceMs, throughMs,
+    attemptsWithReceipt: receipts.length, measuredAttempts: Object.freeze(count),
+    cpuUsec: bounded(totals.cpuUsec), durationMs: bounded(totals.durationMs), peakMemoryBytes: bounded(totals.peakMemoryBytes) });
+}
+export type AgentResourceTotals = ReturnType<typeof agentResourceTotals>;

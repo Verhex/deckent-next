@@ -1,6 +1,7 @@
 import { t, type Locale } from '#platform/index.js';
 import { resolveWorkerUsage, workerKind, type WorkerKind, type WorkerObservation, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
 import { displayId, formatAgo, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
+const MICROSECONDS_PER_MILLISECOND = 1000;
 
 /** The newest instant this worker was heard from: its heartbeat, else its last resource sample, else its last reported event. */
 function lastSignalAt(worker: WorkerObservation, observedAt: number): number | null {
@@ -62,10 +63,17 @@ export function renderWorkersView(input: WorkersViewInput): string {
     const taskIds = workers.map(worker => worker.taskId), runIds = workers.map(worker => worker.identity?.runId ?? '');
     const rows = shown.map(worker => {
       const usage = resolveWorkerUsage(worker), sample = worker.resources?.latest ?? null;
+      const receipt = worker.resources?.receipt, approximate = worker.resources?.approximate;
+      const cpu = receipt ? receipt.userCpuUsec !== null && receipt.systemCpuUsec !== null && receipt.durationMs
+        ? (receipt.userCpuUsec + receipt.systemCpuUsec) / (receipt.durationMs * MICROSECONDS_PER_MILLISECOND) : null : sample?.cpuCores ?? null;
+      const memory = receipt ? receipt.peakMemoryBytes : sample?.memoryBytes ?? worker.resources?.sampledPeakBytes ?? null;
+      const label = (value: string | null) => value === null ? (approximate ? t('resource.notMeasured', {}, locale) : '-')
+        : approximate ? t('resource.approximateValue', { value }, locale) : value;
       return [displayId(worker.taskId, taskIds), worker.identity ? displayId(worker.identity.runId, runIds) : '-', stateWord(worker, kinds.get(worker)!, locale),
-        worker.model?.requested.modelId ?? usage?.model ?? '-', usage?.durationMs === null || usage?.durationMs === undefined ? '-' : formatDuration(usage.durationMs, locale),
-        sample?.cpuCores === null || sample?.cpuCores === undefined ? '-' : formatDecimal(sample.cpuCores, locale),
-        formatBytes(sample?.memoryBytes ?? worker.resources?.sampledPeakBytes ?? null, locale), formatAgo(lastSignalAt(worker, now), now, locale)];
+        worker.model?.requested.modelId ?? usage?.model ?? '-', usage?.durationMs != null ? formatDuration(usage.durationMs, locale)
+          : receipt?.durationMs == null ? '-' : label(formatDuration(receipt.durationMs, locale)),
+        label(cpu === null ? null : formatDecimal(cpu, locale)), approximate ? label(memory === null ? null : formatBytes(memory, locale)) : formatBytes(memory, locale),
+        formatAgo(lastSignalAt(worker, now), now, locale)];
     });
     lines.push('', renderCliTable([{ header: t('cli.workers.column.task', {}, locale) }, { header: t('cli.workers.column.run', {}, locale) },
       { header: t('cli.workers.column.state', {}, locale) }, { header: t('cli.workers.column.model', {}, locale), shrink: true },

@@ -33,6 +33,11 @@ export class DispatchApplication {
     await this.authorization.authorize(action, request, principal);
     return { request, principal };
   }
+  private async finishDispatch(claim: import('./port.js').DispatchClaim, terminal: import('./port.js').DispatchTerminal) {
+    let resource;
+    try { resource = await this.supervisor.readResourceReceipt?.(claim.request); } catch { /* Missing telemetry does not affect settlement. */ }
+    return resource ? this.store.finishDispatch(claim, terminal, resource) : this.store.finishDispatch(claim, terminal);
+  }
   async execute(input: unknown, credential?: unknown, signal?: AbortSignal): Promise<DispatchOutcome> {
     const { request, principal } = await this.admit('execute', input, credential);
     if (signal?.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
@@ -57,7 +62,7 @@ export class DispatchApplication {
     if (result.result.kind !== 'exited') return Object.freeze({ kind: 'unresolved', record: grant.record });
     const output = await retainOutput(this.artifacts, request, result, await this.supervisor.collectOutputFiles?.(request) ?? []);
     await this.store.retainDispatchOutput(claim, output);
-    const record = await this.store.finishDispatch(claim, { handle: result.handle, ...(result.container ? { container: result.container } : {}), exitCode: result.result.exitCode, ...(result.result.signal === undefined ? {} : { signal: result.result.signal }), interrupted: result.interrupted,
+    const record = await this.finishDispatch(claim, { handle: result.handle, ...(result.container ? { container: result.container } : {}), exitCode: result.result.exitCode, ...(result.result.signal === undefined ? {} : { signal: result.result.signal }), interrupted: result.interrupted,
       // The cause the supervisor fixed when it stopped (Astra 2642 F1); the signal is never re-read after these awaits.
       ...(result.interrupted && result.interruptCause ? { interruptCause: result.interruptCause } : {}) });
     return Object.freeze({ kind: 'terminal', record });
@@ -74,7 +79,7 @@ export class DispatchApplication {
     if (observed.result.kind !== 'exited') return Object.freeze({ kind: 'unresolved', record: current });
     // Terminal evidence is settled under existing custody, not a new launch grant. Daemon inspection
     // cannot reconstruct whether an earlier CLI was interrupted, so retain that fact as unknown.
-    const record = await this.store.finishDispatch({ request, owner: current.owner },
+    const record = await this.finishDispatch({ request, owner: current.owner },
       { handle: observed.handle, ...(observed.container ? { container: observed.container } : {}), exitCode: observed.result.exitCode, ...(observed.result.signal === undefined ? {} : { signal: observed.result.signal }), interrupted: null });
     return Object.freeze({ kind: 'terminal', record });
   }
@@ -90,7 +95,7 @@ export class DispatchApplication {
     }
     const observed = sandboxObservationSchema.parse(await this.supervisor.cancel(request));
     if (observed.result.kind !== 'exited') return Object.freeze({ kind: 'unresolved', record: current });
-    const record = await this.store.finishDispatch({ request, owner: current.owner },
+    const record = await this.finishDispatch({ request, owner: current.owner },
       { handle: observed.handle, ...(observed.container ? { container: observed.container } : {}), exitCode: observed.result.exitCode, ...(observed.result.signal === undefined ? {} : { signal: observed.result.signal }), interrupted: null });
     return Object.freeze({ kind: 'terminal', record });
   }

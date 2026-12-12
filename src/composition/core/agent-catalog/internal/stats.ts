@@ -3,7 +3,7 @@ import { verifiedPrincipal, AgentCatalogPolicyAuthorization, AgentStandingApplic
 import { openLocalIntegrityAuthority, openSqliteAgentCatalogStore, openSqliteCatalogEvolutionStore, openSqliteModelCatalogReader } from '#adapters/index.js';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { contextPolicySource } from '#composition/core/policy/index.js';
+import { contextDispatchAuthorization, contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { memoryJournalFor } from '#composition/core/memory/index.js';
 import { catalogDependencies } from './application.js';
@@ -12,7 +12,9 @@ type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 const application = (c: Context, path: string, aggregator: Pick<CatalogEvolutionDependencies, 'writer' | 'lessons'> = {}) => new CatalogEvolutionApplication({ ...aggregator, verifier: verifiedPrincipal(c.principal),
   authorize: (...args) => new AgentCatalogPolicyAuthorization(contextPolicySource(c)).authorize(...args),
   openCatalog: async () => openSqliteAgentCatalogStore(path, c.config.storage.sqlite, await openLocalIntegrityAuthority(c.layout, c.config.approvals.keyFile, false), 'read'),
-  openStore: async access => openSqliteCatalogEvolutionStore(path, c.config.storage.sqlite, access), overlay: c.config.catalogEvolution.overlay,
+  openStore: async access => openSqliteCatalogEvolutionStore(path, c.config.storage.sqlite, access, identity =>
+    contextDispatchAuthorization(c, c.document).authorizeIdentity('read-output', identity, c.principal).then(() => true, () => false)),
+  overlay: c.config.catalogEvolution.overlay,
   modelFacts: async () => {
     const reader = await openSqliteModelCatalogReader(path, { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
     try { return catalogModelFacts(await memoryCatalogFacts(reader), memoryCatalogKey, composeModelRolePolicy(c.config['model_roles']).models); } finally { reader.close(); }

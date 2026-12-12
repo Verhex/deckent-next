@@ -2,7 +2,7 @@ import { CodedError } from '#platform/index.js';
 import { z } from 'zod';
 import { containerEvidenceSchema } from './container.js';
 import type { CollectedOutputFile } from './output-files.js';
-import { persistedInteger, persistedString, attemptIdentitySchema, sameAttemptIdentity, identitySchema, processExitCauseShape, isValidExitCause } from '#domain/index.js';
+import { persistedInteger, persistedString, attemptIdentitySchema, sameAttemptIdentity, identitySchema, processExitCauseShape, isValidExitCause, type AttemptResourceReceipt } from '#domain/index.js';
 
 export const sandboxRequestSchema = z.strictObject({
   protocolVersion: z.literal(1), identity: attemptIdentitySchema,
@@ -42,6 +42,8 @@ export interface SupervisorLaunchHooks { created?(containerId: string): Promise<
   spawned?(worker: Extract<z.infer<typeof workerIncarnationSchema>, { kind: 'process' }>): Promise<void> }
 export type SupervisorTermination = Readonly<{ worker: import('#domain/index.js').WorkerIncarnation } & ({ kind: 'worker-absent' } | { kind: 'supervisor-exit'; result: import('#domain/index.js').ProcessExitCause })>;
 export interface ExecutionSupervisor {
+  /** Optional host metrics for this terminal worker incarnation. Outside the worker command/reply protocol. */
+  readResourceReceipt?(request: SandboxRequest): Promise<Readonly<{ worker: Extract<z.infer<typeof workerIncarnationSchema>, { kind: 'process' }>; receipt: AttemptResourceReceipt }> | null>;
   /** Exact retained incarnation lookup; missing names/PIDs cannot certify termination. */
   observeTermination?(request: SandboxRequest, worker: import('#domain/index.js').WorkerIncarnation): Promise<SupervisorTermination | null>;
   /** S6R-3: absence of the exact container id `create` returned (no incarnation retained); null while that container exists. */

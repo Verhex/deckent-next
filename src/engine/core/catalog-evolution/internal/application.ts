@@ -3,6 +3,9 @@ import { authenticate } from '#engine/core/authentication/index.js';
 import { agentStatsQuerySchema, type AgentStatsKey, type AgentStatsView, type CatalogEvolutionDependencies, type CatalogEvolutionPass, type KeyStats, type ModelFacts } from './contract.js';
 import { catalogEntries, effortRatioMicro, keyStats, rollupStats, type CatalogEntries } from './aggregate.js';
 import { catalogRegistryRef as registryRef, runCatalogEvolutionPass } from './pass.js';
+import { agentResourceTotals } from './resource-totals.js';
+
+const DAY_MS = 86_400_000;
 
 /** Read-time model display facts (§4: display only, never a branch): the catalog's canonical maker and the S2 tier registry row, null when absent. */
 export function catalogModelFacts(makers: ReadonlyMap<string, { readonly maker: string | null }>, makerKey: (channelId: string, modelId: string) => string,
@@ -28,10 +31,10 @@ export class CatalogEvolutionApplication {
     await this.deps.authorize('inspect', query.scopeId, principal);
     const registry = composeCatalogEvolutionRegistry(this.deps.overlay), asOfMs = this.deps.now(), scopeId = query.scopeId;
     const catalog = await this.deps.openCatalog();
+    let store: Awaited<ReturnType<CatalogEvolutionDependencies['openStore']>> | undefined;
     try {
-      const store = await this.deps.openStore('read');
-      let rows, lastPass;
-      try { rows = await store.recentRows(scopeId, registry.stats.readRowsMax); lastPass = await store.lastPass(scopeId); } finally { store.close(); }
+      store = await this.deps.openStore('read');
+      const rows = await store.recentRows(scopeId, registry.stats.readRowsMax), lastPass = await store.lastPass(scopeId);
       const entries = catalogEntries(scopeId, rows), detail = query.agentId !== undefined, facts = detail && this.deps.modelFacts ? await this.deps.modelFacts(scopeId) : undefined;
       const all = await catalog.listAgents(scopeId, AGENT_CATALOG_LIMITS.agentsPerScopeMax), stats = (match: Parameters<typeof keyStats>[3]) => keyStats(entries, registry, asOfMs, match, facts);
       const chosen = detail ? await catalog.loadAgent(scopeId, query.agentId!) : null;
@@ -56,14 +59,17 @@ export class CatalogEvolutionApplication {
               effortRatioMicro: effortRatioMicro(own, baseline), skills: detail ? await this.skillStats(catalog, scopeId, definition, workClass, entries, stats) : null }));
           }
         }
+        const sinceMs = Math.max(0, asOfMs - registry.stats.windowMaxDays * DAY_MS);
+        const receipts = await store.readAgentResources?.(scopeId, agent.agentId, sinceMs, asOfMs, registry.stats.windowTasks).catch(() => null);
         agents.push(Object.freeze({ agentId: agent.agentId, name: agent.content.name, revision: agent.revision, parentAgentId: agent.content.parentAgentId, keys: Object.freeze(keys),
+          ...(receipts?.length ? { resourceUse: agentResourceTotals(receipts, sinceMs, asOfMs) } : {}),
           rollup: this.rollup(agent, all, registry, stats) }));
       }
       const classes = [...new Set(agents.flatMap(row => row.keys.map(key => key.workClass)))].sort();
       return Object.freeze({ schemaVersion: 1, scopeId, labels: LABELS, mode: this.deps.mode, registry: { ...registryRef(registry), status: registry.status }, asOfMs,
         rows: { read: rows.length, truncated: rows.length >= registry.stats.readRowsMax }, lastPass, status: detail && !chosen ? 'not-found' : 'ok', agents: Object.freeze(agents),
         workClasses: Object.freeze(classes.map(workClass => Object.freeze({ workClass, stats: stats(row => row.workClass === workClass) }))) });
-    } finally { catalog.close(); }
+    } finally { try { store?.close(); } finally { catalog.close(); } }
   }
 
   /** Association of each pinned skill of this revision (§4: labelled "not causal"): the rows of every agent revision that pins the exact skill revision. */

@@ -29,6 +29,8 @@ export interface ResourceView {
   readonly latest: ResourceSample | null; readonly sampleCount: number; readonly gapCount: number;
   readonly cpuSeconds: number | null; readonly sampledPeakBytes: number | null; readonly trimmedBeforeMs: number | null;
   readonly reason: ResourceGap | null;
+  readonly approximate?: true;
+  readonly receipt?: import('#domain/index.js').AttemptResourceReceipt;
 }
 export function resourceGap(identity: AttemptIdentity, now: number, reason: ResourceGap, worker: WorkerIncarnation | null = null): ResourceSample {
   return resourceSampleSchema.parse({ schemaVersion: 1, identity, worker, observedAtMs: now, source: 'unknown',

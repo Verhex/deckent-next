@@ -57,6 +57,7 @@ export class ResourceCollector implements ResourceExecutionObserver {
     const tick = async () => {
       if (controller.signal.aborted) return;
       let sample: ResourceSample;
+      let duplicate = false;
       if (!this.settings.enabled || !reader.readResources) sample = resourceGap(request.identity, this.now(), this.settings.enabled ? 'unsupported' : 'disabled');
       else if (this.active >= this.settings.maxConcurrentReads) sample = resourceGap(request.identity, this.now(), 'overload', worker);
       else {
@@ -64,16 +65,20 @@ export class ResourceCollector implements ResourceExecutionObserver {
           sample = validateResourceSample(await this.read(reader as ResourceReader, request, worker, controller.signal), request.identity, worker);
           if (!sample.gap && sample.worker) {
             worker = sample.worker;
-            if (previous && (sample.observedAtMs <= previous.observedAtMs || (sample.cpuSeconds != null && previous.cpuSeconds != null && sample.cpuSeconds < previous.cpuSeconds))) {
+            if (previous?.source !== sample.source) previous = null;
+            if (previous && sample.observedAtMs === previous.observedAtMs
+              && (sample.source === 'proc-tree' || sample.source === 'cgroup-v2')) {
+              duplicate = true;
+            } else if (previous && (sample.observedAtMs <= previous.observedAtMs || (sample.cpuSeconds != null && previous.cpuSeconds != null && sample.cpuSeconds < previous.cpuSeconds))) {
               sample = resourceGap(request.identity, this.now(), 'counter-reset', worker);
             } else if (previous?.cpuSeconds != null && sample.cpuSeconds != null) {
               sample = { ...sample, cpuCores: (sample.cpuSeconds - previous.cpuSeconds) / ((sample.observedAtMs - previous.observedAtMs) / MILLISECONDS_PER_SECOND) };
             }
-            previous = sample.gap ? null : sample;
+            if (!duplicate) previous = sample.gap ? null : sample;
           }
         } catch (error) { sample = resourceGap(request.identity, this.now(), error instanceof Error && error.message === 'RESOURCE_IDENTITY' ? 'identity' : controller.signal.aborted ? 'missing' : 'timeout', worker); }
       }
-      if (!controller.signal.aborted) this.enqueue(sample, controller.signal);
+      if (!controller.signal.aborted && !duplicate) this.enqueue(sample, controller.signal);
       if (!controller.signal.aborted && this.settings.enabled && reader.readResources && sample.gap !== 'unsupported') {
         timer = setTimeout(() => { void tick(); }, this.settings.intervalMs); timer.unref();
       }

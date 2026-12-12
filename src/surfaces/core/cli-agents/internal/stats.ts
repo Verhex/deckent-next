@@ -1,7 +1,7 @@
 import { t, type Locale } from '#platform/index.js';
 import { STATS_MICRO } from '#domain/index.js';
 import type { AgentStatsView, KeyStats, RollupStats } from '#engine/index.js';
-import { formatAgo, formatDecimal, formatDuration, formatUsd, safeCell } from '#surfaces/core/cli-human/index.js';
+import { formatAgo, formatBytes, formatClock, formatDecimal, formatDuration, formatUsd, safeCell } from '#surfaces/core/cli-human/index.js';
 
 const NANOS_PER_USD = 1e9, PERCENT = 100;
 const percent = (micro: number, locale: Locale) => t('agentstats.percent', { n: formatDecimal((micro * PERCENT) / STATS_MICRO, locale, 1) }, locale);
@@ -34,6 +34,14 @@ export function agentStatsView(view: AgentStatsView, locale: Locale, nowMs = Dat
   if (!view.agents.length) return [...lines, t('agentstats.none', {}, locale)].join('\n');
   for (const agent of view.agents) {
     lines.push('', t('agentstats.agent', { id: safeCell(agent.agentId), name: safeCell(agent.name), revision: agent.revision }, locale));
+    const use = agent.resourceUse;
+    if (use) {
+      const missing = t('resource.notMeasured', {}, locale);
+      lines.push(t('agentstats.resources', { since: formatClock(use.sinceMs, locale), attempts: use.attemptsWithReceipt,
+        cpu: use.cpuUsec === null ? missing : formatDuration(use.cpuUsec / 1000, locale), cpuCount: use.measuredAttempts.cpu,
+        memory: use.peakMemoryBytes === null ? missing : formatBytes(use.peakMemoryBytes, locale), memoryCount: use.measuredAttempts.memory,
+        duration: use.durationMs === null ? missing : formatDuration(use.durationMs, locale), durationCount: use.measuredAttempts.duration }, locale));
+    }
     for (const key of agent.keys) {
       // BeUser E-09: a key with no sealed work folds its all-zero detail rows into one line.
       const idle = key.stats.n === 0 && key.stats.decided === 0;

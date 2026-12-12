@@ -141,13 +141,14 @@ it('K21: K1 tools use the exact Attempt tree with an MCP workload session and du
 
 it('K21: configured drivers run both isolated fake CLIs and retain cancellation without a workspace or credential projection', async () => {
   const { nativeAgentRealmAvailable, writeFakeAgentCli } = await import('../../fixtures/native-headless/agent.js');
+  const { createProcessMeasurement } = await import('#adapters/core/process-runner/index.js');
   const { testIsolation } = await import('../../fixtures/native-headless/connection.js');
   const { modelInvocationProfileSchema } = await import('#domain/index.js');
   const registry = await import('../../../assets/native-coding/commands.json', { with: { type: 'json' } });
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
   for (const family of [registry.default.adapters.claude.capabilities.eventStream, registry.default.adapters.codex.headless.protocolFamily]) {
     const c = await connection(), { mkdir } = await import('node:fs/promises'), bin = join(c.root, 'worker-bin'); await mkdir(bin);
-    const executable = await writeFakeAgentCli(bin, family!, { answer: 'retained-worker-answer' });
+    const executable = await writeFakeAgentCli(bin, family!, { answer: 'retained-worker-answer', childCpuUsec: 180000 });
     const profile = modelInvocationProfileSchema.parse({ ...c.profile, protocol: { family, version: 'v1' },
       adapter: { ...c.profile.adapter, definition: { ...c.profile.adapter.definition, executable } } });
     vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile } as never);
@@ -159,11 +160,15 @@ it('K21: configured drivers run both isolated fake CLIs and retain cancellation 
     const runtime = createConfiguredNativeCliWorkerRuntime(c.root, { env: process.env })!;
     const events: WorkerEvent[] = [], signal = new AbortController().signal, input = { binding, tools, model: 'fixture-model', system: 'Use governed tools.', user: 'Complete the scoped task.', deadlineMs: 5000,
       outputBytes: 65536, execution, onEvents: (batch: readonly WorkerEvent[]) => { events.push(...batch); } };
-    const driver = await runtime.driver(input, signal);
+    const measurement = createProcessMeasurement({ intervalMs: 25, maxReadBytes: 65536, maxProcesses: 160 });
+    const driver = await runtime.driver({ ...input, measurement }, signal);
     const bridge = await adapters.createNativeToolBridge({ port: driver.tools, bridge: entry.bridge, limits: runtime.bridgeLimits,
       correlationKind: entry.agent.transport.kind === 'claude-mcp' ? 'claude-tool-use' : 'codex-mcp', signal });
     try { expect(await driver.run(bridge, signal)).toMatchObject({ termination: 'confirmed', status: 'completed', text: 'retained-worker-answer' }); }
     finally { await bridge.close(); await driver.close(); }
+    expect(measurement.result()).toMatchObject({ approximate: true, source: 'proc-tree', peakKind: 'sampled' });
+    expect(measurement.result().userCpuUsec).toBeGreaterThan(0);
+    expect(measurement.result().peakMemoryBytes).toBeGreaterThan(0);
     // N0 producer: one count-only observation (all N built-in plugins, no paid fact) precedes session.ended; Codex reports none.
     const claude = entry.agent.transport.kind === 'claude-mcp', counted = { schemaVersion: 1, cliVersion: '9.1.0', builtinPlugins: { names: [], omitted: builtinPlugins.length } };
     const observations = () => events.splice(0).flatMap((event, index, all) => event.kind === 'cli.observation' ? [{ ...event.observation, before: all.slice(index).some(row => row.kind === 'session.ended') }] : []);

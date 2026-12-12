@@ -32,13 +32,14 @@ async function fixture() {
   try { db.exec('BEGIN IMMEDIATE'); db.exec(DOWNGRADE_TO_V74_LEDGER_SQL); revertCapacityResources(db); db.exec('PRAGMA user_version=73; COMMIT'); return { path, backups, previous: data(db) }; } finally { db.close(); }
 }
 it('migrates a populated v73 Run/Attempt/receipt shape without rewriting rows, fences old writers, and restores the backup exactly', async () => {
-  const f = await fixture(); expect(CURRENT_LEDGER_VERSION).toBe(76);
+  const f = await fixture(); expect(CURRENT_LEDGER_VERSION).toBe(77);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-03T00:00:00Z'))!;
-  expect(upgrade).toMatchObject({ from: 73, to: 76 });
+  expect(upgrade).toMatchObject({ from: 73, to: 77 });
   const current = openSqliteLedger(f.path, options, 'forbid');
   try {
     const after = data(current); delete after.capacity_resources; delete after.run_capacity_resources; delete after.ledger_extensions;
+    expect(after.attempt_resource_receipts).toEqual([]); delete after.attempt_resource_receipts;
     expect(after).toEqual(f.previous);
     const resource = bindCapacityResource(current, { kind: 'fixture', id: 'connection' }, { executionSlots: 1, inFlightSlots: 1 });
     expect(resource.resourceKey).toMatch(/^[0-9a-f-]{36}$/u);

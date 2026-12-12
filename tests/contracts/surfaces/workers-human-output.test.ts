@@ -92,6 +92,18 @@ it('C-DOCTOR: the default view lists only open workers with a summary first; --a
     async inspectWorkers() { return lost; } } as never);
   expect(out.join('')).toContain('Task t9: no process and no result. Look at its Run (recovery decides what happens next): deckent run inspect --scope s --run run1');
   expect(JSON.parse((await run(['list', '--json'])).text)).toEqual(report);
+  const receipt = { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 750000, systemCpuUsec: 250000,
+    peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 2000 };
+  const unavailable = { ...receipt, source: null, userCpuUsec: null, systemCpuUsec: null, peakMemoryBytes: null, peakKind: null };
+  const workers = [receipt, unavailable].map((resource, index) => ({ ...report.sources[0]!.workers[index]!, process: 'exited',
+    terminal: { handle: 'proc', exitCode: 0 }, resources: { approximate: true, receipt: resource } }));
+  const observed = { ...report, sources: [{ ...report.sources[0]!, workers }] };
+  for (const [args, want] of [[[], ['0,5 (yaklaşık)', 'Ölçülemedi']], [['--verbose'], ['CPU süresi 1 sn', 'süreç ağacı örneklemesi', 'Ölçülemedi']]] as const) {
+    const native: string[] = [];
+    await main(['workers', 'list', '--scope', 's', '--all', '--lang', 'tr', ...args], { root, env: { HOME: join(root, 'h') }, initialize() {},
+      stdout: { write(s: string) { native.push(s); } }, stderr: { write() {} }, async inspectWorkers() { return observed; } } as never);
+    for (const phrase of want) expect(native.join('')).toContain(phrase);
+  }
 });
 it('C-DOCTOR: no scope flag and no configured scope off a terminal names the valid scopes (exit 2); an unknown scope keeps SCOPE_UNKNOWN and lists them', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dn-workers-scope-')); roots.push(root);

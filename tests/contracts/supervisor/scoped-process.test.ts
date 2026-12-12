@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runNodeProcess, DockerSupervisor, createScopedNodeDockerRunner } from '#adapters/index.js';
+import * as processRunner from '#adapters/core/process-runner/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture(code: string) {
@@ -25,6 +26,36 @@ describe.skipIf(process.platform !== 'linux')('explicit Linux process profile', 
   it('distinguishes start failure, nonzero exit, signal, timeout and pre-start cancellation', async () => {
     const input = await fixture('process.exitCode=7');
     expect(await runNodeProcess(input)).toMatchObject({ started: true, reason: 'exit', exitCode: 7, signal: null });
+    const measurement = processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 });
+    const cpu = 'const start=process.cpuUsage();for(;;){const ticks=process.cpuUsage(start);if(ticks.user+ticks.system>=150000)break}setTimeout(()=>{},150)';
+    const parent = 'require("node:child_process").spawn(process.execPath,["-e",process.argv[1]],{stdio:"ignore"})';
+    expect(await runNodeProcess({ ...input, args: ['-e', parent, cpu] }, undefined, undefined, undefined, measurement))
+      .toMatchObject({ started: true, reason: 'exit', exitCode: 0 });
+    const receipt = measurement.result();
+    expect(receipt).toMatchObject({ schemaVersion: 1, approximate: true, source: 'proc-tree', peakKind: 'sampled' });
+    expect(receipt?.userCpuUsec).toBeGreaterThan(0);
+    expect(receipt?.peakMemoryBytes).toBeGreaterThan(0);
+    const unavailable = processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 1, maxProcesses: 64 });
+    const early = processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 });
+    const others = Array.from({ length: 7 }, () => processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 }));
+    const cancel = new AbortController();
+    const load = { ...input, args: ['-e', parent, cpu] };
+    const cancelAt = setTimeout(() => cancel.abort(), 150);
+    try {
+      const [stopped, unmeasured, ...completed] = await Promise.all([
+        runNodeProcess(load, cancel.signal, undefined, undefined, early),
+        runNodeProcess(load, undefined, undefined, undefined, unavailable),
+        ...others.map(other => runNodeProcess(load, undefined, undefined, undefined, other)),
+      ]);
+      expect(stopped.reason).toBe('cancelled');
+      expect(completed.every(result => result?.exitCode === 0)).toBe(true);
+      expect(unmeasured.exitCode).toBe(0);
+      for (const other of others) {
+        expect(other.result().userCpuUsec).toBeGreaterThan(0);
+        expect(other.result().durationMs).toBeGreaterThan(early.result().durationMs!);
+      }
+      expect(unavailable.result()).toMatchObject({ source: null, userCpuUsec: null, systemCpuUsec: null, peakMemoryBytes: null });
+    } finally { clearTimeout(cancelAt); }
     expect(await runNodeProcess({ ...input, executable: join(input.cwd, 'absent') })).toMatchObject({ started: false, reason: 'start-failed', exitCode: null, signal: null });
     expect(await runNodeProcess({ ...input, args: ['-e', 'process.kill(process.pid,"SIGTERM")'] })).toMatchObject({ started: true, reason: 'signal', exitCode: null, signal: 'SIGTERM' });
     expect(await runNodeProcess({ ...input, args: ['-e', 'setInterval(()=>{},1000)'], timeoutMs: 100 })).toMatchObject({ started: true, reason: 'timeout', signal: 'SIGKILL' });

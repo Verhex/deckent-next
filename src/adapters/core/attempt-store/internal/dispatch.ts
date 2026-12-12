@@ -1,12 +1,14 @@
-import { readDispatchFence } from '#adapters/core/run-store/index.js';
+import { readDispatchFence, readRunBoundDispatch } from '#adapters/core/run-store/index.js';
 import { grantDispatchLaunch } from './launch.js';
 import { SqliteRunDispatch } from './run-dispatch.js';
 import { artifactReceiptSchema, type ArtifactReceipt } from '#capabilities/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { verifiedPrincipalSchema, type VerifiedPrincipal, attemptSnapshotSchema, sameAttemptIdentity, type LostDispatchAction } from '#domain/index.js';
+import { verifiedPrincipalSchema, type VerifiedPrincipal, attemptSnapshotSchema, sameAttemptIdentity, type LostDispatchAction, attemptResourceReceiptSchema } from '#domain/index.js';
 import { dispatchInventoryQuerySchema, type DispatchInventoryQuery, dispatchClaimSchema, dispatchAdmissionSchema, dispatchTerminalSchema, dispatchRecordSchema, DispatchError,
-  projectDispatchTerminal, projectDispatchCancellation, mergeDispatchTerminal, sandboxRequestSchema, sameSandboxRequest, type DispatchClaim, type DispatchAdmission, type SupervisorProfileValidator, type LaunchRequest, type DispatchTerminal, type DispatchRecord } from '#engine/index.js';
-import { sqliteFailure, ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
+  projectDispatchTerminal, projectDispatchCancellation, mergeDispatchTerminal, sandboxRequestSchema, sameSandboxRequest, type DispatchClaim, type DispatchAdmission, type SupervisorProfileValidator, type LaunchRequest, type DispatchTerminal, type DispatchRecord, type DispatchStore } from '#engine/index.js';
+import { sqliteFailure, ledgerTransaction, writeAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
+
+type DispatchResource = Parameters<DispatchStore['finishDispatch']>[2];
 
 export class SqliteDispatchJournal {
   constructor(private readonly db: DatabaseSync, private readonly profiles?: SupervisorProfileValidator) {}
@@ -121,7 +123,21 @@ export class SqliteDispatchJournal {
     });
   }
   async grantLaunch(input: LaunchRequest, timing: import('#domain/index.js').RunLifecycleTiming) { return ledgerTransaction(this.db, () => grantDispatchLaunch(this.db, input, timing)); }
-  async finishDispatch(input: DispatchClaim, value: DispatchTerminal, timing: import('#domain/index.js').RunLifecycleTiming) {
+  private retainResource(existing: DispatchRecord, resource: DispatchResource, now: number) {
+    const worker = existing.worker;
+    if (existing.launch !== 'granted' || worker?.kind !== 'process' || !resource || resource.worker?.kind !== 'process' || worker.pid !== resource.worker.pid || worker.startedAt !== resource.worker.startedAt) return;
+    const result = attemptResourceReceiptSchema.safeParse(resource.receipt);
+    if (!result.success) return;
+    const identity = existing.request.identity;
+    this.db.exec('SAVEPOINT attempt_resource_receipt');
+    try {
+      const { run } = readRunBoundDispatch(this.db, identity);
+      const agent = run.execution.tasks.find(task => task.taskId === identity.taskId)?.agent;
+      writeAttemptResourceReceipt(this.db, identity, result.data, now, agent);
+    } catch { this.db.exec('ROLLBACK TO attempt_resource_receipt'); }
+    this.db.exec('RELEASE attempt_resource_receipt');
+  }
+  async finishDispatch(input: DispatchClaim, value: DispatchTerminal, timing: import('#domain/index.js').RunLifecycleTiming, resource?: DispatchResource) {
     const claim = dispatchClaimSchema.parse(input); const terminal = dispatchTerminalSchema.parse(value);
     return ledgerTransaction(this.db, () => {
       const existing = this.read(claim.request);
@@ -129,6 +145,7 @@ export class SqliteDispatchJournal {
       this.assertNotFenced(existing, 'finish-dispatch');
       if (existing.terminal) {
         const merged = mergeDispatchTerminal(existing.terminal, terminal);
+        this.retainResource(existing, resource, timing.now);
         if (merged === existing.terminal) return existing;
         const enriched = dispatchRecordSchema.parse({ ...existing, terminal: merged });
         this.db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?')
@@ -147,6 +164,7 @@ export class SqliteDispatchJournal {
       new SqliteRunDispatch(this.db).project(projected, timing);
       const record = dispatchRecordSchema.parse({ ...existing, terminal });
       this.db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run(JSON.stringify(record), claim.request.identity.scopeId, claim.request.identity.attemptId);
+      this.retainResource(record, resource, timing.now);
       return record;
     });
   }

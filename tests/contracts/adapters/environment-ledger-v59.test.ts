@@ -35,7 +35,7 @@ async function fixture() {
 }
 
 it('backs up v58 and records v59 without reading or rewriting a byte; every v58 Run and attempt record still parses through the stores', async () => {
-  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(76);
+  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(77);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgrade = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-21T00:00:00Z'));
   expect(upgrade?.from).toBe(58); expect(upgrade?.to).toBe(CURRENT_LEDGER_VERSION);
@@ -55,7 +55,7 @@ it('backs up v58 and records v59 without reading or rewriting a byte; every v58 
   const v75 = new DatabaseSync(f.path); v75.exec(DOWNGRADE_TO_V75_LEDGER_SQL); v75.close();
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const step = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-12-12T00:00:00Z'));
-  expect(step).toMatchObject({ from: 75, to: 76 });
+  expect(step).toMatchObject({ from: 75, to: 77 });
   const after = new DatabaseSync(f.path);
   expect([after.prepare('SELECT snapshot FROM runs').get()?.snapshot, after.prepare('SELECT snapshot FROM attempts').get()?.snapshot]).toEqual([f.snapshot, f.attemptSnapshot]);
   after.close();

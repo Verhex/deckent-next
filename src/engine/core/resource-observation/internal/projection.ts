@@ -5,7 +5,9 @@ export function projectResourceView(identity: AttemptIdentity, trace: ResourceTr
   const samples = [...new Map(trace.samples.filter(row => sameAttemptIdentity(row.identity, identity))
     .map(row => [JSON.stringify(row), row])).values()].sort((a, b) => a.observedAtMs - b.observedAtMs);
   let latest = samples.at(-1) ?? null;
-  const valid = samples.filter(row => !row.gap && sameResourceWorker(row.worker, latest?.worker ?? null));
+  const observed = samples.filter(row => !row.gap && sameResourceWorker(row.worker, latest?.worker ?? null));
+  const source = observed.at(-1)?.source;
+  const valid = observed.filter(row => row.source === source);
   const resets = valid.some((row, index) => index > 0 && row.cpuSeconds != null && valid[index - 1]!.cpuSeconds != null && row.cpuSeconds < valid[index - 1]!.cpuSeconds!);
   if (resets && latest) latest = resourceGap(identity, latest.observedAtMs, 'counter-reset', latest.worker);
   const ageMs = latest && now >= latest.observedAtMs ? now - latest.observedAtMs : null;
@@ -16,7 +18,8 @@ export function projectResourceView(identity: AttemptIdentity, trace: ResourceTr
     ageMs, latest, sampleCount: valid.length, gapCount: samples.filter(row => row.gap).length + Number(resets),
     cpuSeconds: !resets && valid.length >= 2 && first != null && last != null ? last - first : null,
     sampledPeakBytes: values.length ? Math.max(...values) : null, trimmedBeforeMs: trace.trimmedBeforeMs,
-    reason: latest?.gap ?? (!latest ? 'missing' : ageMs === null ? 'invalid' : null) });
+    reason: latest?.gap ?? (!latest ? 'missing' : ageMs === null ? 'invalid' : null),
+    ...(source === 'proc-tree' || source === 'cgroup-v2' ? { approximate: true as const } : {}) });
 }
 export function unavailableResourceView(reason: ResourceView['reason'] = 'store-unavailable'): ResourceView {
   return Object.freeze({ schemaVersion: 1, state: reason === 'disabled' ? 'disabled' : 'unavailable', coverage: 'partial', provisional: true,

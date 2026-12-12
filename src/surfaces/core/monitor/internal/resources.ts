@@ -16,15 +16,27 @@ const trimmedText = (view: ResourceView, locale: Locale) => view.trimmedBeforeMs
 /** PRE-5: units come from the shared formatter (`557 MB / 2 GB`, `4 g 0 sa`, `0,49 sn`); a view with no sample says so in one line instead of a row of unknowns. */
 export function renderResourceLine(view: ResourceView | undefined, locale: Locale): string {
   if (!view) return t('resource.unavailable', {}, locale);
+  if (view.receipt) {
+    const { userCpuUsec, systemCpuUsec, peakMemoryBytes, durationMs, source } = view.receipt;
+    const missing = t('resource.notMeasured', {}, locale);
+    return t('resource.approximateReceipt', {
+      cpu: userCpuUsec === null || systemCpuUsec === null ? missing : formatDuration((userCpuUsec + systemCpuUsec) / MS_PER_SECOND, locale),
+      memory: peakMemoryBytes === null ? missing : formatBytes(peakMemoryBytes, locale),
+      duration: durationMs === null ? missing : formatDuration(durationMs, locale),
+      source: source === 'cgroup-v2' ? t('resource.source.cgroup', {}, locale) : source === 'proc-tree' ? t('resource.source.proc', {}, locale) : missing,
+    }, locale);
+  }
   const words = resourceWords(locale), latest = view.latest;
   if (!latest && view.sampleCount === 0) return t('resource.none', { reason: view.reason ? words.reasons[view.reason] : words.states[view.state], trimmed: trimmedText(view, locale) }, locale);
-  return t('resource.worker', { cpu: latest?.cpuCores == null ? t('resource.unknown', {}, locale) : t('resource.cores', { n: formatDecimal(latest.cpuCores, locale) }, locale),
+  const value = t('resource.worker', { cpu: latest?.cpuCores == null ? t('resource.unknown', {}, locale) : t('resource.cores', { n: formatDecimal(latest.cpuCores, locale) }, locale),
     memory: formatBytes(latest?.memoryBytes, locale), limit: formatBytes(latest?.memoryLimitBytes, locale), age: formatDuration(view.ageMs, locale), state: words.states[view.state] }, locale);
+  return view.approximate ? t('resource.approximateValue', { value }, locale) : value;
 }
 export function renderResourceDetail(view: ResourceView | undefined, locale: Locale): string[] {
-  if (!view || (!view.latest && view.sampleCount === 0)) return [renderResourceLine(view, locale)];
-  return [renderResourceLine(view, locale), t('resource.detail', { cpu: formatDuration(view.cpuSeconds === null ? null : view.cpuSeconds * MS_PER_SECOND, locale),
+  if (!view || view.receipt || (!view.latest && view.sampleCount === 0)) return [renderResourceLine(view, locale)];
+  const value = t('resource.detail', { cpu: formatDuration(view.cpuSeconds === null ? null : view.cpuSeconds * MS_PER_SECOND, locale),
     peak: formatBytes(view.sampledPeakBytes, locale), kernel: formatBytes(view.latest?.kernelPeakBytes, locale),
     count: view.sampleCount, gaps: view.gapCount, reason: view.reason ? resourceWords(locale).reasons[view.reason] : t('resource.partial', {}, locale),
-    trimmed: trimmedText(view, locale) }, locale)];
+    trimmed: trimmedText(view, locale) }, locale);
+  return [renderResourceLine(view, locale), view.approximate ? t('resource.approximateValue', { value }, locale) : value];
 }

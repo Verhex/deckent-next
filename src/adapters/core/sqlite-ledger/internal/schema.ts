@@ -21,7 +21,8 @@ export const LOOKUP_INDEX_LEDGER_VERSION = 75;
 // Additive like v59: every v75 record parses unchanged and no row is read or rewritten; the step keeps an older build (which refuses a newer
 // ledger) from reading the new vocabulary. Downgrade = restore the pre-switch backup.
 export const WORKER_CHECK_DECISION_LEDGER_VERSION = 76;
-export const CURRENT_LEDGER_VERSION = WORKER_CHECK_DECISION_LEDGER_VERSION;
+export const ATTEMPT_RESOURCE_LEDGER_VERSION = 77;
+export const CURRENT_LEDGER_VERSION = ATTEMPT_RESOURCE_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -222,6 +223,14 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
     CREATE UNIQUE INDEX acceptance_metrics_current ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind) WHERE superseded_by IS NULL;
     PRAGMA user_version=60;`,
   76: 'PRAGMA user_version=76;',
+  [ATTEMPT_RESOURCE_LEDGER_VERSION]: `CREATE TABLE attempt_resource_receipts(
+    scope_id TEXT NOT NULL, attempt_id TEXT NOT NULL, identity TEXT NOT NULL CHECK(json_valid(identity)),
+    agent_id TEXT, agent_revision INTEGER, ended_at_ms INTEGER NOT NULL CHECK(ended_at_ms>=0),
+    record TEXT NOT NULL CHECK(json_valid(record)), conflicted INTEGER NOT NULL DEFAULT 0 CHECK(conflicted IN (0,1)),
+    CHECK((agent_id IS NULL AND agent_revision IS NULL) OR (agent_id IS NOT NULL AND agent_revision IS NOT NULL AND agent_revision>0)),
+    PRIMARY KEY(scope_id,attempt_id), FOREIGN KEY(scope_id,attempt_id) REFERENCES dispatches(scope_id,attempt_id));
+    CREATE INDEX attempt_resources_agent ON attempt_resource_receipts(scope_id,agent_id,ended_at_ms DESC,attempt_id);
+    PRAGMA user_version=${ATTEMPT_RESOURCE_LEDGER_VERSION};`,
   59: 'PRAGMA user_version=59;',
   // Table rebuild (UNIQUE and CHECK change): every row is kept byte for byte with repository 'pre-v58'. Downgrade = restore the pre-switch backup.
   58: `CREATE TABLE workspace_adoptions_v58(scope_id TEXT NOT NULL,command_id TEXT NOT NULL,repository TEXT NOT NULL,target_ref TEXT NOT NULL,
@@ -435,7 +444,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
     const sql = migrations[next];
     if (!sql) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
     if (next === RUN_PROPOSAL_LEDGER_VERSION || next === MEMORY_AUTOMATION_LEDGER_VERSION || next === RECOVERY_CASES_LEDGER_VERSION || next === AGENT_STANDING_LEDGER_VERSION || next === SIGNER_KEY_LEDGER_VERSION || next === CATALOG_EVOLUTION_LEDGER_VERSION
-      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION) {
+      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION) {
       // A previous version cannot contain proposal objects. Refuse a contradictory
       // schema; never silently adopt an existing table or bypass append-only triggers.
       try { db.exec(sql); } catch { throw new AttemptStoreError('ATTEMPT_STORE_VERSION'); }

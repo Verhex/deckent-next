@@ -46,6 +46,7 @@ export interface FakeAgentScenario {
   readonly hang?: boolean;
   /** How long the agent call waits before its first tool call: a test acts while the worker runs (a sandboxed worker sees no test-made file). */
   readonly delayMs?: number;
+  readonly childCpuUsec?: number;
   /** Claude CLI keepalive during a pending call; 'foreign' names an unknown parent. */
   readonly heartbeat?: 'known' | 'foreign';
   readonly thinkingTokens?: boolean;
@@ -96,6 +97,10 @@ async function main() {
  if (claude && x.thinkingTokens) await line({type:'system',subtype:'thinking_tokens',estimated_tokens:40,estimated_tokens_delta:40,session_id:'s-1',uuid:'u-tt'});
  if (x.hang) { if(claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:'K16-WAITING '}]}}); else await line({type:'item.completed',item:{id:'waiting',type:'agent_message',text:'K16-WAITING '}}); await new Promise(()=>setInterval(()=>{},1000)); }
  if (x.delayMs) await new Promise(r=>setTimeout(r,x.delayMs));
+ if (x.childCpuUsec) {
+  const program='const began=process.cpuUsage(); for (;;) { const cpu=process.cpuUsage(began); if (cpu.user+cpu.system>=Number(process.argv[1])) break; }';
+  await new Promise((resolve,reject) => require('node:child_process').execFile(process.execPath,['-e',program,String(x.childCpuUsec)],error=>error?reject(error):resolve()));
+ }
  if (x.preamble) { if(claude) await line({...s.assistant,message:{...s.assistant.message,model,content:[{type:'text',text:x.preamble}]}}); else await line({type:'item.completed',item:{id:'preamble',type:'agent_message',text:x.preamble}}); }
  let n=0, last;
  for (const call of x.calls ?? []) { const id='use-'+(++n), itemId='item-'+n;

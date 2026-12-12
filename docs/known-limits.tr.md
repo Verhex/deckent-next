@@ -949,9 +949,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Böyle bir kabul içeren denetim izini doğrulamak beta.2.3 ya da daha yenisini gerektirir (sürüm sınırı).** Doğrulanamamış bir
   işçi kontrolünün kişi tarafından kabulü ve belirli bir deneme için (`--attempt`) verilen kabul ya da ret denetim olayı sürüm 3
   olarak mühürlenir (deneme ve o kabulde istenen ile karşılanan doğrulama düzeyleri); diğer bütün kayıtlar sürümünü korur. beta.2.2'nin `deckent audit list`, `verify` ve `show` komutları ilk böyle kayıtta
-  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.3 defteri de sürüm 76'ya taşır; beta.2.2 onu açmayı reddeder.
-  *Geçici çözüm:* beta.2.2'ye geri dönmek geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek
-  beta.2.3'ün o zamandan beri kaydettiklerini düşürür.
+  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.2 ayrıca sürüm 76 ve daha yeni defterleri açmaz.
+  Yükseltmeden sonra kalıcı yazı veya dış etki olduysa kayıtlı işi korumak için güncel defteri ve uyumlu yazıcıyı kullanın.
 
 - **Bir iş görevi geçerli bir sonuç raporu ister, ama raporu olmayan bir işçi CLI'ı denetlenmez.** 1.0.0-alpha.47'den beri 0 ile
   çıkan ve geçerli rapor bırakmayan bir iş görevi `report-missing` ya da `report-invalid` ile başarısız olur. 1.0.0-alpha.52'den beri bu, raporu JSON olarak son yanıt biçiminde bırakan (`final-text-json`) Cursor işçilerini de kapsar. Kurulu sürümü sonuç
@@ -1746,8 +1745,14 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   etki başlamadan duranı yeniden sıraya alır (en çok `targetQueue.requeueMax`, varsayılan 2) ve çakışmada bir kez yeniden dener.
   `/do` için henüz seçenek yok; bir AI (MCP) önerici niyet taşıyamaz (MCP `propose_run` bu alanı kabul etmez), AI'ın önerdiği bir plan da sizin onayınızla henüz niyet
   alamaz. Yeniden deneme çalışmanın kendi biletleri yeniden sıraya alınmaz. Servis niyetli çalışmaları kuyruk kirası başına bir kez okur.
-- **İşçinin kaynak kullanımı yalnız sınırlı yerel izlerle ölçülür.** `run inspect` sınırlı izlerden çalışma başına bir maliyet raporu,
-  `deckent agents stats` kabul istatistiklerini gösterir; ikisi de ölçülmüş bir kalite puanı değildir.
+- **Yerel süreç işçilerinin kaynak ölçümü yaklaşıktır.** Linux'ta (WSL2 dahil) her deneme için devredilmiş bir cgroup v2
+  grubu kullanılabilir veya işçinin kendi süreç ağacı örneklenebilir. Örnekleme kısa ömürlü alt süreçleri kaçırabilir ve
+  paylaşılan belleği birden çok kez sayabilir. Aynı işletim sistemi kullanıcısının başka bir süreci ölçümü karıştırabilir.
+  Kapsamı bilinmeyen disk G/Ç sayaçları gösterilmez. Bu makbuzlar gözlem içindir. Fatura, kota ve kabul kendi kayıtlarına
+  dayanır. Ayrı gözetmen kimliğiyle kesin ölçüm R1b işinde izlenir.
+  Yükseltme sonrası kalıcı yazı veya dış etki olduysa güncel defteri saklayın ve `resourceObservation.enabled` ayarını
+  `false` yaparak ölçümü kapatın. Önceki yedek yalnız iş kabulü kapalı kaldıysa ve böyle bir yazı veya etkinin olmadığı
+  kanıtlanabiliyorsa kullanılabilir.
 - **Defter, her sürecin paylaştığı tek bir yerel SQLite dosyasıdır.** Yazmalar sırayla yapılır; `storage.sqlite.busyTimeoutMs`
   süresinden (varsayılan 5 saniye) uzun bekleyen bir yazma `ATTEMPT_STORE_BUSY` ile reddedilir ve hiçbir şey yazılmaz. Kesinleştirme
   (commit) anında başarısız olan bir yazma ise yazılmış olabilir; bu yüzden `ATTEMPT_STORE_OUTCOME_UNKNOWN` ile reddedilir. *Geçici çözüm:*

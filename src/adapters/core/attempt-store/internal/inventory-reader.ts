@@ -9,6 +9,7 @@ import { SqliteDispatchJournal } from './dispatch.js';
 import { SqliteWorkerEventLogs } from './worker-events.js';
 import { SqliteRunProgression } from './progression.js';
 import { SqliteEffectJournal } from '#adapters/core/sqlite-effect-store/index.js';
+import { readAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
 export type SqliteInventoryOptions = Pick<SqliteLedgerOptions, 'busyTimeoutMs'>;
 /** Existing ledger only: no creation, migrations, journal-mode changes or write methods.
  * WAL readers may use SQLite shared-memory bookkeeping. Path custody belongs to composition.
@@ -40,6 +41,7 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
     requireLedgerVersion(this.db, RUN_LEDGER_VERSION);
     return readRunBoundTask(this.db, identity);
   }
+  async loadAttemptResourceReceipt(identity: import('#domain/index.js').AttemptIdentity) { return readAttemptResourceReceipt(this.db, identity); }
   async listDispatches(query: DispatchInventoryQuery) {
     try { return await new SqliteDispatchJournal(this.db).listDispatches(query); }
     catch (error) { throw readFailure(error); }
