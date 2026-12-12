@@ -3,7 +3,7 @@ import { ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, ty
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
-import { awaitingDeliveryTargets, deliveryTargetKey, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { awaitingDeliveryTargets, deliveryTargetKey, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import { deliverTask, type TaskCardAsk } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
@@ -37,11 +37,11 @@ function decisionOpen(run: RunView, task: TaskView, kind: 'accept' | 'reject'): 
  * (the diff once the attempt finished); accept/reject while a decision is open; delivery for an accepted patch awaiting delivery.
  * Execute and evaluate are not offered: the Run's progression and the AI/automation path own them (`task execute|evaluate`).
  */
-export function taskActions(run: RunView, task: TaskView, delivery: boolean): readonly TaskMenuAction[] {
+export function taskActions(run: RunView, task: TaskView, delivery: boolean, patchless = false): readonly TaskMenuAction[] {
   const attempt = Boolean(task.resultBrief?.attemptId);
   return [
     'inspect', ...(attempt ? ['transcript' as const] : []), ...(attempt && ['awaiting-decision', 'accepted', 'failed'].includes(task.phase) ? ['diff' as const] : []),
-    ...(decisionOpen(run, task, 'accept') ? ['accept' as const] : []), ...(decisionOpen(run, task, 'reject') ? ['reject' as const] : []),
+    ...(decisionOpen(run, task, 'accept') && !patchless ? ['accept' as const] : []), ...(decisionOpen(run, task, 'reject') ? ['reject' as const] : []),
     ...(delivery && task.phase === 'accepted' && task.resultBrief?.deliveryOutlook === 'awaiting-delivery' && !task.resultBrief.setAside ? ['deliver' as const] : []),
   ];
 }
@@ -98,6 +98,15 @@ export function taskDecisionStatus(taskId: string, locale: Locale, task?: TaskVi
 export const acceptsUncheckedTask = (kind: string, task: TaskView | undefined) => kind === 'accept' && task?.decision?.reason === 'worker-check-unknown';
 export const uncheckedAcceptLines = (attempt: string, locale: Locale) => [t('cli.task.accept.checkUnknown', { attempt }, locale), t('cli.task.accept.personOnly', {}, locale)];
 
+/** Owner 266: an unconfirmed worker check whose attempt has no retained patch to show cannot be accepted (the ledger refuses it); the menu asks the
+ * same authorized patch read the accept uses, and only its typed PATCH_UNAVAILABLE answer withdraws accept. */
+async function patchUnavailable(context: TaskCommandContext, io: TaskMenuIo, target: TaskTarget, task: TaskView): Promise<boolean> {
+  if (task.phase !== 'awaiting-decision' || task.decision?.reason !== 'worker-check-unknown' || !context.inspectInventory || !context.previewWorkspacePatch) return false;
+  try { await context.previewWorkspacePatch(io.root, await resolveLatestAttempt(context.inspectInventory, io.root, target.scopeId, target.runId, target.taskId, io.options), io.options); }
+  catch (error) { if ((error as { code?: unknown } | null)?.code === 'PATCH_UNAVAILABLE') return true; throw error; }
+  return false;
+}
+
 /** Accept or reject with the revision read just before the card and a system command id; a Run that changed meanwhile is read again and asked again (bounded). */
 async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: TaskCommandContext, io: TaskMenuIo): Promise<void | ExitCode> {
   const { locale, ask, print } = io;
@@ -139,9 +148,10 @@ export async function taskMenu(context: TaskCommandContext, io: TaskMenuIo, give
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: target.runId } });
     if (!task) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: target.runId, task: target.taskId } });
-    const actions = taskActions(run, task, Boolean(io.deliveryPort));
+    const patchless = await patchUnavailable(context, io, target, task), actions = taskActions(run, task, Boolean(io.deliveryPort), patchless);
     const choice = await io.ask({ title: t('cli.task.menu.title', { task: task.id, phase: phaseWord(task.phase, io.locale) }, io.locale),
-      body: [title(task), t('cli.task.menu.runLine', { run: target.runId.slice(0, 12), scope: target.scopeId }, io.locale)].filter(Boolean),
+      body: [title(task), t('cli.task.menu.runLine', { run: target.runId.slice(0, 12), scope: target.scopeId }, io.locale),
+        ...(patchless ? [t('cli.task.menu.noPatch', { attempt: task.resultBrief?.attemptId ?? '-', scope: target.scopeId, run: target.runId }, io.locale)] : [])].filter(Boolean),
       options: [...actions, 'exit' as const].map(action => ({ id: action, label: actionLabel(action, io.locale), ...(action === 'exit' ? { key: 'q' } : {}) })) });
     if (choice === null || choice === 'exit' || !actions.includes(choice as TaskMenuAction)) return exit;
     if (choice === 'inspect' || choice === 'transcript') await io.show(choice, target);

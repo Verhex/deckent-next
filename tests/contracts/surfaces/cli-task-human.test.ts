@@ -247,6 +247,18 @@ it('accept: the revision is read before the card; declining writes nothing; a st
   expect(person.cards[1]!.body).toEqual(expect.arrayContaining(['The worker could not confirm its acceptance check. Above is the retained patch of attempt att; accept only if it is the work you asked for.',
     'Only you can accept this, at this terminal: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.']));
   expect(said).toContain('Accepted by you; the worker could not confirm its check; model evidence verified · your accept: declared, not verified');
+  // With no retained patch to show (the same authorized read answers PATCH_UNAVAILABLE) the menu does not offer accept: it says why and names the
+  // next steps, reject here or closing the Run (EN/TR); any other read failure is not hidden.
+  const attempt = { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', layoutRevision: 'l', generation: 1 };
+  const gone = (code: string) => ({ ...unchecked, async inspectInventory() { return { page: { entries: [{ identity: attempt }], nextAfter: null } }; },
+    async previewWorkspacePatch() { throw Object.assign(new Error(code), { code }); } });
+  for (const [locale, line] of [['en', `The worker could not confirm its check, and there is no retained patch of attempt att to show, so this task cannot be accepted. Next: reject it here, or close the Run with \`deckent run close --scope s --id ${LONG}\`.`],
+    ['tr', `İşçi kontrolünü doğrulayamadı ve att denemesinin gösterilecek saklı yaması yok, bu yüzden bu görev kabul edilemez. Sonraki adım: burada reddedin ya da işi \`deckent run close --scope s --id ${LONG}\` ile kapatın.`]] as const) {
+    const left = scripted(['exit']);
+    await taskMenu(gone('PATCH_UNAVAILABLE') as never, ioFor(left.ask, [], { locale }) as never, target);
+    expect(left.cards[0]!.options.map(option => option.id)).toEqual(['inspect', 'transcript', 'diff', 'reject', 'exit']); expect(left.cards[0]!.body).toContain(line);
+  }
+  await expect(taskMenu(gone('PATCH_CORRUPT') as never, ioFor(scripted([]).ask, []) as never, target)).rejects.toThrow('PATCH_CORRUPT');
   // `deckent task accept`: a pipe or agent is refused before any write; at a terminal the bound attempt's patch is printed in the same command, then
   // the person is asked; a different --attempt is stale before anything is shown; declining writes nothing.
   const root = await project(), identity = { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', layoutRevision: 'l', generation: 1 };
