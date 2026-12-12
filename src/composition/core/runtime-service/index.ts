@@ -4,6 +4,7 @@ export { invokeRuntimeModel, invokeRuntimeModelStream, inspectRuntimeModelInvoca
   runRuntimeChatTurn, cancelRuntimeChatTurn, steerRuntimeChatTurn, findRuntimeWorkspaceFiles, attachRuntimeWorkspaceFile } from './internal/model-client.js';
 export { manageRuntimeProviderSpend, auditRuntimeProviderSpendAccount, inspectRuntimeProviderSpendAccount } from './internal/provider-spend-client.js';
 export { startConfiguredRuntimeService } from './internal/server.js';
+export { listConfiguredProjects } from './internal/desktop.js';
 export type { ConfiguredRuntimeOperations } from './internal/operations.js';
 export type { ConfiguredRuntimeServiceObserver } from './internal/server.js';
 export type { ConfiguredRuntimeClient } from './internal/client.js';

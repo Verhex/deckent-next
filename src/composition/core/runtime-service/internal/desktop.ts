@@ -32,7 +32,7 @@ export async function listConfiguredProjects(projectRoot: string, request: Runti
   for (const entry of registration?.entries ?? []) {
     if (entry.state !== 'active' || entry.attachment.location.canonicalRoot === config.projectRoot) continue;
     const { projectId, scopeId, location: { canonicalRoot: root } } = entry.attachment;
-    if (await readable(() => loadConfiguredScopeContext(projectRoot, scopeId, options, 'read'))) projects.push({ projectId, root, scopeId, current: false, name: basename(root) }); else hidden++;
+    if (await readable(() => loadConfiguredScopeContext(root, scopeId, options, 'read'))) projects.push({ projectId, root, scopeId, current: false, name: basename(root) }); else hidden++;
   }
   return bounded(request, responseMaxBytes, { schemaVersion: 1, projects, hidden });
 }
