@@ -10,6 +10,7 @@ import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
 import { awaitingDeliveryTargets, deliveredTargets, consentMatches, consumeDeliveryConsent, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryAnswer, type DeliveryFileDiff, type DeliveryPreview,
   type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
+import { awaiting, collidingDeliveries, COMPLETED, receiptRuns, run, RUNNING } from '../support/delivery-window-runs.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
@@ -26,19 +27,6 @@ const focus = { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE
 const BASE = 'b'.repeat(40), COMMIT = 'c'.repeat(40), REF = `refs/deckent/deliveries/${'d'.repeat(64)}`;
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
-
-const brief = (outlook: string) => ({ schemaVersion: 1, attemptId: 'a', claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'accepted' }, runDelivery: null, openIssues: null,
-  deliveryOutlook: outlook });
-function run(state: RunView['state'], phase: string, outlook?: string, id = 'r', title = 'ORDER-TASK'): RunView {
-  return { schemaVersion: 3, scopeId: 's', runId: id, revision: outlook ? 3 : 1, cancellationRequested: false, state,
-    tasks: [{ id: 'task', phase, ...(outlook ? { resultBrief: brief(outlook) } : {}),
-      taskBrief: { schemaVersion: 1, task: title, scopePaths: [], acceptance: null, criteria: [], profile: null, model: null, effort: null, contextRefs: [] } }] } as unknown as RunView;
-}
-const RUNNING = { kind: 'running' } as const, COMPLETED = { kind: 'terminal', outcome: 'completed', reason: 'completed' } as const;
-const awaiting = (id = 'r', title = 'ORDER-TASK') => run(COMPLETED, 'accepted', 'awaiting-delivery', id, title);
-const collidingDeliveries = () => [awaiting('r:part', 'FIRST-COLLISION'), awaiting('r', 'SECOND-COLLISION')].map((view, index) => ({
-  ...view, tasks: [{ ...view.tasks[0]!, id: index === 0 ? 'task' : 'part:task' }],
-}));
 
 type PortOptions = { diffs?: readonly DeliveryFileDiff[]; targets?: readonly string[]; failFirst?: { code: string; message: string }; failAdopt?: { code: string; message: string }; viewFiles?: readonly string[];
   /** Y1: the installation's verification bar, the candidates each read returns (in order; the last repeats), and refusals by verification Run. */
@@ -503,6 +491,15 @@ describe('delivery window on the real Workline', () => {
   it('keeps both colon-containing deliveries in the pending strip and opens the selected one', async () => {
     const [first, second] = collidingDeliveries(), task = first!.tasks[0]!;
     const scopeRuns: RunView[] = [{ ...first!, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, runDelivery: { state: 'integrating', commandId: 'unfinished-c', commit: null } } }] }];
+    for (const { runs, delivered, exact } of receiptRuns(first!)) {
+      const [target] = (delivered ? deliveredTargets : awaitingDeliveryTargets)(runs, 'FALLBACK');
+      if (exact) { expect(delivered ? target?.delivered?.commandId : target?.candidateCommandId).toBe('ready-id'); continue; }
+      expect(target?.candidateCommandId ?? target?.delivered?.commandId).toBeUndefined();
+      const blocked = harness({ scopeRuns: runs }); await settle(80); await press(blocked, '/deliver\r');
+      expect(squeeze(frame(blocked))).toContain('original');
+      expect(blocked.calls).toEqual([]);
+      await press(blocked, ESC);
+    }
     const h = harness({ scopeRuns }); await settle(80);
     await press(h, '/deliver\r');
     await until(() => frame(h).includes('Delivery · FIRST-COLLISION') && frame(h).includes(WORDS.hints), 'first delivery opens');

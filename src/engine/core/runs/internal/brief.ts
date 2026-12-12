@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 const text = z.string();
 const safe = (value: string) => redactSensitive(terminalSafeText(value));
+export const unchangedCommandId = (value: string) => identitySchema.safeParse(value).success && safe(value) === value;
 const profileSchema = z.strictObject({ id: text, version: persistedInteger().positive() }).readonly();
 const contextRefSchema = z.strictObject({ id: text, version: persistedInteger().positive(), sha256: text.regex(/^[a-f0-9]{64}$/) }).readonly();
 /** Human read projections only. No prompt parsing, live catalog lookup, inferred business purpose or transition authority. */
@@ -51,8 +52,7 @@ export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
 export function projectResultBrief(attemptId: string | null, evaluation: ResultBrief['evaluation'], report: WorkerFinalReportResult | null = null,
   runDelivery: ResultBrief['runDelivery'] = null, extra: Pick<ResultBrief, 'failedTests' | 'deliveryOutlook' | 'setAside' | 'dismissalUnread'> = {}): ResultBrief {
   // Scrub every claim leaf, including optional handoff/shared notes. Mask a command ID entirely if it cannot be reused exactly.
-  const scrubField = (key: string, leaf: unknown): unknown => key === 'commandId' && typeof leaf === 'string'
-    && (!identitySchema.safeParse(leaf).success || safe(leaf) !== leaf) ? '[REDACTED]' : scrub(leaf);
+  const scrubField = (key: string, leaf: unknown): unknown => key === 'commandId' && typeof leaf === 'string' && !unchangedCommandId(leaf) ? '[REDACTED]' : scrub(leaf);
   const scrub = (value: unknown): unknown => typeof value === 'string' ? safe(value) : Array.isArray(value) ? value.map(scrub)
     : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, leaf]) => [key, scrubField(key, leaf)])) : value;
   const claim = report ? workerFinalReportResultSchema.parse(scrub(report)) : null;

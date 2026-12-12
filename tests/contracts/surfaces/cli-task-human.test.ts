@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { projectResultBrief } from '#engine/index.js';
+import { projectResultBrief, queueTicketCommandIds } from '#engine/index.js';
 import { ErrorRegistry, clearConfigCache } from '#platform/index.js';
 import { CLI_CATALOG } from '#surfaces/core/cli-kit/index.js';
 import { TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
@@ -365,6 +365,16 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
       .catch((error: { code?: string }) => { log.push(`error:${error.code}`); });
     return { status: status ?? 0, log, printed, cards: script.cards };
   };
+  // A confirmed send can still lose its reply when the output filter prevents printing the exact command.
+  const printed: string[] = [], port = fakePort([]);
+  const uncertain = { ...port, async deliver(...args: Parameters<typeof port.deliver>) {
+    await port.deliver(...args);
+    throw ErrorRegistry.createError('ATTEMPT_STORE_READ_UNAVAILABLE');
+  } };
+  await expect(taskMenu(delivering as never, ioFor(scripted(['deliver', 'yes']).ask, printed,
+    { deliveryPort: uncertain, canPrintExactCommand: () => false }) as never, target)).rejects.toMatchObject({ code: 'ATTEMPT_STORE_READ_UNAVAILABLE' });
+  expect(printed.join(' ')).toContain('original candidate (C)');
+  expect(printed.join(' ')).not.toMatch(/deckent task deliver|integration-deliver|command below/u);
   // Preview card declined: nothing prepared.
   expect.soft(await run(['deliver', 'no', 'exit'])).toMatchObject({ status: 1, log: ['preview'] });
   expect(await run(['deliver', 'yes', 'no', 'exit'], { targets: ['refs/heads/main'] }))
@@ -599,8 +609,20 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
         expect.soft(unavailableCommand.text).not.toContain('deckent task integration-deliver');
         expect.soft(unavailableCommand.text).not.toContain('fixture-synthetic-value');
         expect.soft(unavailableCommand.text).not.toMatch(/angle brackets|< > ile gösterilen/u);
-        expect.soft(unavailableCommand.text).toContain(`deckent task deliver --run ${LONG}`);
+        expect.soft(unavailableCommand.text).not.toContain('deckent task deliver');
+        expect.soft(unavailableCommand.text).toContain(lang === 'en' ? 'original candidate (C)' : 'özgün aday (C)');
+        expect.soft(unavailableCommand.text).toContain('deckent queue');
       }
+    }
+    const queued = queueTicketCommandIds('s', 'ticket');
+    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+      state: 'delivering', commit: null, commandId: queued.delivery, receipts: [{ state: 'integrated', commit: null, commandId: queued.candidate }],
+    }, { deliveryOutlook: 'awaiting-delivery' }) };
+    for (const lang of ['en', 'tr']) {
+      const result = await run([...direct, '--lang', lang], host, directRoot);
+      expect.soft(result.code).toBe(1);
+      expect.soft(result.text).toContain('inspect_delivery_queue');
+      expect.soft(result.text).not.toContain('deckent task integration-deliver');
     }
     expect(ask).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledTimes(1);
@@ -645,12 +667,24 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     expect.soft(uncertain.text).toMatch(new RegExp(`deckent task integration-deliver --scope s --run ${LONG} --task t --attempt att --generation 1 --layout-revision l --command-id cli-delivery-[a-f0-9-]+ --candidate-command-id cli-candidate-[a-f0-9-]+`, 'u'));
     expect(deliveries).toHaveLength(1);
 
+    ask.mockClear();
+    for (const state of ['integrated', 'integrating', 'delivered'] as const) {
+      const completed = { state: 'integrated', commandId: 'open-\u0085c', commit: null } as const;
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state, commandId: state === 'integrating' ? 'unfinished-c' : state === 'delivered' ? 'open-\u0085d' : completed.commandId,
+        commit: state === 'delivered' ? 'c' : null, receipts: [completed],
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      const blocked = await run(direct, host, directRoot);
+      expect.soft(blocked.code).toBe(1);
+      expect.soft(blocked.text).toContain('original');
+      expect.soft(blocked.text).not.toContain('[REDACTED]');
+    }
+    expect.soft(ask).not.toHaveBeenCalled();
     settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'integrated', commandId: 'token=fixture-synthetic-value' } } };
-    ask.mockResolvedValueOnce('yes');
     const maskedUncertain = await run(direct, host, directRoot);
-    expect.soft(maskedUncertain.err).toContain('ATTEMPT_STORE_READ_UNAVAILABLE');
-    expect.soft(maskedUncertain.text).toContain(`deckent task deliver --run ${LONG} --task t --scope s`);
-    expect.soft(maskedUncertain.text).not.toMatch(/integration-deliver|fixture-synthetic-value|angle brackets|command below/u);
+    expect.soft(ask).not.toHaveBeenCalled();
+    expect.soft(maskedUncertain.code).toBe(1);
+    expect.soft(maskedUncertain.text).not.toMatch(/task deliver|integration-deliver|fixture-synthetic-value|angle brackets|command below/u);
     expect(prepare).toHaveBeenCalledTimes(2);
     expect(deliveries).toHaveLength(1);
 
@@ -665,13 +699,20 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     expect.soft(prepare).toHaveBeenCalledTimes(2);
     expect.soft(deliveries.at(-1)).toMatchObject({ integrationCommandId: 'completed-c' });
 
+    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+      state: 'integrated', commandId: 'ready-c', commit: null,
+    }, { deliveryOutlook: 'awaiting-delivery' }) };
+    ask.mockResolvedValueOnce('yes');
+    expect.soft((await run(direct, host, directRoot)).code).toBe(0);
+    expect.soft(deliveries.at(-1)).toMatchObject({ integrationCommandId: 'ready-c' });
+
     settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'integrating', commandId: 'unfinished-c1', receipts: [] } } };
     ask.mockClear().mockResolvedValueOnce('yes');
     expect.soft((await run(direct, host, directRoot)).code).toBe(0);
     const newCandidate = prepare.mock.lastCall?.[1];
     expect.soft(prepare).toHaveBeenCalledTimes(3);
     expect.soft(newCandidate?.commandId).toMatch(/^cli-candidate-/u);
-    expect.soft(deliveries).toHaveLength(3);
+    expect.soft(deliveries).toHaveLength(4);
     expect.soft(deliveries.at(-1)).toMatchObject({ integrationCommandId: newCandidate?.commandId });
   } finally { ask.mockRestore(); }
   const root = await project(), args = ['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', 'd', '--candidate-command-id', 'c'];

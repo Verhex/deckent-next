@@ -24,11 +24,6 @@ export function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: Omit
   return command;
 }
 
-export function maskedDeliveryReconciliation({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, locale: Locale): string {
-  const command = shellCommand(['deckent', 'task', 'deliver', '--run', runId, '--task', taskId, '--scope', scopeId]);
-  return t('cli.task.deliver.reconcileMasked', { command }, locale);
-}
-
 /**
  * The confirmation port's exact card (the same `cli.task.delivery.card` text the plain `task integration-*` commands print), answered on
  * the CLI card: only an explicit yes writes; Enter alone, Esc, cancellation and silence decline (the caller's bounded signal).
@@ -86,6 +81,10 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   };
   const answer = async (view: EffectConfirmationView) => await ask(deliveryConsentCard(view, locale)) === 'yes';
   await port.assertAvailable();
+  if (target.unavailableId) {
+    print(t('cli.task.deliver.unavailableId', {}, locale));
+    return 1;
+  }
   if (target.delivered?.application === 'working-tree') {
     print(t('cli.task.integration.written', {}, locale));
     print(t('cli.task.deliver.receipt', { delivery: target.delivered.commandId }, locale));
@@ -147,7 +146,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       const params = { ...ids, scope: target.scopeId, run: target.runId, task: target.taskId };
       if (accepted) {
         const command = deliveryReconciliationCommand(io, preview.identity, ids);
-        const guidance = command ? t('cli.task.deliver.reconcileBelow', {}, locale) : maskedDeliveryReconciliation(target, locale);
+        const guidance = command ? t('cli.task.deliver.reconcileBelow', {}, locale) : t('cli.task.deliver.reconcileMasked', {}, locale);
         print(`${t('cli.task.deliver.uncertain', params, locale)} ${guidance}`);
         if (command) print(command);
       } else print(t('cli.task.deliver.stopped', params, locale));

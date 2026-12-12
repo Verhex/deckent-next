@@ -3,10 +3,10 @@ import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, typ
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { awaitingDeliveryTargets, deliveredTargets, exactReceiptId, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
-import { deliverTask, deliveryReconciliationCommand, maskedDeliveryReconciliation, type TaskDeliveryIo } from './task-deliver.js';
+import { deliverTask, deliveryReconciliationCommand, type TaskDeliveryIo } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
 import REGISTRY from './task.json' with { type: 'json' };
 
@@ -174,16 +174,25 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
       // Receipt history is scoped to this attempt. With several completed candidates it does not identify which one D used.
       const candidates = receipt.receipts?.filter(value => value.state === 'integrated') ?? [];
       const candidate = candidates.length === 1 ? candidates[0]?.commandId : undefined;
-      const identity = receipt.commandId && brief.attemptId && context.inspectInventory
+      print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: receipt.commandId ?? '<D>' }, locale));
+      // Queue publication uses the service principal. Its reserved name can withhold a personal replay, never authorize one.
+      if (receipt.commandId?.startsWith('queue-delivery-')) {
+        print(t('cli.task.deliver.reconcileQueue', {}, locale));
+        continue;
+      }
+      if (!exactReceiptId(receipt.commandId) || (candidates.length === 1 && !exactReceiptId(candidate))) {
+        print(t('cli.task.deliver.reconcileMasked', {}, locale));
+        continue;
+      }
+      const identity = brief.attemptId && context.inspectInventory
         ? await resolveLatestAttempt(context.inspectInventory, root, scopeId, runId, task.id, options).catch(() => undefined) : undefined;
       const bound = identity?.attemptId === brief.attemptId && identity?.layoutRevision === run.layoutRevision ? identity : undefined;
-      print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: receipt.commandId ?? '<D>' }, locale));
-      const command = receipt.commandId && deliveryReconciliationCommand(io, { scopeId, runId, taskId: task.id, attemptId: brief.attemptId ?? '<A>',
+      const command = deliveryReconciliationCommand(io, { scopeId, runId, taskId: task.id, attemptId: brief.attemptId ?? '<A>',
         generation: bound?.generation ?? '<G>', layoutRevision: bound?.layoutRevision ?? '<L>' }, { candidate: candidate ?? '<C>', delivery: receipt.commandId });
       if (command) {
         print(command);
         if (!bound || !candidate) print(t('cli.task.deliver.reconcileInputs', {}, locale));
-      } else print(maskedDeliveryReconciliation({ scopeId, runId, taskId: task.id }, locale));
+      } else print(t('cli.task.deliver.reconcileMasked', {}, locale));
     }
     else print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
     return 1;
@@ -192,7 +201,7 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
     title: t('cli.task.menu.pickTask', { run: runId }, locale),
     body: [t('cli.task.menu.runLine', { run: runId, scope: scopeId }, locale)],
     options: matching.map(target => ({ id: target.taskId, label: t('cli.task.menu.taskRow', { task: target.taskId, title: target.title,
-      phase: target.delivered ? t('cli.task.deliver.state.delivered', {}, locale) : target.setAside ? t('cli.task.deliver.state.aside', {}, locale) : t('cli.task.deliver.state.ready', {}, locale) }, locale) })),
+      phase: target.unavailableId ? t('cli.task.deliver.unavailableId', {}, locale) : target.delivered ? t('cli.task.deliver.state.delivered', {}, locale) : target.setAside ? t('cli.task.deliver.state.aside', {}, locale) : t('cli.task.deliver.state.ready', {}, locale) }, locale) })),
   });
   const picked = matching.find(target => target.taskId === selected);
   return picked ? deliverTask(deliveryPort, picked, io) : 1;

@@ -272,6 +272,7 @@ export function pickerLabels(locale: Locale): PickerLabels {
 /** TESLIM-PENCERESI: the words of the terminal delivery window; `next` names the next step of the typed refusals it explains (others: `nextDefault`). */
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
+    unavailableId: t('cli.task.deliver.unavailableId', {}, locale),
     title: t('terminal.delivery.title', {}, locale), ids: t('terminal.delivery.ids', {}, locale), loading: t('terminal.delivery.loading', {}, locale),
     check: t('terminal.delivery.check', {}, locale), outOfScope: t('terminal.delivery.outOfScope', {}, locale), summary: t('terminal.delivery.summary', {}, locale), summaryOne: t('terminal.delivery.summaryOne', {}, locale),
     file: t('terminal.delivery.file', {}, locale), moreFiles: t('terminal.delivery.moreFiles', {}, locale), where: t('terminal.delivery.where', {}, locale),

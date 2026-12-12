@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { queueTargetConfigRefusal, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { unchangedCommandId, queueTargetConfigRefusal, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -11,8 +11,9 @@ import PORT from './deliver-port.json' with { type: 'json' };
 /** `delivered` (BeUser M-25/DR2-07): the task's result is already at its delivery ref and not adopted; the window offers the adoption step only. */
 /** `setAside` (BeUser M-33): a set-aside row in /deliver carrying its own title; opening it brings the result back first. */
 /** `request`: the task's request as the Run recorded it (L1c: `r` on a working-tree conflict prepares `/do <request>`). */
+/** `unavailableId`: show the refusal only. Never prepare, restore, deliver or adopt from an incomplete receipt. */
 /** `candidateCommandId`: the existing integration receipt reopens its retained candidate; no new persisted field. */
-export type DeliveryTarget = Readonly<{ key: string; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; setAside?: string; request?: string }>;
+export type DeliveryTarget = Readonly<{ key: string; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
 
 /** The pending-delivery map, picker and strip share this key. Each identity component can contain colons. */
 export function deliveryTargetKey({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>): string {
@@ -154,16 +155,25 @@ function taskTitle(task: RunView['tasks'][number], fallbackTitle: string): strin
   const text = titled || first, chars = text ? [...text] : [];
   return !text ? fallbackTitle : chars.length > PORT.titleChars ? `${chars.slice(0, PORT.titleChars - 1).join('')}…` : text;
 }
+/** The ledger projection preserves a command ID verbatim or masks the entire field.
+ * A literal or partial mask cannot distinguish an original ID from a display replacement. */
+export function exactReceiptId(value: string | null | undefined): value is string {
+  return !!value && !value.includes('[REDACTED]') && unchangedCommandId(value);
+}
 /** BeUser M-25/DR2-07: accepted tasks of finished Runs whose result is delivered to its ref and adopted nowhere yet (the brief's delivery receipt). */
 export function deliveredTargets(runs: readonly RunView[], fallbackTitle: string): readonly DeliveryTarget[] {
   const out: DeliveryTarget[] = [];
   for (const run of runs) if (run.state.kind === 'terminal') for (const task of run.tasks) {
     const delivery = task.resultBrief?.runDelivery;
-    if (task.phase !== 'accepted' || delivery?.state !== 'delivered' || !delivery.commit || !delivery.commandId) continue;
+    if (task.phase !== 'accepted' || delivery?.state !== 'delivered' || !delivery.commit) continue;
     const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
-    out.push(Object.freeze({ key: deliveryTargetKey(identity), ...identity,
-      title: taskTitle(task, fallbackTitle),
-      delivered: Object.freeze({ ref: delivery.targetRef ?? delivery.commit, commit: delivery.commit, commandId: delivery.commandId, ...('application' in delivery ? { application: delivery.application } : {}) }) }));
+    const target = { key: deliveryTargetKey(identity), ...identity, title: taskTitle(task, fallbackTitle) };
+    if (!exactReceiptId(delivery.commandId)) {
+      out.push(Object.freeze({ ...target, unavailableId: 'delivery' as const }));
+      continue;
+    }
+    out.push(Object.freeze({ ...target, delivered: Object.freeze({ ref: delivery.targetRef ?? delivery.commit, commit: delivery.commit,
+      commandId: delivery.commandId, ...('application' in delivery ? { application: delivery.application } : {}) }) }));
   }
   return Object.freeze(out);
 }
@@ -184,8 +194,13 @@ export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle:
       const delivery = task.resultBrief?.runDelivery;
       if (delivery?.state === 'delivering' || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
         delivery?.state === 'adopted' || delivery?.state === 'delivered') continue;
-      const candidate = delivery?.state === 'integrated' ? delivery.commandId : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1)?.commandId;
-      if (!targets.has(key)) targets.set(key, Object.freeze({ key, ...identity, title, request: instruction, ...(candidate ? { candidateCommandId: candidate } : {}), ...(aside ? { setAside: title } : {}) }));
+      if (targets.has(key)) continue;
+      const candidate = delivery?.state === 'integrated' ? delivery : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1);
+      if (candidate && !exactReceiptId(candidate.commandId)) {
+        targets.set(key, Object.freeze({ key, ...identity, title, unavailableId: 'candidate' as const }));
+        continue;
+      }
+      targets.set(key, Object.freeze({ key, ...identity, title, request: instruction, ...(candidate?.commandId ? { candidateCommandId: candidate.commandId } : {}), ...(aside ? { setAside: title } : {}) }));
     }
   }
   return Object.freeze([...targets.values()]);

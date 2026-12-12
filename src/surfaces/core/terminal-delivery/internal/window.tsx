@@ -31,7 +31,7 @@ export interface DeliveryWindowLabels {
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
   /** BeUser M-25: an already-delivered task in the /deliver list (`{title}`), and the adoption step with no adoption target configured. */
-  readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
+  readonly unavailableId: string; readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
   readonly whereFiles: string; readonly confirmFiles: string; readonly deliveredFiles: string; readonly rollbackFiles: string; readonly summaryWritten: string; readonly setAside: string; readonly nextConflictFiles: string;
   /** L1c (owner "güncel hâle göre yeniden yap sunar"): the `r` hint of a working-tree conflict whose task request the Run recorded. */ readonly redoFiles: string;
@@ -207,6 +207,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (held.adopt) entry.delivered = held.adopt.delivered;
       if (held.queue) { ready(); return; }
       current.assertAvailable().then(() => { if (live()) { if (held.adopt) { showQuestion(entry, { kind: 'delivered' }); changed(); } else ready(); } }, error => { if (live()) refuse(error); }); return;
+    }
+    if (entry.target.unavailableId) {
+      entry.stage = { kind: 'failed', code: 'DELIVERY_ID_UNAVAILABLE', error: latest.current.labels?.unavailableId ?? 'DELIVERY_ID_UNAVAILABLE', read: true };
+      changed(); return;
     }
     if (delivered && current.previewDelivered) { current.previewDelivered(entry.target).then(preview => { if (!live()) return;
       const keep = () => { entry.preview = preview; entry.delivered = delivered; };
@@ -641,7 +645,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
 
 /** BeUser M-33: x is offered wherever it acts (the same rule as the key handler): an undelivered result, ready or failed. A delivered one is not set aside,
  * nor (DW) one whose command is held (its outcome is not known). */
-const dismissable = (entry: Entry) => !entry.delivered && !entry.target.delivered && !entry.uncertain && (entry.stage.kind === 'ready' || entry.stage.kind === 'failed');
+const dismissable = (entry: Entry) => !entry.target.unavailableId && !entry.delivered && !entry.target.delivered && !entry.uncertain && (entry.stage.kind === 'ready' || entry.stage.kind === 'failed');
 const withDismiss = (entry: Entry, labels: DeliveryWindowLabels, hints: string, available: boolean) => available && dismissable(entry) ? `${hints} · ${labels.dismissHint}` : hints;
 
 /** BeUser M-32: the worker's changes a refused check still shows (read-only, nothing written); DW round 7/8: only while no ticket exists and no command is
