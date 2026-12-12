@@ -723,12 +723,20 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
   const root = await project(), args = ['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', 'd', '--candidate-command-id', 'c'];
   let attempts = 0;
   for (const [commandId, lang] of [['queue-delivery-manual', 'en'], ['queue-delivery-' + 'a'.repeat(64), 'tr']]) {
-    const refused = await run(['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', commandId!, '--candidate-command-id', 'c', '--lang', lang!, '--json'], {
-      async deliverWorkspaceIntegration() { attempts++; return { status: 'reference-delivered', plan: { ref: 'ref', commit: 'c' } }; },
+    const reserved = ['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', commandId!, '--candidate-command-id', 'c', '--lang', lang!, '--json'];
+    const refused = await run(reserved, {
+      async deliverWorkspaceIntegration() { throw ErrorRegistry.createError('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED'); },
     }, root);
     expect.soft(refused.code).toBe(2);
     expect.soft(refused.err).toContain('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED');
     expect.soft(refused.err).toContain(lang === 'en' ? 'reserved for the queue' : 'kuyruk için ayrılmıştır');
+    expect.soft(refused.err).toContain(lang === 'en' ? 'only for a new personal delivery that has never been submitted' : 'yalnızca henüz gönderilmemiş yeni bir kişisel teslim için');
+    expect.soft(refused.err).toContain(lang === 'en' ? 'stop and keep the original candidate and delivery IDs' : 'durun ve özgün aday ve teslim kimliklerini koruyun');
+    const reconcile = vi.fn(async () => ({ status: 'reference-delivered', plan: { ref: 'ref', commit: 'c' } }));
+    const replay = await run(reserved, { deliverWorkspaceIntegration: reconcile }, root);
+    expect.soft(replay.code).toBe(0);
+    expect.soft(reconcile).toHaveBeenCalledExactlyOnceWith(root, { schemaVersion: 1, commandId, integrationCommandId: 'c',
+      identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } }, expect.anything());
   }
   for (const command of ["chmod go-w -- '/project/.git'", '']) {
     const warning = { path: '/project/.git', command, before: '0775', after: '0755' };

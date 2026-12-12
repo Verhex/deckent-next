@@ -9,7 +9,7 @@ import { isCodedError, ErrorRegistry, EXIT_CODES, emit, getConfigKnownSecrets, l
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { runQuerySchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
-import { queueDeliveryCommandId, runLifecycleCommandSchema, taskEvaluationCommandSchema, type DispatchTerminal, type RunView, type TaskEvaluationCommand } from '#engine/index.js';
+import { runLifecycleCommandSchema, taskEvaluationCommandSchema, type DispatchTerminal, type RunView, type TaskEvaluationCommand } from '#engine/index.js';
 import type { WorkspaceAdoptionApplication, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkspaceDeliveryApplication, IntegrationDeliveryCommand, WorkspaceIntegrationInspection, IntegrationQuery, WorkspaceIntegrationApplication, IntegrationCommand, WorkspacePatch, PatchScope } from '#engine/index.js';
 import type { ArtifactReceipt } from '#capabilities/index.js';
 export type TaskIntegrationDeliverHandler = (root: string, command: IntegrationDeliveryCommand, options: ConfigLoadOptions) => ReturnType<WorkspaceDeliveryApplication['deliver']>;
@@ -302,7 +302,6 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   if (action === 'integration-deliver') {
     const commandId = values.get('--command-id'), integrationCommandId = values.get('--candidate-command-id');
     if (!commandId || !integrationCommandId) throw usage(!commandId ? '--command-id' : '--candidate-command-id');
-    if (queueDeliveryCommandId.hasReservedPrefix(commandId)) throw ErrorRegistry.createError('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED');
     if (!context.deliverWorkspaceIntegration) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
     const root = context.root ?? process.cwd();
     if (cliMode(context, json).mode !== 'interactive') { const warning = await context.gitDeliveryPermission?.(root, options); if (warning) throw ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...warning, reason: 'git-directory-write' } }); }
