@@ -5,7 +5,8 @@
 //    as long as the e2e build needed to listen, and neither it nor any process it starts listens on any TCP port.
 // Usage: node scripts/check-release.mjs   (after `npm run build:release` and `npm run build:e2e`; needs a display, e.g. xvfb-run)
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -49,9 +50,14 @@ function listeners(root) {
 }
 // The embedded WebDriver's default port; the probe clears any override so the positive control names the port the release must not open.
 const WEBDRIVER_PORT = 4445;
+// The window finds its service through the `deckent` on PATH: the probe gives it an empty HOME and folder and a PATH of system folders
+// only, so it can never find, or connect to, a service on this machine.
+const isolated = mkdtempSync(join(tmpdir(), 'desktop-release-check-'));
 async function run(binary, watch) {
-  const env = { ...process.env, DECKENT_RUNTIME_ENDPOINT: '' }; delete env.TAURI_WEBDRIVER_PORT;
-  const child = spawn(binary, [], { stdio: 'ignore', env });
+  const env = { ...process.env, PATH: '/usr/bin:/bin', HOME: isolated, XDG_CONFIG_HOME: join(isolated, '.config'), XDG_DATA_HOME: join(isolated, '.local/share'),
+    XDG_CACHE_HOME: join(isolated, '.cache') };
+  delete env.TAURI_WEBDRIVER_PORT;
+  const child = spawn(binary, [], { stdio: 'ignore', env, cwd: isolated });
   try { return await watch(child); } finally { child.kill('SIGTERM'); }
 }
 

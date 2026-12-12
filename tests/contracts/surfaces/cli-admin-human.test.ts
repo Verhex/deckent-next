@@ -446,7 +446,14 @@ it('paths: grouped tables with exists/missing for a person, the unchanged layout
   expect(text).toContain('The socket the service really uses is shown by deckent doctor.'); expect(text).not.toContain('{');
   const json = io(f);
   expect(await main(['paths', '--json'], json.context)).toBe(0);
-  expect(JSON.parse(json.out.text())).toEqual(JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))));
+  expect(JSON.parse(json.out.text())).toEqual({ ...JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))), runtimeEndpoint: null });
+  // The machine-readable endpoint is the CLI's own resolver answer, and only for this installation (not --global).
+  const inspectAdminPaths = async () => ({ schemaVersion: 1 as const, runtimeSocket: '/tmp/dk-1000-x/s', mcp: null, headlessLogins: null, secretStore: { store: 'fixture', files: [], keyFile: null } });
+  for (const [argv, endpoint] of [[['paths', '--json'], '/tmp/dk-1000-x/s'], [['paths', '--global', '--json'], null]] as const) {
+    const resolved = io(f);
+    expect(await main([...argv], { ...resolved.context, inspectAdminPaths })).toBe(0);
+    expect(JSON.parse(resolved.out.text()).runtimeEndpoint).toBe(endpoint);
+  }
 });
 
 it('paths shows the composed Brain login root and distinguishes the encryption key file', async () => {

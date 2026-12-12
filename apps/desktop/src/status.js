@@ -1,0 +1,24 @@
+/** Each typed failure the Rust client (or the service) can return, and the catalog line that says what to do next. */
+export const FAILURES = Object.freeze({
+  DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
+  DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
+  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
+  LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
+});
+
+/** The status a describe outcome shows: `{ error }` (a code from Rust) or `{ answer }` (its checked status JSON text). Only a well-formed
+ * status is "running"; anything else is the typed invalid-answer line. `t(key, params)` renders a catalog line. */
+export function statusFrom(outcome, t, locale) {
+  const invalid = { state: 'unavailable', text: t('desktop.service.invalid') };
+  if ('error' in outcome) {
+    const code = String(outcome.error);
+    if (Object.hasOwn(FAILURES, code)) return { state: 'unavailable', code, text: t(FAILURES[code]) };
+    return /^[A-Z][A-Z0-9_]{0,127}$/.test(code) ? { state: 'refused', code, text: t('desktop.service.refused', { code }) } : invalid;
+  }
+  let status;
+  try { status = JSON.parse(outcome.answer); } catch { return invalid; }
+  const { instanceId, startedAt, sourceCommit } = status ?? {};
+  if (typeof instanceId !== 'string' || !instanceId || !Number.isSafeInteger(startedAt) || startedAt < 0 || (sourceCommit !== null && typeof sourceCommit !== 'string')) return invalid;
+  return { state: 'running', text: t('desktop.service.running', { instance: instanceId.slice(0, 8), started: new Date(startedAt).toLocaleString(locale) }),
+    detail: sourceCommit ? t('desktop.service.build', { build: sourceCommit.slice(0, 12) }) : null };
+}

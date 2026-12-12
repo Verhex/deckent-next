@@ -1,0 +1,166 @@
+//! Finding this person's runtime service without a launcher variable: the `deckent` on PATH answers `paths --json` in a folder, and
+//! its `runtimeEndpoint` (the CLI's own resolver) is then checked like any endpoint before anything is sent.
+//! Folder order: the folder the window was started in, then the last folder whose service answered (a 0600 preference file).
+
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use serde_json::Value;
+use crate::service::ServiceError;
+
+/// `paths --json` is a few kilobytes; more than this is not that answer.
+const ANSWER_MAX: u64 = 1 << 20;
+/// The CLI answers `paths` in well under a second; past this the answer is treated as unreadable and the child is stopped.
+pub const PATHS_TIMEOUT: Duration = Duration::from_secs(10);
+const PREFERENCE: &str = "last-project";
+
+/// One `<program> paths --json` in `folder`: the endpoint this installation's service uses, `None` when the folder has no installation,
+/// or a typed failure. The CLI resolves a layout (and so a socket name) for any folder; an installation exists only when the bootstrap
+/// configuration it names is a file. The answer stays in Rust.
+pub fn runtime_endpoint(program: &OsStr, folder: &Path, timeout: Duration) -> Result<Option<String>, ServiceError> {
+    let invalid = ServiceError::DeckentAnswerInvalid;
+    let mut child = Command::new(program).args(["paths", "--json"]).current_dir(folder)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+        .map_err(|error| if error.kind() == std::io::ErrorKind::NotFound { ServiceError::DeckentMissing } else { ServiceError::DeckentAnswerInvalid })?;
+    let stdout = child.stdout.take().ok_or(ServiceError::DeckentAnswerInvalid)?;
+    let reader = std::thread::spawn(move || { let mut text = Vec::new(); stdout.take(ANSWER_MAX + 1).read_to_end(&mut text).map(|_| text) });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return Err(invalid); }
+        }
+    };
+    let text = reader.join().map_err(|_| ServiceError::DeckentAnswerInvalid)?.map_err(|_| ServiceError::DeckentAnswerInvalid)?;
+    if !status.success() || text.len() as u64 > ANSWER_MAX { return Err(invalid); }
+    let answer: Value = serde_json::from_slice(&text).map_err(|_| ServiceError::DeckentAnswerInvalid)?;
+    let members = answer.as_object().ok_or(ServiceError::DeckentAnswerInvalid)?;
+    let config = members.get("bootstrapConfigPath").and_then(Value::as_str).filter(|path| path.starts_with('/')).ok_or(ServiceError::DeckentAnswerInvalid)?;
+    // A layout answer without the field comes from a deckent older than this window.
+    let endpoint = match members.get("runtimeEndpoint") {
+        None => return Err(ServiceError::VersionMismatch),
+        Some(Value::Null) => None,
+        Some(Value::String(endpoint)) if !endpoint.is_empty() => Some(endpoint.clone()),
+        Some(_) => return Err(invalid),
+    };
+    Ok(endpoint.filter(|_| Path::new(config).is_file()))
+}
+
+/// The folders to ask, in order, without repeats.
+pub fn folders(started_in: Option<PathBuf>, last: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = started_in.into_iter().collect();
+    if let Some(last) = last { if !folders.contains(&last) { folders.push(last); } }
+    folders
+}
+
+/// The first folder whose installation names an endpoint; `DeckentMissing`, a version mismatch or an unreadable answer stop the search.
+/// A folder that no longer exists (a removed last project) is skipped, never reported as a missing `deckent`.
+pub fn find(program: &OsStr, folders: &[PathBuf], timeout: Duration) -> Result<(String, PathBuf), ServiceError> {
+    for folder in folders.iter().filter(|folder| folder.is_dir()) {
+        if let Some(endpoint) = runtime_endpoint(program, folder, timeout)? { return Ok((endpoint, folder.clone())); }
+    }
+    Err(ServiceError::InstallationMissing)
+}
+
+/// The last folder whose service answered, only from a regular 0600 file of this user in a 0700 folder of this user; anything else is
+/// ignored (never trusted, never repaired).
+pub fn read_last(directory: &Path) -> Option<PathBuf> {
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let owned = |path: &Path, mode: u32, file: bool| std::fs::symlink_metadata(path).ok()
+        .filter(|meta| meta.uid() == uid && meta.permissions().mode() & 0o777 == mode && if file { meta.is_file() } else { meta.is_dir() });
+    owned(directory, 0o700, false)?;
+    let path = directory.join(PREFERENCE);
+    owned(&path, 0o600, true)?;
+    let mut text = String::new();
+    std::fs::File::open(&path).ok()?.take(4096).read_to_string(&mut text).ok()?;
+    let folder = PathBuf::from(text.trim_end_matches('\n'));
+    (folder.is_absolute() && !text.is_empty()).then_some(folder)
+}
+
+/// Records the folder whose service answered: the folder is created 0700, the file is written 0600 beside it and renamed into place.
+pub fn write_last(directory: &Path, folder: &Path) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(directory)?;
+    let text = folder.to_str().filter(|text| !text.contains('\n')).ok_or(std::io::ErrorKind::InvalidInput)?;
+    let staged = directory.join(format!(".{PREFERENCE}.{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&staged)?;
+    file.write_all(format!("{text}\n").as_bytes()).and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::rename(&staged, directory.join(PREFERENCE)))
+        .inspect_err(|_| { let _ = std::fs::remove_file(&staged); })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stand-in `deckent` for one answer: a shell script in its own temporary folder.
+    fn program(name: &str, body: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("dk-desktop-discover-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("deckent");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    #[test]
+    fn reads_the_endpoint_the_cli_resolves_and_names_every_other_answer() {
+        let here = std::env::temp_dir();
+        let ask = |name: &str, body: &str| runtime_endpoint(program(name, body).as_os_str(), &here, PATHS_TIMEOUT);
+        assert_eq!(ask("ok", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(Some("/tmp/dk-1-x/s".into())));
+        assert_eq!(ask("none", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":null}'"#), Ok(None));
+        assert_eq!(ask("old", r#"echo '{"bootstrapConfigPath":"/proc/self/status"}'"#), Err(ServiceError::VersionMismatch));
+        // A folder the CLI gives a layout but no installation (its bootstrap configuration is not a file): no installation here.
+        assert_eq!(ask("uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/.deckent/config.json","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(None));
+        // The folder is the child's working folder.
+        assert_eq!(ask("cwd", r#"printf '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"%s/s"}' "$PWD""#), Ok(Some(format!("{}/s", here.display()))));
+        for (name, body) in [("exit", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/s"}'; exit 78"#), ("text", "echo not json"), ("empty", "true"),
+            ("number", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":1}'"#), ("blank", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":""}'"#),
+            ("array", "echo '[]'"), ("noconfig", r#"echo '{"runtimeEndpoint":"/s"}'"#), ("relative", r#"echo '{"bootstrapConfigPath":"c.json","runtimeEndpoint":"/s"}'"#), ("large", "head -c 1048577 /dev/zero | tr '\\0' ' '")] {
+            assert_eq!(ask(name, body), Err(ServiceError::DeckentAnswerInvalid), "{name}");
+        }
+        let missing = std::env::temp_dir().join(format!("dk-desktop-discover-{}-absent/deckent", std::process::id()));
+        assert_eq!(runtime_endpoint(missing.as_os_str(), &here, PATHS_TIMEOUT), Err(ServiceError::DeckentMissing));
+        // A child that never answers is stopped at the deadline.
+        let started = Instant::now();
+        assert_eq!(runtime_endpoint(program("hang", "exec sleep 30").as_os_str(), &here, Duration::from_millis(200)), Err(ServiceError::DeckentAnswerInvalid));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Folder order: the start folder, then the last project; a folder without an installation moves on, none at all is its own band.
+        let by_folder = program("folders", r#"case "$PWD" in *-b) echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/b/s"}';; *) echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":null}';; esac"#);
+        let (a, b) = (here.join(format!("dk-desktop-discover-{}-a", std::process::id())), here.join(format!("dk-desktop-discover-{}-b", std::process::id())));
+        for folder in [&a, &b] { std::fs::create_dir_all(folder).unwrap(); }
+        assert_eq!(folders(Some(a.clone()), Some(a.clone())), vec![a.clone()]);
+        assert_eq!(find(by_folder.as_os_str(), &folders(Some(a.clone()), Some(b.clone())), PATHS_TIMEOUT), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find(by_folder.as_os_str(), &folders(Some(a.clone()), None), PATHS_TIMEOUT), Err(ServiceError::InstallationMissing));
+        let gone = here.join(format!("dk-desktop-discover-{}-gone", std::process::id()));
+        assert_eq!(find(by_folder.as_os_str(), &folders(Some(gone.clone()), Some(b.clone())), PATHS_TIMEOUT), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find(by_folder.as_os_str(), &folders(Some(gone), None), PATHS_TIMEOUT), Err(ServiceError::InstallationMissing));
+        assert_eq!(find(missing.as_os_str(), &folders(Some(a), Some(b)), PATHS_TIMEOUT), Err(ServiceError::DeckentMissing));
+    }
+
+    #[test]
+    fn keeps_the_last_project_only_in_a_private_file() {
+        let directory = std::env::temp_dir().join(format!("dk-desktop-preference-{}", std::process::id()));
+        assert_eq!(read_last(&directory), None);
+        write_last(&directory, Path::new("/home/someone/project")).unwrap();
+        assert_eq!(read_last(&directory), Some(PathBuf::from("/home/someone/project")));
+        let file = directory.join(PREFERENCE);
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+        // Readable by others, or a relative folder: ignored.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(read_last(&directory), None);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(&file, "relative/project\n").unwrap();
+        assert_eq!(read_last(&directory), None);
+        assert!(write_last(&directory, Path::new("/a\nb")).is_err());
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_last(&directory, Path::new("/p")).unwrap();
+        assert_eq!(read_last(&directory), None);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+    }
+}
