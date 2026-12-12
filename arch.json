@@ -7106,6 +7106,13 @@
         "src/platform/core/state-root"
       ]
     },
+    "desktopRenderer": {
+      "note": "Desktop S1 (lead decision 2026-12-12, D3 A): the Tauri window's renderer bundles src/surfaces/desktop.ts, so that entry may import the i18n unit's desktop door (the desktop family only, no Node built-ins) instead of the platform barrel; only apps/ may import the entry, and its static reach stays free of node: and Node built-in imports.",
+      "entry": "src/surfaces/desktop.ts",
+      "unitImports": [
+        "src/platform/core/i18n/desktop"
+      ]
+    },
     "publicExtensions": {
       "note": "G-i/G-j (ENTERPRISE-EXT-1, owner K7 = A; EXT-SERVICE-ENTRY): an external package registers through deckent/extensions only, before the composition root seals the registries; the entry reaches adapters only through the listed unit indexes (no adapters barrel) and the lazy CLI and MCP runners; an overlay fixture proves it with public imports only.",
       "entry": "src/extensions.ts",

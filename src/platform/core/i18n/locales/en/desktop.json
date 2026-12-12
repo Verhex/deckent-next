@@ -1,5 +1,4 @@
 {
-  "desktop.error.node_not_found": "Node.js was not found on the target. Install Node.js {floor} to run deckent.",
   "desktop.service.build": "Build {build}",
   "desktop.service.checking": "Checking the service…",
   "desktop.service.invalid": "The deckent service answered with something this app cannot read as status. Nothing is shown as running; check that deckent and this app are the same build, then retry.",

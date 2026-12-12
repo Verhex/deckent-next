@@ -77,6 +77,11 @@ MCP client" for the stdio MCP entry. Measured by the lane: `deckent --version` 4
 `adapters/index.js` barrel on process entries (remaining cost is ESM compile/resolve); a compile cache is a separate decision.
 (Done differently by PB-COLDSTART, alpha.50: the host and adapter families load lazily; see the decision log, 2026-10-20.)
 
+**Desktop renderer entry (Desktop S1, 2026-12-12).** The Tauri window bundles `src/surfaces/desktop.ts` (`desktopLocale`, `desktopText`) from source,
+the one file besides `index.ts` allowed directly under a package root. It reaches the i18n unit's desktop door (`platform/core/i18n/desktop`:
+the desktop family on the same `createMessageRegistry` constructor, no other catalog) instead of the platform barrel; arch `guards.desktopRenderer`
+lets only `apps/` import the entry and rejects any `node:` import in its static reach. The texts add about 4 kB to the window bundle.
+
 **Compile cache (P5a, owner 2026-10-31).** The `deckent` bin and the runtime service entry (`composition/core/cli/internal/entry.ts`, unchanged
 path for `bin` and runtime-autostart) are a bootstrap that loads only node: built-ins and the `platform/core/state-root` unit (with the dependency-free `common`
 unit's registry; arch `guards.cliBootstrap`; its own unit so node-free units such as the i18n renderer never reach node: through `common`), calls `enableDeckentCompileCache()` and then imports the CLI (`cli-main.ts`). The cache is the registered layout resource
