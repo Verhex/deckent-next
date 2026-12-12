@@ -261,6 +261,9 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     // Lead 4079: the same command repeated after the accept (the public entry, nothing shown) returns the first receipt and writes nothing; one
     // that names another shown patch conflicts.
     expect((await applyRunLifecycle(g.project, command({ attemptId: 'a', commandId: 'person-accept' }), g.options))!.lifecycle.run).toEqual(accepted);
+    // Lead 4081: also with no attempt named (the CLI resolved it the first time); another named attempt conflicts.
+    expect((await applyRunLifecycle(g.project, command({ commandId: 'person-accept' }), g.options))!.lifecycle.run).toEqual(accepted);
+    await expect(applyRunLifecycle(g.project, command({ attemptId: 'other', commandId: 'person-accept' }), g.options)).rejects.toMatchObject({ code: 'RUN_COMMAND_CONFLICT' });
     await expect(accept({ attemptId: 'a', commandId: 'person-accept' }, g.options, { ...seen, patch: 'e'.repeat(64) })).rejects.toMatchObject({ code: 'RUN_COMMAND_CONFLICT' });
     expect(sealed(ledger)).toEqual(recorded);
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).

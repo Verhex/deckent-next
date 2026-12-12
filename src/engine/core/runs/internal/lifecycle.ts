@@ -60,7 +60,7 @@ export function matchRunLifecycleCommand(prior: string, current: string): boolea
   const previous = read(prior), next = read(current);
   const fingerprint = (value: RunLifecycleWrite) => {
     const data: Partial<RunLifecycleWrite> = { ...value }; delete data.now; delete data.timeoutMs;
-    if (previous.decision === undefined) delete data.decision; if (next.shownPatch === undefined) delete data.shownPatch; // shownPatch is evidence, not identity
+    if (previous.decision === undefined) delete data.decision; if (next.shownPatch === undefined) delete data.shownPatch; if (next.attemptId === undefined) delete data.attemptId; // evidence a repeat may omit
     return JSON.stringify(data);
   };
   return fingerprint(previous) === fingerprint(next);

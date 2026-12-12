@@ -290,6 +290,14 @@ it('accept: the revision is read before the card; declining writes nothing; a st
     out.length = 0; expect((await run([...accept, '--patch', '--lang', 'tr'], { ...cli, ...tty }, root)).code).toBe(0);
     expect(out.join('')).toContain('+new();'); expect(bound.at(-1)).toMatchObject({ attemptId: 'att', commandId: 'c', expectedRevision: 9, seen: { binding: 'target', patch: 'd'.repeat(64) } });
     expect(out.join('')).toContain('Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı · kabulünüz: beyan, doğrulanmadı');
+    // Lead 4081: the same arguments repeated once the decision is gone take the public entry with no attempt (the ledger returns the first
+    // receipt for it); an explicit other --attempt is sent as given (and conflicts there). Nothing is shown or asked.
+    const replays: object[] = [], done = { ...cli, async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }], { revision: 10 }) }; },
+      async applyRunLifecycle(_root: string, command: { commandId: string }) { replays.push(command); return { schemaVersion: 1, layout: {}, lifecycle: { schemaVersion: 1, commandId: command.commandId, run: view([{ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }], { revision: 10 }) } }; } };
+    out.length = 0; const before = confirm.mock.calls.length;
+    expect((await run([...accept, '--patch', '--lang', 'tr'], { ...done, ...tty }, root)).code).toBe(0); await run([...accept, '--attempt', 'other'], { ...done, ...tty }, root);
+    expect(replays).toEqual([expect.not.objectContaining({ attemptId: expect.anything() }), expect.objectContaining({ attemptId: 'other' })]);
+    expect(replays[0]).toMatchObject({ commandId: 'c', action: 'accept', expectedRevision: 9 }); expect(bound).toHaveLength(2); expect(confirm.mock.calls.length).toBe(before); expect(out.join('')).not.toContain('+new();');
     // Lead 4065-1: a first read that showed an ordinary decision takes the public entry; an unconfirmed check that appeared before the write is
     // refused there, nothing shown, nothing asked, nothing written by the person entry.
     const ordinary = { ...cli, async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'awaiting-decision', decision: { ...unknown, reason: 'evaluation-unknown' }, resultBrief: brief('none') }], { state: { kind: 'running' }, revision: 9 }) }; } };
