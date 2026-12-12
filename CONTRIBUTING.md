@@ -57,6 +57,8 @@ The embedded WebDriver plugin (an unauthenticated server on 127.0.0.1:4445) exis
 PATH: `deckent paths --json` (its `runtimeEndpoint`) in the folder the window starts in, then in the last project whose service
 answered. Start it from your project folder; a walk or smoke pins HOME, PATH and the folder to a scratch installation. With
 `DECKENT_SMOKE_V32` set to a previous-protocol build's CLI entry, the smoke also walks the version band against its CLI and its service.
+Both GUI checks refuse to run without xvfb-run and start their windows on its X server only (`GDK_BACKEND=x11`, no `WAYLAND_DISPLAY`):
+under WSLg, GTK would otherwise draw them on the Windows desktop through Wayland even inside xvfb-run.
 
 ## A 30-minute quickstart
 

@@ -23,7 +23,12 @@ const bin = join(scratch, 'bin');
 mkdirSync(home); mkdirSync(project); mkdirSync(bin);
 // The window's PATH holds this checkout's CLI and the system folders only, so no other deckent on this machine can be asked.
 writeFileSync(join(bin, 'deckent'), `#!/bin/sh\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o700 });
-const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'), XDG_CACHE_HOME: join(home, '.cache') };
+// The windows draw only on the headless X server xvfb-run provides: never on a Wayland compositor (WSLg shows those on the Windows
+// desktop even under xvfb-run, because GTK prefers Wayland) and never on a visible X display.
+if (!process.env.DISPLAY || process.env.DISPLAY === ':0') { console.error('run this under xvfb-run -a: the windows must not appear on a visible display'); process.exit(2); }
+const HEADLESS = { GDK_BACKEND: 'x11' };
+const env = { ...process.env, ...HEADLESS, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'), XDG_CACHE_HOME: join(home, '.cache') };
+delete env.WAYLAND_DISPLAY;
 for (const name of ['CI', 'CLAUDECODE', 'AI_AGENT', 'CLAUDE_CODE_ENTRYPOINT']) delete env[name];
 const deckent = (...args) => execFileSync(process.execPath, [cli, ...args], { cwd: project, env, encoding: 'utf8' });
 /** Polls `probe` until it returns a value; a throw (not up yet) counts as not yet. */
@@ -57,7 +62,10 @@ async function walk(name, { cwd = project, path = windowPath, lang = 'en_US.UTF-
     const text = await status.getText(), page = await session.execute(() => ({ tauri: typeof window.__TAURI_INTERNALS__, body: globalThis.document.body.innerText,
       lang: globalThis.document.querySelector('main')?.lang }));
     await session.saveScreenshot(join(shots, `${name}.png`));
-    return { text, page };
+    // The window process itself: X11 only, no Wayland display to fall back to.
+    const environ = readFileSync(`/proc/${window.pid}/environ`, 'utf8').split('\0');
+    const headless = environ.includes('GDK_BACKEND=x11') && !environ.some(entry => entry.startsWith('WAYLAND_DISPLAY='));
+    return { text, page, headless };
   } finally {
     await session?.deleteSession().catch(() => undefined);
     window.kill('SIGTERM');
@@ -70,7 +78,7 @@ const results = {};
 try {
   const instance = await until('the disposable service', () => existsSync(endpoint) && JSON.parse(deckent('runtime', 'describe', '--json')).instanceId);
   const running = await walk('running-en', { state: 'running' });
-  results.running = { insideTauri: running.page.tauri === 'object', instanceShown: running.text.includes(instance.slice(0, 8)),
+  results.running = { headless: running.headless, insideTauri: running.page.tauri === 'object', instanceShown: running.text.includes(instance.slice(0, 8)),
     socketNeverReachesRenderer: !running.page.body.includes(endpoint),
     projectRemembered: existsSync(preference) && readFileSync(preference, 'utf8') === `${project}\n` && (statSync(preference).mode & 0o777) === 0o600 };
   // The installation's language: set to Turkish, the window (whose own language is English) speaks Turkish; then back to English.

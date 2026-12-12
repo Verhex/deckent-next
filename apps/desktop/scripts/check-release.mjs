@@ -52,11 +52,15 @@ function listeners(root) {
 const WEBDRIVER_PORT = 4445;
 // The window finds its service through the `deckent` on PATH: the probe gives it an empty HOME and folder and a PATH of system folders
 // only, so it can never find, or connect to, a service on this machine.
+// The windows draw only on the headless X server xvfb-run provides: never on a Wayland compositor (WSLg shows those on the Windows
+// desktop even under xvfb-run, because GTK prefers Wayland) and never on a visible X display.
+if (!process.env.DISPLAY || process.env.DISPLAY === ':0') { console.error('run this under xvfb-run -a: the windows must not appear on a visible display'); process.exit(2); }
+const HEADLESS = { GDK_BACKEND: 'x11' };
 const isolated = mkdtempSync(join(tmpdir(), 'desktop-release-check-'));
 async function run(binary, watch) {
   const env = { ...process.env, PATH: '/usr/bin:/bin', HOME: isolated, XDG_CONFIG_HOME: join(isolated, '.config'), XDG_DATA_HOME: join(isolated, '.local/share'),
-    XDG_CACHE_HOME: join(isolated, '.cache') };
-  delete env.TAURI_WEBDRIVER_PORT;
+    XDG_CACHE_HOME: join(isolated, '.cache'), ...HEADLESS };
+  delete env.TAURI_WEBDRIVER_PORT; delete env.WAYLAND_DISPLAY;
   const child = spawn(binary, [], { stdio: 'ignore', env, cwd: isolated });
   try { return await watch(child); } finally { child.kill('SIGTERM'); }
 }
