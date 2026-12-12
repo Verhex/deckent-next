@@ -1,4 +1,4 @@
-import { persistedInteger, readWorkerModelPin, workerModelPinSchema, workerFinalReportResultSchema, TASK_NOT_ACCEPTED_REASONS, type RunSnapshot, type WorkerFinalReportResult } from '#domain/index.js';
+import { identitySchema, persistedInteger, readWorkerModelPin, workerModelPinSchema, workerFinalReportResultSchema, TASK_NOT_ACCEPTED_REASONS, type RunSnapshot, type WorkerFinalReportResult } from '#domain/index.js';
 import { redactSensitive, terminalSafeText } from '#platform/index.js';
 import { z } from 'zod';
 
@@ -23,13 +23,11 @@ const history = { receipts: z.array(z.union(deliveryReceipts).readonly()).readon
 const briefDeliverySchema = z.union([deliveryReceipts[0].extend(history), deliveryReceipts[1].extend(history)]).readonly();
 /** Failed tests of a failed verification attempt, read from its retained output under the read-output decision: the true count and the first names only. */
 const briefFailedTestsSchema = z.strictObject({ count: persistedInteger().nonnegative(), names: z.array(text).readonly(), truncated: z.boolean() }).readonly();
-/** What a terminal accepted Run still owes its delivery when no integration/delivery/adoption receipt exists: no patch needed, a patch that was never prepared, or a prepared patch awaiting delivery. */
-const briefDeliveryOutlookSchema = z.enum(['none', 'patch-not-prepared', 'awaiting-delivery']);
 export const resultBriefSchema = z.strictObject({ schemaVersion: z.literal(1), attemptId: text.nullable(), claimLabel: z.literal('CLAIM'),
   report: workerFinalReportResultSchema.nullable(), evaluation: briefEvaluationSchema,
   /** This receipt belongs to the Run; it does not prove this individual worker patch landed. */
   runDelivery: briefDeliverySchema.nullable(), openIssues: z.array(text).readonly().nullable(),
-  failedTests: briefFailedTestsSchema.optional(), deliveryOutlook: briefDeliveryOutlookSchema.optional(),
+  failedTests: briefFailedTestsSchema.optional(), deliveryOutlook: z.enum(['none', 'patch-not-prepared', 'awaiting-delivery']).optional(),
   /** BeUser M-33 (additive; the outlook keeps its wire values): a person set this awaiting patch aside, or the set-aside records could not be read (typed code). */
   setAside: z.literal(true).optional(), dismissalUnread: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/u).optional(),
 }).readonly();
@@ -52,9 +50,11 @@ export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
 }
 export function projectResultBrief(attemptId: string | null, evaluation: ResultBrief['evaluation'], report: WorkerFinalReportResult | null = null,
   runDelivery: ResultBrief['runDelivery'] = null, extra: Pick<ResultBrief, 'failedTests' | 'deliveryOutlook' | 'setAside' | 'dismissalUnread'> = {}): ResultBrief {
-  // Revalidate and redact all claim leaves, including optional handoff/shared notes. Sealing never promotes these to acceptance.
+  // Scrub every claim leaf, including optional handoff/shared notes. Mask a command ID entirely if it cannot be reused exactly.
+  const scrubField = (key: string, leaf: unknown): unknown => key === 'commandId' && typeof leaf === 'string'
+    && (!identitySchema.safeParse(leaf).success || safe(leaf) !== leaf) ? '[REDACTED]' : scrub(leaf);
   const scrub = (value: unknown): unknown => typeof value === 'string' ? safe(value) : Array.isArray(value) ? value.map(scrub)
-    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, leaf]) => [key, scrub(leaf)])) : value;
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, leaf]) => [key, scrubField(key, leaf)])) : value;
   const claim = report ? workerFinalReportResultSchema.parse(scrub(report)) : null;
   return resultBriefSchema.parse({ schemaVersion: 1, attemptId, claimLabel: 'CLAIM', report: claim, evaluation,
     runDelivery: runDelivery ? scrub(runDelivery) : null, openIssues: claim?.status === 'reported' ? claim.report.openIssues : null,

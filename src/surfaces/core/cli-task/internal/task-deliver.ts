@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, isCodedError, shellCommand, t, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, shellCommand, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 import { submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
@@ -9,21 +9,24 @@ import { directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
 export type TaskDeliveryIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print: (text: string) => void;
-  printExactCommand?: ((command: string) => boolean) | undefined;
+  canPrintExactCommand?: ((command: string) => boolean) | undefined;
   active?: (() => boolean) | undefined; decisionTtlMs?: number | undefined }>;
 
 const yesNo = (locale: Locale) => [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' as const }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' as const }];
 
-export function printDeliveryReconciliation(io: TaskDeliveryIo, identity: Omit<DeliveryPreview['identity'], 'generation'> & { generation: number | string },
-  { candidate, delivery }: Readonly<{ candidate: string; delivery: string }>): boolean {
+export function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: Omit<DeliveryPreview['identity'], 'generation'> & { generation: number | string },
+  { candidate, delivery }: Readonly<{ candidate: string; delivery: string }>): string | undefined {
   const command = shellCommand(['deckent', 'task', 'integration-deliver', '--scope', identity.scopeId, '--run', identity.runId, '--task', identity.taskId,
     '--attempt', identity.attemptId, '--generation', String(identity.generation), '--layout-revision', identity.layoutRevision,
     '--command-id', delivery, '--candidate-command-id', candidate]);
   // The result brief may already be redacted. A changed D could start a new delivery.
-  if (command.includes('[REDACTED]')) return false;
-  if (io.printExactCommand) return io.printExactCommand(command);
-  io.print(command);
-  return true;
+  if (command.includes('[REDACTED]') || terminalSafeText(command) !== command || io.canPrintExactCommand?.(command) === false) return undefined;
+  return command;
+}
+
+export function maskedDeliveryReconciliation({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, locale: Locale): string {
+  const command = shellCommand(['deckent', 'task', 'deliver', '--run', runId, '--task', taskId, '--scope', scopeId]);
+  return t('cli.task.deliver.reconcileMasked', { command }, locale);
 }
 
 /**
@@ -142,8 +145,12 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
         permission: async (path, before, after, command) => await ask({ ...directoryPermissionCard(path, before, after, locale, command), explicitDecision: true }) === 'yes' });
     } catch (error) {
       const params = { ...ids, scope: target.scopeId, run: target.runId, task: target.taskId };
-      print(accepted ? t('cli.task.deliver.uncertain', params, locale) : t('cli.task.deliver.stopped', params, locale));
-      if (accepted && !printDeliveryReconciliation(io, preview.identity, ids)) print(t('cli.task.deliver.reconcileInputs', {}, locale));
+      if (accepted) {
+        const command = deliveryReconciliationCommand(io, preview.identity, ids);
+        const guidance = command ? t('cli.task.deliver.reconcileBelow', {}, locale) : maskedDeliveryReconciliation(target, locale);
+        print(`${t('cli.task.deliver.uncertain', params, locale)} ${guidance}`);
+        if (command) print(command);
+      } else print(t('cli.task.deliver.stopped', params, locale));
       throw error;
     }
     const files = delivered.application ? delivered.application === 'working-tree' : Boolean(preview.workingTree);

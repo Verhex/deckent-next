@@ -6,7 +6,7 @@ import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine
 import { awaitingDeliveryTargets, deliveredTargets, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
-import { deliverTask, printDeliveryReconciliation, type TaskDeliveryIo } from './task-deliver.js';
+import { deliverTask, deliveryReconciliationCommand, maskedDeliveryReconciliation, type TaskDeliveryIo } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
 import REGISTRY from './task.json' with { type: 'json' };
 
@@ -178,9 +178,12 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
         ? await resolveLatestAttempt(context.inspectInventory, root, scopeId, runId, task.id, options).catch(() => undefined) : undefined;
       const bound = identity?.attemptId === brief.attemptId && identity?.layoutRevision === run.layoutRevision ? identity : undefined;
       print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: receipt.commandId ?? '<D>' }, locale));
-      const shown = receipt.commandId && printDeliveryReconciliation(io, { scopeId, runId, taskId: task.id, attemptId: brief.attemptId ?? '<A>',
+      const command = receipt.commandId && deliveryReconciliationCommand(io, { scopeId, runId, taskId: task.id, attemptId: brief.attemptId ?? '<A>',
         generation: bound?.generation ?? '<G>', layoutRevision: bound?.layoutRevision ?? '<L>' }, { candidate: candidate ?? '<C>', delivery: receipt.commandId });
-      if (!bound || !candidate || !shown) print(t('cli.task.deliver.reconcileInputs', {}, locale));
+      if (command) {
+        print(command);
+        if (!bound || !candidate) print(t('cli.task.deliver.reconcileInputs', {}, locale));
+      } else print(maskedDeliveryReconciliation({ scopeId, runId, taskId: task.id }, locale));
     }
     else print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
     return 1;
