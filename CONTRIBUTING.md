@@ -40,16 +40,15 @@ npm package do not include it, and core work never needs these tools.
 | A display | The window and its smoke test need one; on a headless machine run them under `xvfb-run` (package `xvfb`). |
 | Node.js 24.22.1+ or 26.12.1+ | The test client (`webdriverio`) sets this floor; see [apps/desktop/package.json](apps/desktop/package.json). |
 
-Install and check inside `apps/desktop` only (it has its own `package.json` and lock):
+Install and check `apps/desktop` on its own (it has its own `package.json` and lock); from the repository root:
 
 ```sh
-cd apps/desktop
-npm ci
-npm run test:rust                       # the Rust service client's own tests
-npm run build:release && npm run build:e2e
-xvfb-run -a npm run check:release       # no WebDriver plugin, no e2e capability, no TCP listener in the release build
-npm --prefix ../.. run build            # the smoke starts a disposable service from this checkout's build
-xvfb-run -a npm run e2e                 # one embedded-WebDriver walk against that disposable service
+npm ci --prefix apps/desktop
+npm --prefix apps/desktop run test:rust          # the Rust service client's own tests
+npm --prefix apps/desktop run build:release && npm --prefix apps/desktop run build:e2e
+xvfb-run -a npm --prefix apps/desktop run check:release   # no WebDriver plugin, no e2e capability, no TCP listener in the release build
+npm run build                                    # the smoke starts a disposable service from this checkout's build
+xvfb-run -a npm --prefix apps/desktop run e2e    # one embedded-WebDriver walk against that disposable service
 ```
 
 The embedded WebDriver plugin (an unauthenticated server on 127.0.0.1:4445) exists only in builds made with
