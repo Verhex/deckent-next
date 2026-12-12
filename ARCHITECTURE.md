@@ -691,9 +691,13 @@ refresh, usage and dogfood closure remain open.
     `{end: stopping|denied, position}`. Capacity is a separate share of the connection limit, `service.maxConnections - service.maxConcurrentRequests`
     (no new key; full: `RUNTIME_SERVICE_SUBSCRIPTIONS_FULL`), so ordinary requests keep their slots. Authorization (the in-process follower's scope
     read decision) runs before any ledger read, again on every reconnect and before every delivered batch or heartbeat; a narrowed grant ends it
-    `denied`. Positions are `epoch.seq.bindingTag` of a per-scope bounded journal (`inspection.workers.maxEntries`, ledger tail paced by
-    `inspection.workers.heartbeatMs`, read only while someone subscribes): an unknown, expired, other-instance or other-principal position gets
-    an explicit `gap` snapshot; a consumer that falls behind the ring gets an `overflow` snapshot and its position, never silently lost rows.
+    `denied`. Positions are `epoch.seq.bindingTag` of a bounded journal per opened source (company, ledger as resolved for the caller at
+    subscribe time, scope; `inspection.workers.maxEntries`, ledger tail paced by `inspection.workers.heartbeatMs`); a source that resolves
+    differently later ends the subscriptions held on the earlier one `denied` and never reuses its tail. When its last subscriber leaves, the
+    tail closes and the journal is dropped. An unknown, expired, evicted, other-instance or other-principal position gets an explicit `gap`
+    snapshot; a consumer that falls behind the ring gets an `overflow` snapshot and its position, never silently lost rows; a publication whose
+    run skipped revisions is a `gap` snapshot, never a seamless change. A required frame that cannot fit (even an empty snapshot, or one change)
+    ends the request with `RUNTIME_SERVICE_RESPONSE_LIMIT`, never `stopping`.
     Snapshots hold the newest ids per kind (`inspection.maxPageSize`) that fit one frame, `truncated` otherwise. Shutdown never waits for a
     subscription (it ends `stopping`); a closed peer frees its slot at the next heartbeat write. An open subscription keeps an auto-started
     service from idling out. Wire field names avoid one vendor-slug word (lint rule), hence `position`.

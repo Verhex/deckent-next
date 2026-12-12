@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { identitySchema } from '#domain/index.js';
+import { CodedError } from '#platform/index.js';
 
 /** v33 `followSurfaceEvents`: one long-lived, bounded, resumable subscription to the ledger publications of one scope. Events carry ids
  * only; details stay behind the existing authorized reads. Delivery and generic operation/effect events cover work that is not code. */
@@ -23,8 +24,9 @@ export const surfaceSubscriptionEventSchema = z.discriminatedUnion('type', [
 export type SurfaceSubscriptionEvent = z.infer<typeof surfaceSubscriptionEventSchema>;
 export const followSurfaceEventsResultSchema = z.strictObject({ schemaVersion: z.literal(1), end: z.enum(['stopping', 'denied']), position: positionSchema.nullable() }).readonly();
 export type FollowSurfaceEventsResult = z.infer<typeof followSurfaceEventsResultSchema>;
-type Row = Readonly<{ kind: SurfaceSubscriptionKind; id: string }>;
-type Entry = Row & { readonly seq: number };
+/** `missed`: earlier revisions of this row the ledger tail did not see (a skipped revision is never delivered as a seamless change). */
+type Row = Readonly<{ kind: SurfaceSubscriptionKind; id: string; missed?: number }>;
+type Entry = Readonly<{ kind: SurfaceSubscriptionKind; id: string; missed: number; seq: number }>;
 const tag = (binding: string) => createHash('sha256').update(binding).digest('hex').slice(0, 16);
 
 /** One scope's journal for this service instance: a bounded ring of publications in arrival order. Its epoch changes with every instance,
@@ -38,7 +40,7 @@ export class SurfaceJournal {
   get latest(): number { return this.head; }
   append(rows: readonly Row[]): void {
     if (!rows.length) return;
-    for (const row of rows) { this.ring.push({ kind: row.kind, id: row.id, seq: ++this.head }); if (this.ring.length > this.capacity) this.ring.shift(); }
+    for (const row of rows) { this.ring.push({ kind: row.kind, id: row.id, missed: row.missed ?? 0, seq: ++this.head }); if (this.ring.length > this.capacity) this.ring.shift(); }
     const wake = this.waiters; this.waiters = []; for (const resume of wake) resume();
   }
   mark(seq: number, binding: string): string { return `${this.epoch}.${seq}.${tag(binding)}`; }
@@ -98,16 +100,18 @@ function fitted(view: { readonly items: Record<SurfaceSubscriptionKind, readonly
  * gets a bounded snapshot and that snapshot's position. Authorization is checked at start and again before every delivered batch. */
 export async function followSurfaceSubscription(ports: SurfaceSubscriberPorts, from: string | null): Promise<FollowSurfaceEventsResult | null> {
   const { journal, signal } = ports;
+  // A required frame that cannot fit (even an empty snapshot, or one change) is a typed capacity failure, never a clean stop.
+  const send = (event: SurfaceSubscriptionEvent) => { if (size(event) > ports.eventBytes) throw new CodedError('RUNTIME_SERVICE_RESPONSE_LIMIT'); ports.emit(event); };
   const granted = await ports.authorize();
   if (!granted) return { schemaVersion: 1, end: 'denied', position: null };
   const snapshot = async (reason: 'start' | 'gap' | 'overflow') => {
     const seq = journal.latest, view = await ports.snapshot(granted.kinds), position = journal.mark(seq, granted.binding);
-    ports.emit(fitted(view, granted.kinds, (items, truncated) => ({ type: 'snapshot', reason, position, truncated, items }), ports.eventBytes));
+    send(fitted(view, granted.kinds, (items, truncated) => ({ type: 'snapshot', reason, position, truncated, items }), ports.eventBytes));
     return seq;
   };
   let seq = journal.resume(from, granted.binding);
   if (seq === null) seq = await snapshot(from === null ? 'start' : 'gap');
-  else ports.emit({ type: 'resumed', position: journal.mark(seq, granted.binding) });
+  else send({ type: 'resumed', position: journal.mark(seq, granted.binding) });
   for (;;) {
     if (!await ports.drained()) return null;
     await journal.waitBeyond(seq, signal, ports.heartbeatMs);
@@ -115,13 +119,15 @@ export async function followSurfaceSubscription(ports: SurfaceSubscriberPorts, f
     const fresh = await ports.authorize();
     if (!fresh || fresh.binding !== granted.binding || granted.kinds.some(kind => !fresh.kinds.includes(kind))) return { schemaVersion: 1, end: 'denied', position: null };
     if (journal.lost(seq)) { seq = await snapshot('overflow'); continue; }
-    if (journal.latest === seq) { ports.emit({ type: 'heartbeat', position: journal.mark(seq, granted.binding) }); continue; }
+    if (journal.latest === seq) { send({ type: 'heartbeat', position: journal.mark(seq, granted.binding) }); continue; }
     let bytes = 0;
     for (const entry of journal.after(seq, ports.frameEvents)) {
       if (granted.kinds.includes(entry.kind)) {
+        // A publication that skipped revisions is a gap: a bounded snapshot and its position, never a seamless position past it.
+        if (entry.missed) { if (bytes === 0) seq = await snapshot('gap'); break; }
         const event = { type: 'change', kind: entry.kind, id: entry.id, position: journal.mark(entry.seq, granted.binding) } as const, cost = size(event) + 1;
         if (bytes > 0 && bytes + cost > ports.eventBytes) break;
-        ports.emit(event); bytes += cost;
+        send(event); bytes += cost;
       }
       seq = entry.seq;
     }

@@ -1,7 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { arch, cpus, hostname, platform, release, tmpdir, totalmem, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { readdirSync, readlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfiguredRuntimeClient } from '../../../src/index.js';
@@ -135,9 +136,24 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     const reopened = (requestId: string, from: string) => vi.waitFor(async () => { const value = await firstOf(requestId, from); expect(value).toHaveProperty('type'); return value; }, { timeout: 5000 });
     expect(await reopened('follow-4', position)).toEqual({ type: 'resumed', position });
     expect(await reopened('follow-5', `${'0'.repeat(32)}${position.slice(32)}`)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: ['r'] } });
-    // Shutdown does not wait for a subscription: the held one ends with `stopping` and its position.
+    // The opened source is the company and ledger as resolved now, never the scope name alone: pointed at another ledger, the same scope
+    // gets that ledger's snapshot (no id of the old one) and the old position is a gap. With no subscriber left, that source is closed and
+    // dropped: no handle on its ledger stays open, and its last position is an explicit gap on reconnect.
+    const other = await project(), data = join(dirname(other.folder), 'data'), configPath = join(f.folder, '.deckent/config.json');
+    const moved = JSON.parse(await readFile(configPath, 'utf8')); moved.layout.root = data; await writeFile(configPath, JSON.stringify(moved));
+    await ensureConfiguredTerminalIdentity(f.folder, 's', { env: f.env });
+    const switched = await reopened('follow-6', position) as { position: string };
+    expect(switched).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: [] } });
+    const handles = () => readdirSync('/proc/self/fd').flatMap(fd => { try { return [readlinkSync(`/proc/self/fd/${fd}`)]; } catch { return []; } }).filter(link => link.startsWith(data));
+    await vi.waitFor(() => expect(handles()).toEqual([]), { timeout: 5000 });
+    expect(await reopened('follow-7', switched.position)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: [] } });
+    // The subscription still held on the earlier source is refused at its next heartbeat rather than reading the new ledger as the old.
+    await expect(second.done).resolves.toMatchObject({ ok: true, result: { end: 'denied', position: null } });
+    // Shutdown does not wait for a subscription: a held one ends with `stopping` and its position.
+    const held = subscribe('follow-8', null);
+    await vi.waitFor(() => expect(held.events[0]).toMatchObject({ type: 'snapshot', reason: 'start' }));
     await stopTestRuntimeService(service); service = undefined;
-    await expect(second.done).resolves.toMatchObject({ ok: true, result: { end: 'stopping' } });
+    await expect(held.done).resolves.toMatchObject({ ok: true, result: { end: 'stopping' } });
   } finally { for (const controller of opened) controller.abort(); live.controller.abort(); await live.iterator.return(); await stopTestRuntimeService(service); }
 });
 
@@ -321,9 +337,16 @@ it('rechecks between buffered publications so a paused consumer cannot receive r
   await vi.waitFor(() => expect(paused.events).toHaveLength(2));
   expect(paused.events[1]).toEqual({ type: 'snapshot', reason: 'overflow', position: journal.mark(5, 'b'), truncated: false,
     items: { approval: [], run: ['r-snapshot'], worker: [], delivery: [], operation: [] } });
+  // A publication that skipped revisions ends the batch before it and is then a gap: a bounded snapshot at its position, never a change.
+  journal.append([{ kind: 'run', id: 'r6' }, { kind: 'run', id: 'r7', missed: 2 }]); paused.release();
+  await vi.waitFor(() => expect(paused.events).toHaveLength(3));
+  expect(paused.events[2]).toEqual({ type: 'change', kind: 'run', id: 'r6', position: journal.mark(6, 'b') });
+  paused.release();
+  await vi.waitFor(() => expect(paused.events).toHaveLength(4));
+  expect(paused.events[3]).toMatchObject({ type: 'snapshot', reason: 'gap', position: journal.mark(7, 'b') });
   grant.current = null; journal.append([{ kind: 'run', id: 'revoked' }]); paused.release();
   await expect(done).resolves.toEqual({ schemaVersion: 1, end: 'denied', position: null });
-  expect(paused.events).toHaveLength(2);
+  expect(paused.events).toHaveLength(4);
 });
 
 it.each(['deny', 'require-approval', 'single-id'] as const)('does not promote a partial resource grant into collection access: %s', async effect => {

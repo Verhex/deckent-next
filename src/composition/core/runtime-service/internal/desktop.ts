@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { ErrorRegistry, inspectProductFile, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
 import { RUNTIME_SERVICE_EVENT_FRAME_EVENTS, RuntimeServiceProtocolError, runtimeServiceDescriptionInputSchema, runtimeServiceResultCapacity, SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal,
   authorizeApproval, followSurfaceEventsInputSchema, followSurfaceSubscription, type RuntimeServiceRequest, type SurfaceSubscriptionKind } from '#engine/index.js';
 import { openLedgerSurfaceTail, readLedgerSurfaceSnapshot, waitForLedger, type RuntimeServiceSurfaceChannel } from '#adapters/index.js';
@@ -41,31 +41,37 @@ export async function inspectConfiguredPeerWorkers(projectRoot: string, request:
   return bounded(request, responseMaxBytes, await inspectConfiguredWorkers(projectRoot, request.input as Parameters<typeof inspectConfiguredWorkers>[1], options));
 }
 
-/** v33 `followSurfaceEvents`: one journal per scope for this instance (its ledger tail polls only while someone subscribes), and a share of the
- * connection limit the configuration already sets: `maxConnections - maxConcurrentRequests`, so ordinary requests always keep their capacity. */
+/** v33 `followSurfaceEvents`: one journal per opened source (company, ledger as resolved for the caller now, scope), alive only while it has a
+ * subscriber, and a share of the connection limit the configuration already sets: `maxConnections - maxConcurrentRequests`, so ordinary
+ * requests always keep their capacity. A source that changes is a new journal; its last subscriber leaving closes the tail and drops the journal. */
 export function createSurfaceSubscriptions(projectRoot: string, config: Config, options: ConfigLoadOptions, stop: AbortSignal) {
-  const journals = new Map<string, { journal: SurfaceJournal; tail: ReturnType<typeof openLedgerSurfaceTail<SurfaceSubscriptionKind>>; ledger: string; subscribers: number;
-    poll: Promise<void> | null; failed: AbortController }>();
+  type Source = { journal: SurfaceJournal; tail: ReturnType<typeof openLedgerSurfaceTail<SurfaceSubscriptionKind>>; ledger: string; subscribers: number;
+    poll: Promise<void> | null; failed: AbortController; idle: AbortController; closed: boolean };
+  const sources = new Map<string, Source>();
   const limit = config.service.maxConnections - config.service.maxConcurrentRequests; let active = 0;
-  stop.addEventListener('abort', () => { for (const entry of journals.values()) entry.tail.close(); journals.clear(); }, { once: true });
-  let ledgerPath: Promise<string> | undefined;
-  const open = async (scopeId: string) => {
-    const ledger = await (ledgerPath ??= inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']).catch((error: unknown) => { ledgerPath = undefined; throw error; }));
-    // Synchronous from here: concurrent first subscribers of a scope share one journal.
-    if (stop.aborted) throw ErrorRegistry.createError('RUNTIME_SERVICE_STOPPING');
-    const known = journals.get(scopeId); if (known && !known.failed.signal.aborted) return known;
-    const entry = { journal: new SurfaceJournal(config.inspection.workers.maxEntries), tail: openLedgerSurfaceTail(ledger, config.storage.sqlite, scopeId, SURFACE_SUBSCRIPTION_KINDS),
-      ledger, subscribers: 0, poll: null as Promise<void> | null, failed: new AbortController() };
-    journals.set(scopeId, entry); return entry;
+  const close = (source: Source) => { if (!source.closed) { source.closed = true; source.tail.close(); } };
+  const retire = (key: string, source: Source) => {
+    if (sources.get(key) === source) sources.delete(key);
+    source.idle.abort(); if (!source.poll) close(source);
   };
-  const pump = (entry: NonNullable<ReturnType<typeof journals.get>>) => {
-    entry.poll ??= (async () => {
+  stop.addEventListener('abort', () => { for (const [key, source] of sources) retire(key, source); }, { once: true });
+  // Synchronous: concurrent first subscribers of one source share one journal.
+  const open = (key: string, ledger: string, scopeId: string) => {
+    if (stop.aborted) throw ErrorRegistry.createError('RUNTIME_SERVICE_STOPPING');
+    const known = sources.get(key); if (known && !known.failed.signal.aborted) return known;
+    const source: Source = { journal: new SurfaceJournal(config.inspection.workers.maxEntries), tail: openLedgerSurfaceTail(ledger, config.storage.sqlite, scopeId, SURFACE_SUBSCRIPTION_KINDS),
+      ledger, subscribers: 0, poll: null, failed: new AbortController(), idle: new AbortController(), closed: false };
+    sources.set(key, source); return source;
+  };
+  const pump = (source: Source) => {
+    source.poll ??= (async () => {
+      const signal = AbortSignal.any([stop, source.idle.signal]);
       try {
-        while (entry.subscribers > 0 && !stop.aborted) {
-          const rows = entry.tail.read();
-          if (rows.length) entry.journal.append(rows); else await waitForLedger(entry.ledger, config.inspection.workers.heartbeatMs, stop);
+        while (!signal.aborted) {
+          const rows = source.tail.read();
+          if (rows.length) source.journal.append(rows); else await waitForLedger(source.ledger, config.inspection.workers.heartbeatMs, signal);
         }
-      } catch (error) { entry.tail.close(); entry.failed.abort(error); } finally { entry.poll = null; }
+      } catch (error) { source.failed.abort(error); } finally { source.poll = null; if (source.idle.signal.aborted || source.failed.signal.aborted) close(source); }
     })();
   };
   return Object.freeze({
@@ -76,20 +82,33 @@ export function createSurfaceSubscriptions(projectRoot: string, config: Config, 
       const input = followSurfaceEventsInputSchema.parse(request.input); active++;
       try {
         // No ledger handle, journal or publication read for a caller that may not read this scope (the in-process follower's order).
-        if (!await authorizeSurface(projectRoot, input.scopeId, options)) return bounded(request, config.service.responseMaxBytes, { schemaVersion: 1, end: 'denied', position: null });
-        const entry = await open(input.scopeId), signal = AbortSignal.any([stop, channel.signal, entry.failed.signal]);
-        entry.subscribers++; pump(entry);
+        const opened = await authorizeSurface(projectRoot, input.scopeId, options);
+        if (!opened) return bounded(request, config.service.responseMaxBytes, { schemaVersion: 1, end: 'denied', position: null });
+        const key = JSON.stringify([opened.company, opened.ledger, input.scopeId]), source = open(key, opened.ledger, input.scopeId);
+        const signal = AbortSignal.any([stop, channel.signal, source.failed.signal]);
+        source.subscribers++; pump(source);
         try {
-          const ended = new Promise<boolean>(resolve => { signal.addEventListener('abort', () => resolve(!channel.signal.aborted), { once: true }); });
-          const result = await followSurfaceSubscription({ journal: entry.journal, signal, frameEvents: RUNTIME_SERVICE_EVENT_FRAME_EVENTS, eventBytes: channel.eventBytes, heartbeatMs: config.inspection.workers.heartbeatMs,
-            authorize: () => authorizeSurface(projectRoot, input.scopeId, options),
-            snapshot: async kinds => readLedgerSurfaceSnapshot(entry.ledger, config.storage.sqlite, input.scopeId, kinds, config.inspection.maxPageSize),
-            emit: event => channel.emit(event), drained: () => Promise.race([channel.drained(), ended]) }, input.position);
-          if (entry.failed.signal.aborted && !stop.aborted) throw entry.failed.signal.reason;
+          const result = await followSurfaceSubscription({ journal: source.journal, signal, frameEvents: RUNTIME_SERVICE_EVENT_FRAME_EVENTS, eventBytes: channel.eventBytes,
+            heartbeatMs: config.inspection.workers.heartbeatMs,
+            // Every later decision is bound to the source this subscription opened: another company or ledger is a denial, never a reuse.
+            authorize: async () => { const fresh = await authorizeSurface(projectRoot, input.scopeId, options); return fresh && fresh.binding === opened.binding ? fresh : null; },
+            snapshot: async kinds => readLedgerSurfaceSnapshot(source.ledger, config.storage.sqlite, input.scopeId, kinds, config.inspection.maxPageSize),
+            emit: event => channel.emit(event),
+            drained: () => drainedOrEnded(channel, signal) }, input.position);
+          if (source.failed.signal.aborted && !stop.aborted) throw source.failed.signal.reason;
           return bounded(request, config.service.responseMaxBytes, result ?? { schemaVersion: 1, end: 'stopping', position: null });
-        } finally { entry.subscribers--; }
+        } finally { if (--source.subscribers === 0) retire(key, source); }
       } finally { active--; }
     },
+  });
+}
+/** One waiter per call, removed when it settles: the channel drained (true), or the subscription ended (true unless the peer is gone). */
+function drainedOrEnded(channel: RuntimeServiceSurfaceChannel, signal: AbortSignal) {
+  if (signal.aborted) return Promise.resolve(!channel.signal.aborted);
+  return new Promise<boolean>(resolve => {
+    const ended = () => resolve(!channel.signal.aborted);
+    signal.addEventListener('abort', ended, { once: true });
+    void channel.drained().then(value => { signal.removeEventListener('abort', ended); resolve(value); });
   });
 }
 /** The fresh scope read decision of the request's principal (run/worker output, approvals), bound to company, ledger and principal. */
@@ -99,6 +118,7 @@ async function authorizeSurface(root: string, scopeId: string, options: ConfigLo
     const output = await readable(() => auth.authorizeScopeReadOutput(scopeId, c.principal)), approval = await readable(async () => { authorizeApproval(c.document, 'inspect', scopeId, scopeId, c.principal); });
     if (!output && !approval) return null;
     const kinds: SurfaceSubscriptionKind[] = [...(output ? ['run', 'worker', 'delivery', 'operation'] as const : []), ...(approval ? ['approval'] as const : [])];
-    return { binding: JSON.stringify([c.config.company.id, await c.path(), c.principal.issuer, c.principal.subject]), kinds };
+    const ledger = await c.path();
+    return { binding: JSON.stringify([c.config.company.id, ledger, c.principal.issuer, c.principal.subject]), kinds, company: c.config.company.id, ledger };
   } catch { return null; }
 }

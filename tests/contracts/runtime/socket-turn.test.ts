@@ -1,4 +1,4 @@
-import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts } from '#engine/index.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -83,7 +83,12 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
 
   it('fails closed instead of dropping a structured event that cannot fit one frame', async () => {
     const options = await fixture(2048); let signal: AbortSignal | undefined;
-    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, _stream, turn) => {
+    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, _stream, turn, surface) => {
+      // A subscription frame that cannot fit is the same typed capacity failure, never `ok` with a clean stop.
+      if (surface) {
+        surface.emit({ type: 'change', kind: 'run', id: 'x'.repeat(4096), position: `${'a'.repeat(32)}.1.${'b'.repeat(16)}` }); await surface.drained();
+        return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { schemaVersion: 1, end: 'stopping', position: null } };
+      }
       signal = turn!.signal;
       turn!.emit({ kind: 'message', message: { role: 'tool', toolCallId: 'c1', name: 'read_file', content: 'x'.repeat(4096) } });
       await turn!.drained();
@@ -94,6 +99,19 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
       const response = await turnLocalRuntime(options, turnRequest(), batch => events.push(...batch));
       expect(events).toEqual([]);
       expect(response).toMatchObject({ ok: false, error: { code: 'RUNTIME_CHAT_EVENT_TOO_LARGE' } }); expect(signal?.aborted).toBe(true);
+      await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'follow-1', operation: 'followSurfaceEvents', delivery: { maxResultBytes: 2048 },
+        input: { schemaVersion: 1, scopeId: 'scope-1', position: null } }, () => undefined)).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+      // The producer refuses before emitting: an empty snapshot larger than one frame, or a first change larger than one frame.
+      const journal = new SurfaceJournal(4), producer = (eventBytes: number): SurfaceSubscriberPorts => ({ journal, signal: new AbortController().signal, frameEvents: 64,
+        eventBytes, heartbeatMs: 60_000, authorize: async () => ({ binding: 'b', kinds: ['run'] }), emit: () => { throw new Error('emitted past capacity'); },
+        snapshot: async () => ({ items: { approval: [], run: [], worker: [], delivery: [], operation: [] }, truncated: false }), drained: async () => true });
+      await expect(followSurfaceSubscription(producer(16), null)).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' });
+      const emitted: unknown[] = [], roomy = { ...producer(512), emit: (event: unknown) => { emitted.push(event); } };
+      const following = followSurfaceSubscription(roomy, null);
+      await expect.poll(() => emitted.length).toBe(1);
+      journal.append([{ kind: 'run', id: 'x'.repeat(600) }]);
+      await expect(following).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' });
+      expect(emitted).toEqual([expect.objectContaining({ type: 'snapshot', reason: 'start' })]);
     } finally { await server.dispose(); }
   });
 

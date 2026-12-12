@@ -117,6 +117,8 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
         if (turn?.signal.reason instanceof ServiceFrameError && turn.signal.reason.code === 'SERVICE_FRAME_LIMIT') {
           response = transportFailure(request.requestId, 'RUNTIME_CHAT_EVENT_TOO_LARGE');
         }
+        // The same for a subscription frame: a typed capacity failure, never `ok` with a clean `stopping`.
+        if (surface?.signal.reason instanceof ServiceFrameError && surface.signal.reason.code === 'SERVICE_FRAME_LIMIT') response = transportFailure(request.requestId, 'RUNTIME_SERVICE_RESPONSE_LIMIT');
         afterResponseOrDisconnect = value.afterResponseOrDisconnect;
         if (disconnected) { finishHandoff(); return; }
         if (response.requestId !== request.requestId) response = transportFailure(request.requestId);
