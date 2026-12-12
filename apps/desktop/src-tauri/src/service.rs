@@ -120,11 +120,16 @@ impl Described {
 }
 const DESCRIPTOR_MEMBERS: [&str; 11] = ["schemaVersion", "instanceId", "shutdownAvailable", "identity", "build", "processId", "configDigest",
     "autoStarted", "idleStopMs", "startedAt", "limits"];
-/// The domain `identitySchema`: 1 to 256 UTF-16 units, no surrounding whitespace, no control character.
+/// What ECMAScript `String.prototype.trim` removes (WhiteSpace and LineTerminator); not Rust's `char::is_whitespace`, which also has U+0085.
+fn js_space(c: char) -> bool {
+    matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}'
+        | '\u{3000}' | '\u{feff}')
+}
+/// The domain `identitySchema` exactly: 1 to 256 UTF-16 units, `value.trim() === value`, no code below 32 and no 127.
 fn identity(value: &Value) -> Option<&str> {
     let text = value.as_str()?;
     let units = text.encode_utf16().count();
-    let trimmed = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') == text;
+    let trimmed = text.trim_matches(js_space) == text;
     (units >= 1 && units <= 256 && trimmed && !text.chars().any(|c| (c as u32) < 32 || c as u32 == 127)).then_some(text)
 }
 /// Lowercase hex of `min..=max` characters.
@@ -165,8 +170,10 @@ fn check_described(result: &Value) -> Option<Described> {
     if let Some(value) = present("idleStopMs") { if !value.is_null() { positive(value)?; } }
     let started_at = count(present("startedAt")?)?;
     let limits = strict(present("limits")?, &["responseMaxBytes", "headerTimeoutMs", "responseTimeoutMs"])?;
+    // The service's own config bounds (`service.*`): responseMaxBytes up to 4294967295 bytes, each timeout up to 2147483647 ms.
+    let timeout = |name: &str| positive(&limits[name]).filter(|value| *value <= 2_147_483_647).map(Duration::from_millis);
     let limits = Limits { response_max_bytes: u32::try_from(positive(&limits["responseMaxBytes"])?).ok()?,
-        header_timeout: Duration::from_millis(positive(&limits["headerTimeoutMs"])?), response_timeout: Duration::from_millis(positive(&limits["responseTimeoutMs"])?) };
+        header_timeout: timeout("headerTimeoutMs")?, response_timeout: timeout("responseTimeoutMs")? };
     Some(Described { instance_id, started_at, source_commit, limits })
 }
 
@@ -250,6 +257,11 @@ mod tests {
         assert_eq!(describe(&without_build).unwrap().source_commit, None);
         let unconfigured = real.replace(r#""shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"}"#, r#""shutdownAvailable":false,"identity":null"#);
         assert!(describe(&parse(&unconfigured)).is_ok());
+        // The identity rule is the JavaScript one: U+0085 is not trimmed there (valid), U+FEFF is (invalid); the largest bounds are valid.
+        assert!(describe(&parse(&real.replace(r#""serviceId":"s-runtime""#, r#""serviceId":"\u0085s-runtime""#))).is_ok());
+        let largest = real.replace(r#""responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000"#,
+            r#""responseMaxBytes":4294967295,"headerTimeoutMs":2147483647,"responseTimeoutMs":2147483647"#);
+        assert_eq!(describe(&parse(&largest)).unwrap().limits.header_timeout, Duration::from_millis(2_147_483_647));
         assert_eq!(answer(&format!(" {ok}\n"), "r1"), Ok(Answer::Done(result)));
         assert_eq!(answer(r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
         for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":33,", ":32,"), ok.replace(":33,", ":33.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
@@ -280,7 +292,9 @@ mod tests {
             swap(r#""startedAt":1797066743031"#, r#""startedAt":-1"#), swap(r#""startedAt":1797066743031"#, r#""startedAt":1.5"#),
             swap(r#""startedAt":1797066743031"#, r#""startedAt":9007199254740992"#), swap(r#""responseMaxBytes":1048576"#, r#""responseMaxBytes":0"#),
             swap(r#""responseMaxBytes":1048576"#, r#""responseMaxBytes":4294967296"#), swap(r#""responseTimeoutMs":10000}"#, r#""responseTimeoutMs":10000,"x":1}"#),
-            swap(r#""headerTimeoutMs":10000,"#, ""), swap(r#""limits":{"#, r#""unknownMember":1,"limits":{"#)]) {
+            swap(r#""headerTimeoutMs":10000,"#, ""), swap(r#""headerTimeoutMs":10000"#, r#""headerTimeoutMs":2147483648"#),
+            swap(r#""responseTimeoutMs":10000"#, r#""responseTimeoutMs":2147483648"#), swap(r#""serviceId":"s-runtime""#, r#""serviceId":"\ufeffs-runtime""#),
+            swap(r#""serviceId":"s-runtime""#, r#""serviceId":"s-runtime\u3000""#), swap(r#""limits":{"#, r#""unknownMember":1,"limits":{"#)]) {
             assert_eq!(describe(&parse(&result)), Err(ServiceError::InvalidAnswer), "{result}");
         }
         // Connecting is bounded: nothing listens at this path (an immediate transport failure), and a connect that does not return within
