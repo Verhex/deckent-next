@@ -5,6 +5,21 @@ import { checkedRun, hasLiveWork, parseRun, runSnapshotSchema, RunError, RUN_PAR
 import { heldRunState, readRunHold, runHoldOverlay } from './hold.js';
 export type RunLifecycleTiming = Readonly<{ now: number; timeoutMs: number }>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TaskDecisionReason = 'evaluation-unknown' | 'evaluation-not-ready';
+/** A waiting task that ends without a person's accept (reject, expiry, operator close) fails; an unconfirmed worker check keeps its typed cause (266). */
+const declined = (task: TaskProgress): TaskProgress => ({ ...task, decision: undefined, phase: 'failed',
+  ...(task.decision?.reason === 'worker-check-unknown' ? { notAcceptedReason: 'worker-check-unknown' as const } : {}) });
+/** Owner 266: what the ledger read for a person's accept of an unconfirmed worker check. Every field comes from the trusted write and the
+ * ledger's own evaluation record, never from the caller: the attempt the person saw, who decided, and the host evidence of that attempt. */
+export type TaskDecisionGate = Readonly<{ attemptId?: string | undefined; deciderClass?: string | undefined; aiActor: boolean; retainedPatch: boolean; modelVerified: boolean }>;
+/** An accepted task whose record holds an uncertainty (model evidence unverified, or a person's accept of an unconfirmed worker check): every
+ * surface reads it as accepted-unverified, never as a plain accept (254). */
+export const acceptedUnverified = (task: Readonly<{ acceptedEvidence?: string | undefined; acceptedCause?: string | undefined }>) =>
+  task.acceptedEvidence === 'model-unverified' || task.acceptedCause !== undefined;
+/** The part of the gate the ledger reads from its own records for the bound attempt (never from the caller). */
+export type TaskDecisionHostEvidence = Pick<TaskDecisionGate, 'retainedPatch' | 'modelVerified'>;
+/** Owner 266: the accept of a task whose worker could not confirm its check (one reader for the broker, the ledger floor and the audit). */
+export const acceptsUncheckedWork = (run: RunSnapshot, command: Readonly<{ action: string; taskId?: string | undefined }>) =>
+  command.action === 'accept' && run.progress.find(task => task.taskId === command.taskId)?.decision?.reason === 'worker-check-unknown';
 function deadlineAt(now: number, timeoutMs: number) {
   counterSchema.parse(now); counterSchema.positive().parse(timeoutMs);
   return counterSchema.parse(now + timeoutMs);
@@ -67,7 +82,7 @@ export function advanceRunLifecycle(input: unknown, expectedRevision: number, no
   const progress = run.progress.map(task => {
     if (run.state.kind === 'parked' && RUN_PARKS.deadline.has(run.state.reason) && run.state.deadline <= now && task.phase === 'pending' && !task.unresolvedEffects) return { ...task, phase: 'cancelled' as const };
     if (!task.decision || (task.decision.deadline > now && !(run.state.kind === 'parked' && run.state.deadline <= now))) return task;
-    return { ...task, decision: undefined, phase: 'failed' as const };
+    return declined(task);
   });
   const dueHold = run.state.kind === 'parked' && RUN_PARKS.due.has(run.state.reason) && run.state.deadline <= now;
   const live = progress.some(hasLiveWork);
@@ -86,7 +101,7 @@ export function closeParkedRun(input: unknown, expectedRevision: number, now: nu
   const progress = run.progress.map(task => {
     if (task.phase === 'pending') return { ...task, phase: 'cancelled' as const };
     if (task.phase !== 'awaiting-decision') return task;
-    return { ...task, decision: undefined, phase: 'failed' as const };
+    return declined(task);
   });
   const next = reconcileRunLifecycle({ ...run, progress }, now, timeoutMs);
   return runSnapshotSchema.parse({ ...next, revision: run.revision + 1, state: { kind: 'terminal', outcome: next.progress.some(task => task.phase === 'accepted') ? 'incomplete' : 'failed', reason: 'operator-close' } });
@@ -118,15 +133,23 @@ export function parkTaskAwaitingDecision(input: unknown, expectedRevision: numbe
   const decision = { reason, since: now, deadline: deadlineAt(now, timeoutMs), ...(evaluationId === undefined ? {} : { evaluationId }), ...(evidenceDigests ? { evidenceDigests } : {}) };
   return reconcileRunLifecycle({ ...run, revision: run.revision + 1, progress: run.progress.map(value => value === task ? { ...value, phase: 'awaiting-decision', decision } : value) }, now, timeoutMs);
 }
-/** Application must authorize a HUMAN principal and persist its immutable decision audit in the same transaction. */
-export function resolveTaskDecision(input: unknown, expectedRevision: number, taskId: string, decision: 'accept' | 'reject', now: number, timeoutMs: number): RunSnapshot {
+/** Application must authorize a HUMAN principal and persist its immutable decision audit in the same transaction. Owner 266: the accept of an
+ * unconfirmed worker check is a witnessed person's only (never an AI, a policy cell or a card), bound to the attempt whose retained patch was shown. */
+export function resolveTaskDecision(input: unknown, expectedRevision: number, taskId: string, decision: 'accept' | 'reject', now: number, timeoutMs: number, gate?: TaskDecisionGate): RunSnapshot {
   const run = checkedRun(input, expectedRevision); const task = run.progress.find(value => value.taskId === taskId); deadlineAt(now, timeoutMs);
   if (!task || task.phase !== 'awaiting-decision' || !task.decision || task.unresolvedEffects || run.cancelRequested || run.state.kind === 'terminal') throw new RunError('RUN_DECISION_NOT_READY');
   if (task.decision.deadline <= now || (run.state.kind === 'parked' && run.state.deadline <= now)) throw new RunError('RUN_DECISION_EXPIRED');
   if (decision !== 'accept' && decision !== 'reject') throw new RunError('RUN_DECISION_NOT_READY');
   if (decision === 'accept' && ['evaluation-not-ready', 'needs-input'].includes(task.decision.reason)) throw new RunError('RUN_DECISION_NOT_READY');
-  const rest = { ...task, decision: undefined };
-  const resolved: TaskProgress = decision === 'accept' ? { ...rest, phase: 'accepted', acceptedEvidence: 'model-unverified' } : { ...rest, phase: 'failed' };
+  const checkUnknown = decision === 'accept' && task.decision.reason === 'worker-check-unknown';
+  if (checkUnknown && (!gate || gate.aiActor || gate.deciderClass !== 'human-tty')) throw new RunError('TASK_ACCEPT_PERSON_REQUIRED');
+  const attemptId = run.bindings.find(value => value.identity.taskId === taskId)?.identity.attemptId;
+  if ((checkUnknown || gate?.attemptId !== undefined) && gate?.attemptId !== attemptId) throw new RunError('RUN_DECISION_ATTEMPT_STALE');
+  // Q8: no retained patch of that attempt, no host evidence to show, so no accept; reject and close stay open.
+  if (checkUnknown && !gate!.retainedPatch) throw new RunError('RUN_DECISION_NOT_READY');
+  const resolved: TaskProgress = decision !== 'accept' ? declined(task) : checkUnknown
+    ? { ...task, decision: undefined, phase: 'accepted', acceptedEvidence: gate!.modelVerified ? 'verified' : 'model-unverified', acceptedCause: 'worker-check-unknown' }
+    : { ...task, decision: undefined, phase: 'accepted', acceptedEvidence: 'model-unverified' };
   return reconcileRunLifecycle({ ...run, revision: run.revision + 1, progress: run.progress.map(value => value === task ? resolved : value) }, now, timeoutMs);
 }
 

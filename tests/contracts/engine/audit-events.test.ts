@@ -4,7 +4,7 @@ import type { RebindAdmission } from '#engine/core/bootstrap-identity/index.js';
 import { refusalSubject } from '../../fixtures/audit-refusal.js';
 import { randomBytes } from 'node:crypto';
 import { expect, expectTypeOf, it } from 'vitest';
-import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_EDIT_FOLDERS_SCHEMA_VERSION, AUDIT_POLICY_TURN_LIMITS, AUDIT_REFUSAL_TOKEN_MAX_CHARS, auditEventSchema, auditRecordSchema, AuditError } from '#domain/index.js';
+import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_EDIT_FOLDERS_SCHEMA_VERSION, AUDIT_RUN_DECISION_SCHEMA_VERSION, auditEventVersion, AUDIT_POLICY_TURN_LIMITS, AUDIT_REFUSAL_TOKEN_MAX_CHARS, auditEventSchema, auditRecordSchema, AuditError } from '#domain/index.js';
 import { AuditApplication, agentCallAuditEvent, deliveryDismissalEvent, dismissedDeliveries, runRequestRefusedEvent, sealAuditRecord, verifyAuditRecord, type AuditStore } from '#engine/index.js';
 import { createHmacIntegrity, snapshotKnownSecrets } from '#platform/index.js';
 
@@ -50,6 +50,17 @@ it('seals the event with its scope-local sequence and key, and verification bind
   expect(verifyAuditRecord(JSON.parse(JSON.stringify(record)), integrity)).toEqual(record);
   const v2 = sealAuditRecord({ ...base, schemaVersion: 2, subject: { ...base.subject, summary: { kind: 'edit', path: 'n/a.txt', folders: ['n'] } } }, 4, integrity);
   expect(JSON.stringify(verifyAuditRecord(JSON.parse(JSON.stringify(v2)), integrity))).toBe(JSON.stringify(v2));
+  // Owner 266 (§9 audit): a person's accept of an unconfirmed worker check is v3 by content (attempt, required and met levels); a run-lifecycle
+  // event without them stays v1 byte for byte. The current verifier reads v1, v2 and v3; a reader that knows only v1/v2 fails closed
+  // (AUDIT_INTEGRITY, never a skip or a pass). The beta.2.2 binary itself is walked on the combined candidate.
+  const decision = { kind: 'run-lifecycle', action: 'accept', deciderClass: 'human-tty', runId: 'r', commandId: 'c', taskId: 't', revision: 4 } as const;
+  const accept = { ...base, schemaVersion: 3, subject: { ...decision, attemptId: 'a', requiredAssurance: 'peer-session', metAssurance: 'peer-session', evidence: 'worker-check-unknown' } } as const;
+  expect([auditEventVersion(accept.subject), auditEventVersion({ ...decision, evidence: 'model-unverified' }), auditEventVersion(base.subject)]).toEqual([AUDIT_RUN_DECISION_SCHEMA_VERSION, 1, 1]);
+  const v3 = sealAuditRecord(accept, 5, integrity);
+  expect(JSON.stringify(verifyAuditRecord(JSON.parse(JSON.stringify(v3)), integrity))).toBe(JSON.stringify(v3));
+  expect(auditEventSchema.safeParse({ ...accept, schemaVersion: 1 }).success).toBe(false);
+  expect(auditEventSchema.safeParse({ ...accept, subject: { ...accept.subject, metAssurance: undefined } }).success).toBe(false);
+  expect(() => verifyAuditRecord({ ...v3, event: { ...v3.event, schemaVersion: 2 } }, integrity)).toThrow(expect.objectContaining({ code: 'AUDIT_INTEGRITY' }));
 });
 
 it('U9F siwc-relay v1: bounded relay records seal and verify through the application; counters only on the closing summary, no free text', () => {

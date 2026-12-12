@@ -101,6 +101,20 @@ it('refuses agent/workload decisions and unaudited acceptance at the durable bou
     .rejects.toMatchObject({ code: 'TASK_DECISION_HUMAN_REQUIRED' });
   await expect(f.store.commitRunLifecycle(write)).rejects.toMatchObject({ code: 'TASK_DECISION_HUMAN_REQUIRED' });
   expect((await f.store.loadRun('s', 'r'))!.progress[0].phase).toBe('awaiting-decision');
+  // Owner 266, the ledger floor whatever the broker returned: an unconfirmed worker check is accepted only by a witnessed person, for the
+  // attempt they saw, with its retained patch as host evidence. An AI with a cell, a card decision, a missing or other attempt, or no
+  // retained patch writes nothing; reject stays open and fails the task typed.
+  const raw = new DatabaseSync(f.path), parked = (await f.store.loadRun('s', 'r'))!;
+  raw.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify({ ...parked, progress: parked.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) })); raw.close();
+  const person = { schemaVersion: 1, deciderClass: 'human-tty', policyRevision: 'policy' } as const, audited = () => undefined;
+  for (const [extra, code] of [[{ actor: { ...actor, assurance: 'workload-verified' }, decision: { ...person, deciderClass: 'ai-policy', ruleId: 'cell' } }, 'TASK_ACCEPT_PERSON_REQUIRED'],
+    [{ decision: { ...person, deciderClass: 'ai-policy', approvalId: 'card' } }, 'TASK_ACCEPT_PERSON_REQUIRED'], [{ decision: person }, 'RUN_DECISION_ATTEMPT_STALE'],
+    [{ decision: person, attemptId: 'older-attempt' }, 'RUN_DECISION_ATTEMPT_STALE'], [{ decision: person, attemptId: 'attempt' }, 'RUN_DECISION_NOT_READY']] as const) {
+    await expect(f.store.commitRunLifecycle({ ...write, ...extra }, audited)).rejects.toMatchObject({ code });
+  }
+  expect((await f.store.loadRun('s', 'r'))!.progress[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
+  expect((await f.store.commitRunLifecycle(f.write('reject', { taskId: 'task', expectedRevision: 1, attemptId: 'attempt', decision: { ...person, deciderClass: 'ai-policy', approvalId: 'card' } }), audited)).snapshot.progress[0])
+    .toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' });
 });
 
 

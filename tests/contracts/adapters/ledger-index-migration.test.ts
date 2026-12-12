@@ -60,7 +60,7 @@ it('migrates malformed JSON in every v75 indexed column unchanged and keeps subs
       expect(after, `${table}.${column}`).toEqual(before);
       write('corrupt-v75', 3);
       expect(f.db.prepare(`SELECT ${column} AS value FROM ${table} WHERE NOT json_valid(${column})`).all().length).toBeGreaterThan(0);
-      expect(f.db.prepare('PRAGMA user_version').get()?.user_version).toBe(75);
+      expect(f.db.prepare('PRAGMA user_version').get()?.user_version).toBe(76);
       expect(f.db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
       expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { f.db.close(); }
@@ -68,10 +68,10 @@ it('migrates malformed JSON in every v75 indexed column unchanged and keeps subs
 });
 it('upgrades every populated v74 table once, uses the lookup indexes, preserves records and restores the private pre-upgrade file', async () => {
   const f = await fixture(), before = rows(f.db); f.db.close();
-  expect(CURRENT_LEDGER_VERSION).toBe(75);
+  expect(CURRENT_LEDGER_VERSION).toBe(76);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-09T00:00:00Z'))!;
-  expect(upgrade).toMatchObject({ from: 74, to: 75 });
+  expect(upgrade).toMatchObject({ from: 74, to: 76 });
   if (process.platform !== 'win32') expect((await stat(upgrade.backupPath)).mode & 0o777).toBe(0o600);
   let db = openSqliteLedger(f.path, options, 'forbid');
   try {

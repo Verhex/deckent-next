@@ -1,11 +1,14 @@
 import { expect, it } from 'vitest';
-import { createRun, reserveRunTasks, observeRunAttempt, createAttempt, applyAttemptObservation, inspectTaskEvaluation, requestRunCancellation } from '#domain/index.js';
+import { createRun, reserveRunTasks, observeRunAttempt, createAttempt, applyAttemptObservation, inspectTaskEvaluation, requestRunCancellation, runSnapshotSchema } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 const identity = { runId: 'r', scopeId: 's', layoutRevision: 'l', taskId: 'a', attemptId: 'attempt', generation: 1 };
 const graph = { schemaVersion: 2, revision: 1, tasks: [{ id: 'a', kind: 'custom', dependencies: [], acceptanceCriteria: ['content', 'behavior'] }, { id: 'b', kind: 'custom', dependencies: ['a'], acceptanceCriteria: ['verified'] }],
   criterionDefinitions: ['content', 'behavior', 'verified'].map(id => ({ id, version: 1, description: `Verify ${id}`, evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} })) };
-function fixture(exitCode = 0) {
-  const reserved = reserveRunTasks(createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, graph, 0, fixtureExecution(graph)), 0, [identity], 0);
+const workInput = { schemaVersion: 1, task: 'Write a test', scope: { paths: ['test.txt'] }, acceptance: 'Test added', model: { channelId: 'channel', modelId: 'model', auxiliaryModelIds: [] } };
+function fixture(exitCode = 0, work = false) {
+  const created = createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, graph, 0, fixtureExecution(graph));
+  const admitted = work ? runSnapshotSchema.parse({ ...created, graph: { ...created.graph, schemaVersion: 3, tasks: created.graph.tasks.map(task => task.id === 'a' ? { ...task, workInput } : task) } }) : created;
+  const reserved = reserveRunTasks(admitted, 0, [identity], 0);
   const attempt = applyAttemptObservation(createAttempt(identity), { protocolVersion: 1, identity, sequence: 1, eventId: 'exit', result: { kind: 'exited', exitCode } }, 0);
   return observeRunAttempt(reserved, 1, attempt);
 }
@@ -51,4 +54,14 @@ it('preserves Rule A substitution failure and accepts Codex/Cursor criteria whil
     expect(result.conclusion).toBe('pass');
     expect(result.evaluation.model).toMatchObject({ provider, verdict: 'unverified', evidence: 'absent' });
   }
+  // Owner 266: a worker check reported `unknown` holds the task for a person, typed, and outranks the model's own unknown (lead Q6: the
+  // evaluation record keeps the model verdict, so both stay visible); a substituted model or a patch with no change still fails first.
+  const unknownCheck = { report: { status: 'reported', acceptanceChecks: 'unknown' }, workspaceChange: { schemaVersion: 1, patchDigest: 'c'.repeat(64), changedFiles: 1 } };
+  const held = inspectTaskEvaluation(fixture(0, true), { ...evaluation, ...unknownCheck, model: { ...model, verdict: 'unverified', init: null, usage: null, unexpected: [], evidence: 'absent' } });
+  expect(held).toMatchObject({ conclusion: 'unknown', decisionReason: 'worker-check-unknown', evaluation: { model: { verdict: 'unverified' }, report: { acceptanceChecks: 'unknown' } } });
+  expect(inspectTaskEvaluation(fixture(0, true), { ...evaluation, ...unknownCheck })).toMatchObject({ conclusion: 'unknown', decisionReason: 'worker-check-unknown' });
+  expect(inspectTaskEvaluation(fixture(0, true), { ...evaluation, ...unknownCheck, model })).toMatchObject({ conclusion: 'fail' });
+  expect(inspectTaskEvaluation(fixture(0, true), { ...evaluation, ...unknownCheck, workspaceChange: { ...unknownCheck.workspaceChange, changedFiles: 0 } }))
+    .toMatchObject({ conclusion: 'fail', notAcceptedReason: 'no-change-produced' });
+  expect(inspectTaskEvaluation(fixture(0, true), { ...evaluation, ...unknownCheck, model })).not.toHaveProperty('decisionReason');
 });

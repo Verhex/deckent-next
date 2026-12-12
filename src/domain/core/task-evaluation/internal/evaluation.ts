@@ -5,7 +5,7 @@ import { modelUsageEvidenceSchema, readLegacyModelUsageEvidence } from '#domain/
 import { CodedError, persistedString, identitySchema, counterSchema } from '#domain/core/primitives/index.js';
 import { attemptIdentitySchema, sameAttemptIdentity } from '#domain/core/attempt/index.js';
 import { safeParseRun, evaluationCriterionSchema, STALL_CAUSES } from '#domain/core/run/index.js';
-import { workerModelPinSchema, workerProviderSchema, workerNeedsInputSchema, workerReportEvidenceSchema, workerReportRefusal } from '#domain/core/worker-event/index.js';
+import { workerModelPinSchema, workerProviderSchema, workerNeedsInputSchema, workerReportEvidenceSchema, workerReportHold, workerReportRefusal } from '#domain/core/worker-event/index.js';
 const modelText = persistedString(z.string().min(1).max(256));
 /**
  * Worker model evidence of a pinned native attempt (WORKER-CURRENCY-2, owner rule A 2026-09-30; Jev 933e43f2, 58ffe1c9). Recorded with the
@@ -93,8 +93,10 @@ export function inspectTaskEvaluation(runInput: unknown, input: unknown) {
   // R5 floor (owner D5a), independent of any bound work class: a work task's clean exit without a valid report fails, typed.
   const reported = normalized.report ? workerReportRefusal(normalized.report) : null;
   const conclusion: 'pass' | 'fail' | 'unknown' = normalized.workerExit ? gate === 'fail' ? 'fail' : 'unknown' : reported || gate === 'fail' || profileGate === 'fail' || change === 'fail' || criteria.some(value => value.verdict === 'fail') ? 'fail'
-    : gate === 'unknown' || profileGate === 'unknown' || change === 'unknown' || criteria.some(value => value.verdict === 'unknown') ? 'unknown' : 'pass';
+    : gate === 'unknown' || profileGate === 'unknown' || change === 'unknown' || criteria.some(value => value.verdict === 'unknown') || (normalized.report && workerReportHold(normalized.report)) ? 'unknown' : 'pass';
   // One owner for the typed cause; the report reason precedes no-change (an unfinished worker often also leaves no patch).
   const notAcceptedReason = conclusion !== 'fail' ? undefined : reported ?? (change === 'fail' ? 'no-change-produced' as const : undefined);
-  return Object.freeze({ evaluation: normalized, conclusion, ...(notAcceptedReason ? { notAcceptedReason } : {}) });
+  // Owner 266: an unconfirmed worker check outranks every other unknown cause, so its stricter person-only floor is never bypassed.
+  const decisionReason = conclusion === 'unknown' && normalized.report ? workerReportHold(normalized.report) : null;
+  return Object.freeze({ evaluation: normalized, conclusion, ...(notAcceptedReason ? { notAcceptedReason } : {}), ...(decisionReason ? { decisionReason } : {}) });
 }

@@ -6,7 +6,7 @@ import { settleRunCancellation } from './run-settlement.js';
 import { SqliteExecutionPools } from './pools.js';
 import { type RunAdmissionFilter, assertLostDispatchReleaseReplay, assertLostDispatchReleaseAudit, dispatchReleaseReceiptId, encodeLostDispatchWrite, proposeLostDispatchFence, assertLostDispatchAudit, assertLostDispatchReplay, DispatchError, type LostDispatchWrite, type LostDispatchAudit, runCancellationSchema, type RunCancellation, runCreateSchema, runReservationSchema, runProjectionSchema, RunStoreError, planSchedulingWave, assertRunExecution, assertTaskEvaluationCustody, diagnoseReservationWave, proposeTaskEvaluationCommit, taskEvaluationCommitSchema, type TaskEvaluationCommit, type ExecutionPool, runExecutionPolicySchema, type RunCapacityBinding, type RunCreate, type RunReservation, type RunProjection, type RunReceipt, type RunWorkspaceCustody, matchRunLifecycleCommand, proposeRunLifecycleWrite, runLifecycleWriteSchema, RunLifecycleError, type RunLifecycleWrite, type AuditStore } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { releaseWorkerCustody, verifiedPrincipalSchema, readWorkerModelPin, identitySchema, requestRunCancellation, createRun, reserveRunTasks, runSnapshotSchema, createAttempt, attemptSnapshotSchema, observeRunAttempt, observeRunAttemptClosure, closesAttemptWithoutExit, RunError, TaskEvaluationError } from '#domain/index.js';
+import { releaseWorkerCustody, verifiedPrincipalSchema, readWorkerModelPin, identitySchema, requestRunCancellation, createRun, reserveRunTasks, runSnapshotSchema, createAttempt, attemptSnapshotSchema, observeRunAttempt, observeRunAttemptClosure, closesAttemptWithoutExit, RunError, TaskEvaluationError, type TaskDecisionHostEvidence } from '#domain/index.js';
 import { readRunBoundDispatch } from './run-dispatch-lookup.js';
 import { readTaskHandoffEvaluation } from './handoff-evaluation.js';
 import { SqliteRunWorkspaceCustody } from './run-workspace-custody.js';
@@ -180,12 +180,17 @@ export class SqliteRunJournal {
       const current = decodeRunSnapshot(row.snapshot, scopeId, runId);
       if (current.revision !== row.revision) throw new RunStoreError('RUN_STORE_CORRUPT');
       const binding = current.bindings.find(value => value.identity.taskId === parsed.taskId);
+      let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {
         const evaluation = readTaskHandoffEvaluation(this.db, binding.identity);
         if (evaluation && bindOperationEvidenceUse(this.db, current, evaluation).criteria.some(row => row.reason === 'OPERATION_EVIDENCE_OTHER_RUN')) throw new TaskEvaluationError('OPERATION_EVIDENCE_OTHER_RUN');
+        // Owner 266: the host evidence is this attempt's own retained patch, the one its evaluation recorded (logs and output never qualify).
+        const patch = evaluation?.workspaceChange?.patchDigest;
+        host = { retainedPatch: patch !== undefined && readEvaluationDigests(this.db, binding.identity).patch === patch,
+          modelVerified: evaluation?.model?.verdict === 'verified' && evaluation.model.evidence === 'sealed' };
       }
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
-      const snapshot = proposeRunLifecycleWrite(current, parsed, !!audit, evidence);
+      const snapshot = proposeRunLifecycleWrite(current, parsed, !!audit, evidence, host);
       // Runtime checks that found no transition write neither a revision nor a replay receipt on every poll.
       if (parsed.action === 'expire' && snapshot.revision === current.revision) return Object.freeze({ commandId, command, snapshot });
       const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')

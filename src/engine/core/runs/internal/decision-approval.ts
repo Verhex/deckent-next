@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { approvalDecisionClass, approvalRequestSchema, encodeCommandProjection, evaluatePolicy, explicitDecisionGrant, isAiPrincipal, readRunHold,
+import { APPROVAL_ASSURANCE, acceptsUncheckedWork, approvalDecisionClass, approvalRequestSchema, encodeCommandProjection, evaluatePolicy, explicitDecisionGrant, isAiPrincipal, readRunHold,
   ApprovalError, type Policy, type RunSnapshot, type VerifiedPrincipal } from '#domain/index.js';
 import { sha256, t, type IntegrityAuthority, type Locale } from '#platform/index.js';
 import { RunLifecycleError, type RunDecisionAuthorization, type RunDecisionEvidence, type RunLifecycleCommand, type RunLifecycleWrite } from './lifecycle.js';
@@ -13,7 +13,7 @@ export class RunDecisionApprovalBroker implements RunDecisionAuthorization {
     for (const value of [ttlMs, admitWithinMs]) if (!Number.isSafeInteger(value) || value < 1) throw new ApprovalError('APPROVAL_INVALID');
   }
   async authorize(command: RunLifecycleCommand, principal: VerifiedPrincipal, run: RunSnapshot, replay?: RunLifecycleWrite, snapshot?: Policy): Promise<RunDecisionEvidence> {
-    const ai = isAiPrincipal(principal), witness = !ai && await this.interactive(principal);
+    const ai = isAiPrincipal(principal), witness = !ai && await this.interactive(principal), unchecked = acceptsUncheckedWork(run, command);
     const policy = snapshot ?? await this.policy.load();
     const taskStep = 'taskId' in command, kind = taskStep ? 'task-decision' : 'run-decision', id = taskStep ? command.taskId : command.runId;
     const sameReplayActor = replay?.actor.issuer === principal.issuer && replay.actor.subject === principal.subject && replay.actor.id === principal.id;
@@ -31,6 +31,8 @@ export class RunDecisionApprovalBroker implements RunDecisionAuthorization {
     const ruleId = ordinary ? control.ruleId : explicitDecisionGrant(policy, principal, command.scopeId, kind, id, command.action);
     const evidence = (deciderClass: RunDecisionEvidence['deciderClass'], rule?: string, approvalId?: string): RunDecisionEvidence => ({ schemaVersion: 1,
       deciderClass, step: ordinary ? 'operator-control' : 'human-step', policyRevision: policy.revision, ...(rule ? { ruleId: rule } : {}), ...(approvalId ? { approvalId } : {}) });
+    if (unchecked && (!witness || minimumApprovalAssurance(policy, command.scopeId, 'task', null) !== APPROVAL_ASSURANCE.peerSession)) throw witness ? new ApprovalError('APPROVAL_ASSURANCE_INSUFFICIENT') : new RunLifecycleError('TASK_ACCEPT_PERSON_REQUIRED');
+    if (unchecked) return sameReplayActor && replay?.decision ? replay.decision : { ...evidence('human-tty'), requiredAssurance: APPROVAL_ASSURANCE.peerSession, metAssurance: APPROVAL_ASSURANCE.peerSession }; // 266 (254): a witnessed person alone, no card or cell, at the unverified Solo level the witness meets
     // Accept/reject by a script/AI always opens a card, including when that actor has a delegated decision cell.
     if (command.action !== 'accept' && command.action !== 'reject') {
       if (witness) return sameReplayActor && replay?.decision ? replay.decision : evidence('human-tty');
@@ -39,8 +41,7 @@ export class RunDecisionApprovalBroker implements RunDecisionAuthorization {
       if (ruleId) return sameReplayActor && replay?.decision ? replay.decision : evidence('ai-policy', ruleId);
       throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
     }
-    const requester = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
-    const digest = sha256(encodeCommandProjection('task-decision-approval:1', { command, requester }));
+    const requester = { id: principal.id, issuer: principal.issuer, subject: principal.subject }, digest = sha256(encodeCommandProjection('task-decision-approval:1', { command, requester }));
     let record = this.store.find(command.scopeId, command.runId, command.taskId, digest);
     // An existing routed request cannot be bypassed by returning in a terminal or changing policy.
     if (!record && witness) return sameReplayActor && replay?.decision ? replay.decision : evidence('human-tty');

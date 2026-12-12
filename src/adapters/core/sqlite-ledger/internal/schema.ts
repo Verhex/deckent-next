@@ -16,7 +16,12 @@ export const PROVIDER_SPEND_LEDGER_VERSION = 21;
 export const PROVIDER_SPEND_AUDIT_LEDGER_VERSION = 22;
 // Current durable contract; older writers must not reopen newer records.
 export const LOOKUP_INDEX_LEDGER_VERSION = 75;
-export const CURRENT_LEDGER_VERSION = LOOKUP_INDEX_LEDGER_VERSION;
+// Owner 266: a person-only decision for a worker check reported `unknown` (report evidence `unknown`, task decision and failure reason
+// `worker-check-unknown`, accepted `acceptedCause` and `verified` model evidence, an accept/reject receipt's `attemptId`, run-lifecycle audit v3).
+// Additive like v59: every v75 record parses unchanged and no row is read or rewritten; the step keeps an older build (which refuses a newer
+// ledger) from reading the new vocabulary. Downgrade = restore the pre-switch backup.
+export const WORKER_CHECK_DECISION_LEDGER_VERSION = 76;
+export const CURRENT_LEDGER_VERSION = WORKER_CHECK_DECISION_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -216,6 +221,7 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
     CREATE INDEX acceptance_metrics_attempt ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind);
     CREATE UNIQUE INDEX acceptance_metrics_current ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind) WHERE superseded_by IS NULL;
     PRAGMA user_version=60;`,
+  76: 'PRAGMA user_version=76;',
   59: 'PRAGMA user_version=59;',
   // Table rebuild (UNIQUE and CHECK change): every row is kept byte for byte with repository 'pre-v58'. Downgrade = restore the pre-switch backup.
   58: `CREATE TABLE workspace_adoptions_v58(scope_id TEXT NOT NULL,command_id TEXT NOT NULL,repository TEXT NOT NULL,target_ref TEXT NOT NULL,

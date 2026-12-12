@@ -62,6 +62,8 @@ export function aiAuthorityFloor(actor: { readonly issuer: string; readonly assu
   if (resource.kind === 'memory' && ['verify', 'retire', 'purge', 'contest'].includes(action) && !(isMemoryEvaluatorPrincipal(actor) && ['verify', 'contest'].includes(action))) return true;
   // S9 (owner L-A): the answer to an expired subscription-quota wait (keep waiting, next candidate) is a person's.
   if (resource.kind === 'run-quota') return true;
+  // Owner 266: accepting a task whose worker could not confirm its check is a person's, after seeing the host evidence.
+  if (resource.kind === 'task-decision' && resource.id === 'worker-check-unknown' && action === 'accept') return true;
   if (resource.kind === 'secret') return true;
   // S6R-3: a standing approval of a Nervous stop action is the owner's; no AI holds it (Nervous itself proposes, the broker applies).
   if (resource.kind === 'recovery-action') return true;

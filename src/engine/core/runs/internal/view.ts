@@ -4,7 +4,7 @@ import { handoffReceiptViewSchema, projectTaskHandoffs } from '#engine/core/hand
 import type { HandoffStartRecord } from '#engine/core/handoff-observation/index.js';
 import { z } from 'zod';
 import { taskQuotaHoldSchema, runPoolObservationSchema } from './pool-observation.js';
-import { workCostReportSchema, runProposalBindingSchema, authorityAdmissionSchema, acceptanceViewSchema, deriveAcceptanceView, summarizeTaskGraph, taskGraphSummarySchema, taskDependencyIds, taskDefinitionSchema, taskProgressSchema, runStateSchema, branchDecisionSchema, identitySchema, counterSchema, safeParseRun, workerEffortSchema, workerTaskParameters, taskAgentSealSchema, RECOVERY_RUN_MODES } from '#domain/index.js';
+import { workCostReportSchema, runProposalBindingSchema, authorityAdmissionSchema, acceptanceViewSchema, deriveAcceptanceView, summarizeTaskGraph, taskGraphSummarySchema, taskDependencyIds, taskDefinitionSchema, taskProgressSchema, runStateSchema, branchDecisionSchema, identitySchema, counterSchema, safeParseRun, workerEffortSchema, workerTaskParameters, taskAgentSealSchema, RECOVERY_RUN_MODES, acceptedUnverified } from '#domain/index.js';
 import { RunStoreError } from './store.js';
 import { workerTreeExclusionSchema, type WorkerTreeExclusionRecord } from '#engine/core/workspaces/index.js';
 /** Public query contract. Storage schema changes must be mapped here, never spread into the API. */
@@ -33,7 +33,7 @@ export const runViewSchema = z.strictObject({
     profile: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(),
     phase: taskProgressSchema.unwrap().shape.phase,
     notAcceptedReason: taskProgressSchema.unwrap().shape.notAcceptedReason,
-    skippedReason: taskProgressSchema.unwrap().shape.skippedReason, decision: taskProgressSchema.unwrap().shape.decision, acceptedEvidence: taskProgressSchema.unwrap().shape.acceptedEvidence,
+    skippedReason: taskProgressSchema.unwrap().shape.skippedReason, decision: taskProgressSchema.unwrap().shape.decision, acceptedEvidence: taskProgressSchema.unwrap().shape.acceptedEvidence, acceptedCause: taskProgressSchema.unwrap().shape.acceptedCause,
     reasoningEffort: workerEffortSchema.optional(), agent: taskAgentSealSchema.unwrap().pick({ agentId: true, revision: true, workClass: true, standing: true, skills: true }).strict().readonly().optional(), // F2-11: the S8-1b seal's agent and pinned skills
     unresolvedEffects: z.boolean(),
     cancellation: z.strictObject({ reason: z.enum(['prevented-before-launch', 'exited-under-cancellation']) }).readonly().optional(),
@@ -64,7 +64,7 @@ export function projectRunView(input: unknown, receipts: readonly HandoffStartRe
     criteria: run.graph.criterionDefinitions.map(criterion => ({ id: criterion.id, version: criterion.version, description: criterion.description, evaluator: criterion.evaluator, fingerprint: run.execution.criteria.find(entry => entry.criterionId === criterion.id)!.fingerprint })),
     ...(run.quotaWaits ? { quotaWaits: run.quotaWaits.filter(wait => wait.releasedAtMs === undefined && run.bindings.some(row => row.identity.attemptId === wait.identity.attemptId)).map(wait => ({ taskId: wait.identity.taskId, since: wait.since, deadline: wait.deadline, resetsAtMs: !wait.resetBoundExceeded && wait.quota.resetsAtMs !== null && wait.quota.resetsAtMs > wait.since ? wait.quota.resetsAtMs : null, retryLimitReached: run.quotaWaits!.filter(row => row.identity.taskId === wait.identity.taskId).length > wait.maxResumes })) } : {}), revision: run.revision, ...(run.execution.recovery ? { recoveryMode: run.execution.recovery.mode } : {}), cancellationRequested: run.cancelRequested, state: run.state, graphSummary: summarizeTaskGraph(run.graph, run.progress),
     tasks: run.graph.tasks.map(task => ({ acceptance: deriveAcceptanceView(run, task.id, evaluations.find(row => row.identity.taskId === task.id)), taskBrief: projectTaskBrief(run, task.id), resultBrief: projectResultBrief(run.bindings.find(binding => binding.identity.taskId === task.id)?.identity.attemptId ?? null,
-      { verdict: progress.get(task.id)!.phase === 'accepted' ? progress.get(task.id)!.acceptedEvidence === 'model-unverified' ? 'accepted-unverified' : 'accepted' : null,
+      { verdict: progress.get(task.id)!.phase === 'accepted' ? acceptedUnverified(progress.get(task.id)!) ? 'accepted-unverified' : 'accepted' : null,
         ...(progress.get(task.id)!.notAcceptedReason ? { reason: progress.get(task.id)!.notAcceptedReason } : {}) }), id: task.id, kind: task.kind, dependencies: taskDependencyIds(task), acceptanceCriteria: [...task.acceptanceCriteria], ...(task.inputs ? { inputs: task.inputs } : {}),
       profile: { id: run.execution.tasks.find(entry => entry.taskId === task.id)!.profile.id, version: run.execution.tasks.find(entry => entry.taskId === task.id)!.profile.version },
       ...(() => {
@@ -82,7 +82,7 @@ export function projectRunView(input: unknown, receipts: readonly HandoffStartRe
       ...(progress.get(task.id)!.notAcceptedReason ? { notAcceptedReason: progress.get(task.id)!.notAcceptedReason } : {}),
       ...(progress.get(task.id)!.skippedReason ? { skippedReason: progress.get(task.id)!.skippedReason } : {}),
       ...(progress.get(task.id)!.decision ? { decision: progress.get(task.id)!.decision } : {}),
-      ...(progress.get(task.id)!.acceptedEvidence ? { acceptedEvidence: progress.get(task.id)!.acceptedEvidence } : {}), unresolvedEffects: progress.get(task.id)!.unresolvedEffects,
+      ...(progress.get(task.id)!.acceptedEvidence ? { acceptedEvidence: progress.get(task.id)!.acceptedEvidence } : {}), ...(progress.get(task.id)!.acceptedCause ? { acceptedCause: progress.get(task.id)!.acceptedCause } : {}), unresolvedEffects: progress.get(task.id)!.unresolvedEffects,
       ...(progress.get(task.id)!.phase === 'cancelled' ? { cancellation: { reason: run.bindings.find(binding => binding.identity.taskId === task.id)?.observedKind === 'exited' ? 'exited-under-cancellation' : 'prevented-before-launch' } } : {}) })),
   });
 }

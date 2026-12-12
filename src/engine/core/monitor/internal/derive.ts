@@ -1,7 +1,7 @@
 import { sameAttemptIdentity } from '#domain/index.js';
 import { workerBillingAxis } from '#engine/core/provider-spend/index.js';
 import { derivePoolWait, hasRunReservationRoom } from '#engine/core/runs/index.js';
-import { RUN_OPEN_PHASES, summarizeWorkCosts } from '#domain/index.js';
+import { RUN_OPEN_PHASES, acceptedUnverified, summarizeWorkCosts } from '#domain/index.js';
 import { projectAttemptWorkCost, recommendRunWorkCosts } from '#engine/core/resource-observation/index.js';
 import { projectTaskHandoffs } from '#engine/core/handoff-observation/index.js';
 import { deriveAcceptanceView, inspectTaskReadiness, summarizeTaskGraph, taskDependencyIds, dependencyTaskId, excludeConflicting, isConflictEdge, type TaskReadiness, type WorkerModelView } from '#domain/index.js';
@@ -196,7 +196,7 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
       ...(progress.decision ? { decision: { reason: progress.decision.reason, ...(progress.decision.question ? { question: progress.decision.question } : {}), sinceMs: progress.decision.since, deadlineMs: progress.decision.deadline } } : {}),
       attempts: attempt ? 1 : 0, dependencies: taskDependencyIds(definition),
       ...(attempt?.handoffStart ? { handoffs: projectTaskHandoffs(snapshot, definition.id, [attempt.handoffStart]) } : {}),
-      ...(attempt?.treeExclusions ? { configExclusions: { count: attempt.treeExclusions.count, entries: attempt.treeExclusions.entries } } : {}), evaluation: { verdict: progress.acceptedEvidence === 'model-unverified' ? 'accepted-unverified' : verdict(progress.phase, attempt, progress.decision?.reason), observedAtMs: null, ...(progress.notAcceptedReason ? { reason: progress.notAcceptedReason } : {}) },
+      ...(attempt?.treeExclusions ? { configExclusions: { count: attempt.treeExclusions.count, entries: attempt.treeExclusions.entries } } : {}), evaluation: { verdict: acceptedUnverified(progress) ? 'accepted-unverified' : verdict(progress.phase, attempt, progress.decision?.reason), observedAtMs: null, ...(progress.notAcceptedReason ? { reason: progress.notAcceptedReason } : {}) },
       lastAttempt: attempt ? Object.freeze({ ...(attempt.dispatch?.terminal?.container ? { container: attempt.dispatch.terminal.container } : {}), attemptId: attempt.attemptId, generation: attempt.generation, launch: attempt.dispatch?.launch ?? null,
         exitCode: attempt.dispatch?.terminal?.exitCode ?? null, startedAtMs: attempt.dispatch?.grantedAtMs ?? null, endedAtMs: endOf(attempt),
         endedAtSource: attempt.sealedAtMs !== null ? 'sealed' as const : endOf(attempt) !== null ? 'observed' as const : null,

@@ -3,8 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, CURRENT_LEDGER_VERSION, ENVIRONMENT_READINESS_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
-import { DOWNGRADE_TO_V58_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { openSqliteLedger, CURRENT_LEDGER_VERSION, ENVIRONMENT_READINESS_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V58_LEDGER_SQL, DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { applyAttemptObservation, attemptSnapshotSchema, createAttempt, createRun, observeRunAttemptClosure, reserveRunTasks, runSnapshotSchema } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
@@ -35,7 +35,7 @@ async function fixture() {
 }
 
 it('backs up v58 and records v59 without reading or rewriting a byte; every v58 Run and attempt record still parses through the stores', async () => {
-  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(75);
+  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(76);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgrade = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-21T00:00:00Z'));
   expect(upgrade?.from).toBe(58); expect(upgrade?.to).toBe(CURRENT_LEDGER_VERSION);
@@ -50,6 +50,15 @@ it('backs up v58 and records v59 without reading or rewriting a byte; every v58 
   expect(runSnapshotSchema.parse(JSON.parse(f.snapshot))).toEqual(JSON.parse(f.snapshot));
   expect(attemptSnapshotSchema.parse(JSON.parse(f.attemptSnapshot))).toEqual(JSON.parse(f.attemptSnapshot));
   openSqliteLedger(f.path, options, 'forbid').close();
+  // Owner 266 (v76, the same additive pattern): a v75 ledger is backed up and stepped to v76 without reading or rewriting a row.
+  expect(WORKER_CHECK_DECISION_LEDGER_VERSION).toBe(76);
+  const v75 = new DatabaseSync(f.path); v75.exec(DOWNGRADE_TO_V75_LEDGER_SQL); v75.close();
+  expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
+  const step = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-12-12T00:00:00Z'));
+  expect(step).toMatchObject({ from: 75, to: 76 });
+  const after = new DatabaseSync(f.path);
+  expect([after.prepare('SELECT snapshot FROM runs').get()?.snapshot, after.prepare('SELECT snapshot FROM attempts').get()?.snapshot]).toEqual([f.snapshot, f.attemptSnapshot]);
+  after.close();
 });
 
 it('negative: a build refuses a newer ledger than its own (how alpha.49 meets a v59 ledger),', async () => {

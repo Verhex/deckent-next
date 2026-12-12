@@ -117,7 +117,8 @@ export const runSnapshotSchema = z.strictObject({ schemaVersion: z.literal(4), i
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type RunIdentity = z.infer<typeof runIdentitySchema>;
 export type RunSnapshot = z.infer<typeof runSnapshotSchema>;
 export class RunError extends CodedError {
-  constructor(override readonly code: 'RUN_INVALID' | 'RUN_REVISION_CONFLICT' | 'RUN_CANCEL_REQUESTED' | 'RUN_TASK_NOT_READY' | 'RUN_ATTEMPT_CONFLICT' | 'RUN_OBSERVATION_STALE' | 'RUN_PARKED' | 'RUN_TERMINAL' | 'RUN_NOT_PARKED' | 'RUN_DECISION_NOT_READY' | 'RUN_DECISION_EXPIRED' | 'RUN_QUOTA_WAIT_LIMIT' | 'RUN_QUOTA_PERSON_REQUIRED') { super(code); this.name = 'RunError'; }
+  constructor(override readonly code: 'RUN_INVALID' | 'RUN_REVISION_CONFLICT' | 'RUN_CANCEL_REQUESTED' | 'RUN_TASK_NOT_READY' | 'RUN_ATTEMPT_CONFLICT' | 'RUN_OBSERVATION_STALE' | 'RUN_PARKED' | 'RUN_TERMINAL' | 'RUN_NOT_PARKED' | 'RUN_DECISION_NOT_READY' | 'RUN_DECISION_EXPIRED' | 'RUN_QUOTA_WAIT_LIMIT' | 'RUN_QUOTA_PERSON_REQUIRED'
+    | 'TASK_ACCEPT_PERSON_REQUIRED' | 'RUN_DECISION_ATTEMPT_STALE') { super(code); this.name = 'RunError'; }
 }
 const LOADED = new WeakSet<object>();
 const deepFreeze = (value: unknown): void => { if (value && typeof value === 'object') { for (const child of Object.values(value)) deepFreeze(child); Object.freeze(value); } };

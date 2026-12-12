@@ -35,6 +35,10 @@ export function runStateLabel(state: MonitorRunState, locale: Locale): string {
     cancelled: t('monitor.state.cancelled', {}, locale) };
   return labels[state];
 }
+/** A waiting task's decision in words: an unconfirmed worker check names itself (266); a worker question reads as awaiting a decision. */
+export function decisionLabel(reason: NonNullable<MonitorTask['decision']>['reason'], locale: Locale): string {
+  return reason === 'worker-check-unknown' ? t('monitor.decision.workerCheckUnknown', {}, locale) : blockerLabel(reason === 'needs-input' ? 'awaiting-decision' : reason, locale);
+}
 export function blockerLabel(code: MonitorBlockerCode, locale: Locale): string {
   const labels: Record<MonitorBlockerCode, string> = { parked: t('monitor.blocker.parked', {}, locale), 'awaiting-decision': t('monitor.blocker.awaitingDecision', {}, locale),
     none: t('monitor.blocker.none', {}, locale), 'waiting-pool-slot': t('monitor.blocker.waitingPoolSlot', {}, locale),
@@ -88,7 +92,8 @@ export function notAcceptedLabel(reason: NonNullable<MonitorTask['evaluation']['
     : t('task.acceptance.checkNotPassedOrUnconfirmed', {}, locale);
   const labels = { 'no-change-produced': t('task.acceptance.noChangeProduced', {}, locale), 'report-missing': t('task.acceptance.reportMissing', {}, locale),
     'report-invalid': t('task.acceptance.reportInvalid', {}, locale), 'declared-check-not-passed': declared,
-    'worker-stalled': t('task.acceptance.workerStalled', {}, locale), 'acceptance-check-not-run': t('task.acceptance.checkNotRun', {}, locale) };
+    'worker-stalled': t('task.acceptance.workerStalled', {}, locale), 'acceptance-check-not-run': t('task.acceptance.checkNotRun', {}, locale),
+    'worker-check-unknown': t('task.acceptance.workerCheckUnknown', {}, locale) };
   return labels[reason];
 }
 /** The engine's environment-park detail prefix, tied to its constant by type (a value import would load the host graph at CLI startup). */

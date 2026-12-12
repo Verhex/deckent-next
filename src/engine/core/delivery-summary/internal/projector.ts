@@ -1,4 +1,4 @@
-import { counterSchema, identitySchema, type AttemptIdentity, type RunSnapshot, type WorkerFinalReportResult, type WorkerModelView } from '#domain/index.js';
+import { acceptedUnverified, counterSchema, identitySchema, type AttemptIdentity, type RunSnapshot, type WorkerFinalReportResult, type WorkerModelView } from '#domain/index.js';
 import { redactForRecord, terminalSafeText, EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
 import { z } from 'zod';
 import { evaluatorEvidence } from '#capabilities/index.js';
@@ -82,7 +82,7 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
     passed: checks.filter(row => row.outcome === 'passed').length, failed: checks.filter(row => row.outcome === 'failed').length,
     notRun: checks.filter(row => row.outcome === 'not-run').length, unknown: checks.filter(row => row.outcome === 'unknown').length } : { state: 'unavailable' as const };
 
-  const verdict = progress?.phase === 'accepted' ? progress.acceptedEvidence === 'model-unverified' ? 'accepted-unverified' as const : 'accepted' as const
+  const verdict = progress?.phase === 'accepted' ? acceptedUnverified(progress) ? 'accepted-unverified' as const : 'accepted' as const
     : progress && ['failed', 'cancelled', 'skipped'].includes(progress.phase) ? 'not-accepted' as const : 'pending' as const;
   const acceptance = { verdict, criteriaCount: task?.acceptanceCriteria.length ?? 0, evidence: evidenceOf(run, identity.taskId) };
 

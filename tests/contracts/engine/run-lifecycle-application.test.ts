@@ -20,8 +20,8 @@ it('refuses caller-authored actor, timeout or decision evidence', async () => {
   }
 });
 
-import { createRun, parkTaskAwaitingDecision, resolveTaskDecision, type RunSnapshot } from '#domain/index.js';
-import { AuditApplication, RunLifecycleRuntimeLoop } from '#engine/index.js';
+import { createRun, parkTaskAwaitingDecision, resolveTaskDecision, runSnapshotSchema, type RunSnapshot } from '#domain/index.js';
+import { AuditApplication, RunLifecycleRuntimeLoop, proposeRunLifecycleWrite } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 const graph = { schemaVersion: 2, revision: 1, tasks: [{ id: 't', kind: 'test', dependencies: [], acceptanceCriteria: ['ok'] }],
@@ -47,6 +47,23 @@ it('authorizes attempt:evaluate for the exact binding and records a typed princi
   expect(authorization.authorize).toHaveBeenCalledWith(identity, principal);
   expect(result.snapshot.progress[0].acceptedEvidence).toBe('model-unverified');
   expect(audits[0]).toMatchObject({ principal: { issuer: 'host', subject: '1000' }, policyRevision: 'policy', subject: { kind: 'run-lifecycle', action: 'accept', evidence: 'model-unverified' } });
+  expect(audits[0]).toMatchObject({ schemaVersion: 1 }); expect((audits[0] as { subject: object }).subject).not.toHaveProperty('attemptId');
+  // Owner 266 (lead Q6, 254): a person's accept of an unconfirmed worker check whose sealed model evidence was verified keeps both facts: the
+  // model evidence as recorded and the cause; the sealed v3 audit binds the attempt and the required and met verification levels.
+  const unchecked = runSnapshotSchema.parse({ ...run, progress: run.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) });
+  const writes: import('#engine/index.js').RunLifecycleWrite[] = [];
+  const ledger = { async loadRun() { return unchecked; }, async commitRunLifecycle(write: import('#engine/index.js').RunLifecycleWrite, audit: (store: never, snapshot: RunSnapshot) => void) {
+    writes.push(write); const snapshot = proposeRunLifecycleWrite(unchecked, write, true, undefined, { retainedPatch: true, modelVerified: true });
+    audit({} as never, snapshot); return { commandId: write.commandId, command: JSON.stringify(write), snapshot };
+  } };
+  const person = new RunLifecycleApplication(ledger as never, { async verify() { return principal; } }, { authorize: vi.fn() }, authorization,
+    () => ({ record(event: unknown) { audits.push(event); return new AuditApplication(records as never, integrity).record(event); } }), () => 100, 1000, 'policy',
+    { async authorize() { return { schemaVersion: 1, deciderClass: 'human-tty', policyRevision: 'policy', requiredAssurance: 'peer-session', metAssurance: 'peer-session' }; } });
+  const accepted = await person.execute({ ...command, commandId: 'person', attemptId: 'a' });
+  expect(accepted.snapshot.progress[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' });
+  expect(writes[0]).toMatchObject({ attemptId: 'a', decision: { deciderClass: 'human-tty', requiredAssurance: 'peer-session', metAssurance: 'peer-session' } });
+  expect(audits.at(-2)).toMatchObject({ schemaVersion: 3, subject: { action: 'accept', attemptId: 'a', evidence: 'worker-check-unknown', requiredAssurance: 'peer-session', metAssurance: 'peer-session' } });
+  expect(proposeRunLifecycleWrite(unchecked, { ...writes[0]!, commandId: 'other' }, true, undefined, { retainedPatch: true, modelVerified: false }).progress[0]).toMatchObject({ acceptedEvidence: 'model-unverified' });
 });
 it('a denied attempt decision never writes or records an acceptance', async () => {
   const f = fixture('os-user'); f.store.loadRun.mockResolvedValue(waiting());
