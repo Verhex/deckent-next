@@ -58,7 +58,7 @@ PATH: `deckent paths --json` (its `runtimeEndpoint`) in the folder the window st
 answered. A folder whose installation has no service listening (such as the home folder, which `deckent init` configures) is passed
 over. Start it from your project folder; a walk or smoke pins HOME, PATH and the folder to a scratch installation. With
 `DECKENT_SMOKE_V32` set to a previous-protocol build's CLI entry, the smoke also walks the version band against its CLI and its service;
-without it the smoke prints that walk under `skipped`.
+without it the smoke prints that walk under `skipped`. CI's desktop job builds the previous protocol's last main commit for it.
 Both GUI checks refuse to run unless `DISPLAY` is served by Xvfb (as under xvfb-run) and start their windows on it only
 (`GDK_BACKEND=x11`, no `WAYLAND_DISPLAY`): under WSLg, GTK would otherwise draw them on the Windows desktop through Wayland even inside
 xvfb-run.

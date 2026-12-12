@@ -199,7 +199,8 @@ jobs:
           retention-days: 7
   desktop:
     # apps/desktop (Tauri 2) on Linux: its own lock, Rust and renderer-rule tests, the release-build check (no WebDriver plugin, no e2e capability,
-    # no TCP listener) and one embedded-WebDriver smoke against a disposable service built from this run. Not a required check.
+    # no TCP listener) and one embedded-WebDriver smoke against a disposable service built from this run, with the version-band walks
+    # against a build of the previous protocol's last main commit (owner 2026-12-12). Not a required check.
     needs: prepare
     name: desktop (linux, node 26)
     runs-on: ubuntu-latest
@@ -223,6 +224,21 @@ jobs:
           name: build-node26-${{ github.run_attempt }}
           path: .pack/download
       - run: tar -xzf .pack/download/ci-build.tar.gz
+      # The previous protocol (v32): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
+      # Move the pin to the last main commit of the protocol before this one whenever RUNTIME_SERVICE_SCHEMA_VERSION changes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: f2300ea6776f81673c5b9129b7b340fe2f3c3a43, path: .pack/previous-protocol, persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .pack/bwrap/cache
+          key: bwrap-v2-${{ runner.os }}-${{ runner.arch }}-x86_64-${{ hashFiles('packaging/bwrap/bwrap.lock.json', 'packaging/bwrap/build.sh', 'scripts/build-bwrap.mjs', 'scripts/bwrap-cache.mjs') }}
+      - name: Build the previous protocol's deckent
+        run: |
+          node scripts/build-bwrap.mjs --reuse --arch x86_64 --out "$RUNNER_TEMP/bwrap-x86_64"
+          node scripts/build-bwrap.mjs --verify-cache --arch x86_64
+          cd .pack/previous-protocol
+          npm ci --prefer-offline --no-audit --no-fund
+          DECKENT_BWRAP_BUILD="$RUNNER_TEMP/bwrap-x86_64" npm run build
       - name: Install WebKitGTK build packages and xvfb
         run: |
           sudo apt-get update
@@ -237,7 +253,7 @@ jobs:
           npm run build:release
           npm run build:e2e
           xvfb-run -a npm run check:release
-          xvfb-run -a npm run e2e
+          DECKENT_SMOKE_V32="$GITHUB_WORKSPACE/.pack/previous-protocol/dist/composition/core/cli/internal/entry.js" xvfb-run -a npm run e2e
   weights:
     # Main push, nightly and manual runs only (owner 2026-11-02): report drift as a warning, then refresh the weights from this
     # run's receipts into the cache every later run's prepare restores. Never commits; not a required check.
