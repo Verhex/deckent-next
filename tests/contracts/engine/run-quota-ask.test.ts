@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteAttemptStore, openSqliteApprovalStore } from '#adapters/index.js';
-import { createRun, advanceRunLifecycle, parkTaskAwaitingDecision, policySchema, aiAuthorityFloor, runSnapshotSchema, type VerifiedPrincipal, type RunSnapshot } from '#domain/index.js';
-import { RunLifecycleApplication, RunDecisionApprovalBroker, RunPolicyAuthorization, DispatchPolicyAuthorization, AuditApplication, proposeRunLifecycleWrite } from '#engine/index.js';
+import { createRun, advanceRunLifecycle, parkTaskAwaitingDecision, policySchema, aiAuthorityFloor, runSnapshotSchema, type Policy, type VerifiedPrincipal, type RunSnapshot } from '#domain/index.js';
+import { RunLifecycleApplication, RunDecisionApprovalBroker, RunPolicyAuthorization, DispatchPolicyAuthorization, AuditApplication, proposeRunLifecycleWrite, type RunLifecycleWrite } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 
@@ -51,14 +51,21 @@ async function fixture(snapshot: RunSnapshot, withQuota = true) {
     : { schemaVersion: 1, revision: 'p', restrictions: [], grants: grants() }); } };
   const verifier = { async verify() { return person; } }, integrity = createHmacIntegrity('test', new Uint8Array(32).fill(1)), audits: unknown[] = [];
   const broker = new RunDecisionApprovalBroker(approvals.store, integrity, source, async principal => witness && principal.assurance === 'os-user', () => 100, 1000, 1000, 'en');
-  const lifecycle = new RunLifecycleApplication(store, verifier, new RunPolicyAuthorization(source),
+  // The composition's writer: a rechecked command re-reads the policy in force at write time; `raiseAtWrite()` raises it between broker and write.
+  let atWrite = false;
+  const ledger = new Proxy(store, { get(target, key) {
+    if (key === 'commitRunLifecycle') return async (write: RunLifecycleWrite, audit: never, recheck?: (policy: Policy) => Promise<RunLifecycleWrite>) => {
+      if (atWrite) raised = true; return target.commitRunLifecycle(recheck ? await recheck(await source.load()) : write, audit); };
+    const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const lifecycle = new RunLifecycleApplication(ledger, verifier, new RunPolicyAuthorization(source),
     { authorize: (identity, principal) => new DispatchPolicyAuthorization(source).authorizeIdentity('evaluate', identity, principal) },
     audit => ({ record(event) { audits.push(event); return new AuditApplication(audit, integrity).record(event); } }), () => 100, 1000, 'p', broker, withQuota ? { maxWaitMs: 5000, maxRewaits: 1 } : undefined);
   const raw = () => { const read = new DatabaseSync(path, { readOnly: true }); try { return String(read.prepare('SELECT snapshot FROM runs WHERE run_id=?').get('r')!.snapshot); } finally { read.close(); } };
   const read = async () => (await store.loadRun('s', 'r'))!;
   const cards = () => { const db = new DatabaseSync(path, { readOnly: true }); try { return Number(db.prepare('SELECT count(*) AS n FROM approvals').get()!.n); } finally { db.close(); } };
   return { lifecycle, store, audits, raw, read, cards,
-    as(value: VerifiedPrincipal, tty = true) { person = value; witness = tty; }, delegate() { delegated = true; }, raise() { raised = true; } };
+    as(value: VerifiedPrincipal, tty = true) { person = value; witness = tty; }, delegate() { delegated = true; }, raise() { raised = true; }, raiseAtWrite() { atWrite = true; } };
 }
 
 
@@ -94,8 +101,12 @@ it('AI, MCP, a delegated decision cell and an unwitnessed script cannot answer t
     u.as(actor, tty);
     await expect(u.lifecycle.execute(accept(`accept-${actor.id}-${tty}`))).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
   }
+  // Lead 4061-2: a policy that raises the required level between the broker and the write refuses at write time; nothing is written.
+  u.as(human, true); u.raiseAtWrite();
+  await expect(u.lifecycle.execute(accept('accept-raised-at-write'))).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
+  expect(await u.read()).toEqual(unchecked); expect(u.audits).toHaveLength(0); expect(u.cards()).toBe(0);
   // 254 (Astra 4053-1): a witnessed person whose policy in force requires a higher verification level than the terminal witness meets is refused too.
-  u.as(human, true); u.raise();
+  u.raise();
   await expect(u.lifecycle.execute(accept('accept-raised'))).rejects.toMatchObject({ code: 'APPROVAL_ASSURANCE_INSUFFICIENT' });
   expect(await u.read()).toEqual(unchecked); expect(u.audits).toHaveLength(0); expect(u.cards()).toBe(0);
   expect(aiAuthorityFloor(ai, { kind: 'task-decision', id: 'worker-check-unknown' }, 'accept')).toBe(true);

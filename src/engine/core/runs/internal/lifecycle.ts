@@ -3,7 +3,7 @@ import { persistedString, clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AUDIT_EVENT_SCHEMA_VERSION, auditEventVersion, type TaskDecisionHostEvidence, workerReportLimits, parkRunProgression, holdRun, answerRunQuotaWrite, quotaAnswerFields, quotaAnswerShapeInvalid, withQuotaAnswer, answerTaskInput, closeParkedRun, resumeParkedRun, expireParkedRun, parkTaskAwaitingDecision, resolveTaskDecision,
-  deciderClassSchema, isAiPrincipal, aiAuthorityFloor, readRunHold, safetyHoldSourceSchema, counterSchema, identitySchema, parseRun, runSnapshotSchema, RunError, type AttemptIdentity, type VerifiedPrincipal,
+  deciderClassSchema, isAiPrincipal, aiAuthorityFloor, acceptsUncheckedWork, readRunHold, safetyHoldSourceSchema, counterSchema, identitySchema, parseRun, runSnapshotSchema, RunError, type AttemptIdentity, type VerifiedPrincipal,
   type TaskProgress, type Policy, type RunSnapshot, type SafetyHoldSource, type RunQuotaAskPolicy } from '#domain/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { AuditStore } from '#engine/core/audit/index.js';
@@ -37,7 +37,7 @@ export type RunLifecycleCommand = z.infer<typeof runLifecycleCommandSchema>;
 /** Trusted, freshly authenticated application-to-ledger transition. */
 export const runLifecycleWriteSchema = base.extend({ action: z.enum(['close', 'resume', 'hold', 'answer', 'expire', 'park-task', 'park-progression', 'accept', 'reject', 'quota-answer']),
   holdReason: holdReason.optional(), holdSource: safetyHoldSourceSchema.optional(), answer: answer.optional(), failureCode: identitySchema.optional(),
-  ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready']).optional(),
+  ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'worker-check-unknown']).optional(),
   actor: z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema,
     assurance: z.enum(['os-user', 'token-verified', 'workload-verified']) }),
   decision: z.strictObject({ schemaVersion: z.literal(1), deciderClass: deciderClassSchema, policyRevision: identitySchema,
@@ -210,7 +210,7 @@ export class RunLifecycleApplication {
         // Check the same transition before write admission. The ledger rechecks current state and revision.
         proposeRunLifecycleWrite(run, write, true);
       }
-      const recheck = control && this.decisions ? async (policy: Policy) => {
+      const recheck = (control || acceptsUncheckedWork(run, command)) && this.decisions ? async (policy: Policy) => { // 266: an unchecked accept re-reads floor and witness
         try { decision = await this.decisions!.authorize(command, principal, run, undefined, policy); }
         catch (error) {
           if (error instanceof PolicyAuthorizationError || error instanceof RunLifecycleError && error.code === 'TASK_DECISION_HUMAN_REQUIRED')

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { detectWorkerQuota } from './quota.js';
 import { readWorkspaceChange } from './workspace-change.js';
 import { createHash } from 'node:crypto';
-import { attemptIdentitySchema, counterSchema, readWorkerModelPin, parseRun, sameAttemptIdentity, readWorkerFinalReport, workerReportEvidence, workerReportRefusal,
+import { attemptIdentitySchema, counterSchema, readWorkerModelPin, parseRun, sameAttemptIdentity, readWorkerFinalReport, workerReportEvidence, workerReportHold, workerReportRefusal,
   bindTaskAcceptance, taskEvaluationSchema, TaskEvaluationError, type AttemptIdentity, type CriterionDefinition,
   type EvaluatorDefinition, type RunSnapshot, type TaskEvaluationModel, type TaskEvaluation, type VerifiedPrincipal, type OperationEvidenceBinding } from '#domain/index.js';
 import type { ArtifactStore, EvaluationEvidenceLimits } from '#capabilities/index.js';
@@ -85,9 +85,13 @@ export class TaskEvaluationApplication {
       if (run.progress.find(value => value.taskId === command.identity.taskId)?.phase !== 'evaluating'
         || binding?.observedKind !== 'exited' || !dispatch?.terminal || run.cancelRequested
         || run.progress.find(value => value.taskId === command.identity.taskId)?.unresolvedEffects) throw error;
+      // Owner 266: a clean exit whose report could not confirm its acceptance check keeps that reason while its patch cannot be had (the parked
+      // decision records the retained output's digest); its accept stays refused without a retained patch, and reject, expiry and close keep the cause.
+      const report = dispatch.output && dispatch.terminal.exitCode === 0 && run.graph.tasks.find(value => value.id === command.identity.taskId)?.workInput
+        ? await this.artifacts.read(command.identity.scopeId, dispatch.output).then(bytes => readWorkerFinalReport(verifyRetainedOutputEnvelope(bytes, command.identity).stdout)).catch(() => null) : null;
       await this.authorization.authorize(command.identity, principal);
       return this.store.commitRunLifecycle({ schemaVersion: 1, commandId: command.commandId, scopeId: command.identity.scopeId, runId: command.identity.runId,
-        expectedRevision: command.expectedRevision, action: 'park-task', taskId: command.identity.taskId, reason: 'evaluation-not-ready',
+        expectedRevision: command.expectedRevision, action: 'park-task', taskId: command.identity.taskId, reason: (report && workerReportHold(workerReportEvidence(report))) ?? 'evaluation-not-ready',
         actor: { id: principal.id, issuer: principal.issuer, subject: principal.subject, assurance: principal.assurance },
         now: this.lifecycle.now(), timeoutMs: this.lifecycle.timeoutMs });
     }

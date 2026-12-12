@@ -52,8 +52,11 @@ describe('failureCause (fixed precedence; only attributable causes can ever coun
     expect(failedRow().failureCause).toBe('criteria-failed');
     expect(failedRow({ report: { status: 'reported', acceptanceChecks: 'not-passed' } }, undefined, 'unknown').failureCause).toBe('worker-report-failed');
     expect(failedRow({ report: { status: 'missing' } }, undefined, 'unknown').failureCause).toBe('worker-report-failed');
-    // Owner 266 (M1): a check the worker could not confirm, failed by an extension's `fail` disposition, is the worker's report too.
-    expect(failedRow({ report: { status: 'reported', acceptanceChecks: 'unknown' } }, undefined, 'unknown').failureCause).toBe('worker-report-failed');
+    // Owner 266 (M1, lead 4061): a check the worker could not confirm is the worker's report only when that is the recorded failure (an extension's
+    // `fail` disposition); a task that failed for another reason (no change produced) keeps that verdict's cause.
+    const { run } = evaluating(), before = withAgent(run), unconfirmed = command(before, 'unknown', { report: { status: 'reported', acceptanceChecks: 'unknown' } });
+    const failedFor = (reason: string) => deriveAcceptanceMetrics(unconfirmed, { ...ended(before, 'failed'), progress: ended(before, 'failed').progress.map(row => ({ ...row, notAcceptedReason: reason })) } as RunSnapshot)[0]!.failureCause;
+    expect(failedFor('worker-check-unknown')).toBe('worker-report-failed'); expect(failedFor('no-change-produced')).toBe('unattributed');
   });
   it('N30: stall, no clean exit, a signal, an interruption, a model substitution, an invalid handoff, an operator cancel or an unavailable evidence source are not the agent\'s', () => {
     expect(failedRow({ stall: { cause: 'inactivity', backoffMs: 10 } }).failureCause).toBe('infra');

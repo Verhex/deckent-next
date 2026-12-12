@@ -52,14 +52,18 @@ it('authorizes attempt:evaluate for the exact binding and records a typed princi
   // model evidence as recorded and the cause; the sealed v3 audit binds the attempt and the required and met verification levels.
   const unchecked = runSnapshotSchema.parse({ ...run, progress: run.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) });
   const writes: import('#engine/index.js').RunLifecycleWrite[] = [];
-  const ledger = { async loadRun() { return unchecked; }, async commitRunLifecycle(write: import('#engine/index.js').RunLifecycleWrite, audit: (store: never, snapshot: RunSnapshot) => void) {
-    writes.push(write); const snapshot = proposeRunLifecycleWrite(unchecked, write, true, undefined, { retainedPatch: true, modelVerified: true });
+  // Lead 4061-2: the writer re-runs the broker against the policy in force at write time; the receipt and the audit carry that one decision.
+  const inForce = { revision: 'in-force' }, decide = vi.fn(async () => ({ schemaVersion: 1 as const, deciderClass: 'human-tty' as const, policyRevision: 'policy', requiredAssurance: 'peer-session' as const, metAssurance: 'peer-session' as const }));
+  const ledger = { async loadRun() { return unchecked; }, async commitRunLifecycle(write: import('#engine/index.js').RunLifecycleWrite, audit: (store: never, snapshot: RunSnapshot) => void,
+    recheck?: (policy: never) => Promise<import('#engine/index.js').RunLifecycleWrite>) {
+    if (recheck) write = await recheck(inForce as never); writes.push(write); const snapshot = proposeRunLifecycleWrite(unchecked, write, true, undefined, { retainedPatch: true, modelVerified: true });
     audit({} as never, snapshot); return { commandId: write.commandId, command: JSON.stringify(write), snapshot };
   } };
   const person = new RunLifecycleApplication(ledger as never, { async verify() { return principal; } }, { authorize: vi.fn() }, authorization,
     () => ({ record(event: unknown) { audits.push(event); return new AuditApplication(records as never, integrity).record(event); } }), () => 100, 1000, 'policy',
-    { async authorize() { return { schemaVersion: 1, deciderClass: 'human-tty', policyRevision: 'policy', requiredAssurance: 'peer-session', metAssurance: 'peer-session' }; } });
+    { authorize: decide });
   const accepted = await person.execute({ ...command, commandId: 'person', attemptId: 'a' });
+  expect(decide).toHaveBeenCalledTimes(2); expect(decide.mock.calls[1]).toContain(inForce);
   expect(accepted.snapshot.progress[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' });
   expect(writes[0]).toMatchObject({ attemptId: 'a', decision: { deciderClass: 'human-tty', requiredAssurance: 'peer-session', metAssurance: 'peer-session' } });
   expect(audits.at(-2)).toMatchObject({ schemaVersion: 3, subject: { action: 'accept', attemptId: 'a', evidence: 'worker-check-unknown', requiredAssurance: 'peer-session', metAssurance: 'peer-session' } });

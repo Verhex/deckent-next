@@ -258,10 +258,12 @@ it('accept: the revision is read before the card; declining writes nothing; a st
   const confirm = vi.spyOn(human, 'askCliCard').mockResolvedValueOnce('no').mockResolvedValueOnce('yes');
   try {
     expect((await run([...accept, '--attempt', 'older'], { ...cli, ...tty }, root)).err).toContain('RUN_DECISION_ATTEMPT_STALE'); expect(out).toEqual([]);
+    // Lead 4061-3: an --expected-revision other than the Run just read stops before anything is shown; the write binds the revision shown.
+    expect((await run([...accept.slice(0, -1), '8'], { ...cli, ...tty }, root)).err).toContain('RUN_STORE_CONFLICT'); expect(out).toEqual([]); expect(bound).toHaveLength(1);
     expect((await run(accept, { ...cli, ...tty }, root)).code).toBe(1); expect(bound).toHaveLength(1);
     expect(out.join('')).toContain('src/a.ts | +1 -1'); expect(confirm.mock.calls[0]![0]).toMatchObject({ body: expect.arrayContaining([expect.stringContaining('attempt att')]) });
     out.length = 0; expect((await run([...accept, '--patch', '--lang', 'tr'], { ...cli, ...tty }, root)).code).toBe(0);
-    expect(out.join('')).toContain('+new();'); expect(bound.at(-1)).toMatchObject({ attemptId: 'att', commandId: 'c' });
+    expect(out.join('')).toContain('+new();'); expect(bound.at(-1)).toMatchObject({ attemptId: 'att', commandId: 'c', expectedRevision: 9 });
     expect(out.join('')).toContain('Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı · kabulünüz: beyan, doğrulanmadı');
   } finally { confirm.mockRestore(); }
 });

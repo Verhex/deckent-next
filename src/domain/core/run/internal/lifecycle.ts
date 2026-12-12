@@ -4,7 +4,7 @@ import { inspectTaskReadiness, blockingDependencyIds, type TaskProgress } from '
 import { checkedRun, hasLiveWork, parseRun, runSnapshotSchema, RunError, RUN_PARKS, type RunHoldSource, type RunSnapshot } from './contract.js';
 import { heldRunState, readRunHold, runHoldOverlay } from './hold.js';
 export type RunLifecycleTiming = Readonly<{ now: number; timeoutMs: number }>;
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TaskDecisionReason = 'evaluation-unknown' | 'evaluation-not-ready';
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TaskDecisionReason = 'evaluation-unknown' | 'evaluation-not-ready' | 'worker-check-unknown';
 /** A waiting task that ends without a person's accept (reject, expiry, operator close) fails; an unconfirmed worker check keeps its typed cause (266). */
 const declined = (task: TaskProgress): TaskProgress => ({ ...task, decision: undefined, phase: 'failed',
   ...(task.decision?.reason === 'worker-check-unknown' ? { notAcceptedReason: 'worker-check-unknown' as const } : {}) });

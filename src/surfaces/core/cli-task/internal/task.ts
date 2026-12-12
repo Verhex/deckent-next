@@ -80,6 +80,8 @@ async function decideTask(action: 'accept' | 'reject', values: ReadonlyMap<strin
   const run = action === 'accept' && context.inspectRun ? (await context.inspectRun(context.root ?? process.cwd(), runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), options)).run : null;
   if (acceptsUncheckedTask(action, run?.tasks.find(value => value.id === taskId))) {
     if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED');
+    // The write binds the revision shown: a Run that moved since the caller's read stops (the ledger's own conflict) before anything is shown.
+    if (run!.revision !== Number(revision)) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
     const bound = await latestAttempt(context, scopeId, runId, taskId);
     if (attemptId !== undefined && attemptId !== bound.attemptId) throw ErrorRegistry.createError('RUN_DECISION_ATTEMPT_STALE');
     await taskCommand(['task', 'patch-preview', '--scope', scopeId, '--run', runId, '--task', taskId, '--attempt', bound.attemptId, '--generation', String(bound.generation),

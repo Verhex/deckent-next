@@ -932,10 +932,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   owner decision 266).** When the worker reports a check as `unknown` (it ran but the result could not be confirmed), the task waits
   for your decision (`worker-check-unknown`) instead of failing. `/runs` (`k`), `deckent task` and `deckent task accept` show the
   retained patch of the attempt first and ask; the accept is bound to that attempt and to the Run revision you saw. No AI, MCP client,
-  script, policy cell or approval card can accept it, and a policy that requires a higher verification level than the terminal
-  witness refuses it. The accept is recorded at the terminal witness's level and shown as "declared, not verified". The witness is
-  the live terminal connection, checked at the moment of the write; no witness is stored, so none can be reused later or expire.
-  With no retained patch the task waits as not ready and can only be rejected. Reject, expiry and close fail
+  SDK call, script, policy cell or approval card can accept it, and a policy that requires a higher verification level than the
+  terminal witness refuses it, also when it changes just before the write. The accept is recorded at the terminal witness's level
+  and shown as "declared, not verified". The witness is the live terminal connection, checked at the moment of the write; no witness
+  is stored, so none can be reused later or expire. The accept reads the retained patch again and writes nothing if it cannot be
+  read. With no retained patch the task still waits as `worker-check-unknown` and can only be rejected. Reject, expiry and close fail
   the task as `worker-check-unknown`; nothing is retried by itself. The accepted task reads "accepted by you; the worker could not
   confirm its check" with the model evidence as recorded, never as a plain accept. A failed or not-run check still rejects as before.
   *Impact:* only work tasks with a worker report reach this decision; a task without a worker report (for example an operation task)

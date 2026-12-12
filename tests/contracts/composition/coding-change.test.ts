@@ -7,12 +7,13 @@ import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { FileArtifactStore, readMonitorLedger, openSqliteAttemptStore } from '#adapters/index.js';
 import * as adapters from '#adapters/index.js';
 import { patchDigest, patchExclusions, projectMonitorRun } from '#engine/index.js';
-import { evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
+import { applyConfiguredPersonRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
 import { applyRunLifecycle, inspectRun } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { main } from '#surfaces/index.js';
 import { inspectMonitor } from '../../../src/composition/core/monitor/index.js';
-import { t } from '#platform/index.js';
+import { automationMarker, getConfigFieldDefault, t } from '#platform/index.js';
+import { ArtifactError } from '#capabilities/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { emptySnapshot } from '../../fixtures/monitor/snapshots.js';
 import { clearConfigCache, prepareProductDirectory, resolveGlobalScopePaths } from '#platform/index.js';
@@ -188,14 +189,24 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
   const unknown = workerReport([{ command: 'npm test', outcome: 'unknown', checkId: 'unit', role: 'acceptance' }]);
   const g = await fixture(context, 1, undefined, unknown), waiting = (await evaluateConfiguredTask(g.project, g.command, g.options)).evaluation.run;
   expect(waiting.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
-  const accept = (extra: object = {}) => applyRunLifecycle(g.project, { schemaVersion: 1, commandId: `accept-${randomUUID()}`, scopeId: 's', runId: 'r', taskId: 't',
-    action: 'accept', expectedRevision: waiting.revision, ...extra }, g.options);
-  // The SDK without a witnessed terminal (a script, an AI) is refused before any card; nothing is written.
+  const command = (extra: object = {}, revision = waiting.revision) => ({ schemaVersion: 1, commandId: `accept-${randomUUID()}`, scopeId: 's', runId: 'r', taskId: 't',
+    action: 'accept', expectedRevision: revision, ...extra });
+  const accept = (extra: object = {}, options = g.options) => applyConfiguredPersonRunLifecycle(g.project, command(extra), options);
+  const unchanged = async () => expect((await inspectRun(g.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, g.options)).run!.revision).toBe(waiting.revision);
+  // The person entry without a witnessed terminal (a script, an AI) is refused before any card; nothing is written.
   await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
   const witness = vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  // The person entry runs outside this test runner's own agent or CI markers (the refusal under a marker is asserted below).
+  for (const [name, value] of Object.entries(process.env)) if (automationMarker({ [name]: value }, getConfigFieldDefault('cli').agentEnvironment)) vi.stubEnv(name, '');
   try {
+    // Lead 4061-1: the public SDK never accepts it, even at a witnessed terminal; nor does the person entry under an agent marker.
+    await expect(applyRunLifecycle(g.project, command({ attemptId: 'a' }), g.options)).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
+    await expect(accept({ attemptId: 'a' }, { ...g.options, env: { ...g.options.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' } })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
     await expect(accept()).rejects.toMatchObject({ code: 'RUN_DECISION_ATTEMPT_STALE' });
-    expect((await inspectRun(g.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, g.options)).run!.revision).toBe(waiting.revision);
+    // The retained patch is read through its authorized read in the accept call itself: an unreadable patch refuses with no receipt.
+    const unreadable = vi.spyOn(FileArtifactStore.prototype, 'read').mockRejectedValueOnce(new ArtifactError('ARTIFACT_CORRUPT'));
+    try { await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'PATCH_CORRUPT' }); } finally { unreadable.mockRestore(); }
+    await unchanged();
     const accepted = (await accept({ attemptId: 'a' }))!.lifecycle.run;
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).
     expect(accepted.tasks[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown', resultBrief: { evaluation: { verdict: 'accepted-unverified' } } });
@@ -204,11 +215,18 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
       const decision = db.prepare('SELECT record FROM audit_events').all().map(row => JSON.parse(String(row.record)).event).filter(event => event.subject.kind === 'run-lifecycle');
       expect(decision).toEqual([expect.objectContaining({ schemaVersion: 3, subject: expect.objectContaining({ action: 'accept', deciderClass: 'human-tty', attemptId: 'a',
         evidence: 'worker-check-unknown', requiredAssurance: 'peer-session', metAssurance: 'peer-session' }) })]);
+      // The receipt carries the same levels the audit sealed (rechecked at write time).
+      const receipt = db.prepare('SELECT command FROM run_receipts').all().map(row => JSON.parse(String(row.command))).filter(row => row.action === 'accept');
+      expect(receipt).toEqual([expect.objectContaining({ attemptId: 'a', decision: expect.objectContaining({ requiredAssurance: 'peer-session', metAssurance: 'peer-session' }) })]);
     } finally { db.close(); }
-    // Q8: without a retained patch there is no host evidence to show: the task waits for the patch (not ready) and the accept is refused.
+    // Lead 4061-4: without a retained patch the unconfirmed report keeps its reason (its output digest recorded on the decision); the accept is refused
+    // for lack of a usable patch, and a reject fails the task with that same reason.
     const h = await fixture(context, null, undefined, unknown), bare = (await evaluateConfiguredTask(h.project, h.command, h.options)).evaluation.run;
-    expect(bare.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'evaluation-not-ready' } });
-    await expect(applyRunLifecycle(h.project, { schemaVersion: 1, commandId: 'accept-bare', scopeId: 's', runId: 'r', taskId: 't', action: 'accept', attemptId: 'a',
-      expectedRevision: bare.revision }, h.options)).rejects.toMatchObject({ code: 'RUN_DECISION_NOT_READY' });
-  } finally { witness.mockRestore(); }
+    expect(bare.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
+    await expect(applyConfiguredPersonRunLifecycle(h.project, { schemaVersion: 1, commandId: 'accept-bare', scopeId: 's', runId: 'r', taskId: 't', action: 'accept', attemptId: 'a',
+      expectedRevision: bare.revision }, h.options)).rejects.toMatchObject({ code: 'PATCH_UNAVAILABLE' });
+    const rejected = (await applyRunLifecycle(h.project, { schemaVersion: 1, commandId: 'reject-bare', scopeId: 's', runId: 'r', taskId: 't', action: 'reject',
+      expectedRevision: bare.revision }, h.options))!.lifecycle.run;
+    expect(rejected.tasks[0]).toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' });
+  } finally { witness.mockRestore(); vi.unstubAllEnvs(); }
 });

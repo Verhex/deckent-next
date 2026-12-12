@@ -1,10 +1,14 @@
-import { DeckentError, ErrorRegistry, resolveLocale, type ConfigLoadOptions, type IntegrityAuthority } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, automationMarker, resolveLocale, type ConfigLoadOptions, type IntegrityAuthority } from '#platform/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, openSqliteApprovalStore, openLocalIntegrityAuthority, openSqliteInventoryReader, type SqliteInventoryReader } from '#adapters/index.js';
 import { verifiedPrincipal, RunDecisionApprovalBroker, AuditApplication, DispatchPolicyAuthorization, RunLifecycleApplication, runLifecycleCommandSchema, runProgressionParkCommandSchema, runSafetyHoldOnceSchema, RunPolicyAuthorization, projectRunView, runQuerySchema, type RunQuery } from '#engine/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
+import { previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 export const applyConfiguredRunLifecycle = (root: string, command: unknown, options: ConfigLoadOptions = {}, binding?: string) => applyLifecycle(root, command, options, false, binding);
+/** Owner 266: only the person surfaces that show the retained patch and ask before the write (task accept, the bare menu, the terminal /runs card)
+ * wire this entry; the public SDK and MCP keep the one above, which refuses the accept of an unconfirmed worker check. */
+export const applyConfiguredPersonRunLifecycle = (root: string, command: unknown, options: ConfigLoadOptions = {}, binding?: string) => applyLifecycle(root, command, options, false, binding, true);
 export const parkConfiguredRunProgression = (root: string, command: unknown, options: ConfigLoadOptions = {}) => applyLifecycle(root, command, options, 'park');
 export const advanceConfiguredRunLifecycle = (root: string, query: RunQuery, options: ConfigLoadOptions = {}) => applyLifecycle(root, query, options, true);
 /** S6R-3: the Nervous broker's safety hold (source bound here, never by a caller; not exported to any surface). */
@@ -13,7 +17,7 @@ export const holdConfiguredRunForNervous = (root: string, command: unknown, opti
 const controlOnly = new Proxy({} as ConstructorParameters<typeof RunDecisionApprovalBroker>[0] & IntegrityAuthority, {
   get() { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); },
 });
-async function applyLifecycle(projectRoot: string, input: unknown, options: ConfigLoadOptions, maintain: boolean | 'park' | 'nervous', selected?: string) {
+async function applyLifecycle(projectRoot: string, input: unknown, options: ConfigLoadOptions, maintain: boolean | 'park' | 'nervous', selected?: string, person = false) {
   try {
     const command = maintain === 'park' ? runProgressionParkCommandSchema.parse(input) : maintain === 'nervous' ? runSafetyHoldOnceSchema.parse(input) : maintain ? runQuerySchema.parse(input) : runLifecycleCommandSchema.parse(input);
     const control = !maintain && 'action' in command && (command.action === 'hold' || command.action === 'resume'), channel = control ? localPrincipalChannel() : undefined;
@@ -38,14 +42,26 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
       const approvals = maintain || control ? null : openSqliteApprovalStore(await path(), config.storage.sqlite);
       const peer = localPrincipalPeer();
       const decisions = maintain ? undefined : new RunDecisionApprovalBroker(approvals?.store ?? controlOnly, integrity ?? controlOnly, source,
-        () => channel ? Promise.resolve(false) : attestLocalInteractiveTerminal(peer?.pid, peer?.uid), Date.now, config.approvals.requestTtlMs, config.approvals.requestTtlMs, resolveLocale(undefined, options.env ?? process.env, config.language));
+        // Owner 266: the accept of an unconfirmed worker check (its bound attempt given) needs the person entry outside agent and CI markers, and reads
+        // that attempt's retained patch through its own authorized read in this call, again at write time; an unreadable patch refuses, nothing is written.
+        async (_principal, accept) => {
+          if (channel) return false;
+          if (accept !== undefined) {
+            const agents = config.cli.agentEnvironment;
+            if (!person || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents)) return false;
+            if (accept === null) throw ErrorRegistry.createError('RUN_DECISION_NOT_READY');
+            await previewConfiguredWorkspacePatch(projectRoot, accept, options);
+          }
+          return attestLocalInteractiveTerminal(peer?.pid, peer?.uid);
+        }, Date.now, config.approvals.requestTtlMs, config.approvals.requestTtlMs, resolveLocale(undefined, options.env ?? process.env, config.language));
       try {
       const policy = new DispatchPolicyAuthorization(source);
       const app = new RunLifecycleApplication({ loadRun: async (scope, run) => (await reader()).loadRun(scope, run), hasTaskEvaluation: async (identity, revision) => (await reader()).hasTaskEvaluation(identity, revision),
         loadRunReceipt: async (scope, commandId) => (await reader()).loadRunReceipt(scope, commandId),
         async commitRunLifecycle(write, audit, recheck) {
           const commit = async () => {
-            const admitted = control ? await boundContext() : initial;
+            // A control and the accept of an unconfirmed worker check (both rechecked) re-read the policy in force under its lock.
+            const admitted = control ? await boundContext() : recheck ? await loadContext() : initial;
             if (recheck) write = await recheck(admitted.document);
             if (control) {
               await admitted.admitWrite();
@@ -54,7 +70,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
             const writer = await openConfiguredLedger(admitted, { migration: 'forbid' });
             try { return await writer.commitRunLifecycle(write, audit); } finally { writer.close(); }
           };
-          if (!channel) return commit();
+          if (!channel && !recheck) return commit();
           let entered = false;
           return withLayoutPolicyWriteLock(layout, () => { entered = true; return commit(); }).catch((error: unknown) => {
             throw entered || error instanceof DeckentError ? error : ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: error });
