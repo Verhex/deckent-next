@@ -79,8 +79,10 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
   };
   const { installation, project } = await accessIdentities(access);
   const installationId = installation.status === 'available' ? installation.value.installationId : null; const projectId = project.status === 'available' ? project.value.projectId : null;
-  return Object.freeze({ config, layout, installationLayout: installationContext.installationLayout, ownerUid, document, principal, projectId, installationId, identity: Object.freeze({ installation, project }),
-    runControlBinding: () => `${controlLocation(config)}:${bindingDigest([installationId, projectId, principal.id, principal.issuer, principal.subject, principal.assurance])}`,
+  // The ledger file read here (dev:ino; null when none): a ledger replaced at the same path is another target (owner 266).
+  const ledgerFile = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']).then(ledgerFileIdentity, () => null);
+  return Object.freeze({ config, layout, installationLayout: installationContext.installationLayout, ownerUid, document, principal, projectId, installationId, identity: Object.freeze({ installation, project }), ledgerFile,
+    runControlBinding: () => `${controlLocation(config)}:${bindingDigest([installationId, projectId, principal.id, principal.issuer, principal.subject, principal.assurance, ledgerFile])}`,
     // Complete write admission on this context's layout, company, policy and principal.
     async admitWrite() { await accessIdentities('write'); },
     path: () => inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']), async location() { return approvalLocation(config, principal, await this.path()); } });

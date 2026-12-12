@@ -42,7 +42,7 @@ async function fixture(snapshot: RunSnapshot) {
   const db = new DatabaseSync(path);
   try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(snapshot.revision, JSON.stringify(snapshot), 's', 'r'); } finally { db.close(); }
   const approvals = openSqliteApprovalStore(path, options); closers.push(() => approvals.close());
-  let person = human, witness = true, delegated = false, inspect = true, controls = true;
+  let person = human, witness = true, delegated = false, inspect = true, controls = true, clock = 100, lockedAt: number | undefined;
   const sequence: string[] = [];
   // `delegate()` adds the explicit `run-decision resume` cell (the strongest AI policy there is).
   const source = { async load() {
@@ -57,13 +57,14 @@ async function fixture(snapshot: RunSnapshot) {
   const ports: RunLifecycleStore = {
     loadRun(...args) { sequence.push('run'); return store.loadRun(...args); },
     loadRunReceipt(...args) { sequence.push('receipt'); return store.loadRunReceipt(...args); },
-    commitRunLifecycle(...args) { sequence.push('commit'); return store.commitRunLifecycle(...args); },
+    // The policy lock is waited for before the writer: `lockedAt` is the time once it is held.
+    commitRunLifecycle(...args) { sequence.push('commit'); clock = lockedAt ?? clock; return store.commitRunLifecycle(...args); },
   };
   const policy = new RunPolicyAuthorization(source);
   const lifecycle = new RunLifecycleApplication(ports, verifier,
     { authorize(action, ...args) { sequence.push(action); return policy.authorize(action, ...args); } },
     { authorize: (identity, principal) => new DispatchPolicyAuthorization(source).authorizeIdentity('evaluate', identity, principal) },
-    audit => ({ record(event) { audits.push(event); return new AuditApplication(audit, integrity).record(event); } }), () => 100, 1000, 'p',
+    audit => ({ record(event) { audits.push(event); return new AuditApplication(audit, integrity).record(event); } }), () => clock, 1000, 'p',
     { authorize(...args) { sequence.push('decision'); return broker.authorize(...args); } });
   const raw = () => { const read = new DatabaseSync(path, { readOnly: true }); try { return String(read.prepare('SELECT snapshot FROM runs WHERE run_id=?').get('r')!.snapshot); } finally { read.close(); } };
   const read = async () => (await store.loadRun('s', 'r'))!;
@@ -74,7 +75,7 @@ async function fixture(snapshot: RunSnapshot) {
   };
   return { lifecycle, store, audits, raw, read, durable, sequence, integrity,
     as(value: VerifiedPrincipal, tty = true) { person = value; witness = tty; }, delegate(enabled = true) { delegated = enabled; },
-    noInspect() { inspect = false; }, denyControl() { controls = false; } };
+    noInspect() { inspect = false; }, denyControl() { controls = false; }, locks(at: number) { clock = 100; lockedAt = at; } };
 }
 
 it('checks exact-target inspect before disclosing a stale MCP revision and never calls commit', async () => {
@@ -146,7 +147,9 @@ it('MCP hold and delegated resume succeed without inspect, and legacy replay ret
   const f = await fixture(baseRun()); f.as(ai); f.noInspect(); f.delegate();
   const execute = (input: unknown) => { f.sequence.length = 0; return f.lifecycle.execute(input, undefined, 'mcp'); };
   const sequence = (action: string) => ['authenticate', action, 'policy', 'run', 'receipt', 'decision', 'policy'];
-  const held = await execute(command('hold', 0, { holdReason: 'Release window' }));
+  // Lead 4077-2: a control's time is read by the ledger at the write: a hold that waited for the policy lock starts then and its audit says so.
+  f.locks(300); const held = await execute(command('hold', 0, { holdReason: 'Release window' }));
+  expect(held.snapshot.state).toMatchObject({ kind: 'parked', since: 300, deadline: 1300 }); expect(f.audits.at(-1)).toMatchObject({ atMs: 300 });
   expect(f.sequence).toEqual([...sequence('cancel'), 'commit']);
   expect(JSON.parse(held.command).decision).toEqual({ schemaVersion: 1, deciderClass: 'ai-policy', step: 'operator-control',
     policyRevision: 'p', ruleId: 'run-reserve-cancel-ai' });
@@ -155,6 +158,11 @@ it('MCP hold and delegated resume succeed without inspect, and legacy replay ret
   expect(JSON.parse(resumed.command).decision).toEqual({ schemaVersion: 1, deciderClass: 'ai-policy', step: 'human-step',
     policyRevision: 'p', ruleId: 'run-decision-resume-close-ai' });
 
+  // A resume that waited for the lock past the hold's deadline is not an early resume: the Run is not running again, and the audit has that time.
+  const late = await fixture(baseRun()); late.as(ai); late.noInspect(); late.delegate(); late.locks(300);
+  const lateHeld = await late.lifecycle.execute(command('hold', 0, { holdReason: 'Release window' }), undefined, 'mcp'); late.locks(1300);
+  const lateResumed = await late.lifecycle.execute(command('resume', lateHeld.snapshot.revision), undefined, 'mcp');
+  expect(lateResumed.snapshot.state).toEqual({ kind: 'terminal', outcome: 'failed', reason: 'park-timeout' }); expect(late.audits.at(-1)).toMatchObject({ atMs: 1300, subject: { action: 'resume' } });
   const safety = await f.lifecycle.holdFrom('auditor', { schemaVersion: 1, scopeId: 's', runId: 'r', expectedRevision: resumed.snapshot.revision,
     holdReason: 'Safety check', commandId: 'auditor' });
   const safetyBaseline = f.durable();

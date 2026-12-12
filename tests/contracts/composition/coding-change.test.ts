@@ -1,4 +1,4 @@
-import { cp, mkdtemp, mkdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
+import { copyFile, cp, mkdtemp, mkdir, readFile, rename, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -241,6 +241,21 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     const raw = new DatabaseSync(g.path), record = String(raw.prepare('SELECT record FROM dispatches').get()!.record), swap = (value: string) => raw.prepare('UPDATE dispatches SET record=?').run(value);
     try { swap(JSON.stringify({ ...JSON.parse(record), patch: other })); await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); }
     finally { swap(record); raw.close(); }
+    await unchanged();
+    // Lead 4077-1: after the last patch read and before the writer opens, the ledger at the same path is replaced by a consistent copy (same
+    // identities, Run and revision, another retained patch): the write transaction refuses on its file and on the shown patch; the copy is untouched.
+    const ledger = g.path, staged = `${ledger}.staged`, original = `${ledger}.original`, sealed = (path: string) => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try { return [db.prepare('SELECT revision FROM runs').get(), db.prepare("SELECT count(*) AS n FROM run_receipts WHERE command LIKE '%\"accept\"%'").get(), db.prepare('SELECT count(*) AS n FROM audit_events').get()]; }
+      finally { db.close(); }
+    };
+    const checkpoint = new DatabaseSync(ledger); checkpoint.exec('PRAGMA wal_checkpoint(TRUNCATE)'); checkpoint.close(); await copyFile(ledger, staged);
+    const replica = new DatabaseSync(staged); replica.prepare('UPDATE dispatches SET record=?').run(JSON.stringify({ ...JSON.parse(record), patch: other })); replica.close();
+    const baseline = sealed(staged); let reads = 0;
+    const replaced = vi.spyOn(FileArtifactStore.prototype, 'read').mockImplementation(async function (this: FileArtifactStore, ...args) {
+      const bytes = await read.apply(this, args); if (++reads === 2) { await rename(ledger, original); await rename(staged, ledger); } return bytes; }); // the second read is the write-time one
+    try { await expect(accept({ attemptId: 'a' }, g.options, seen)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); expect(reads).toBe(2); expect(sealed(ledger)).toEqual(baseline); }
+    finally { replaced.mockRestore(); await rename(original, ledger); }
     await unchanged();
     const accepted = (await accept({ attemptId: 'a' }))!.lifecycle.run;
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).

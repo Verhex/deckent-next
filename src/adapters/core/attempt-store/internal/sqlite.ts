@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { readRunResourceCapacity } from '#adapters/core/sqlite-model-invocation/index.js';
 import { readEnvironmentProbeHolds, commitEnvironmentProbeSettlement, writeEnvironmentProbeCustody, releaseEnvironmentProbeCustody, type EnvironmentProbeHold, quotaHeldTasks, readAcceptedOperationSettlements, openLedgerStore, sqliteFailure, ledgerTransaction, decodeStored, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { loadQuotaReleasePools, releaseQuota } from '#adapters/core/quota-control-store/index.js';
@@ -32,7 +33,7 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   }
   setRunAdmissionFilter(admission: import('#engine/index.js').RunAdmissionFilter) { this.admission = admission; }
   async loadTargetQueueVerification(scopeId: string, runId: string) { return new SqliteTargetQueue(this.db).forVerification(scopeId, runId); }
-  constructor(path: string, options: SqliteLedgerOptions, private readonly lifecycleTiming: { now: () => number; timeoutMs: number }, migration: 'allow' | 'forbid' = 'allow', private readonly profiles?: SupervisorProfileValidator) {
+  constructor(private readonly path: string, options: SqliteLedgerOptions, private readonly lifecycleTiming: { now: () => number; timeoutMs: number }, migration: 'allow' | 'forbid' = 'allow', private readonly profiles?: SupervisorProfileValidator) {
     this.db = openLedgerStore(path, options, 'write', migration, this.profiles);
   }
   async loadQuotaReleasePools(write: Omit<import('#engine/index.js').QuotaReleaseWrite, 'authorizedPoolIds'>) { return loadQuotaReleasePools(this.db, write); }
@@ -77,8 +78,10 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async fenceLostDispatch(...args: Parameters<import('#engine/index.js').LostDispatchStore['fenceLostDispatch']>) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).fenceLostDispatch(...args); }
   async cancelRun(input: RunCancellation) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).cancelRun(input); }
   async commitRunLifecycle(input: import('#engine/index.js').RunLifecycleWrite,
-    audit?: (store: import('#engine/index.js').AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, _recheck?: unknown, clock?: () => number) {
-    return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).commitRunLifecycle(input, audit, clock);
+    audit?: (store: import('#engine/index.js').AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, _recheck?: unknown, clock?: () => number,
+    file?: string | null) { // `file`: the ledger file (dev:ino) the caller's binding was read from, checked holding the write lock
+    const same = file === undefined ? undefined : () => { const { dev, ino } = lstatSync(this.path, { bigint: true, throwIfNoEntry: false }) ?? {}; return file !== null && `${dev}:${ino}` === file; };
+    return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).commitRunLifecycle(input, audit, clock, same);
   }
   async createExecutionPool(input: ExecutionPool) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).createExecutionPool(input); }
   // K5 typed pool hold (ledger v44): status read, the one hold/resume writer, and a refusal's audit event.

@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
+import { ledgerFileIdentity, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
 import { AuditApplication, type AuditStore, type RunLifecycleWrite } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { type RunSnapshot, runSnapshotSchema } from '#domain/index.js';
@@ -114,12 +114,21 @@ it('refuses agent/workload decisions and unaudited acceptance at the durable bou
   const person = { schemaVersion: 1, deciderClass: 'human-tty', policyRevision: 'policy' } as const, audited = () => undefined;
   for (const [extra, code] of [[{ actor: { ...actor, assurance: 'workload-verified' }, decision: { ...person, deciderClass: 'ai-policy', ruleId: 'cell' } }, 'TASK_ACCEPT_PERSON_REQUIRED'],
     [{ decision: { ...person, deciderClass: 'ai-policy', approvalId: 'card' } }, 'TASK_ACCEPT_PERSON_REQUIRED'], [{ decision: person }, 'RUN_DECISION_ATTEMPT_STALE'],
-    [{ decision: person, attemptId: 'older-attempt' }, 'RUN_DECISION_ATTEMPT_STALE'], [{ decision: person, attemptId: 'attempt' }, 'RUN_DECISION_NOT_READY']] as const) {
+    [{ decision: person, attemptId: 'older-attempt' }, 'RUN_DECISION_ATTEMPT_STALE'], [{ decision: person, attemptId: 'attempt' }, 'RUN_DECISION_NOT_READY'],
+    // Lead 4077-1: a person's accept names the patch it was shown; the attempt's retained patch is compared with it holding the write lock.
+    [{ decision: person, attemptId: 'attempt', shownPatch: 'f'.repeat(64) }, 'RUN_CONTROL_BINDING_CHANGED']] as const) {
     await expect(f.store.commitRunLifecycle({ ...write, ...extra }, audited)).rejects.toMatchObject({ code });
   }
   expect((await f.store.loadRun('s', 'r'))!.progress[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
-  expect((await f.store.commitRunLifecycle(f.write('reject', { taskId: 'task', expectedRevision: 1, attemptId: 'attempt', decision: { ...person, deciderClass: 'ai-policy', approvalId: 'card' } }), audited)).snapshot.progress[0])
-    .toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' });
+  const reject = f.write('reject', { taskId: 'task', expectedRevision: 1, attemptId: 'attempt', decision: { ...person, deciderClass: 'ai-policy', approvalId: 'card' } });
+  const file = await ledgerFileIdentity(f.path), checkpoint = new DatabaseSync(f.path); checkpoint.exec('PRAGMA wal_checkpoint(TRUNCATE)'); checkpoint.close(); await copyFile(f.path, `${f.path}.copy`);
+  expect((await f.store.commitRunLifecycle(reject, audited)).snapshot.progress[0]).toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' });
+  // ...and the write is made only in the ledger file the caller's binding was read from: a copy put at the same path before the writer opened
+  // refuses, and stays as it was.
+  stores.splice(stores.indexOf(f.store), 1)[0]!.close(); await rename(`${f.path}.copy`, f.path);
+  const copy = await openSqliteAttemptStore(f.path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }); stores.push(copy);
+  await expect(copy.commitRunLifecycle(reject, audited, undefined, undefined, file)).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' });
+  expect((await copy.loadRun('s', 'r'))!).toMatchObject({ revision: 1, progress: [{ phase: 'awaiting-decision' }] }); expect(await copy.loadRunReceipt('s', 'reject')).toBeNull();
 });
 
 

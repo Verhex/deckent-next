@@ -74,7 +74,9 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
               integrity = await openLocalIntegrityAuthority(admitted.layout, admitted.config.approvals.keyFile, true);
             }
             const writer = await openConfiguredLedger(admitted, { migration: 'forbid' });
-            try { return await writer.commitRunLifecycle(write, audit, undefined, clock); } finally { writer.close(); }
+            // The person's accept carries the shown patch digest and its target's ledger file into the transaction, which checks both under the write lock.
+            const person = shown && write.action === 'accept' ? { ...write, shownPatch: shown.patch } : write;
+            try { return await writer.commitRunLifecycle(person, audit, undefined, clock, shown ? admitted.ledgerFile : undefined); } finally { writer.close(); }
           };
           if (!channel && !recheck) return commit();
           let entered = false;

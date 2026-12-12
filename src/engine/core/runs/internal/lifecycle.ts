@@ -37,7 +37,7 @@ export type RunLifecycleCommand = z.infer<typeof runLifecycleCommandSchema>;
 /** Trusted, freshly authenticated application-to-ledger transition. */
 export const runLifecycleWriteSchema = base.extend({ action: z.enum(['close', 'resume', 'hold', 'answer', 'expire', 'park-task', 'park-progression', 'accept', 'reject', 'quota-answer']),
   holdReason: holdReason.optional(), holdSource: safetyHoldSourceSchema.optional(), answer: answer.optional(), failureCode: identitySchema.optional(),
-  ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'worker-check-unknown']).optional(),
+  ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), shownPatch: z.string().regex(/^[a-f0-9]{64}$/).optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'worker-check-unknown']).optional(),
   actor: z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema,
     assurance: z.enum(['os-user', 'token-verified', 'workload-verified']) }),
   decision: z.strictObject({ schemaVersion: z.literal(1), deciderClass: deciderClassSchema, policyRevision: identitySchema,
@@ -46,7 +46,7 @@ export const runLifecycleWriteSchema = base.extend({ action: z.enum(['close', 'r
 }).strict().superRefine((value, context) => {
   if ((['accept', 'reject', 'answer', 'park-task'].includes(value.action) !== (value.taskId !== undefined))
     || ((value.action === 'hold') !== (value.holdReason !== undefined)) || (value.holdSource !== undefined && value.action !== 'hold') || ((value.action === 'answer') !== (value.answer !== undefined))
-    || ((value.action === 'park-progression') !== (value.failureCode !== undefined)) || (value.attemptId !== undefined && !['accept', 'reject'].includes(value.action))
+    || ((value.action === 'park-progression') !== (value.failureCode !== undefined)) || (value.attemptId !== undefined && !['accept', 'reject'].includes(value.action)) || (value.shownPatch !== undefined && value.action !== 'accept')
     || ((value.action === 'park-task') !== (value.reason !== undefined)) || quotaAnswerShapeInvalid(value)) context.addIssue({ code: z.ZodIssueCode.custom, message: 'RUN_INVALID' });
 });
 export type RunLifecycleWrite = z.infer<typeof runLifecycleWriteSchema>;
@@ -228,7 +228,7 @@ export class RunLifecycleApplication {
             ...(cause && decision?.requiredAssurance && decision.metAssurance ? { requiredAssurance: decision.requiredAssurance, metAssurance: decision.metAssurance } : {}), evidence: cause ?? (command.action === 'accept' ? 'model-unverified' as const : null) };
         this.recorder(store).record({ schemaVersion: auditEventVersion(subject), eventId: randomUUID(), scopeId: command.scopeId,
           principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision: decision?.policyRevision ?? this.policyRevision, atMs: at, subject });
-      }, recheck, command.action === 'accept' || command.action === 'reject' ? () => counterSchema.parse(this.now()) : undefined); // a decision's time: at the write
+      }, recheck, () => counterSchema.parse(this.now())); // a decision's or control's time: read by the ledger at the write
     } catch (error) {
       if (control && (error instanceof RunLifecycleError && ['RUN_NOT_FOUND', 'RUN_HOLD_PERSON_REQUIRED', 'TASK_DECISION_HUMAN_REQUIRED'].includes(error.code)
         || error instanceof RunError && ['RUN_REVISION_CONFLICT', 'RUN_PARKED', 'RUN_TERMINAL', 'RUN_NOT_PARKED', 'RUN_DECISION_NOT_READY'].includes(error.code)

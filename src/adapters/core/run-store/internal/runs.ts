@@ -159,7 +159,8 @@ export class SqliteRunJournal {
   }
   /** Decision, CAS snapshot, replay receipt and the sealed audit event share one transaction. `clock` (a decision's time) is read only inside it,
    * holding the ledger's write lock, so a deadline that passed while the writer waited for the lock refuses; the audit records that same time. */
-  async commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, clock?: () => number): Promise<RunReceipt> {
+  async commitRunLifecycle(input: RunLifecycleWrite, audit?: (store: AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, clock?: () => number,
+    sameFile?: () => boolean): Promise<RunReceipt> {
     const parsed = runLifecycleWriteSchema.parse(input), command = JSON.stringify({ operation: 'run-lifecycle', ...parsed });
     const { scopeId, runId, commandId, expectedRevision, now } = parsed;
     const matches = (prior: string) => matchRunLifecycleCommand(prior, command);
@@ -173,6 +174,8 @@ export class SqliteRunJournal {
       if (!due) return Object.freeze({ commandId, command, snapshot: current });
     }
     return ledgerTransaction(this.db, () => {
+      // Owner 266: the person's accept writes only to the ledger file its shown target was read from (another file at this path refuses).
+      if (sameFile && !sameFile()) throw new RunStoreError('RUN_CONTROL_BINDING_CHANGED');
       const replay = this.receipt(scopeId, runId, commandId, command, prior => {
         try { return matches(prior); } catch { throw new RunStoreError('RUN_STORE_CORRUPT'); }
       }); if (replay) return replay;
@@ -183,6 +186,8 @@ export class SqliteRunJournal {
       const binding = current.bindings.find(value => value.identity.taskId === parsed.taskId);
       let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {
+        // ...and only while that attempt's retained patch is still the one the person was shown.
+        if (parsed.shownPatch !== undefined && readRunBoundDispatch(this.db, binding.identity).dispatch?.patch?.digest !== parsed.shownPatch) throw new RunStoreError('RUN_CONTROL_BINDING_CHANGED');
         const evaluation = readTaskHandoffEvaluation(this.db, binding.identity);
         if (evaluation && bindOperationEvidenceUse(this.db, current, evaluation).criteria.some(row => row.reason === 'OPERATION_EVIDENCE_OTHER_RUN')) throw new TaskEvaluationError('OPERATION_EVIDENCE_OTHER_RUN');
         // Owner 266: the host evidence is this attempt's own retained patch, the one its evaluation recorded (logs and output never qualify).
