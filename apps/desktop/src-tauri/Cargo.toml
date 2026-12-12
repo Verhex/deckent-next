@@ -1,0 +1,23 @@
+[package]
+name = "deckent-desktop"
+version = "0.1.0"
+description = "deckent Desktop: a window on the installed deckent runtime service"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "deckent_desktop_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+# tauri and tauri-build move together: tauri 2.12.7 requires tauri-build ^2.7.6 (released the same day); Cargo.lock is committed.
+tauri-build = { version = "~2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "~2.12.7", features = [] }
+# Test-only embedded WebDriver server (127.0.0.1:4445, no authentication): compiled, registered and granted only with `--features e2e`.
+tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
+
+[features]
+e2e = ["dep:tauri-plugin-wdio-webdriver"]

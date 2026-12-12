@@ -1032,6 +1032,7 @@ Full per-area text:
 
 - Public API is `index.ts`; everything else is internal.
 - Every configured text source file ≤ 1,600 lines (eslint + lint-arch; 800 design target), functions ≤ 150 lines (warning).
+  Generated files are not counted: lockfiles (`package-lock.json`, `Cargo.lock`) and an app's Tauri output (`apps/*/src-tauri/gen`, `target`).
 - Package line budgets and the total budget live in `arch.json` (`budgets`); growth past a budget is a
   design decision, not a lint fix.
 - lint-arch geliştirme kapıları (ARCH-GUARDS, 2026-10-06): src-boundary, test-host-import, host-word, host-path (2026-10-18), slug-cap, tier-direction, tier-budget, effect-flow; `arch.json guards`, `budgets.tierLines`, `literals.allowUnits`; ayrıntı [platform-and-layers](.deckent/docs/architecture/modules/platform-and-layers.md).

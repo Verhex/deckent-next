@@ -28,6 +28,34 @@ Check `node --version` and `npm --version` before installing dependencies. Ubunt
 An `EBADENGINE` message means the active Node does not meet [package.json](package.json): upgrade to a supported
 version, open a new terminal, check it again and rerun `npm ci` in the existing clone.
 
+### Desktop prerequisites
+
+Only for changes under [apps/desktop](apps/desktop) (Tauri 2 + React + Vite; Linux first). The root package, its lock and the
+npm package do not include it, and core work never needs these tools.
+
+| Requirement | Why it is needed |
+|---|---|
+| Rust stable through rustup (1.92 or newer) | Builds the Tauri app; `src-tauri/Cargo.lock` is committed, so use `--locked`. |
+| WebKitGTK and GTK development packages | On Debian/Ubuntu: `libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` ([Tauri prerequisites](https://tauri.app/start/prerequisites/)). |
+| A display | The window and its smoke test need one; on a headless machine run them under `xvfb-run` (package `xvfb`). |
+| Node.js 24.22.1+ or 26.12.1+ | The test client (`webdriverio`) sets this floor; see [apps/desktop/package.json](apps/desktop/package.json). |
+
+Install and check inside `apps/desktop` only (it has its own `package.json` and lock):
+
+```sh
+cd apps/desktop
+npm ci
+npm run test:rust                       # the Rust service client's own tests
+npm run build:release && npm run build:e2e
+xvfb-run -a npm run check:release       # no WebDriver plugin, no e2e capability, no TCP listener in the release build
+npm --prefix ../.. run build            # the smoke starts a disposable service from this checkout's build
+xvfb-run -a npm run e2e                 # one embedded-WebDriver walk against that disposable service
+```
+
+The embedded WebDriver plugin (an unauthenticated server on 127.0.0.1:4445) exists only in builds made with
+`--features e2e`; never ship one. The window talks to the service only through Rust: start it with
+`DECKENT_RUNTIME_ENDPOINT` set to the socket path `deckent runtime describe` shows.
+
 ## A 30-minute quickstart
 
 Use the first half hour to install, build and run one test. This is a suggested session plan,
