@@ -235,6 +235,35 @@ it('accept: the revision is read before the card; declining writes nothing; a st
     expect(writes).toHaveLength(2);
     expect(result.code).toBe(1);
   } finally { ask.mockRestore(); }
+  // Owner 266 (rows 3, 10): an unconfirmed worker check. The menu shows the retained patch before every question, names why it waits and who
+  // alone can accept, and binds the attempt it showed; the result says the person accepted, the check stayed unconfirmed, and the model evidence.
+  const unknown = { reason: 'worker-check-unknown', deadline: 1, since: 0 }, shown: string[] = [], bound: { attemptId?: string }[] = [];
+  const unchecked = { async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'awaiting-decision', decision: unknown, resultBrief: brief('none') }], { state: { kind: 'running' }, revision: 9 }) }; },
+    async applyRunLifecycle(_root: string, command: { attemptId?: string; commandId: string }) { bound.push(command);
+      return { schemaVersion: 1, layout: {}, lifecycle: { schemaVersion: 1, commandId: command.commandId, run: view([{ phase: 'accepted', acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }]) } }; } };
+  const person = scripted(['accept', 'yes', 'exit']), said: string[] = [];
+  await taskMenu(unchecked as never, ioFor(person.ask, said, { show: async (action: string) => { shown.push(`${action}@${person.cards.length}`); } }) as never, target);
+  expect(shown).toEqual(['patch-preview@1']); expect(bound).toMatchObject([{ attemptId: 'att', action: 'accept', expectedRevision: 9 }]);
+  expect(person.cards[1]!.body).toEqual(expect.arrayContaining(['The worker could not confirm its acceptance check. Above is the retained patch of attempt att; accept only if it is the work you asked for.',
+    'Only you can accept this, at this terminal: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.']));
+  expect(said).toContain('Accepted by you; the worker could not confirm its check; model evidence verified');
+  // `deckent task accept`: a pipe or agent is refused before any write; at a terminal the bound attempt's patch is printed in the same command, then
+  // the person is asked; a different --attempt is stale before anything is shown; declining writes nothing.
+  const root = await project(), identity = { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', layoutRevision: 'l', generation: 1 };
+  const cli = { ...unchecked, async inspectInventory() { return { page: { entries: [{ identity }], nextAfter: null } }; }, async previewWorkspacePatch() { return patchResult('ok();\nnew();\n'); }, renderUnifiedDiff: unifiedDiff };
+  const accept = ['task', 'accept', '--scope', 's', '--run', LONG, '--task', 't', '--command-id', 'c', '--expected-revision', '9'];
+  const piped = await run([...accept, '--json'], cli, root);
+  expect(JSON.parse(piped.err)).toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' }); expect(bound).toHaveLength(1);
+  const tty = { stdin: { isTTY: true }, stdout: { isTTY: true, write(value: string) { out.push(value); return true; } } }, out: string[] = [];
+  const confirm = vi.spyOn(human, 'askCliCard').mockResolvedValueOnce('no').mockResolvedValueOnce('yes');
+  try {
+    expect((await run([...accept, '--attempt', 'older'], { ...cli, ...tty }, root)).err).toContain('RUN_DECISION_ATTEMPT_STALE'); expect(out).toEqual([]);
+    expect((await run(accept, { ...cli, ...tty }, root)).code).toBe(1); expect(bound).toHaveLength(1);
+    expect(out.join('')).toContain('src/a.ts | +1 -1'); expect(confirm.mock.calls[0]![0]).toMatchObject({ body: expect.arrayContaining([expect.stringContaining('attempt att')]) });
+    out.length = 0; expect((await run([...accept, '--patch', '--lang', 'tr'], { ...cli, ...tty }, root)).code).toBe(0);
+    expect(out.join('')).toContain('+new();'); expect(bound.at(-1)).toMatchObject({ attemptId: 'att', commandId: 'c' });
+    expect(out.join('')).toContain('Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı');
+  } finally { confirm.mockRestore(); }
 });
 
 function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[];

@@ -11,7 +11,7 @@ const UNREACHABLE = new Set(['OPERATION_EVIDENCE_UNAVAILABLE', 'OPERATION_COMPEN
  * S8-1b `failure-cause` v1 (S8-DESIGN §4 fold B): why a system-decided task failed, from the sealed evaluation and the dispatch record only, in one
  * fixed precedence: an operator cancel; a stall, no clean exit (no terminal, a signal, an interruption, a non-zero exit) or an unreachable evidence
  * source → infra; a model substitution or mismatch → model; an invalid handoff → dependency; an installed evaluator's fail → criteria-failed; the
- * worker's own report (not passed, missing, invalid, oversized) → worker-report-failed, its acceptance checks not run → infra; else unattributed.
+ * worker's own report (not passed, unconfirmed, missing, invalid, oversized) → worker-report-failed, its acceptance checks not run → infra; else unattributed.
  */
 function deriveFailureCause(evaluation: TaskEvaluation, dispatch: TaskEvaluationCommit['dispatch']): FailureCause {
   const end = dispatch.terminal, report = evaluation.report;
@@ -23,7 +23,7 @@ function deriveFailureCause(evaluation: TaskEvaluation, dispatch: TaskEvaluation
   if (failed.some(row => row.reason !== undefined && UNREACHABLE.has(row.reason))) return 'infra';
   if (failed.length) return 'criteria-failed';
   if (report?.acceptanceChecks === 'not-run') return 'infra';
-  if (report && (report.acceptanceChecks === 'not-passed' || ['missing', 'invalid', 'oversized'].includes(report.status))) return 'worker-report-failed';
+  if (report && (report.acceptanceChecks === 'not-passed' || report.acceptanceChecks === 'unknown' || ['missing', 'invalid', 'oversized'].includes(report.status))) return 'worker-report-failed';
   return 'unattributed';
 }
 

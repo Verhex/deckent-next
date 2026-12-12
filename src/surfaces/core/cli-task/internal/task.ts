@@ -2,7 +2,7 @@ import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
 import { withGitDeliveryPermission } from '#surfaces/core/delivery-port/index.js';
 import { queueCommand } from '#surfaces/core/delivery-queue/index.js';
 import { inspectTask, phaseWord } from './task-inspect.js';
-import { groupedTaskActions, pickTaskTarget, taskDecisionStatus, taskFromDecisionReceipt, taskMenu, type TaskMenuIo } from './task-menu.js';
+import { acceptsUncheckedTask, groupedTaskActions, pickTaskTarget, taskDecisionStatus, taskFromDecisionReceipt, taskMenu, uncheckedAcceptLines, type TaskMenuIo } from './task-menu.js';
 import { cliUsage, commandLocale, hasCliAction } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode, listRunIds, matchIdPrefix, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { isCodedError, ErrorRegistry, EXIT_CODES, emit, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
@@ -31,7 +31,7 @@ function scopeLine(scope: PatchScope, locale: Locale) {
 }
 import type { TaskCommandContext } from './context.js';
 import { patchStat, resolveLatestAttempt, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
-import { notAcceptedLabel, notAcceptedNextStep, renderWorkerTranscript } from '#surfaces/core/monitor/index.js';
+import { acceptedLabel, notAcceptedLabel, notAcceptedNextStep, renderWorkerTranscript } from '#surfaces/core/monitor/index.js';
 /**
  * SEC-5S F1: a worker-written file body reaches the owner's terminal only through `terminalSafeText`, line by line. A carriage return
  * inside a line, which would have overwritten it, becomes a visible continuation that keeps the diff marker (' ', '-', '+') of the
@@ -65,20 +65,35 @@ async function fillDelivered(values: Map<string, string>, context: TaskCommandCo
   values.set('--task', delivered[0]!.id);
   if (!values.has('--delivery-command-id')) values.set('--delivery-command-id', delivered[0]!.resultBrief!.runDelivery!.commandId!);
 }
-async function decideTask(action: 'accept' | 'reject', values: ReadonlyMap<string, string>, context: TaskCommandContext, json: boolean, usage: (flag?: string) => Error): Promise<void | ExitCode> {
+async function decideTask(action: 'accept' | 'reject', values: ReadonlyMap<string, string>, context: TaskCommandContext, json: boolean, usage: (flag?: string) => Error, whole: boolean): Promise<void | ExitCode> {
   const scopeId = values.get('--scope'), runId = values.get('--run'), taskId = values.get('--task');
   const commandId = values.get('--command-id'), revision = values.get('--expected-revision');
   if (!scopeId || !runId || !taskId || !commandId || !revision || !/^(0|[1-9][0-9]*)$/.test(revision) || !Number.isSafeInteger(Number(revision))) {
     throw usage(!runId ? '--run' : !taskId ? '--task' : !commandId ? '--command-id' : '--expected-revision'); // the flag that is wrong, not the last one
   }
-  if (values.has('--attempt') || values.has('--layout-revision') || values.has('--generation')) throw usage('--attempt');
+  if (values.has('--layout-revision') || values.has('--generation')) throw usage(values.has('--layout-revision') ? '--layout-revision' : '--generation');
   if (!context.applyRunLifecycle) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-  const locale = commandLocale(context, values.get('--lang'));
+  const locale = commandLocale(context, values.get('--lang')), options = { env: context.env ?? process.env };
+  let attemptId = values.get('--attempt');
+  // Owner 266 (Q8): the accept of an unconfirmed worker check shows the bound attempt's retained patch and asks in this same command, at a terminal
+  // only. Without a Run read nothing is shown and the write carries no attempt, so the ledger refuses that accept (RUN_DECISION_ATTEMPT_STALE).
+  const run = action === 'accept' && context.inspectRun ? (await context.inspectRun(context.root ?? process.cwd(), runQuerySchema.parse({ schemaVersion: 1, scopeId, runId }), options)).run : null;
+  if (acceptsUncheckedTask(action, run?.tasks.find(value => value.id === taskId))) {
+    if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('TASK_ACCEPT_PERSON_REQUIRED');
+    const bound = await latestAttempt(context, scopeId, runId, taskId);
+    if (attemptId !== undefined && attemptId !== bound.attemptId) throw ErrorRegistry.createError('RUN_DECISION_ATTEMPT_STALE');
+    await taskCommand(['task', 'patch-preview', '--scope', scopeId, '--run', runId, '--task', taskId, '--attempt', bound.attemptId, '--generation', String(bound.generation),
+      '--layout-revision', bound.layoutRevision, ...(whole ? [] : ['--stat']), '--lang', locale], context);
+    const io = await menuIo(context, locale), yes = await io.ask({ title: t('cli.task.menu.decide.acceptTitle', { task: taskId }, locale), body: uncheckedAcceptLines(bound.attemptId, locale),
+      options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
+    if (yes !== 'yes') { io.print(t('cli.task.menu.left', {}, locale)); return 1; }
+    attemptId = bound.attemptId;
+  }
   const result = await context.applyRunLifecycle(context.root ?? process.cwd(), runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId, scopeId, runId, taskId,
-    action, expectedRevision: Number(revision) }), { env: context.env ?? process.env });
+    action, expectedRevision: Number(revision), ...(attemptId ? { attemptId } : {}) }), options);
   const task = taskFromDecisionReceipt(result?.lifecycle.run, taskId);
   emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}),
-    render: () => task?.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : task?.phase ?? taskDecisionStatus(taskId, locale) });
+    render: () => (task && acceptedLabel(task, locale)) ?? task?.phase ?? taskDecisionStatus(taskId, locale) });
   if (!task) return 1;
 }
 
@@ -182,7 +197,7 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   if (action === undefined || action.startsWith('-')) return bareTask(argv, context, earlyLocale);
   const usage = (flag?: string) => cliUsage('task', action, earlyLocale, flag);
   if (!hasCliAction('task', action)) throw usage();
-  const flags = action === 'patch-preview' ? ['--stat', '--diff'] : action === 'inspect' ? ['--verbose'] : [];
+  const flags = action === 'patch-preview' ? ['--stat', '--diff'] : action === 'inspect' ? ['--verbose'] : action === 'accept' ? ['--patch'] : [];
   const allowed = ['evaluate', 'accept', 'reject'].includes(action ?? '') ? [...identityFlags, '--command-id', '--expected-revision'] : action === 'integration-prepare' ? [...identityFlags, '--command-id', '--proposal', '--replaces-command-id'] : action === 'integration-deliver' ? [...identityFlags, '--command-id', '--candidate-command-id'] : action === 'integration-adopt' ? [...identityFlags, '--command-id', '--delivery-command-id', '--target', '--verification-run'] : action === 'integration-rollback' ? [...identityFlags, '--command-id', '--adoption-command-id', '--delivery-command-id'] : action === 'integration-inspect' ? [...identityFlags, '--command-id'] : identityFlags;
   const values = new Map<string, string>(), switches = new Set<string>(); let json = false;
   for (let i = 2; i < argv.length; i++) {
@@ -203,7 +218,7 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   if (['inspect', 'transcript', 'patch-preview'].includes(action) && !attemptId && !layoutRevision && !generation && !await pickMissing(values, context, json, earlyLocale)) return;
   const scopeId = values.get('--scope'), runId = values.get('--run');
   let taskId = values.get('--task');
-  if (action === 'accept' || action === 'reject') return decideTask(action, values, context, json, usage);
+  if (action === 'accept' || action === 'reject') return decideTask(action, values, context, json, usage, switches.has('--patch'));
   // BeUser M-25/DR2-07: `integration-adopt --scope --run [--task] --target` finds the delivered task, its attempt and delivery command itself.
   const lightAdopt = (action === 'integration-adopt' || (action === 'integration-rollback' && !values.has('--adoption-command-id'))) && !attemptId && !layoutRevision && !generation;
   if (lightAdopt && scopeId && runId) { await fillDelivered(values, context); taskId = values.get('--task'); } // L1c: a light rollback is the files' one

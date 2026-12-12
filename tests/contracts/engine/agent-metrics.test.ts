@@ -52,6 +52,8 @@ describe('failureCause (fixed precedence; only attributable causes can ever coun
     expect(failedRow().failureCause).toBe('criteria-failed');
     expect(failedRow({ report: { status: 'reported', acceptanceChecks: 'not-passed' } }, undefined, 'unknown').failureCause).toBe('worker-report-failed');
     expect(failedRow({ report: { status: 'missing' } }, undefined, 'unknown').failureCause).toBe('worker-report-failed');
+    // Owner 266 (M1): a check the worker could not confirm, failed by an extension's `fail` disposition, is the worker's report too.
+    expect(failedRow({ report: { status: 'reported', acceptanceChecks: 'unknown' } }, undefined, 'unknown').failureCause).toBe('worker-report-failed');
   });
   it('N30: stall, no clean exit, a signal, an interruption, a model substitution, an invalid handoff, an operator cancel or an unavailable evidence source are not the agent\'s', () => {
     expect(failedRow({ stall: { cause: 'inactivity', backoffMs: 10 } }).failureCause).toBe('infra');

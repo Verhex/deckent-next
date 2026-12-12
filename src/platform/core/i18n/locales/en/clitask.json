@@ -64,6 +64,8 @@
   "cli.task.menu.decide.rejectTitle": "Reject task {task}?",
   "cli.task.menu.decide.body": "Run {run} · revision {revision} · {title}",
   "cli.task.menu.decide.acceptNote": "This is your decision: the content is not independently verified.",
+  "cli.task.accept.checkUnknown": "The worker could not confirm its acceptance check. Above is the retained patch of attempt {attempt}; accept only if it is the work you asked for.",
+  "cli.task.accept.personOnly": "Only you can accept this, at this terminal: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.",
   "cli.task.menu.decide.reread": "The Run changed meanwhile; this card shows its current state.",
   "cli.task.menu.decide.stale": "The Run changed before your decision was written; reading it again.",
   "cli.task.menu.decide.closed": "Task {task} no longer awaits a decision ({phase}); nothing was written.",

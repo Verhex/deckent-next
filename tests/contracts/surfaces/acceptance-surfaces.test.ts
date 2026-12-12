@@ -128,6 +128,23 @@ it.each(['en', 'tr'] as const)('run and task inspection render acceptance from t
     expect(out.join('')).toContain(renderAcceptanceLine(f.view.tasks[0]!.acceptance!, locale));
     expect(out.join('')).toContain(locale === 'en' ? 'accepted' : 'kabul edildi');
   }
+  // Owner 266 (§5.5, 7a, 11a for the v33 client): a person's accept of an unconfirmed worker check reads, in full text, as accepted by the person with the
+  // check unconfirmed and the model evidence as recorded, never as a plain accept; a waiting task says why before any question; a failed one offers no decision.
+  const task = f.view.tasks[0]!, unknown = { reason: 'worker-check-unknown', since: 0, deadline: 1 };
+  const read = async (view: unknown, argv: readonly string[]) => { out.length = 0; context.inspectRun = async () => ({ schemaVersion: 1, layout: resolveProductPaths('/fixture/project', { env: { HOME: '/fixture/home' } }), run: view as never });
+    expect(await main([...argv, '--lang', locale], context as never)).toBe(0); return out.join(''); };
+  const both = [['run', 'inspect', '--scope', identity.scopeId, '--id', identity.runId], ['task', 'inspect', '--scope', identity.scopeId, '--run', identity.runId, '--task', identity.taskId]];
+  const words = locale === 'en' ? { verified: 'Accepted by you; the worker could not confirm its check; model evidence verified', unverified: 'Accepted by you; the worker could not confirm its check; model evidence unverified',
+    waiting: 'Waiting for you: the worker could not confirm its acceptance check.', failed: 'Not accepted: the worker could not confirm its acceptance check, and no person accepted the task.' }
+    : { verified: 'Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı', unverified: 'Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulanamadı',
+      waiting: 'Kararınızı bekliyor: işçi kabul kontrolünü doğrulayamadı.', failed: 'Kabul edilmedi: işçi kabul kontrolünü doğrulayamadı ve görevi hiçbir kişi kabul etmedi.' };
+  for (const argv of both) {
+    expect(await read({ ...f.view, tasks: [{ ...task, acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }] }, argv)).toContain(words.verified);
+    expect(await read({ ...f.view, tasks: [{ ...task, acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown' }] }, argv)).toContain(words.unverified);
+    expect(await read({ ...f.view, state: { kind: 'running' }, tasks: [{ ...task, phase: 'awaiting-decision', decision: unknown }] }, argv)).toContain(words.waiting);
+  }
+  const failed = await read({ ...f.view, tasks: [{ ...task, phase: 'failed', notAcceptedReason: 'worker-check-unknown' }] }, both[0]!);
+  expect(failed).toContain(words.failed); expect(failed).not.toContain(words.waiting);
 });
 
 it.skipIf(process.platform === 'win32').each([{ present: true, refused: false }, { present: false, refused: false }, { present: true, refused: true }])('[unsupported on Windows: managed private ledger files] source SDK, CLI JSON, MCP and monitor read the same reopened canonical acceptance ($present, refused $refused)', async ({ present, refused }) => {

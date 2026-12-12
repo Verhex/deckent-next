@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import { awaitingDeliveryTargets, deliveryTargetKey, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
@@ -91,8 +92,11 @@ export function taskFromDecisionReceipt(run: RunView | undefined, taskId: string
 }
 
 export function taskDecisionStatus(taskId: string, locale: Locale, task?: TaskView): string {
-  return t('cli.task.menu.decide.done', { task: taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale);
+  return task && acceptedLabel(task, locale) || t('cli.task.menu.decide.done', { task: taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale);
 }
+/** Owner 266: an accept of a task whose worker could not confirm its check; the retained patch is shown before these lines and the question. */
+export const acceptsUncheckedTask = (kind: string, task: TaskView | undefined) => kind === 'accept' && task?.decision?.reason === 'worker-check-unknown';
+export const uncheckedAcceptLines = (attempt: string, locale: Locale) => [t('cli.task.accept.checkUnknown', { attempt }, locale), t('cli.task.accept.personOnly', {}, locale)];
 
 /** Accept or reject with the revision read just before the card and a system command id; a Run that changed meanwhile is read again and asked again (bounded). */
 async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: TaskCommandContext, io: TaskMenuIo): Promise<void | ExitCode> {
@@ -101,17 +105,18 @@ async function decide(kind: 'accept' | 'reject', target: TaskTarget, context: Ta
   for (let round = 0; ; round++) {
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run || !task || !decisionOpen(run, task, kind)) { print(t('cli.task.menu.decide.closed', { task: target.taskId, phase: task ? phaseWord(task.phase, locale) : '-' }, locale)); return 1; }
+    const unchecked = acceptsUncheckedTask(kind, task), attemptId = task.resultBrief?.attemptId ?? '-';
+    if (unchecked) await io.show('patch-preview', target); // evidence first, before every question
     const answer = await ask({ title: kind === 'accept' ? t('cli.task.menu.decide.acceptTitle', { task: task.id }, locale) : t('cli.task.menu.decide.rejectTitle', { task: task.id }, locale), body: [
       t('cli.task.menu.decide.body', { run: target.runId.slice(0, 12), revision: run.revision, title: title(task) }, locale),
-      ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : []),
+      ...(round ? [t('cli.task.menu.decide.reread', {}, locale)] : []), ...(unchecked ? uncheckedAcceptLines(attemptId, locale) : kind === 'accept' ? [t('cli.task.menu.decide.acceptNote', {}, locale)] : []),
     ], options: [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] });
     if (answer !== 'yes') { print(t('cli.task.menu.left', {}, locale)); return 1; }
     try {
       const result = await context.applyRunLifecycle(io.root, runLifecycleCommandSchema.parse({ schemaVersion: 1, commandId: `cli-decide-${randomUUID()}`, scopeId: target.scopeId,
-        runId: target.runId, taskId: target.taskId, action: kind, expectedRevision: run.revision }), io.options);
+        runId: target.runId, taskId: target.taskId, action: kind, expectedRevision: run.revision, ...(unchecked ? { attemptId } : {}) }), io.options);
       const after = taskFromDecisionReceipt(result?.lifecycle.run, target.taskId);
-      print(after?.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale)
-        : taskDecisionStatus(target.taskId, locale, after));
+      print(taskDecisionStatus(target.taskId, locale, after));
       if (!after) return 1;
       return;
     } catch (error) {

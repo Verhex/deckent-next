@@ -398,6 +398,8 @@
   "cli.run.inspect.states.skipped": "Atlandı — bağımlılık kabul edilmedi",
   "cli.run.inspect.states.awaitingDecision": "İnsan kararı bekliyor",
   "cli.task.decision.acceptedUnverified": "Kabul — model kanıtı doğrulanamadı",
+  "cli.task.decision.acceptedCheckUnknown": "Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulanamadı",
+  "cli.task.decision.acceptedCheckUnknownVerified": "Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı",
   "mcp.tool.inspectDecision": "Yetkili kapsamda bir karar kaydını, tavsiyesini, olasılıklarını, eşiklerini ve aktör seçimini okur. Salt okunur; tavsiye isteyemez, seçim veya sonuç kaydedemez.",
   "config.field.decision": "Karar tavsiyesi politikası ve vaka sınırları",
   "mcp.tool.applyPoolCapacity": "Beklet/devam yetkisi düzeyinde kurulum genelindeki havuz kapasitesini ayarlayın. Pozitif güvenli tamsayı slot; doluluğun altı reddedilir. Aktör, zaman, eski ve yeni kapasite atomik kaydedilir; tekrar makbuzu döndürür.",

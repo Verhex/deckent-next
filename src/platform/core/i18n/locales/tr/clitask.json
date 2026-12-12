@@ -64,6 +64,8 @@
   "cli.task.menu.decide.rejectTitle": "{task} görevi reddedilsin mi?",
   "cli.task.menu.decide.body": "Koşum {run} · revizyon {revision} · {title}",
   "cli.task.menu.decide.acceptNote": "Bu sizin kararınız: içerik bağımsız doğrulanmadı.",
+  "cli.task.accept.checkUnknown": "İşçi kabul kontrolünü doğrulayamadı. Yukarıda {attempt} denemesinin saklanan yaması var; yalnız istediğiniz iş buysa kabul edin.",
+  "cli.task.accept.personOnly": "Bunu yalnız siz, bu terminalde kabul edebilirsiniz: hiçbir AI, betik, politika ya da kart edemez. Reddederseniz ya da süresi dolarsa görev başarısız olur ve hiçbir şey yeniden denenmez.",
   "cli.task.menu.decide.reread": "Koşum bu arada değişti; bu kart güncel durumu gösteriyor.",
   "cli.task.menu.decide.stale": "Kararınız yazılmadan önce koşum değişti; yeniden okunuyor.",
   "cli.task.menu.decide.closed": "{task} görevi artık karar beklemiyor ({phase}); hiçbir şey yazılmadı.",

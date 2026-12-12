@@ -4,7 +4,7 @@ import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
-import { briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
+import { acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
 import { runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
@@ -30,7 +30,7 @@ function phaseText(phase: TaskView['phase'], locale: Locale): string {
 /** What an accepted task's acceptance rests on (law 1), one line per distinct evaluator of its criteria; a person's accept says so instead. */
 function acceptanceEvidenceLines(run: RunView, task: TaskView, locale: Locale): string[] {
   if (task.phase !== 'accepted') return [];
-  if (task.acceptedEvidence === 'model-unverified') return [t('cli.task.decision.acceptedUnverified', {}, locale)];
+  const accepted = acceptedLabel(task, locale); if (accepted) return [accepted];
   const evaluators = [...new Map(run.criteria.filter(criterion => task.acceptanceCriteria.includes(criterion.id))
     .map(criterion => [`${criterion.evaluator.id}@${criterion.evaluator.version}`, criterion.evaluator])).values()];
   return evaluators.map(evaluator => `  ${acceptanceEvidenceText(evaluator, locale)}`);
@@ -56,7 +56,7 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
   // With a result, the brief's last line is its delivery line: it closes the task block (request → result → acceptance evidence → delivery).
   const delivery = task.resultBrief ? brief.splice(-1) : [];
   return [t('cli.run.inspect.task', { task: task.id, kind: task.kind }, locale), ...brief,
-    t('cli.run.inspect.stateLabel', { phase: task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : phaseText(task.phase, locale) }, locale),
+    t('cli.run.inspect.stateLabel', { phase: acceptedLabel(task, locale) ?? phaseText(task.phase, locale) }, locale),
     ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
       // A5 #14: a denied call names itself; the worker's claims above may report it as a passed check, but it never ran.
       if (row.denied) return t('cli.run.inspect.approvalDenied', { tool: row.tool ?? '-', approval, command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale);
@@ -73,10 +73,10 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
       { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
     ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale, task.resultBrief?.report), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
-    ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale)] : []),
+    ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale), ...(task.decision.reason === 'worker-check-unknown' ? [t('task.acceptance.workerCheckUnknownNext', {}, locale)] : [])] : []),
     ...(task.decision?.question ? [t('cli.run.lifecycle.question', { question: task.decision.question }, locale)] : []),
     // PRE-1 B3: the brief's evaluation line already names it; printed once.
-    ...(task.acceptedEvidence === 'model-unverified' || (task.resultBrief && briefQualifiesAcceptance(task.taskBrief, task.resultBrief.evaluation.verdict)) ? [] : acceptanceEvidenceLines(run, task, locale)),
+    ...(acceptedLabel(task, locale) || (task.resultBrief && briefQualifiesAcceptance(task.taskBrief, task.resultBrief.evaluation.verdict)) ? [] : acceptanceEvidenceLines(run, task, locale)),
     ...delivery,
     ...(task.agent ? renderTaskAgentLines(task.agent, locale) : []),
     ...(models ?? []).filter(model => model.taskId === task.id).map(model => t('cli.run.inspect.model', {

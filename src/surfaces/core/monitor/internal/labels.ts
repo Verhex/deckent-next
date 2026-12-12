@@ -39,6 +39,12 @@ export function runStateLabel(state: MonitorRunState, locale: Locale): string {
 export function decisionLabel(reason: NonNullable<MonitorTask['decision']>['reason'], locale: Locale): string {
   return reason === 'worker-check-unknown' ? t('monitor.decision.workerCheckUnknown', {}, locale) : blockerLabel(reason === 'needs-input' ? 'awaiting-decision' : reason, locale);
 }
+/** 254/266: an accept resting on an uncertainty never reads as a plain accept; a person's accept of an unconfirmed worker check names the model evidence as recorded. */
+export function acceptedLabel(task: Readonly<{ phase: string; acceptedEvidence?: string | undefined; acceptedCause?: string | undefined }>, locale: Locale): string | null {
+  if (task.phase !== 'accepted') return null;
+  if (task.acceptedCause) return task.acceptedEvidence === 'verified' ? t('cli.task.decision.acceptedCheckUnknownVerified', {}, locale) : t('cli.task.decision.acceptedCheckUnknown', {}, locale);
+  return task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : null;
+}
 export function blockerLabel(code: MonitorBlockerCode, locale: Locale): string {
   const labels: Record<MonitorBlockerCode, string> = { parked: t('monitor.blocker.parked', {}, locale), 'awaiting-decision': t('monitor.blocker.awaitingDecision', {}, locale),
     none: t('monitor.blocker.none', {}, locale), 'waiting-pool-slot': t('monitor.blocker.waitingPoolSlot', {}, locale),

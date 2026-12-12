@@ -398,6 +398,8 @@
   "cli.run.inspect.states.skipped": "Skipped — dependency not accepted",
   "cli.run.inspect.states.awaitingDecision": "Awaiting human decision",
   "cli.task.decision.acceptedUnverified": "Accepted — model evidence unverified",
+  "cli.task.decision.acceptedCheckUnknown": "Accepted by you; the worker could not confirm its check; model evidence unverified",
+  "cli.task.decision.acceptedCheckUnknownVerified": "Accepted by you; the worker could not confirm its check; model evidence verified",
   "mcp.tool.inspectDecision": "Read one recorded decision and its advice, probabilities, thresholds and actor selection in an authorized scope. Read only; cannot ask, select or record an outcome.",
   "config.field.decision": "Decision advice policy and case limits",
   "mcp.tool.applyPoolCapacity": "Set installation-wide pool capacity with hold/resume-level authority. Positive safe integer slots; refuse below occupancy. Atomically record actor, time, old and new capacity; replay returns the receipt.",
