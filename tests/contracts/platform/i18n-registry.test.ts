@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { MESSAGE_REGISTRY, MESSAGE_KEYS, createMessageRegistry, messageText, redactSensitive, resolveLocale, t, LOCALES,
   type Locale, type MessageKey, type MessageFamily } from '../../../src/platform/index.js';
+import { DESKTOP_MESSAGE_REGISTRY, desktopMessageText } from '../../../src/platform/core/i18n/desktop/index.js';
 
 const unit = new URL('../../../src/platform/core/i18n/', import.meta.url);
 const params = (text: string) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]))].sort();
@@ -84,12 +85,17 @@ describe('K2 catalog registry contract', () => {
     const manifest = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8')) as { engines: { node: string } };
     const floors = manifest.engines.node.match(/(?<=>=\s*)\d+\.\d+\.\d+/g)!.join(' / ');
     expect(floors).toBe('24.22.3 / 26.13.1');
-    for (const key of ['error.node_version_low', 'desktop.error.node_not_found']) expect(MESSAGE_REGISTRY.defaultParams[key]).toEqual({ floor: floors });
+    expect(MESSAGE_REGISTRY.defaultParams).toEqual({ 'error.node_version_low': { floor: floors } });
+    // The Desktop window's door holds the same desktop texts as the product registry, and only those.
+    const desktopKeys = MESSAGE_KEYS.filter(key => key.startsWith('desktop.'));
+    expect(DESKTOP_MESSAGE_REGISTRY.keys).toEqual(desktopKeys);
+    for (const locale of LOCALES) for (const key of desktopKeys) expect(desktopMessageText(key, locale, { build: 'b' })).toBe(messageText(key, locale, { build: 'b' }));
+    expect(desktopMessageText('error.node_version_low', 'en')).toBeUndefined();
   });
   it('contains no top-level await or Node imports in the renderer-facing translation unit', async () => {
-    for (const name of await readdir(new URL('internal/', unit))) {
+    for (const name of [...(await readdir(new URL('internal/', unit))).map(name => `internal/${name}`), 'desktop/index.ts']) {
       if (!name.endsWith('.ts')) continue;
-      const path = new URL(`internal/${name}`, unit), text = await readFile(path, 'utf8');
+      const path = new URL(name, unit), text = await readFile(path, 'utf8');
       const source = ts.createSourceFile(fileURLToPath(path), text, ts.ScriptTarget.Latest, true);
       function visit(node: ts.Node, depth = 0) {
         expect(!(ts.isAwaitExpression(node) && depth === 0)).toBe(true);

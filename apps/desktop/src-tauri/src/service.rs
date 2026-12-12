@@ -29,9 +29,23 @@ impl Limits {
 /// Typed failures; the renderer maps each code to a catalog line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ServiceError {
-    Unconfigured,
+    /// No `deckent` command on PATH: nothing can name this person's service.
+    DeckentMissing,
+    /// The `deckent` on PATH could not start because its interpreter (`node`) is not on PATH (the command exited 127).
+    NodeMissing,
+    /// Neither the start folder nor the last project resolves an installation.
+    InstallationMissing,
+    /// `deckent paths --json` did not give a readable answer.
+    DeckentAnswerInvalid,
+    /// The `deckent` found, or its service, speaks another version than this window.
+    VersionMismatch,
     UnsafeEndpoint,
     OperationRefused,
+    /// Nothing listens at the endpoint (no socket, or a socket no service holds): the service of that installation is not running.
+    Absent,
+    /// The service closed the connection before a byte of answer: how a service of an older protocol treats this window's envelope.
+    Unanswered,
+    /// Any other socket fault: a timeout, a short, oversized or trailing frame, a full listener queue.
     Transport,
     /// The answer is not a well-formed v33 response to this request (or not a usable result): never shown as status.
     InvalidAnswer,
@@ -39,30 +53,35 @@ pub enum ServiceError {
 impl ServiceError {
     pub fn code(&self) -> &'static str {
         match self {
-            ServiceError::Unconfigured => "DESKTOP_SERVICE_UNCONFIGURED",
+            ServiceError::DeckentMissing => "DESKTOP_DECKENT_NOT_FOUND",
+            ServiceError::NodeMissing => "DESKTOP_NODE_NOT_FOUND",
+            ServiceError::InstallationMissing => "DESKTOP_INSTALLATION_MISSING",
+            ServiceError::DeckentAnswerInvalid => "DESKTOP_DECKENT_ANSWER_INVALID",
+            ServiceError::VersionMismatch => "DESKTOP_VERSION_MISMATCH",
             ServiceError::UnsafeEndpoint => "LOCAL_RUNTIME_ENDPOINT_UNSAFE",
             ServiceError::OperationRefused => "RUNTIME_SERVICE_CHANNEL_REFUSED",
-            ServiceError::Transport => "LOCAL_RUNTIME_TRANSPORT",
+            // The person's next step is the same for each: start or reach the service.
+            ServiceError::Absent | ServiceError::Unanswered | ServiceError::Transport => "LOCAL_RUNTIME_TRANSPORT",
             ServiceError::InvalidAnswer => "DESKTOP_SERVICE_ANSWER_INVALID",
         }
     }
 }
 
-/// The endpoint the launcher names (`DECKENT_RUNTIME_ENDPOINT`) must have the service's shape `/tmp/dk-<uid>-<64 hex>/s`, a 0700
-/// parent and a socket, both owned by this user; anything else is refused before connecting.
-pub fn endpoint_from(value: Option<String>) -> Result<String, ServiceError> {
-    let value = value.filter(|text| !text.is_empty()).ok_or(ServiceError::Unconfigured)?;
+/// The endpoint `deckent paths --json` names must have the service's shape `/tmp/dk-<uid>-<64 hex>/s`, a 0700 parent and a socket,
+/// both owned by this user; anything else is refused before connecting. A missing folder or socket is a service that is not running.
+pub fn endpoint_from(value: &str) -> Result<String, ServiceError> {
     let uid = std::fs::metadata("/proc/self").map_err(|_| ServiceError::UnsafeEndpoint)?.uid();
     let parent = value.strip_suffix("/s").ok_or(ServiceError::UnsafeEndpoint)?;
     let hash = parent.strip_prefix(&format!("/tmp/dk-{uid}-")).ok_or(ServiceError::UnsafeEndpoint)?;
     if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
         return Err(ServiceError::UnsafeEndpoint);
     }
-    let directory = std::fs::symlink_metadata(parent).map_err(|_| ServiceError::UnsafeEndpoint)?;
-    let socket = std::fs::symlink_metadata(&value).map_err(|_| ServiceError::UnsafeEndpoint)?;
+    let absent = |error: std::io::Error| if error.kind() == std::io::ErrorKind::NotFound { ServiceError::Absent } else { ServiceError::UnsafeEndpoint };
+    let directory = std::fs::symlink_metadata(parent).map_err(absent)?;
+    let socket = std::fs::symlink_metadata(value).map_err(absent)?;
     let safe = directory.is_dir() && directory.uid() == uid && directory.permissions().mode() & 0o777 == 0o700
         && socket.file_type().is_socket() && socket.uid() == uid;
-    if safe { Ok(value) } else { Err(ServiceError::UnsafeEndpoint) }
+    if safe { Ok(value.to_string()) } else { Err(ServiceError::UnsafeEndpoint) }
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -176,17 +195,22 @@ fn check_described(result: &Value) -> Option<Described> {
     Some(Described { instance_id, started_at, source_commit, limits })
 }
 
-/// Connect without waiting: a non-blocking AF_UNIX stream connect completes at once or fails at once (EAGAIN when the listener's queue is
-/// full), so no attempt is ever left pending and the next one does not depend on an earlier one. The connected socket is made blocking
-/// again, so the existing read and write timeouts apply. The only unsafe code of this client is here.
-fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
-    let transport = ServiceError::Transport;
+/// The `sockaddr_un` of `endpoint` and its length; `None` when the path and its terminating NUL do not fit `sun_path` (a longer path is
+/// refused, never truncated).
+fn socket_address(endpoint: &str) -> Option<(libc::sockaddr_un, libc::socklen_t)> {
     let path = endpoint.as_bytes();
     let mut address = libc::sockaddr_un { sun_family: libc::AF_UNIX as libc::sa_family_t, sun_path: [0; 108] };
-    // The path and its terminating NUL must fit `sun_path`; a longer path is refused, never truncated.
-    if path.is_empty() || path.len() >= address.sun_path.len() || path.contains(&0) { return Err(transport); }
+    if path.is_empty() || path.len() >= address.sun_path.len() || path.contains(&0) { return None; }
     for (slot, byte) in address.sun_path.iter_mut().zip(path) { *slot = *byte as libc::c_char; }
-    let length = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path.len() + 1) as libc::socklen_t;
+    Some((address, (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path.len() + 1) as libc::socklen_t))
+}
+
+/// Connect without waiting: a non-blocking AF_UNIX stream connect completes at once or fails at once (EAGAIN when the listener's queue is
+/// full), so no attempt is ever left pending and the next one does not depend on an earlier one. The connected socket is made blocking
+/// again, so the existing read and write timeouts apply. The service client's only unsafe code is here.
+fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
+    let transport = ServiceError::Transport;
+    let (address, length) = socket_address(endpoint).ok_or(ServiceError::Transport)?;
     // SAFETY: socket(2) takes only integer arguments and returns a new descriptor or -1.
     let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
     if raw < 0 { return Err(transport); }
@@ -201,6 +225,8 @@ fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
             Some(libc::EINTR) if interrupted < 3 => interrupted += 1,
             // A retried connect that the interrupted one already completed.
             Some(libc::EISCONN) if interrupted > 0 => break,
+            // No socket file, or a socket file no listener holds (a service that stopped without removing it).
+            Some(libc::ENOENT | libc::ECONNREFUSED) => return Err(ServiceError::Absent),
             _ => return Err(transport),
         }
     }
@@ -211,10 +237,9 @@ fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
     Ok(UnixStream::from(socket))
 }
 
-/// One request per connection (the service's rule): one length-prefixed frame out, half-close, one frame back, then EOF.
-pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> Result<Answer, ServiceError> {
-    let id = request_id();
-    let body = envelope(operation, input, &id)?;
+/// One request per connection (the service's rule): one length-prefixed frame out, half-close, one frame back, then EOF. `None` when the
+/// service closed the connection without a byte of answer (how a service of an older protocol treats this window's envelope).
+fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>, ServiceError> {
     let transport = |_| ServiceError::Transport;
     let mut stream = connect(endpoint)?;
     stream.set_read_timeout(Some(limits.response_timeout)).map_err(transport)?;
@@ -223,14 +248,52 @@ pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> 
     stream.write_all(&length.to_be_bytes()).and_then(|()| stream.write_all(body.as_bytes())).map_err(transport)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(transport)?;
     let mut prefix = [0u8; 4];
-    stream.read_exact(&mut prefix).map_err(transport)?;
+    let mut got = 0;
+    while got < prefix.len() {
+        match stream.read(&mut prefix[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => return Err(ServiceError::Transport),
+            Ok(read) => got += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(ServiceError::Transport),
+        }
+    }
     let size = u32::from_be_bytes(prefix);
     if size == 0 || size > limits.response_max_bytes { return Err(ServiceError::Transport); }
     let mut frame = vec![0u8; size as usize];
     stream.read_exact(&mut frame).map_err(transport)?;
     // Exactly one frame: anything after it is a protocol fault, never a second answer.
     if stream.read(&mut prefix).map_err(transport)? != 0 { return Err(ServiceError::Transport); }
-    answer(&String::from_utf8(frame).map_err(|_| ServiceError::InvalidAnswer)?, &id)
+    String::from_utf8(frame).map(Some).map_err(|_| ServiceError::InvalidAnswer)
+}
+
+pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> Result<Answer, ServiceError> {
+    let id = request_id();
+    let body = envelope(operation, input, &id)?;
+    answer(&exchange(endpoint, &body, limits)?.ok_or(ServiceError::Unanswered)?, &id)
+}
+
+/// `describeService` at `endpoint`. A connection closed before any byte of answer is a version mismatch when the service answers the
+/// previous protocol's describe; a timeout or a broken frame never is (a busy v33 service answers that describe too).
+pub fn describe_at(endpoint: &str, limits: Limits) -> Result<Answer, ServiceError> {
+    match request(endpoint, "describeService", "{}", limits) {
+        Err(ServiceError::Unanswered) if speaks_older_protocol(endpoint) => Err(ServiceError::VersionMismatch),
+        answered => answered,
+    }
+}
+
+/// The protocol version before this window's; its service closes this window's envelope unanswered, but still answers a `describeService`
+/// in its own version without a channel label (the service's lifecycle window).
+pub const OLDER_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION - 1;
+/// After a connection closed unanswered: whether the service at `endpoint` is one of the previous protocol version (a version mismatch, not a service
+/// that is down). Only a well-formed successful describe answer of that version counts; its content is not used.
+pub fn speaks_older_protocol(endpoint: &str) -> bool {
+    let id = request_id();
+    let body = format!(r#"{{"schemaVersion":{OLDER_PROTOCOL_VERSION},"requestId":"{id}","operation":"describeService","input":{{}}}}"#);
+    let Ok(Some(text)) = exchange(endpoint, &body, Limits::BOOTSTRAP) else { return false };
+    let Ok(frame) = serde_json::from_str::<Value>(&text) else { return false };
+    frame.get("schemaVersion").and_then(count) == Some(u64::from(OLDER_PROTOCOL_VERSION)) && frame.get("requestId").and_then(Value::as_str) == Some(id.as_str())
+        && frame.get("ok") == Some(&Value::Bool(true)) && frame.get("result").is_some_and(Value::is_object)
 }
 
 #[cfg(test)]
@@ -252,10 +315,12 @@ mod tests {
         assert_eq!(envelope("decideApproval", "{}", "r"), Err(ServiceError::OperationRefused));
         assert_eq!(envelope("describeService", "{}", "r").unwrap(),
             r#"{"schemaVersion":33,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}"#);
-        assert_eq!(endpoint_from(None), Err(ServiceError::Unconfigured));
-        for path in ["/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
-            assert_eq!(endpoint_from(Some(path.into())), Err(ServiceError::UnsafeEndpoint));
+        for path in ["", "/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
+            assert_eq!(endpoint_from(path), Err(ServiceError::UnsafeEndpoint));
         }
+        // The right shape with no service behind it (no folder yet) is a service that is not running, not an unsafe path.
+        let uid = std::fs::metadata("/proc/self").unwrap().uid();
+        assert_eq!(endpoint_from(&format!("/tmp/dk-{uid}-{}/s", "0".repeat(64))), Err(ServiceError::Absent));
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
         // A real v33 descriptor, as a disposable service answered `describeService` on the desktop channel (no secret in it).
         let real = r#"{"schemaVersion":1,"instanceId":"653f62ff-96b1-43d9-ab84-f6df6c10bb52","shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"},"build":{"sourceTreeSha256":"7a1d45366e283efdd113fc772ae7eec1665720019c7d79d74d74532ba4f6f5a9","sourceCommit":"407faf6c71e7cb74a2201219d4edb74a14c428d8"},"processId":254335,"configDigest":"a6bf7a703633c870bd0ee0068fa18aca63a43740bce5b7c86dab84168ece178e","autoStarted":false,"idleStopMs":null,"startedAt":1797066743031,"limits":{"responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000}}"#;
@@ -313,8 +378,8 @@ mod tests {
             swap(r#""serviceId":"s-runtime""#, r#""serviceId":"s-runtime\u3000""#), swap(r#""limits":{"#, r#""unknownMember":1,"limits":{"#)]) {
             assert_eq!(describe(&parse(&result)), Err(ServiceError::InvalidAnswer), "{result}");
         }
-        // Connecting never waits: nothing listening is an immediate transport failure, and so is a path longer than `sun_path`.
-        assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP).err(), Some(ServiceError::Transport));
+        // Connecting never waits: nothing listening is an immediate absent service, a path longer than `sun_path` a transport failure.
+        assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP).err(), Some(ServiceError::Absent));
         assert_eq!(connect(&format!("/tmp/{}", "p".repeat(120))).err(), Some(ServiceError::Transport));
         // A real listener with backlog 0 that does not accept: once its queue is full the next connect fails at once (EAGAIN → transport)
         // and leaves no attempt behind; after one accept the next connect succeeds, and the stream is blocking again.
@@ -334,6 +399,62 @@ mod tests {
         // SAFETY: fcntl(2) F_GETFL on the stream's own descriptor, integer arguments only.
         assert_eq!(unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) } & libc::O_NONBLOCK, 0);
         drop((accepted, stream, held, listener));
+        std::fs::remove_file(&path).unwrap();
+        // The socket file a stopped service left behind: a socket bound at the path that nothing listens on.
+        let (address, length) = socket_address(endpoint).unwrap();
+        // SAFETY: socket(2) takes integer arguments only.
+        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+        assert!(raw >= 0);
+        // SAFETY: `raw` is a new valid descriptor nothing else owns; `OwnedFd` closes it.
+        let unheard = unsafe { OwnedFd::from_raw_fd(raw) };
+        // SAFETY: bind(2) on that descriptor with an initialized `sockaddr_un` that outlives the call and its own length.
+        assert_eq!(unsafe { libc::bind(unheard.as_raw_fd(), (&raw const address).cast::<libc::sockaddr>(), length) }, 0);
+        assert_eq!(connect(endpoint).err(), Some(ServiceError::Absent));
+        drop(unheard);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn tells_a_service_of_the_previous_protocol_from_one_that_is_down_or_slow() {
+        // Both stand-ins answer a v32 describe without a channel (a v33 service does too, in its lifecycle window). The older one closes
+        // this window's v33 envelope unanswered, as measured against a v32 service; the slow one holds it past the response timeout.
+        let serve = |hold: bool| {
+            let path = std::env::temp_dir().join(format!("dk-desktop-older-{}-{}.s", std::process::id(), request_id()));
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut held, mut older) = (Vec::new(), 0);
+                loop {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut prefix = [0u8; 4];
+                    stream.read_exact(&mut prefix).unwrap();
+                    let mut body = vec![0u8; u32::from_be_bytes(prefix) as usize];
+                    stream.read_exact(&mut body).unwrap();
+                    let request: Value = serde_json::from_slice(&body).unwrap();
+                    if request["operation"] == "stop" { return older; }
+                    if request["schemaVersion"] != 32 || request.get("channel").is_some() { if hold { held.push(stream); } continue; }
+                    older += 1;
+                    let answer = serde_json::json!({ "schemaVersion": 32, "requestId": request["requestId"], "ok": true, "result": {} }).to_string();
+                    stream.write_all(&(answer.len() as u32).to_be_bytes()).and_then(|()| stream.write_all(answer.as_bytes())).unwrap();
+                }
+            });
+            (path, server)
+        };
+        let stop = |endpoint: &str| { let _ = exchange(endpoint, r#"{"operation":"stop"}"#, Limits::BOOTSTRAP); };
+        let (path, server) = serve(false);
+        let endpoint = path.to_str().unwrap().to_string();
+        assert_eq!(request(&endpoint, "describeService", "{}", Limits::BOOTSTRAP), Err(ServiceError::Unanswered));
+        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::VersionMismatch));
+        stop(&endpoint);
+        assert_eq!(server.join().unwrap(), 1);
+        // No service there any more: down, not older, and the previous protocol is not asked.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Absent));
+        let (path, server) = serve(true);
+        let endpoint = path.to_str().unwrap().to_string();
+        let slow = Limits { response_timeout: Duration::from_millis(200), ..Limits::BOOTSTRAP };
+        assert_eq!(describe_at(&endpoint, slow), Err(ServiceError::Transport));
+        stop(&endpoint);
+        assert_eq!(server.join().unwrap(), 0, "a timeout must not ask the previous protocol");
         std::fs::remove_file(&path).unwrap();
     }
 }

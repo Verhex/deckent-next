@@ -563,7 +563,8 @@ only a single typed `y` sends it. Accepting or rejecting a task is a separate de
   status (build, configuration, running work, socket; no start time until the next protocol version), the recovery sets
   (`state/backups/recovery`: date · size · kind · last verified · name) and the toolchain table (network use stated first).
   `deckent paths` groups the layout with exists/missing and names the socket really used (`/tmp/dk-<uid>-<sha256>/s`). Output is
-  text in a pipe; JSON only with `--json`, in the same contracts.
+  text in a pipe; JSON only with `--json`, in the same contracts. `paths --json` also carries `runtimeEndpoint`, that socket
+  as the CLI resolves it for the installation of the current folder (null with `--global` or when unknown); Desktop reads it.
 - **Changes.** `deckent pool hold|resume` pauses or resumes a pool. A change never takes a silent scope: off a terminal
   `pool hold|resume|set-capacity|quota-release`, `secret set|delete|store --to` and `backup create|restore` need `--scope`. On a
   person's terminal the scope, the set, the key or the store are picked and the change is confirmed on a card first (an AI, CI or

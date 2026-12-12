@@ -574,7 +574,8 @@ reddetmek ayrı bir karardır, buradaki bir tuş değildir.
   yapılandırma, çalışan işler, soket; başlangıç zamanı bir sonraki protokol sürümüne kadar yok), kurtarma setleri
   (`state/backups/recovery`: tarih · boyut · tür · son doğrulama · ad) ve araç tablosu (ağ kullanımı önce yazılır).
   `deckent paths` yerleşimi var/yok bilgisiyle gruplar ve gerçekte kullanılan soketi (`/tmp/dk-<uid>-<sha256>/s`) adlandırır.
-  Boruda çıktı metindir; JSON yalnız `--json` ile, aynı sözleşmelerle.
+  Boruda çıktı metindir; JSON yalnız `--json` ile, aynı sözleşmelerle. `paths --json` ayrıca `runtimeEndpoint` taşır: bulunulan
+  klasörün kurulumu için CLI'ın çözdüğü o soket (`--global` ile ya da bilinmiyorsa null); Masaüstü bunu okur.
 - **Değişiklikler.** `deckent pool hold|resume` bir havuzu durdurur ya da sürdürür. Bir değişiklik sessiz kapsam almaz:
   terminal dışında `pool hold|resume|set-capacity|quota-release`, `secret set|delete|store --to` ve `backup create|restore`
   `--scope` ister. Kişinin terminalinde kapsam, set, anahtar ya da depo seçilir ve değişiklik önce bir kartta onaylanır (yapay

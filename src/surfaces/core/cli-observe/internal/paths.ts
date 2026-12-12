@@ -81,17 +81,19 @@ async function globalSection(global: Inspection | null, locale: Locale, style: C
   return rows.length ? ['', t('cli.paths.group.global', {}, locale), renderCliTable(columns(locale), rows, style)] : [];
 }
 
-/** `deckent paths [--global] [--json]`: the product paths this installation resolves, read-only. `--json` keeps the layout inspection contract. */
+/** `deckent paths [--global] [--json]`: the product paths this installation resolves, read-only. `--json` keeps the layout inspection
+ * contract and adds `runtimeEndpoint`, the socket the runtime service of this installation really uses (null with --global or when unknown). */
 export async function pathsCommand(call: KernelCall, context: PathsCommandContext = {}): Promise<void> {
   const { args, root, options, output, locale } = call;
   if (args.dryRun || args.positionals.length !== 1) throw ErrorRegistry.createError('CLI_USAGE');
   const inspection = await inspectProductPaths(root, { ...options, globalOnly: args.global });
-  if (args.json) { output(inspection, () => ''); return; }
-  const extras = context.inspectAdminPaths ? await context.inspectAdminPaths(root, options).catch(() => null) : null;
+  // `--global` never reads the project: the project's socket, MCP and secret-store files are not this user's global paths.
+  const extras = !args.global && context.inspectAdminPaths ? await context.inspectAdminPaths(root, options).catch(() => null) : null;
+  if (args.json) { output({ ...inspection, runtimeEndpoint: extras?.runtimeSocket ?? null }, () => ''); return; }
   const global = args.global ? null : await inspectProductPaths(root, { ...options, globalOnly: true }).catch(() => null);
   const style = cliTableStyle(context);
   const title = { root: terminalSafeText(inspection.root) };
   const lines = [args.global ? t('cli.paths.titleGlobal', title, locale) : t('cli.paths.title', title, locale),
-    ...await layoutSection(inspection, locale, style, args.global ? null : extras), ...await globalSection(global, locale, style, extras)];
+    ...await layoutSection(inspection, locale, style, extras), ...await globalSection(global, locale, style, extras)];
   output(inspection, () => lines.join('\n'));
 }

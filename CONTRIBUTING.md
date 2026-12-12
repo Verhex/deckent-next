@@ -45,15 +45,23 @@ Install and check `apps/desktop` on its own (it has its own `package.json` and l
 ```sh
 npm ci --prefix apps/desktop
 npm --prefix apps/desktop run test:rust          # the Rust service client's own tests
+npm --prefix apps/desktop test                   # the window's status rules (node --test, no window)
 npm --prefix apps/desktop run build:release && npm --prefix apps/desktop run build:e2e
 xvfb-run -a npm --prefix apps/desktop run check:release   # no WebDriver plugin, no e2e capability, no TCP listener in the release build
 npm run build                                    # the smoke starts a disposable service from this checkout's build
-xvfb-run -a npm --prefix apps/desktop run e2e    # one embedded-WebDriver walk against that disposable service
+xvfb-run -a npm --prefix apps/desktop run e2e    # embedded-WebDriver walks against that disposable service (status, Turkish, bands)
 ```
 
 The embedded WebDriver plugin (an unauthenticated server on 127.0.0.1:4445) exists only in builds made with
-`--features e2e`; never ship one. The window talks to the service only through Rust: start it with
-`DECKENT_RUNTIME_ENDPOINT` set to the socket path `deckent runtime describe` shows.
+`--features e2e`; never ship one. The window talks to the service only through Rust, and finds it through the `deckent` on
+PATH: `deckent paths --json` (its `runtimeEndpoint`) in the folder the window starts in, then in the last project whose service
+answered. A folder whose installation has no service listening (such as the home folder, which `deckent init` configures) is passed
+over. Start it from your project folder; a walk or smoke pins HOME, PATH and the folder to a scratch installation. With
+`DECKENT_SMOKE_V32` set to a previous-protocol build's CLI entry, the smoke also walks the version band against its CLI and its service;
+without it the smoke prints that walk under `skipped`. CI's desktop job builds the previous protocol's last main commit for it.
+Both GUI checks refuse to run unless `DISPLAY` is served by Xvfb (as under xvfb-run) and start their windows on it only
+(`GDK_BACKEND=x11`, no `WAYLAND_DISPLAY`): under WSLg, GTK would otherwise draw them on the Windows desktop through Wayland even inside
+xvfb-run.
 
 ## A 30-minute quickstart
 

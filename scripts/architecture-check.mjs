@@ -304,7 +304,7 @@ for (const file of [...srcFiles, ...appFiles]) {
     if (arch.imports?.enforce && !imp.aliased && !from.startsWith('apps/')) fail('import-style', `${rel(file)}:${imp.line}`, `cross-package import must use the ${arch.imports.aliasPrefix}<pkg>/index.js alias (got ${imp.spec})`);
     const isIndex = /^src\/[^/]+\/index\.ts$/.test(targetRel) || /^src\/[^/]+\/index$/.test(targetRel);
     // The extension entry may lazily reach the listed unit indexes (the CLI runner), which the SDK entry must never load; the CLI bootstrap (P5a) its listed unit.
-    const extensionUnit = [arch.guards?.publicExtensions, arch.guards?.cliBootstrap].some(guard => rel(file) === guard?.entry && (guard.unitImports ?? []).some(unit => targetRel === `${unit}/index.ts`));
+    const extensionUnit = [arch.guards?.publicExtensions, arch.guards?.cliBootstrap, arch.guards?.desktopRenderer].some(guard => rel(file) === guard?.entry && (guard.unitImports ?? []).some(unit => targetRel === `${unit}/index.ts`));
     if (!isIndex && !extensionUnit) fail('public-api', `${rel(file)}:${imp.line}`, `cross-package import must target src/${to}/index.ts (got ${imp.spec})`);
     if (targetRel.includes('/internal/')) fail('internal', `${rel(file)}:${imp.line}`, `internal/ module imported from another package`);
     const importedBy = arch.packages[to]?.importedBy;
@@ -447,7 +447,7 @@ if (tiers.enforce) {
   for (const file of srcFiles) {
     const info = unitOf(file);
     if (!info || !packageNames.includes(info.pkg)) continue;
-    if (info.rootFile !== null) { if (info.rootFile !== 'index.ts') fail('layout', rel(file), `only index.ts may sit directly under src/${info.pkg}/; place it in src/${info.pkg}/<tier>/<unit>/`); continue; }
+    if (info.rootFile !== null) { if (info.rootFile !== 'index.ts' && rel(file) !== arch.guards?.desktopRenderer?.entry) fail('layout', rel(file), `only index.ts may sit directly under src/${info.pkg}/; place it in src/${info.pkg}/<tier>/<unit>/`); continue; }
     if (!tierRank.has(info.tier)) { fail('layout', rel(file), `unknown tier "${info.tier}" (tiers: ${tiers.order.join(', ')})`); continue; }
     if (info.unit === null) { fail('layout', rel(file), `files under src/${info.pkg}/${info.tier}/ must belong to a unit directory`); continue; }
     const key = `src/${info.pkg}/${info.tier}/${info.unit}`;
@@ -993,6 +993,22 @@ if (arch.guards) {
       if (ext.registrations.some(name => new RegExp(`\\b${name}\\(`, 'u').test(text))) registers = true;
     }
     if (fixture && fixtureFiles.length > 0 && !registers) fail('overlay-fixture', fixture.root, 'the overlay fixture registers nothing through the extension entry');
+  }
+  // The Desktop renderer entry is bundled for a browser window: only apps/ import it, and nothing it reaches loads a node: built-in.
+  const desktop = guards.desktopRenderer;
+  if (desktop) {
+    const entry = join(ROOT, desktop.entry);
+    if (!existsSync(entry)) fail('desktop-renderer', desktop.entry, 'the Desktop renderer entry is missing');
+    for (const file of srcFiles) for (const imp of importsOf(file)) if (imp.target === entry) fail('desktop-renderer', `${rel(file)}:${imp.line}`, `only apps/ may import ${desktop.entry}`);
+    const seen = new Set(), queue = existsSync(entry) ? [entry] : [];
+    while (queue.length > 0) {
+      const file = queue.pop();
+      if (seen.has(file) || !existsSync(file) || !isTs(file)) continue;
+      seen.add(file);
+      const builtins = [...readFileSync(file, 'utf8').matchAll(IMPORT_RE)].map(match => match[1] ?? match[2]).filter(spec => spec?.startsWith('node:'));
+      if (builtins.length > 0) fail('desktop-renderer', rel(file), `the Desktop renderer entry reaches Node built-ins (${builtins.join(', ')}); a browser window cannot load them`);
+      for (const imp of importsOf(file)) queue.push(imp.target);
+    }
   }
 }
 

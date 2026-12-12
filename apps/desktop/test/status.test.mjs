@@ -1,0 +1,43 @@
+// The window's status rules without a window: each typed failure shows its own catalog line, only a well-formed answer is "running".
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { FAILURES, languageAfter, languageOf, statusFrom } from '../src/status.js';
+
+const catalog = locale => JSON.parse(readFileSync(new URL(`../../../src/platform/core/i18n/locales/${locale}/desktop.json`, import.meta.url), 'utf8'));
+const t = (key, params = {}) => `${key}${Object.keys(params).length ? ` ${JSON.stringify(params)}` : ''}`;
+const answer = value => ({ answer: JSON.stringify(value) });
+const real = { instanceId: '653f62ff-96b1-43d9-ab84-f6df6c10bb52', startedAt: 1_797_066_743_031, sourceCommit: '407faf6c71e7cb74a2201219d4edb74a14c428d8' };
+
+test('every typed failure names a line that exists in both catalogs, and each band says its own next step', () => {
+  for (const locale of ['en', 'tr']) for (const key of Object.values(FAILURES)) assert.ok(catalog(locale)[key], `${locale}:${key}`);
+  for (const [code, key] of Object.entries(FAILURES)) assert.deepEqual(statusFrom({ error: code }, t, 'en'), { state: 'unavailable', code, text: key });
+  // Not on PATH, node not on PATH, no installation, another version and a stopped service are five different lines.
+  const bands = ['DESKTOP_DECKENT_NOT_FOUND', 'DESKTOP_NODE_NOT_FOUND', 'DESKTOP_INSTALLATION_MISSING', 'DESKTOP_VERSION_MISMATCH', 'LOCAL_RUNTIME_TRANSPORT'].map(code => FAILURES[code]);
+  assert.equal(new Set(bands).size, 5);
+  assert.equal(FAILURES.RUNTIME_SERVICE_VERSION_UNSUPPORTED, FAILURES.DESKTOP_VERSION_MISMATCH);
+});
+
+test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', () => {
+  assert.deepEqual(statusFrom({ error: 'RUNTIME_SERVICE_BUSY' }, t, 'en'), { state: 'refused', code: 'RUNTIME_SERVICE_BUSY', text: 'desktop.service.refused {"code":"RUNTIME_SERVICE_BUSY"}' });
+  const invalid = { state: 'unavailable', text: 'desktop.service.invalid' };
+  for (const outcome of [{ error: 'not a code' }, { error: '' }, { answer: 'not json' }, answer(null), answer({ ...real, instanceId: '' }), answer({ ...real, startedAt: -1 }),
+    answer({ ...real, startedAt: 1.5 }), answer({ ...real, sourceCommit: 7 }), answer({ startedAt: 1 })]) {
+    assert.deepEqual(statusFrom(outcome, t, 'en'), invalid, JSON.stringify(outcome));
+  }
+  const running = statusFrom(answer(real), t, 'en');
+  assert.equal(running.state, 'running');
+  assert.match(running.text, /^desktop\.service\.running .*"instance":"653f62ff"/u);
+  assert.equal(running.detail, 'desktop.service.build {"build":"407faf6c71e7"}');
+  assert.equal(statusFrom(answer({ ...real, sourceCommit: null }), t, 'en').detail, null);
+});
+
+test('the installation language comes only from a successful answer that carries a two-letter code', () => {
+  assert.equal(languageOf(answer({ ...real, language: 'tr' })), 'tr');
+  for (const outcome of [answer(real), answer({ ...real, language: null }), answer({ ...real, language: 'TR' }), answer({ ...real, language: 'tr-TR' }),
+    { answer: 'not json' }, { error: 'LOCAL_RUNTIME_TRANSPORT' }]) assert.equal(languageOf(outcome), undefined, JSON.stringify(outcome));
+  // A later read without a language (a band, a Retry) keeps the language last known; a new answer replaces it.
+  assert.equal(languageAfter('tr', { error: 'LOCAL_RUNTIME_TRANSPORT' }), 'tr');
+  assert.equal(languageAfter('tr', answer({ ...real, language: 'en' })), 'en');
+  assert.equal(languageAfter(undefined, answer(real)), undefined);
+});

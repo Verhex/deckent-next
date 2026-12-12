@@ -14,7 +14,8 @@
     "build:e2e": "tauri build --debug --no-bundle --features e2e -- --locked",
     "build:release": "tauri build --no-bundle -- --locked",
     "check:release": "node scripts/check-release.mjs",
-    "e2e": "node e2e/smoke.mjs"
+    "e2e": "node e2e/smoke.mjs",
+    "test": "node --test test/"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.12.5",

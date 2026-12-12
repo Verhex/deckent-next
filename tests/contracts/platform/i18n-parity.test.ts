@@ -45,7 +45,7 @@ describe('K2 intentional reconciliation and unchanged-template evidence', () => 
     }
   });
   it('applies manifest floor defaults, explicit overrides and the newly defined switch-unavailable key', () => {
-    for (const locale of ['en', 'tr'] as const) for (const key of ['error.node_version_low', 'desktop.error.node_not_found'] as const) {
+    for (const locale of ['en', 'tr'] as const) for (const key of ['error.node_version_low'] as const) {
       const template = MESSAGE_REGISTRY.catalogs[locale][key]!;
       expect(template).toContain('{floor}');
       expect(t(key, {}, locale)).toContain(MESSAGE_REGISTRY.defaultParams[key]!['floor']);

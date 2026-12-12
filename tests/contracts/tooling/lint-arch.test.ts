@@ -58,6 +58,7 @@ async function fixture(files: Record<string, string>, tiersEnforce = true, impor
   guards.paidHold = { allow: [] };
   guards.hostWords.allow = []; guards.hostPaths.allow = []; guards.childEnv.allow = []; guards.catalogRead.allow = []; guards.parentPrefix.allow = []; guards.errorClassification.allow = []; guards.vendorSlugCaps = {}; guards.effectFlows.frozen = [];
   delete (guards as { publicExtensions?: unknown }).publicExtensions; // names the real tree's entry, registrations and overlay fixture
+  delete (guards as { desktopRenderer?: unknown }).desktopRenderer; // names the real tree's Desktop renderer entry
   (arch as unknown as { literals: { allowUnits: unknown[] } }).literals.allowUnits = [];
   patch?.(arch);
   await writeFile(join(root, 'arch.json'), JSON.stringify(arch));
@@ -748,7 +749,7 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect((await lint(await fixture(clean, true, false, {}, frozen(['src/engine/core/gone/internal/old-claim.ts'])))).out).toContain('stale guards.effectFlows.frozen entry');
   });
 
-  it('G-i/G-j: registrations are public only through the extension entry, one root closes them, the overlay fixture uses public imports only', async () => {
+  it('G-i/G-j: registrations are public only through the extension entry, one root closes them, the overlay fixture uses public imports only; the Desktop renderer entry is browser-safe and apps-only', async () => {
     const extensions: ArchPatch = arch => { arch.guards.publicExtensions = { entry: 'src/extensions.ts', sdkEntry: 'src/index.ts', packageExport: './extensions',
       packageImport: './dist/extensions.js', pendingPackageExport: true, registrations: ['registerThing'], compositionOnly: [], sdkRegisterAllow: [],
       rootOnly: { closeThing: 'src/composition/core/root' }, unitImports: [], fixture: { root: 'tests/fixtures/overlay-package', allowedSpecifiers: ['deckent/extensions'] } }; };
@@ -771,6 +772,20 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect(reds[2]!.out).toContain('[overlay-fixture] tests/fixtures/overlay-package/bin.mjs:1 — the overlay fixture imports only deckent/extensions');
     expect(reds[3]!.out).toContain('[overlay-fixture] tests/fixtures/overlay-package — the overlay fixture registers nothing through the extension entry');
     expect(reds[4]!.out).toContain('[composition-root] src/composition/core/b/internal/y.ts — closeThing is called only by the composition root src/composition/core/root');
+    const desktop: ArchPatch = arch => { arch.guards.desktopRenderer = { entry: 'src/surfaces/desktop.ts', unitImports: ['src/platform/core/i18n/desktop'] }; };
+    const renderer = { 'src/platform/core/i18n/index.ts': 'export {};\n', 'src/platform/core/i18n/desktop/index.ts': "export { text } from '../internal/text.js';\n",
+      'src/platform/core/i18n/internal/text.ts': "export const text = 'x';\n", 'src/surfaces/desktop.ts': "export { text } from '#platform/core/i18n/desktop/index.js';\n" };
+    const window = await lint(await fixture(renderer, true, false, {}, desktop));
+    expect(window.code, window.out).toBe(0);
+    const [consumer, builtin, missing] = await Promise.all([
+      { ...renderer, ...unit('surfaces', 'core', 'c', 'z', "export { text } from '#surfaces/desktop.js';\n") },
+      { ...renderer, 'src/platform/core/i18n/internal/text.ts': "import { join } from 'node:path';\nexport const text = join('x');\n" },
+      { 'src/platform/core/i18n/index.ts': 'export {};\n' },
+    ].map(async files => lint(await fixture(files, true, false, {}, desktop))));
+    expect(consumer!.out).toContain('[desktop-renderer] src/surfaces/core/c/internal/z.ts:1 — only apps/ may import src/surfaces/desktop.ts');
+    expect(builtin!.out).toContain('[desktop-renderer] src/platform/core/i18n/internal/text.ts — the Desktop renderer entry reaches Node built-ins (node:path)');
+    expect(missing!.out).toContain('[desktop-renderer] src/surfaces/desktop.ts — the Desktop renderer entry is missing');
+    expect((await lint(await fixture(renderer))).out).toContain('[layout] src/surfaces/desktop.ts');
   });
 });
 
