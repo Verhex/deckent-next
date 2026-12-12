@@ -1095,7 +1095,7 @@
   "cli.help.policyStatus": "deckent policy status [--scope <id>] [--json] [--lang en|tr] — read-only administrators, template ancestry, revision and bootstrap/recovery readiness.",
   "mcp.tool.policyAdministration": "Inspect scoped policy administration readiness, administrators and revision; read-only, no approval decisions.",
   "doctor.policyAdministration.unavailable": "Policy administration: unavailable or not authorized; readiness is unknown.",
-  "error.DELIVERY_INTERACTIVE_REQUIRED": "To confirm a new delivery, adoption or rollback, open an unmarked interactive terminal and answer `y`. Run deckent task integration-deliver, integration-adopt, integration-rollback or integration-queue-confirm there; SDK/MCP cannot confirm.",
+  "error.DELIVERY_INTERACTIVE_REQUIRED": "To confirm a new delivery, adoption or rollback, open an unmarked interactive terminal and answer `y`. Run deckent task deliver --run <id>, or use integration-deliver, integration-adopt, integration-rollback or integration-queue-confirm there; SDK/MCP cannot confirm. To inspect without delivering, use deckent task patch-preview --scope <id> --run <id> --task <id> --json.",
   "error.DELIVERY_CONFIRMATION_DECLINED": "Delivery/adoption was declined or no answer was received. No reference was written.",
   "error.INITIAL_REGISTRY_EXISTS": "An admission registry already exists; nothing was changed. Use deckent coding template to add a kind, or deckent config to review the existing admission settings.",
   "error.INITIAL_REGISTRY_CONFIG_CONFLICT": "The selected scope or pool capacity conflicts with the installed configuration; nothing was changed. Inspect deckent config and repeat with the configured scope and capacity.",

@@ -1,10 +1,11 @@
 // TESLIM-PENCERESI host proof: the built Workline on this process's own controlling PTY, with the built cli-terminal delivery port over the
 // real configured composition (inventory, patch preview, integration check/prepare, verified-terminal delivery/adoption). Only the Run
 // view that triggers the window is a fixture (the ledger port); every write goes through the production applications and real Git.
-// argv: <mode> where mode = window | port-direct | verify. Run from the fixture project directory (cwd).
+// argv: <mode> where mode = window | port-direct | cli-deliver | verify. Run from the fixture project directory (cwd).
 // Y1 `verify`: the window's port also reads Runs (`inspectConfiguredRun`) for the verification choice. After the window's delivery, this process
 // stands in for the person's other shell: it creates the verification Run on that delivery (`run create --delivery-command-id`'s application),
 // executes and evaluates it, before the window shows the delivered stage. The adoption itself is the window's, with the real port.
+import { main } from '#surfaces/core/cli/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
@@ -51,15 +52,22 @@ const run = { schemaVersion: 3, scopeId: 's', runId: 'r', revision: 9, cancellat
     effort: null, contextRefs: [] } }] };
 const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run,
   listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
-const labels = { banner: 'BANNER', prompt: '', statusReady: 'READY', statusBusy: 'BUSY', statusCancelling: 'CANCELLING', hint: 'HINT',
-  focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS' }, roleUser: 'you', roleAssistant: 'bot', runCard: 'Run', workerCard: 'Worker', watchFailed: 'WATCH-FAILED',
-  commandUnavailable: 'NO-PORT {part}', ledgerUnavailable: 'NO-LEDGER', runNotFound: 'NO-RUN', workersEmpty: 'NO-WORKERS', runsEmpty: 'NO-RUNS',
-  serviceRestartUnavailable: 'NO-RESTART', queued: 'QUEUED', runUsage: 'USAGE',
-  statusLine: 'STATUS-LINE', unknownCommand: 'UNKNOWN', render: terminalRenderLabels('en'), composer: terminalComposerLabels('en'),
-  work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
-await runTerminalWorkline({ labels, palette: resolveWorklinePalette('none'), context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 's', systemPrompt: 'SYSTEM',
-  historyMessages: 40, maxTrackedRuns: 4, pollMs: 50, ledger, completeTurn: async () => 'unused', errorText: error => `ERR ${error?.code ?? ''}: ${error?.message ?? error}`,
-  delivery: { port, confirmTimeoutMs: 60_000 },
-  doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
-    plan: async () => ({ schemaVersion: 1, run, proposal: { status: 'accepted', approval: null } }) } });
-process.exit(0);
+if (mode === 'cli-deliver') {
+  process.exitCode = await main(['task', 'deliver', '--scope', 's', '--run', 'r'], { root, env: process.env,
+    inspectRun: async () => ({ run }), inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
+    checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration,
+    renderUnifiedDiff: unifiedDiff, interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)) });
+} else {
+  const labels = { banner: 'BANNER', prompt: '', statusReady: 'READY', statusBusy: 'BUSY', statusCancelling: 'CANCELLING', hint: 'HINT',
+    focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS' }, roleUser: 'you', roleAssistant: 'bot', runCard: 'Run', workerCard: 'Worker', watchFailed: 'WATCH-FAILED',
+    commandUnavailable: 'NO-PORT {part}', ledgerUnavailable: 'NO-LEDGER', runNotFound: 'NO-RUN', workersEmpty: 'NO-WORKERS', runsEmpty: 'NO-RUNS',
+    serviceRestartUnavailable: 'NO-RESTART', queued: 'QUEUED', runUsage: 'USAGE',
+    statusLine: 'STATUS-LINE', unknownCommand: 'UNKNOWN', render: terminalRenderLabels('en'), composer: terminalComposerLabels('en'),
+    work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+  await runTerminalWorkline({ labels, palette: resolveWorklinePalette('none'), context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 's', systemPrompt: 'SYSTEM',
+    historyMessages: 40, maxTrackedRuns: 4, pollMs: 50, ledger, completeTurn: async () => 'unused', errorText: error => `ERR ${error?.code ?? ''}: ${error?.message ?? error}`,
+    delivery: { port, confirmTimeoutMs: 60_000 },
+    doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'],
+      plan: async () => ({ schemaVersion: 1, run, proposal: { status: 'accepted', approval: null } }) } });
+  process.exit(0);
+}

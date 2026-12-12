@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { targetQueueViewSchema, type QueueConsent, type EffectConfirmationView, type RunView, type TargetBatchExecution } from '#engine/index.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { deliveryLines, shellWord } from '#surfaces/core/terminal-delivery/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, consentMatches, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryAnswer, type DeliveryFileDiff, type DeliveryPreview,
+import { awaitingDeliveryTargets, deliveredTargets, consentMatches, consumeDeliveryConsent, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryAnswer, type DeliveryFileDiff, type DeliveryPreview,
   type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
@@ -202,11 +202,23 @@ describe('delivery window — pure rules', () => {
     expect(deliveredTargets([withDelivery('a', 'delivered'), withDelivery('b', 'adopted'), withDelivery('c', 'integrated'), awaiting('d')], 'FALLBACK'))
       .toEqual([expect.objectContaining({ runId: 'a', taskId: 'task', delivered: { ref: 'refs/deckent/deliveries/a', commit: 'c'.repeat(40), commandId: 'delivery-a' } })]);
   });
-  it('matches a consent only to the same operation, ids, command, file set and base (delivery) or branch and commit (adoption)', () => {
+  it('matches a consent only to the same operation, ids, command, file set and base (delivery) or branch and commit (adoption)', async () => {
     const view = { operation: 'deliver-integration', scopeId: 's', commandId: 'd', actor: { id: 'o', issuer: 'i', subject: 's' }, resource: REF, from: BASE, to: COMMIT,
       runId: 'r', taskId: 't', title: 'x', files: ['b', 'a'], added: 1, removed: 1 } as const;
     const consent = { operation: 'deliver-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'd', files: ['a', 'b'], from: BASE } as const;
     expect(consentMatches(consent, view)).toBe(true);
+    const ask = vi.fn(async () => false);
+    const once = consumeDeliveryConsent(consent, () => true, ask);
+    expect(await once(view)).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+    expect(await once(view)).toBe(false);
+    expect(ask).toHaveBeenCalledWith(view);
+    expect(await consumeDeliveryConsent(consent, () => true, ask, () => false)(view)).toBe(false);
+    let finish!: (yes: boolean) => void, open = true;
+    const different = { ...view, from: 'changed' };
+    const waiting = consumeDeliveryConsent(consent, () => open, () => new Promise(resolve => { finish = resolve; }))(different);
+    open = false; finish(true);
+    expect(await waiting).toBe(false);
     for (const changed of [{ files: ['a'] }, { files: ['a', 'b', 'c'] }, { from: 'e'.repeat(40) }, { commandId: 'other' }, { runId: 'x' }, { operation: 'adopt-integration' as const }])
       expect(consentMatches(consent, { ...view, ...changed })).toBe(false);
     const adopt = { operation: 'adopt-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'a', resource: 'refs/heads/main', to: COMMIT } as const;
@@ -331,8 +343,8 @@ function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePre
   const handlers = { inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
     previewWorkspacePatch: async () => ({ patch: { changes: [] } }),
     checkWorkspaceIntegration: async () => { if (refusePreview) throw Object.assign(new Error('base advanced'), { code: 'PATCH_BASE_ADVANCED' }); return { observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }; },
-    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({}),
-    deliveryQueue: { async enqueueTargetQueue(input: Record<string, unknown>) { enqueued.push(input); if (enqueueError) throw enqueueError; if (refusePreview) throw new Error('queue-recorded'); return { recorded: true }; } },
+    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({ async assertAvailable() {} }),
+    deliveryQueue: { async enqueueTargetQueue(input: Record<string, unknown>) { enqueued.push(input); if (enqueueError) throw enqueueError; if (refusePreview) throw new Error('queue-recorded'); return { ...input, operation: 'delivery', recorded: true }; } },
     confirmDeliveryQueue: async () => { throw new Error('must-not-confirm'); } };
   return { subject: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, enqueued };
 }
@@ -356,6 +368,12 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
     await expect(lost.subject.queue!.prepareCurrent(target, 'q-lost', send)).rejects.toThrow('RESPONSE-LOST');
     expect(events).toEqual(['sent:a:refs/heads/integration:true', 'unaccepted', 'sent:a:refs/heads/integration:true']);
     const held = { identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'first', layoutRevision: 'l', generation: 1 }, target: 'refs/heads/held', reattempt: false };
+    const checked = realQueuePort(), current = await checked.subject.preview(target), expected = { identity: current.identity, target: current.queueTarget!, reattempt: true };
+    for (const different of [{ ...expected, identity: held.identity }, { ...expected, target: held.target }, { ...expected, reattempt: false }]) {
+      await expect(checked.subject.queue!.prepareCurrent(target, 'q-drift', { expected: different })).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
+    }
+    await expect(checked.subject.queue!.prepareCurrent(target, 'q-closed', { expected, active: () => false })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    expect(checked.enqueued).toEqual([]);
     await expect(lost.subject.queue!.prepareCurrent(target, 'q-held', { request: held })).rejects.toThrow('RESPONSE-LOST');
     expect(lost.enqueued.at(-1)).toEqual({ schemaVersion: 1, commandId: 'q-held', identity: held.identity, target: { kind: 'git-ref', id: 'refs/heads/held' } });
   });
@@ -379,14 +397,13 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
       const words = deliveryWindowLabels(locale);
       for (const shown of [words.reattempt, words.previewReattempt, words.previewNoReattempt]) expect(texts(preview, locale)).not.toContain(shown);
     }
-    // B22-8 (a, b): before any ticket exists the queue preview says that y prepares a queue ticket and that its Attempt and branch are read again when it
-    // starts (naming the branch read now); never the direct delivery's "where" or the summary's yes/no line.
+    // The card names the shown branch and refuses drift before enqueue. It has no direct-delivery explanation or summary decision line.
     for (const locale of ['en', 'tr'] as const) {
       const prepared = texts({ ...queued, summary: deliverySummaryFixture() }, locale), words = deliveryWindowLabels(locale);
       expect(prepared).toContain(fillTemplate(words.queueWhere, { target: 'refs/heads/integration' })); expect(prepared).not.toContain(words.where);
       expect(prepared.filter(row => /^(Yes|Evet): /u.test(row))).toEqual([]);
     }
-    expect(fillTemplate(WORDS.queueWhere, { target: 'refs/heads/integration' })).toMatch(/^Yes prepares a queue ticket[^]*when it starts, the Attempt, the branch and the re-attempt setting are read again \(branch now refs\/heads\/integration\)/u);
+    expect(fillTemplate(WORDS.queueWhere, { target: 'refs/heads/integration' })).toMatch(/^Yes prepares a queue ticket[^]*for the shown Attempt on refs\/heads\/integration\. If the Attempt, branch or re-attempt setting changes, the ticket is refused\./u);
     // R9p: working-tree mode names the file write instead of the reference; a preview without an integration check (delivered) names no base or source.
     const files = { ...entry.preview, workingTree: true } as const, words = deliveryWindowLabels('tr');
     expect(texts(files, 'tr')).toContain(words.whereFiles); expect(texts(files, 'tr')).not.toContain(words.where);

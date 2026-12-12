@@ -1,84 +1,143 @@
 import { randomUUID } from 'node:crypto';
-import { t, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, t, type ExitCode, type Locale } from '#platform/index.js';
 import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
-import type { DeliveryPreview, DeliveryTarget, TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
-import { deliveryCardText, deliveryOperationLabel, renderQueueConsent, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { deliveryCardText, deliveryOperationLabel, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
-import REGISTRY from './task.json' with { type: 'json' };
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
 export type TaskDeliveryIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print: (text: string) => void;
-  /** The read-only diff of the previewed patch (the CLI's own patch-preview view). */
-  diff: (preview: DeliveryPreview) => Promise<void> }>;
+  active?: (() => boolean) | undefined; decisionTtlMs?: number | undefined }>;
 
 const yesNo = (locale: Locale) => [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' as const }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' as const }];
-const shown = <T>(items: readonly T[]) => ({ items: items.slice(0, REGISTRY.menu.filesShown), omitted: Math.max(0, items.length - REGISTRY.menu.filesShown) });
 
 /**
  * The confirmation port's exact card (the same `cli.task.delivery.card` text the plain `task integration-*` commands print), answered on
  * the CLI card: only an explicit yes writes; Enter alone, Esc, cancellation and silence decline (the caller's bounded signal).
  */
 export function deliveryConsentCard(view: EffectConfirmationView, locale: Locale): CliCardRequest {
-  const files = shown(view.files);
-  const [title = deliveryOperationLabel(view.operation, locale), ...body] = deliveryCardText(view, locale, files.items, files.omitted, value => value).split('\n');
+  const [title = deliveryOperationLabel(view.operation, locale), ...body] = deliveryCardText(view, locale, view.files, 0, value => value).split('\n');
   return { title, body: [...body, view.operation === 'deliver-integration' ? view.changes ? t('cli.task.menu.confirm.files', { count: view.changes.length }, locale) : t('cli.task.menu.confirm.deliver', { ref: view.resource }, locale)
-    : view.operation === 'rollback-working-tree' ? t('cli.task.menu.confirm.restoreFiles', { count: view.files.length }, locale) : t('cli.task.menu.confirm.move', { ref: view.resource }, locale)], options: yesNo(locale) };
+    : view.operation === 'rollback-working-tree' ? t('cli.task.menu.confirm.restoreFiles', { count: view.files.length }, locale) : t('cli.task.menu.confirm.move', { ref: view.resource }, locale)], explicitDecision: true, options: yesNo(locale) };
 }
 /** The queue's exact batch card (`queue.confirm.card`, as `task integration-queue-confirm` shows it) on the CLI card; the tickets' summary goes ABOVE its body. */
 export function queueConsentCard(view: Omit<QueueConsent, 'capability'>, locale: Locale, summaries: readonly (DeliverySummary | null)[] = []): CliCardRequest {
   const [title = '', ...body] = renderQueueConsent(view, locale).split('\n');
   return { title, body: [...consentSummaryLines(summaries, locale), ...body, view.operation === 'adopt' ? t('cli.task.menu.confirm.move', { ref: view.target.id }, locale)
-    : t('cli.task.menu.confirm.deliver', { ref: view.target.id }, locale)], options: yesNo(locale) };
+    : t('cli.task.menu.confirm.deliver', { ref: view.target.id }, locale)], explicitDecision: true, options: yesNo(locale) };
 }
 
 /** What the person sees before choosing: changed files, base and source, scope warning, and where the patch goes (queue or adoption targets). */
 function previewCard(preview: DeliveryPreview, locale: Locale): CliCardRequest {
-  const files = shown(preview.files);
-  return { title: t('cli.task.menu.deliver.title', { task: preview.target.taskId, title: preview.target.title }, locale), body: [
+  const { identity } = preview;
+  const diffBody = preview.diffs?.flatMap(file => [file.path,
+    ...(file.unavailable === 'binary' ? [t('cli.task.deliver.binary', {}, locale)] : file.unavailable === 'too-large' ? [t('cli.task.deliver.large', {}, locale)]
+      : file.lines.length ? file.lines : [t('terminal.delivery.diffEmpty', {}, locale)]),
+    ...(file.hidden ? [t('terminal.delivery.diffHidden', { count: file.hidden }, locale)] : [])]);
+  return { title: t('cli.task.menu.deliver.title', { task: preview.target.taskId, title: preview.target.title }, locale), explicitDecision: true,
+    ...(diffBody?.length ? { diffBody } : {}), body: [
+    t('cli.task.deliver.identity', { scope: identity.scopeId, run: identity.runId, task: identity.taskId, attempt: identity.attemptId, generation: identity.generation }, locale),
+    t('cli.task.deliver.proposal', { proposal: preview.proposal, candidate: preview.target.candidateCommandId ?? '-' }, locale),
     t('cli.task.patch.stat.summary', { count: preview.files.length, added: preview.added, removed: preview.removed }, locale),
-    ...files.items.map(file => `${file.path} | +${file.added} -${file.removed}`), ...(files.omitted ? [t('cli.task.menu.deliver.moreFiles', { count: files.omitted }, locale)] : []),
+    ...preview.files.map(file => `${file.path} | +${file.added} -${file.removed}`),
     t('cli.task.menu.deliver.base', { base: preview.base, source: preview.source }, locale),
     ...(preview.outOfScope.length ? [t('cli.task.menu.deliver.outOfScope', { count: preview.outOfScope.length, paths: preview.outOfScope.join(', ') }, locale)] : []),
     // TESLIM-KARTI-OZET: what the worker claims, what acceptance rests on, model and risk (the card above already names the files).
-    ...(preview.summary === undefined ? [] : preview.summary ? renderDeliverySummary(preview.summary, locale, { omit: ['title', 'operation', 'change', ...preview.workingTree ? ['actions' as const] : []] }) : ticketSummaryBlock(null, undefined, locale)),
+    ...(preview.summary ? renderDeliverySummary(preview.summary, locale, { omit: ['title', 'operation', 'change', ...preview.workingTree ? ['actions' as const] : []] }) : ticketSummaryBlock(null, undefined, locale)),
     preview.queueTarget ? t('cli.task.menu.deliver.queue', { target: preview.queueTarget }, locale)
-      : preview.adoptionTargets.length ? t('cli.task.menu.deliver.targets', { targets: preview.adoptionTargets.join(', ') }, locale) : preview.workingTree ? t('terminal.delivery.whereFiles', {}, locale) : t('cli.task.menu.deliver.refOnly', {}, locale),
-  ], options: [{ id: 'deliver', label: t('cli.task.menu.deliver.go', {}, locale), role: 'yes' }, { id: 'diff', label: t('cli.task.menu.action.diff', {}, locale), key: 'd' },
-    { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' }] };
+      : preview.workingTree ? t('terminal.delivery.whereFiles', {}, locale) : t('terminal.delivery.where', {}, locale),
+    ...(preview.reattempt ? [t('terminal.delivery.reattempt', {}, locale)] : []),
+  ], options: yesNo(locale) };
 }
 
 /**
  * `deckent task` delivery on a person's terminal: the same port and applications as the terminal's `/deliver` window (TESLIM-PENCERESI),
  * never a second chain. Preview (read-only) → the person's choice → with a queue target, enqueue and the exact batch card; otherwise
  * candidate + delivery behind the confirmation port's own card, then an optional adoption (target, verification Run, its own card).
- * Attempt, command ids and revisions come from the system. A declined card writes nothing; the applications re-check everything.
+ * The applications re-check authority and the effect. A refusal of a later card preserves any earlier settled step.
  */
 export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTarget, io: TaskDeliveryIo): Promise<void | ExitCode> {
-  const { locale, ask, print } = io;
+  const { locale, print, active = () => true } = io;
+  const ask: TaskCardAsk = async request => {
+    if (!active()) return null;
+    await port.assertAvailable();
+    const choice = await io.ask(request);
+    if (!active()) return null;
+    if (choice !== null) await port.assertAvailable();
+    return active() ? choice : null;
+  };
   const answer = async (view: EffectConfirmationView) => await ask(deliveryConsentCard(view, locale)) === 'yes';
-  const preview = await port.preview(target);
-  let choice: string | null;
-  // Viewing the diff is read-only and returns to the same card.
-  while ((choice = await ask(previewCard(preview, locale))) === 'diff') await io.diff(preview);
-  if (choice !== 'deliver') { print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
-  if (preview.queueTarget && port.queue) {
-    const queue = port.queue, status = async (view: TargetQueueView) => print([...ticketSummaryBlock(queue.summary ? await queue.summary(view) : undefined, undefined, locale),
-      renderQueueStatus(view, locale)].join('\n'));
-    const delivered = (view: TargetQueueView) => view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
-    const view = await queue.prepareCurrent(target, `cli-queue-${randomUUID()}`);
-    await status(view);
-    if (view.state !== 'awaiting-confirmation') return delivered(view) ? undefined : 1;
-    const execution = await queue.confirm(target.scopeId, view.commandId, async (consent, summaries) => await ask(queueConsentCard(consent, locale, summaries)) === 'yes');
-    const after = await queue.inspect(target.scopeId, view.commandId);
-    await status(after ?? view);
-    const completed = after ? delivered(after) : execution.items.some(item => item.commandId === view.commandId && item.state === 'settled');
-    return completed ? undefined : 1;
+  await port.assertAvailable();
+  if (target.delivered?.application === 'working-tree') {
+    print(t('cli.task.integration.written', {}, locale));
+    print(t('cli.task.deliver.receipt', { delivery: target.delivered.commandId }, locale));
+    return;
   }
-  const delivered = await port.deliver(preview, { candidate: `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` }, answer, async (path, before, after, command) => await ask(directoryPermissionCard(path, before, after, locale, command)) === 'yes');
-  print(preview.workingTree ? t('cli.task.integration.written', {}, locale) : t('cli.task.integration.delivered', { ref: delivered.ref, commit: delivered.commit }, locale));
-  if (delivered.setAside?.length) print(t('cli.task.integration.setAside', { files: delivered.setAside.join(', ') }, locale));
+  if (target.setAside) {
+    if (!port.dismiss) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    const restored = await ask({ title: t('cli.task.deliver.restore', { task: target.taskId }, locale), explicitDecision: true,
+      body: [t('cli.task.menu.runLine', { scope: target.scopeId, run: target.runId }, locale)], options: yesNo(locale) });
+    if (restored !== 'yes') return 1;
+    await port.dismiss(target, 'restore');
+    print(t('cli.task.deliver.restored', { task: target.taskId }, locale));
+  }
+  let delivered = target.delivered, preview: DeliveryPreview;
+  if (delivered) {
+    if (delivered.application === 'reference-only') printDelivery(delivered, false, io);
+    else print(t('cli.task.deliver.receipt', { delivery: delivered.commandId }, locale));
+    if (!port.previewDelivered) return;
+    preview = await port.previewDelivered(target);
+    if (delivered.application === undefined) printDelivery(delivered, Boolean(preview.workingTree), io, false);
+  } else {
+    try { preview = await port.preview(target); }
+    catch (error) {
+      const stored = await port.patchOnly?.(target).catch(() => undefined);
+      if (stored) {
+        const queue = port.queue;
+        // A moved base can open a fresh request for a ticket. Its eventual publication and adoption have their own cards.
+        if (queue?.currentRequest && !stored.workingTree && isCodedError(error, 'PATCH_BASE_ADVANCED')) {
+          const request = await queue.currentRequest(target).catch(() => undefined);
+          if (request) {
+            const patch = previewCard(stored, locale);
+            const question: CliCardRequest = { title: t('cli.task.deliver.reprepare', { target: request.target }, locale),
+              body: [t('cli.task.deliver.identity', { scope: stored.identity.scopeId, run: stored.identity.runId, task: stored.identity.taskId,
+                attempt: stored.identity.attemptId, generation: stored.identity.generation }, locale), ErrorRegistry.createError('PATCH_BASE_ADVANCED', { locale }).message,
+                ...(request.reattempt ? [t('terminal.delivery.reattempt', {}, locale)] : [])],
+              ...(patch.diffBody ? { diffBody: patch.diffBody } : {}), explicitDecision: true, options: yesNo(locale) };
+            if (await ask(question) !== 'yes') return 1;
+            return deliverByQueue(queue, { ...stored, queueTarget: request.target, ...(request.reattempt ? { reattempt: true as const } : {}) }, { ...io, ask });
+          }
+        }
+        await ask(storedPatchCard(stored, locale));
+      }
+      throw error;
+    }
+    if (preview.queueTarget && !port.queue) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    const expires = io.decisionTtlMs === undefined ? Infinity : performance.now() + io.decisionTtlMs;
+    const fresh = () => performance.now() < expires;
+    const choice = await ask(previewCard(preview, locale));
+    if (choice !== 'yes' || !fresh()) { print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
+    if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask });
+    const ids = { candidate: target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };
+    print(t('cli.task.deliver.sending', { ...ids, attempt: preview.identity.attemptId }, locale));
+    let accepted: EffectConfirmationView | undefined;
+    try {
+      delivered = await submitDelivery(port, preview, ids, { active, fresh, ask: answer, answered: view => { accepted = view; },
+        permission: async (path, before, after, command) => await ask({ ...directoryPermissionCard(path, before, after, locale, command), explicitDecision: true }) === 'yes' });
+    } catch (error) {
+      const params = { ...ids, scope: target.scopeId, run: target.runId, task: target.taskId };
+      print(accepted ? t('cli.task.deliver.uncertain', params, locale) : t('cli.task.deliver.stopped', params, locale));
+      throw error;
+    }
+    const files = delivered.application ? delivered.application === 'working-tree' : Boolean(preview.workingTree);
+    printDelivery(delivered, files, io);
+    if (files) {
+      if (accepted?.files.length) print(accepted.files.join('\n'));
+      return;
+    }
+  }
   if (preview.workingTree || !preview.adoptionTargets.length) return;
   const targetRef = await ask({ title: t('cli.task.menu.adopt.title', { commit: delivered.commit.slice(0, 12) }, locale), body: [t('cli.task.menu.adopt.body', {}, locale)],
     options: [...preview.adoptionTargets.map(ref => ({ id: `ref:${ref}`, label: ref })), { id: 'no', label: t('cli.task.menu.adopt.later', {}, locale), key: 'n' }] });
@@ -98,9 +157,43 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     if (!picked) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
     if (picked.startsWith('run:')) verificationRunId = picked.slice(4);
   }
-  const adopted = await port.adopt(preview, delivered, targetRef.slice(4), `cli-adopt-${randomUUID()}`, answer, verificationRunId,
+  const adoption = `cli-adopt-${randomUUID()}`;
+  print(t('cli.task.deliver.adoptionCommand', { adoption, delivery: delivered.commandId }, locale));
+  const adopted = await port.adopt(preview, delivered, targetRef.slice(4), adoption, answer, verificationRunId,
     verificationRunId === undefined ? undefined : { kind: listedKind });
   print(t('cli.task.menu.adopt.done', { target: adopted.targetRef, from: adopted.fromCommit.slice(0, 12), to: adopted.toCommit.slice(0, 12),
     verification: adopted.verifiedBy ? t('cli.task.menu.adopt.verifiedBy', { run: adopted.verifiedBy }, locale) : t('cli.task.menu.adopt.notVerified', {}, locale),
     command: adopted.commandId }, locale));
+}
+
+function printDelivery(outcome: DeliveryOutcome, workingTree: boolean, { locale, print }: TaskDeliveryIo, receipt = true): void {
+  print(workingTree ? t('cli.task.integration.written', {}, locale) : t('cli.task.integration.delivered', { ref: outcome.ref, commit: outcome.commit }, locale));
+  if (outcome.setAside?.length) print(t('cli.task.integration.setAside', { files: outcome.setAside.join(', ') }, locale));
+  if (receipt) print(t('cli.task.deliver.receipt', { delivery: outcome.commandId }, locale));
+}
+
+function storedPatchCard(preview: DeliveryPreview, locale: Locale): CliCardRequest {
+  const card = previewCard(preview, locale);
+  return { title: t('terminal.delivery.patchChanged', { count: preview.files.length, added: preview.added, removed: preview.removed }, locale),
+    body: [...preview.files.map(file => file.path), ...(card.diffBody ?? [])], options: [{ id: 'close', label: t('cli.task.menu.action.exit', {}, locale) }] };
+}
+
+async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>, preview: DeliveryPreview, { locale, ask, print, active }: TaskDeliveryIo) {
+  const { scopeId } = preview.target, commandId = `cli-queue-${randomUUID()}`;
+  const status = async (view: TargetQueueView) => print([...ticketSummaryBlock(queue.summary ? await queue.summary(view) : undefined, undefined, locale),
+    renderQueueStatus(view, locale)].join('\n'));
+  const delivered = (view: TargetQueueView) => view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
+  print(t('cli.task.deliver.queueCommand', { scope: scopeId, command: commandId }, locale));
+  const expected = { identity: preview.identity, target: preview.queueTarget!, reattempt: Boolean(preview.reattempt) };
+  const view = await queue.prepareCurrent(preview.target, commandId, { expected, active });
+  await status(view);
+  if (view.state !== 'awaiting-confirmation') return delivered(view) ? undefined : 1 as const;
+  const execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => await ask(queueConsentCard(consent, locale, summaries)) === 'yes');
+  print(renderQueueExecution(execution, locale));
+  const after = await queue.inspect(scopeId, view.commandId);
+  if (after) {
+    if (!ticketOf(after, commandId, expected)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+    await status(after);
+  }
+  return after && delivered(after) ? undefined : 1 as const;
 }

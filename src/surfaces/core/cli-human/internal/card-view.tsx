@@ -3,7 +3,7 @@ import { Text, useApp } from 'ink';
 import { colorCapability, loadConfigTerminalLaunch, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { terminalPalette, TERMINAL_THEME_SETTINGS } from '#surfaces/core/terminal-kit/index.js';
 import { humanRecordText, prefersAsciiGlyphs, projectHumanText, span } from '#surfaces/core/terminal-render/index.js';
-import { CardCopyContext, DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, WINDOW_PRIORITY, questionStep, type QuestionState } from '#surfaces/core/terminal-window/index.js';
+import { CardCopyContext, DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, WINDOW_PRIORITY, explicitDecisionStep, questionStep, type QuestionState } from '#surfaces/core/terminal-window/index.js';
 import { openTerminalHost, streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 import { decisionArmLabels, cardCopyLabels, type CliCardRequest } from './card.js';
 
@@ -12,6 +12,7 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
   readonly finish: (id: string | null) => void }) {
   const { exit } = useApp(), done = useRef(false);
   const [state, setState] = useState<QuestionState>({ at: request.options.findIndex(option => option.id === request.initial), ticked: [] });
+  const [diff, showDiff] = useState(false);
   const current = useRef(state); current.current = state;
   // Walk B6 F3: an answered card leaves one line (title and answer) instead of its options with a stale cursor; it exits after that frame is drawn.
   const [closed, close] = useState<string | null>(null);
@@ -23,20 +24,31 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
   };
   // J2e (lead, C-APPROVE note): option labels are drawn through the terminal-safe text rule like the title and body, so a label built from a stored
   // record (a server, Run or approval name) can never carry a control sequence onto the person's terminal, whatever the caller did.
-  const options = request.options.map(option => ({ ...option, label: terminalSafeText(option.label) }));
-  const body = (request.body ?? []).flatMap(line => {
-    if (!request.markHiddenBody) return [{ spans: [span(humanRecordText(line, known))], exact: request.exactBody === true }];
+  const options = request.options.map(option => ({ ...option, label: request.explicitDecision ? humanRecordText(option.label, known) : terminalSafeText(option.label) }));
+  const body = (diff ? request.diffBody ?? [] : request.body ?? []).flatMap(line => {
+    if (!request.markHiddenBody && !diff) return [{ spans: [span(humanRecordText(line, known))], exact: request.exactBody === true }];
     const { spans, hiddenCount } = projectHumanText(line, 'exact', known);
     return [{ spans, exact: true }, ...(hiddenCount ? [{ spans: [span(t('terminal.safety.hiddenCount', { count: hiddenCount }, locale), { role: 'warning' })], exact: false }] : [])];
   });
   if (closed !== null) return <Text>{closed}</Text>;
-  return <Window title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
-    hints={request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.options.length}
-    footer={owns => <QuestionRows kind="single" options={options} state={state} focused={owns} />} onClose={() => answer(null)}
+  return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
+    inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
+    footer={owns => request.explicitDecision ? null : <QuestionRows kind="single" options={options} state={state} focused={owns} />} onClose={() => answer(null)}
     onInput={(input, key, meta) => {
       // A burst read (several key events at once) is never an answer, as on the terminal's decision cards.
       if (done.current || meta?.burst) return true;
       if (key.ctrl && (input === 'd' || input === '\u0004')) { answer(null); return true; }
+      if (request.explicitDecision) {
+        if (diff) {
+          if (key.escape) { showDiff(false); return true; }
+          if (key.ctrl && input === 'c') { answer(null); return true; }
+          return !(key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end);
+        }
+        if (request.diffBody && input === 'd' && !key.ctrl && !key.meta) { showDiff(true); return true; }
+        const step = explicitDecisionStep(request.options, input, key);
+        if (step.kind === 'submit' || step.kind === 'cancel') { answer(step.kind === 'submit' ? step.ids[0] ?? null : null); return true; }
+        return !(key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end);
+      }
       const step = questionStep('single', request.options, current.current, input, key);
       if (step.kind === 'move') { current.current = step.state; setState(step.state); return true; }
       if (step.kind === 'submit' || step.kind === 'cancel') { answer(step.kind === 'submit' ? step.ids[0] ?? null : null); return true; }

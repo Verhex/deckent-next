@@ -35,7 +35,7 @@ export type DeliveryPreview = Readonly<{ target: DeliveryTarget; identity: Attem
   source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[];
   verification: Readonly<{ kind: string; required: boolean }> | null; queueTarget?: string; reattempt?: true; summary?: DeliverySummary | null; workingTree?: true; changes?: EffectConfirmationView['changes'] }>;
 /** `setAside` (R1, Astra 3017): files a working-tree delivery left beside their names; the person is told. */
-/** `application` (M1): a stored delivery's mode from its receipt (absent on an older receipt or a fresh outcome): its files or a ref. */
+/** `application` (M1): a stored delivery's mode from the application or its receipt (absent on older receipts): its files or a ref. */
 export type DeliveryOutcome = Readonly<{ ref: string; commit: string; commandId: string; setAside?: readonly string[] | undefined; application?: 'working-tree' | 'reference-only' }>;
 /** `commandId`: the adoption's own command (what `deckent task integration-rollback --adoption-command-id` names); `verifiedBy`: the verification Run, if any. */
 export type AdoptionOutcome = Readonly<{ targetRef: string; fromCommit: string; toCommit: string; commandId: string; verifiedBy: string | null }>;
@@ -51,7 +51,7 @@ export type CommandRecord = Readonly<{ ref: string; commit: string }>;
 export type QueueRequest = Readonly<{ identity: AttemptIdentity; target: string; reattempt: boolean }>;
 /** `request`: repeat exactly this request (nothing is resolved again). `sent(request)`: called right before the request can leave this process (a refusal
  * before it sent nothing). `unaccepted()`: the service refused every bounded attempt at admission (RUNTIME_SERVICE_BUSY), so it never accepted this one. */
-export type QueueSend = Readonly<{ request?: QueueRequest; sent?(request: QueueRequest): void; unaccepted?(): void }>;
+export type QueueSend = Readonly<{ request?: QueueRequest; expected?: QueueRequest; active?: (() => boolean) | undefined; sent?(request: QueueRequest): void; unaccepted?(): void }>;
 /** Whether a ticket read matches this enqueue in every field the view shows: the same id, Attempt and Git branch. The view does not show the re-attempt
  * intent, so a match never proves the ticket holds this request. */
 export const ticketOf = (view: TargetQueueView, commandId: string, request: QueueRequest) => view.commandId === commandId && view.operation === 'delivery'
@@ -62,8 +62,10 @@ export const ticketOf = (view: TargetQueueView, commandId: string, request: Queu
 export type AdoptionSend = Readonly<{ kind?: string | undefined; sent?(kind: string | undefined): void }>;
 /** The answer the confirmation port asks for; only the window that showed the card supplies it (never a command field, model or SDK). */
 export type DeliveryAnswer = (view: EffectConfirmationView) => Promise<boolean>;
+export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
 export interface TerminalDeliveryPort {
   queue?: {
+    currentRequest?(target: DeliveryTarget): Promise<QueueRequest>;
     prepareCurrent(target: DeliveryTarget, commandId: string, send?: QueueSend): Promise<TargetQueueView>;
     /** Read-only: whether `prepareCurrent` would carry the bounded re-attempt intent now (a work target and `targetQueue.reattempts` > 0). */
     reattempt(): Promise<boolean>;
@@ -84,7 +86,7 @@ export interface TerminalDeliveryPort {
   /** M1: the delivery's and adoption's own verified-person check, run before the window shows either question (nothing is asked or prepared). */
   assertAvailable(): Promise<void>;
   /** One flow after the person's `y`: verified-terminal check, candidate preparation, then delivery to a dedicated ref. */
-  deliver(preview: DeliveryPreview, ids: Readonly<{ candidate: string; delivery: string }>, answer: DeliveryAnswer, permission?: (path: string, before: string, after: string, command: string) => Promise<boolean>): Promise<DeliveryOutcome>;
+  deliver(preview: DeliveryPreview, ids: DeliveryIds, answer: DeliveryAnswer, permission?: (path: string, before: string, after: string, command: string) => Promise<boolean>, active?: () => boolean): Promise<DeliveryOutcome>;
   /** Moves one configured adoption target to the delivered commit, after its own explicit `y`. A verification Run is named like the CLI's
    * `--verification-run`; on a first send its kind is read from the configuration at that moment, a repeat sends the kind of its first send (`send`). */
   adopt(preview: DeliveryPreview, delivery: DeliveryOutcome, targetRef: string, commandId: string, answer: DeliveryAnswer, verificationRunId?: string, send?: AdoptionSend): Promise<AdoptionOutcome>;
@@ -115,6 +117,35 @@ export function consentMatches(consent: DeliveryConsent, view: EffectConfirmatio
   }
   return (consent.from === undefined || consent.from === view.from) && (consent.resource === undefined || consent.resource === view.resource)
     && (consent.to === undefined || consent.to === view.to);
+}
+
+export function consumeDeliveryConsent(consent: DeliveryConsent | null, active: () => boolean, ask: DeliveryAnswer, fresh: () => boolean = () => true): DeliveryAnswer {
+  return async view => {
+    const shown = consent;
+    consent = null;
+    if (!active()) return false;
+    if (shown && fresh() && consentMatches(shown, view)) return true;
+    return await ask(view) && active();
+  };
+}
+
+/** The preview itself carries the exact Attempt and proposal. Only the effect shown on the card can reuse its answer. */
+export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryPreview, ids: DeliveryIds, input: Readonly<{
+  active: () => boolean; ask: DeliveryAnswer; fresh?: (() => boolean) | undefined; permission?: Parameters<TerminalDeliveryPort['deliver']>[3];
+  shown?: Pick<EffectConfirmationView, 'resource' | 'from' | 'to'>;
+  answered?: (view: EffectConfirmationView) => void;
+}>): Promise<DeliveryOutcome> {
+  const { scopeId, runId, taskId } = preview.identity;
+  const answer = consumeDeliveryConsent({ operation: 'deliver-integration', scopeId, runId, taskId, commandId: ids.delivery,
+    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes,
+    ...(input.shown ? { resource: input.shown.resource, to: input.shown.to } : {}) }, input.active, input.ask, input.fresh);
+  if (!input.active()) return Promise.reject(ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'));
+  const permission = input.permission;
+  return port.deliver(preview, ids, async view => {
+    if (!await answer(view)) return false;
+    input.answered?.(view);
+    return true;
+  }, permission && (async (...args) => input.active() && await permission(...args) && input.active()), input.active);
 }
 
 /** F2-5: a task's human title: the Brain-authored title, else the instruction's first line within the window's bound (never the whole instruction). */
@@ -150,7 +181,10 @@ export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle:
       if (task.phase !== 'accepted' || task.resultBrief?.deliveryOutlook !== 'awaiting-delivery' || !instruction) continue;
       const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
       const key = deliveryTargetKey(identity), title = taskTitle(task, fallbackTitle);
-      const delivery = task.resultBrief?.runDelivery, candidate = delivery?.state === 'integrated' ? delivery.commandId : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1)?.commandId;
+      const delivery = task.resultBrief?.runDelivery;
+      if (delivery?.state === 'integrating' || delivery?.state === 'delivering' || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
+        delivery?.state === 'adopted' || delivery?.state === 'delivered' || task.resultBrief?.dismissalUnread) continue;
+      const candidate = delivery?.state === 'integrated' ? delivery.commandId : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1)?.commandId;
       if (!targets.has(key)) targets.set(key, Object.freeze({ key, ...identity, title, request: instruction, ...(candidate ? { candidateCommandId: candidate } : {}), ...(aside ? { setAside: title } : {}) }));
     }
   }

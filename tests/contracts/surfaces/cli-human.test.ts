@@ -356,6 +356,35 @@ describe('TTY card contract', () => {
       io.stdin.write('\u001b[A'); await pause(100); io.stdin.write('\r');
       expect(await settledWithin(asked, 2000)).toBe('yes');
     } finally { controller.abort(); await asked; }
+    const delivery = terminalPair(), stop = new AbortController();
+    let accepted: string | null | undefined;
+    const decision = askCliCard({ title: 'Delivery', body: ['Shown change'], diffBody: ['+same preview'], explicitDecision: true,
+      options: [{ id: 'yes', label: 'Yes', role: 'yes' }, { id: 'no', label: 'No', role: 'no' }] },
+    { locale: 'en', env: { NO_COLOR: '1' }, stdin: delivery.stdin, stdout: delivery.stdout, signal: stop.signal, agentEnvironment: undefined })
+      .then(value => { accepted = value; return value; });
+    const waitFor = async (value: string, since = 0) => {
+      for (let i = 0; i < 100 && !delivery.written.slice(since).join('').includes(value); i++) await pause(20);
+      expect(delivery.written.slice(since).join('')).toContain(value);
+    };
+    try {
+      await waitFor('d diff');
+      expect(delivery.written.join('')).not.toContain('1. Yes');
+      for (const input of ['1', '\u001b[A', '\r', '\u0019', '\u001by', '\u001b[200~y\u001b[201~']) {
+        delivery.stdin.write(input); await pause(90);
+        expect(accepted).toBeUndefined();
+      }
+      // The shared input shield discards paste; a quiet key starts the separate read-only view.
+      await pause(350);
+      delivery.stdin.write('\u001b[A'); await pause(100);
+      delivery.stdin.write('d');
+      await waitFor('Esc back to delivery');
+      expect(delivery.written.join('')).toContain('+same preview');
+      delivery.stdin.write('y'); await pause(90); expect(accepted).toBeUndefined();
+      const back = delivery.written.length;
+      delivery.stdin.write('\u001b'); await waitFor('d diff', back);
+      delivery.stdin.write('y');
+      expect(await settledWithin(decision, 2000)).toBe('yes');
+    } finally { stop.abort(); await decision; }
   });
   it('Astra 2661 P2: a card cancelled while its view is still loading returns null at once, draws nothing and never waits for input', async () => {
     const request = { title: 'x', options: [{ id: 'a', label: 'A' }] }, io = terminalPair(), controller = new AbortController();

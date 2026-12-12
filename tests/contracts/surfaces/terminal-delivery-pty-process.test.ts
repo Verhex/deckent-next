@@ -74,6 +74,20 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(await f.git('rev-parse', `${commit}^`)).toBe(f.base);
     expect((await f.git('show', '--name-only', '--format=', commit!)).split('\n').sort()).toEqual(['added.txt', 'note.txt', 'removed.txt']);
     expect(await f.source()).toEqual(before);
+    const cli = await fixture(), cliBefore = await cli.source();
+    const shell = await runInPty(program, cli.project, { ...cli.options.env, ...personMarkersUnset() }, 'cli-deliver',
+      [['d diff', 'd'], ['Esc back to delivery', '\u001b', 'fresh'], ['d diff', 'y', 'fresh']], 'tty', true);
+    expect(shell.status).toBe(0);
+    const output = stripVTControlCharacters(shell.output);
+    expect(output).not.toContain('Write refs/deckent/deliveries/');
+    const candidate = /candidate (cli-candidate-[a-f0-9-]{36})/u.exec(output)?.[1];
+    const delivery = /Delivery receipt (cli-delivery-[a-f0-9-]{36})/u.exec(output)?.[1];
+    expect(candidate).toBeDefined(); expect(delivery).toBeDefined();
+    expect(await cli.deliveries()).toHaveLength(1);
+    const receipt = await deliverConfiguredWorkspaceIntegration(cli.project,
+      { schemaVersion: 1, commandId: delivery!, identity: cli.identity, integrationCommandId: candidate! }, cli.options);
+    expect(await cli.deliveries()).toEqual([`${receipt.plan.ref} ${receipt.plan.commit}`]);
+    expect(await cli.source()).toEqual(cliBefore);
   });
 
   it('working-tree mode (R9n/R9p): the worker starts from the uncommitted files without the secrets; a company deny is a typed refusal; y writes onto the WIP line with the Run\'s own mode', async () => {
@@ -116,6 +130,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const f = await fixture(), before = await f.refs(), source = await f.source();
     const result = await inPty(f.project, f.options.env, 'window', [...opening, ...decide('n'), ['Delivery left waiting: Ship useful change', '']]);
     expect(result.output).toContain(WINDOW);
+    expect(await f.refs()).toEqual(before); expect(await f.source()).toEqual(source);
+    const shell = await runInPty(program, f.project, { ...f.options.env, ...personMarkersUnset() }, 'cli-deliver', [['d diff', 'n']], 'tty', true);
+    expect(shell.status).toBe(1);
+    expect(shell.output).toContain('Delivery left waiting');
     expect(await f.refs()).toEqual(before); expect(await f.source()).toEqual(source);
   });
 

@@ -83,6 +83,13 @@ describe.skipIf(process.platform === 'win32')('deckent task on a real PTY in a f
     expect(run.output).not.toMatch(/init policy|TERMINAL_SCOPE_REQUIRED|ENOENT|\[UNKNOWN\]/u);
     expect(run.status, run.output).toBe(2);
     expect(await readdir(root)).toEqual([]);
+    if (argv.length === 1) {
+      const delivery = await onTerminal(['task', 'deliver', '--run', 'r'], root, home);
+      expect(delivery.output).toContain('[CLI_INSTALLATION_MISSING]');
+      expect(delivery.output).toContain(next);
+      expect(delivery.status).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+    }
   }, 90_000);
 
   it('NEGATIVE: with an installation and no scope chosen, `deckent task` offers the scope picker and bare `deckent` keeps TERMINAL_SCOPE_REQUIRED', async () => {

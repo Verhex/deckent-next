@@ -12,7 +12,7 @@ export function decisionArmLabels(locale: Locale): DecisionArmLabels {
 /** One answer of a CLI card (the terminal's question option): a yes/no answer declares `role` (the card shows and takes (y)/(n)); others may show a `key`. */
 export type CliCardOption = QuestionOption;
 /** A card: title, body lines (untrusted text is redacted and made terminal-safe), answers; `initial` preselects one (none: Enter alone answers nothing). */
-export type CliCardRequest = Readonly<{ title: string; body?: readonly string[]; exactBody?: boolean; markHiddenBody?: boolean; notice?: string; options: readonly CliCardOption[]; initial?: string; hints?: string }>;
+export type CliCardRequest = Readonly<{ title: string; body?: readonly string[]; exactBody?: boolean; explicitDecision?: true; diffBody?: readonly string[]; markHiddenBody?: boolean; notice?: string; options: readonly CliCardOption[]; initial?: string; hints?: string }>;
 export type CliCardIo = Readonly<{ locale: Locale; stdin?: Readable & { isTTY?: boolean; setRawMode?: unknown }; stdout?: unknown; env?: NodeJS.ProcessEnv;
   /** K3: required, so no card can drop the host's effective list (undefined: the host read none, so the default). */
   agentEnvironment: readonly string[] | undefined; signal?: AbortSignal; known?: KnownSecretSnapshot }>;
@@ -70,7 +70,7 @@ export async function askCliCard(request: CliCardRequest, io: CliCardIo): Promis
   const giveBack = lendHeldInput(stdin);
   try {
     return await view.mountCliCard(request, { stdin: stdin as NodeJS.ReadStream, stdout: stdout as NodeJS.WriteStream, env, locale: io.locale,
-      ...(io.signal ? { signal: io.signal } : {}), ...(io.known ? { known: io.known } : {}), hints: request.hints === undefined ? t('cli.human.card.hints', {}, io.locale) : request.hints });
+      ...(io.signal ? { signal: io.signal } : {}), ...(io.known ? { known: io.known } : {}), hints: request.hints ?? (request.explicitDecision ? (request.diffBody ? t('cli.task.deliver.keysDiff', {}, io.locale) : t('cli.task.deliver.keys', {}, io.locale)) : t('cli.human.card.hints', {}, io.locale)) });
   } finally { giveBack(); }
 }
 // Scope picker for resolveCommandScope: `pick: request => askCliCard(request, io)`.

@@ -1095,7 +1095,7 @@
   "cli.help.policyStatus": "deckent policy status [--scope <id>] [--json] [--lang en|tr] — yönetici, şablon soyu, revizyon ve bootstrap/kurtarma hazırlığı; salt okunur.",
   "mcp.tool.policyAdministration": "Kapsamdaki politika yönetimi hazırlığını, yöneticileri ve revizyonu incele; salt okunur, onay kararı vermez.",
   "doctor.policyAdministration.unavailable": "Politika yönetimi: erişilemiyor veya yetki yok; hazırlık durumu bilinmiyor.",
-  "error.DELIVERY_INTERACTIVE_REQUIRED": "Yeni teslimi, hedef dala almayı veya geri almayı onaylamak için işaretsiz bir etkileşimli terminal açıp `y` yazın. deckent task integration-deliver, integration-adopt, integration-rollback veya integration-queue-confirm komutunu orada çalıştırın; SDK/MCP onaylayamaz.",
+  "error.DELIVERY_INTERACTIVE_REQUIRED": "Yeni teslimi, hedef dala almayı veya geri almayı onaylamak için işaretsiz bir etkileşimli terminal açıp `y` yazın. Orada deckent task deliver --run <id> ya da integration-deliver, integration-adopt, integration-rollback veya integration-queue-confirm kullanın; SDK/MCP onaylayamaz. Teslim etmeden incelemek için deckent task patch-preview --scope <id> --run <id> --task <id> --json kullanın.",
   "error.DELIVERY_CONFIRMATION_DECLINED": "Teslim/benimseme reddedildi veya yanıt alınamadı. Referans yazılmadı.",
   "error.INITIAL_REGISTRY_EXISTS": "Kabul kaydı zaten var; hiçbir şey değişmedi. Görev türü eklemek için deckent coding template, mevcut admission ayarlarını incelemek için deckent config kullanın.",
   "error.INITIAL_REGISTRY_CONFIG_CONFLICT": "Seçilen kapsam veya havuz kapasitesi kurulum config’iyle çelişiyor; hiçbir şey değişmedi. deckent config ile inceleyip yapılandırılmış kapsam ve kapasiteyle yeniden deneyin.",
