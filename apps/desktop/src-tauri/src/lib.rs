@@ -14,8 +14,10 @@ fn describe_service(described: tauri::State<'_, Described>) -> Result<String, St
     match service::request(&endpoint, "describeService", "{}", limits).map_err(code)? {
         service::Answer::Refused(refusal) => Err(refusal),
         service::Answer::Done(result) => {
-            if let Ok(mut held) = described.0.lock() { *held = service::Limits::described(&result); }
-            service::describe_status(&result).map_err(code)
+            // The limits are taken only from a descriptor that is valid as a whole; an invalid one leaves the earlier limits in place.
+            let checked = service::describe(&result).map_err(code)?;
+            if let Ok(mut held) = described.0.lock() { *held = Some(checked.limits); }
+            Ok(checked.status())
         }
     }
 }

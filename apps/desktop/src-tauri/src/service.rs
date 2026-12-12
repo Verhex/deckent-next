@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
@@ -25,13 +25,6 @@ impl Limits {
     /// Only the first `describeService` (which reports the real limits) is read with this bound: 64 KiB covers a descriptor many times
     /// over, and 10 s is the service's own default header and response timeout; every other request uses the described limits.
     pub const BOOTSTRAP: Limits = Limits { response_max_bytes: 65_536, header_timeout: Duration::from_millis(10_000), response_timeout: Duration::from_millis(10_000) };
-    /// The `limits` member of a `describeService` result; None when the service does not report them (it is then not a v33 service).
-    pub fn described(result: &Value) -> Option<Limits> {
-        let limits = result.get("limits")?;
-        let number = |name: &str| limits.get(name).and_then(count).filter(|value| *value > 0);
-        Some(Limits { response_max_bytes: u32::try_from(number("responseMaxBytes")?).ok()?,
-            header_timeout: Duration::from_millis(number("headerTimeoutMs")?), response_timeout: Duration::from_millis(number("responseTimeoutMs")?) })
-    }
 }
 
 /// Typed failures; the renderer maps each code to a catalog line.
@@ -114,16 +107,67 @@ pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
     }
 }
 
-/// The status the window shows from a `describeService` result: instance and start time are required, the build commit is optional.
-/// Returned as JSON text built here from checked values.
-pub fn describe_status(result: &Value) -> Result<String, ServiceError> {
-    let instance = result.get("instanceId").and_then(Value::as_str).filter(|text| !text.is_empty()).ok_or(ServiceError::InvalidAnswer)?;
-    let started = result.get("startedAt").and_then(count).ok_or(ServiceError::InvalidAnswer)?;
-    let commit = match result.get("build").and_then(|build| build.get("sourceCommit")) {
+/// A `describeService` result checked against the service's descriptor contract (`runtimeServiceDescriptorSchema`, v1): strict members,
+/// required `schemaVersion`, `instanceId`, `shutdownAvailable` and its matching `identity`, and every optional member well formed when present.
+/// `startedAt` and `limits` are optional in that contract only for builds before v33; a v33 service always sends them, so this client needs them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Described { pub instance_id: String, pub started_at: u64, pub source_commit: Option<String>, pub limits: Limits }
+impl Described {
+    /// The status the window shows, as JSON text built from checked values; a null commit shows no build line.
+    pub fn status(&self) -> String {
+        serde_json::json!({ "instanceId": self.instance_id, "startedAt": self.started_at, "sourceCommit": self.source_commit }).to_string()
+    }
+}
+const DESCRIPTOR_MEMBERS: [&str; 11] = ["schemaVersion", "instanceId", "shutdownAvailable", "identity", "build", "processId", "configDigest",
+    "autoStarted", "idleStopMs", "startedAt", "limits"];
+/// The domain `identitySchema`: 1 to 256 UTF-16 units, no surrounding whitespace, no control character.
+fn identity(value: &Value) -> Option<&str> {
+    let text = value.as_str()?;
+    let units = text.encode_utf16().count();
+    let trimmed = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') == text;
+    (units >= 1 && units <= 256 && trimmed && !text.chars().any(|c| (c as u32) < 32 || c as u32 == 127)).then_some(text)
+}
+/// Lowercase hex of `min..=max` characters.
+fn hex(value: &Value, min: usize, max: usize) -> Option<&str> {
+    let text = value.as_str()?;
+    (text.len() >= min && text.len() <= max && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).then_some(text)
+}
+/// Exactly the named members, nothing else.
+fn strict<'a>(value: &'a Value, names: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
+    let members = value.as_object()?;
+    (members.keys().all(|key| names.contains(&key.as_str())) && names.iter().all(|name| members.contains_key(*name))).then_some(members)
+}
+pub fn describe(result: &Value) -> Result<Described, ServiceError> {
+    check_described(result).ok_or(ServiceError::InvalidAnswer)
+}
+fn check_described(result: &Value) -> Option<Described> {
+    let members = result.as_object()?;
+    if !members.keys().all(|key| DESCRIPTOR_MEMBERS.contains(&key.as_str())) || count(members.get("schemaVersion")?)? != 1 { return None; }
+    let instance_id = identity(members.get("instanceId")?)?.to_string();
+    match (members.get("shutdownAvailable")?.as_bool()?, members.get("identity")?) {
+        (false, Value::Null) => {}
+        (true, owner) => { let owner = strict(owner, &["scopeId", "serviceId"])?; identity(&owner["scopeId"])?; identity(&owner["serviceId"])?; }
+        _ => return None,
+    }
+    let present = |name: &str| members.get(name);
+    let positive = |value: &Value| count(value).filter(|value| *value > 0);
+    let source_commit = match present("build") {
         None => None,
-        Some(value) => Some(value.as_str().filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(ServiceError::InvalidAnswer)?),
+        Some(build) => {
+            let build = strict(build, &["sourceTreeSha256", "sourceCommit"])?;
+            hex(&build["sourceTreeSha256"], 64, 64)?;
+            match &build["sourceCommit"] { Value::Null => None, commit => Some(hex(commit, 40, 64)?.to_string()) }
+        }
     };
-    Ok(serde_json::json!({ "instanceId": instance, "startedAt": started, "sourceCommit": commit }).to_string())
+    if let Some(value) = present("processId") { positive(value)?; }
+    if let Some(value) = present("configDigest") { hex(value, 64, 64)?; }
+    if let Some(value) = present("autoStarted") { value.as_bool()?; }
+    if let Some(value) = present("idleStopMs") { if !value.is_null() { positive(value)?; } }
+    let started_at = count(present("startedAt")?)?;
+    let limits = strict(present("limits")?, &["responseMaxBytes", "headerTimeoutMs", "responseTimeoutMs"])?;
+    let limits = Limits { response_max_bytes: u32::try_from(positive(&limits["responseMaxBytes"])?).ok()?,
+        header_timeout: Duration::from_millis(positive(&limits["headerTimeoutMs"])?), response_timeout: Duration::from_millis(positive(&limits["responseTimeoutMs"])?) };
+    Some(Described { instance_id, started_at, source_commit, limits })
 }
 
 /// Connect within the header timeout: a blocking Unix connect can wait on a full backlog, so it runs on a helper thread whose late
@@ -132,9 +176,15 @@ fn connect(endpoint: &str, timeout: Duration) -> Result<UnixStream, ServiceError
     let path = endpoint.to_string();
     within(timeout, move || UnixStream::connect(Path::new(&path)))
 }
+/// True while a connect helper thread has not returned: at most one waits at a time, so a hung connect is never joined by another thread.
+static CONNECTING: AtomicBool = AtomicBool::new(false);
 fn within(timeout: Duration, open: impl FnOnce() -> std::io::Result<UnixStream> + Send + 'static) -> Result<UnixStream, ServiceError> {
+    if CONNECTING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return Err(ServiceError::Transport); }
     let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || { let _ = sender.send(open()); });
+    let spawned = std::thread::Builder::new().name("deckent-connect".into()).spawn(move || {
+        let opened = open(); CONNECTING.store(false, Ordering::Release); let _ = sender.send(opened);
+    });
+    if spawned.is_err() { CONNECTING.store(false, Ordering::Release); return Err(ServiceError::Transport); }
     receiver.recv_timeout(timeout).map_err(|_| ServiceError::Transport)?.map_err(|_| ServiceError::Transport)
 }
 
@@ -184,43 +234,70 @@ mod tests {
             assert_eq!(endpoint_from(Some(path.into())), Err(ServiceError::UnsafeEndpoint));
         }
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        let described = |text: &str| Limits::described(&parse(text));
-        assert_eq!(described(r#"{"startedAt":1,"limits":{"responseMaxBytes":2048,"headerTimeoutMs":500,"responseTimeoutMs":700},"processId":9}"#),
-            Some(Limits { response_max_bytes: 2048, header_timeout: Duration::from_millis(500), response_timeout: Duration::from_millis(700) }));
-        assert_eq!(described(r#"{"startedAt":1}"#), None);
-        assert_eq!(described(r#"{"limits":{"responseMaxBytes":0,"headerTimeoutMs":1,"responseTimeoutMs":1}}"#), None);
-        assert_eq!(described(r#"{"limits":{"responseMaxBytes":1.5,"headerTimeoutMs":1,"responseTimeoutMs":1}}"#), None);
-        // The frame: version, this request's id and a result object, or a typed refusal; anything else is never status.
-        let ok = r#"{"schemaVersion":33,"requestId":"r1","ok":true,"result":{"instanceId":"i-1","startedAt":1700000000000,"build":{"sourceCommit":"ab12"}}}"#;
-        let Ok(Answer::Done(result)) = answer(ok, "r1") else { panic!("valid answer refused") };
-        assert_eq!(parse(&describe_status(&result).unwrap()), serde_json::json!({ "instanceId": "i-1", "startedAt": 1_700_000_000_000_u64, "sourceCommit": "ab12" }));
+        // A real v33 descriptor, as a disposable service answered `describeService` on the desktop channel (no secret in it).
+        let real = r#"{"schemaVersion":1,"instanceId":"653f62ff-96b1-43d9-ab84-f6df6c10bb52","shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"},"build":{"sourceTreeSha256":"7a1d45366e283efdd113fc772ae7eec1665720019c7d79d74d74532ba4f6f5a9","sourceCommit":"407faf6c71e7cb74a2201219d4edb74a14c428d8"},"processId":254335,"configDigest":"a6bf7a703633c870bd0ee0068fa18aca63a43740bce5b7c86dab84168ece178e","autoStarted":false,"idleStopMs":null,"startedAt":1797066743031,"limits":{"responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000}}"#;
+        let frame = |result: &str| format!(r#"{{"schemaVersion":33,"requestId":"r1","ok":true,"result":{result}}}"#);
+        let ok = frame(real);
+        let Ok(Answer::Done(result)) = answer(&ok, "r1") else { panic!("valid answer refused") };
+        let described = describe(&result).unwrap();
+        assert_eq!(described.limits, Limits { response_max_bytes: 1_048_576, header_timeout: Duration::from_millis(10_000), response_timeout: Duration::from_millis(10_000) });
+        assert_eq!(parse(&described.status()), serde_json::json!({ "instanceId": "653f62ff-96b1-43d9-ab84-f6df6c10bb52", "startedAt": 1_797_066_743_031_u64,
+            "sourceCommit": "407faf6c71e7cb74a2201219d4edb74a14c428d8" }));
+        // A source build without a commit, without build, and an unconfigured installation are valid: running, with no build line.
+        let null_commit = real.replace(r#""407faf6c71e7cb74a2201219d4edb74a14c428d8""#, "null");
+        assert_eq!(parse(&describe(&parse(&null_commit)).unwrap().status())["sourceCommit"], Value::Null);
+        let mut without_build = parse(real); without_build.as_object_mut().unwrap().remove("build");
+        assert_eq!(describe(&without_build).unwrap().source_commit, None);
+        let unconfigured = real.replace(r#""shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"}"#, r#""shutdownAvailable":false,"identity":null"#);
+        assert!(describe(&parse(&unconfigured)).is_ok());
         assert_eq!(answer(&format!(" {ok}\n"), "r1"), Ok(Answer::Done(result)));
         assert_eq!(answer(r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
-        let wrapped = |result: &str| format!(r#"{{"schemaVersion":33,"requestId":"r1","ok":true,"result":{result}}}"#);
         for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":33,", ":32,"), ok.replace(":33,", ":33.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
-            r#"{"schemaVersion":33,"requestId":"r1","ok":true}"#.into(), wrapped("[]"), wrapped("null"),
+            r#"{"schemaVersion":33,"requestId":"r1","ok":true}"#.into(), frame("[]"), frame("null"),
             r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":33,"requestId":"r1","ok":false}"#.into(),
-            format!("{ok}{ok}"), format!("{ok}x"), "not json".into(), String::new(), format!("[{ok}]"), format!(r#"{{"x":{}}}"#, serde_json::to_string(ok).unwrap()),
+            format!("{ok}{ok}"), format!("{ok}x"), "not json".into(), String::new(), format!("[{ok}]"), format!(r#"{{"x":{}}}"#, serde_json::to_string(&ok).unwrap()),
             // Malformed JSON anywhere in the frame: leading zero, bad escape, lone surrogate, raw control character, trailing comma, nesting
             // past the reader's limit.
-            wrapped(r#"{"a":01}"#), wrapped(r#"{"a":"\x"}"#), wrapped(r#"{"a":"\ud800"}"#), wrapped("{\"a\":\"\u{1}\"}"), wrapped("{\"a\":[1,]}"),
-            wrapped(&format!(r#"{{"a":{}1{}}}"#, "[".repeat(200), "]".repeat(200)))] {
+            frame(r#"{"a":01}"#), frame(r#"{"a":"\x"}"#), frame(r#"{"a":"\ud800"}"#), frame("{\"a\":\"\u{1}\"}"), frame("{\"a\":[1,]}"),
+            frame(&format!(r#"{{"a":{}1{}}}"#, "[".repeat(200), "]".repeat(200)))] {
             assert_eq!(answer(&bad, "r1"), Err(ServiceError::InvalidAnswer), "{bad}");
         }
-        for result in [r#"{"startedAt":1}"#, r#"{"instanceId":"","startedAt":1}"#, r#"{"instanceId":"i","startedAt":-1}"#, r#"{"instanceId":"i","startedAt":1.5}"#,
-            r#"{"instanceId":"i","startedAt":9007199254740992}"#, r#"{"instanceId":"i"}"#, r#"{"instanceId":7,"startedAt":1}"#,
-            r#"{"instanceId":"i","startedAt":1,"build":{"sourceCommit":"zz"}}"#, r#"{"instanceId":"i","startedAt":1,"build":{"sourceCommit":3}}"#] {
-            assert_eq!(describe_status(&parse(result)), Err(ServiceError::InvalidAnswer), "{result}");
+        // Every member against the contract; each of these is not status, and the limits it carries are never taken.
+        let swap = |from: &str, to: &str| { assert!(real.contains(from), "{from}"); real.replace(from, to) };
+        let mut missing = Vec::new();
+        for name in ["schemaVersion", "instanceId", "shutdownAvailable", "identity", "startedAt", "limits"] {
+            let mut value = parse(real); value.as_object_mut().unwrap().remove(name); missing.push(value.to_string());
         }
-        assert_eq!(parse(&describe_status(&parse(r#"{"instanceId":"i\"x","startedAt":2}"#)).unwrap()),
-            serde_json::json!({ "instanceId": "i\"x", "startedAt": 2, "sourceCommit": null }));
+        for result in missing.into_iter().chain([swap(r#""schemaVersion":1"#, r#""schemaVersion":2"#), swap("653f62ff-96b1-43d9-ab84-f6df6c10bb52", ""),
+            swap("653f62ff-96b1-43d9-ab84-f6df6c10bb52", " 653f"), swap("653f62ff-96b1-43d9-ab84-f6df6c10bb52", "a\\u0007b"),
+            swap(r#""instanceId":"653f62ff-96b1-43d9-ab84-f6df6c10bb52""#, &format!(r#""instanceId":"{}""#, "i".repeat(257))),
+            swap(r#""shutdownAvailable":true"#, r#""shutdownAvailable":false"#), swap(r#""identity":{"scopeId":"s","serviceId":"s-runtime"}"#, r#""identity":null"#),
+            swap(r#""serviceId":"s-runtime"}"#, r#""serviceId":"s-runtime","extra":1}"#), swap(r#""scopeId":"s","#, ""),
+            swap("407faf6c71e7cb74a2201219d4edb74a14c428d8", "407faf6c"), swap("407faf6c71e7cb74a2201219d4edb74a14c428d8", "407FAF6C71E7CB74A2201219D4EDB74A14C428D8"),
+            swap(r#""sourceTreeSha256":"7a1d"#, r#""sourceTreeSha256":"zz1d"#), swap(r#","sourceCommit":"407faf6c71e7cb74a2201219d4edb74a14c428d8""#, ""),
+            swap(r#""processId":254335"#, r#""processId":0"#), swap(r#""configDigest":"a6bf"#, r#""configDigest":"A6BF"#),
+            swap(r#""autoStarted":false"#, r#""autoStarted":"no""#), swap(r#""idleStopMs":null"#, r#""idleStopMs":0"#), swap(r#""processId":254335"#, r#""processId":null"#),
+            swap(r#""startedAt":1797066743031"#, r#""startedAt":-1"#), swap(r#""startedAt":1797066743031"#, r#""startedAt":1.5"#),
+            swap(r#""startedAt":1797066743031"#, r#""startedAt":9007199254740992"#), swap(r#""responseMaxBytes":1048576"#, r#""responseMaxBytes":0"#),
+            swap(r#""responseMaxBytes":1048576"#, r#""responseMaxBytes":4294967296"#), swap(r#""responseTimeoutMs":10000}"#, r#""responseTimeoutMs":10000,"x":1}"#),
+            swap(r#""headerTimeoutMs":10000,"#, ""), swap(r#""limits":{"#, r#""unknownMember":1,"limits":{"#)]) {
+            assert_eq!(describe(&parse(&result)), Err(ServiceError::InvalidAnswer), "{result}");
+        }
         // Connecting is bounded: nothing listens at this path (an immediate transport failure), and a connect that does not return within
-        // the header timeout is a transport failure at that bound; the held connect is then released so its thread ends.
+        // the header timeout is a transport failure at that bound. While it still hangs no second helper thread starts (the next attempt is a
+        // transport failure without calling its connect); once it returns, the next attempt connects again.
         assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP).err(), Some(ServiceError::Transport));
         let (release, held) = mpsc::channel::<()>();
         let (bound, started) = (Duration::from_millis(50), std::time::Instant::now());
         assert_eq!(within(bound, move || { let _ = held.recv(); Err(std::io::Error::other("released")) }).err(), Some(ServiceError::Transport));
         assert!(started.elapsed() >= bound && started.elapsed() < Duration::from_secs(5));
+        let called = std::sync::Arc::new(AtomicBool::new(false));
+        let seen = called.clone();
+        assert_eq!(within(bound, move || { seen.store(true, Ordering::SeqCst); UnixStream::pair().map(|(stream, _)| stream) }).err(), Some(ServiceError::Transport));
+        assert!(!called.load(Ordering::SeqCst));
         drop(release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while CONNECTING.load(Ordering::Acquire) { assert!(std::time::Instant::now() < deadline, "the released connect never ended"); std::thread::yield_now(); }
+        assert!(within(bound, || UnixStream::pair().map(|(stream, _)| stream)).is_ok());
     }
 }
