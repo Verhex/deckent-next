@@ -94,7 +94,7 @@ const LAUNCH_STATUS_MAX_BYTES = 1_024;
 
 /** The one process runner behind every realm: `launch` decides the executable and argv; the group, cancellation, timeout, pipe and
  * output contracts above are the same for all of them. */
-export function runShellProcess(launch: ShellLaunch, request: HostShellRequest, clock: HostShellClock = MONOTONIC_CLOCK): Promise<HostShellResult> {
+export async function runShellProcess(launch: ShellLaunch, request: HostShellRequest, clock: HostShellClock = MONOTONIC_CLOCK): Promise<HostShellResult> {
   const started = clock.sample().monotonicMs;
   const elapsedMs = () => Math.max(0, Math.round(clock.sample().monotonicMs - started));
   const keep = request.resultMaxBytes ?? HOST_SHELL_RESULT_MAX_BYTES;
@@ -111,12 +111,25 @@ export function runShellProcess(launch: ShellLaunch, request: HostShellRequest, 
     output: `[deckent] the command could not be started: ${code} (${SPAWN_ERRNO_WORDS[code] ?? 'the operating system refused to start it'}); nothing was run.` });
   if (process.platform === 'win32') return Promise.resolve(done('unsupported-platform', null, null));
   if (request.signal?.aborted) return Promise.resolve(done('cancelled', null, null));
-  return new Promise(resolve => {
+  const meter = request.measure?.();
+  const fd = await meter?.prepare().catch(() => null) ?? null;
+  if (request.signal?.aborted) {
+    await meter?.finish();
+    return done('cancelled', null, null);
+  }
+  // fd 3 remains the sandbox setup channel. The fixed launcher drops both accounting
+  // descriptors before exec. Never interpolate a tool command into this program.
+  const join = 'if printf "%s\\n" "$$" 2>/dev/null >&4; then printf 1 >&5; fi; exec 4>&- 5>&-; exec "$0" "$@"';
+  return new Promise<HostShellResult>(resolve => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(launch.file, [...launch.args(request.command)], { cwd: request.cwd, env: hostShellEnvironment(request.environment ?? process.env, request.extraEnv, request.fixedEnv),
-        stdio: launch.statusChannel ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'], detached: true });
+      const args = launch.args(request.command);
+      child = spawn(fd === null ? launch.file : '/bin/sh', fd === null ? [...args] : ['-c', join, launch.file, ...args],
+        { cwd: request.cwd, env: hostShellEnvironment(request.environment ?? process.env, request.extraEnv, request.fixedEnv),
+          stdio: ['ignore', 'pipe', 'pipe', launch.statusChannel ? 'pipe' : 'ignore', ...(fd === null ? [] : [fd, 'pipe' as const])], detached: true });
     } catch (error) { resolve(notStarted(error)); return; }
+    if (fd !== null) child.stdio.at(5)?.once('data', (data: Buffer) => { if (data.equals(Buffer.from('1'))) meter?.joinedCgroup(); });
+    if (child.pid !== undefined) meter?.start(child.pid);
     let ending: 'timed-out' | 'cancelled' | null = null, exited = false, settled = false;
     let termSent = false, killSent = false, forceTimer: NodeJS.Timeout | null = null;
     // Pipes still open after the shell exited are drained for a bounded grace once the group is settled, then released; a
@@ -224,5 +237,5 @@ export function runShellProcess(launch: ShellLaunch, request: HostShellRequest, 
         ? Object.freeze({ ...done('spawn-failed', null, null, cleanup), output: `[deckent] ${setupFailure.trim()}; nothing was run.` })
         : done(ending ?? 'exited', code, signal, pipesReleased ? 'unverified' : cleanup)));
     });
-  });
+  }).finally(() => meter?.finish().catch(() => undefined));
 }

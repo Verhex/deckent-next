@@ -72,9 +72,12 @@ function seedResources(ledger: string) {
     for (const [attemptId, userCpuUsec, peakMemoryBytes] of [['local-cpu-1', 1000000, 60000000], ['local-cpu-2', 2000000, 40000000], ['hidden-cpu', 9000000, 90000000]] as const) {
       const identity = { scopeId: 'scope', runId: 'resource-run', taskId: 'resource-task', attemptId, generation: 1, layoutRevision: 'layout' };
       db.prepare("INSERT INTO dispatches VALUES(?,?,'{}')").run('scope', attemptId);
+      const part = { schemaVersion: 1, approximate: true, source: 'proc-tree', systemCpuUsec: 50000, peakMemoryBytes, peakKind: 'sampled' };
       db.prepare('INSERT INTO attempt_resource_receipts VALUES(?,?,?,?,?,?,?,0)').run('scope', attemptId, JSON.stringify(identity), 'invoice-auditor', 1, Date.now() - 60000,
         JSON.stringify({ schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec, systemCpuUsec: 100000,
-          peakMemoryBytes, peakKind: 'sampled', durationMs: 2500 }));
+          peakMemoryBytes, peakKind: 'sampled', durationMs: 2500, breakdown: {
+            model: { ...part, userCpuUsec: userCpuUsec - 100000, durationMs: 2500 },
+            tools: { ...part, userCpuUsec: 100000, durationMs: 500, commands: 1, edits: 0, pending: 0, unmeasured: 0 } } }));
     }
   } finally { db.close(); }
 }
@@ -103,6 +106,11 @@ describe('agents stats read', () => {
     const disabled = await inspectConfiguredAgentStats(f.project, { schemaVersion: 1, scopeId: 'scope', agentId: 'invoice-auditor' }, f.options);
     expect(disabled.agents[0]?.resourceUse).toMatchObject({ approximate: true, attemptsWithReceipt: 2, cpuUsec: 3200000 });
     expect(await readFile(f.ledger)).toEqual(before);
+    expect(disabled.agents[0]?.resourceUse?.breakdown).toMatchObject({ model: { cpuUsec: 2900000 }, tools: { cpuUsec: 300000, commands: 2 } });
+    const db = new DatabaseSync(f.ledger);
+    try { db.exec("UPDATE attempt_resource_receipts SET conflicted=1 WHERE attempt_id='local-cpu-1'"); } finally { db.close(); }
+    const updated = await inspectConfiguredAgentStats(f.project, { schemaVersion: 1, scopeId: 'scope', agentId: 'invoice-auditor' }, f.options);
+    expect(updated.agents[0]?.resourceUse).toMatchObject({ conflicted: 1, cpuUsec: 2100000, breakdown: { tools: { commands: 1 } } });
   });
   it('a manager shows the team total of its reports (read-time sum, Wilson on the sum)', async () => {
     const f = await fixture(); await catalog(f); seed(f.ledger, ...work);

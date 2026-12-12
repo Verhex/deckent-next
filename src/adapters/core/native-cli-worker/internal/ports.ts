@@ -1,6 +1,6 @@
 import type { DeckentError, HeadlessDiagnosticIdentifier } from '#platform/index.js';
 import type { NativeAgentExecution, NativeAgentReadiness, ToolSessionPort } from '#capabilities/index.js';
-import type { SandboxRequest } from '#engine/index.js';
+import type { SandboxRequest, createAttemptMeasurement } from '#engine/index.js';
 import type { WorkerEffort, WorkerEvent } from '#domain/index.js';
 import type { DockerSupervisorOptions } from '#adapters/core/docker-supervisor/index.js';
 import type { createNativeToolBridge, NativeToolBridgeLimits } from '#adapters/core/native-tool-bridge/index.js';
@@ -16,6 +16,7 @@ export type NativeCliWorkerReadiness = Readonly<{ state: 'ready'; execution: Nat
   refusal?: import('#capabilities/index.js').NativeAgentReadinessReason; stopped?: true; failureCode?: string; cleanupError?: DeckentError }>;
 /** Admitted tool-realm resources; never passed to the login-bearing CLI realm. */
 export type NativeCliWorkerToolContext = Readonly<Pick<DockerSupervisorOptions, 'readOnlyMounts' | 'inputs' | 'handoffInputs'> & {
+  observe?: ReturnType<typeof createAttemptMeasurement>['observe'];
   sealedNodeModules?: Readonly<{ source: string; target: string; digest: string; lockfile: string; validate(): Promise<void> }>;
 }>;
 export interface NativeCliWorkerDriver {

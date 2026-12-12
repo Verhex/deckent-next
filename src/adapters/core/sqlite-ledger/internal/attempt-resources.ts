@@ -19,10 +19,11 @@ export function writeAttemptResourceReceipt(db: DatabaseSync, identity: AttemptI
 
 export function readAttemptResourceReceipt(db: DatabaseSync, identity: AttemptIdentity) {
   if (requireLedgerVersion(db, 0) < ATTEMPT_RESOURCE_LEDGER_VERSION) return null;
-  const row = db.prepare('SELECT identity,record FROM attempt_resource_receipts WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId);
+  const row = db.prepare('SELECT identity,record,conflicted FROM attempt_resource_receipts WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId);
   if (!row) return null;
   decodeStored(attemptIdentitySchema, row.identity, corrupt, value => sameAttemptIdentity(value, identity));
-  return decodeReceipt(row.record);
+  const receipt = decodeReceipt(row.record);
+  return row.conflicted === 1 ? Object.freeze({ ...receipt, conflicted: true as const }) : receipt;
 }
 
 /** Scope already authenticated by the caller. Resource values are decoded only for authorized identities. */
@@ -32,7 +33,7 @@ export async function readAgentResourceReceipts(db: DatabaseSync, scopeId: strin
   const rows = db.prepare(`SELECT attempt_id,identity FROM attempt_resource_receipts
     WHERE scope_id=? AND agent_id=? AND ended_at_ms BETWEEN ? AND ?
     ORDER BY ended_at_ms DESC, attempt_id ASC LIMIT ?`).all(scopeId, agentId, sinceMs, throughMs, limit);
-  const receipts: AttemptResourceReceipt[] = [];
+  const receipts: (AttemptResourceReceipt & { readonly conflicted?: true })[] = [];
   for (const row of rows) {
     const identity = decodeStored(attemptIdentitySchema, row.identity, corrupt, value => value.scopeId === scopeId && value.attemptId === row.attempt_id);
     if (!await permit(identity)) continue;

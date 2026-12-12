@@ -79,3 +79,18 @@ export function modelActivateCommand(reference: Readonly<{ providerId: string; p
   return t('tui.model.command.activate', { scope: word(values.scope), provider: word(reference.providerId), providerVersion: reference.providerVersion, model: word(reference.modelId),
     modelVersion: reference.modelVersion, revision: values.revision, digest: word(values.digest), catalog: word(values.catalog) }, locale);
 }
+
+type ResourcePart = { peakMemoryBytes: number | null; durationMs: number | null }
+  & ({ cpuUsec: number | null } | { userCpuUsec: number | null; systemCpuUsec: number | null });
+export function formatResourceBreakdown(parts: { model: ResourcePart; tools: ResourcePart & {
+  commands: number; edits: number; unmeasured: number; pending?: number } }, locale: Locale) {
+  const missing = t('resource.notMeasured', {}, locale);
+  const part = (value: ResourcePart) => {
+    const cpu = 'cpuUsec' in value ? value.cpuUsec : value.userCpuUsec === null || value.systemCpuUsec === null ? null : value.userCpuUsec + value.systemCpuUsec;
+    return t('resource.part', { cpu: cpu === null ? missing : formatDuration(cpu / SECOND, locale),
+      memory: value.peakMemoryBytes === null ? missing : formatBytes(value.peakMemoryBytes, locale),
+      duration: value.durationMs === null ? missing : formatDuration(value.durationMs, locale) }, locale);
+  };
+  return t('resource.breakdown', { model: part(parts.model), tools: part(parts.tools), commands: parts.tools.commands,
+    edits: parts.tools.edits, missing: parts.tools.unmeasured + (parts.tools.pending ?? 0) }, locale);
+}

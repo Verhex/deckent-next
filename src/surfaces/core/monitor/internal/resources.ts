@@ -1,6 +1,6 @@
 import { t, type Locale } from '#platform/index.js';
 import type { ResourceView } from '#engine/index.js';
-import { formatBytes, formatClock, formatDecimal, formatDuration } from '#surfaces/core/cli-human/index.js';
+import { formatResourceBreakdown, formatBytes, formatClock, formatDecimal, formatDuration } from '#surfaces/core/cli-human/index.js';
 import UNITS from './units.json' with { type: 'json' };
 const MS_PER_SECOND = UNITS.msPerSecond;
 function resourceWords(locale: Locale) {
@@ -17,20 +17,24 @@ const trimmedText = (view: ResourceView, locale: Locale) => view.trimmedBeforeMs
 export function renderResourceLine(view: ResourceView | undefined, locale: Locale): string {
   if (!view) return t('resource.unavailable', {}, locale);
   if (view.receipt) {
+    if (view.receipt.conflicted) return t('resource.conflict', { n: 1 }, locale);
     const { userCpuUsec, systemCpuUsec, peakMemoryBytes, durationMs, source } = view.receipt;
     const missing = t('resource.notMeasured', {}, locale);
-    return t('resource.approximateReceipt', {
+    const summary = t('resource.approximateReceipt', {
       cpu: userCpuUsec === null || systemCpuUsec === null ? missing : formatDuration((userCpuUsec + systemCpuUsec) / MS_PER_SECOND, locale),
       memory: peakMemoryBytes === null ? missing : formatBytes(peakMemoryBytes, locale),
       duration: durationMs === null ? missing : formatDuration(durationMs, locale),
-      source: source === 'cgroup-v2' ? t('resource.source.cgroup', {}, locale) : source === 'proc-tree' ? t('resource.source.proc', {}, locale) : missing,
+      source: source === 'mixed' ? [t('resource.source.proc', {}, locale), t('resource.source.cgroup', {}, locale)].join(' + ')
+        : source === 'cgroup-v2' ? t('resource.source.cgroup', {}, locale) : source === 'proc-tree' ? t('resource.source.proc', {}, locale) : missing,
     }, locale);
+    return view.receipt.breakdown ? summary + ' · ' + formatResourceBreakdown(view.receipt.breakdown, locale) : summary;
   }
   const words = resourceWords(locale), latest = view.latest;
   if (!latest && view.sampleCount === 0) return t('resource.none', { reason: view.reason ? words.reasons[view.reason] : words.states[view.state], trimmed: trimmedText(view, locale) }, locale);
   const value = t('resource.worker', { cpu: latest?.cpuCores == null ? t('resource.unknown', {}, locale) : t('resource.cores', { n: formatDecimal(latest.cpuCores, locale) }, locale),
     memory: formatBytes(latest?.memoryBytes, locale), limit: formatBytes(latest?.memoryLimitBytes, locale), age: formatDuration(view.ageMs, locale), state: words.states[view.state] }, locale);
-  return view.approximate ? t('resource.approximateValue', { value }, locale) : value;
+  const note = latest?.source === 'cgroup-v2' || latest?.source === 'mixed' ? ' · ' + t('resource.source.cgroup', {}, locale) : '';
+  return view.approximate ? t('resource.approximateValue', { value }, locale) + note : value;
 }
 export function renderResourceDetail(view: ResourceView | undefined, locale: Locale): string[] {
   if (!view || view.receipt || (!view.latest && view.sampleCount === 0)) return [renderResourceLine(view, locale)];

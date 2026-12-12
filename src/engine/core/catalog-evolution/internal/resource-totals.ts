@@ -1,7 +1,9 @@
-export type ResourceUse = Readonly<{ userCpuUsec: number | null; systemCpuUsec: number | null; durationMs: number | null; peakMemoryBytes: number | null }>;
+type Measurements = Readonly<{ userCpuUsec: number | null; systemCpuUsec: number | null; durationMs: number | null; peakMemoryBytes: number | null }>;
+export type ResourceUse = Measurements & Readonly<{ conflicted?: true; source: string | null;
+  breakdown?: Readonly<{ model: Measurements; tools: Measurements & Readonly<{ commands: number; edits: number; unmeasured: number; pending: number }> }> | undefined }>;
 
 /** An authorized receipt-page subtotal. Missing receipt history cannot be reconstructed from acceptance rows. */
-export function agentResourceTotals(receipts: readonly ResourceUse[], sinceMs: number, throughMs: number) {
+function subtotal(receipts: readonly Measurements[]) {
   const totals = { cpuUsec: null as number | null, durationMs: null as number | null, peakMemoryBytes: null as number | null };
   const count = { cpu: 0, duration: 0, memory: 0 };
   for (const row of receipts) {
@@ -13,8 +15,18 @@ export function agentResourceTotals(receipts: readonly ResourceUse[], sinceMs: n
     if (row.peakMemoryBytes !== null) { totals.peakMemoryBytes = Math.max(totals.peakMemoryBytes ?? 0, row.peakMemoryBytes); count.memory++; }
   }
   const bounded = (value: number | null) => Number.isSafeInteger(value) ? value : null;
-  return Object.freeze({ schemaVersion: 1 as const, approximate: true as const, partial: true as const, sinceMs, throughMs,
-    attemptsWithReceipt: receipts.length, measuredAttempts: Object.freeze(count),
+  return Object.freeze({ measuredAttempts: Object.freeze(count),
     cpuUsec: bounded(totals.cpuUsec), durationMs: bounded(totals.durationMs), peakMemoryBytes: bounded(totals.peakMemoryBytes) });
+}
+export function agentResourceTotals(receipts: readonly ResourceUse[], sinceMs: number, throughMs: number) {
+  const accepted = receipts.filter(row => !row.conflicted);
+  const parts = accepted.flatMap(row => row.breakdown ? [row.breakdown] : []);
+  const tools = parts.map(row => row.tools);
+  return Object.freeze({ schemaVersion: 1 as const, approximate: true as const, partial: true as const, sinceMs, throughMs,
+    attemptsWithReceipt: receipts.length, conflicted: receipts.length - accepted.length, ...subtotal(accepted),
+    cgroup: accepted.some(row => row.source === 'cgroup-v2' || row.source === 'mixed'),
+    ...(parts.length ? { breakdown: { model: subtotal(parts.map(row => row.model)), tools: { ...subtotal(tools),
+      commands: tools.reduce((n, row) => n + row.commands, 0), edits: tools.reduce((n, row) => n + row.edits, 0),
+      unmeasured: tools.reduce((n, row) => n + row.unmeasured + row.pending, 0) } } } : {}) });
 }
 export type AgentResourceTotals = ReturnType<typeof agentResourceTotals>;

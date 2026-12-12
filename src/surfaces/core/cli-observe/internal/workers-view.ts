@@ -1,6 +1,6 @@
 import { t, type Locale } from '#platform/index.js';
 import { resolveWorkerUsage, workerKind, type WorkerKind, type WorkerObservation, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
-import { displayId, formatAgo, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
+import { displayId, formatAgo, formatResourceBreakdown, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
 const MICROSECONDS_PER_MILLISECOND = 1000;
 
 /** The newest instant this worker was heard from: its heartbeat, else its last resource sample, else its last reported event. */
@@ -67,7 +67,7 @@ export function renderWorkersView(input: WorkersViewInput): string {
       const cpu = receipt ? receipt.userCpuUsec !== null && receipt.systemCpuUsec !== null && receipt.durationMs
         ? (receipt.userCpuUsec + receipt.systemCpuUsec) / (receipt.durationMs * MICROSECONDS_PER_MILLISECOND) : null : sample?.cpuCores ?? null;
       const memory = receipt ? receipt.peakMemoryBytes : sample?.memoryBytes ?? worker.resources?.sampledPeakBytes ?? null;
-      const label = (value: string | null) => value === null ? (approximate ? t('resource.notMeasured', {}, locale) : '-')
+      const label = (value: string | null) => receipt?.conflicted ? t('resource.conflict', { n: 1 }, locale) : value === null ? (approximate ? t('resource.notMeasured', {}, locale) : '-')
         : approximate ? t('resource.approximateValue', { value }, locale) : value;
       return [displayId(worker.taskId, taskIds), worker.identity ? displayId(worker.identity.runId, runIds) : '-', stateWord(worker, kinds.get(worker)!, locale),
         worker.model?.requested.modelId ?? usage?.model ?? '-', usage?.durationMs != null ? formatDuration(usage.durationMs, locale)
@@ -81,6 +81,9 @@ export function renderWorkersView(input: WorkersViewInput): string {
       { header: t('cli.workers.column.memory', {}, locale), align: 'right' }, { header: t('cli.workers.column.signal', {}, locale) }], rows, input.style));
     const scope = report.scopeId;
     for (const worker of shown) {
+      const receipt = worker.resources?.receipt, source = receipt ? receipt.source : worker.resources?.latest?.source;
+      if (!receipt?.conflicted && receipt?.breakdown) lines.push(displayId(worker.taskId, taskIds) + ' · ' + formatResourceBreakdown(receipt.breakdown, locale));
+      if (source === 'cgroup-v2' || source === 'mixed') lines.push(t('resource.source.cgroup', {}, locale));
       const kind = kinds.get(worker), run = worker.identity?.runId;
       if (kind === 'lost') lines.push(t('cli.workers.action.lost', { task: displayId(worker.taskId, taskIds),
         step: run ? `deckent run inspect --scope ${scope} --run ${run}` : 'deckent workers --verbose' }, locale));

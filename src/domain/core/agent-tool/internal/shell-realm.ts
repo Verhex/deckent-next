@@ -12,6 +12,13 @@ export interface ShellRealm {
 }
 
 export interface ShellRealmRequest {
+  /** Local observation only. No command, workspace, environment or output crosses this port. */
+  readonly measure?: () => {
+    prepare(): Promise<number | null>;
+    joinedCgroup(): void;
+    start(pid: number): void;
+    finish(): Promise<void>;
+  };
   readonly command: string;
   /** Absolute workspace root: the only working directory a command gets. */
   readonly cwd: string;

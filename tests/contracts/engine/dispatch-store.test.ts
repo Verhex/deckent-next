@@ -178,7 +178,7 @@ it('atomically rolls back terminal projection with journal failure, then settles
   await store.finishDispatch(claim, terminal, { worker, receipt });
   await store.finishDispatch(claim, terminal, { worker, receipt: { ...receipt, peakMemoryBytes: 1 } });
   try {
-    expect(readAttemptResourceReceipt(db, identity)).toEqual(receipt);
+    expect(readAttemptResourceReceipt(db, identity)).toEqual({ ...receipt, conflicted: true });
     expect(db.prepare('SELECT conflicted FROM attempt_resource_receipts').all()).toEqual([{ conflicted: 1 }]);
   } finally { db.close(); }
   expect(await store.load('s', 'a')).toEqual(settled);

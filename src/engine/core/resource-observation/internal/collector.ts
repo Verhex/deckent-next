@@ -67,7 +67,7 @@ export class ResourceCollector implements ResourceExecutionObserver {
             worker = sample.worker;
             if (previous?.source !== sample.source) previous = null;
             if (previous && sample.observedAtMs === previous.observedAtMs
-              && (sample.source === 'proc-tree' || sample.source === 'cgroup-v2')) {
+              && (sample.source === 'proc-tree' || sample.source === 'cgroup-v2' || sample.source === 'mixed')) {
               duplicate = true;
             } else if (previous && (sample.observedAtMs <= previous.observedAtMs || (sample.cpuSeconds != null && previous.cpuSeconds != null && sample.cpuSeconds < previous.cpuSeconds))) {
               sample = resourceGap(request.identity, this.now(), 'counter-reset', worker);

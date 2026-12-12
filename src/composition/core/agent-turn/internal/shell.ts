@@ -40,7 +40,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
   /** SHELL-OVERLAY: where this turn's write-set directories live (outside the project), or null when nowhere can (no write sets). */
   readonly writeSetRoot?: () => Promise<string | null>;
   /** The person's locale (the turn's reply language): the language of the notes a result explains itself with (B3). */
-  readonly language?: Locale; /** R9: a Run worker's shell (the read-only classifier owns `safe-read`). */ readonly worker?: true }) {
+  readonly language?: Locale; /** R9: a Run worker's shell (the read-only classifier owns `safe-read`). */ readonly measure?: import('#domain/index.js').ShellRealmRequest['measure']; readonly worker?: true }) {
   const { scope, context, scopeId, turnId, channel } = input, roots = input.scratch ? [input.scratch.scope] : [];
   const productState = input.productState.map(createGlobMatcher), protectedNames = createShellProtectedNames(scope.root, productState), floorNames = createShellProtectedNames(scope.root, [], input.writeFloor ?? (() => false));
   const namesProductState = (detail: string | undefined) => detail !== undefined
@@ -177,7 +177,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
       const { writeFloorReadOnly } = posture, projectReadOnly = posture.projectReadOnly || (posture.writeSet && !directory);
       const unavailable = posture.writeSet && !directory ? `\n${HOST_SHELL_NOTES.writeSetUnavailable}` : '';
       const open = posture.open && realm.opens === true;
-      const target = new HostShellTarget(scope.root, { realm, ...(open ? { open: true } : {}), timeoutMs: input.config.timeoutMs, extraEnv: input.config.environment, signal, onOutput, writeFloorReadOnly, projectReadOnly,
+      const target = new HostShellTarget(scope.root, { realm, ...(input.measure ? { measure: input.measure } : {}), ...(open ? { open: true } : {}), timeoutMs: input.config.timeoutMs, extraEnv: input.config.environment, signal, onOutput, writeFloorReadOnly, projectReadOnly,
         ...(directory ? { writeSet: { upper: directory.upper, work: directory.work } } : {}),
         ...(input.scratch ? { fixedEnv: { TMPDIR: input.scratch.dir } } : {}), onResult: value => { result = value; } });
       // FA-TRACKED-WARN (owner 2026-09-30): a full-access call's effect on git-tracked files is measured around it — shown, told to the model, audited through `track` (the sealed `tracked-files-changed` event), never blocked.

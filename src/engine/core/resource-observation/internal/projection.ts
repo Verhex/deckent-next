@@ -19,7 +19,7 @@ export function projectResourceView(identity: AttemptIdentity, trace: ResourceTr
     cpuSeconds: !resets && valid.length >= 2 && first != null && last != null ? last - first : null,
     sampledPeakBytes: values.length ? Math.max(...values) : null, trimmedBeforeMs: trace.trimmedBeforeMs,
     reason: latest?.gap ?? (!latest ? 'missing' : ageMs === null ? 'invalid' : null),
-    ...(source === 'proc-tree' || source === 'cgroup-v2' ? { approximate: true as const } : {}) });
+    ...(source === 'proc-tree' || source === 'cgroup-v2' || source === 'mixed' ? { approximate: true as const } : {}) });
 }
 export function unavailableResourceView(reason: ResourceView['reason'] = 'store-unavailable'): ResourceView {
   return Object.freeze({ schemaVersion: 1, state: reason === 'disabled' ? 'disabled' : 'unavailable', coverage: 'partial', provisional: true,

@@ -1,9 +1,76 @@
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { prepareNativeWorkerObservation, runHostShell } from '#adapters/index.js';
+import { createAttemptMeasurement } from '#engine/index.js';
 import { createProcessMeasurement, processCommandSchema, runNodeProcess } from '#adapters/core/process-runner/index.js';
+// Redirect only the synthetic service's kernel files. Keep real descriptor pinning and reads.
+const virtual = vi.hoisted(() => ({ root: '', unit: 'test-meter.service', populated: false }));
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  const service = `/user.slice/user@${process.getuid?.()}.service/${virtual.unit}`, mount = '/sys/fs/cgroup' + service;
+  const local = (path: string) => virtual.root && (path === mount || path.startsWith(mount + '/')) ? virtual.root + path.slice(mount.length) : path;
+  return { ...fs,
+    realpath: (path: string) => virtual.root && path === mount ? path : fs.realpath(path),
+    statfs: (path: string) => virtual.root && path === mount ? { type: 0x63677270 } : fs.statfs(path),
+    lstat: (path: string) => fs.lstat(local(path)), opendir: (path: string) => fs.opendir(local(path)),
+    open: (path: string, flags: number, mode?: number) => fs.open(virtual.root && path === '/proc/self/cgroup' ? virtual.root + '/membership' : local(path), flags, mode),
+    async mkdir(path: string, options: object) {
+      if (!virtual.root || !path.startsWith(mount + '/')) return fs.mkdir(path, options);
+      const leaf = local(path);
+      await fs.mkdir(leaf, options);
+      for (const [name, data] of Object.entries({ 'cgroup.procs': '', 'cpu.stat': 'user_usec 123\nsystem_usec 45', 'memory.current': '512',
+        'memory.peak': '1024', 'cgroup.events': virtual.populated ? 'populated 1' : 'populated 0' })) await fs.writeFile(leaf + '/' + name, data);
+    },
+    async rmdir(path: string) {
+      if (!virtual.root || !path.startsWith(mount + '/')) return fs.rmdir(path);
+      const leaf = local(path);
+      for (const name of await fs.readdir(leaf)) await fs.unlink(leaf + '/' + name);
+      await fs.rmdir(leaf);
+    },
+  };
+});
+async function checkDelegation(root: string) {
+  const unit = virtual.unit;
+  const directory = join(root, 'delegated');
+  await mkdir(directory);
+  await writeFile(join(directory, 'membership'), `0::/user.slice/user@${process.getuid?.()}.service/${unit}/subgroup\n`);
+  const empty = 'deckent-attempt-' + randomUUID(), live = 'deckent-attempt-' + randomUUID();
+  for (const name of [empty, live, 'deckent-attempt-foreign']) {
+    await mkdir(join(directory, name));
+    await writeFile(join(directory, name, 'cgroup.events'), name === live ? 'populated 1' : 'populated 0');
+  }
+  virtual.root = directory;
+  try {
+    const bounds = { intervalMs: 5000, maxReadBytes: 4096, maxProcesses: 32, userServiceUnit: unit };
+    expect(await prepareNativeWorkerObservation({ scope: 'system', unit }, bounds.maxReadBytes)).toEqual({});
+    await prepareNativeWorkerObservation({ scope: 'user', unit: 'other.service' }, bounds.maxReadBytes);
+    expect(await readdir(directory)).toContain(empty);
+    expect(await prepareNativeWorkerObservation({ scope: 'user', unit }, bounds.maxReadBytes)).toEqual({ nativeResourceServiceUnit: unit });
+    const retained = [live, 'deckent-attempt-foreign', 'membership'].sort();
+    expect((await readdir(directory)).sort()).toEqual(retained);
+    for (const populated of [false, true]) {
+      virtual.populated = populated;
+      const meter = createProcessMeasurement(bounds);
+      expect(await meter.prepare()).toBeTypeOf('number');
+      meter.joinedCgroup();
+      await meter.finish();
+      expect(meter.result()).toMatchObject(populated ? { source: null, userCpuUsec: null }
+        : { source: 'cgroup-v2', userCpuUsec: 123, systemCpuUsec: 45, peakMemoryBytes: 1024, peakKind: 'kernel' });
+      await vi.waitFor(async () => expect((await readdir(directory)).sort()).toEqual(retained));
+    }
+    // A populated leaf refuses its terminal read. Only the last live group sample may survive.
+    const attempt = createAttemptMeasurement(() => createProcessMeasurement({ ...bounds, intervalMs: 20 }), () => performance.now());
+    const tool = await runHostShell({ cwd: root, measure: attempt.observe.shell,
+      command: 'test ! -e /proc/self/fd/4 && test ! -e /proc/self/fd/5 && sleep 0.35' });
+    expect(tool.exitCode).toBe(0);
+    expect(attempt.result()).toMatchObject({ source: 'cgroup-v2', userCpuUsec: 123, breakdown: {
+      model: { source: null }, tools: { source: 'cgroup-v2', commands: 1, peakMemoryBytes: 1024 } } });
+    await vi.waitFor(async () => expect((await readdir(directory)).sort()).toEqual(retained));
+  } finally { virtual.root = ''; virtual.populated = false; }
+}
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function v2(code: string, extra: Record<string, unknown> = {}) {
@@ -27,6 +94,7 @@ describe.skipIf(process.platform !== 'linux')('process runner v2 (S3-2): stdin, 
     expect(result).toMatchObject({ reason: 'exit', exitCode: 0 });
     expect(lines).toEqual(['a', 'HELLO STDIN', 'last']);
     expect(text(result.stdoutBase64)).toBe('a\nHELLO STDIN\nlast');
+    await checkDelegation(input.cwd);
     const memberPath = join(input.cwd, 'membership'), programPath = join(input.cwd, 'pinned-program');
     await writeFile(programPath, 'program-pin\n');
     const membership = await open(memberPath, 'w+');

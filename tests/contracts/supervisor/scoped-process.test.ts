@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runNodeProcess, DockerSupervisor, createScopedNodeDockerRunner } from '#adapters/index.js';
+import { runHostShell, runNodeProcess, DockerSupervisor, createScopedNodeDockerRunner } from '#adapters/index.js';
+import { createAttemptMeasurement } from '#engine/index.js';
+import { getConfigFieldDefault } from '#platform/index.js';
 import * as processRunner from '#adapters/core/process-runner/index.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -29,12 +31,34 @@ describe.skipIf(process.platform !== 'linux')('explicit Linux process profile', 
     const measurement = processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 });
     const cpu = 'const start=process.cpuUsage();for(;;){const ticks=process.cpuUsage(start);if(ticks.user+ticks.system>=150000)break}setTimeout(()=>{},150)';
     const parent = 'require("node:child_process").spawn(process.execPath,["-e",process.argv[1]],{stdio:"ignore"})';
+    const short = processRunner.createProcessMeasurement({ ...getConfigFieldDefault('resourceObservation'), maxProcesses: 64 });
+    await runNodeProcess({ ...input, args: ['-e', parent, cpu] }, undefined, undefined, undefined, short);
+    expect(short.result()).toMatchObject({ source: null, userCpuUsec: null, systemCpuUsec: null, peakMemoryBytes: null });
     expect(await runNodeProcess({ ...input, args: ['-e', parent, cpu] }, undefined, undefined, undefined, measurement))
       .toMatchObject({ started: true, reason: 'exit', exitCode: 0 });
     const receipt = measurement.result();
     expect(receipt).toMatchObject({ schemaVersion: 1, approximate: true, source: 'proc-tree', peakKind: 'sampled' });
     expect(receipt?.userCpuUsec).toBeGreaterThan(0);
     expect(receipt?.peakMemoryBytes).toBeGreaterThan(0);
+    expect(receipt.tailGapMs).toBeGreaterThanOrEqual(0);
+    // Only one process fits. A multithreaded parent must account for children already waited for.
+    const waited = processRunner.createProcessMeasurement({ intervalMs: 30, maxReadBytes: 65536, maxProcesses: 1 });
+    const serial = 'const cp=require("node:child_process");for(let i=0;i<3;i++)cp.spawnSync(process.execPath,["-e",process.argv[1]]);setTimeout(()=>{},250)';
+    const burned = 'const end=process.cpuUsage().user+80000;while(process.cpuUsage().user<end){}';
+    expect((await runNodeProcess({ ...input, args: ['-e', serial, burned] }, undefined, undefined, undefined, waited)).exitCode).toBe(0);
+    expect(waited.result().userCpuUsec).toBeGreaterThanOrEqual(200000);
+    const attempt = createAttemptMeasurement(() => processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 }), () => performance.now());
+    const [model, tool] = await Promise.all([
+      runNodeProcess({ ...input, args: ['-e', parent, cpu] }, undefined, undefined, undefined, attempt.model),
+      runHostShell({ cwd: input.cwd, command: `node -e '${cpu}'`, measure: attempt.observe.shell }),
+    ]);
+    expect([model.exitCode, tool.exitCode]).toEqual([0, 0]);
+    const total = attempt.result(), parts = total.breakdown;
+    expect(parts.tools.commands).toBe(1);
+    expect(parts.tools.userCpuUsec).toBeGreaterThan(0);
+    expect(total.userCpuUsec).toBe(parts.model.userCpuUsec! + parts.tools.userCpuUsec!);
+    expect(total.peakMemoryBytes).toBe(Math.max(parts.model.peakMemoryBytes!, parts.tools.peakMemoryBytes!));
+    expect(total.durationMs).toBe(parts.model.durationMs);
     const unavailable = processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 1, maxProcesses: 64 });
     const early = processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 });
     const others = Array.from({ length: 7 }, () => processRunner.createProcessMeasurement({ intervalMs: 20, maxReadBytes: 65536, maxProcesses: 64 }));

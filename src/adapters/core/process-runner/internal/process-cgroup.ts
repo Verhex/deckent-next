@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, realpath, rmdir, statfs, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, realpath, rmdir, statfs, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 const CGROUP_MOUNT = '/sys/fs/cgroup';
@@ -26,15 +26,42 @@ const values = (text: string | null) => new Map(text?.trim().split('\n').map(lin
   return [key, quantity(value)] as const;
 }));
 
+async function verifiedRoot(root: string) {
+  if (process.platform !== 'linux' || !root.startsWith(`${CGROUP_MOUNT}/`)) return false;
+  if (await realpath(root) !== root || (await statfs(root)).type !== CGROUP2_SUPER_MAGIC) return false;
+  const group = await lstat(root);
+  return group.isDirectory() && group.uid === process.getuid?.();
+}
+
+/** Once under service custody, before accepting launches. Never descend into an old leaf.
+ * The kernel also refuses rmdir on populated groups and groups with children. */
+export async function sweepProcessCgroups(unit: string, maxBytes: number) {
+  const root = await processUserServiceGroup(unit, maxBytes);
+  if (!root || !await verifiedRoot(root)) return;
+  let remaining = maxBytes;
+  for await (const entry of await opendir(root)) {
+    remaining -= Buffer.byteLength(entry.name);
+    if (remaining <= 0) break;
+    if (!entry.isDirectory() || !/^deckent-attempt-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(entry.name)) continue;
+    const path = join(root, entry.name);
+    const directory = await open(path, READ_FLAGS | constants.O_DIRECTORY).catch(() => null);
+    if (!directory) continue;
+    try {
+      const held = await directory.stat();
+      const events = await readLinuxAccounting(`/proc/self/fd/${directory.fd}/cgroup.events`, maxBytes).catch(() => null);
+      const live = await lstat(path).catch(() => null);
+      if (held.uid === process.getuid?.() && held.dev === live?.dev && held.ino === live.ino && values(events?.text ?? null).get('populated') === 0)
+        await rmdir(path).catch(() => undefined);
+    } finally { await directory.close(); }
+  }
+}
+
 /** Use only the verified delegated user service's own subtree. The launch shell writes itself
  * through the inherited descriptor before it execs, keeping pid, stdio and process group. */
 export async function prepareProcessCgroup(root: string, maxBytes: number) {
-  if (process.platform !== 'linux' || !root.startsWith(`${CGROUP_MOUNT}/`)) return null;
   let leaf: string | undefined, directory: FileHandle | undefined, membership: FileHandle | undefined;
   try {
-    if (await realpath(root) !== root || (await statfs(root)).type !== CGROUP2_SUPER_MAGIC) return null;
-    const group = await lstat(root);
-    if (!group.isDirectory() || group.uid !== process.getuid?.()) return null;
+    if (!await verifiedRoot(root)) return null;
     const candidate = join(root, `deckent-attempt-${randomUUID()}`);
     await mkdir(candidate, { mode: 0o700 }); leaf = candidate;
     directory = await open(candidate, READ_FLAGS | constants.O_DIRECTORY);

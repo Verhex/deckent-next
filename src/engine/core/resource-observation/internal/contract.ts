@@ -30,7 +30,7 @@ export interface ResourceView {
   readonly cpuSeconds: number | null; readonly sampledPeakBytes: number | null; readonly trimmedBeforeMs: number | null;
   readonly reason: ResourceGap | null;
   readonly approximate?: true;
-  readonly receipt?: import('#domain/index.js').AttemptResourceReceipt;
+  readonly receipt?: import('#domain/index.js').AttemptResourceReceipt & { readonly conflicted?: true };
 }
 export function resourceGap(identity: AttemptIdentity, now: number, reason: ResourceGap, worker: WorkerIncarnation | null = null): ResourceSample {
   return resourceSampleSchema.parse({ schemaVersion: 1, identity, worker, observedAtMs: now, source: 'unknown',

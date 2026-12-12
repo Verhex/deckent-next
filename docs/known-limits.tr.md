@@ -949,8 +949,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Böyle bir kabul içeren denetim izini doğrulamak beta.2.3 ya da daha yenisini gerektirir (sürüm sınırı).** Doğrulanamamış bir
   işçi kontrolünün kişi tarafından kabulü ve belirli bir deneme için (`--attempt`) verilen kabul ya da ret denetim olayı sürüm 3
   olarak mühürlenir (deneme ve o kabulde istenen ile karşılanan doğrulama düzeyleri); diğer bütün kayıtlar sürümünü korur. beta.2.2'nin `deckent audit list`, `verify` ve `show` komutları ilk böyle kayıtta
-  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.2 ayrıca sürüm 76 ve daha yeni defterleri açmaz.
-  Yükseltmeden sonra kalıcı yazı veya dış etki olduysa kayıtlı işi korumak için güncel defteri ve uyumlu yazıcıyı kullanın.
+  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.3 defteri de sürüm 76'ya taşır; beta.2.2 onu açmayı reddeder.
+  *Geçici çözüm:* beta.2.2'ye geri dönmek geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek
+  beta.2.3'ün o zamandan beri kaydettiklerini düşürür.
 
 - **Bir iş görevi geçerli bir sonuç raporu ister, ama raporu olmayan bir işçi CLI'ı denetlenmez.** 1.0.0-alpha.47'den beri 0 ile
   çıkan ve geçerli rapor bırakmayan bir iş görevi `report-missing` ya da `report-invalid` ile başarısız olur. 1.0.0-alpha.52'den beri bu, raporu JSON olarak son yanıt biçiminde bırakan (`final-text-json`) Cursor işçilerini de kapsar. Kurulu sürümü sonuç
@@ -1750,6 +1751,11 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   paylaşılan belleği birden çok kez sayabilir. Aynı işletim sistemi kullanıcısının başka bir süreci ölçümü karıştırabilir.
   Kapsamı bilinmeyen disk G/Ç sayaçları gösterilmez. Bu makbuzlar gözlem içindir. Fatura, kota ve kabul kendi kayıtlarına
   dayanır. Ayrı gözetmen kimliğiyle kesin ölçüm R1b işinde izlenir.
+  cgroup yolu yalnız elle `Delegate=yes` verilmiş kullanıcı hizmetinde denenir. Gerçek hizmette doğrulanmadı.
+  Model komutu ve yönetilen kabuk komutları ayrı ölçülür. Ortak hizmette çalışan dosya düzenlemelerinin yalnız süresi
+  alınır. CPU toplamı ölçülen kısımları, bellek en yüksek tekil tepeyi, deneme süresi geçen zamanı gösterir.
+  İlk örnekten önce biten süreçlerde CPU ve bellek bilinmez. Son örnekten çıkışa kadar geçen süre makbuza yazılır.
+  `resourceObservation.enabled` hem yerel süreç hem Docker gözlemini yönetir.
   Yükseltme sonrası kalıcı yazı veya dış etki olduysa güncel defteri saklayın ve `resourceObservation.enabled` ayarını
   `false` yaparak ölçümü kapatın. Önceki yedek yalnız iş kabulü kapalı kaldıysa ve böyle bir yazı veya etkinin olmadığı
   kanıtlanabiliyorsa kullanılabilir.

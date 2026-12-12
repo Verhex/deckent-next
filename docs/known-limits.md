@@ -952,8 +952,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Verifying an audit trail that holds such an accept needs beta.2.3 or newer (version limit).** A person's accept of an
   unconfirmed worker check, and an accept or reject given for a named attempt (`--attempt`), is sealed as audit event version 3
   (the attempt, and for that accept the required and met verification levels); every other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
-  such record; they never skip it or report success. beta.2.2 also refuses ledgers at version 76 or later. After any post-upgrade write
-  or external effect, retain the current ledger and use a compatible writer so that recorded work is preserved.
+  such record; they never skip it or report success. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
+  *Workaround:* rolling back to beta.2.2 needs the ledger and artifact backup taken before the switch, and restoring it drops what
+  beta.2.3 recorded since.
 
 - **A work task needs a valid result report, but a worker CLI without one is not checked.** Since 1.0.0-alpha.47 a work task that
   exits 0 without a valid report fails as `report-missing` or `report-invalid`. Since 1.0.0-alpha.52 this includes Cursor workers, which end with the report JSON as their final answer (`final-text-json`). A CLI whose installed
@@ -1748,6 +1749,11 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   Another process under the same operating-system user can potentially contaminate the measurement. Disk I/O is omitted when
   its accounting scope is unknown. These receipts are for observation only. Billing, quota and acceptance use their own records.
   Exact accounting with a separate supervisor identity is tracked as R1b.
+  The cgroup path requires a user service manually configured with `Delegate=yes`. It is unverified on a real service.
+  The model CLI and managed shell commands are measured separately. In-process file edits contribute elapsed time only.
+  CPU is the measured subtotal, memory the highest individual peak and attempt duration the elapsed wall time.
+  Processes ending before the first sample have unknown CPU and memory. Receipts record the unsampled tail.
+  `resourceObservation.enabled` controls both native and Docker observation.
   After any post-upgrade durable write or external effect, keep the current ledger and set `resourceObservation.enabled` to
   `false` to stop collecting. A pre-upgrade backup is usable only while admissions stayed closed and the absence of such writes
   and effects can be proved.

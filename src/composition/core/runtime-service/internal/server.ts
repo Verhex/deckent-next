@@ -9,7 +9,7 @@ import { prepareConfiguredRunRuntime, createConfiguredRunSession, type RunProgre
 import { socketOptions } from './socket-options.js';
 import { configuredServiceShutdown } from './shutdown.js';
 import { randomUUID } from 'node:crypto';
-import { queryDelegatedUserServiceMainPid } from '#adapters/index.js';
+import { queryDelegatedUserServiceMainPid, prepareNativeWorkerObservation } from '#adapters/index.js';
 import { detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS } from '#platform/index.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readBuildIdentity, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
@@ -99,7 +99,7 @@ const closeAnchor = (anchor: LedgerAnchor) => { const db = anchor.db; delete anc
     const service = config.resourceObservation.enabled && process.platform === 'linux'
       ? await detectServiceManager(process.pid, unit => queryDelegatedUserServiceMainPid(unit, SERVICE_MANAGER_QUERY_BOUNDS, options.env)) : null;
     const serviceOptions: ConfigLoadOptions & { readonly nativeResourceServiceUnit?: string } = {
-      ...options, ...(service?.scope === 'user' ? { nativeResourceServiceUnit: service.unit } : {}),
+      ...options, ...await prepareNativeWorkerObservation(service, config.resourceObservation.maxReadBytes),
     };
     return await startUnderCustody(projectRoot, observer, serviceOptions, config, guard, ports, anchor);
   }

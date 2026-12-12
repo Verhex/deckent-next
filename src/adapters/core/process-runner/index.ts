@@ -4,3 +4,4 @@ export { runNodeProcess } from './internal/node.js';
 export type { ProcessLineConsumer } from './internal/node.js';
 export { createProcessMeasurement, type ProcessMeasurement, type ProcessMeasurementOptions } from './internal/process-measurement.js';
 export { createScopedNodeDockerRunner } from './internal/docker.js';
+export { sweepProcessCgroups } from './internal/process-cgroup.js';

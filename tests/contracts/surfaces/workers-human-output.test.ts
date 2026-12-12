@@ -95,13 +95,15 @@ it('C-DOCTOR: the default view lists only open workers with a summary first; --a
   const receipt = { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 750000, systemCpuUsec: 250000,
     peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 2000 };
   const unavailable = { ...receipt, source: null, userCpuUsec: null, systemCpuUsec: null, peakMemoryBytes: null, peakKind: null };
-  const workers = [receipt, unavailable].map((resource, index) => ({ ...report.sources[0]!.workers[index]!, process: 'exited',
+  const breakdown = { model: receipt, tools: { ...unavailable, commands: 1, unmeasured: 1, pending: 0, edits: 2 } };
+  const workers = [{ ...receipt, breakdown }, unavailable, { ...receipt, conflicted: true }].map((resource, index) => ({ ...report.sources[0]!.workers[index]!, process: 'exited',
     terminal: { handle: 'proc', exitCode: 0 }, resources: { approximate: true, receipt: resource } }));
   const observed = { ...report, sources: [{ ...report.sources[0]!, workers }] };
   for (const [args, want] of [[[], ['0,5 (yaklaşık)', 'Ölçülemedi']], [['--verbose'], ['CPU süresi 1 sn', 'süreç ağacı örneklemesi', 'Ölçülemedi']]] as const) {
     const native: string[] = [];
     await main(['workers', 'list', '--scope', 's', '--all', '--lang', 'tr', ...args], { root, env: { HOME: join(root, 'h') }, initialize() {},
       stdout: { write(s: string) { native.push(s); } }, stderr: { write() {} }, async inspectWorkers() { return observed; } } as never);
+    for (const word of ['model komutu', 'araçlar', 'Çakışan makbuz']) expect(native.join('')).toContain(word);
     for (const phrase of want) expect(native.join('')).toContain(phrase);
   }
 });

@@ -2,18 +2,23 @@ import { isDeepStrictEqual } from 'node:util';
 import { DeckentError, headlessDiagnosticIdentifier, processExists, processGroupGone, processStartedAtMs, type KnownSecretSnapshot, type JsonRecordFile } from '#platform/index.js';
 import { CODEX_TOOL_ITEM_RESERVATION, nativeWorkerGuardRefusal, toolSessionSchema, type ToolSessionPort } from '#capabilities/index.js';
 import { executionProfileDefinitionSchema, type ExecutionProfileDefinition, type WorkerEvent } from '#domain/index.js';
-import { sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, workerIncarnationSchema, supervisorProfileSchema, sandboxInterruptCause, SupervisorError, protectedWorkerObservation,
+import { createAttemptMeasurement, sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, workerIncarnationSchema, supervisorProfileSchema, sandboxInterruptCause, SupervisorError, protectedWorkerObservation,
   type ExecutionSupervisor, type SupervisorLaunchHooks, type SandboxRequest, type SandboxResult, type SupervisorProfile, type SupervisorProfileSource } from '#engine/index.js';
 import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
 import { nativeAgentCorrelationKind } from '#adapters/core/native-cli-headless/index.js';
 import { finalReportTextInstruction, readFinalReportText } from '#adapters/core/native-connection/index.js';
 import { collectDockerOutputFiles } from '#adapters/core/docker-supervisor/index.js';
-import { createProcessMeasurement, type ProcessMeasurementOptions } from '#adapters/core/process-runner/index.js';
+import { sweepProcessCgroups, createProcessMeasurement, type ProcessMeasurementOptions } from '#adapters/core/process-runner/index.js';
 import { NATIVE_CLI_WORKER_ADAPTER, resolveNativeCliWorkerProfile } from './profile.js';
 import { inspectNativeCliWorker } from './readiness.js';
 import type { NativeCliWorkerPorts, NativeCliWorkerDriver, NativeCliWorkerToolContext } from './ports.js';
 import { nativeCliWorkerHandle, retainActiveNativeWorker, retainNativeWorkerResult } from './recorded.js';
 
+export async function prepareNativeWorkerObservation(service: { scope: string; unit: string } | null, maxBytes: number) {
+  if (service?.scope !== 'user') return {};
+  await sweepProcessCgroups(service.unit, maxBytes).catch(() => undefined);
+  return { nativeResourceServiceUnit: service.unit };
+}
 export function isNativeCliWorkerSupervisorProfile(input: SupervisorProfile): boolean {
   try { validateNativeCliWorkerSupervisorProfile(input); return true; }
   catch { return false; }
@@ -82,7 +87,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   constructor(private readonly input: Parameters<typeof prepareNativeCliWorker>[0], private readonly resolved: ReturnType<typeof resolveNativeCliWorkerProfile>,
     private readonly releaseCapacity: () => Promise<void>, private readonly verification?: Awaited<ReturnType<NonNullable<NativeCliWorkerPorts['verification']>['acquire']>>) {
     this.handle = nativeCliWorkerHandle(input.request.identity);
-    this.measurement = input.resourceObservation ? createProcessMeasurement(input.resourceObservation) : null;
+    this.measurement = input.resourceObservation ? createAttemptMeasurement(() => createProcessMeasurement(input.resourceObservation!), () => performance.now()) : null;
   }
   async captureProfile() { return supervisorProfileSchema.parse({ schemaVersion: 1, adapterId: NATIVE_CLI_WORKER_ADAPTER.id, adapterVersion: this.input.profile.adapter.version, parameters: { task: this.input.profile } }); }
   private check(request: SandboxRequest) { if (!sameSandboxRequest(request, this.input.request)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT'); }
@@ -139,7 +144,8 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         } catch (error) { if (tools) { try { await tools.revoke(); } finally { this.lifetime.abort(); } } throw error; }
       };
       await guard();
-      tools = await this.input.ports.openTools(this.input.request, this.resolved.binding, combined, this.input.toolContext ?? {});
+      tools = await this.input.ports.openTools(this.input.request, this.resolved.binding, combined, { ...this.input.toolContext,
+        ...(this.measurement ? { observe: this.measurement.observe } : {}) });
       const session = toolSessionSchema.parse(tools.session), delegate = tools;
       const guarded: ToolSessionPort = { ...delegate, session, terminalFailure: () => delegate.terminalFailure?.() ?? null, async propose(call, correlation, signal) {
         await guard(); if (signal.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
@@ -164,7 +170,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
           try { if (row) this.input.onEvents!([row]); } catch { /* unconfirmed handover: WORKER_EVENTS_SEAL_FAILED at close */ }
         } } : {}),
         ...(this.resolved.maxTurns === undefined ? {} : { maxTurns: this.resolved.maxTurns }),
-        ...(this.measurement ? { measurement: this.measurement } : {}), onSpawn: pid => this.spawned(pid) }, combined);
+        ...(this.measurement ? { measurement: this.measurement.model } : {}), onSpawn: pid => this.spawned(pid) }, combined);
       if (!isDeepStrictEqual(this.driver.tools.session, session)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
       this.bridge = await createNativeToolBridge({ port: this.driver.tools, bridge: this.resolved.entry.bridge, limits: this.input.ports.bridgeLimits,
         correlationKind: nativeAgentCorrelationKind(this.resolved.entry), signal: combined,
