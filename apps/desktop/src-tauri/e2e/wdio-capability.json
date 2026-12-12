@@ -1,0 +1,6 @@
+{
+  "identifier": "e2e-wdio",
+  "description": "Only in `--features e2e` builds: lets the embedded WebDriver plugin drive the main window.",
+  "windows": ["main"],
+  "permissions": ["wdio-webdriver:default"]
+}

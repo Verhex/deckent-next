@@ -1,7 +1,7 @@
 import { Socket } from 'node:net';
 import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, parseRuntimeServiceLifecycleResponse, parseRuntimeServiceResponse, RUNTIME_SERVICE_SCHEMA_VERSION,
-  RuntimeServiceProtocolError, runtimeServiceEventFrameSchema, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceStreamFrameSchema,
-  type RuntimeServiceEventFrame, type RuntimeServiceLifecycleRequest, type RuntimeServiceRequest, type RuntimeServiceResponse, type RuntimeServiceStreamFrame } from '#engine/index.js';
+  RuntimeServiceProtocolError, runtimeServiceEventFrameSchema, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceStreamFrameSchema, runtimeServiceSurfaceFrameSchema,
+  type RuntimeServiceEventFrame, type RuntimeServiceLifecycleRequest, type RuntimeServiceRequest, type RuntimeServiceResponse, type RuntimeServiceStreamFrame, type RuntimeServiceSurfaceFrame } from '#engine/index.js';
 import { encodeServiceFrame, ServiceFrameDecoder, ServiceFrameError, ServiceFrameStreamDecoder } from './framing.js';
 import { assertOwnedSocket, LocalRuntimeSocketError, resolveSocketOptions, type LocalRuntimeSocketOptions } from './endpoint.js';
 
@@ -104,6 +104,18 @@ export async function turnLocalRuntime(options: LocalRuntimeSocketOptions, value
     const event = runtimeServiceEventFrameSchema.safeParse(frame);
     if (!event.success) return null;
     return { requestId: event.data.requestId, sequence: event.data.sequence, deliver: () => onEvents(event.data.events), required: true };
+  }, signal);
+}
+
+/** v33 `followSurfaceEvents`: ordered `surface` frames for as long as the subscription lives, then one response frame (its end) and EOF.
+ * Aborting disconnects; the service releases the subscription and a later request may resume from the last cursor. */
+export async function followLocalRuntime(options: LocalRuntimeSocketOptions, value: RuntimeServiceRequest,
+  onEvents: (events: RuntimeServiceSurfaceFrame['events']) => void, signal?: AbortSignal): Promise<RuntimeServiceResponse> {
+  const request = runtimeServiceRequestSchema.parse(value);
+  if (request.operation !== 'followSurfaceEvents') throw new LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT');
+  return framedLocalRuntime(options, request, () => null, frame => {
+    const event = runtimeServiceSurfaceFrameSchema.safeParse(frame);
+    return event.success ? { requestId: event.data.requestId, sequence: event.data.sequence, deliver: () => onEvents(event.data.events), required: true } : null;
   }, signal);
 }
 

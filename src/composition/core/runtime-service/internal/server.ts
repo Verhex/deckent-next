@@ -1,6 +1,6 @@
 import { createTargetQueueHost } from './queue-host.js';
 import { checkpointConfiguredAudit, signRefusalTarget } from '#composition/core/audit/index.js';
-import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
+import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, isRuntimeServiceDesktopOperation, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
 import { withLocalPrincipalChannel, acquireLocalRuntimeSocketGuard, openSqliteLedgerAnchor, LocalRuntimeSocketError, prepareRuntimeSocket, upgradeExistingProductLedger, validateExecutionSupervisorProfile, type LedgerUpgrade, type LocalRuntimeSocketGuard, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, createScratchActivity, readTerminalScratchConfig, resolveGitWorkTarget, startScratchSweeper, sweepScratch, createRuntimeWorkspaceFileHost, sweepFullPreviews, type HttpFetchTransport, type ScratchSweepResult, type ShellSandboxFactory } from '#adapters/index.js';
 import { prepareScheduledBackup, startBackupSchedule, type BackupScheduleObserver } from '#composition/core/backup/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -28,6 +28,7 @@ import { executeConfiguredRuntimeEffectOperation } from './effect-operations.js'
 import { executeConfiguredRuntimePermissionModeOperation } from './permission-mode.js';
 import { executeConfiguredRuntimeSecretOperation } from './secret.js';
 import { upgradeProposalPolicyAtStart } from './proposal-policy.js';
+import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listConfiguredProjects } from './desktop.js';
 export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellationRuntimeObserver, ToolchainRefreshObserver, BackupScheduleObserver {
   onAuditIntegrity?(status: AuditServiceStatus): void | Promise<void>;
   onQueryFailure?(event: { readonly code: string; readonly diagnosticId: string; readonly detail: string }): void | Promise<void>;
@@ -126,7 +127,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   /* K6 = A: only a service the terminal started itself (launch marker) ever stops by idleness; a hand- or config-started one never does. */ const autoStarted = options.env?.[RUNTIME_SERVICE_AUTOSTART_ENV] === '1';
   const idle = new RuntimeServiceIdlePolicy({ autoStarted, afterMs: config.service.idleShutdown.afterMs, now: ports.idleClock?.now ?? (() => performance.now()),
     wait: ports.idleClock?.wait ?? (async (milliseconds, signal) => { try { await wait(milliseconds, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } }) });
-  const descriptor = runtimeServiceDescriptorSchema.parse({ schemaVersion: 1, instanceId, configDigest: restartConfigDigest(config as unknown as Record<string, unknown>),
+  const descriptor = runtimeServiceDescriptorSchema.parse({ schemaVersion: 1, instanceId, startedAt: Date.now(), limits: { responseMaxBytes: config.service.responseMaxBytes, headerTimeoutMs: config.service.headerTimeoutMs, responseTimeoutMs: config.service.responseTimeoutMs }, configDigest: restartConfigDigest(config as unknown as Record<string, unknown>),
     autoStarted, idleStopMs: idle.enabled ? config.service.idleShutdown.afterMs : null,
     shutdownAvailable: config.service.identity !== null, identity: config.service.identity, processId: process.pid,
     ...(build ? { build: { sourceTreeSha256: build.sourceTreeSha256, sourceCommit: build.sourceCommit } } : {}) });
@@ -143,14 +144,17 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   }, {
     async wait(milliseconds, signal) { try { await wait(milliseconds, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } },
   });
+  const subscriptions = createSurfaceSubscriptions(projectRoot, config, options, controller.signal);
   const reportFailure = (failure: DeckentError) => reportQueryError(failure, async () => getConfigKnownSecrets(await loadComposedConfig(projectRoot, { ...options, heal: false })), observer.onQueryFailure);
   const preparedRunRuntime = await prepareConfiguredRunRuntime(projectRoot, {
     ...(observer.onRunProgression ? { onRun: observer.onRunProgression } : {}),
     onError: async (query, failure) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure); },
     onScopeSkipped: (note: DeckentError) => observer.onRunProgressionError?.(null, note),
   }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession);
-  const server = await guard.start((request, peer, stream, turn) => withLocalPrincipalChannel(request.channel, () => withRunProgressionSession(runSession, () => withRunProgressionObservation(preparedRunRuntime, () => idle.track(async () => {
+  /* v33: `desktop` is a label on the host actor (never the MCP actor, never a person witness); its closed allow list is checked before anything else. */
+  const server = await guard.start((request, peer, stream, turn, surface) => withLocalPrincipalChannel(request.channel === 'mcp' ? 'mcp' : undefined, () => withRunProgressionSession(runSession, () => withRunProgressionObservation(preparedRunRuntime, () => idle.track(async () => {
     try {
+      if (request.channel === 'desktop' && !isRuntimeServiceDesktopOperation(request.operation)) throw ErrorRegistry.createError('RUNTIME_SERVICE_CHANNEL_REFUSED', { params: { operation: request.operation, channel: 'desktop' } });
       if (request.operation === 'describeService') {
         const result = await lifecycle.admitBounded(() => { runtimeServiceDescriptionInputSchema.parse(request.input); return descriptor; });
         return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result };
@@ -164,7 +168,11 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       /* SEC-1 (A48-D5): an authority write needs the service-held witness of the peer process (its terminal and an unmarked launch environment under the fresh K3 floor), and the MCP actor never grants authority; refused before any store, audit record or secret is touched. */ const person = personWitness(projectRoot, options, peer);
       // A marked terminal (agent or CI launch marker at a real terminal) may only make its own mode stricter: one classification, the application judges the direction.
       const grade = request.operation === 'setPermissionMode' && request.channel !== 'mcp' ? await person.grade() : null;
-      await requireAuthorityWitness(request.operation, request.channel, grade === null ? person : { attest: async () => grade !== 'none' }); const result = await lifecycle.admitBounded(() => request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
+      await requireAuthorityWitness(request.operation, request.channel === 'mcp' ? 'mcp' : undefined, grade === null ? person : { attest: async () => grade !== 'none' });
+      /* A subscription holds no request slot for its lifetime (its own configured share) and ends at the stop signal, never awaited by the stop. */ if (request.operation === 'followSurfaceEvents') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await subscriptions.follow(request, surface) };
+      const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, request, config.service.responseMaxBytes, options)
+        : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, request, config.service.responseMaxBytes, options)
+        : request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
         ? executeRuntimeApproval(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost.decisions, chatTurnHost.answers)
         : request.operation === 'inspectProviderSpendAccount' || request.operation === 'auditProviderSpendAccount' || request.operation === 'manageProviderSpend'
         ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
@@ -189,7 +197,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: false,
         error: { code: failure.code, category: failure.category, ...(params ? { params } : {}) } };
     }
-  }))), peer));
+  }))), peer, request.channel === 'desktop' ? 'desktop' : undefined));
   /* Started once the listener is up: a start that fails before leaves no sweep running after its custody is released. */ startScratchSweeper({ root: () => scratchResource(config.productLayout), limits: scratchLimits, active: scratchActivity, signal: turnStop.signal,
     onSweep: result => { void observer.onScratchSwept?.(result); } });
   /* WORKER-AUTO-REFRESH: never awaited by readiness; the controller's signal ends its interval timer and a running build when the service stops, and the stop waits for what is left (above). */ auditSchedule = auditMonitor.run(config.audit.checkpointIntervalMs, controller.signal,

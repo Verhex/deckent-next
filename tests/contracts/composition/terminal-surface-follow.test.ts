@@ -1,7 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { arch, cpus, hostname, platform, release, tmpdir, totalmem, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { readdirSync, readlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfiguredRuntimeClient } from '../../../src/index.js';
@@ -15,6 +16,9 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { startTestRuntimeService, stopTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
 import { latencySample, readLatencyClock, summarizeLatency } from '../support/latency-metrics.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts, type SurfaceSubscriptionEvent } from '#engine/index.js';
+import { followLocalRuntime, prepareRuntimeSocket, requestLocalRuntime, type LocalRuntimeSocketOptions } from '#adapters/index.js';
+import { loadComposedConfig } from '#composition/core/root/index.js';
 
 beforeEach(context => { if (process.platform === 'win32') context.skip('Local OS identity requires POSIX UID'); });
 const roots: string[] = [];
@@ -87,17 +91,76 @@ it('binds the production follow to the ledger publications and skips another sco
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
 });
 
-it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] the production follow sees a run the runtime service committed', async () => {
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] the production follow sees a run the runtime service committed, in process and over the v33 Desktop subscription', async () => {
   const f = await project();
   await ensureConfiguredTerminalIdentity(f.folder, 's', { env: f.env });
-  const service = await startTestRuntimeService(f.folder, f.env);
-  const client = createConfiguredRuntimeClient(f.folder, { env: f.env });
-  const live = await openedFollow(f.folder, f.env);
+  let service: Awaited<ReturnType<typeof startTestRuntimeService>> | undefined = await startTestRuntimeService(f.folder, f.env);
+  const client = createConfiguredRuntimeClient(f.folder, { env: f.env }), socket = await serviceSocket(f.folder, f.env);
+  const live = await openedFollow(f.folder, f.env), opened: AbortController[] = [];
+  const subscribe = (requestId: string, position: string | null) => {
+    const controller = new AbortController(), events: SurfaceSubscriptionEvent[] = []; opened.push(controller);
+    const done = followLocalRuntime(socket, followRequest(requestId, position), batch => events.push(...batch), controller.signal); done.catch(() => undefined);
+    return { controller, events, done };
+  };
   try {
+    // The Desktop's opening reads ride the same label: the configured socket limits it sizes later reads by, the projects it may read and the
+    // worker snapshot, each a bounded result.
+    const desktopRead = (operation: 'describeService' | 'listProjects' | 'inspectWorkers', input: unknown) => requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation,
+      operation, channel: 'desktop', input, ...(operation === 'describeService' ? {} : { delivery: { maxResultBytes: 4096 } }) });
+    await expect(desktopRead('describeService', {})).resolves.toMatchObject({ ok: true, result: { limits: { responseMaxBytes: socket.responseMaxBytes,
+      headerTimeoutMs: socket.headerTimeoutMs, responseTimeoutMs: socket.responseTimeoutMs } } });
+    await expect(desktopRead('listProjects', {})).resolves.toMatchObject({ ok: true, result: { schemaVersion: 1, hidden: 0,
+      projects: [{ current: true, root: f.folder, name: 'project', scopeId: null }] } });
+    await expect(desktopRead('inspectWorkers', { schemaVersion: 1, scopeId: 's' })).resolves.toMatchObject({ ok: true,
+      result: { scopeId: 's', control: 'observe-only', sources: [{ id: 'current', scopeId: 's', status: 'available', workers: [] }] } });
+    // The configured share is maxConnections 4 - maxConcurrentRequests 2 = 2 subscriptions; a third is refused by name.
+    const first = subscribe('follow-1', null), second = subscribe('follow-2', null);
+    await vi.waitFor(() => { expect(first.events[0]).toMatchObject({ type: 'snapshot', reason: 'start', items: { run: [] } }); expect(second.events).toHaveLength(1); });
+    await expect(subscribe('follow-3', null).done).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_SUBSCRIPTIONS_FULL', params: { limit: 2 } } });
+    // The desktop label may not create a run (closed allow list); the terminal's short request still completes while both subscriptions are held.
+    await expect(requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'desktop-create', operation: 'createRun', channel: 'desktop',
+      input: { schemaVersion: 1, commandId: 'desktop-create', scopeId: 's', runId: 'desktop-run', graph } })).resolves
+      .toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_CHANNEL_REFUSED', params: { operation: 'createRun', channel: 'desktop' } } });
     await client.createRun({ schemaVersion: 1, commandId: 'create', scopeId: 's', runId: 'r', graph });
     const event = await live.first;
     expect(event.value).toMatchObject({ kind: 'run', scopeId: 's', id: 'r', sequence: 1, text: 'run:r' });
-  } finally { live.controller.abort(); await live.iterator.return(); await stopTestRuntimeService(service); }
+    await vi.waitFor(() => expect(first.events.find(item => item.type === 'change')).toMatchObject({ type: 'change', kind: 'run', id: 'r' }));
+    const position = (first.events.find(item => item.type === 'change') as { position: string }).position;
+    // A reconnect from the last position resumes there; a stale one (another instance) is an explicit gap with a fresh snapshot. A closed
+    // subscription frees its slot at its next heartbeat write, so a reconnect is retried while the share is still full.
+    first.controller.abort();
+    const firstOf = (requestId: string, from: string) => new Promise<unknown>(resolve => {
+      const controller = new AbortController(); opened.push(controller);
+      followLocalRuntime(socket, followRequest(requestId, from), batch => { resolve(batch[0]); controller.abort(); }, controller.signal).then(resolve, () => undefined);
+    });
+    const reopened = (requestId: string, from: string) => vi.waitFor(async () => { const value = await firstOf(requestId, from); expect(value).toHaveProperty('type'); return value; }, { timeout: 5000 });
+    expect(await reopened('follow-4', position)).toEqual({ type: 'resumed', position });
+    expect(await reopened('follow-5', `${'0'.repeat(32)}${position.slice(32)}`)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: ['r'] } });
+    // The opened source is the company and ledger as resolved now, never the scope name alone: pointed at another ledger, the same scope
+    // gets that ledger's snapshot (no id of the old one) and the old position is a gap. With no subscriber left, that source is closed and
+    // dropped: no handle on its ledger stays open, and its last position is an explicit gap on reconnect.
+    const other = await project(), data = join(dirname(other.folder), 'data'), configPath = join(f.folder, '.deckent/config.json');
+    const moved = JSON.parse(await readFile(configPath, 'utf8')); moved.layout.root = data; await writeFile(configPath, JSON.stringify(moved));
+    await ensureConfiguredTerminalIdentity(f.folder, 's', { env: f.env });
+    const switched = await reopened('follow-6', position) as { position: string };
+    expect(switched).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: [] } });
+    const handles = () => readdirSync('/proc/self/fd').flatMap(fd => { try { return [readlinkSync(`/proc/self/fd/${fd}`)]; } catch { return []; } }).filter(link => link.startsWith(data));
+    await vi.waitFor(() => expect(handles()).toEqual([]), { timeout: 5000 });
+    expect(await reopened('follow-7', switched.position)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: [] } });
+    // The subscription still held on the earlier source is refused at its next heartbeat rather than reading the new ledger as the old.
+    await expect(second.done).resolves.toMatchObject({ ok: true, result: { end: 'denied', position: null } });
+    // Shutdown does not wait for a subscription: a held one ends with `stopping` and its position.
+    const held = subscribe('follow-8', null);
+    await vi.waitFor(() => expect(held.events[0]).toMatchObject({ type: 'snapshot', reason: 'start' }));
+    expect(handles().length).toBeGreaterThan(0);
+    await stopTestRuntimeService(service); service = undefined;
+    await expect(held.done).resolves.toMatchObject({ ok: true, result: { end: 'stopping' } });
+    // A configured response size too small for even an empty snapshot ends the subscription with the typed capacity failure, never `stopping`.
+    const small = JSON.parse(await readFile(configPath, 'utf8')); small.service.responseMaxBytes = 256; await writeFile(configPath, JSON.stringify(small));
+    service = await startTestRuntimeService(f.folder, f.env);
+    await expect(followLocalRuntime(await serviceSocket(f.folder, f.env), followRequest('small', null), () => undefined)).resolves
+      .toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+  } finally { for (const controller of opened) controller.abort(); live.controller.abort(); await live.iterator.return(); await stopTestRuntimeService(service); }
 });
 
 it.skipIf(process.platform !== 'linux' || !process.env['S18B_LATENCY_OUTPUT'])('measures event production to surface on an isolated runtime', async () => {
@@ -151,7 +214,27 @@ it.skipIf(process.platform !== 'linux' || !process.env['S18B_LATENCY_OUTPUT'])('
 });
 
 // A SELECT spy observes the actual native connection, including the opening baseline. Filtering after read cannot pass.
-const publications = (calls: readonly (readonly unknown[])[]) => calls.map(args => String(args[0])).filter(sql => /SELECT/i.test(sql) && /\b(approval_outbox|worker_event_logs|runs)\b/.test(sql));
+const publications = (calls: readonly (readonly unknown[])[]) => calls.map(args => String(args[0])).filter(sql => /SELECT/i.test(sql)
+  && /\b(approval_outbox|worker_event_logs|runs|approvals|attempts|target_queue|target_queue_events|effect_intents)\b/.test(sql));
+/** A v33 subscriber whose consumer reads only when the test releases it (a paused consumer holds the producer at `drained`). */
+function subscriber(journal: SurfaceJournal, grant: { current: Awaited<ReturnType<SurfaceSubscriberPorts['authorize']>> }) {
+  const events: SurfaceSubscriptionEvent[] = [], controller = new AbortController(); let credit = 0, wake: (() => void) | undefined;
+  const ports: SurfaceSubscriberPorts = { journal, signal: controller.signal, frameEvents: 64, eventBytes: 65536, heartbeatMs: 2147483647,
+    authorize: async () => grant.current, emit: event => { events.push(event); },
+    snapshot: async () => ({ items: { approval: [], run: ['r-snapshot'], worker: [], delivery: [], operation: [] }, truncated: false }),
+    drained: () => new Promise<boolean>(resolve => { if (credit > 0) { credit--; resolve(true); } else wake = () => resolve(true); }) };
+  return { ports, events, controller, release: () => { if (wake) { const go = wake; wake = undefined; go(); } else credit++; } };
+}
+const everyKind = (binding: string) => ({ binding, kinds: [...SURFACE_SUBSCRIPTION_KINDS] });
+async function serviceSocket(folder: string, env: NodeJS.ProcessEnv): Promise<LocalRuntimeSocketOptions> {
+  const config = await loadComposedConfig(folder, { env, heal: false }), service = config.service;
+  return { endpoint: await prepareRuntimeSocket(config.productLayout, false), maxConnections: service.maxConnections, inputMaxBytes: service.inputMaxBytes,
+    responseMaxBytes: service.responseMaxBytes, headerTimeoutMs: service.headerTimeoutMs, responseTimeoutMs: service.responseTimeoutMs,
+    acceptRetryDelayMs: service.acceptRetryDelayMs, acceptRetryLimit: service.acceptRetryLimit };
+}
+const followRequest = (requestId: string, position: string | null) => ({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId, operation: 'followSurfaceEvents' as const,
+  channel: 'desktop' as const, delivery: { maxResultBytes: 4096 }, input: { schemaVersion: 1, scopeId: 's', position } });
+
 async function changePolicy(f: Awaited<ReturnType<typeof project>>, change: (policy: { grants: { id: string; effect: string; actions: string[]; scopes: string[]; principals: { issuer: string; subject: string }[]; resource: { kind: string; ids: string | string[] } }[] }) => void) {
   const policy = JSON.parse(await readFile(f.policy, 'utf8'));
   change(policy);
@@ -167,6 +250,28 @@ it('refuses a different principal before any publication SQL or ready notificati
   expect(await iterator.next()).toMatchObject({ done: true });
   expect(ready).not.toHaveBeenCalled();
   expect(publications(sql.mock.calls)).toEqual([]);
+  // The v33 service subscription refuses that principal the same way: no event, and no ledger handle or publication read for it.
+  if (process.platform === 'linux') {
+    const service = await startTestRuntimeService(f.folder, f.env), socket = await serviceSocket(f.folder, f.env), events: unknown[] = [];
+    try {
+      sql.mockClear();
+      await expect(followLocalRuntime(socket, followRequest('denied', null), batch => events.push(...batch))).resolves
+        .toMatchObject({ ok: true, result: { schemaVersion: 1, end: 'denied', position: null } });
+      expect(events).toEqual([]);
+      // The service runs its own maintenance reads meanwhile; none of the subscription's tail or snapshot statements ran.
+      expect(publications(sql.mock.calls).filter(text => /coalesce\(max\(rowid\),0\) AS n FROM|SELECT run_id, revision FROM runs|AS id(, state)? FROM \w+ WHERE scope_id=\?/.test(text))).toEqual([]);
+    } finally { await stopTestRuntimeService(service); }
+  }
+  // Every reconnect is authorized afresh: a position issued to another principal never resumes (a gap and a fresh snapshot), and a refused
+  // reconnect ends before any snapshot.
+  const journal = new SurfaceJournal(4); journal.append([{ kind: 'run', id: 'r' }]);
+  const other = subscriber(journal, { current: everyKind('this-principal') }), resumed = followSurfaceSubscription(other.ports, journal.mark(1, 'other-principal'));
+  await vi.waitFor(() => expect(other.events).toEqual([expect.objectContaining({ type: 'snapshot', reason: 'gap' })]));
+  other.controller.abort(); other.release();
+  await expect(resumed).resolves.toMatchObject({ end: 'stopping' });
+  const refused = subscriber(journal, { current: null });
+  await expect(followSurfaceSubscription(refused.ports, journal.mark(1, 'this-principal'))).resolves.toEqual({ schemaVersion: 1, end: 'denied', position: null });
+  expect(refused.events).toEqual([]);
 });
 
 it.each(['other', '../s', ''])('refuses an untrusted scope %j without publication SQL', async scopeId => {
@@ -228,6 +333,26 @@ it('rechecks between buffered publications so a paused consumer cannot receive r
     expect((await live.iterator.next()).value).toMatchObject({ access: 'denied', stopped: true });
     expect(await live.iterator.next()).toMatchObject({ done: true });
   } finally { live.controller.abort(); await live.iterator.return(); db.close(); }
+  // v33 subscription: a paused consumer that falls behind the bounded journal gets a bounded overflow snapshot and its position, never the
+  // lost rows; and each batch is authorized again, so a revocation while paused delivers nothing further.
+  const journal = new SurfaceJournal(2), grant = { current: everyKind('b') as ReturnType<typeof everyKind> | null };
+  const paused = subscriber(journal, grant), done = followSurfaceSubscription(paused.ports, null);
+  await vi.waitFor(() => expect(paused.events).toEqual([expect.objectContaining({ type: 'snapshot', reason: 'start' })]));
+  journal.append([1, 2, 3, 4, 5].map(i => ({ kind: 'run' as const, id: `r${i}` })));
+  paused.release();
+  await vi.waitFor(() => expect(paused.events).toHaveLength(2));
+  expect(paused.events[1]).toEqual({ type: 'snapshot', reason: 'overflow', position: journal.mark(5, 'b'), truncated: false,
+    items: { approval: [], run: ['r-snapshot'], worker: [], delivery: [], operation: [] } });
+  // A publication that skipped revisions ends the batch before it and is then a gap: a bounded snapshot at its position, never a change.
+  journal.append([{ kind: 'run', id: 'r6' }, { kind: 'run', id: 'r7', missed: 2 }]); paused.release();
+  await vi.waitFor(() => expect(paused.events).toHaveLength(3));
+  expect(paused.events[2]).toEqual({ type: 'change', kind: 'run', id: 'r6', position: journal.mark(6, 'b') });
+  paused.release();
+  await vi.waitFor(() => expect(paused.events).toHaveLength(4));
+  expect(paused.events[3]).toMatchObject({ type: 'snapshot', reason: 'gap', position: journal.mark(7, 'b') });
+  grant.current = null; journal.append([{ kind: 'run', id: 'revoked' }]); paused.release();
+  await expect(done).resolves.toEqual({ schemaVersion: 1, end: 'denied', position: null });
+  expect(paused.events).toHaveLength(4);
 });
 
 it.each(['deny', 'require-approval', 'single-id'] as const)('does not promote a partial resource grant into collection access: %s', async effect => {

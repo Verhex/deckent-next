@@ -1,0 +1,29 @@
+{
+  "name": "@deckent/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "deckent Desktop (Tauri 2): a window on the installed deckent runtime service. Not part of the npm package.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
+    "build:e2e": "tauri build --debug --no-bundle --features e2e -- --locked",
+    "build:release": "tauri build --no-bundle -- --locked",
+    "check:release": "node scripts/check-release.mjs",
+    "e2e": "node e2e/smoke.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.12.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "~2.12.6",
+    "vite": "^8.4.2",
+    "webdriverio": "^10.2.0"
+  }
+}

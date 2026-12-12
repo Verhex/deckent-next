@@ -1,9 +1,9 @@
 import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 import { createServer, type Server, type Socket } from 'node:net';
-import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceResponseSchema, type RuntimeServiceRequest,
-  type RuntimeServiceResponse } from '#engine/index.js';
+import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, runtimeServiceLifecycleResult, runtimeServiceRequestSchema, runtimeServiceResponseSchema,
+  runtimeServiceVersionRefusal, type RuntimeServiceRequest, type RuntimeServiceResponse } from '#engine/index.js';
 import { createServerStreamChannel, type RuntimeServiceStreamChannel } from './stream-channel.js';
-import { createServerTurnChannel, type RuntimeServiceTurnChannel } from './event-channel.js';
+import { createServerTurnChannel, type RuntimeServiceSurfaceChannel, type RuntimeServiceTurnChannel } from './event-channel.js';
 import { listenWithPeerIdentity, type LocalPeerIdentity, type PeerClosure } from './peer.js';
 import { encodeServiceFrame, ServiceFrameDecoder, ServiceFrameError } from './framing.js';
 import { assertSocketPublicationBudget, LocalRuntimeSocketError, releaseRuntimeSocketDirectory, removeOwnedSocket, resolveSocketOptions,
@@ -15,9 +15,9 @@ type RuntimeServiceHandlerReply = RuntimeServiceResponse | Readonly<{
   response: RuntimeServiceResponse;
   afterResponseOrDisconnect: () => void;
 }>;
-/** `stream` is present only for streamed operations and `turn` only for turn operations; their frames precede the one final response frame. */
+/** `stream` is present only for streamed operations, `turn` only for turn operations and `surface` only for `followSurfaceEvents`; their frames precede the one final response frame. */
 export type RuntimeServiceHandler = (request: RuntimeServiceRequest, peer: LocalPeerIdentity,
-  stream?: RuntimeServiceStreamChannel, turn?: RuntimeServiceTurnChannel) => RuntimeServiceHandlerReply | Promise<RuntimeServiceHandlerReply>;
+  stream?: RuntimeServiceStreamChannel, turn?: RuntimeServiceTurnChannel, surface?: RuntimeServiceSurfaceChannel) => RuntimeServiceHandlerReply | Promise<RuntimeServiceHandlerReply>;
 export interface LocalRuntimeSocketServer { readonly endpoint: string; readonly termination: Promise<PeerClosure>; stopAccepting(): void; disconnectClients(): void; dispose(): Promise<void> }
 
 function listen(server: Server, endpoint: string): Promise<void> {
@@ -73,9 +73,9 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
   });
   socket.once('end', () => {
     clearTimeout(headerTimer);
-    let request: RuntimeServiceRequest, replyVersion: number = RUNTIME_SERVICE_SCHEMA_VERSION;
+    let request: RuntimeServiceRequest, replyVersion: number = RUNTIME_SERVICE_SCHEMA_VERSION, raw: unknown;
     try {
-      const raw = decoder.finish();
+      raw = decoder.finish();
       if (!inputWithinValidationLimit(raw, raw && typeof raw === 'object' && 'operation' in raw && (raw.operation === 'proposeRun' || raw.operation === 'createRun')
         ? { maxNodes: graphMaxNodes } : INPUT_VALIDATION_LIMITS.ipc)) throw new LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT');
       const current = runtimeServiceRequestSchema.safeParse(raw);
@@ -86,10 +86,15 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
         replyVersion = lifecycle.schemaVersion;
         request = runtimeServiceRequestSchema.parse({ ...lifecycle, schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION });
       }
-    } catch { socket.destroy(); return; }
-    // An older lifecycle version gets its own envelope version (v13 has the same envelope, error params included).
+    } catch {
+      // v33: a well-formed envelope of another version gets the typed refusal in its own version, never dispatched; anything else is closed.
+      const refusal = runtimeServiceVersionRefusal(raw);
+      try { if (refusal) { socket.end(encodeServiceFrame(refusal, options.responseMaxBytes)); return; } } catch { /* closed below */ }
+      socket.destroy(); return;
+    }
+    // An older lifecycle version gets its own envelope version (v13 has the same envelope, error params included) and the result it knows.
     const versioned = (response: RuntimeServiceResponse): RuntimeServiceResponse => replyVersion === RUNTIME_SERVICE_SCHEMA_VERSION ? response
-      : { ...response, schemaVersion: replyVersion } as unknown as RuntimeServiceResponse;
+      : { ...runtimeServiceLifecycleResult(request.operation, replyVersion, response), schemaVersion: replyVersion } as unknown as RuntimeServiceResponse;
     // Prove a correlated error can be delivered before admitting any effect. Tiny limits must not fail after dispatch.
     let limitFrame: Buffer;
     try { limitFrame = encodeServiceFrame(versioned(transportFailure(request.requestId, 'RUNTIME_SERVICE_RESPONSE_LIMIT')), options.responseMaxBytes); }
@@ -100,14 +105,20 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
     // Turn events are required data: bounded per frame and by what may wait unread, never in total (Jev 9df04efb).
     const turn = isRuntimeServiceTurnOperation(request.operation)
       ? createServerTurnChannel(socket, request.requestId, options.responseMaxBytes, 4 * options.responseMaxBytes) : undefined;
-    void Promise.resolve().then(() => stream ? handler(request, peer, stream) : turn ? handler(request, peer, undefined, turn) : handler(request, peer)).then(reply)
+    // A subscription pulls one frame at a time: what may wait unread is one response's worth.
+    const surface = request.operation === 'followSurfaceEvents'
+      ? createServerTurnChannel(socket, request.requestId, options.responseMaxBytes, options.responseMaxBytes, 'surface') : undefined;
+    void Promise.resolve().then(() => stream ? handler(request, peer, stream) : turn ? handler(request, peer, undefined, turn)
+      : surface ? handler(request, peer, undefined, undefined, surface as unknown as RuntimeServiceSurfaceChannel) : handler(request, peer)).then(reply)
       .then(value => {
-        stream?.finish(); turn?.finish();
+        stream?.finish(); turn?.finish(); surface?.finish();
         let response = value.response;
         // A required event that could not be delivered is a capacity failure, never a successful or user-cancelled turn.
         if (turn?.signal.reason instanceof ServiceFrameError && turn.signal.reason.code === 'SERVICE_FRAME_LIMIT') {
           response = transportFailure(request.requestId, 'RUNTIME_CHAT_EVENT_TOO_LARGE');
         }
+        // The same for a subscription frame: a typed capacity failure, never `ok` with a clean `stopping`.
+        if (surface?.signal.reason instanceof ServiceFrameError && surface.signal.reason.code === 'SERVICE_FRAME_LIMIT') response = transportFailure(request.requestId, 'RUNTIME_SERVICE_RESPONSE_LIMIT');
         afterResponseOrDisconnect = value.afterResponseOrDisconnect;
         if (disconnected) { finishHandoff(); return; }
         if (response.requestId !== request.requestId) response = transportFailure(request.requestId);
@@ -125,7 +136,7 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
           });
         } catch { socket.destroy(); }
       }, () => {
-        stream?.finish(); turn?.finish();
+        stream?.finish(); turn?.finish(); surface?.finish();
         if (!disconnected) {
           try { socket.end(encodeServiceFrame(versioned(transportFailure(request.requestId)), options.responseMaxBytes)); } catch { socket.destroy(); }
         }

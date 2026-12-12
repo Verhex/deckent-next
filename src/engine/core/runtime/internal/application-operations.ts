@@ -31,7 +31,8 @@ export async function executeRuntimeApplicationOperation(operations: RuntimeRunA
   } satisfies Record<Exclude<RuntimeServiceOperation, 'clearSessionStanding' | 'renewApproval' | 'listApprovals' | 'inspectApproval' | 'decideApproval' | 'describeService' | 'shutdownService' | 'invokeModel' | 'invokeModelStream' | 'inspectModelInvocation'
     | 'purgeModelInvocationContent' | 'cancelModelInvocation' | 'inspectProviderSpendAccount' | 'auditProviderSpendAccount' | 'manageProviderSpend' | 'chatTurn' | 'cancelChatTurn' | 'steerChatTurn'
     | 'findWorkspaceFiles' | 'attachWorkspaceFile' | 'executeOperation' | 'compensateOperation' | 'inspectOperation' | 'inspectPermissionMode' | 'setPermissionMode'
-    | 'inspectScratch' | 'clearScratch' | 'setSecret' | 'deleteSecret' | 'switchSecretStore' | 'enqueueTargetQueueRollback' | 'enqueueTargetQueue' | 'inspectTargetQueue' | 'listTargetQueue' | 'challengeTargetQueue' | 'answerTargetQueue' | 'executeTargetQueue'>, RuntimeOperationHandler>;
+    | 'inspectScratch' | 'clearScratch' | 'setSecret' | 'deleteSecret' | 'switchSecretStore' | 'enqueueTargetQueueRollback' | 'enqueueTargetQueue' | 'inspectTargetQueue' | 'listTargetQueue' | 'challengeTargetQueue' | 'answerTargetQueue' | 'executeTargetQueue'
+    | 'listProjects' | 'inspectWorkers' | 'followSurfaceEvents'>, RuntimeOperationHandler>;
   if (!(request.operation in handlers)) throw new Error('RUNTIME_SERVICE_HOST_OPERATION');
   return handlers[request.operation as keyof typeof handlers](request.input);
 }

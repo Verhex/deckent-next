@@ -31,7 +31,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, verifiedFirstPublicationPolicy } from '#composition/core/installation/index.js';
 import { configuredAttachmentStore, ensureConfiguredTerminalIdentity, inspectConfiguredInstallationSource, loadConfiguredScopeContext, loadConfiguredInstallationIdentity, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { loadComposedConfig } from '#composition/core/root/index.js'; import { listConfiguredProjects } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { FileProjectAttachmentStore, localProjectAttachmentPorts, readAttachmentBootstrapConfig, withInstallationJournal, attachmentLifecycle, captureAttachmentLocation, prepareAttachmentDirectory } from '#adapters/index.js';
 import { ApprovalApplication, ProjectAttachmentApplication, requestTaskApproval } from '#engine/index.js';
@@ -176,8 +176,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   expect(await (await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).path()).toBe(join(f.b, '.deckent/state/ledger.db'));
   await executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'restore', scopeId: 'target', set: backupSet, target: f.b, confirmTarget: f.b }, passphrase, f.options);
   expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
-  expect(await readFile(sourcePath)).toEqual(sourceBytes);
-  expect(await snapshotBytes(f.a)).toEqual(sourceState);
+  expect(await readFile(sourcePath)).toEqual(sourceBytes); expect(await snapshotBytes(f.a)).toEqual(sourceState);
   expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
   await expect(f.selected.app.unregister()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' });
   const copy = join(f.root, 'clone'); await cp(f.b, copy, { recursive: true });
@@ -189,8 +188,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   await rename(sourceIdentity, `${sourceIdentity}.held`);
   await expect(loadConfiguredInstallationIdentity(f.b, f.options)).rejects.toBeDefined();
   await expect(readFile(sourceIdentity)).rejects.toMatchObject({ code: 'ENOENT' });
-  await rename(`${sourceIdentity}.held`, sourceIdentity);
-  expect(await readFile(sourceIdentity)).toEqual(bytes);
+  await rename(`${sourceIdentity}.held`, sourceIdentity); expect(await readFile(sourceIdentity)).toEqual(bytes);
   await target.app.detach(attached.attachment.projectId);
   expect((await target.store.registration())?.entries[0]?.modelLease?.state).toBe('revoked');
   const restoreApp = await configuredProjectAttachment(f.b, f.options), restorePlan = await restoreApp.preview('target');
@@ -204,8 +202,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   await executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: freshRestore.planDigest }, f.options);
   const all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
   let removal = await previewConfiguredUninstall(f.b, all, f.options);
-  expect(removal.blockers).toEqual([]);
-  personEffectWitness.allowed = true;
+  expect(removal.blockers).toEqual([]); personEffectWitness.allowed = true;
   await expect(applyConfiguredUninstall(f.b, { schemaVersion: 2, commandId: 'interrupt-before-backup', planDigest: removal.planDigest }, {
     backupPassphrase: async () => { throw new Error('fixture interrupted before backup'); }, confirm: async shown => { expect(shown).toEqual(removal); return true; },
   }, f.options)).rejects.toThrow('fixture interrupted before backup');
@@ -216,8 +213,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   const removed = await applyConfiguredUninstall(f.b, { schemaVersion: 2, commandId: 'remove-attached-target', planDigest: removal.planDigest }, {
     backupPassphrase: async () => passphrase, confirm: async shown => { expect(shown).toEqual(removal); return true; },
   }, f.options);
-  personEffectWitness.allowed = false;
-  expect(removed.status).toBe('completed');
+  personEffectWitness.allowed = false; expect(removed.status).toBe('completed');
   expect((await target.store.registration())?.entries[0]?.state).toBe('revoked');
   expect(await snapshotBytes(f.a)).toEqual(sourceState);
   await executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'restore', scopeId: 'target', set: removed.backup.destination!, target: f.b, confirmTarget: f.b }, passphrase, f.options);
@@ -499,6 +495,10 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
     const context = await loadConfiguredScopeContext(f.b, 'target', f.options, 'write');
     const source = await loadConfiguredScopeContext(f.a, 'source', f.options, 'read');
+    // listProjects from the source lists the attached project (scope read at its own root); with no grant in its policy it is only counted.
+    const listed = () => listConfiguredProjects(f.a, { requestId: 'p', input: {}, delivery: { maxResultBytes: 65536 } } as never, 1 << 20, f.options), policyPath = join(f.b, '.deckent/policy.json'), policyBytes = await readFile(policyPath, 'utf8');
+    expect(await listed()).toMatchObject({ hidden: 0, projects: [{ scopeId: 'source', current: true }, { root: f.b, scopeId: 'target', current: false, projectId: attached.attachment.projectId }] });
+    await writeFile(policyPath, JSON.stringify({ ...JSON.parse(policyBytes), grants: [] })); expect(await listed()).toMatchObject({ hidden: 1, projects: [{ scopeId: 'source' }] }); await writeFile(policyPath, policyBytes);
     expect(context.projectId).not.toBe(source.projectId);
     expect(context.layout.root).toBe(join(f.b, '.deckent'));
     const firstPolicy = JSON.parse(await fs.readFile(join(context.layout.root, 'policy.json'), 'utf8'));

@@ -1,6 +1,6 @@
 import type { Socket } from 'node:net';
 import type { AgentTurnStreamEvent } from '#domain/index.js';
-import { RUNTIME_SERVICE_EVENT_FRAME_EVENTS, RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+import { RUNTIME_SERVICE_EVENT_FRAME_EVENTS, RUNTIME_SERVICE_SCHEMA_VERSION, type SurfaceSubscriptionEvent } from '#engine/index.js';
 import { encodeServiceFrame, ServiceFrameError } from './framing.js';
 
 /**
@@ -18,16 +18,18 @@ export interface RuntimeServiceTurnChannel {
   room(): number;
   readonly signal: AbortSignal;
 }
-interface ServerTurnChannel extends RuntimeServiceTurnChannel { finish(): void }
+/** v33: the same bounded channel carries a `followSurfaceEvents` subscription's `surface` frames; its producer pulls one frame at a time. */
+export type RuntimeServiceSurfaceChannel = Omit<RuntimeServiceTurnChannel, 'emit'> & { emit(event: SurfaceSubscriptionEvent): void; readonly eventBytes: number };
+interface ServerTurnChannel extends RuntimeServiceTurnChannel { finish(): void; readonly eventBytes: number }
 
-type Piece = AgentTurnStreamEvent;
-const textual = (event: Piece): event is Extract<Piece, { kind: 'text' | 'reasoning' }> => event.kind === 'text' || event.kind === 'reasoning';
+type Piece = AgentTurnStreamEvent | SurfaceSubscriptionEvent;
+const textual = (event: Piece): event is Extract<AgentTurnStreamEvent, { kind: 'text' | 'reasoning' }> => 'kind' in event && (event.kind === 'text' || event.kind === 'reasoning');
 
-export function createServerTurnChannel(socket: Socket, requestId: string, maxFrameBytes: number, pendingMaxBytes: number): ServerTurnChannel {
+export function createServerTurnChannel(socket: Socket, requestId: string, maxFrameBytes: number, pendingMaxBytes: number, frameKind: 'event' | 'surface' = 'event'): ServerTurnChannel {
   const controller = new AbortController();
   let pending: Piece[] = [], pendingBytes = 0, sequence = 0, scheduled = false, waiting = false, finished = false, writes = 0;
   let waiters: ((delivered: boolean) => void)[] = [];
-  const envelope = Buffer.byteLength(JSON.stringify({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId, kind: 'event',
+  const envelope = Buffer.byteLength(JSON.stringify({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId, kind: frameKind,
     sequence: Number.MAX_SAFE_INTEGER, events: [] }), 'utf8') + 4;
   // Worst case JSON escapes one UTF-16 code unit as six bytes; the fixed text wrapper is under 32 bytes.
   const pieceUnits = Math.max(1, Math.floor((maxFrameBytes - envelope - 32) / 6));
@@ -65,7 +67,7 @@ export function createServerTurnChannel(socket: Socket, requestId: string, maxFr
     const send = (): boolean => {
       if (frame.length === 0) return true;
       let bytes: Buffer;
-      try { bytes = encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId, kind: 'event', sequence, events: frame }, maxFrameBytes); }
+      try { bytes = encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId, kind: frameKind, sequence, events: frame }, maxFrameBytes); }
       catch { fail(); return false; }
       sequence += 1; frame = []; frameBytes = envelope;
       writes += 1;
@@ -92,7 +94,9 @@ export function createServerTurnChannel(socket: Socket, requestId: string, maxFr
   socket.once('error', disconnected);
   return Object.freeze({
     signal: controller.signal,
-    emit(event: AgentTurnStreamEvent) {
+    /** Largest serialized event one frame can carry. */
+    eventBytes: maxFrameBytes - envelope - 1,
+    emit(event: Piece) {
       if (controller.signal.aborted || finished) return;
       const bytes = Buffer.byteLength(JSON.stringify(event), 'utf8');
       // Check before queue capacity: even a very large structured event has the same typed single-frame refusal.

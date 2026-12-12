@@ -1,6 +1,4 @@
-import { watch, type FSWatcher } from 'node:fs';
-import { dirname } from 'node:path';
-import { openSqliteLedgerReadOnly, openLedgerSurfaceTail, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedgerReadOnly, openLedgerSurfaceTail, waitForLedger, type LedgerSurfaceKind } from '#adapters/core/sqlite-ledger/index.js';
 import type { ResolvedConfig } from '#platform/index.js';
 import type { SurfaceFollowEvent } from '#engine/index.js';
 
@@ -10,31 +8,6 @@ interface AuthorizedSurfaceRead {
   readonly ledger: string;
   readonly scopeId: string;
   readonly kinds: readonly LedgerSurfaceKind[];
-}
-
-function waitForLedger(ledger: string, pace: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise(resolve => {
-    let settled = false;
-    const watchers: FSWatcher[] = [];
-    const timer = setTimeout(finish, pace);
-    function finish() {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener('abort', finish);
-      for (const watcher of watchers) watcher.close();
-      resolve();
-    }
-    for (const path of [ledger, dirname(ledger)]) {
-      try {
-        const watcher = watch(path, finish);
-        watcher.on('error', finish);
-        watchers.push(watcher);
-      } catch { /* a missing companion is the disconnected case; the pace still bounds the wait */ }
-    }
-    signal.addEventListener('abort', finish, { once: true });
-  });
 }
 
 /**

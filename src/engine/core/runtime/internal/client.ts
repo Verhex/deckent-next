@@ -42,12 +42,12 @@ export function createRuntimeQueueSubmission(ports: RuntimeClientPorts): QueueSu
 }
 export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts) {
   const call = busyRetrying(ports.readPolicy, ports.wait, ports.attempt);
-  /** Lifecycle operations retry once in each older protocol version of the window when the connection closed unanswered
-   * (a service started from an older build drops current-version envelopes). describe is read-only; shutdown is durable. */
+  /** Lifecycle operations retry once in each older protocol version of the window when the connection closed unanswered (a service started
+   * from a build before v33 drops current-version envelopes) or answered the typed version refusal (v33 on). describe is read-only; shutdown is durable. */
   const lifecycle = async (operation: 'describeService' | 'shutdownService', input: unknown, signal?: AbortSignal, versions: 'window' | 'current' = 'window'): Promise<unknown> => {
     try { return await call(operation, input, undefined, signal); }
     catch (error) {
-      if (versions === 'current' || !(error instanceof DeckentError) || error.code !== 'LOCAL_RUNTIME_TRANSPORT') throw error;
+      if (versions === 'current' || !(error instanceof DeckentError) || (error.code !== 'LOCAL_RUNTIME_TRANSPORT' && error.code !== 'RUNTIME_SERVICE_VERSION_UNSUPPORTED')) throw error;
       let last: unknown = error;
       for (const version of RUNTIME_SERVICE_LIFECYCLE_VERSIONS.slice(1)) {
         if (signal?.aborted) break;
