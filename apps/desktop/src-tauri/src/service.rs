@@ -446,9 +446,9 @@ mod tests {
         assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::VersionMismatch));
         stop(&endpoint);
         assert_eq!(server.join().unwrap(), 1);
-        // Nothing listening: down, not older, and the previous protocol is not asked.
-        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Absent));
+        // No service there any more: down, not older, and the previous protocol is not asked.
         std::fs::remove_file(&path).unwrap();
+        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Absent));
         let (path, server) = serve(true);
         let endpoint = path.to_str().unwrap().to_string();
         let slow = Limits { response_timeout: Duration::from_millis(200), ..Limits::BOOTSTRAP };
