@@ -42,17 +42,17 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
       const approvals = maintain || control ? null : openSqliteApprovalStore(await path(), config.storage.sqlite);
       const peer = localPrincipalPeer();
       const decisions = maintain ? undefined : new RunDecisionApprovalBroker(approvals?.store ?? controlOnly, integrity ?? controlOnly, source,
-        // Owner 266: the accept of an unconfirmed worker check (its bound attempt given) needs the person entry outside agent and CI markers, and reads
-        // that attempt's retained patch through its own authorized read in this call, again at write time; an unreadable patch refuses, nothing is written.
+        // Owner 266: the accept of an unconfirmed worker check (its bound attempt given) needs the person entry outside agent and CI markers and the
+        // live terminal, then reads that attempt's retained patch through its own authorized read in this call, again at write time; an unreadable
+        // patch refuses and nothing is written.
         async (_principal, accept) => {
+          const agents = config.cli.agentEnvironment, attest = () => attestLocalInteractiveTerminal(peer?.pid, peer?.uid);
           if (channel) return false;
-          if (accept !== undefined) {
-            const agents = config.cli.agentEnvironment;
-            if (!person || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents)) return false;
-            if (accept === null) throw ErrorRegistry.createError('RUN_DECISION_NOT_READY');
-            await previewConfiguredWorkspacePatch(projectRoot, accept, options);
-          }
-          return attestLocalInteractiveTerminal(peer?.pid, peer?.uid);
+          if (accept === undefined) return attest();
+          if (!person || localPrincipalChannel() || automationMarker(process.env, agents) || automationMarker(options.env ?? process.env, agents) || !await attest()) return false;
+          if (accept === null) throw ErrorRegistry.createError('RUN_DECISION_NOT_READY');
+          await previewConfiguredWorkspacePatch(projectRoot, accept, options);
+          return true;
         }, Date.now, config.approvals.requestTtlMs, config.approvals.requestTtlMs, resolveLocale(undefined, options.env ?? process.env, config.language));
       try {
       const policy = new DispatchPolicyAuthorization(source);

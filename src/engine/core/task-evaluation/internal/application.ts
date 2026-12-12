@@ -87,7 +87,7 @@ export class TaskEvaluationApplication {
         || run.progress.find(value => value.taskId === command.identity.taskId)?.unresolvedEffects) throw error;
       // Owner 266: a clean exit whose report could not confirm its acceptance check keeps that reason while its patch cannot be had (the parked
       // decision records the retained output's digest); its accept stays refused without a retained patch, and reject, expiry and close keep the cause.
-      const report = dispatch.output && dispatch.terminal.exitCode === 0 && run.graph.tasks.find(value => value.id === command.identity.taskId)?.workInput
+      const report = dispatch.output && dispatch.terminal.exitCode === 0 && dispatch.terminal.interrupted !== true && run.graph.tasks.find(value => value.id === command.identity.taskId)?.workInput
         ? await this.artifacts.read(command.identity.scopeId, dispatch.output).then(bytes => readWorkerFinalReport(verifyRetainedOutputEnvelope(bytes, command.identity).stdout)).catch(() => null) : null;
       await this.authorization.authorize(command.identity, principal);
       return this.store.commitRunLifecycle({ schemaVersion: 1, commandId: command.commandId, scopeId: command.identity.scopeId, runId: command.identity.runId,

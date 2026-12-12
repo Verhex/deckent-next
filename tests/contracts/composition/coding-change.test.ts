@@ -207,6 +207,10 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
     const unreadable = vi.spyOn(FileArtifactStore.prototype, 'read').mockRejectedValueOnce(new ArtifactError('ARTIFACT_CORRUPT'));
     try { await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'PATCH_CORRUPT' }); } finally { unreadable.mockRestore(); }
     await unchanged();
+    // Lead 4061-2: the live witness is checked again at write time; a terminal gone between the broker and the write refuses, nothing is written.
+    const before = witness.mock.calls.length; witness.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(accept({ attemptId: 'a' })).rejects.toMatchObject({ code: 'TASK_ACCEPT_PERSON_REQUIRED' });
+    expect(witness.mock.calls.length - before).toBe(2); await unchanged();
     const accepted = (await accept({ attemptId: 'a' }))!.lifecycle.run;
     // No model pin here, so no verified model evidence: the record says unverified, and the accept names the unconfirmed check (254).
     expect(accepted.tasks[0]).toMatchObject({ phase: 'accepted', acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown', resultBrief: { evaluation: { verdict: 'accepted-unverified' } } });
@@ -219,14 +223,25 @@ it('a valid report never accepts by itself: no patch fails as no-change-produced
       const receipt = db.prepare('SELECT command FROM run_receipts').all().map(row => JSON.parse(String(row.command))).filter(row => row.action === 'accept');
       expect(receipt).toEqual([expect.objectContaining({ attemptId: 'a', decision: expect.objectContaining({ requiredAssurance: 'peer-session', metAssurance: 'peer-session' }) })]);
     } finally { db.close(); }
-    // Lead 4061-4: without a retained patch the unconfirmed report keeps its reason (its output digest recorded on the decision); the accept is refused
-    // for lack of a usable patch, and a reject fails the task with that same reason.
-    const h = await fixture(context, null, undefined, unknown), bare = (await evaluateConfiguredTask(h.project, h.command, h.options)).evaluation.run;
-    expect(bare.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
-    await expect(applyConfiguredPersonRunLifecycle(h.project, { schemaVersion: 1, commandId: 'accept-bare', scopeId: 's', runId: 'r', taskId: 't', action: 'accept', attemptId: 'a',
-      expectedRevision: bare.revision }, h.options)).rejects.toMatchObject({ code: 'PATCH_UNAVAILABLE' });
-    const rejected = (await applyRunLifecycle(h.project, { schemaVersion: 1, commandId: 'reject-bare', scopeId: 's', runId: 'r', taskId: 't', action: 'reject',
-      expectedRevision: bare.revision }, h.options))!.lifecycle.run;
-    expect(rejected.tasks[0]).toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' });
+    // Lead 4061-4: without a retained patch the unconfirmed report keeps its reason, its output digest recorded on the decision; the accept is refused
+    // for lack of a usable patch. A patch retained later returns the task once to the same decision, now acceptable; a reject keeps the reason.
+    const decide = (f: typeof g, action: 'accept' | 'reject', revision: number) => (action === 'accept' ? applyConfiguredPersonRunLifecycle : applyRunLifecycle)(f.project,
+      { schemaVersion: 1, commandId: `${action}-${randomUUID()}`, scopeId: 's', runId: 'r', taskId: 't', action, expectedRevision: revision, ...(action === 'accept' ? { attemptId: 'a' } : {}) }, f.options);
+    for (const action of ['accept', 'reject'] as const) {
+      const h = await fixture(context, null, undefined, unknown), bare = (await evaluateConfiguredTask(h.project, h.command, h.options)).evaluation.run;
+      expect(bare.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
+      if (action === 'reject') { expect((await decide(h, 'reject', bare.revision))!.lifecycle.run.tasks[0]).toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-check-unknown' }); continue; }
+      await expect(decide(h, 'accept', bare.revision)).rejects.toMatchObject({ code: 'PATCH_UNAVAILABLE' });
+      const ledger = await openSqliteAttemptStore(h.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid');
+      try {
+        expect((await ledger.loadRun('s', 'r'))!.progress[0]!.decision!.evidenceDigests).toContain((await ledger.loadBoundDispatch(h.identity))!.output!.digest);
+        await ledger.retainDispatchPatch(h.claim, await h.artifacts.put('s', Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'workspace-patch', identity: h.identity,
+          source: { schemaVersion: 1, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'c'.repeat(64) }, baseCommit: 'a'.repeat(40), snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions,
+          changes: [{ path: 'test.txt', before: null, after: { mode: '100644', text: 'test\n', digest: patchDigest('test\n') } }] }))));
+      } finally { ledger.close(); }
+      const returned = (await evaluateConfiguredTask(h.project, { ...h.command, commandId: 'return', expectedRevision: bare.revision }, h.options)).evaluation.run;
+      expect(returned.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown' } });
+      expect((await decide(h, 'accept', returned.revision))!.lifecycle.run.tasks[0]).toMatchObject({ phase: 'accepted', acceptedCause: 'worker-check-unknown' });
+    }
   } finally { witness.mockRestore(); vi.unstubAllEnvs(); }
 });
