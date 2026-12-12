@@ -1,4 +1,4 @@
-// lint-arch: the single architecture gate for deckent (fail-closed; only hardcode debt has a shrink-only baseline).
+// lint-arch: the single architecture gate for deckent (fail-closed; shrink-only debt baselines).
 // Rules come from arch.json. Checks:
 //  1. package import direction + public-API-only cross-package imports (index.ts), internal/ isolation
 //  2. observability is never imported; apps import only surfaces
@@ -789,6 +789,113 @@ function lintHardcode(findings, policy, slugCaps = arch.guards?.vendorSlugCaps ?
   const delta = frozen.size - ids.size;
   if (delta > 0) messages.push(`hardcode allowlist delta: -${delta} from frozen admission (${ids.size} remaining)\n`);
 }
+
+// Decisions 270, 276, 279. A waiver buys one occurrence at one site, never a file or a tier.
+function lintPaidHold() {
+  const registry = 'src/domain/core/identity-profile/internal/registry.json';
+  const frozen = new Map([
+    ['core:team', registry], ['core:enterprise', registry],
+    ['identity distribute:catalog', 'src/surfaces/core/cli-kit/internal/command-catalog.ts'],
+    ['identity distribute:dispatch', 'src/surfaces/core/cli-identity/internal/command.ts'],
+    ['identity distribute:apply', 'src/surfaces/core/cli-identity/internal/distribution.ts'],
+  ]);
+  const reject = (path, message) => fail('paid-hold', path, message);
+  const allow = arch.guards?.paidHold?.allow;
+  if (!Array.isArray(allow)) return reject('arch.json', 'guards.paidHold.allow must be an array');
+  const remaining = new Set();
+  for (const id of allow) {
+    if (!frozen.has(id)) reject('arch.json', `outside frozen membership: ${id}`);
+    else if (remaining.has(id)) reject('arch.json', `duplicate paidHold.allow entry: ${id}`);
+    else remaining.add(id);
+  }
+  // A retired site cannot return with its waiver. Archives still enforce the frozen sites above.
+  if (remaining.size && existsSync(join(ROOT, '.git'))) {
+    const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    try {
+      if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
+        warn('paid-hold', 'arch.json', 'shallow Git history: only available first-parent versions checked; historical shrink is not proven');
+      }
+      const revisions = git(['log', '--first-parent', '--format=%H', '-G', 'paidHold|core:(team|enterprise)|identity distribute:', 'HEAD', '--', 'arch.json']);
+      for (const revision of revisions.split('\n').filter(Boolean)) {
+        const prior = JSON.parse(git(['show', `${revision}:arch.json`])).guards?.paidHold;
+        if (!prior) continue; // Before the first admission.
+        for (const id of remaining) if (!prior.allow.includes(id)) reject('arch.json', `retired paidHold.allow entry: ${id} absent at ${revision}`);
+      }
+    } catch {
+      reject('arch.json', 'Git history unavailable; cannot verify retired entries');
+    }
+  }
+  const tierSchema = node => {
+    const array = node.parent, call = array.parent;
+    return ts.isArrayLiteralExpression(array) && ts.isCallExpression(call) && call.arguments[0] === array
+      && call.expression.getText() === 'z.enum' && ts.isVariableDeclaration(call.parent)
+      && call.parent.name.getText() === 'moduleTierSchema';
+  };
+  const commandSites = new Map([...frozen].filter(([, path]) => path !== registry).map(([id, path]) => [path, id]));
+  const paidName = name => /team|enterprise/i.test(name) && name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    .split(/[^a-z0-9]+/i).some(part => /^(?:teams?|enterprise)$/i.test(part));
+  const quotedKey = (path, node) => {
+    if (!ts.isStringLiteralLike(node)) return false;
+    const key = ts.isComputedPropertyName(node.parent) ? node.parent : node;
+    const member = key.parent;
+    if (member.name !== key || !(ts.isPropertyAssignment(member) || ts.isMethodDeclaration(member)
+      || ts.isPropertyDeclaration(member) || ts.isGetAccessor(member) || ts.isSetAccessor(member)
+      || ts.isPropertySignature(member) || ts.isMethodSignature(member))) return false;
+    // BEUSER translates an unreachable reason here, not a feature flag.
+    return !(path === 'src/surfaces/core/cli-beuser/internal/report.ts' && node.text === 'enterprise-only'
+      && ts.isPropertyAssignment(member) && ts.isCallExpression(member.initializer)
+      && member.initializer.expression.getText() === 't'
+      && member.initializer.arguments[0]?.text === 'beuser.report.unarranged.enterprise-only');
+  };
+  const identityCommand = (path, node) => {
+    if (path.includes('/cli-identity/')) return true;
+    if (path !== frozen.get('identity distribute:catalog')) return false;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isObjectLiteralExpression(parent) && parent.properties.some(prop =>
+        ts.isPropertyAssignment(prop) && prop.name.text === 'name' && prop.initializer.text === 'identity')) return true;
+    }
+    return false;
+  };
+  for (const file of walk(join(ROOT, 'src'), p => /\.(?:[cm]?[jt]sx?|json)$/.test(p))) {
+    const path = rel(file);
+    if (path.startsWith(`${arch.i18n.catalogDir}/locales/`) && path.endsWith('.json')) continue;
+    if (paidName(path)) reject(path, 'paid module in Core');
+    const source = program.getSourceFile(file) ?? ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    function visit(node) {
+      if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || quotedKey(path, node)) && (paidName(node.text)
+        || /^(?:(?:verify|validate|check|parse)License|license(?:Verifier|Validator|Check|Key|_)|isLicensed)/i.test(node.text))) {
+        reject(path, `paid feature ${node.text}`);
+      }
+      if (ts.isPropertyAssignment(node) && node.name.text === 'id') {
+        const profiles = node.parent.parent;
+        if (ts.isArrayLiteralExpression(profiles) && ts.isPropertyAssignment(profiles.parent)
+          && profiles.parent.name.text === 'profiles' && profiles.parent.parent === source.statements[0]?.expression) {
+          const value = ts.isStringLiteralLike(node.initializer) ? node.initializer.text : undefined;
+          if (value !== 'core:solo' && value !== 'core:custom'
+            && (path !== registry || frozen.get(value) !== registry || !remaining.delete(value))) {
+            reject(path, `paid profile ${value ?? '<non-string>'}`);
+          }
+          return;
+        }
+      }
+      if (ts.isStringLiteralLike(node)) {
+        const value = node.text;
+        if (/^(?:team|enterprise)$/i.test(value)) {
+          if (path !== 'src/domain/core/adapter-registry/internal/manifest.ts' || !tierSchema(node)) reject(path, `paid literal ${value}`);
+        } else if (/^(?:core:(?:team|enterprise)|(?:team|enterprise):.*)$/i.test(value)) {
+          reject(path, `paid profile ${value}`);
+        } else if ((value === 'distribute' && identityCommand(path, node)) || /^(?:deckent )?identity distribute(?: |$)/.test(value)) {
+          if (value !== 'distribute' || !remaining.delete(commandSites.get(path))) reject(path, 'paid command identity distribute');
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  for (const id of remaining) reject('arch.json', `stale paidHold.allow entry: ${id}`);
+}
+lintPaidHold();
 
 // ---- 4c: structural guards (G-c tests -> .agents, G-d host words in src, G-h effect-flow files)
 if (arch.guards) {

@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm, cp } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { promisify } from 'node:util';
@@ -54,7 +54,8 @@ async function fixture(files: Record<string, string>, tiersEnforce = true, impor
     arch.units[from]!.dependencies = [...dependencies].sort();
   }
   // Shrink-only repository debt (allowlists, caps, frozen lists) describes the real tree, not a fixture: start every fixture from zero.
-  const guards = (arch as unknown as { guards: { hostWords: { allow: unknown[] }; hostPaths: { allow: unknown[] }; childEnv: { allow: unknown[] }; catalogRead: { allow: unknown[] }; parentPrefix: { allow: unknown[] }; errorClassification: { allow: unknown[] }; vendorSlugCaps: Record<string, number>; effectFlows: { frozen: string[] } } }).guards;
+  const guards = (arch as unknown as { guards: { paidHold: { allow: string[] }; hostWords: { allow: unknown[] }; hostPaths: { allow: unknown[] }; childEnv: { allow: unknown[] }; catalogRead: { allow: unknown[] }; parentPrefix: { allow: unknown[] }; errorClassification: { allow: unknown[] }; vendorSlugCaps: Record<string, number>; effectFlows: { frozen: string[] } } }).guards;
+  guards.paidHold = { allow: [] };
   guards.hostWords.allow = []; guards.hostPaths.allow = []; guards.childEnv.allow = []; guards.catalogRead.allow = []; guards.parentPrefix.allow = []; guards.errorClassification.allow = []; guards.vendorSlugCaps = {}; guards.effectFlows.frozen = [];
   delete (guards as { publicExtensions?: unknown }).publicExtensions; // names the real tree's entry, registrations and overlay fixture
   (arch as unknown as { literals: { allowUnits: unknown[] } }).literals.allowUnits = [];
@@ -630,6 +631,94 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect(red.out).toContain('[tier-direction] src/adapters/core/c — core unit depends on enterprise unit src/engine/enterprise/up');
     const green = await lint(await fixture(files('enterprise')));
     expect(green.out).not.toContain('[tier-direction]');
+    expect(green.out).toContain('[paid-hold] src/engine/enterprise/up');
+
+    const registry = 'src/domain/core/identity-profile/internal/registry.json';
+    const paid = await lint(await fixture({ ...clean,
+      [registry]: JSON.stringify({ profiles: ['core:team', 'enterprise:extra', 'core:teams', 'core:org'].map(id => ({ id })) }),
+      ...unit('engine', 'core', 'team-admin', 'x', 'export const x = 1;'),
+      ...unit('engine', 'core', 'b', 'x', "export const edition = 'enterprise'; export function verifyLicense() {}"),
+      'src/engine/core/a/internal/teams/x.ts': 'export {};',
+      'src/engine/core/a/internal/features.ts': 'export const TEAM_PROFILE = isTeamInstallation(LicenseKey, parseLicense, isLicensed, LICENSE_FILE);',
+      ...unit('surfaces', 'core', 'cli-identity', 'extra', "export const cmd = 'distribute';"),
+      ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'identity', children: [action('distribute')] }];"),
+      'src/engine/core/a/internal/more.json': '{"tier":"team"}',
+      'src/engine/core/a/internal/plain.ts': 'export const features = { teamAdmin: true, verifyLicense() {} };',
+      'src/engine/core/a/internal/quoted.ts': "export const features = { 'teamAdmin': true, 'verifyLicense'() {} };",
+      'src/engine/core/a/internal/computed.ts': "export const features = { ['teamAdmin']: true, ['verifyLicense']() {} };",
+      'src/engine/core/a/internal/fields.ts': "class F { 'teamAdmin' = true; ['verifyLicense'] = () => true; }",
+      'src/engine/core/a/internal/accessors.ts': "class A { get ['teamAdmin']() { return true; } set 'verifyLicense'(v: boolean) {} }",
+      'src/engine/core/a/internal/properties.ts': "interface P { 'teamAdmin': boolean; ['verifyLicense']: boolean }",
+      'src/engine/core/a/internal/methods.ts': "type M = { ['teamAdmin'](): boolean; 'verifyLicense'(): boolean };",
+      ...unit('surfaces', 'core', 'cli-beuser', 'report', "const bad = { 'enterprise-only': translate('beuser.report.unarranged.enterprise-only', {}, locale) };"),
+      'src/surfaces/core/cli-beuser/internal/other.ts': "const other = { 'enterprise-only': t('beuser.report.unarranged.enterprise-only', {}, locale) };",
+      'src/engine/core/a/internal/features.json': '{"features":{"teamAdmin":true,"verifyLicense":true}}',
+    }, true, false, {}, arch => { arch.guards.paidHold.allow = ['core:enterprise', 'enterprise:extra']; }));
+    expect(paid.code).toBe(1);
+    for (const signal of ['paid profile core:team', 'paid profile enterprise:extra', 'team-admin', 'verifyLicense', 'more.json', 'paid literal enterprise',
+      'extra.ts — paid command identity distribute', 'command-catalog.ts — paid command identity distribute',
+      'paid profile core:teams', 'paid profile core:org', 'teams/x.ts — paid module', 'paid feature TEAM_PROFILE', 'paid feature isTeamInstallation',
+      'paid feature LicenseKey', 'paid feature parseLicense', 'paid feature isLicensed', 'paid feature LICENSE_FILE',
+      'outside frozen membership', 'stale paidHold.allow entry: core:enterprise']) expect(paid.out).toContain(signal);
+
+    for (const file of ['plain.ts', 'quoted.ts', 'computed.ts', 'fields.ts', 'accessors.ts', 'properties.ts', 'methods.ts', 'features.json']) {
+      for (const key of ['teamAdmin', 'verifyLicense']) expect.soft(paid.out).toContain(`${file} — paid feature ${key}`);
+    }
+    for (const file of ['report.ts', 'other.ts']) {
+      expect.soft(paid.out).toContain(`cli-beuser/internal/${file} — paid feature enterprise-only`);
+    }
+    const one = await fixture({ ...clean, [registry]: '{"profiles":[{"id":"core:team"}]}' }, true, false, {},
+      arch => { arch.guards.paidHold.allow = ['core:team']; });
+    const shrunk = await lint(one);
+    expect(shrunk.code, shrunk.out).toBe(0);
+    await writeFile(join(one, registry), '{"profiles":[{"id":"core:team"},{"id":"core:team"}]}');
+    expect((await lint(one)).out).toContain(`[paid-hold] ${registry} — paid profile core:team`);
+
+    const git = (...args: string[]) => run('git', args, { cwd: one });
+    await git('init', '--quiet');
+    await writeFile(join(one, registry), '{"profiles":[{"id":"core:team"}]}');
+    const unreadable = await lint(one); // Full repository with no HEAD yet.
+    expect.soft(unreadable.code, unreadable.out).toBe(1);
+    expect.soft(unreadable.out).toContain('[paid-hold] arch.json — Git history unavailable');
+    const config = JSON.parse(await readFile(join(one, 'arch.json'), 'utf8'));
+    const commitProfiles = async (ids: string[]) => {
+      config.guards.paidHold.allow = ids;
+      await writeFile(join(one, 'arch.json'), JSON.stringify(config));
+      await writeFile(join(one, registry), JSON.stringify({ profiles: ids.map(id => ({ id })) }));
+      await git('add', 'arch.json', registry);
+      await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', ids.join(','));
+    };
+    const both = ['core:team', 'core:enterprise'];
+    await commitProfiles(both);
+    await commitProfiles(['core:team']);
+    await commitProfiles(both);
+    const restored = await lint(one);
+    expect(restored.code, restored.out).toBe(1);
+    expect(restored.out).toContain('retired paidHold.allow entry: core:enterprise');
+
+    await writeFile(join(one, '.git/shallow'), (await git('rev-parse', 'HEAD')).stdout);
+    const shallow = await lint(one);
+    expect(shallow.code, shallow.out).toBe(0);
+    expect(shallow.out).toContain('[paid-hold] arch.json — shallow Git history');
+
+    // Keep the working config valid while the available shallow history contains invalid JSON.
+    await writeFile(join(one, 'arch.json'), '{"guards":{"paidHold":');
+    await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'broken history', '--', 'arch.json');
+    await writeFile(join(one, 'arch.json'), JSON.stringify(config));
+    const broken = await lint(one);
+    expect.soft(broken.out).toContain('[paid-hold] arch.json — shallow Git history');
+    expect.soft(broken.code, broken.out).toBe(1);
+    expect.soft(broken.out).toContain('[paid-hold] arch.json — Git history unavailable');
+
+    const schema = await lint(await fixture({ [registry]: '{"profiles":[{"id":"core:solo"},{"id":"core:custom"}]}',
+      ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'other', children: [action('distribute')] }];"),
+      ...unit('engine', 'core', 'beuser-contract', 'arrange', "export const reasons = ['enterprise-only', 'teamAdmin', 'verifyLicense']; class Labels { label = 'teamAdmin'; } type Label = { text: 'verifyLicense' };"),
+      'src/platform/core/i18n/locales/en/cli.json': '{"beuser.report.unarranged.enterprise-only":"Enterprise only"}',
+      'src/platform/core/i18n/locales/tr/cli.json': '{"beuser.report.unarranged.enterprise-only":"Yalnızca Enterprise"}',
+      ...unit('surfaces', 'core', 'cli-beuser', 'report', "const unarranged = { 'enterprise-only': t('beuser.report.unarranged.enterprise-only', {}, locale) };"),
+      ...unit('domain', 'core', 'adapter-registry', 'manifest',
+        "export const moduleTierSchema = z.enum(['core', 'team', 'enterprise', 'custom']); // TEAM_PROFILE and isTeamInstallation\nexport const cmd = 'distribute';\n") }));
+    expect(schema.code, schema.out).toBe(0);
   });
 
   it('G-l: a tier with its own budget does not consume the package budget; its own budget is enforced', async () => {
