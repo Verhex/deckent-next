@@ -696,6 +696,7 @@
   "resource.source.cgroup": "cgroup v2 yalnız elle Delegate=yes verilmiş kullanıcı hizmetinde kullanılabilir, doğrulanmadı",
   "resource.conflict": "Çakışan makbuz ({n})",
   "resource.part": "CPU {cpu} · tepe {memory} · süre {duration}",
+  "resource.tailDuration": "Örneklenmeyen son süre {duration}",
   "resource.tail": "Örneklenmeyen son süre {ms} ms",
   "resource.missingModel": "Model CPU süresi ölçülemedi ({n})",
   "resource.incomplete": "Makbuz penceresi eksik",

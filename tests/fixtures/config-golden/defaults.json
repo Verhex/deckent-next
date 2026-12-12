@@ -227,9 +227,10 @@
   "projectName": "deckent-project",
   "reconciliationRuntime": null,
   "resourceObservation": {
+    "attemptSampleIntervalMs": 1000,
     "enabled": true,
     "fileName": "resource-trace.json",
-    "intervalMs": 1000,
+    "intervalMs": 5000,
     "maxConcurrentReads": 2,
     "maxQueueEntries": 64,
     "maxReadBytes": 65536,

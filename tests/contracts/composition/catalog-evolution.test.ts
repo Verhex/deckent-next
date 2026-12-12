@@ -75,7 +75,7 @@ function seedResources(ledger: string) {
       const part = { schemaVersion: 1, approximate: true, source: 'proc-tree', systemCpuUsec: 50000, peakMemoryBytes, peakKind: 'sampled' };
       db.prepare('INSERT INTO attempt_resource_receipts VALUES(?,?,?,?,?,?,?,0)').run('scope', attemptId, JSON.stringify(identity), 'invoice-auditor', 1, Date.now() - 60000,
         JSON.stringify({ schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec, systemCpuUsec: 100000,
-          peakMemoryBytes, peakKind: 'sampled', durationMs: 2500, breakdown: {
+          peakMemoryBytes, peakKind: 'sampled', durationMs: 2500, tailGapMs: 625, breakdown: {
             model: { ...part, userCpuUsec: userCpuUsec - 100000, durationMs: 2500 },
             tools: { ...part, userCpuUsec: 100000, durationMs: 500, commands: 1, edits: 0, pending: 0, unmeasured: 0 } } }));
     }
@@ -164,6 +164,7 @@ describe('agents stats read', () => {
       await agentsCommand(['agents', 'stats', lang === 'en' ? 'finance-lead' : 'invoice-auditor', '--scope', 'scope', '--lang', lang],
         { root: f.project, env: f.options.env, stdout: sink, stderr: sink, inspectAgentStats: (root, query, options) => inspectConfiguredAgentStats(root, query, options) });
       for (const phrase of expected) expect(text).toContain(phrase);
+      if (lang === 'tr') expect(text).toContain('Örneklenmeyen son süre 1,25 sn');
       if (lang === 'tr') expect(text).toContain('yerel kaynaklar (yaklaşık, kısmi) · 2 makbuzlu deneme');
       expect(text).not.toMatch(/criteria-failed|association-not-causation|CATALOG_EVOLUTION/u);
     }

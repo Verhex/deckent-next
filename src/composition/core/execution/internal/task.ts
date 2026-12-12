@@ -194,7 +194,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
             const prepared = await prepareNativeCliWorker({
               profile: selected, request, ports: nativePorts!, custody: nativeWorkerCustodyFile(request),
               onEvents: batch => nativeEvents!.accept(batch),
-              ...(config.resourceObservation.enabled ? { resourceObservation: { intervalMs: config.resourceObservation.intervalMs, timeoutMs: config.resourceObservation.timeoutMs,
+              ...(config.resourceObservation.enabled ? { resourceObservation: { intervalMs: config.resourceObservation.attemptSampleIntervalMs, timeoutMs: config.resourceObservation.timeoutMs,
                 toolFirstSampleMs: config.resourceObservation.toolFirstSampleMs, maxReadBytes: config.resourceObservation.maxReadBytes, maxConcurrentReads: config.resourceObservation.maxConcurrentReads,
                 maxProcesses: native!.entry.headless.isolation.limits.processes,
                 ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),

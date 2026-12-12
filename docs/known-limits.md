@@ -1753,8 +1753,11 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   The model CLI and managed shell commands are measured separately. In-process file edits contribute elapsed time only.
   CPU is the measured subtotal, memory the highest individual peak and attempt duration the elapsed wall time.
   On Linux, managed commands report waited CPU time through a private channel at exit. Memory still needs a sample
-  (first tool sample after up to 250 ms by default, set by `resourceObservation.toolFirstSampleMs`). The shared sampling
-  interval defaults to 1 second. Model CPU can include the final parent counter delta only when attributable to one child.
+  (first tool sample after up to 250 ms by default, set by `resourceObservation.toolFirstSampleMs`). The waiting parent is excluded.
+  If a command leaves group members running or its waited counters are lower than a sample, the receipt retains the
+  observed CPU and reports the unsampled tail. Native attempts default to 1 second (`resourceObservation.attemptSampleIntervalMs`).
+  Docker and trace collection default to 5 seconds (`resourceObservation.intervalMs`).
+  Model CPU can include the final parent counter delta only when attributable to one child.
   With overlapping processes, sampling can leave a gap. Summaries show the uncovered time and missing model CPU.
   Agent subtotals cover authorized receipts for the displayed revision. An incomplete window marks an exhausted scan budget.
   `resourceObservation.enabled` controls both native and Docker observation.

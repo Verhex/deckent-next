@@ -60,7 +60,25 @@ describe.skipIf(process.platform !== 'linux')('explicit Linux process profile', 
     const toolCancel = new AbortController();
     expect(await runHostShell({ ...shell, command: 'echo ready; exec sleep 30', signal: toolCancel.signal, onOutput() { toolCancel.abort(); } }))
       .toMatchObject({ status: 'cancelled', signal: 'SIGTERM' });
-    expect(getConfigFieldDefault('resourceObservation')).toMatchObject({ intervalMs: 1000, toolFirstSampleMs: 250 });
+    const sampledTool = () => createAttemptMeasurement(() => processRunner.createProcessMeasurement({ intervalMs: 30, maxReadBytes: 65536, maxProcesses: 64 }), () => performance.now());
+    const light = sampledTool(), background = sampledTool();
+    const leftover = createAttemptMeasurement(() => processRunner.createProcessMeasurement({ intervalMs: 60000, maxReadBytes: 65536, maxProcesses: 64 }), () => performance.now());
+    const [lightResult, backgroundResult, leftoverResult] = await Promise.all([
+      runHostShell({ cwd: input.cwd, measure: light.observe.shell, fixedEnv: { NODE_DEBUG: 'child_process' },
+        command: 'printf "%s" "$NODE_DEBUG"; exec sleep 0.6' }),
+      runHostShell({ cwd: input.cwd, measure: background.observe.shell,
+        command: "node -e 'const end=Date.now()+1500;while(Date.now()<end){}' & sleep 0.6" }),
+      runHostShell({ cwd: input.cwd, measure: leftover.observe.shell, command: 'sleep 10 & exit 0' }),
+    ]);
+    expect(leftoverResult.exitCode).toBe(0);
+    expect(leftover.result().breakdown.tools.tailGapMs).toBeGreaterThan(0);
+    expect.soft(lightResult.output === 'child_process').toBe(true);
+    expect.soft(light.result().breakdown.tools.peakMemoryBytes).toBeGreaterThan(0);
+    expect.soft(light.result().breakdown.tools.peakMemoryBytes).toBeLessThan(24 * 1024 * 1024);
+    expect.soft(backgroundResult.exitCode).toBe(0);
+    expect.soft(background.result().breakdown.tools.userCpuUsec).toBeGreaterThan(10000);
+    expect.soft(background.result().breakdown.tools.tailGapMs).toBeGreaterThan(0);
+    expect.soft(getConfigFieldDefault('resourceObservation')).toMatchObject({ intervalMs: 5000, attemptSampleIntervalMs: 1000, toolFirstSampleMs: 250 });
     expect(fast.result().breakdown.tools).toMatchObject({ commands: 3, unmeasured: 0, peakMemoryBytes: null });
     expect(await runHostShell({ ...shell, command: 'test ! -e /proc/self/fd/6 && true' })).toMatchObject({ exitCode: 0, totalBytes: 0 });
     expect(fast.result().breakdown.tools).toMatchObject({ commands: 4, unmeasured: 0 });

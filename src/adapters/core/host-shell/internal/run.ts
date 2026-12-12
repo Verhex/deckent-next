@@ -55,7 +55,6 @@ export function runHostShell(request: HostShellRequest, clock: HostShellClock = 
 export const BASH_LAUNCH: ShellLaunch = Object.freeze({ file: 'bash', args: (command: string) => ['--noprofile', '--norc', '-c', command] });
 /** SANDBOX-SPAWN (2026-10-18): a launch the OS refused says why (its errno, agent-facing words), never an empty `spawn-failed`. */
 const SPAWN_ERRNO_WORDS: Readonly<Record<string, string>> = Object.freeze({ E2BIG: 'argument list too long', ENOENT: 'program or working directory not found', EACCES: 'permission denied', EAGAIN: 'process limit reached', ENOMEM: 'out of memory' });
-/** Longest setup-failure text kept from a launcher. */
 const LAUNCH_STATUS_MAX_BYTES = 1_024;
 export async function runShellProcess(launch: ShellLaunch, request: HostShellRequest, clock: HostShellClock = MONOTONIC_CLOCK): Promise<HostShellResult> {
   const started = clock.sample().monotonicMs;
@@ -76,17 +75,20 @@ export async function runShellProcess(launch: ShellLaunch, request: HostShellReq
   if (request.signal?.aborted) return Promise.resolve(done('cancelled', null, null));
   const meter = request.measure?.(), fd = await meter?.prepare().catch(() => null) ?? null;
   if (request.signal?.aborted) { await meter?.finish(); return done('cancelled', null, null); }
-  // Drop cgroup descriptors before launch. Keep fd 3 for sandbox setup.
+  // Only the command joins. Close cgroup descriptors before exec and preserve setup fd 3.
   const join = 'if printf "%s\\n" "$$" 2>/dev/null >&4; then printf 1 >&5; fi; exec 4>&- 5>&-; exec "$0" "$@"';
   return new Promise<HostShellResult>(resolve => {
     let child: ReturnType<typeof spawn>;
     const env = hostShellEnvironment(request.environment ?? process.env, request.extraEnv, request.fixedEnv);
-    const measured = process.platform === 'linux' && meter?.settleCpu && !env.NODE_OPTIONS && !env.NODE_CHANNEL_FD;
+    const measured = process.platform === 'linux' && meter?.settleCpu;
     try {
-      const args = launch.args(request.command), file = measured ? process.execPath : launch.file;
-      const argv = measured ? ['-e', WAIT_FOR_SHELL, '--', launch.statusChannel ? '1' : '0', launch.file, ...args] : [...args];
-      child = spawn(fd === null ? file : '/bin/sh', fd === null ? argv : ['-c', join, file, ...argv],
-        { cwd: request.cwd, env, stdio: ['ignore', 'pipe', 'pipe', launch.statusChannel ? 'pipe' : 'ignore',
+      const file = fd === null ? launch.file : '/bin/sh';
+      const args = [...(fd === null ? [] : ['-c', join, launch.file]), ...launch.args(request.command)];
+      const argv = measured ? ['-e', WAIT_FOR_SHELL, '--', launch.statusChannel ? '1' : '0', fd === null ? '0' : '1', BASH_LAUNCH.file, file, ...args] : args;
+      // Namespace every key to avoid collisions and keep NODE_* inert until the actual command.
+      const environment = measured ? Object.fromEntries(Object.entries(env).map(([key, value]) => [`D_${key}`, value])) : env;
+      child = spawn(measured ? process.execPath : file, argv,
+        { cwd: request.cwd, env: environment, stdio: ['ignore', 'pipe', 'pipe', launch.statusChannel ? 'pipe' : 'ignore',
           fd ?? 'ignore', fd === null ? 'ignore' : 'pipe', measured ? 'pipe' : 'ignore'], detached: true });
     } catch (error) { resolve(notStarted(error)); return; }
     let accounting = '', setupFailure = '';
@@ -116,7 +118,6 @@ export async function runShellProcess(launch: ShellLaunch, request: HostShellReq
     const timer = setTimeout(() => stop('timed-out'), request.timeoutMs ?? HOST_SHELL_DEFAULT_TIMEOUT_MS);
     const onAbort = () => stop('cancelled');
     request.signal?.addEventListener('abort', onAbort, { once: true });
-    // End remaining group members, with bounded probes after SIGKILL.
     const reapGroup = (): Promise<'clean' | 'group-ended' | 'unverified'> => new Promise(resolveReap => {
       if (!groupAlive()) { resolveReap('clean'); return; }
       terminateGroup();
@@ -177,16 +178,17 @@ export async function runShellProcess(launch: ShellLaunch, request: HostShellReq
       exited = true;
       reaping = reapGroup().then(cleanup => { if (openPipes > 0 && !settled) drainTimer = setTimeout(releasePipes, PIPE_DRAIN_GRACE_MS); return cleanup; });
     });
-    // The launcher's status channel (fd 3): text is a setup failure before anything ran; `close` below waits for its end too.
     child.stdio[3]?.on('data', (chunk: Buffer) => { if (setupFailure.length < LAUNCH_STATUS_MAX_BYTES) setupFailure += modelTextPrefix(chunk.toString('utf8'), LAUNCH_STATUS_MAX_BYTES); });
     child.once('close', (code, signal) => {
       if (accounting.startsWith('error:')) { finish(notStarted(null, accounting.slice(6))); return; }
       const [status, , times] = accounting.split('\n'), cpu = waitedCpu(times);
-      if (cpu) meter?.settleCpu?.(...cpu);
       const [exit, cause] = !status ? [code, signal] : status.startsWith('SIG') ? [null, status] : [Number(status), null];
-      void (reaping ?? Promise.resolve<HostShellResult['cleanup']>('clean')).then(cleanup => finish(setupFailure !== ''
-        ? Object.freeze({ ...done('spawn-failed', null, null, cleanup), output: `[deckent] ${setupFailure.trim()}; nothing was run.` })
-        : done(ending ?? 'exited', exit, cause, pipesReleased ? 'unverified' : cleanup)));
+      void (reaping ?? Promise.resolve<HostShellResult['cleanup']>('clean')).then(cleanup => {
+        if (cpu) meter?.settleCpu?.(...cpu, cleanup === 'clean' && !pipesReleased);
+        finish(setupFailure !== ''
+          ? Object.freeze({ ...done('spawn-failed', null, null, cleanup), output: `[deckent] ${setupFailure.trim()}; nothing was run.` })
+          : done(ending ?? 'exited', exit, cause, pipesReleased ? 'unverified' : cleanup));
+      });
     });
   }).finally(() => meter?.finish().catch(() => undefined));
 }

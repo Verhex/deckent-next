@@ -103,6 +103,7 @@ export function formatResourceGaps(use: { tailGapMs?: number | null | undefined;
   return [
     use.incomplete ? t('resource.incomplete', {}, locale) : '',
     missing ? t('resource.missingModel', { n: missing }, locale) : '',
-    use.tailGapMs == null ? '' : t('resource.tail', { ms: use.tailGapMs }, locale),
+    !use.tailGapMs ? '' : use.tailGapMs < SECOND ? t('resource.tail', { ms: use.tailGapMs }, locale)
+      : t('resource.tailDuration', { duration: formatDuration(use.tailGapMs, locale) }, locale),
   ].filter(Boolean).join(' · ');
 }

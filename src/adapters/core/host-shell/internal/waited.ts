@@ -1,15 +1,17 @@
-// One parent per tool. fd 6 carries command stdout, fd 1 is private. After
-// wait, Bash reads the same parent's RUSAGE_CHILDREN (preserved across exec).
-// Send the actual wait status first so exit 143 and SIGTERM remain distinct.
+// fd 6 carries stdout. Private fd 1 gets exit code or signal, then Bash reads RUSAGE_CHILDREN preserved across exec.
 export const WAIT_FOR_SHELL = `
 const write = value => require('node:fs').writeSync(1, value);
-const [, setup, file, ...args] = process.argv;
-const child = require('node:child_process').spawn(file, args, { stdio: ['ignore', 6, 2, setup === '1' ? 3 : 'ignore'] });
+const [, setup, grouped, bash, file, ...args] = process.argv;
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('D_')).map(([key, value]) => [key.slice(2), value]));
+const child = require('node:child_process').spawn(file, args, { env,
+  stdio: ['ignore', 6, 2, setup === '1' ? 3 : 'ignore', ...(grouped === '1' ? [4, 5] : [])] });
 process.on('SIGTERM', () => {});
 child.on('error', error => write('error:' + error.code));
 child.on('exit', (code, signal) => {
   write((signal || code) + '\\n');
-  process.execve('/bin/bash', ['bash', '--noprofile', '--norc', '-c', 'times'], { LC_ALL: 'C' });
+  // Resolve the configured shell name on the system search path, never a sandbox command's PATH.
+  try { process.execve('/bin/sh', ['sh', '-c', 'exec "$@" 2>/dev/null', 'sh', bash, '--noprofile', '--norc', '-c', 'times'], { LC_ALL: 'C' }); }
+  catch { /* The wait status stands even if accounting is unavailable. */ }
 });
 `;
 export function waitedCpu(line = '') {

@@ -29,9 +29,8 @@ function procTicks(raw: string): Ticks | null {
 function rootTicks(pid: number): Ticks | null {
   try { return procTicks(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return null; }
 }
-/** Linux process IDs originate from the runner or the selected parent's kernel children list.
- * The sampler reads accounting and ancestry only and never enumerates unrelated processes. */
-async function readTree(root: number, incarnation: number, bounds: ProcessMeasurementOptions, signal: AbortSignal) {
+/** Read only accounting and ancestry for the runner PID and kernel-listed children. */
+async function readTree(root: number, incarnation: number, bounds: ProcessMeasurementOptions, signal: AbortSignal, tool: boolean) {
   let remaining = bounds.maxReadBytes, complete = true;
   const read = async (path: string) => {
     signal.throwIfAborted();
@@ -53,8 +52,15 @@ async function readTree(root: number, incarnation: number, bounds: ProcessMeasur
     seen.add(pid);
     const directory = `/proc/${pid}`, raw = await read(`${directory}/stat`), before = raw ? procTicks(raw) : null;
     if (!before || (parent === null ? before.start !== incarnation || before.group !== root : before.ppid !== parent)) {
-      if (parent === null) return null;
+      if (parent === null || (tool && parent === root)) return null;
       complete = false; continue;
+    }
+    // The waiting Node parent owns the process group, but only its command belongs in the receipt.
+    if (tool && parent === null) {
+      const child = (await read(`${directory}/task/${pid}/children`))?.trim();
+      if (!child || !positive(child)) return null;
+      pending.push({ pid: Number(child), parent: pid });
+      continue;
     }
     const status = await read(`${directory}/status`);
     const memory = /^VmRSS:\s+(\d+) kB$/mu.exec(status ?? '');
@@ -73,21 +79,18 @@ async function readTree(root: number, incarnation: number, bounds: ProcessMeasur
     }
     const end = await read(`${directory}/stat`), after = end ? procTicks(end) : null;
     if (!after || after.start !== before.start || after.ppid !== before.ppid) return null;
-    // A parent is read before its children. Once it has waited for them, their
-    // CPU is already in cutime/cstime and their PIDs no longer appear below it.
+    // Read parents first. Reaped children vanish from the list and contribute through cutime/cstime.
     userTicks += before.user;
     systemTicks += before.system;
     for (const child of childIds) {
-      if (pending.length >= bounds.maxProcesses) throw new Error('PROCESS_SAMPLE_BOUND');
+      if (pending.length >= bounds.maxProcesses + Number(tool)) throw new Error('PROCESS_SAMPLE_BOUND');
       pending.push({ pid: child, parent: pid });
     }
   }
   const end = await read(`/proc/${root}/stat`), final = end ? procTicks(end) : null;
   return final?.start === incarnation && final.group === root ? { userTicks, systemTicks, rss: complete && Number.isSafeInteger(rss) ? rss : null } : null;
 }
-// The service's waited counters are cumulative across children. Only take a
-// delta for a sole child, abandoning it on any overlapping spawn. Never split
-// shared counters among concurrent attempts or add a delta to a tree sample.
+// Service counters cover all children. Use a delta only for a sole child, never add it to a sample.
 function exclusiveWait(pid: number, maxBytes: number) {
   try {
     const children = readFileSync('/proc/thread-self/children', 'utf8');
@@ -110,9 +113,11 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
   const stop = new AbortController();
   let waited: ReturnType<typeof exclusiveWait>;
   let terminalCpu = false;
-  const settleCpu = (userUsec: number, systemUsec: number) => {
+  const settleCpu = (userUsec: number, systemUsec: number, complete = true) => {
     if (joined || ![userUsec, systemUsec].every(n => n >= 0 && Number.isSafeInteger(n))) return;
-    user = userUsec; system = systemUsec; terminalCpu = true;
+    // Waited counters can omit descendants left running by the shell.
+    if (userUsec < (user ?? 0) || systemUsec < (system ?? 0)) return;
+    user = userUsec; system = systemUsec; terminalCpu = complete;
   };
   let lastRead: number | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -144,10 +149,8 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
     settleCpu,
     exited() {
       const ticks = waited?.(); waited = undefined;
-      // A launcher may not reap every sampled descendant. Never erase observed CPU or claim the tail in that case.
       if (!ticks || !(ticks[0] || ticks[1])) return;
-      const endUser = toUsec(ticks[0]), endSystem = toUsec(ticks[1]);
-      if (endUser >= (user ?? 0) && endSystem >= (system ?? 0)) settleCpu(endUser, endSystem);
+      settleCpu(toUsec(ticks[0]), toUsec(ticks[1]));
     },
     start(pid: number, tool = false) {
       if (started !== null || stop.signal.aborted || process.platform !== 'linux') return;
@@ -169,7 +172,7 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
           }
           const reading = bounds.timeoutMs === undefined ? stop.signal : AbortSignal.any([stop.signal, AbortSignal.timeout(bounds.timeoutMs)]);
           const readingAt = performance.now();
-          const sample = await readTree(pid, root.start, bounds, reading);
+          const sample = await readTree(pid, root.start, bounds, reading, tool);
           if (!sample || stop.signal.aborted || joined || terminalCpu) return;
           // Keep only cumulative high-water marks across reaping races. No lifetime PID budget.
           lastRead = readingAt;

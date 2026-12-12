@@ -696,6 +696,7 @@
   "resource.source.cgroup": "cgroup v2 requires manual Delegate=yes on the user service and remains unverified",
   "resource.conflict": "Conflicting receipts ({n})",
   "resource.part": "CPU {cpu} · peak {memory} · time {duration}",
+  "resource.tailDuration": "Unsampled tail {duration}",
   "resource.tail": "Unsampled tail {ms} ms",
   "resource.missingModel": "Model CPU time could not be measured ({n})",
   "resource.incomplete": "Incomplete receipt window",

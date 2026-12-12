@@ -5,7 +5,7 @@ interface Meter {
   prepare(): Promise<number | null>;
   joinedCgroup(): void;
   start(pid: number, tool?: boolean): void;
-  settleCpu(userUsec: number, systemUsec: number): void;
+  settleCpu(userUsec: number, systemUsec: number, complete?: boolean): void;
   finish(): Promise<void>;
   result(): Part;
   sample(): Part & { currentMemoryBytes: number | null; observedAtMs: number | null };
