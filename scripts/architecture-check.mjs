@@ -811,10 +811,8 @@ function lintPaidHold() {
   // A retired site cannot return with its waiver. Archives still enforce the frozen sites above.
   if (remaining.size && existsSync(join(ROOT, '.git'))) {
     const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    let shallow = false;
     try {
-      shallow = git(['rev-parse', '--is-shallow-repository']) === 'true';
-      if (shallow) {
+      if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
         warn('paid-hold', 'arch.json', 'shallow Git history: only available first-parent versions checked; historical shrink is not proven');
       }
       const revisions = git(['log', '--first-parent', '--format=%H', '-G', 'paidHold|core:(team|enterprise)|identity distribute:', 'HEAD', '--', 'arch.json']);
@@ -824,7 +822,7 @@ function lintPaidHold() {
         for (const id of remaining) if (!prior.allow.includes(id)) reject('arch.json', `retired paidHold.allow entry: ${id} absent at ${revision}`);
       }
     } catch {
-      if (!shallow) reject('arch.json', 'Git history unavailable; cannot verify retired entries');
+      reject('arch.json', 'Git history unavailable; cannot verify retired entries');
     }
   }
   const tierSchema = node => {
@@ -841,7 +839,9 @@ function lintPaidHold() {
     if (!ts.isStringLiteralLike(node)) return false;
     const key = ts.isComputedPropertyName(node.parent) ? node.parent : node;
     const member = key.parent;
-    if (member.name !== key || !(ts.isPropertyAssignment(member) || ts.isMethodDeclaration(member))) return false;
+    if (member.name !== key || !(ts.isPropertyAssignment(member) || ts.isMethodDeclaration(member)
+      || ts.isPropertyDeclaration(member) || ts.isGetAccessor(member) || ts.isSetAccessor(member)
+      || ts.isPropertySignature(member) || ts.isMethodSignature(member))) return false;
     // BEUSER translates an unreachable reason here, not a feature flag.
     return !(path === 'src/surfaces/core/cli-beuser/internal/report.ts' && node.text === 'enterprise-only'
       && ts.isPropertyAssignment(member) && ts.isCallExpression(member.initializer)

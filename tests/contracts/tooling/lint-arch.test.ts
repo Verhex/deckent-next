@@ -646,6 +646,12 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
       'src/engine/core/a/internal/plain.ts': 'export const features = { teamAdmin: true, verifyLicense() {} };',
       'src/engine/core/a/internal/quoted.ts': "export const features = { 'teamAdmin': true, 'verifyLicense'() {} };",
       'src/engine/core/a/internal/computed.ts': "export const features = { ['teamAdmin']: true, ['verifyLicense']() {} };",
+      'src/engine/core/a/internal/fields.ts': "class F { 'teamAdmin' = true; ['verifyLicense'] = () => true; }",
+      'src/engine/core/a/internal/accessors.ts': "class A { get ['teamAdmin']() { return true; } set 'verifyLicense'(v: boolean) {} }",
+      'src/engine/core/a/internal/properties.ts': "interface P { 'teamAdmin': boolean; ['verifyLicense']: boolean }",
+      'src/engine/core/a/internal/methods.ts': "type M = { ['teamAdmin'](): boolean; 'verifyLicense'(): boolean };",
+      ...unit('surfaces', 'core', 'cli-beuser', 'report', "const bad = { 'enterprise-only': translate('beuser.report.unarranged.enterprise-only', {}, locale) };"),
+      'src/surfaces/core/cli-beuser/internal/other.ts': "const other = { 'enterprise-only': t('beuser.report.unarranged.enterprise-only', {}, locale) };",
       'src/engine/core/a/internal/features.json': '{"features":{"teamAdmin":true,"verifyLicense":true}}',
     }, true, false, {}, arch => { arch.guards.paidHold.allow = ['core:enterprise', 'enterprise:extra']; }));
     expect(paid.code).toBe(1);
@@ -655,8 +661,11 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
       'paid feature LicenseKey', 'paid feature parseLicense', 'paid feature isLicensed', 'paid feature LICENSE_FILE',
       'outside frozen membership', 'stale paidHold.allow entry: core:enterprise']) expect(paid.out).toContain(signal);
 
-    for (const file of ['plain.ts', 'quoted.ts', 'computed.ts', 'features.json']) {
+    for (const file of ['plain.ts', 'quoted.ts', 'computed.ts', 'fields.ts', 'accessors.ts', 'properties.ts', 'methods.ts', 'features.json']) {
       for (const key of ['teamAdmin', 'verifyLicense']) expect.soft(paid.out).toContain(`${file} — paid feature ${key}`);
+    }
+    for (const file of ['report.ts', 'other.ts']) {
+      expect.soft(paid.out).toContain(`cli-beuser/internal/${file} — paid feature enterprise-only`);
     }
     const one = await fixture({ ...clean, [registry]: '{"profiles":[{"id":"core:team"}]}' }, true, false, {},
       arch => { arch.guards.paidHold.allow = ['core:team']; });
@@ -692,9 +701,18 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect(shallow.code, shallow.out).toBe(0);
     expect(shallow.out).toContain('[paid-hold] arch.json — shallow Git history');
 
+    // Keep the working config valid while the available shallow history contains invalid JSON.
+    await writeFile(join(one, 'arch.json'), '{"guards":{"paidHold":');
+    await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'broken history', '--', 'arch.json');
+    await writeFile(join(one, 'arch.json'), JSON.stringify(config));
+    const broken = await lint(one);
+    expect.soft(broken.out).toContain('[paid-hold] arch.json — shallow Git history');
+    expect.soft(broken.code, broken.out).toBe(1);
+    expect.soft(broken.out).toContain('[paid-hold] arch.json — Git history unavailable');
+
     const schema = await lint(await fixture({ [registry]: '{"profiles":[{"id":"core:solo"},{"id":"core:custom"}]}',
       ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'other', children: [action('distribute')] }];"),
-      ...unit('engine', 'core', 'beuser-contract', 'arrange', "export const reasons = ['enterprise-only', 'teamAdmin', 'verifyLicense'];"),
+      ...unit('engine', 'core', 'beuser-contract', 'arrange', "export const reasons = ['enterprise-only', 'teamAdmin', 'verifyLicense']; class Labels { label = 'teamAdmin'; } type Label = { text: 'verifyLicense' };"),
       'src/platform/core/i18n/locales/en/cli.json': '{"beuser.report.unarranged.enterprise-only":"Enterprise only"}',
       'src/platform/core/i18n/locales/tr/cli.json': '{"beuser.report.unarranged.enterprise-only":"Yalnızca Enterprise"}',
       ...unit('surfaces', 'core', 'cli-beuser', 'report', "const unarranged = { 'enterprise-only': t('beuser.report.unarranged.enterprise-only', {}, locale) };"),
