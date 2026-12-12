@@ -21,10 +21,13 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
     const raw = await seed('codex-cli-subscription'); const doc = parseProviderCatalogDocument(raw);
     expect(doc.schemaVersion).toBe(3);
     const existingIds = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'];
-    expect(doc.providers[0]!.models.map(m => m.nativeId).sort()).toEqual([...existingIds, 'gpt-6.2-sol', 'gpt-6.2-astra'].sort());
+    expect(doc.providers[0]!.models.map(m => m.nativeId).sort()).toEqual([...existingIds, 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'].sort());
     expect([...raw.providers[0].models].sort((a, b) => a.priority - b.priority).map(m => m.nativeId)).toEqual([
-      'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
+      'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
     ]);
+    expect(doc.providers[0]!.models.find(m => m.nativeId === 'gpt-6.3-astra')).toMatchObject({ contextWindow: 272000, minCliVersion: '0.177.3',
+      reasoning: { supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'low' },
+      pricing: { kind: 'subscription' }, provenance: { sourceUrl: 'https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/codex-rs/models-manager/models.json', fetchedOn: '2026-12-12' } });
     expect(raw.providers[0].channel).toMatchObject({ client: 'codex', billing: 'subscription', provenance: { fetchedOn: expect.any(String), etag: expect.any(String), clientVersion: expect.stringMatching(/^0\.\d+\.\d+$/) } });
     expect(raw.providers[0].models.find((m: { nativeId: string }) => m.nativeId === 'gpt-5.5').lifecycle).toMatchObject({ state: 'deprecated', retiredOn: '2026-10-14', replacementModelId: 'gpt-6.1-sol' });
     expect(raw.recommendedActivations[0].modelIds.sort()).toEqual(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol'].sort());

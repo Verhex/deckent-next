@@ -3,6 +3,17 @@
 Moved verbatim from ARCHITECTURE.md on 2026-10-23 so that file keeps product contracts only. These are development-host and
 documentation-process decisions: they grant no product, runtime, review or release authority.
 
+## Astra catalog availability (2026-12-12)
+
+The [Codex CLI](https://developers.openai.com/codex/models) lists `gpt-6.3-astra` for eligible accounts.
+The [0.177.3 catalog](https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/codex-rs/models-manager/models.json)
+is the version used for admission. It lists a 272,000-token context and `low` reasoning by default.
+The [OpenAI API](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+uses a 1,050,000-token window with up to 922,000 input and 128,000 output tokens. New OpenAI connections use
+`/v1/responses` with `medium` reasoning (deckent default, same as the other OpenAI routes).
+[OpenRouter](https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints) uses `openai/gpt-6.3-astra`.
+All three entries are worker options. Existing assignments and recommended activations stay unchanged.
+
 ## Roles and review channel
 
 **Owner 2026-10-05 — rol uzlaştırması:** Main Opus (`opus`), bağımsız inceleyen Astra (`gpt-6-astra`, `01a10b4c-23ad-7730-b492-9c81e1eeab98`, `astra`); Sol yalnız analiz, Codex lane’leri `gpt-6-astra`. 2026-10-04 Sol-main devri tarihseldir (COMPLETED-PLAN 2026-10-05); pano kaydı tek başına yetki/liveness kanıtı değildir. Uygulayıcı kendi değişikliğine bağımsız PASS vermez; commit, push ve canlı geçiş ayrı yetki sınırlarıdır.

@@ -26,6 +26,10 @@ it('the Core seed names exactly the owner Brain list as frontier Brain rows, and
     tier: 'frontier', roles: ['brain', 'worker', 'recovery-decision', 'memory-evaluator'] }]);
   expect(policy.models.filter(row => row.modelId === 'gpt-6.2-astra')).toEqual([{ channelId: 'codex-cli-subscription', modelId: 'gpt-6.2-astra', version: 1,
     tier: 'frontier', roles: ['worker'] }]);
+  for (const channelId of ['codex-cli-subscription', 'openai-api', 'openrouter-api']) {
+    const id = channelId === 'openrouter-api' ? 'openai/gpt-6.3-astra' : 'gpt-6.3-astra';
+    expect(policy.models.find(row => row.channelId === channelId && row.modelId === id)).toMatchObject({ tier: 'frontier', roles: ['worker'] });
+  }
   expect(CORE_MODEL_ROLES.exceptions).toEqual([]);
   // FABLE52: the old id stays selectable in the catalog, but no longer receives the shipped role defaults.
   expect(policy.models.some(row => row.modelId === 'claude-fable-5-1')).toBe(false);

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "openai-api-2026-10-09",
+  "revision": "openai-api-2026-12-12",
   "providers": [
     {
       "id": "openai-api",
@@ -236,6 +236,82 @@
           "provenance": {
             "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6-luna",
             "fetchedOn": "2026-10-08"
+          }
+        },
+        {
+          "id": "gpt-6.3-astra",
+          "version": 1,
+          "nativeId": "gpt-6.3-astra",
+          "protocols": [
+            {
+              "family": "openai-chat-completions",
+              "version": "v1",
+              "capabilities": [
+                {
+                  "id": "tool-calls",
+                  "version": 1,
+                  "state": "supported"
+                }
+              ]
+            }
+          ],
+          "lifecycle": {
+            "state": "active",
+            "deprecatedOn": null,
+            "retireNotBefore": null,
+            "retiredOn": null,
+            "source": {
+              "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+              "observedOn": "2026-12-12"
+            }
+          },
+          "minCliVersion": null,
+          "efforts": [],
+          "aliases": [],
+          "channelModelId": "gpt-6.3-astra",
+          "vendorId": "openai",
+          "canonicalModelId": "gpt-6.3-astra",
+          "displayName": "GPT-6.3 Astra",
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "contextWindow": 1050000,
+          "maxOutputTokens": 128000,
+          "reasoning": {
+            "supportedEfforts": [],
+            "defaultEffort": null
+          },
+          "capabilities": {
+            "tools": "supported",
+            "vision": "supported",
+            "pdf": "unknown",
+            "structuredOutput": "supported",
+            "promptCaching": "supported",
+            "streaming": "supported"
+          },
+          "pricing": {
+            "kind": "per-token",
+            "source": {
+              "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+              "fetchedOn": "2026-12-12"
+            },
+            "asOf": "2026-12-12",
+            "inputPerMTok": "8",
+            "outputPerMTok": "40",
+            "cacheReadPerMTok": "0.4",
+            "cacheWritePerMTok": "10"
+          },
+          "minClientVersion": null,
+          "provenance": {
+            "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+            "fetchedOn": "2026-12-12"
           }
         }
       ]

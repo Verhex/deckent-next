@@ -152,6 +152,57 @@
       "version": 2,
       "vendor": "openai",
       "currency": "USD",
+      "modelId": "gpt-6.3-astra",
+      "endpoint": "https://api.openai.com/v1/chat/completions",
+      "usdPerMTok": {
+        "input": "8",
+        "cachedInput": "0.4",
+        "cacheWrite": "10",
+        "output": "40"
+      },
+      "longContextAboveInputTokens": 272000,
+      "processingTiers": [
+        {
+          "serviceTier": "default",
+          "usdPerMTok": {
+            "input": "8",
+            "cachedInput": "0.4",
+            "cacheWrite": "10",
+            "output": "40"
+          },
+          "longContextUsdPerMTok": {
+            "input": "16",
+            "cachedInput": "0.8",
+            "cacheWrite": "20",
+            "output": "60"
+          }
+        },
+        {
+          "serviceTier": "priority",
+          "usdPerMTok": {
+            "input": "16",
+            "cachedInput": "0.8",
+            "cacheWrite": "20",
+            "output": "80"
+          },
+          "longContextUsdPerMTok": {
+            "input": "32",
+            "cachedInput": "1.6",
+            "cacheWrite": "40",
+            "output": "120"
+          }
+        }
+      ],
+      "source": {
+        "url": "https://developers.openai.com/api/docs/pricing",
+        "retrievedAt": "2026-12-12"
+      }
+    },
+    {
+      "kind": "vendor-published",
+      "version": 2,
+      "vendor": "openai",
+      "currency": "USD",
       "modelId": "gpt-6.1-sol",
       "endpoint": "https://api.openai.com/v1/chat/completions",
       "usdPerMTok": {
@@ -377,6 +428,57 @@
       "source": {
         "url": "https://developers.openai.com/api/docs/pricing",
         "retrievedAt": "2026-10-09"
+      }
+    },
+    {
+      "kind": "vendor-published",
+      "version": 2,
+      "vendor": "openai",
+      "currency": "USD",
+      "modelId": "gpt-6.3-astra",
+      "endpoint": "https://api.openai.com/v1/responses",
+      "usdPerMTok": {
+        "input": "8",
+        "cachedInput": "0.4",
+        "cacheWrite": "10",
+        "output": "40"
+      },
+      "longContextAboveInputTokens": 272000,
+      "processingTiers": [
+        {
+          "serviceTier": "default",
+          "usdPerMTok": {
+            "input": "8",
+            "cachedInput": "0.4",
+            "cacheWrite": "10",
+            "output": "40"
+          },
+          "longContextUsdPerMTok": {
+            "input": "16",
+            "cachedInput": "0.8",
+            "cacheWrite": "20",
+            "output": "60"
+          }
+        },
+        {
+          "serviceTier": "priority",
+          "usdPerMTok": {
+            "input": "16",
+            "cachedInput": "0.8",
+            "cacheWrite": "20",
+            "output": "80"
+          },
+          "longContextUsdPerMTok": {
+            "input": "32",
+            "cachedInput": "1.6",
+            "cacheWrite": "40",
+            "output": "120"
+          }
+        }
+      ],
+      "source": {
+        "url": "https://developers.openai.com/api/docs/pricing",
+        "retrievedAt": "2026-12-12"
       }
     },
     {

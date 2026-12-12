@@ -79,7 +79,16 @@ it('the shipped seeds: exactly the models with a verified row (or a published An
     table[kind.id] = Object.fromEntries(seed.providers.flatMap(provider => provider.models.map(model => [model.nativeId, providerConnectModelPriced(kind, model.nativeId)])));
   }
   // Published prices retain the 2026-10-08 snapshot; deprecated Sonnet has no verified price. CNY-only China rows remain locked.
-  expect(table['openai-api']).toEqual({ 'gpt-6-astra': true, 'gpt-6.1-sol': true, 'gpt-6-luna': true });
+  expect(table['openai-api']).toEqual({ 'gpt-6-astra': true, 'gpt-6.3-astra': true, 'gpt-6.1-sol': true, 'gpt-6-luna': true });
+  const standard = { input: '8', cachedInput: '0.4', cacheWrite: '10', output: '40' };
+  for (const path of ['chat/completions', 'responses']) {
+    const tariff = lookupOpenAiCompatibleTariff(`https://api.openai.com/v1/${path}`, 'gpt-6.3-astra');
+    expect(tariff).toMatchObject({ version: 2, usdPerMTok: standard, longContextAboveInputTokens: 272000, processingTiers: [
+      { serviceTier: 'default', usdPerMTok: standard, longContextUsdPerMTok: { input: '16', cachedInput: '0.8', cacheWrite: '20', output: '60' } },
+      { serviceTier: 'priority', usdPerMTok: { input: '16', cachedInput: '0.8', cacheWrite: '20', output: '80' },
+        longContextUsdPerMTok: { input: '32', cachedInput: '1.6', cacheWrite: '40', output: '120' } },
+    ] });
+  }
   expect(table['deepseek-api']).toEqual({ 'deepseek-flash': true, 'deepseek-v4-pro': true });
   expect(table['zai-api']).toEqual({ 'glm-5.3': true, 'glm-4.7-flash': true });
   expect(table['zai-cn-api']).toEqual({ 'glm-5.3': false, 'glm-4.7-flash': false, 'glm-4.6': false });
