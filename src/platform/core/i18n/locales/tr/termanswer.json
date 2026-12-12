@@ -20,5 +20,6 @@
   "terminal.runAccept.personOnly": "Bunu yalnız siz, burada kabul edebilirsiniz: hiçbir AI, betik, politika ya da kart edemez. Reddederseniz ya da süresi dolarsa görev başarısız olur ve hiçbir şey yeniden denenmez.",
   "terminal.runAccept.prompt": "y bu denemeyi kabul et · n koru · Enter/Esc koru (varsayılan)",
   "terminal.runAccept.none": "{run} işi artık kabulünüzü beklemiyor; hiçbir şey gönderilmedi.",
+  "terminal.runAccept.noPatch": "İşçi kontrolünü doğrulayamadı ve {attempt} denemesinin gösterilecek saklı yaması yok, bu yüzden bu görev kabul edilemez. Sonraki adım: işi burada kapatın (c) ya da görevi `deckent task` içinde reddedin.",
   "terminal.runAccept.result": "{run} işi, {task} görevi: {outcome} (revizyon {revision}). Komut {command}"
 }

@@ -20,5 +20,6 @@
   "terminal.runAccept.personOnly": "Only you can accept this, here: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.",
   "terminal.runAccept.prompt": "y accept this attempt · n keep · Enter/Esc keep (default)",
   "terminal.runAccept.none": "Run {run} no longer waits for your accept; nothing was sent.",
+  "terminal.runAccept.noPatch": "The worker could not confirm its check, and there is no retained patch of attempt {attempt} to show, so this task cannot be accepted. Next: close the Run here (c), or reject the task in `deckent task`.",
   "terminal.runAccept.result": "Run {run}, task {task}: {outcome} (revision {revision}). Command {command}"
 }

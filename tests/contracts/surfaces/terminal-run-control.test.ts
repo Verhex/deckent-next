@@ -67,6 +67,19 @@ describe('Runs window control keys', () => {
     await press(k, 'y', 150); await until(() => accept.mock.calls.length === 1, 'accept sent');
     expect(accept).toHaveBeenCalledWith(UNCHECKED, 'task-k', 'attempt-k', 6);
     await until(() => k.stdout.frame.includes('ACCEPT-RESULT'), 'result as window status');
+    // With no retained patch to show (the same read's typed PATCH_UNAVAILABLE) the row offers no k and says why, with the next steps; any other
+    // read failure keeps k, whose card surfaces it as before.
+    const parked = { ...waiting, state: { kind: 'parked', reason: 'awaiting-decision', since: 1, deadline: 2 },
+      tasks: [{ ...waiting.tasks[0]!, resultBrief: { schemaVersion: 1, attemptId: 'att', claimLabel: 'CLAIM', report: null, evaluation: null, runDelivery: null, openIssues: null } }] } as unknown as RunView;
+    for (const code of ['PATCH_UNAVAILABLE', 'PATCH_CORRUPT']) {
+      const gone = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger: { ...ports(vi.fn()), listRunIds: async () => [UNCHECKED], inspectRun: async () => parked,
+        inspectTaskPatch: async () => { throw Object.assign(new Error(code), { code }); }, acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
+      mounted.push(gone); await settle(30); gone.stdin.write('/runs\r'); await until(() => gone.stdout.frame.includes('› Add the file'), `${code} row`);
+      const note = squeeze('The worker could not confirm its check, and there is no retained patch of attempt att to show, so this task cannot be accepted. Next: close the Run here (c), or reject the task in `deckent task`.');
+      expect(squeeze(gone.stdout.frame).includes(note)).toBe(code === 'PATCH_UNAVAILABLE'); expect(gone.stdout.frame.includes(EN.runControl!.keyAccept!)).toBe(code !== 'PATCH_UNAVAILABLE');
+      expect(gone.stdout.frame).toContain(EN.runControl!.keyClose);
+    }
+    expect(accept).toHaveBeenCalledTimes(1);
   });
 
   it('h opens the hold card (Alt+h, Ctrl+H, coalesced hh do not); Ctrl+Y, Alt+y, Ctrl+O y never hold; a single typed y holds at the shown revision', async () => {

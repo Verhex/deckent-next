@@ -32,8 +32,10 @@ export interface RunControlLabels {
   readonly keyAccept?: string;
 }
 /** Owner 266: the accept card's words. The retained patch comes first (`{attempt}` `{count}` `{added}` `{removed}`, then one line per file), then why the
- * task waits and who alone can accept; `{run}`: the Run no longer waits for that accept (nothing sent). */
-export interface RunAcceptLabels { readonly title: string; readonly patch: string; readonly file: string; readonly more: string; readonly check: string; readonly personOnly: string; readonly prompt: string; readonly none: string }
+ * task waits and who alone can accept; `{run}`: the Run no longer waits for that accept (nothing sent); `noPatch` (`{attempt}`): the row's note when
+ * that attempt has no retained patch to show, so `k` is not offered. */
+export interface RunAcceptLabels { readonly title: string; readonly patch: string; readonly file: string; readonly more: string; readonly check: string; readonly personOnly: string; readonly prompt: string; readonly none: string;
+  readonly noPatch: string }
 /** BR2 (K7 port, owner 2026-10-23 Q1): the needs-input answer card's words; the answer is typed in the card's reason field (Tab) and sent only with `y`. */
 export interface RunAnswerLabels {
   readonly title: string; readonly question: string; readonly detail: string; readonly prompt: string;
@@ -43,7 +45,7 @@ export interface RunAnswerLabels {
 }
 /** A row key of the Runs window: the three Y1 controls, the answer to a worker's question and a person's accept of an unconfirmed worker check. */
 type RunRowAction = RunControlAction | 'answer' | 'accept';
-export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; rows: readonly Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[] }>[]; status: string;
+export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; rows: readonly Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[]; note?: string }>[]; status: string;
   empty: string; selected: number; detailHint?: string }>;
 export type RunControlPresentation = Readonly<{ kind: 'run-control'; run: RunView; action: RunControlAction }>;
 export type RunAnswerPresentation = Readonly<{ kind: 'run-answer'; run: RunView; question: string; reread?: string }>;
@@ -70,9 +72,10 @@ export function RunsControlWindow({ value, labels, position, onAnswer, onSelect 
   const count = value.rows.length, row = value.rows[Math.min(selected, Math.max(0, count - 1))];
   // The last result (or typed refusal, possibly several lines) stays above the list until the next key's result replaces it.
   const notes: WindowLine[] = value.status ? [...value.status.split('\n').map(text => ({ spans: project([span(text, { role: 'accent' })]) })), { spans: [] }] : [];
-  const body: WindowLine[] = [...notes, ...value.rows.map((item, index) => ({ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] })),
-    ...(count ? [] : [{ spans: [span(value.empty, { role: 'muted' })] }])];
-  return <Window title={[span(value.title)]} status={[span(String(count))]} body={body} hints={[runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={notes.length + selected}
+  const body: WindowLine[] = [...notes, ...value.rows.flatMap((item, index) => [{ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] },
+    ...(item.note ? [{ spans: project([span(`    ${item.note}`, { role: 'muted' })]) }] : [])]), ...(count ? [] : [{ spans: [span(value.empty, { role: 'muted' })] }])];
+  const reveal = notes.length + selected + value.rows.slice(0, selected).filter(item => item.note).length;
+  return <Window title={[span(value.title)]} status={[span(String(count))]} body={body} hints={[runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
     onClose={() => onAnswer(null)} onInput={(input, key) => {
       if ((key.upArrow || key.downArrow) && !key.ctrl && !key.meta && count) { const next = (selected + (key.upArrow ? count - 1 : 1)) % count; setSelected(next); onSelect?.(value.rows[next]!.runId); return true; }
       if (key.return && !key.ctrl && !key.meta && count) { onAnswer(`inspect:${selected}`); return true; }
@@ -185,7 +188,16 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     const selected = Math.max(0, runs.findIndex(run => run.runId === selection.current));
     selection.current = runs[selected]?.runId ?? null; // A vanished row resets to the first remaining row.
     const answerable = Boolean(ledger.answerTask && work.runAnswer && words.keyAnswer), acceptable = Boolean(ledger.acceptTask && ledger.inspectTaskPatch && work.runAccept && words.keyAccept);
-    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(acceptable && uncheckedTask(run) ? ['accept' as const] : [])], spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
+    // Owner 266: an unconfirmed check whose attempt has no retained patch to show (the same read's typed PATCH_UNAVAILABLE) offers no `k`; the row
+    // says why and names the next steps. Any other read failure keeps `k`, whose card surfaces it as before.
+    const patchless = new Map<string, string>();
+    for (const run of acceptable ? runs : []) {
+      const task = uncheckedTask(run);
+      if (task && await ledger.inspectTaskPatch!(run.runId, task.id).then(() => false, (error: unknown) => (error as { code?: unknown } | null)?.code === 'PATCH_UNAVAILABLE'))
+        patchless.set(run.runId, fillTemplate(work.runAccept!.noPatch, { attempt: task.resultBrief?.attemptId ?? '-' }));
+    }
+    if (execution.signal.aborted) break;
+    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(acceptable && uncheckedTask(run) && !patchless.has(run.runId) ? ['accept' as const] : [])], ...(patchless.has(run.runId) ? { note: patchless.get(run.runId)! } : {}), spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
       ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' as const })] }));
     const choices = ['close', 'refresh', ...rows.map((_, index) => `inspect:${index}`), ...rows.flatMap((row, index) => row.actions.map(action => `${action}:${index}`))];
     const choice = await panel.pick(execution, { kind: 'runs-window', title, rows, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale) }, choices);
