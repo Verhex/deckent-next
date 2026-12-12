@@ -102,9 +102,12 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     return { controller, events, done };
   };
   try {
-    // The Desktop's opening reads ride the same label: the projects it may read and the worker snapshot, each a bounded result.
-    const desktopRead = (operation: 'listProjects' | 'inspectWorkers', input: unknown) => requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation,
-      operation, channel: 'desktop', input, delivery: { maxResultBytes: 4096 } });
+    // The Desktop's opening reads ride the same label: the configured socket limits it sizes later reads by, the projects it may read and the
+    // worker snapshot, each a bounded result.
+    const desktopRead = (operation: 'describeService' | 'listProjects' | 'inspectWorkers', input: unknown) => requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation,
+      operation, channel: 'desktop', input, ...(operation === 'describeService' ? {} : { delivery: { maxResultBytes: 4096 } }) });
+    await expect(desktopRead('describeService', {})).resolves.toMatchObject({ ok: true, result: { limits: { responseMaxBytes: socket.responseMaxBytes,
+      headerTimeoutMs: socket.headerTimeoutMs, responseTimeoutMs: socket.responseTimeoutMs } } });
     await expect(desktopRead('listProjects', {})).resolves.toMatchObject({ ok: true, result: { schemaVersion: 1, hidden: 0,
       projects: [{ current: true, root: f.folder, name: 'project', scopeId: null }] } });
     await expect(desktopRead('inspectWorkers', { schemaVersion: 1, scopeId: 's' })).resolves.toMatchObject({ ok: true,

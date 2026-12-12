@@ -108,10 +108,10 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
   it('keeps describe and shutdown reachable in the previous protocol version and answers in that version; anything else gets a typed version refusal, never a dispatch', async () => {
     const { options } = await fixture(); const seen: string[] = [];
     const server = await startLocalRuntimeSocketServer(options, async request => {
-      seen.push(`${request.schemaVersion}:${request.operation}`); return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { operation: request.operation, startedAt: 1 } };
+      seen.push(`${request.schemaVersion}:${request.operation}`); return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { operation: request.operation, startedAt: 1, limits: { responseMaxBytes: 1 } } };
     });
     try {
-      // A previous-version (window) client describing the current service receives its own envelope version and the strict v32 descriptor (no v33 startedAt),
+      // A previous-version (window) client describing the current service receives its own envelope version and the strict v32 descriptor (no v33 startedAt or limits),
       // so an unchanged v32 terminal still parses the descriptor and shows its build-skew line.
       await expect(requestLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-1', operation: 'describeService', input: {} }))
         .resolves.toEqual({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'request-1', ok: true, result: { operation: 'describeService' } });

@@ -675,9 +675,10 @@ refresh, usage and dogfood closure remain open.
   - *Version refusal.* A well-formed envelope of another version is answered, never dispatched, with `RUNTIME_SERVICE_VERSION_UNSUPPORTED {service, client}`
     in the caller's own envelope version (EN/TR next step: reopen the terminal or app on the installed build); anything malformed is still closed.
     Lifecycle retries treat it like a closed connection. *v32 boundary:* an unchanged v32 client still describes a v33 service in its window
-    (the describe result drops the v33 `startedAt`, so the strict v32 descriptor parses and the v32 terminal shows its `terminal.service.buildSkew`
+    (the describe result drops the v33 `startedAt` and `limits`, so the strict v32 descriptor parses and the v32 terminal shows its `terminal.service.buildSkew`
     line); its other requests get the refusal, whose code it does not know, so it prints its generic `RUNTIME_SERVICE_TRANSPORT` text and no run state.
-  - *`describeService`* carries `startedAt` (epoch ms, optional for descriptors written before v33).
+  - *`describeService`* carries `startedAt` (epoch ms, optional for descriptors written before v33) and `limits` (the configured
+    `service.responseMaxBytes`, `headerTimeoutMs`, `responseTimeoutMs`): a Desktop client reads only that first describe with a bounded bootstrap cap.
   - *`desktop` label.* `channel: 'desktop'` is a label, not an actor: the request runs as the person's own host actor (the MCP actor is never selected
     by it), a closed server-side allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, the same list as the Desktop client) refuses anything else first
     with `RUNTIME_SERVICE_CHANNEL_REFUSED`, and under the label `captureLocalInteractiveTerminal` yields no terminal witness for any process, nested

@@ -194,10 +194,10 @@ export function runtimeServiceVersionRefusal(raw: unknown): Record<string, unkno
   return { schemaVersion: envelope.data.schemaVersion, requestId: envelope.data.requestId, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error',
     params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: envelope.data.schemaVersion } } };
 }
-/** An older lifecycle version reads the describe result it knows (v33 added `startedAt` to the strict descriptor). */
+/** An older lifecycle version reads the describe result it knows (v33 added `startedAt` and `limits` to the strict descriptor). */
 export function runtimeServiceLifecycleResult(operation: RuntimeServiceOperation, version: number, response: RuntimeServiceResponse): RuntimeServiceResponse {
   if (operation !== 'describeService' || version >= RUNTIME_SERVICE_SCHEMA_VERSION || !response.ok || !response.result || typeof response.result !== 'object') return response;
-  const { startedAt: ignored, ...result } = response.result as Record<string, unknown>; void ignored;
+  const { startedAt: ignored, limits: added, ...result } = response.result as Record<string, unknown>; void ignored; void added;
   return { ...response, result };
 }
 export class RuntimeServiceProtocolError extends CodedError {
@@ -216,7 +216,7 @@ export class RuntimeServiceProtocolError extends CodedError {
  * kept [24, 23]; v25 (SPEND-SETTLEMENT: `manageProviderSpend`) kept [25, 24]; v26 (MCP actor) kept [26, 25];
  * v27 (Run-create approval subject) kept [27, 26]; v28 (RunProposal) kept [28, 27]; v29 (target queue) kept [29, 28]; v30 (typed notices, steer)
  * kept [30, 29]; v31 (alpha.64 B: the `work` turn event of `propose_work`) kept [31, 30]; v32 (beta.2.2: `chatTurn.language`, `approval.requested.rule`) kept [32, 31]; v33 (the Desktop channel: `listProjects`, `inspectWorkers`, `followSurfaceEvents`,
- * the `desktop` channel label, `describeService.startedAt`) keeps [33, 32]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
+ * the `desktop` channel label, `describeService.startedAt` and `limits`) keeps [33, 32]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
  * in its own envelope instead of a closed connection (`runtimeServiceVersionRefusal`); a v32 client does not know that code and shows its generic transport text.
  */
 export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 32] as const);

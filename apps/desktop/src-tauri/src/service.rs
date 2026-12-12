@@ -15,9 +15,26 @@ pub const DESKTOP_OPERATIONS: [&str; 17] = [
     "inspectInventory", "inspectRunProposal", "inspectWorkers", "followSurfaceEvents", "inspectTargetQueue", "listTargetQueue",
     "findWorkspaceFiles", "attachWorkspaceFile", "requestRunCancellation",
 ];
-/// The service's own defaults (`service.responseMaxBytes`, `service.responseTimeoutMs`); a larger configured answer is refused here, never cut.
-const RESPONSE_MAX_BYTES: u32 = 1_048_576;
-const RESPONSE_TIMEOUT: Duration = Duration::from_millis(10_000);
+/// The socket limits a request is read with: the service's configured `service.responseMaxBytes`, `headerTimeoutMs` (connect and send)
+/// and `responseTimeoutMs` (each read), as `describeService` reports them in `limits`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits { pub response_max_bytes: u32, pub header_timeout: Duration, pub response_timeout: Duration }
+impl Limits {
+    /// Only the first `describeService` (which reports the real limits) is read with this bound: 64 KiB covers a descriptor many times
+    /// over, and 10 s is the service's own default header and response timeout; every other request uses the described limits.
+    pub const BOOTSTRAP: Limits = Limits { response_max_bytes: 65_536, header_timeout: Duration::from_millis(10_000), response_timeout: Duration::from_millis(10_000) };
+    /// The `limits` member of a `describeService` answer; None when the service does not report them (it is then not a v33 service).
+    pub fn described(answer: &str) -> Option<Limits> {
+        let limits = &answer[answer.find(r#""limits":{"#)?..];
+        let limits = &limits[..limits.find('}')?];
+        let number = |name: &str| -> Option<u64> {
+            let start = limits.find(&format!(r#""{name}":"#))? + name.len() + 3;
+            limits[start..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok().filter(|value| *value > 0)
+        };
+        Some(Limits { response_max_bytes: u32::try_from(number("responseMaxBytes")?).ok()?,
+            header_timeout: Duration::from_millis(number("headerTimeoutMs")?), response_timeout: Duration::from_millis(number("responseTimeoutMs")?) })
+    }
+}
 
 /// Typed failures; the renderer maps each code to a catalog line.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,20 +87,20 @@ pub fn envelope(operation: &str, input: &str, request_id: &str) -> Result<String
 }
 
 /// One request per connection (the service's rule): one length-prefixed frame out, half-close, one frame back, then EOF.
-pub fn request(endpoint: &str, operation: &str, input: &str) -> Result<String, ServiceError> {
+pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> Result<String, ServiceError> {
     let id = request_id();
     let body = envelope(operation, input, &id)?;
     let transport = |_| ServiceError::Transport;
     let mut stream = UnixStream::connect(Path::new(endpoint)).map_err(transport)?;
-    stream.set_read_timeout(Some(RESPONSE_TIMEOUT)).map_err(transport)?;
-    stream.set_write_timeout(Some(RESPONSE_TIMEOUT)).map_err(transport)?;
+    stream.set_read_timeout(Some(limits.response_timeout)).map_err(transport)?;
+    stream.set_write_timeout(Some(limits.header_timeout)).map_err(transport)?;
     let length = u32::try_from(body.len()).map_err(|_| ServiceError::Transport)?;
     stream.write_all(&length.to_be_bytes()).and_then(|()| stream.write_all(body.as_bytes())).map_err(transport)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(transport)?;
     let mut prefix = [0u8; 4];
     stream.read_exact(&mut prefix).map_err(transport)?;
     let size = u32::from_be_bytes(prefix);
-    if size == 0 || size > RESPONSE_MAX_BYTES { return Err(ServiceError::Transport); }
+    if size == 0 || size > limits.response_max_bytes { return Err(ServiceError::Transport); }
     let mut answer = vec![0u8; size as usize];
     stream.read_exact(&mut answer).map_err(transport)?;
     // Exactly one frame: anything after it is a protocol fault, never a second answer.
@@ -117,5 +134,9 @@ mod tests {
         for path in ["/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
             assert_eq!(endpoint_from(Some(path.into())), Err(ServiceError::UnsafeEndpoint));
         }
+        let answer = r#"{"ok":true,"result":{"startedAt":1,"limits":{"responseMaxBytes":2048,"headerTimeoutMs":500,"responseTimeoutMs":700},"processId":9}}"#;
+        assert_eq!(Limits::described(answer), Some(Limits { response_max_bytes: 2048, header_timeout: Duration::from_millis(500), response_timeout: Duration::from_millis(700) }));
+        assert_eq!(Limits::described(r#"{"ok":true,"result":{"startedAt":1}}"#), None);
+        assert_eq!(Limits::described(r#"{"limits":{"responseMaxBytes":0,"headerTimeoutMs":1,"responseTimeoutMs":1}}"#), None);
     }
 }

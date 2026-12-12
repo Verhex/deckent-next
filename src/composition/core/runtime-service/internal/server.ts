@@ -127,7 +127,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   /* K6 = A: only a service the terminal started itself (launch marker) ever stops by idleness; a hand- or config-started one never does. */ const autoStarted = options.env?.[RUNTIME_SERVICE_AUTOSTART_ENV] === '1';
   const idle = new RuntimeServiceIdlePolicy({ autoStarted, afterMs: config.service.idleShutdown.afterMs, now: ports.idleClock?.now ?? (() => performance.now()),
     wait: ports.idleClock?.wait ?? (async (milliseconds, signal) => { try { await wait(milliseconds, undefined, { signal }); } catch (error) { if (!signal.aborted) throw error; } }) });
-  const descriptor = runtimeServiceDescriptorSchema.parse({ schemaVersion: 1, instanceId, startedAt: Date.now(), configDigest: restartConfigDigest(config as unknown as Record<string, unknown>),
+  const descriptor = runtimeServiceDescriptorSchema.parse({ schemaVersion: 1, instanceId, startedAt: Date.now(), limits: { responseMaxBytes: config.service.responseMaxBytes, headerTimeoutMs: config.service.headerTimeoutMs, responseTimeoutMs: config.service.responseTimeoutMs }, configDigest: restartConfigDigest(config as unknown as Record<string, unknown>),
     autoStarted, idleStopMs: idle.enabled ? config.service.idleShutdown.afterMs : null,
     shutdownAvailable: config.service.identity !== null, identity: config.service.identity, processId: process.pid,
     ...(build ? { build: { sourceTreeSha256: build.sourceTreeSha256, sourceCommit: build.sourceCommit } } : {}) });
