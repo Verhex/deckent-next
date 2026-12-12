@@ -4,9 +4,8 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
@@ -177,22 +176,39 @@ fn check_described(result: &Value) -> Option<Described> {
     Some(Described { instance_id, started_at, source_commit, limits })
 }
 
-/// Connect within the header timeout: a blocking Unix connect can wait on a full backlog, so it runs on a helper thread whose late
-/// result is dropped.
-fn connect(endpoint: &str, timeout: Duration) -> Result<UnixStream, ServiceError> {
-    let path = endpoint.to_string();
-    within(timeout, move || UnixStream::connect(Path::new(&path)))
-}
-/// True while a connect helper thread has not returned: at most one waits at a time, so a hung connect is never joined by another thread.
-static CONNECTING: AtomicBool = AtomicBool::new(false);
-fn within(timeout: Duration, open: impl FnOnce() -> std::io::Result<UnixStream> + Send + 'static) -> Result<UnixStream, ServiceError> {
-    if CONNECTING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return Err(ServiceError::Transport); }
-    let (sender, receiver) = mpsc::channel();
-    let spawned = std::thread::Builder::new().name("deckent-connect".into()).spawn(move || {
-        let opened = open(); CONNECTING.store(false, Ordering::Release); let _ = sender.send(opened);
-    });
-    if spawned.is_err() { CONNECTING.store(false, Ordering::Release); return Err(ServiceError::Transport); }
-    receiver.recv_timeout(timeout).map_err(|_| ServiceError::Transport)?.map_err(|_| ServiceError::Transport)
+/// Connect without waiting: a non-blocking AF_UNIX stream connect completes at once or fails at once (EAGAIN when the listener's queue is
+/// full), so no attempt is ever left pending and the next one does not depend on an earlier one. The connected socket is made blocking
+/// again, so the existing read and write timeouts apply. The only unsafe code of this client is here.
+fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
+    let transport = ServiceError::Transport;
+    let path = endpoint.as_bytes();
+    let mut address = libc::sockaddr_un { sun_family: libc::AF_UNIX as libc::sa_family_t, sun_path: [0; 108] };
+    // The path and its terminating NUL must fit `sun_path`; a longer path is refused, never truncated.
+    if path.is_empty() || path.len() >= address.sun_path.len() || path.contains(&0) { return Err(transport); }
+    for (slot, byte) in address.sun_path.iter_mut().zip(path) { *slot = *byte as libc::c_char; }
+    let length = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path.len() + 1) as libc::socklen_t;
+    // SAFETY: socket(2) takes only integer arguments and returns a new descriptor or -1.
+    let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
+    if raw < 0 { return Err(transport); }
+    // SAFETY: `raw` is a valid descriptor that nothing else owns; `OwnedFd` closes it on every return path below.
+    let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut interrupted = 0;
+    loop {
+        // SAFETY: `address` is an initialized `sockaddr_un` that outlives the call, and `length` does not exceed its size.
+        let result = unsafe { libc::connect(socket.as_raw_fd(), (&raw const address).cast::<libc::sockaddr>(), length) };
+        if result == 0 { break; }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::EINTR) if interrupted < 3 => interrupted += 1,
+            // A retried connect that the interrupted one already completed.
+            Some(libc::EISCONN) if interrupted > 0 => break,
+            _ => return Err(transport),
+        }
+    }
+    // SAFETY: fcntl(2) on a descriptor this function owns, with integer arguments only.
+    let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+    // SAFETY: as above; clears O_NONBLOCK and keeps every other status flag.
+    if flags < 0 || unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 { return Err(transport); }
+    Ok(UnixStream::from(socket))
 }
 
 /// One request per connection (the service's rule): one length-prefixed frame out, half-close, one frame back, then EOF.
@@ -200,7 +216,7 @@ pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> 
     let id = request_id();
     let body = envelope(operation, input, &id)?;
     let transport = |_| ServiceError::Transport;
-    let mut stream = connect(endpoint, limits.header_timeout)?;
+    let mut stream = connect(endpoint)?;
     stream.set_read_timeout(Some(limits.response_timeout)).map_err(transport)?;
     stream.set_write_timeout(Some(limits.header_timeout)).map_err(transport)?;
     let length = u32::try_from(body.len()).map_err(|_| ServiceError::Transport)?;
@@ -297,21 +313,27 @@ mod tests {
             swap(r#""serviceId":"s-runtime""#, r#""serviceId":"s-runtime\u3000""#), swap(r#""limits":{"#, r#""unknownMember":1,"limits":{"#)]) {
             assert_eq!(describe(&parse(&result)), Err(ServiceError::InvalidAnswer), "{result}");
         }
-        // Connecting is bounded: nothing listens at this path (an immediate transport failure), and a connect that does not return within
-        // the header timeout is a transport failure at that bound. While it still hangs no second helper thread starts (the next attempt is a
-        // transport failure without calling its connect); once it returns, the next attempt connects again.
+        // Connecting never waits: nothing listening is an immediate transport failure, and so is a path longer than `sun_path`.
         assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP).err(), Some(ServiceError::Transport));
-        let (release, held) = mpsc::channel::<()>();
-        let (bound, started) = (Duration::from_millis(50), std::time::Instant::now());
-        assert_eq!(within(bound, move || { let _ = held.recv(); Err(std::io::Error::other("released")) }).err(), Some(ServiceError::Transport));
-        assert!(started.elapsed() >= bound && started.elapsed() < Duration::from_secs(5));
-        let called = std::sync::Arc::new(AtomicBool::new(false));
-        let seen = called.clone();
-        assert_eq!(within(bound, move || { seen.store(true, Ordering::SeqCst); UnixStream::pair().map(|(stream, _)| stream) }).err(), Some(ServiceError::Transport));
-        assert!(!called.load(Ordering::SeqCst));
-        drop(release);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while CONNECTING.load(Ordering::Acquire) { assert!(std::time::Instant::now() < deadline, "the released connect never ended"); std::thread::yield_now(); }
-        assert!(within(bound, || UnixStream::pair().map(|(stream, _)| stream)).is_ok());
+        assert_eq!(connect(&format!("/tmp/{}", "p".repeat(120))).err(), Some(ServiceError::Transport));
+        // A real listener with backlog 0 that does not accept: once its queue is full the next connect fails at once (EAGAIN → transport)
+        // and leaves no attempt behind; after one accept the next connect succeeds, and the stream is blocking again.
+        let path = std::env::temp_dir().join(format!("dk-desktop-test-{}-{}.s", std::process::id(), request_id()));
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // SAFETY: listen(2) on the listener's own descriptor, integer arguments only; it lowers the backlog of the bound socket to 0.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let endpoint = path.to_str().unwrap();
+        let mut held = Vec::new();
+        while let Ok(stream) = connect(endpoint) { held.push(stream); assert!(held.len() < 64, "the listener queue never filled"); }
+        assert!(!held.is_empty());
+        let started = std::time::Instant::now();
+        assert_eq!(connect(endpoint).err(), Some(ServiceError::Transport));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let (accepted, _) = listener.accept().unwrap();
+        let stream = connect(endpoint).unwrap();
+        // SAFETY: fcntl(2) F_GETFL on the stream's own descriptor, integer arguments only.
+        assert_eq!(unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) } & libc::O_NONBLOCK, 0);
+        drop((accepted, stream, held, listener));
+        std::fs::remove_file(&path).unwrap();
     }
 }
