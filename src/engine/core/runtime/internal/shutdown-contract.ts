@@ -75,13 +75,15 @@ const processIdSchema = persistedInteger().positive().optional();
 const configDigestSchema = z.string().regex(/^[0-9a-f]{64}$/).optional();
 const autoStartedSchema = z.boolean().optional();
 const idleStopMsSchema = persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).nullable().optional();
+/** v33: when this instance started (epoch ms), so a client can tell a restarted service from the one it saw. */
+const startedAtSchema = persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).optional();
 export const runtimeServiceDescriptorSchema = z.discriminatedUnion('shutdownAvailable', [
   z.strictObject({ schemaVersion: z.literal(1), instanceId: identitySchema,
     shutdownAvailable: z.literal(false), identity: z.null(), build: serviceBuildSchema.optional(), processId: processIdSchema,
-    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema }),
+    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema, startedAt: startedAtSchema }),
   z.strictObject({ schemaVersion: z.literal(1), instanceId: identitySchema,
     shutdownAvailable: z.literal(true), identity: serviceIdentitySchema, build: serviceBuildSchema.optional(), processId: processIdSchema,
-    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema }),
+    configDigest: configDigestSchema, autoStarted: autoStartedSchema, idleStopMs: idleStopMsSchema, startedAt: startedAtSchema }),
 ]).readonly();
 
 export type ServiceIdentity = z.infer<typeof serviceIdentitySchema>;

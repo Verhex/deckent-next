@@ -95,17 +95,17 @@ async function fixture(input: { readonly backend?: 'file' | 'env' } = {}) {
 const changes = (events: readonly { subject: Record<string, unknown> }[]) => events.filter(event => event.subject['kind'] === 'secret-change').map(event => event.subject);
 
 describe.skipIf(process.platform !== 'linux')('secret set/delete through the runtime service (SECRET-WRITE)', () => {
-  it('protocol v18 only: a v17 setSecret envelope is closed unanswered on the real service; nothing stored, nothing audited', async () => {
+  it('protocol v18 only: a v17 setSecret envelope gets only the typed version refusal on the real service; nothing stored, nothing audited', async () => {
     const f = await fixture();
     const raw = createConnection(f.endpoint); raw.on('error', () => undefined);
     await new Promise<void>((resolve, reject) => { raw.once('connect', resolve); raw.once('error', reject); });
-    const received: Buffer[] = [];
-    raw.on('data', chunk => { received.push(chunk as Buffer); });
+    const received: Buffer[] = []; raw.on('data', chunk => { received.push(chunk as Buffer); });
     const closed = new Promise<void>(resolve => raw.once('close', () => resolve()));
     raw.end(encodeServiceFrame({ schemaVersion: 17, requestId: 'v17-secret', operation: 'setSecret', delivery: { maxResultBytes: 4096 },
       input: { schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY } }, 262144));
     await closed;
-    expect(Buffer.concat(received).length).toBe(0);
+    expect(JSON.parse(Buffer.concat(received).subarray(4).toString('utf8'))).toEqual({ schemaVersion: 17, requestId: 'v17-secret', ok: false,
+      error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: 17 } } }); // v33: only the typed refusal, nothing of the value
     expect(await f.file.listNames()).toEqual([]);
     expect(changes(f.audit())).toEqual([]);
     expect(await f.scanForCanary()).toEqual([]);

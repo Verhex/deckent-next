@@ -769,6 +769,7 @@
         "src/composition/core/runs",
         "src/composition/core/runtime",
         "src/composition/core/scoped-request",
+        "src/composition/core/worker-observation",
         "src/composition/core/workspace-patch",
         "src/domain/core/model-invocation",
         "src/domain/core/policy",

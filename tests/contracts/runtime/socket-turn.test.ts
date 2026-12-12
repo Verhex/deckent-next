@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startLocalRuntimeSocketServer, turnLocalRuntime, type LocalRuntimeSocketOptions,
+import { followLocalRuntime, startLocalRuntimeSocketServer, turnLocalRuntime, type LocalRuntimeSocketOptions,
   type RuntimeServiceTurnChannel } from '../../../src/adapters/core/local-runtime-socket/index.js';
 import type { AgentTurnStreamEvent } from '../../../src/domain/index.js';
 
@@ -22,8 +22,16 @@ const toolMessage = (i: number): AgentTurnStreamEvent => ({ kind: 'message', mes
 describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream', () => {
   it('delivers every event in order, far past any per-response total, before exactly one final response', async () => {
     const options = await fixture();
-    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, stream, turn) => {
+    const mark = (seq: number) => `${'a'.repeat(32)}.${seq}.${'b'.repeat(16)}`, change = (seq: number) => ({ type: 'change' as const, kind: 'run' as const, id: `run-${seq}`, position: mark(seq) });
+    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, stream, turn, surface) => {
       expect(stream).toBeUndefined();
+      // v33 subscription frames ride the same bounded channel as `surface` frames: ordered, pulled, then one final response.
+      if (request.operation === 'followSurfaceEvents') {
+        expect(turn).toBeUndefined();
+        for (let i = 1; i <= 120; i++) { surface!.emit(change(i)); if (i % 10 === 0) await surface!.drained(); }
+        return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: { schemaVersion: 1, end: 'stopping', position: mark(120) } };
+      }
+      expect(surface).toBeUndefined();
       // 200 tool messages of ~1 KiB each: ~50 × responseMaxBytes, with the producer waiting for the peer between steps.
       for (let i = 0; i < 200; i++) { turn!.emit(toolMessage(i)); if (i % 10 === 9) await turn!.drained(); }
       turn!.emit({ kind: 'text', text: 'It ' }); turn!.emit({ kind: 'text', text: 'exports a.' });
@@ -38,6 +46,11 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
       // Adjacent text is coalesced, never reordered.
       expect(events.filter(event => event.kind === 'text')).toEqual([{ kind: 'text', text: 'It exports a.' }]);
       expect(events.at(-1)).toEqual({ kind: 'text', text: 'It exports a.' });
+      const followed: unknown[] = [];
+      await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'follow-1', operation: 'followSurfaceEvents', delivery: { maxResultBytes: 2048 },
+        input: { schemaVersion: 1, scopeId: 'scope-1', position: null } }, batch => followed.push(...batch)))
+        .resolves.toMatchObject({ ok: true, result: { end: 'stopping', position: mark(120) } });
+      expect(followed).toEqual(Array.from({ length: 120 }, (_, i) => change(i + 1)));
     } finally { await server.dispose(); }
   });
 
@@ -87,6 +100,9 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
   it('refuses a turn stream for a non-turn operation before connecting', async () => {
     const options = await fixture();
     await expect(turnLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'r', operation: 'inspectRun', input: {} }, () => undefined))
+      .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
+    // The same for a subscription follow of anything but `followSurfaceEvents` (nothing is listening on the fixture endpoint).
+    await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'r', operation: 'inspectRun', input: {} }, () => undefined))
       .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
   });
 });

@@ -4,8 +4,9 @@ import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSch
 import { z } from 'zod';
 import { clearSessionStandingSchema } from '#engine/core/approval/index.js';
 import { secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCommandSchema } from '#engine/core/secret-store/index.js';
+import { followSurfaceEventsInputSchema, surfaceSubscriptionEventSchema } from './surface-subscription.js';
 
-export const RUNTIME_SERVICE_SCHEMA_VERSION = 32 as const;
+export const RUNTIME_SERVICE_SCHEMA_VERSION = 33 as const;
 const RUNTIME_SERVICE_ERROR_PARAMS = 8;
 const RUNTIME_SERVICE_ERROR_PARAM_CHARS = 512;
 /** Bounded, serializable message parameters for a typed error response (strings truncated, other values dropped). */
@@ -21,7 +22,14 @@ export const runtimeServiceOperationSchema = z.enum(['renewApproval', 'listAppro
   'inspectInventory', 'requestRunCancellation', 'deliverRunCancellation', 'reconcileAttempt', 'recoverCancellations', 'describeService', 'shutdownService',
   'invokeModel', 'inspectModelInvocation', 'purgeModelInvocationContent', 'cancelModelInvocation', 'inspectProviderSpendAccount', 'auditProviderSpendAccount', 'manageProviderSpend',
   'invokeModelStream', 'chatTurn', 'cancelChatTurn', 'steerChatTurn', 'findWorkspaceFiles', 'attachWorkspaceFile', 'executeOperation', 'compensateOperation', 'inspectOperation',
-  'inspectPermissionMode', 'setPermissionMode', 'inspectScratch', 'clearScratch', 'clearSessionStanding', 'setSecret', 'deleteSecret', 'switchSecretStore', 'enqueueTargetQueueRollback', 'enqueueTargetQueue', 'inspectTargetQueue', 'listTargetQueue', 'challengeTargetQueue', 'answerTargetQueue', 'executeTargetQueue']);
+  'inspectPermissionMode', 'setPermissionMode', 'inspectScratch', 'clearScratch', 'clearSessionStanding', 'setSecret', 'deleteSecret', 'switchSecretStore', 'enqueueTargetQueueRollback', 'enqueueTargetQueue', 'inspectTargetQueue', 'listTargetQueue', 'challengeTargetQueue', 'answerTargetQueue', 'executeTargetQueue',
+  'listProjects', 'inspectWorkers', 'followSurfaceEvents']);
+/** v33: the closed allow list of the `desktop` channel label. The actor stays the person's own host actor (the label is no actor and no
+ * person witness); every operation outside this list, and every one added later, is refused on that channel before dispatch. */
+export const RUNTIME_SERVICE_DESKTOP_OPERATIONS: readonly RuntimeServiceOperation[] = Object.freeze(['describeService', 'listProjects', 'chatTurn', 'cancelChatTurn', 'steerChatTurn',
+  'listApprovals', 'inspectApproval', 'inspectRun', 'inspectInventory', 'inspectRunProposal', 'inspectWorkers', 'followSurfaceEvents', 'inspectTargetQueue', 'listTargetQueue',
+  'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation']);
+export const isRuntimeServiceDesktopOperation = (operation: RuntimeServiceOperation): boolean => RUNTIME_SERVICE_DESKTOP_OPERATIONS.includes(operation);
 /** v29: source-free queue commands; batch consent is a separately witnessed terminal operation. */
 export function isRuntimeServiceQueueOperation(operation: RuntimeServiceOperation): boolean {
   return ['enqueueTargetQueueRollback', 'enqueueTargetQueue', 'inspectTargetQueue', 'listTargetQueue', 'challengeTargetQueue', 'answerTargetQueue', 'executeTargetQueue'].includes(operation);
@@ -35,7 +43,8 @@ export const isRuntimeServiceBoundedResultOperation = (operation: RuntimeService
   || operation === 'renewApproval' || operation === 'listApprovals' || operation === 'inspectApproval' || operation === 'decideApproval'
   || operation === 'inspectProviderSpendAccount' || operation === 'auditProviderSpendAccount' || operation === 'manageProviderSpend' || operation === 'chatTurn' || operation === 'cancelChatTurn' || operation === 'steerChatTurn'
   || isRuntimeServiceWorkspaceFileOperation(operation) || isRuntimeServiceEffectOperation(operation) || isRuntimeServicePermissionModeOperation(operation)
-  || isRuntimeServiceQueueOperation(operation) || operation === 'clearSessionStanding' || isRuntimeServiceScratchOperation(operation) || isRuntimeServiceSecretOperation(operation);
+  || isRuntimeServiceQueueOperation(operation) || operation === 'clearSessionStanding' || isRuntimeServiceScratchOperation(operation) || isRuntimeServiceSecretOperation(operation)
+  || operation === 'listProjects' || operation === 'inspectWorkers' || operation === 'followSurfaceEvents';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v15 (T-L5 `@file`): candidate files and one file's bounded content for the composer, through the service's scoped read port. */
 export function isRuntimeServiceWorkspaceFileOperation(operation: RuntimeServiceOperation): operation is 'findWorkspaceFiles' | 'attachWorkspaceFile' {
   return operation === 'findWorkspaceFiles' || operation === 'attachWorkspaceFile';
@@ -84,10 +93,11 @@ export const runtimeOperationOutcomeSchema = z.discriminatedUnion('status', [
     revision: persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), expiresAt: persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), summary: persistedString(z.string().min(1).max(2048)) }); } }),
 ]).readonly();
 export const runtimeOperationInspectionSchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, get record() { return effectRecordSchema.nullable(); } }).readonly();
-// v26 (W3-AUTHORITY): `channel: mcp` selects the distinct MCP actor; it never claims another OS user.
+// v26 (W3-AUTHORITY): `channel: mcp` selects the distinct MCP actor; it never claims another OS user. v33: `channel: desktop` is a label on the host actor.
 // Current local transport is same-OS-UID only. Requests never provide an actor; current peer policy supplies scope.
 // Invocation results carry an advisory replay flag; it is not independent evidence of spend or permission to retry.
-export const runtimeServiceRequestSchema = z.strictObject({ get schemaVersion() { return z.literal(RUNTIME_SERVICE_SCHEMA_VERSION); }, requestId: identitySchema, get channel() { return z.literal('mcp').optional(); },
+const runtimeServiceChannelSchema = z.enum(['mcp', 'desktop']);
+export const runtimeServiceRequestSchema = z.strictObject({ get schemaVersion() { return z.literal(RUNTIME_SERVICE_SCHEMA_VERSION); }, requestId: identitySchema, get channel() { return runtimeServiceChannelSchema.optional(); },
   operation: runtimeServiceOperationSchema, get input() { return z.unknown().optional(); }, get delivery() { return runtimeServiceDeliverySchema.optional(); },
 }).refine(value => Object.hasOwn(value, 'input'), { path: ['input'], message: 'RUNTIME_SERVICE_INPUT_REQUIRED' }).superRefine((value, context) => {
   if (isRuntimeServiceBoundedResultOperation(value.operation)) {
@@ -123,7 +133,9 @@ export const runtimeServiceRequestSchema = z.strictObject({ get schemaVersion() 
       else if (value.operation === 'setSecret') secretSetCommandSchema.parse(value.input);
       else if (value.operation === 'deleteSecret') secretDeleteCommandSchema.parse(value.input);
       else if (value.operation === 'switchSecretStore') secretStoreSwitchCommandSchema.parse(value.input);
-      // Approval input is validated by its shared application before I/O, like the existing Run operations.
+      else if (value.operation === 'listProjects') runtimeServiceDescriptionInputSchema.parse(value.input);
+      else if (value.operation === 'followSurfaceEvents') followSurfaceEventsInputSchema.parse(value.input);
+      // Approval and worker-observation input is validated by its shared application before I/O, like the existing Run operations.
     } catch { context.addIssue({ code: z.ZodIssueCode.custom, path: ['input'], message: 'RUNTIME_SERVICE_INPUT_INVALID' }); }
   } else if (Object.hasOwn(value, 'delivery')) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['delivery'], message: 'RUNTIME_SERVICE_DELIVERY_FORBIDDEN' });
@@ -169,6 +181,25 @@ export const runtimeServiceEventFrameSchema = z.strictObject({ get schemaVersion
   get events() { return z.array(agentTurnStreamEventSchema).min(1).max(RUNTIME_SERVICE_EVENT_FRAME_EVENTS); } }).readonly();
 export type RuntimeServiceEventFrame = z.infer<typeof runtimeServiceEventFrameSchema>;
 export function isRuntimeServiceTurnOperation(operation: RuntimeServiceOperation): boolean { return operation === 'chatTurn'; }
+/** v33 `followSurfaceEvents`: a long-lived subscription answers with ordered `surface` frames, then one response frame (its end) and EOF. */
+export const runtimeServiceSurfaceFrameSchema = z.strictObject({ get schemaVersion() { return z.literal(RUNTIME_SERVICE_SCHEMA_VERSION); }, requestId: identitySchema,
+  get kind() { return z.literal('surface'); }, get sequence() { return persistedInteger().nonnegative().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER); },
+  get events() { return z.array(surfaceSubscriptionEventSchema).min(1).max(RUNTIME_SERVICE_EVENT_FRAME_EVENTS); } }).readonly();
+export type RuntimeServiceSurfaceFrame = z.infer<typeof runtimeServiceSurfaceFrameSchema>;
+/** v33: a well-formed envelope of another protocol version is answered, never closed: the typed refusal in the request's own envelope version
+ * (the failure shape is the same in every version), so an older or newer client reads it. Anything else stays closed unanswered. */
+export function runtimeServiceVersionRefusal(raw: unknown): Record<string, unknown> | null {
+  const envelope = z.looseObject({ schemaVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), requestId: identitySchema }).safeParse(raw);
+  if (!envelope.success || envelope.data.schemaVersion === RUNTIME_SERVICE_SCHEMA_VERSION) return null;
+  return { schemaVersion: envelope.data.schemaVersion, requestId: envelope.data.requestId, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error',
+    params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: envelope.data.schemaVersion } } };
+}
+/** An older lifecycle version reads the describe result it knows (v33 added `startedAt` to the strict descriptor). */
+export function runtimeServiceLifecycleResult(operation: RuntimeServiceOperation, version: number, response: RuntimeServiceResponse): RuntimeServiceResponse {
+  if (operation !== 'describeService' || version >= RUNTIME_SERVICE_SCHEMA_VERSION || !response.ok || !response.result || typeof response.result !== 'object') return response;
+  const { startedAt: ignored, ...result } = response.result as Record<string, unknown>; void ignored;
+  return { ...response, result };
+}
 export class RuntimeServiceProtocolError extends CodedError {
   constructor(override readonly code: 'RUNTIME_SERVICE_CORRELATION' | 'RUNTIME_SERVICE_RESPONSE_LIMIT' | 'RUNTIME_SERVICE_DELIVERY_INVALID') {
     super(code);
@@ -184,12 +215,14 @@ export class RuntimeServiceProtocolError extends CodedError {
  * [22, 21]; v23 (T4 MODEL-SWITCH: `chatTurn` carries the session's pinned `reference`) kept [23, 22]; v24 (SECRET-STORE-SWITCH: `switchSecretStore`)
  * kept [24, 23]; v25 (SPEND-SETTLEMENT: `manageProviderSpend`) kept [25, 24]; v26 (MCP actor) kept [26, 25];
  * v27 (Run-create approval subject) kept [27, 26]; v28 (RunProposal) kept [28, 27]; v29 (target queue) kept [29, 28]; v30 (typed notices, steer)
- * kept [30, 29]; v31 (alpha.64 B: the `work` turn event of `propose_work`) kept [31, 30]; v32 (beta.2.2: `chatTurn.language`, `approval.requested.rule`) keeps [32, 31]: v30 is outside, and a v31 terminal's `chatTurn` is closed unanswered (reopen the terminal after the switch).
+ * kept [30, 29]; v31 (alpha.64 B: the `work` turn event of `propose_work`) kept [31, 30]; v32 (beta.2.2: `chatTurn.language`, `approval.requested.rule`) kept [32, 31]; v33 (the Desktop channel: `listProjects`, `inspectWorkers`, `followSurfaceEvents`,
+ * the `desktop` channel label, `describeService.startedAt`) keeps [33, 32]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
+ * in its own envelope instead of a closed connection (`runtimeServiceVersionRefusal`); a v32 client does not know that code and shows its generic transport text.
  */
-export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 31] as const);
+export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 32] as const);
 export type RuntimeServiceLifecycleVersion = typeof RUNTIME_SERVICE_LIFECYCLE_VERSIONS[number];
-const lifecycleVersionSchema = z.union([z.literal(RUNTIME_SERVICE_SCHEMA_VERSION), z.literal(31)]);
-export const runtimeServiceLifecycleRequestSchema = z.strictObject({ schemaVersion: lifecycleVersionSchema, requestId: identitySchema, get channel() { return z.literal('mcp').optional(); },
+const lifecycleVersionSchema = z.union([z.literal(RUNTIME_SERVICE_SCHEMA_VERSION), z.literal(32)]);
+export const runtimeServiceLifecycleRequestSchema = z.strictObject({ schemaVersion: lifecycleVersionSchema, requestId: identitySchema, get channel() { return runtimeServiceChannelSchema.optional(); },
   get operation() { return z.enum(['describeService', 'shutdownService']); }, get input() { return z.unknown().optional(); } })
   .refine(value => Object.hasOwn(value, 'input'), { path: ['input'], message: 'RUNTIME_SERVICE_INPUT_REQUIRED' }).readonly();
 export type RuntimeServiceLifecycleRequest = z.infer<typeof runtimeServiceLifecycleRequestSchema>;
