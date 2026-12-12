@@ -812,6 +812,9 @@ function lintPaidHold() {
   if (remaining.size && existsSync(join(ROOT, '.git'))) {
     const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     try {
+      if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
+        warn('paid-hold', 'arch.json', 'shallow Git history: only available first-parent versions checked; historical shrink is not proven');
+      }
       const revisions = git(['log', '--first-parent', '--format=%H', '-G', 'paidHold|core:(team|enterprise)|identity distribute:', 'HEAD', '--', 'arch.json']);
       for (const revision of revisions.split('\n').filter(Boolean)) {
         const prior = JSON.parse(git(['show', `${revision}:arch.json`])).guards?.paidHold;
@@ -829,28 +832,47 @@ function lintPaidHold() {
       && call.parent.name.getText() === 'moduleTierSchema';
   };
   const commandSites = new Map([...frozen].filter(([, path]) => path !== registry).map(([id, path]) => [path, id]));
+  const paidName = name => /team|enterprise/i.test(name) && name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    .split(/[^a-z0-9]+/i).some(part => /^(?:teams?|enterprise)$/i.test(part));
+  const identityCommand = (path, node) => {
+    if (path.includes('/cli-identity/')) return true;
+    if (path !== frozen.get('identity distribute:catalog')) return false;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isObjectLiteralExpression(parent) && parent.properties.some(prop =>
+        ts.isPropertyAssignment(prop) && prop.name.text === 'name' && prop.initializer.text === 'identity')) return true;
+    }
+    return false;
+  };
   for (const file of walk(join(ROOT, 'src'), p => /\.(?:[cm]?[jt]sx?|json)$/.test(p))) {
     const path = rel(file);
-    if (/(?:^|[/._-])(?:team|enterprise)(?=[/._-]|$)/i.test(path)) reject(path, 'paid module in Core');
     if (path.startsWith(`${arch.i18n.catalogDir}/locales/`) && path.endsWith('.json')) continue;
+    if (paidName(path)) reject(path, 'paid module in Core');
     const source = program.getSourceFile(file) ?? ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
     function visit(node) {
-      if (ts.isIdentifier(node) && (/^(?:(?:verify|validate|check)License|license(?:Verifier|Validator|Check))/i.test(node.text)
-        || /^(?:[Tt]eam|[Ee]nterprise)[A-Z_]/.test(node.text))) {
+      if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) && (paidName(node.text)
+        || /^(?:(?:verify|validate|check|parse)License|license(?:Verifier|Validator|Check|Key|_)|isLicensed)/i.test(node.text))) {
         reject(path, `paid feature ${node.text}`);
+      }
+      if (ts.isPropertyAssignment(node) && node.name.text === 'id') {
+        const profiles = node.parent.parent;
+        if (ts.isArrayLiteralExpression(profiles) && ts.isPropertyAssignment(profiles.parent)
+          && profiles.parent.name.text === 'profiles' && profiles.parent.parent === source.statements[0]?.expression) {
+          const value = ts.isStringLiteralLike(node.initializer) ? node.initializer.text : undefined;
+          if (value !== 'core:solo' && value !== 'core:custom'
+            && (path !== registry || frozen.get(value) !== registry || !remaining.delete(value))) {
+            reject(path, `paid profile ${value ?? '<non-string>'}`);
+          }
+          return;
+        }
       }
       if (ts.isStringLiteralLike(node)) {
         const value = node.text;
         if (/^(?:team|enterprise)$/i.test(value)) {
           if (path !== 'src/domain/core/adapter-registry/internal/manifest.ts' || !tierSchema(node)) reject(path, `paid literal ${value}`);
         } else if (/^(?:core:(?:team|enterprise)|(?:team|enterprise):.*)$/i.test(value)) {
-          const field = node.parent;
-          const profiles = field.parent.parent;
-          const row = ts.isPropertyAssignment(field) && field.initializer === node && field.name.text === 'id'
-            && ts.isArrayLiteralExpression(profiles) && ts.isPropertyAssignment(profiles.parent)
-            && profiles.parent.name.text === 'profiles' && profiles.parent.parent === source.statements[0]?.expression;
-          if (!row || frozen.get(value) !== path || !remaining.delete(value)) reject(path, `paid profile ${value}`);
-        } else if (value === 'distribute' || /^(?:deckent )?identity distribute(?: |$)/.test(value)) {
+          reject(path, `paid profile ${value}`);
+        } else if ((value === 'distribute' && identityCommand(path, node)) || /^(?:deckent )?identity distribute(?: |$)/.test(value)) {
           if (value !== 'distribute' || !remaining.delete(commandSites.get(path))) reject(path, 'paid command identity distribute');
         }
       }

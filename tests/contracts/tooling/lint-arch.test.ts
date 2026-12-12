@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm, cp } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { promisify } from 'node:util';
@@ -635,13 +635,20 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
 
     const registry = 'src/domain/core/identity-profile/internal/registry.json';
     const paid = await lint(await fixture({ ...clean,
-      [registry]: JSON.stringify({ profiles: [{ id: 'core:team' }, { id: 'enterprise:extra' }] }),
+      [registry]: JSON.stringify({ profiles: ['core:team', 'enterprise:extra', 'core:teams', 'core:org'].map(id => ({ id })) }),
       ...unit('engine', 'core', 'team-admin', 'x', 'export const x = 1;'),
-      ...unit('engine', 'core', 'b', 'x', "export const edition = 'enterprise'; export function verifyLicense() {} export const cmd = 'distribute';"),
+      ...unit('engine', 'core', 'b', 'x', "export const edition = 'enterprise'; export function verifyLicense() {}"),
+      'src/engine/core/a/internal/teams/x.ts': 'export {};',
+      'src/engine/core/a/internal/features.ts': 'export const TEAM_PROFILE = isTeamInstallation(LicenseKey, parseLicense, isLicensed, LICENSE_FILE);',
+      ...unit('surfaces', 'core', 'cli-identity', 'extra', "export const cmd = 'distribute';"),
+      ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'identity', children: [action('distribute')] }];"),
       'src/engine/core/a/internal/more.json': '{"tier":"team"}',
     }, true, false, {}, arch => { arch.guards.paidHold.allow = ['core:enterprise', 'enterprise:extra']; }));
     expect(paid.code).toBe(1);
-    for (const signal of ['paid profile core:team', 'paid profile enterprise:extra', 'team-admin', 'verifyLicense', 'more.json', 'paid literal enterprise', 'paid command identity distribute',
+    for (const signal of ['paid profile core:team', 'paid profile enterprise:extra', 'team-admin', 'verifyLicense', 'more.json', 'paid literal enterprise',
+      'extra.ts — paid command identity distribute', 'command-catalog.ts — paid command identity distribute',
+      'paid profile core:teams', 'paid profile core:org', 'teams/x.ts — paid module', 'paid feature TEAM_PROFILE', 'paid feature isTeamInstallation',
+      'paid feature LicenseKey', 'paid feature parseLicense', 'paid feature isLicensed', 'paid feature LICENSE_FILE',
       'outside frozen membership', 'stale paidHold.allow entry: core:enterprise']) expect(paid.out).toContain(signal);
 
     const one = await fixture({ ...clean, [registry]: '{"profiles":[{"id":"core:team"}]}' }, true, false, {},
@@ -651,8 +658,31 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     await writeFile(join(one, registry), '{"profiles":[{"id":"core:team"},{"id":"core:team"}]}');
     expect((await lint(one)).out).toContain(`[paid-hold] ${registry} — paid profile core:team`);
 
-    const schema = await lint(await fixture(unit('domain', 'core', 'adapter-registry', 'manifest',
-      "export const moduleTierSchema = z.enum(['core', 'team', 'enterprise', 'custom']); // Team and Enterprise\n")));
+    const git = (...args: string[]) => run('git', args, { cwd: one });
+    await git('init', '--quiet');
+    const config = JSON.parse(await readFile(join(one, 'arch.json'), 'utf8'));
+    const commitProfiles = async (ids: string[]) => {
+      config.guards.paidHold.allow = ids;
+      await writeFile(join(one, 'arch.json'), JSON.stringify(config));
+      await writeFile(join(one, registry), JSON.stringify({ profiles: ids.map(id => ({ id })) }));
+      await git('add', 'arch.json', registry);
+      await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', ids.join(','));
+    };
+    const both = ['core:team', 'core:enterprise'];
+    await commitProfiles(both);
+    await commitProfiles(['core:team']);
+    await commitProfiles(both);
+    const restored = await lint(one);
+    expect(restored.code, restored.out).toBe(1);
+    expect(restored.out).toContain('retired paidHold.allow entry: core:enterprise');
+
+    await writeFile(join(one, '.git/shallow'), (await git('rev-parse', 'HEAD')).stdout);
+    expect((await lint(one)).out).toContain('[paid-hold] arch.json — shallow Git history');
+
+    const schema = await lint(await fixture({ [registry]: '{"profiles":[{"id":"core:solo"},{"id":"core:custom"}]}',
+      ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'other', children: [action('distribute')] }];"),
+      ...unit('domain', 'core', 'adapter-registry', 'manifest',
+        "export const moduleTierSchema = z.enum(['core', 'team', 'enterprise', 'custom']); // TEAM_PROFILE and isTeamInstallation\nexport const cmd = 'distribute';\n") }));
     expect(schema.code, schema.out).toBe(0);
   });
 
