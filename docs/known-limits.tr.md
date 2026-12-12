@@ -1754,7 +1754,11 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   cgroup yolu yalnız elle `Delegate=yes` verilmiş kullanıcı hizmetinde denenir. Gerçek hizmette doğrulanmadı.
   Model komutu ve yönetilen kabuk komutları ayrı ölçülür. Ortak hizmette çalışan dosya düzenlemelerinin yalnız süresi
   alınır. CPU toplamı ölçülen kısımları, bellek en yüksek tekil tepeyi, deneme süresi geçen zamanı gösterir.
-  İlk örnekten önce biten süreçlerde CPU ve bellek bilinmez. Son örnekten çıkışa kadar geçen süre makbuza yazılır.
+  Linux'ta yönetilen komutların CPU süresi, üst süreç komutu bekledikten sonra ayrı kanaldan alınır. Bellek için örnek gerekir.
+  İlk araç örneği varsayılan olarak en geç 250 ms sonra planlanır (`resourceObservation.toolFirstSampleMs`). Ortak örnekleme
+  aralığı varsayılan olarak 1 saniyedir. Modelin son CPU farkı yalnız üst süreç sayacı tek çocuğa bağlanabildiğinde eklenir.
+  Eşzamanlı süreçlerde örnekleme boşluğu kalabilir. Özetler bu süreyi ve ölçülemeyen model CPU süresini gösterir.
+  Ajan ara toplamı gösterilen revizyonun izinli makbuzlarını kapsar. Tarama bütçesi tükenirse pencere eksik olarak işaretlenir.
   `resourceObservation.enabled` hem yerel süreç hem Docker gözlemini yönetir.
   Yükseltme sonrası kalıcı yazı veya dış etki olduysa güncel defteri saklayın ve `resourceObservation.enabled` ayarını
   `false` yaparak ölçümü kapatın. Önceki yedek yalnız iş kabulü kapalı kaldıysa ve böyle bir yazı veya etkinin olmadığı

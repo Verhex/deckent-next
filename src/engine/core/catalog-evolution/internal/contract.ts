@@ -39,7 +39,7 @@ export type CatalogEvolutionPass = z.infer<typeof catalogEvolutionPassSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CatalogEvolutionKeyRecord = CatalogEvolutionPass['keys'][number];
 /** DB-neutral store of the pass (Core SQLite; Enterprise may store it elsewhere). Rows are scope-filtered and digest-checked by the adapter. */
 export interface CatalogEvolutionStore {
-  readAgentResources?(scopeId: string, agentId: string, sinceMs: number, throughMs: number, limit: number): Promise<readonly ResourceUse[]>;
+  readAgentResources?(scopeId: string, agentId: string, revision: number, sinceMs: number, throughMs: number, limit: number, budget: number): Promise<{ receipts: readonly ResourceUse[]; incomplete: boolean }>;
   /** The scope's current task, quota-park and run rows, newest first, at most `limit`; with `upTo`, only rows at or before that position. */
   recentRows(scopeId: string, limit: number, upTo?: number): Promise<readonly CatalogEvolutionRow[]>;
   /** The scope's current rows after `after` (a row position), oldest first, at most `limit`. */

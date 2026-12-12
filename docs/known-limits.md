@@ -1752,7 +1752,11 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   The cgroup path requires a user service manually configured with `Delegate=yes`. It is unverified on a real service.
   The model CLI and managed shell commands are measured separately. In-process file edits contribute elapsed time only.
   CPU is the measured subtotal, memory the highest individual peak and attempt duration the elapsed wall time.
-  Processes ending before the first sample have unknown CPU and memory. Receipts record the unsampled tail.
+  On Linux, managed commands report waited CPU time through a private channel at exit. Memory still needs a sample
+  (first tool sample after up to 250 ms by default, set by `resourceObservation.toolFirstSampleMs`). The shared sampling
+  interval defaults to 1 second. Model CPU can include the final parent counter delta only when attributable to one child.
+  With overlapping processes, sampling can leave a gap. Summaries show the uncovered time and missing model CPU.
+  Agent subtotals cover authorized receipts for the displayed revision. An incomplete window marks an exhausted scan budget.
   `resourceObservation.enabled` controls both native and Docker observation.
   After any post-upgrade durable write or external effect, keep the current ledger and set `resourceObservation.enabled` to
   `false` to stop collecting. A pre-upgrade backup is usable only while admissions stayed closed and the absence of such writes

@@ -40,7 +40,7 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
       stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', ...(bindFd === undefined ? [] : [bindFd]), ...(groupFd === null ? [] : [groupFd, 'pipe' as const])] }); }
     catch { resolve(evidence({})); return; }
     if (groupFd !== null) child.stdio.at(5)?.once('data', (chunk: Buffer) => { if (chunk.equals(Buffer.from('1'))) measurement?.joinedCgroup(); });
-    if (child.pid !== undefined) measurement?.start(child.pid);
+    if (child.pid !== undefined && measurement) { measurement.start(child.pid); child.once('exit', measurement.exited); }
     if (child.pid !== undefined) { try { onLine?.spawned?.(child.pid); } catch { /* reporting never stops the process */ } }
     const out = child.stdout!, err = child.stderr!;
     const stdout: Buffer[] = []; const stderr: Buffer[] = []; let outBytes = 0; let errBytes = 0; let pending = Buffer.alloc(0);

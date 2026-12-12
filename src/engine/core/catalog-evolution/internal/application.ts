@@ -60,9 +60,9 @@ export class CatalogEvolutionApplication {
           }
         }
         const sinceMs = Math.max(0, asOfMs - registry.stats.windowMaxDays * DAY_MS);
-        const receipts = await store.readAgentResources?.(scopeId, agent.agentId, sinceMs, asOfMs, registry.stats.windowTasks).catch(() => null);
+        const receipts = await store.readAgentResources?.(scopeId, agent.agentId, agent.revision, sinceMs, asOfMs, registry.stats.windowTasks, registry.stats.readRowsMax).catch(() => null);
         agents.push(Object.freeze({ agentId: agent.agentId, name: agent.content.name, revision: agent.revision, parentAgentId: agent.content.parentAgentId, keys: Object.freeze(keys),
-          ...(receipts?.length ? { resourceUse: agentResourceTotals(receipts, sinceMs, asOfMs) } : {}),
+          ...(receipts && (receipts.receipts.length || receipts.incomplete) ? { resourceUse: agentResourceTotals(receipts.receipts, sinceMs, asOfMs, agent.revision, receipts.incomplete) } : {}),
           rollup: this.rollup(agent, all, registry, stats) }));
       }
       const classes = [...new Set(agents.flatMap(row => row.keys.map(key => key.workClass)))].sort();

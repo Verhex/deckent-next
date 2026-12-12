@@ -16,6 +16,7 @@ export interface ShellRealmRequest {
   readonly measure?: () => {
     prepare(): Promise<number | null>;
     joinedCgroup(): void;
+    settleCpu?(userUsec: number, systemUsec: number): void;
     start(pid: number): void;
     finish(): Promise<void>;
   };

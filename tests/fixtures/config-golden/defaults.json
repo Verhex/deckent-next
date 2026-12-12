@@ -229,7 +229,7 @@
   "resourceObservation": {
     "enabled": true,
     "fileName": "resource-trace.json",
-    "intervalMs": 5000,
+    "intervalMs": 1000,
     "maxConcurrentReads": 2,
     "maxQueueEntries": 64,
     "maxReadBytes": 65536,
@@ -250,7 +250,8 @@
     "segmentMaxEntries": 64,
     "staleMs": 15000,
     "syncIntervalMs": 15000,
-    "timeoutMs": 1000
+    "timeoutMs": 1000,
+    "toolFirstSampleMs": 250
   },
   "runRuntime": {
     "failureBackoffMs": 5000,

@@ -104,7 +104,7 @@ describe('monitor text snapshot', () => {
     expect(text).not.toContain('\u001b[');
     const sample = { ...unavailableResourceView('disabled'), approximate: true as const,
       receipt: { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 750000, systemCpuUsec: 250000,
-        peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 2000 } as const };
+        peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 2000, tailGapMs: 157 } as const };
     const install = fullSnapshot.installs[0]!;
     const snapshot = { ...fullSnapshot, installs: [{ ...install, workers: [{ ...install.workers[0]!, resources: sample }] }] };
     expect(widest(surface.renderMonitorText(snapshot, { locale: 'tr', width: 60, ascii: true }))).toBeLessThanOrEqual(60);
@@ -112,6 +112,7 @@ describe('monitor text snapshot', () => {
       .detail().flat().map(cell => cell.text).join('\n');
     expect(detail).toContain('Kaynaklar (yaklaşık) · CPU süresi 1 sn');
     expect(detail).toContain('süreç ağacı örneklemesi');
+    expect(detail).toContain('157 ms');
   });
   for (const locale of ['en', 'tr'] as const) it(`keeps parked Runs and awaiting decisions open with reason and deadline (${locale})`, () => {
     const run = { ...fullSnapshot.installs[0]!.runs[0]!, runId: 'run-human-wait', createdAtMs: OBSERVED_AT - 3_600_000, state: 'parked' as const,

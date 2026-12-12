@@ -4,7 +4,8 @@ type Part = Omit<AttemptResourceReceipt, 'breakdown'>;
 interface Meter {
   prepare(): Promise<number | null>;
   joinedCgroup(): void;
-  start(pid: number): void;
+  start(pid: number, tool?: boolean): void;
+  settleCpu(userUsec: number, systemUsec: number): void;
   finish(): Promise<void>;
   result(): Part;
   sample(): Part & { currentMemoryBytes: number | null; observedAtMs: number | null };
@@ -31,8 +32,8 @@ export function createAttemptMeasurement<M extends Meter>(make: () => M, monoton
     shell() {
       const meter = make();
       return {
-        prepare: meter.prepare, joinedCgroup: meter.joinedCgroup,
-        start(pid: number) { active.add(meter); meter.start(pid); },
+        settleCpu: meter.settleCpu, prepare: meter.prepare, joinedCgroup: meter.joinedCgroup,
+        start(pid: number) { active.add(meter); meter.start(pid, true); },
         async finish() {
           await meter.finish();
           if (!active.delete(meter)) return;

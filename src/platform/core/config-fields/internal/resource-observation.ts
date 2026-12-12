@@ -3,7 +3,8 @@ import { z } from 'zod';
 /** Provisional policy until the collector OFF/ON pilot; all bounds are operator-configurable. */
 export const RESOURCE_OBSERVATION_SETTINGS = z.strictObject({
   provisional: z.literal(true).prefault(true), enabled: z.boolean().prefault(true),
-  intervalMs: persistedInteger().min(100).max(2147483647).prefault(5000),
+  toolFirstSampleMs: persistedInteger().min(100).max(2147483647).prefault(250),
+  intervalMs: persistedInteger().min(100).max(2147483647).prefault(1000),
   timeoutMs: persistedInteger().positive().max(2147483647).prefault(1000),
   maxConcurrentReads: persistedInteger().positive().max(256).prefault(2),
   maxReadBytes: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).prefault(65536),

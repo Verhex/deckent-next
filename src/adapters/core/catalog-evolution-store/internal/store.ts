@@ -5,7 +5,7 @@ import { sha256 } from '#platform/index.js';
 import { ledgerTransaction, openLedgerDatabase, openSqliteLedger, readCurrentMetricRows, requireLedgerVersion, CATALOG_EVOLUTION_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { readAgentResourceReceipts } from '#adapters/core/sqlite-ledger/index.js';
 
-type ResourcePermission = Parameters<typeof readAgentResourceReceipts>[6];
+type ResourcePermission = Parameters<typeof readAgentResourceReceipts>[8];
 
 const corrupt = () => new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
 /**
@@ -15,9 +15,9 @@ const corrupt = () => new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
  */
 class SqliteCatalogEvolutionStore implements CatalogEvolutionStore {
   constructor(private readonly db: DatabaseSync, private readonly permitResource?: ResourcePermission) {}
-  async readAgentResources(scopeId: string, agentId: string, sinceMs: number, throughMs: number, limit: number) {
-    if (!this.permitResource) return [];
-    return readAgentResourceReceipts(this.db, scopeId, agentId, sinceMs, throughMs, limit, this.permitResource);
+  async readAgentResources(scopeId: string, agentId: string, revision: number, sinceMs: number, throughMs: number, limit: number, budget: number) {
+    if (!this.permitResource) return { receipts: [], incomplete: false };
+    return readAgentResourceReceipts(this.db, scopeId, agentId, revision, sinceMs, throughMs, limit, budget, this.permitResource);
   }
   async recentRows(scopeId: string, limit: number, upTo?: number) { return readCurrentMetricRows(this.db, scopeId, limit, { upTo: upTo ?? null }); }
   async rowsAfter(scopeId: string, after: number, limit: number) { return readCurrentMetricRows(this.db, scopeId, limit, { after }); }

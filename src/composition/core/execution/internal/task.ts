@@ -195,7 +195,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
               profile: selected, request, ports: nativePorts!, custody: nativeWorkerCustodyFile(request),
               onEvents: batch => nativeEvents!.accept(batch),
               ...(config.resourceObservation.enabled ? { resourceObservation: { intervalMs: config.resourceObservation.intervalMs, timeoutMs: config.resourceObservation.timeoutMs,
-                maxReadBytes: config.resourceObservation.maxReadBytes, maxConcurrentReads: config.resourceObservation.maxConcurrentReads,
+                toolFirstSampleMs: config.resourceObservation.toolFirstSampleMs, maxReadBytes: config.resourceObservation.maxReadBytes, maxConcurrentReads: config.resourceObservation.maxConcurrentReads,
                 maxProcesses: native!.entry.headless.isolation.limits.processes,
                 ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,

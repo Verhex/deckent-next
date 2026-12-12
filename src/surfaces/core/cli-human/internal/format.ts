@@ -94,3 +94,15 @@ export function formatResourceBreakdown(parts: { model: ResourcePart; tools: Res
   return t('resource.breakdown', { model: part(parts.model), tools: part(parts.tools), commands: parts.tools.commands,
     edits: parts.tools.edits, missing: parts.tools.unmeasured + (parts.tools.pending ?? 0) }, locale);
 }
+
+/** Qualify the subtotal on the same line, including older receipts without a breakdown. */
+export function formatResourceGaps(use: { tailGapMs?: number | null | undefined; incomplete?: boolean; missingModelCpu?: number;
+  breakdown?: { model: ResourcePart } | undefined }, locale: Locale) {
+  const model = use.breakdown?.model;
+  const missing = use.missingModelCpu ?? (model && 'userCpuUsec' in model && (model.userCpuUsec === null || model.systemCpuUsec === null) ? 1 : 0);
+  return [
+    use.incomplete ? t('resource.incomplete', {}, locale) : '',
+    missing ? t('resource.missingModel', { n: missing }, locale) : '',
+    use.tailGapMs == null ? '' : t('resource.tail', { ms: use.tailGapMs }, locale),
+  ].filter(Boolean).join(' · ');
+}

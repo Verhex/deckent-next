@@ -163,13 +163,21 @@ it('K21: configured drivers run both isolated fake CLIs and retain cancellation 
     const events: WorkerEvent[] = [], signal = new AbortController().signal, input = { binding, tools, model: 'fixture-model', system: 'Use governed tools.', user: 'Complete the scoped task.', deadlineMs: 5000,
       outputBytes: 65536, execution, onEvents: (batch: readonly WorkerEvent[]) => { events.push(...batch); } };
     const measurement = createProcessMeasurement({ intervalMs: 25, maxReadBytes: 65536, maxProcesses: 160 });
-    const driver = await runtime.driver({ ...input, measurement }, signal);
+    let sampledUser = 0, sampledSystem = 0;
+    const driver = await runtime.driver({ ...input, measurement: { ...measurement, exited() {
+      const sample = measurement.result();
+      sampledUser = sample.userCpuUsec ?? 0;
+      sampledSystem = sample.systemCpuUsec ?? 0;
+      measurement.exited();
+    } } }, signal);
     const bridge = await adapters.createNativeToolBridge({ port: driver.tools, bridge: entry.bridge, limits: runtime.bridgeLimits,
       correlationKind: entry.agent.transport.kind === 'claude-mcp' ? 'claude-tool-use' : 'codex-mcp', signal });
     try { expect(await driver.run(bridge, signal)).toMatchObject({ termination: 'confirmed', status: 'completed', text: 'retained-worker-answer' }); }
     finally { await bridge.close(); await driver.close(); }
     expect(measurement.result()).toMatchObject({ approximate: true, source: 'proc-tree', peakKind: 'sampled' });
     expect(measurement.result().userCpuUsec).toBeGreaterThan(0);
+    expect(measurement.result().userCpuUsec).toBeGreaterThanOrEqual(sampledUser);
+    expect(measurement.result().systemCpuUsec).toBeGreaterThanOrEqual(sampledSystem);
     expect(measurement.result().peakMemoryBytes).toBeGreaterThan(0);
     // N0 producer: one count-only observation (all N built-in plugins, no paid fact) precedes session.ended; Codex reports none.
     const claude = entry.agent.transport.kind === 'claude-mcp', counted = { schemaVersion: 1, cliVersion: '9.1.0', builtinPlugins: { names: [], omitted: builtinPlugins.length } };

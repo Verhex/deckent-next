@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defineConfiguredAgent, defineConfiguredSkill, enrolConfiguredSigner, inspectConfiguredAgentStats, prepareConfiguredCatalogAggregation } from '#composition/core/agent-catalog/index.js';
-import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, readAgentResourceReceipts } from '#adapters/core/sqlite-ledger/index.js';
 import { readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
 import { aiAuthorityFloor, encodeDeckentJson, type DeckentMetrics, type JsonValue } from '#domain/index.js';
 import { skillContentDigest } from '#engine/index.js';
@@ -98,7 +98,7 @@ describe('agents stats read', () => {
       stats: { decided: 5, n: 4, successes: 3, wilson: { lowerMicro: 300636, upperMicro: 954414 }, unattributable: { infra: 1 }, perModel: [{ maker: 'unknown', tier: 'unknown', n: 4 }] },
       baseline: { n: 3, successes: 2 }, skills: [{ skillId: 'invoice-match', stats: { n: 6, successes: 4 } }] });
     expect(view.workClasses).toMatchObject([{ workClass: 'feature', stats: { n: 7, successes: 5 } }]);
-    expect(view.agents[0]?.resourceUse).toMatchObject({ approximate: true, partial: true, attemptsWithReceipt: 2, cpuUsec: 3200000, durationMs: 5000, peakMemoryBytes: 60000000 });
+    expect(view.agents[0]?.resourceUse).toMatchObject({ approximate: true, partial: true, revision: 1, incomplete: false, attemptsWithReceipt: 2, cpuUsec: 3200000, durationMs: 5000, peakMemoryBytes: 60000000 });
     expect(await readFile(f.ledger)).toEqual(before);
     const configPath = join(f.project, '.deckent', 'config.json');
     const config = JSON.parse(await readFile(configPath, 'utf8')) as object;
@@ -111,6 +111,22 @@ describe('agents stats read', () => {
     try { db.exec("UPDATE attempt_resource_receipts SET conflicted=1 WHERE attempt_id='local-cpu-1'"); } finally { db.close(); }
     const updated = await inspectConfiguredAgentStats(f.project, { schemaVersion: 1, scopeId: 'scope', agentId: 'invoice-auditor' }, f.options);
     expect(updated.agents[0]?.resourceUse).toMatchObject({ conflicted: 1, cpuUsec: 2100000, breakdown: { tools: { commands: 1 } } });
+    const next = agentCommand('invoice-auditor', 'a3', 'finance-lead');
+    await defineConfiguredAgent(f.project, { ...next, expectedRevision: 1, content: { ...next.content, name: 'Invoice review' } }, f.options, person);
+    const revised = await inspectConfiguredAgentStats(f.project, { schemaVersion: 1, scopeId: 'scope', agentId: 'invoice-auditor' }, f.options);
+    expect(revised.agents[0]?.revision).toBe(2);
+    expect.soft(revised.agents[0]?.resourceUse).toBeUndefined();
+    const page = new DatabaseSync(f.ledger);
+    try {
+      page.exec("UPDATE attempt_resource_receipts SET ended_at_ms=1");
+      const read = (budget: number) => readAgentResourceReceipts(page, 'scope', 'invoice-auditor', 1, 0, 2, 2, budget,
+        async id => id.attemptId !== 'hidden-cpu');
+      const full = await read(4);
+      expect(full).toMatchObject({ incomplete: false, receipts: [{ userCpuUsec: 1000000 }, { userCpuUsec: 2000000 }] });
+      expect(await read(2)).toMatchObject({ incomplete: true, receipts: [{ userCpuUsec: 1000000 }] });
+      page.exec("DELETE FROM attempt_resource_receipts WHERE attempt_id='hidden-cpu'");
+      expect(await read(4)).toEqual(full);
+    } finally { page.close(); }
   });
   it('a manager shows the team total of its reports (read-time sum, Wilson on the sum)', async () => {
     const f = await fixture(); await catalog(f); seed(f.ledger, ...work);

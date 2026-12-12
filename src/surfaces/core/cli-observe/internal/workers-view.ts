@@ -1,6 +1,6 @@
 import { t, type Locale } from '#platform/index.js';
 import { resolveWorkerUsage, workerKind, type WorkerKind, type WorkerObservation, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
-import { displayId, formatAgo, formatResourceBreakdown, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
+import { displayId, formatAgo, formatResourceBreakdown, formatResourceGaps, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
 const MICROSECONDS_PER_MILLISECOND = 1000;
 
 /** The newest instant this worker was heard from: its heartbeat, else its last resource sample, else its last reported event. */
@@ -82,7 +82,10 @@ export function renderWorkersView(input: WorkersViewInput): string {
     const scope = report.scopeId;
     for (const worker of shown) {
       const receipt = worker.resources?.receipt, source = receipt ? receipt.source : worker.resources?.latest?.source;
-      if (!receipt?.conflicted && receipt?.breakdown) lines.push(displayId(worker.taskId, taskIds) + ' · ' + formatResourceBreakdown(receipt.breakdown, locale));
+      if (receipt && !receipt.conflicted) {
+        const detail = [formatResourceGaps(receipt, locale), receipt.breakdown && formatResourceBreakdown(receipt.breakdown, locale)].filter(Boolean).join(' · ');
+        if (detail) lines.push(displayId(worker.taskId, taskIds) + ' · ' + detail);
+      }
       if (source === 'cgroup-v2' || source === 'mixed') lines.push(t('resource.source.cgroup', {}, locale));
       const kind = kinds.get(worker), run = worker.identity?.runId;
       if (kind === 'lost') lines.push(t('cli.workers.action.lost', { task: displayId(worker.taskId, taskIds),

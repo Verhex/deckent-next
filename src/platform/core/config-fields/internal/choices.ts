@@ -29,6 +29,7 @@ export const CONFIG_VALUE_CHOICES: Readonly<Record<string, ConfigChoiceDeclarati
   'resourceObservation.provisional': { kind: 'schema' },
   'resourceObservation.enabled': { kind: 'schema' },
   'resourceObservation.fileName': { kind: 'hidden' },
+  'resourceObservation.toolFirstSampleMs': { kind: 'numeric', unit: 'ms', step: 50, presets: [100, 250, 500, 1000] },
   'resourceObservation.intervalMs': { kind: 'numeric', unit: 'ms', step: 1000, presets: [1000, 5000, 15000, 60000, 86400000] },
   'resourceObservation.timeoutMs': { kind: 'numeric', unit: 'ms', step: 1000, presets: [1000, 5000, 15000, 60000, 86400000] },
   'resourceObservation.retentionMs': { kind: 'numeric', unit: 'ms', step: 1000, presets: [1000, 5000, 15000, 60000, 86400000] },

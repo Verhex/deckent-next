@@ -1,20 +1,18 @@
+import { channel } from 'node:diagnostics_channel';
 import { readFileSync } from 'node:fs';
 import { opendir } from 'node:fs/promises';
 import { prepareProcessCgroup, processUserServiceGroup, readLinuxAccounting } from './process-cgroup.js';
-
 export interface ProcessMeasurementOptions {
-  readonly intervalMs: number; readonly maxReadBytes: number; readonly maxProcesses: number;
+  readonly intervalMs: number; readonly toolFirstSampleMs?: number; readonly maxReadBytes: number; readonly maxProcesses: number;
   readonly maxConcurrentReads?: number; readonly timeoutMs?: number; readonly userServiceUnit?: string;
 }
-
 export interface ProcessMeasurementReceipt {
   readonly schemaVersion: 1; readonly approximate: true; readonly source: 'proc-tree' | 'cgroup-v2' | null;
   readonly userCpuUsec: number | null; readonly systemCpuUsec: number | null;
   readonly peakMemoryBytes: number | null; readonly peakKind: 'sampled' | 'kernel' | null;
   readonly durationMs: number | null; readonly tailGapMs?: number;
 }
-
-interface Ticks { readonly ppid: number; readonly group: number; readonly start: number; readonly user: number; readonly system: number }
+interface Ticks { readonly waitedUser: number; readonly waitedSystem: number; readonly ppid: number; readonly group: number; readonly start: number; readonly user: number; readonly system: number }
 type Cgroup = NonNullable<Awaited<ReturnType<typeof prepareProcessCgroup>>>;
 type GroupCounters = Awaited<ReturnType<Cgroup['sample']>>;
 const positive = (text: string) => /^[1-9]\d*$/u.test(text) && Number.isSafeInteger(Number(text));
@@ -26,12 +24,11 @@ function procTicks(raw: string): Ticks | null {
   const fields = raw.slice(end + 2).trimEnd().split(' ');
   const [ppid, group, start, user, system, waitedUser, waitedSystem] = [1, 2, 19, 11, 12, 13, 14].map(index => Number(fields[index]));
   if ([ppid, group, start, user, system, waitedUser, waitedSystem].some(value => !Number.isSafeInteger(value) || value! < 0)) return null;
-  return { ppid: ppid!, group: group!, start: start!, user: user! + waitedUser!, system: system! + waitedSystem! };
+  return { waitedUser: waitedUser!, waitedSystem: waitedSystem!, ppid: ppid!, group: group!, start: start!, user: user! + waitedUser!, system: system! + waitedSystem! };
 }
 function rootTicks(pid: number): Ticks | null {
   try { return procTicks(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return null; }
 }
-
 /** Linux process IDs originate from the runner or the selected parent's kernel children list.
  * The sampler reads accounting and ancestry only and never enumerates unrelated processes. */
 async function readTree(root: number, incarnation: number, bounds: ProcessMeasurementOptions, signal: AbortSignal) {
@@ -57,8 +54,7 @@ async function readTree(root: number, incarnation: number, bounds: ProcessMeasur
     const directory = `/proc/${pid}`, raw = await read(`${directory}/stat`), before = raw ? procTicks(raw) : null;
     if (!before || (parent === null ? before.start !== incarnation || before.group !== root : before.ppid !== parent)) {
       if (parent === null) return null;
-      complete = false;
-      continue;
+      complete = false; continue;
     }
     const status = await read(`${directory}/status`);
     const memory = /^VmRSS:\s+(\d+) kB$/mu.exec(status ?? '');
@@ -89,10 +85,35 @@ async function readTree(root: number, incarnation: number, bounds: ProcessMeasur
   const end = await read(`/proc/${root}/stat`), final = end ? procTicks(end) : null;
   return final?.start === incarnation && final.group === root ? { userTicks, systemTicks, rss: complete && Number.isSafeInteger(rss) ? rss : null } : null;
 }
-
+// The service's waited counters are cumulative across children. Only take a
+// delta for a sole child, abandoning it on any overlapping spawn. Never split
+// shared counters among concurrent attempts or add a delta to a tree sample.
+function exclusiveWait(pid: number, maxBytes: number) {
+  try {
+    const children = readFileSync('/proc/thread-self/children', 'utf8');
+    if (children.length > maxBytes || children.trim() !== String(pid)) return;
+    const before = rootTicks(process.pid), events = channel('child_process');
+    if (!before) return;
+    let exclusive = true;
+    const overlap = () => { exclusive = false; };
+    events.subscribe(overlap);
+    return () => {
+      events.unsubscribe(overlap);
+      const after = exclusive && rootTicks(process.pid);
+      if (!after) return;
+      return [after.waitedUser - before.waitedUser, after.waitedSystem - before.waitedSystem] as const;
+    };
+  } catch { return; }
+}
 /** A single runner's measurement. In-flight reads are cooperative and never delay worker closure. */
 export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
   const stop = new AbortController();
+  let waited: ReturnType<typeof exclusiveWait>;
+  let terminalCpu = false;
+  const settleCpu = (userUsec: number, systemUsec: number) => {
+    if (joined || ![userUsec, systemUsec].every(n => n >= 0 && Number.isSafeInteger(n))) return;
+    user = userUsec; system = systemUsec; terminalCpu = true;
+  };
   let lastRead: number | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let started: number | null = null, finished: number | null = null, current: number | null = null, peak: number | null = null;
@@ -100,12 +121,10 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
   let group: Cgroup | null = null;
   let joined = false, observedAtMs: number | null = null;
   let grouped: GroupCounters = null;
-  const sampleGroup = async (terminal: boolean) => {
-    try { return await group?.sample(terminal) ?? null; } catch { return null; }
-  };
+  const sampleGroup = async (terminal: boolean) => group?.sample(terminal).catch(() => null) ?? null;
   const record = (source: ProcessMeasurementReceipt['source']): ProcessMeasurementReceipt => ({
     schemaVersion: 1, approximate: true, source, userCpuUsec: user, systemCpuUsec: system, peakMemoryBytes: peak,
-    ...(source === 'proc-tree' && finished !== null && lastRead !== null ? { tailGapMs: Math.ceil(finished - lastRead) } : {}),
+    ...(!terminalCpu && !joined && finished !== null && started !== null ? { tailGapMs: Math.ceil(finished - (lastRead ?? started)) } : {}),
     peakKind: peak === null ? null : 'sampled', durationMs: started === null || finished === null ? null : Math.round(finished - started),
   });
   const result = () => {
@@ -121,15 +140,21 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
       if (path) group = await prepareProcessCgroup(path, bounds.maxReadBytes);
       return group?.membership.fd ?? null;
     },
-    joinedCgroup() {
-      joined = true;
-      current = peak = user = system = observedAtMs = lastRead = null;
+    joinedCgroup() { joined = true; current = peak = user = system = observedAtMs = lastRead = null; },
+    settleCpu,
+    exited() {
+      const ticks = waited?.(); waited = undefined;
+      // A launcher may not reap every sampled descendant. Never erase observed CPU or claim the tail in that case.
+      if (!ticks || !(ticks[0] || ticks[1])) return;
+      const endUser = toUsec(ticks[0]), endSystem = toUsec(ticks[1]);
+      if (endUser >= (user ?? 0) && endSystem >= (system ?? 0)) settleCpu(endUser, endSystem);
     },
-    start(pid: number) {
+    start(pid: number, tool = false) {
       if (started !== null || stop.signal.aborted || process.platform !== 'linux') return;
       started = performance.now();
       const root = rootTicks(pid);
       if (!root || root.group !== pid || root.ppid !== process.pid) return;
+      if (!tool) waited = exclusiveWait(pid, bounds.maxReadBytes);
       const tick = async () => {
         const schedule = () => {
           if (!stop.signal.aborted) { timer = setTimeout(() => { void tick(); }, bounds.intervalMs); timer.unref(); }
@@ -145,7 +170,7 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
           const reading = bounds.timeoutMs === undefined ? stop.signal : AbortSignal.any([stop.signal, AbortSignal.timeout(bounds.timeoutMs)]);
           const readingAt = performance.now();
           const sample = await readTree(pid, root.start, bounds, reading);
-          if (!sample || stop.signal.aborted || joined) return;
+          if (!sample || stop.signal.aborted || joined || terminalCpu) return;
           // Keep only cumulative high-water marks across reaping races. No lifetime PID budget.
           lastRead = readingAt;
           if (Number.isSafeInteger(toUsec(sample.userTicks))) user = Math.max(user ?? 0, toUsec(sample.userTicks));
@@ -156,11 +181,12 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
         } catch { current = null; }
         finally { activeSamples--; schedule(); }
       };
-      timer = setTimeout(() => { void tick(); }, bounds.intervalMs); timer.unref();
+      const delay = tool ? Math.min(bounds.toolFirstSampleMs ?? bounds.intervalMs, bounds.intervalMs) : bounds.intervalMs;
+      timer = setTimeout(() => { void tick(); }, delay); timer.unref();
     },
     async finish() {
-      stop.abort();
-      clearTimeout(timer);
+      waited?.(); waited = undefined;
+      stop.abort(); clearTimeout(timer);
       if (started !== null) finished ??= performance.now();
       if (group) {
         let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -173,9 +199,7 @@ export function createProcessMeasurement(bounds: ProcessMeasurementOptions) {
         } finally { clearTimeout(deadline); }
       }
     },
-    sample() {
-      return { ...result(), currentMemoryBytes: grouped?.currentMemoryBytes ?? (joined ? null : current), observedAtMs };
-    },
+    sample() { return { ...result(), currentMemoryBytes: grouped?.currentMemoryBytes ?? (joined ? null : current), observedAtMs }; },
     result,
   };
 }

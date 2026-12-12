@@ -1,4 +1,4 @@
-type Measurements = Readonly<{ userCpuUsec: number | null; systemCpuUsec: number | null; durationMs: number | null; peakMemoryBytes: number | null }>;
+type Measurements = Readonly<{ tailGapMs?: number | undefined; userCpuUsec: number | null; systemCpuUsec: number | null; durationMs: number | null; peakMemoryBytes: number | null }>;
 export type ResourceUse = Measurements & Readonly<{ conflicted?: true; source: string | null;
   breakdown?: Readonly<{ model: Measurements; tools: Measurements & Readonly<{ commands: number; edits: number; unmeasured: number; pending: number }> }> | undefined }>;
 
@@ -18,11 +18,13 @@ function subtotal(receipts: readonly Measurements[]) {
   return Object.freeze({ measuredAttempts: Object.freeze(count),
     cpuUsec: bounded(totals.cpuUsec), durationMs: bounded(totals.durationMs), peakMemoryBytes: bounded(totals.peakMemoryBytes) });
 }
-export function agentResourceTotals(receipts: readonly ResourceUse[], sinceMs: number, throughMs: number) {
+export function agentResourceTotals(receipts: readonly ResourceUse[], sinceMs: number, throughMs: number, revision: number, incomplete: boolean) {
   const accepted = receipts.filter(row => !row.conflicted);
   const parts = accepted.flatMap(row => row.breakdown ? [row.breakdown] : []);
   const tools = parts.map(row => row.tools);
-  return Object.freeze({ schemaVersion: 1 as const, approximate: true as const, partial: true as const, sinceMs, throughMs,
+  return Object.freeze({ schemaVersion: 1 as const, approximate: true as const, partial: true as const, revision, incomplete, sinceMs, throughMs,
+    tailGapMs: accepted.reduce<number | null>((gap, row) => row.tailGapMs === undefined ? gap : (gap ?? 0) + row.tailGapMs, null),
+    missingModelCpu: parts.filter(({ model }) => model.userCpuUsec === null || model.systemCpuUsec === null).length,
     attemptsWithReceipt: receipts.length, conflicted: receipts.length - accepted.length, ...subtotal(accepted),
     cgroup: accepted.some(row => row.source === 'cgroup-v2' || row.source === 'mixed'),
     ...(parts.length ? { breakdown: { model: subtotal(parts.map(row => row.model)), tools: { ...subtotal(tools),

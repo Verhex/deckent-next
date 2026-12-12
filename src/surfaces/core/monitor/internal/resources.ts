@@ -1,6 +1,6 @@
 import { t, type Locale } from '#platform/index.js';
 import type { ResourceView } from '#engine/index.js';
-import { formatResourceBreakdown, formatBytes, formatClock, formatDecimal, formatDuration } from '#surfaces/core/cli-human/index.js';
+import { formatResourceBreakdown, formatResourceGaps, formatBytes, formatClock, formatDecimal, formatDuration } from '#surfaces/core/cli-human/index.js';
 import UNITS from './units.json' with { type: 'json' };
 const MS_PER_SECOND = UNITS.msPerSecond;
 function resourceWords(locale: Locale) {
@@ -27,7 +27,8 @@ export function renderResourceLine(view: ResourceView | undefined, locale: Local
       source: source === 'mixed' ? [t('resource.source.proc', {}, locale), t('resource.source.cgroup', {}, locale)].join(' + ')
         : source === 'cgroup-v2' ? t('resource.source.cgroup', {}, locale) : source === 'proc-tree' ? t('resource.source.proc', {}, locale) : missing,
     }, locale);
-    return view.receipt.breakdown ? summary + ' · ' + formatResourceBreakdown(view.receipt.breakdown, locale) : summary;
+    return [summary, formatResourceGaps(view.receipt, locale), view.receipt.breakdown && formatResourceBreakdown(view.receipt.breakdown, locale)]
+      .filter(Boolean).join(' · ');
   }
   const words = resourceWords(locale), latest = view.latest;
   if (!latest && view.sampleCount === 0) return t('resource.none', { reason: view.reason ? words.reasons[view.reason] : words.states[view.state], trimmed: trimmedText(view, locale) }, locale);
