@@ -643,6 +643,10 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
       ...unit('surfaces', 'core', 'cli-identity', 'extra', "export const cmd = 'distribute';"),
       ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'identity', children: [action('distribute')] }];"),
       'src/engine/core/a/internal/more.json': '{"tier":"team"}',
+      'src/engine/core/a/internal/plain.ts': 'export const features = { teamAdmin: true, verifyLicense() {} };',
+      'src/engine/core/a/internal/quoted.ts': "export const features = { 'teamAdmin': true, 'verifyLicense'() {} };",
+      'src/engine/core/a/internal/computed.ts': "export const features = { ['teamAdmin']: true, ['verifyLicense']() {} };",
+      'src/engine/core/a/internal/features.json': '{"features":{"teamAdmin":true,"verifyLicense":true}}',
     }, true, false, {}, arch => { arch.guards.paidHold.allow = ['core:enterprise', 'enterprise:extra']; }));
     expect(paid.code).toBe(1);
     for (const signal of ['paid profile core:team', 'paid profile enterprise:extra', 'team-admin', 'verifyLicense', 'more.json', 'paid literal enterprise',
@@ -651,6 +655,9 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
       'paid feature LicenseKey', 'paid feature parseLicense', 'paid feature isLicensed', 'paid feature LICENSE_FILE',
       'outside frozen membership', 'stale paidHold.allow entry: core:enterprise']) expect(paid.out).toContain(signal);
 
+    for (const file of ['plain.ts', 'quoted.ts', 'computed.ts', 'features.json']) {
+      for (const key of ['teamAdmin', 'verifyLicense']) expect.soft(paid.out).toContain(`${file} — paid feature ${key}`);
+    }
     const one = await fixture({ ...clean, [registry]: '{"profiles":[{"id":"core:team"}]}' }, true, false, {},
       arch => { arch.guards.paidHold.allow = ['core:team']; });
     const shrunk = await lint(one);
@@ -660,6 +667,10 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
 
     const git = (...args: string[]) => run('git', args, { cwd: one });
     await git('init', '--quiet');
+    await writeFile(join(one, registry), '{"profiles":[{"id":"core:team"}]}');
+    const unreadable = await lint(one); // Full repository with no HEAD yet.
+    expect.soft(unreadable.code, unreadable.out).toBe(1);
+    expect.soft(unreadable.out).toContain('[paid-hold] arch.json — Git history unavailable');
     const config = JSON.parse(await readFile(join(one, 'arch.json'), 'utf8'));
     const commitProfiles = async (ids: string[]) => {
       config.guards.paidHold.allow = ids;
@@ -677,10 +688,16 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect(restored.out).toContain('retired paidHold.allow entry: core:enterprise');
 
     await writeFile(join(one, '.git/shallow'), (await git('rev-parse', 'HEAD')).stdout);
-    expect((await lint(one)).out).toContain('[paid-hold] arch.json — shallow Git history');
+    const shallow = await lint(one);
+    expect(shallow.code, shallow.out).toBe(0);
+    expect(shallow.out).toContain('[paid-hold] arch.json — shallow Git history');
 
     const schema = await lint(await fixture({ [registry]: '{"profiles":[{"id":"core:solo"},{"id":"core:custom"}]}',
       ...unit('surfaces', 'core', 'cli-kit', 'command-catalog', "export const cmds = [{ name: 'other', children: [action('distribute')] }];"),
+      ...unit('engine', 'core', 'beuser-contract', 'arrange', "export const reasons = ['enterprise-only', 'teamAdmin', 'verifyLicense'];"),
+      'src/platform/core/i18n/locales/en/cli.json': '{"beuser.report.unarranged.enterprise-only":"Enterprise only"}',
+      'src/platform/core/i18n/locales/tr/cli.json': '{"beuser.report.unarranged.enterprise-only":"Yalnızca Enterprise"}',
+      ...unit('surfaces', 'core', 'cli-beuser', 'report', "const unarranged = { 'enterprise-only': t('beuser.report.unarranged.enterprise-only', {}, locale) };"),
       ...unit('domain', 'core', 'adapter-registry', 'manifest',
         "export const moduleTierSchema = z.enum(['core', 'team', 'enterprise', 'custom']); // TEAM_PROFILE and isTeamInstallation\nexport const cmd = 'distribute';\n") }));
     expect(schema.code, schema.out).toBe(0);

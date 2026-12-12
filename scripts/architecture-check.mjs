@@ -811,8 +811,10 @@ function lintPaidHold() {
   // A retired site cannot return with its waiver. Archives still enforce the frozen sites above.
   if (remaining.size && existsSync(join(ROOT, '.git'))) {
     const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    let shallow = false;
     try {
-      if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
+      shallow = git(['rev-parse', '--is-shallow-repository']) === 'true';
+      if (shallow) {
         warn('paid-hold', 'arch.json', 'shallow Git history: only available first-parent versions checked; historical shrink is not proven');
       }
       const revisions = git(['log', '--first-parent', '--format=%H', '-G', 'paidHold|core:(team|enterprise)|identity distribute:', 'HEAD', '--', 'arch.json']);
@@ -822,7 +824,7 @@ function lintPaidHold() {
         for (const id of remaining) if (!prior.allow.includes(id)) reject('arch.json', `retired paidHold.allow entry: ${id} absent at ${revision}`);
       }
     } catch {
-      warn('paid-hold', 'arch.json', 'Git history unavailable; only frozen membership and current sites checked');
+      if (!shallow) reject('arch.json', 'Git history unavailable; cannot verify retired entries');
     }
   }
   const tierSchema = node => {
@@ -835,6 +837,17 @@ function lintPaidHold() {
   const paidName = name => /team|enterprise/i.test(name) && name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
     .split(/[^a-z0-9]+/i).some(part => /^(?:teams?|enterprise)$/i.test(part));
+  const quotedKey = (path, node) => {
+    if (!ts.isStringLiteralLike(node)) return false;
+    const key = ts.isComputedPropertyName(node.parent) ? node.parent : node;
+    const member = key.parent;
+    if (member.name !== key || !(ts.isPropertyAssignment(member) || ts.isMethodDeclaration(member))) return false;
+    // BEUSER translates an unreachable reason here, not a feature flag.
+    return !(path === 'src/surfaces/core/cli-beuser/internal/report.ts' && node.text === 'enterprise-only'
+      && ts.isPropertyAssignment(member) && ts.isCallExpression(member.initializer)
+      && member.initializer.expression.getText() === 't'
+      && member.initializer.arguments[0]?.text === 'beuser.report.unarranged.enterprise-only');
+  };
   const identityCommand = (path, node) => {
     if (path.includes('/cli-identity/')) return true;
     if (path !== frozen.get('identity distribute:catalog')) return false;
@@ -850,7 +863,7 @@ function lintPaidHold() {
     if (paidName(path)) reject(path, 'paid module in Core');
     const source = program.getSourceFile(file) ?? ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
     function visit(node) {
-      if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) && (paidName(node.text)
+      if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || quotedKey(path, node)) && (paidName(node.text)
         || /^(?:(?:verify|validate|check|parse)License|license(?:Verifier|Validator|Check|Key|_)|isLicensed)/i.test(node.text))) {
         reject(path, `paid feature ${node.text}`);
       }
