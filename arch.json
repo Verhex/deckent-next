@@ -7000,6 +7000,15 @@
         ".agents/"
       ]
     },
+    "paidHold": {
+      "allow": [
+        "core:team",
+        "core:enterprise",
+        "identity distribute:catalog",
+        "identity distribute:dispatch",
+        "identity distribute:apply"
+      ]
+    },
     "hostWords": {
       "patterns": [
         "dogfood",

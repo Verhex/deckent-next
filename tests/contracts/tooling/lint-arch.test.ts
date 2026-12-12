@@ -54,7 +54,8 @@ async function fixture(files: Record<string, string>, tiersEnforce = true, impor
     arch.units[from]!.dependencies = [...dependencies].sort();
   }
   // Shrink-only repository debt (allowlists, caps, frozen lists) describes the real tree, not a fixture: start every fixture from zero.
-  const guards = (arch as unknown as { guards: { hostWords: { allow: unknown[] }; hostPaths: { allow: unknown[] }; childEnv: { allow: unknown[] }; catalogRead: { allow: unknown[] }; parentPrefix: { allow: unknown[] }; errorClassification: { allow: unknown[] }; vendorSlugCaps: Record<string, number>; effectFlows: { frozen: string[] } } }).guards;
+  const guards = (arch as unknown as { guards: { paidHold: { allow: string[] }; hostWords: { allow: unknown[] }; hostPaths: { allow: unknown[] }; childEnv: { allow: unknown[] }; catalogRead: { allow: unknown[] }; parentPrefix: { allow: unknown[] }; errorClassification: { allow: unknown[] }; vendorSlugCaps: Record<string, number>; effectFlows: { frozen: string[] } } }).guards;
+  guards.paidHold = { allow: [] };
   guards.hostWords.allow = []; guards.hostPaths.allow = []; guards.childEnv.allow = []; guards.catalogRead.allow = []; guards.parentPrefix.allow = []; guards.errorClassification.allow = []; guards.vendorSlugCaps = {}; guards.effectFlows.frozen = [];
   delete (guards as { publicExtensions?: unknown }).publicExtensions; // names the real tree's entry, registrations and overlay fixture
   (arch as unknown as { literals: { allowUnits: unknown[] } }).literals.allowUnits = [];
@@ -630,6 +631,29 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect(red.out).toContain('[tier-direction] src/adapters/core/c — core unit depends on enterprise unit src/engine/enterprise/up');
     const green = await lint(await fixture(files('enterprise')));
     expect(green.out).not.toContain('[tier-direction]');
+    expect(green.out).toContain('[paid-hold] src/engine/enterprise/up');
+
+    const registry = 'src/domain/core/identity-profile/internal/registry.json';
+    const paid = await lint(await fixture({ ...clean,
+      [registry]: JSON.stringify({ profiles: [{ id: 'core:team' }, { id: 'enterprise:extra' }] }),
+      ...unit('engine', 'core', 'team-admin', 'x', 'export const x = 1;'),
+      ...unit('engine', 'core', 'b', 'x', "export const edition = 'enterprise'; export function verifyLicense() {} export const cmd = 'distribute';"),
+      'src/engine/core/a/internal/more.json': '{"tier":"team"}',
+    }, true, false, {}, arch => { arch.guards.paidHold.allow = ['core:enterprise', 'enterprise:extra']; }));
+    expect(paid.code).toBe(1);
+    for (const signal of ['paid profile core:team', 'paid profile enterprise:extra', 'team-admin', 'verifyLicense', 'more.json', 'paid literal enterprise', 'paid command identity distribute',
+      'outside frozen membership', 'stale paidHold.allow entry: core:enterprise']) expect(paid.out).toContain(signal);
+
+    const one = await fixture({ ...clean, [registry]: '{"profiles":[{"id":"core:team"}]}' }, true, false, {},
+      arch => { arch.guards.paidHold.allow = ['core:team']; });
+    const shrunk = await lint(one);
+    expect(shrunk.code, shrunk.out).toBe(0);
+    await writeFile(join(one, registry), '{"profiles":[{"id":"core:team"},{"id":"core:team"}]}');
+    expect((await lint(one)).out).toContain(`[paid-hold] ${registry} — paid profile core:team`);
+
+    const schema = await lint(await fixture(unit('domain', 'core', 'adapter-registry', 'manifest',
+      "export const moduleTierSchema = z.enum(['core', 'team', 'enterprise', 'custom']); // Team and Enterprise\n")));
+    expect(schema.code, schema.out).toBe(0);
   });
 
   it('G-l: a tier with its own budget does not consume the package budget; its own budget is enforced', async () => {

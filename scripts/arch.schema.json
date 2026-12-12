@@ -274,10 +274,11 @@
     },
     "guards": {
       "type": "object",
-      "description": "Shrink-only structural guards (ARCH-GUARDS): outsideSrcImports, testHostImports, hostWords, optional hostPaths (G-d2), vendorSlugCaps, effectFlows.",
+      "description": "Shrink-only structural guards (ARCH-GUARDS): outsideSrcImports, testHostImports, paidHold, hostWords, optional hostPaths (G-d2), vendorSlugCaps, effectFlows.",
       "required": [
         "outsideSrcImports",
         "testHostImports",
+        "paidHold",
         "hostWords",
         "vendorSlugCaps",
         "effectFlows"
