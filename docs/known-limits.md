@@ -1746,8 +1746,26 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   that stopped before any effect (up to `targetQueue.requeueMax`, default 2) and re-attempt once on a conflict. `/do` has no
   option for it yet; an AI (MCP) proposer can never carry one (MCP `propose_run` does not accept the field), and an AI-proposed plan cannot get one through your approval yet.
   A re-attempt Run's own tickets are not re-queued. The service reads the intent Runs once per queue lease.
-- **A worker's resource use is measured in bounded local traces only.** `run inspect` shows a per-Run cost report from bounded traces
-  and `deckent agents stats` shows acceptance statistics; neither is a measured quality score.
+- **Local native worker accounting is approximate.** On Linux (including WSL2) it can use a delegated cgroup v2 per attempt or
+  sample the worker's own process tree. Sampling can miss short-lived children and can count shared memory more than once.
+  Another process under the same operating-system user can potentially contaminate the measurement. Disk I/O is omitted when
+  its accounting scope is unknown. These receipts are for observation only. Billing, quota and acceptance use their own records.
+  Exact accounting with a separate supervisor identity is tracked as R1b.
+  The cgroup path requires a user service manually configured with `Delegate=yes`. It is unverified on a real service.
+  The model CLI and managed shell commands are measured separately. In-process file edits contribute elapsed time only.
+  CPU is the measured subtotal, memory the highest individual peak and attempt duration the elapsed wall time.
+  On Linux, managed commands report waited CPU time through a private channel at exit. Memory still needs a sample
+  (first tool sample after up to 250 ms by default, set by `resourceObservation.toolFirstSampleMs`). The waiting parent is excluded.
+  If a command leaves group members running or its waited counters are lower than a sample, the receipt retains the
+  observed CPU and reports the unsampled tail. Native attempts default to 1 second (`resourceObservation.attemptSampleIntervalMs`).
+  Docker and trace collection default to 5 seconds (`resourceObservation.intervalMs`).
+  Model CPU can include the final parent counter delta only when attributable to one child.
+  With overlapping processes, sampling can leave a gap. Summaries show the uncovered time and missing model CPU.
+  Agent subtotals cover authorized receipts for the displayed revision. An incomplete window marks an exhausted scan budget.
+  `resourceObservation.enabled` controls both native and Docker observation.
+  After any post-upgrade durable write or external effect, keep the current ledger and set `resourceObservation.enabled` to
+  `false` to stop collecting. A pre-upgrade backup is usable only while admissions stayed closed and the absence of such writes
+  and effects can be proved.
 - **The ledger is one local SQLite file shared by every process.** Writes are serialized; a write that waits longer than
   `storage.sqlite.busyTimeoutMs` (default 5 seconds) is refused with `ATTEMPT_STORE_BUSY` and nothing is written. A write that fails
   at its commit may have been written, so it is refused with `ATTEMPT_STORE_OUTCOME_UNKNOWN` instead. *Workaround:* retry the same

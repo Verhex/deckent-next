@@ -14,6 +14,9 @@ it('keeps absent tariff, local usage and human/rollback evidence unknown, with n
     quality: { interventionCount: null, rollbackCount: null, reworkCount: null, followup: 'unknown' } });
   const report = summarizeWorkCosts({ scopeId: 's', runId: 'r', runRevision: 1, observedAtMs: 100, withheld: 0, attempts: [cost(), cost()] });
   expect(report.attempts).toHaveLength(1); expect(report.summary).toMatchObject({ acceptedTasks: 1, measuredCpuSeconds: 2, sampledCpuSecondsPerAcceptedTask: 2, measuredApiUsdNanos: null });
+  const approximate = projectAttemptWorkCost(run(), identity, { ...resources, approximate: true }, null, undefined, undefined, null);
+  expect(approximate).toMatchObject({ axes: { cpuSeconds: null, sampledPeakBytes: null, apiMoney: null }, sampleCount: 0 });
+  expect(approximate.acceptance).toEqual(cost().acceptance);
 });
 it('rejects duplicate conflicting evidence and another scope/attempt; no accepted denominator means unknown unit cost', () => {
   const row = cost(); expect(() => summarizeWorkCosts({ scopeId: 's', runId: 'r', runRevision: 1, observedAtMs: 100, withheld: 0, attempts: [row, { ...row, axes: { ...row.axes, cpuSeconds: 4 } }] })).toThrow('WORK_COST_REPLAY_CONFLICT');

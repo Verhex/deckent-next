@@ -3,6 +3,7 @@ import { artifactReceiptSchema, type ArtifactReceipt } from '#capabilities/index
 import { z } from 'zod';
 import { identitySchema, counterSchema, processExitCauseShape, isValidExitCause, type AttemptIdentity, type VerifiedPrincipal } from '#domain/index.js';
 import { workerIncarnationSchema, sandboxRequestSchema, supervisorProfileSchema, containerEvidenceSchema } from '#engine/core/supervisor/index.js';
+import type { ExecutionSupervisor } from '#engine/core/supervisor/index.js';
 const claimObject = z.strictObject({ request: sandboxRequestSchema, owner: identitySchema });
 export const dispatchClaimSchema = claimObject.readonly();
 /** R3: why the supervisor stopped waiting (additive; older records omit it and read as null). `inactivity`: the host watchdog aborted a silent
@@ -62,7 +63,7 @@ export interface DispatchStore {
   readDispatch(request: DispatchClaim['request']): Promise<DispatchRecord | null>;
   claimDispatch(claim: DispatchAdmission): Promise<Readonly<{ acquired: boolean; record: DispatchRecord }>>;
   grantLaunch(input: LaunchRequest): Promise<LaunchDecision>;
-  finishDispatch(claim: DispatchClaim, terminal: DispatchTerminal): Promise<DispatchRecord>;
+  finishDispatch(claim: DispatchClaim, terminal: DispatchTerminal, resource?: Awaited<ReturnType<NonNullable<ExecutionSupervisor['readResourceReceipt']>>>): Promise<DispatchRecord>;
 }
 export class DispatchError extends CodedError {
   constructor(override readonly code: 'DISPATCH_FENCE_CONFLICT' | 'DISPATCH_FENCED' | 'DISPATCH_ARTIFACT_REQUIRED' | 'DISPATCH_CONFLICT' | 'DISPATCH_NOT_ADMITTED' | 'DISPATCH_CORRUPT' | 'DISPATCH_PROFILE_VALIDATION_REQUIRED') { super(code); this.name = 'DispatchError'; }

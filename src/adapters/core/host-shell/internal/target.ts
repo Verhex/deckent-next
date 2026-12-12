@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentToolSpec } from '#domain/index.js';
 import { EffectTargetError, type EffectApplyRequest, type EffectTarget } from '#engine/index.js';
-import type { HostShellResult } from './run.js';
+import type { HostShellRequest, HostShellResult } from './run.js';
 import { HOST_SHELL_POSTURE, hostShellRealm, type ShellRealmResolution } from './realm.js';
 
 export const HOST_SHELL_TARGET_KIND = 'host-shell';
@@ -39,7 +39,7 @@ const inputSchema = z.strictObject({ command: persistedString(z.string().min(1).
  */
 export class HostShellTarget implements EffectTarget {
   readonly kind = HOST_SHELL_TARGET_KIND;
-  constructor(private readonly cwd: string, private readonly run: { readonly timeoutMs: number; readonly extraEnv: readonly string[];
+  constructor(private readonly cwd: string, private readonly run: { readonly measure?: HostShellRequest['measure']; readonly timeoutMs: number; readonly extraEnv: readonly string[];
     readonly realm?: ShellRealmResolution; readonly fixedEnv?: Readonly<Record<string, string>>; readonly signal: AbortSignal; readonly writeFloorReadOnly?: boolean; readonly projectReadOnly?: boolean;
     readonly writeSet?: { readonly upper: string; readonly work: string }; readonly open?: boolean;
     readonly onOutput: (stream: 'stdout' | 'stderr', text: string) => void; readonly onResult: (result: HostShellResult) => void }) {}
@@ -51,7 +51,7 @@ export class HostShellTarget implements EffectTarget {
     const selection = this.run.realm ?? { ok: true, realm: hostShellRealm, marker: null, notice: null, posture: () => HOST_SHELL_POSTURE, containment: 'host' };
     if (!selection.ok) throw new EffectTargetError('EFFECT_TARGET_REJECTED');
     if (selection.notice) this.run.onOutput('stderr', `${selection.notice}\n`);
-    const result = await selection.realm.run({ command: parsed.data.command, cwd: this.cwd, timeoutMs: this.run.timeoutMs, extraEnv: this.run.extraEnv,
+    const result = await selection.realm.run({ ...(this.run.measure ? { measure: this.run.measure } : {}), command: parsed.data.command, cwd: this.cwd, timeoutMs: this.run.timeoutMs, extraEnv: this.run.extraEnv,
       ...(this.run.fixedEnv ? { fixedEnv: this.run.fixedEnv } : {}), ...(this.run.writeFloorReadOnly ? { writeFloorReadOnly: true } : {}), ...(this.run.projectReadOnly ? { projectReadOnly: true } : {}),
       ...(this.run.writeSet ? { writeSet: this.run.writeSet } : {}), ...(this.run.open ? { open: true } : {}), signal: this.run.signal, onOutput: this.run.onOutput });
     this.run.onResult(result);

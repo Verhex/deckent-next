@@ -15,14 +15,28 @@ const PID = /^[1-9][0-9]*$/;
  */
 export async function querySystemdMainPid(unit: Readonly<{ scope: 'user' | 'system'; unit: string }>, bounds: Readonly<{ timeoutMs: number; outputBytes: number }>,
   env: Readonly<Record<string, string | undefined>> = process.env, exec: SystemdQueryExec = execBounded): Promise<number | null> {
+  return queryMainPid(unit, bounds, env, exec, false);
+}
+
+/** Resource observation may create children only inside an explicitly delegated user unit. */
+export async function queryDelegatedUserServiceMainPid(unit: Parameters<typeof querySystemdMainPid>[0], bounds: Parameters<typeof querySystemdMainPid>[1],
+  env: Readonly<Record<string, string | undefined>> = process.env, exec: SystemdQueryExec = execBounded) {
+  return unit.scope === 'user' ? queryMainPid(unit, bounds, env, exec, true) : null;
+}
+
+async function queryMainPid(unit: Parameters<typeof querySystemdMainPid>[0], bounds: Parameters<typeof querySystemdMainPid>[1],
+  env: Readonly<Record<string, string | undefined>>, exec: SystemdQueryExec, delegated: boolean) {
   if (!UNIT.test(unit.unit)) return null;
   const busEnv = userBusEnvironment(env, ['PATH']); // only what reaches the manager's bus: the caller's other variables can hold credentials
   // alpha.56.1: a launcher that clears the environment (`env -i`) drops the user bus path; the user manager's standard runtime directory stands in.
   const uid = process.getuid?.();
   if (unit.scope === 'user' && busEnv['XDG_RUNTIME_DIR'] === undefined && uid !== undefined) busEnv['XDG_RUNTIME_DIR'] = `/run/user/${uid}`;
-  const answer = await exec('systemctl', [...(unit.scope === 'user' ? ['--user'] : []), 'show', '-p', 'MainPID', '--value', '--', unit.unit],
+  const properties = delegated ? ['-p', 'MainPID', '-p', 'Delegate'] : ['-p', 'MainPID', '--value'];
+  const answer = await exec('systemctl', [...(unit.scope === 'user' ? ['--user'] : []), 'show', ...properties, '--', unit.unit],
     { env: busEnv, timeout: bounds.timeoutMs, maxBuffer: bounds.outputBytes }).catch(() => null);
-  const text = answer?.trim() ?? '';
+  const lines = answer?.trim().split('\n') ?? [];
+  if (delegated && (lines.length !== 2 || !lines.includes('Delegate=yes'))) return null;
+  const text = delegated ? lines.find(line => line.startsWith('MainPID='))?.slice('MainPID='.length) ?? '' : answer?.trim() ?? '';
   const pid = PID.test(text) ? Number(text) : 0;
   return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }

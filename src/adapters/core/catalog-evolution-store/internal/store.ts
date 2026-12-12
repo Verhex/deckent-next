@@ -3,6 +3,9 @@ import { CatalogEvolutionError, encodeDeckentJson, type JsonValue } from '#domai
 import { catalogEvolutionPassSchema, catalogEvolutionWindowSchema, type CatalogEvolutionPass, type CatalogEvolutionStore, type CatalogEvolutionWindow } from '#engine/index.js';
 import { sha256 } from '#platform/index.js';
 import { ledgerTransaction, openLedgerDatabase, openSqliteLedger, readCurrentMetricRows, requireLedgerVersion, CATALOG_EVOLUTION_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+import { readAgentResourceReceipts } from '#adapters/core/sqlite-ledger/index.js';
+
+type ResourcePermission = Parameters<typeof readAgentResourceReceipts>[8];
 
 const corrupt = () => new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
 /**
@@ -11,7 +14,11 @@ const corrupt = () => new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
  * digest-checked metrics reader of the same ledger.
  */
 class SqliteCatalogEvolutionStore implements CatalogEvolutionStore {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync, private readonly permitResource?: ResourcePermission) {}
+  async readAgentResources(scopeId: string, agentId: string, revision: number, sinceMs: number, throughMs: number, limit: number, budget: number) {
+    if (!this.permitResource) return { receipts: [], incomplete: false };
+    return readAgentResourceReceipts(this.db, scopeId, agentId, revision, sinceMs, throughMs, limit, budget, this.permitResource);
+  }
   async recentRows(scopeId: string, limit: number, upTo?: number) { return readCurrentMetricRows(this.db, scopeId, limit, { upTo: upTo ?? null }); }
   async rowsAfter(scopeId: string, after: number, limit: number) { return readCurrentMetricRows(this.db, scopeId, limit, { after }); }
   async lastPass(scopeId: string): Promise<CatalogEvolutionPass | null> {
@@ -55,8 +62,8 @@ class SqliteCatalogEvolutionStore implements CatalogEvolutionStore {
   close() { this.db.close(); }
 }
 /** Reads never migrate or take the write lock; the pass (the runtime service) is the only writer. */
-export function openSqliteCatalogEvolutionStore(path: string, options: SqliteLedgerOptions, access: 'read' | 'write'): CatalogEvolutionStore {
+export function openSqliteCatalogEvolutionStore(path: string, options: SqliteLedgerOptions, access: 'read' | 'write', permitResource?: ResourcePermission): CatalogEvolutionStore {
   if (access === 'write') return new SqliteCatalogEvolutionStore(openSqliteLedger(path, options, 'forbid'));
   const db = openLedgerDatabase(path, { readOnly: true, timeout: options.busyTimeoutMs });
-  try { requireLedgerVersion(db, CATALOG_EVOLUTION_LEDGER_VERSION); return new SqliteCatalogEvolutionStore(db); } catch (error) { db.close(); throw error; }
+  try { requireLedgerVersion(db, CATALOG_EVOLUTION_LEDGER_VERSION); return new SqliteCatalogEvolutionStore(db, permitResource); } catch (error) { db.close(); throw error; }
 }

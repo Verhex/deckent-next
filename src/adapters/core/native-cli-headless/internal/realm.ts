@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { headlessEgressSchema, headlessEgressReasons, nativeCliIdSchema, type HeadlessEgress } from '#domain/index.js';
 import type { BubblewrapCapability } from '#adapters/core/host-shell/index.js';
 import { nativeEgressLimits, openNativeEgressGateway } from '#adapters/core/native-connection/index.js';
-import { runNodeProcess, type ProcessCommand, type ProcessEvidence, type ProcessLineConsumer } from '#adapters/core/process-runner/index.js';
+import { runNodeProcess, type ProcessCommand, type ProcessEvidence, type ProcessLineConsumer, type ProcessMeasurement } from '#adapters/core/process-runner/index.js';
 import { isolatedProcessCommand, verifyBubblewrapLauncher } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { refuse } from './contract.js';
 import type { HeadlessEntry } from './env.js';
@@ -142,8 +142,8 @@ async function loginMasks(configDir: string, realm: HeadlessEntry['headless']['i
   return Object.freeze({ directories: directories.sort(), files: files.sort(), copies, cleanupError });
 }
 
-export type HeadlessSpawn = Readonly<{ executable: string; program: HeadlessExecutable; args: readonly string[]; env: Readonly<Record<string, string>>; stateDir: string; runDir: string; configDir: string;
-  promptFile?: string | undefined; mcpConfigFile?: string | undefined; mcp?: Parameters<typeof openNativeEgressGateway>[0]['mcp']; now: () => number }>;
+export type HeadlessSpawn = Readonly<{ executable: string; program: HeadlessExecutable; args: readonly string[]; env: Readonly<Record<string, string>>; measurement?: ProcessMeasurement;
+  stateDir: string; runDir: string; configDir: string; promptFile?: string | undefined; mcpConfigFile?: string | undefined; mcp?: Parameters<typeof openNativeEgressGateway>[0]['mcp']; now: () => number }>;
 /** f5: the connection's refusal record beside `preflight.json` (doctor reads it without a spawn). */
 export const HEADLESS_EGRESS_RECORD = 'egress.json';
 /**
@@ -238,7 +238,7 @@ async function runLocked(entry: HeadlessEntry, isolation: HeadlessIsolation, spa
       command: [limiter, `--cpu=${cpu}`, `--nproc=${caps.processes}`, `--data=${caps.dataBytes}`, '--', node, '-e', RELAY, relay, spawn.executable, ...spawn.args] });
     if (!command) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'realm-command-unverified' });
     const evidence = await runNodeProcess({ schemaVersion: 2, requestId: randomUUID(), executable: command.executable, args: [...command.args], cwd: spawn.runDir, env: spawn.env,
-      ...bounds }, signal, onLine, file.fd).catch((error: unknown) => {
+      ...bounds }, signal, onLine, file.fd, ...(spawn.measurement ? [spawn.measurement] as const : [])).catch((error: unknown) => {
       if (isCodedError(error, 'PROCESS_RUNNER_INVALID'))
         refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'realm-process-request' });
       if (isCodedError(error, 'PROCESS_RUNNER_RESPONSE_INVALID'))

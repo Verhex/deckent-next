@@ -110,7 +110,9 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async readDispatch(request: DispatchClaim['request']) { return new SqliteDispatchJournal(this.db).readDispatch(request); }
   async claimDispatch(claim: DispatchAdmission) { return new SqliteDispatchJournal(this.db, this.profiles).claimDispatch(claim, this.lifecycleTiming.now()); }
   async grantLaunch(input: LaunchRequest) { return new SqliteDispatchJournal(this.db).grantLaunch(input, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }); }
-  async finishDispatch(claim: DispatchClaim, terminal: DispatchTerminal) { return new SqliteDispatchJournal(this.db).finishDispatch(claim, terminal, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }); }
+  async finishDispatch(claim: DispatchClaim, terminal: DispatchTerminal, resource?: Parameters<DispatchStore['finishDispatch']>[2]) {
+    return new SqliteDispatchJournal(this.db).finishDispatch(claim, terminal, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }, resource);
+  }
   async claimIntegration(intent: IntegrationIntent) { return new SqliteIntegrationJournal(this.db).claimIntegration(intent); }
   async finishIntegration(intent: IntegrationIntent, receipt: ArtifactReceipt) { return new SqliteIntegrationJournal(this.db).finishIntegration(intent, receipt); }
   async loadIntegration(query: IntegrationQuery) { return readIntegration(this.db, query); }

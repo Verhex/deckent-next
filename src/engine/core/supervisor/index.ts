@@ -9,3 +9,4 @@ export type { CollectedOutputFile } from './internal/output-files.js';
 
 export { containerEvidenceSchema } from './internal/container.js';
 export type { ContainerEvidence } from './internal/container.js';
+export { createAttemptMeasurement } from './internal/attempt-measurement.js';

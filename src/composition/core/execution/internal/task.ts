@@ -21,7 +21,8 @@ import { NATIVE_CLI_WORKER_ADAPTER, isNativeCliWorkerProfile, resolveNativeCliWo
 import { createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } from './native-runtime.js';
 import { startConfiguredWorkerObservation } from './observation.js';
 /** Lead fan-in supplies trusted transport/capacity/lease owners and enables retirement at the alpha.63 switch. Never task-authored flags. */
-type NativeCliWorkerOptions = ConfigLoadOptions & { nativeCliWorker?: Readonly<{ ports?: NativeCliWorkerPorts; runtime?: NativeCliWorkerRuntime; projectionRetired: boolean }> };
+type NativeCliWorkerOptions = ConfigLoadOptions & { nativeCliWorker?: Readonly<{ ports?: NativeCliWorkerPorts; runtime?: NativeCliWorkerRuntime; projectionRetired: boolean }>;
+  readonly nativeResourceServiceUnit?: string };
 /** E1: park refusals meaning another transition already holds, ended or changed the Run (the timed-out refusal then stays the error). */
 const HELD_PARK_SUPERSEDED: ReadonlySet<string> = new Set(['RUN_PARKED', 'RUN_TERMINAL', 'RUN_STORE_CONFLICT']);
 async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentity, layout: ProductLayout, store: Pick<SqliteAttemptStore, 'loadRun'>,
@@ -193,6 +194,10 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
             const prepared = await prepareNativeCliWorker({
               profile: selected, request, ports: nativePorts!, custody: nativeWorkerCustodyFile(request),
               onEvents: batch => nativeEvents!.accept(batch),
+              ...(config.resourceObservation.enabled ? { resourceObservation: { intervalMs: config.resourceObservation.attemptSampleIntervalMs, timeoutMs: config.resourceObservation.timeoutMs,
+                toolFirstSampleMs: config.resourceObservation.toolFirstSampleMs, maxReadBytes: config.resourceObservation.maxReadBytes, maxConcurrentReads: config.resourceObservation.maxConcurrentReads,
+                maxProcesses: native!.entry.headless.isolation.limits.processes,
+                ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,
               toolContext: { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}) },
               fence: () => nativeCliWorkerFence(store, identity)

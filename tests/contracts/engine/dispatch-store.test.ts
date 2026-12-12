@@ -1,4 +1,4 @@
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { CURRENT_LEDGER_VERSION, readAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,6 +33,26 @@ it('grants exactly one launch across connections, reopen and terminal recording'
   expect(replay.acquired).toBe(false); expect(replay.record.terminal).toEqual(terminal);
   expect(await c.finishDispatch(claim, terminal)).toEqual(replay.record);
   await expect(c.finishDispatch(claim, { ...terminal, exitCode: 1 })).rejects.toThrow('DISPATCH_CONFLICT');
+  const concurrent = await fixture(), writer = await concurrent.open();
+  const peer = { ...identity, taskId: 'peer', attemptId: 'peer-attempt' };
+  const peerClaim = { ...claim, request: { ...claim.request, identity: peer } };
+  await admitRunAttempts(writer, [identity, peer]);
+  await writer.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(writer, claim);
+  await writer.claimDispatch(dispatchAdmission(peerClaim)); await grantTestLaunch(writer, peerClaim);
+  const worker = { kind: 'process' as const, pid: 42, startedAt: '2026-12-12T10:00:00.000Z' };
+  const peerWorker = { ...worker, pid: 43 };
+  await writer.retainDispatchWorker(claim, worker); await writer.retainDispatchWorker(peerClaim, peerWorker);
+  const receipt = { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 120000, systemCpuUsec: 0,
+    peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 900 } as const;
+  const peerReceipt = { ...receipt, userCpuUsec: 350000, durationMs: 2000 };
+  await writer.requestDispatchCancellation(claim.request, { id: 'canceller', issuer: 'test', subject: 'operator', assurance: 'os-user', scopeIds: ['s'] });
+  await Promise.all([
+    writer.finishDispatch(claim, { ...terminal, interrupted: true, interruptCause: 'cancel' }, { worker, receipt }),
+    writer.finishDispatch(peerClaim, terminal, { worker: peerWorker, receipt: peerReceipt }),
+  ]);
+  const readers = new DatabaseSync(concurrent.path, { readOnly: true });
+  try { expect([readAttemptResourceReceipt(readers, identity), readAttemptResourceReceipt(readers, peer)]).toEqual([receipt, peerReceipt]); }
+  finally { readers.close(); }
 });
 it('linearizes launch across two writer processes, denies replay, and prevents launch after cancellation', async () => {
   const f = await fixture(); const store = await f.open(); await admit(store); await store.claimDispatch(dispatchAdmission(claim));
@@ -129,23 +149,38 @@ it('upgrades Next schema1 atomically without losing existing attempt and receipt
 
 it('atomically rolls back terminal projection with journal failure, then settles the cancel-requested exit as cancelled', async () => {
   const f = await fixture(); const store = await f.open(); await admit(store); await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
+  const worker = { kind: 'process' as const, pid: 42, startedAt: '2026-12-12T10:00:00.000Z' };
+  const receipt = { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 450000, systemCpuUsec: 90000,
+    peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 900 } as const;
+  await store.retainDispatchWorker(claim, worker);
   await store.commit({ commandId: 'cancel-after-claim', command: 'cancel', expectedRevision: 0,
     snapshot: { ...createAttempt(identity), revision: 1, cancelRequested: true } });
   const db = new DatabaseSync(f.path);
   db.exec("CREATE TRIGGER fail_terminal BEFORE UPDATE ON dispatches BEGIN SELECT RAISE(ABORT,'injected'); END;");
-  await expect(store.finishDispatch(claim, terminal)).rejects.toThrow();
+  await expect(store.finishDispatch(claim, terminal, { worker, receipt })).rejects.toThrow();
+  expect(readAttemptResourceReceipt(db, identity)).toBeNull();
   expect((await store.load('s', 'a'))?.lastObservation).toBeNull();
   expect((await store.load('s', 'a'))?.revision).toBe(1);
   expect((await store.readDispatch(claim.request))?.terminal).toBeNull();
   expect((await store.loadRun('s', 'r'))!.revision).toBe(1);
-  db.exec('DROP TRIGGER fail_terminal'); db.close();
-  await store.finishDispatch(claim, terminal);
+  db.exec("DROP TRIGGER fail_terminal; CREATE TRIGGER fail_resource BEFORE INSERT ON attempt_resource_receipts BEGIN SELECT RAISE(ABORT,'injected'); END;");
+  await store.finishDispatch(claim, terminal, { worker, receipt });
+  expect(readAttemptResourceReceipt(db, identity)).toBeNull();
+  db.exec('DROP TRIGGER fail_resource');
+  await store.finishDispatch(claim, terminal, { worker: { ...worker, pid: 43 }, receipt });
+  expect(readAttemptResourceReceipt(db, identity)).toBeNull();
   const settled = await store.load('s', 'a');
   expect(settled).toMatchObject({ revision: 2, cancelRequested: true, lastObservation: { sequence: 1, result: { kind: 'exited', exitCode: 0 } } });
   expect(settled).not.toHaveProperty('accepted');
   // Observation projection and cancellation settlement commit in one transaction: the task never rests in `evaluating`.
   const run = (await store.loadRun('s', 'r'))!; expect(run.revision).toBe(3); expect(run.progress[0]!.phase).toBe('cancelled');
-  await store.finishDispatch(claim, terminal);
+  await store.finishDispatch(claim, terminal, { worker, receipt });
+  await store.finishDispatch(claim, terminal, { worker, receipt });
+  await store.finishDispatch(claim, terminal, { worker, receipt: { ...receipt, peakMemoryBytes: 1 } });
+  try {
+    expect(readAttemptResourceReceipt(db, identity)).toEqual({ ...receipt, conflicted: true });
+    expect(db.prepare('SELECT conflicted FROM attempt_resource_receipts').all()).toEqual([{ conflicted: 1 }]);
+  } finally { db.close(); }
   expect(await store.load('s', 'a')).toEqual(settled);
   expect((await store.loadRun('s', 'r'))!.revision).toBe(3);
 });

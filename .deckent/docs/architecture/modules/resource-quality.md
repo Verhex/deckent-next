@@ -51,6 +51,32 @@ the page's single trace read is never attached to a denied worker, which carries
 JSON has the same typed values. Narrow monitor rows retain full values in selected-worker detail.
 Observation is unrelated to acceptance or worker health.
 
+Native subscription workers can produce an approximate v1 receipt for a terminal Attempt.
+On Linux the worker launcher can join a fresh cgroup v2 inside the verified user service's
+delegation before the existing shell execs the pinned realm. The same launcher PID, process
+group, executable descriptor and signal handling continue through the exec. If delegation
+or attachment fails, the process starts once and is sampled through kernel ancestry and
+accounting files. Shared pages, short-lived descendants and interference by another process
+under the same user limit coverage. Disk I/O remains unavailable without verified accounting
+scope. Unavailable counters remain null. Delegation requires manual `Delegate=yes` and is
+unverified on an installed service. Startup sweeps only empty attempt leaves in that verified subtree.
+Sampling starts after one interval. Cumulative counters include waited children and record the
+unsampled tail. A joined group never substitutes a process sample for missing final counters.
+
+The receipt separates model CLI and managed tool subtotals. Each shell command gets a fresh
+meter. In-process edits have elapsed time only because the service shares CPU and memory.
+CPU sums available measurements. Memory is the largest individual peak. Attempt duration
+does not add overlapping tool time. Conflicting receipts are flagged and excluded from totals.
+
+The Dispatch settlement transaction binds the receipt to the retained process incarnation
+and the Run's pinned agent. A receipt can supplement the exact terminal record once after
+cancellation or reconciliation. An optional receipt failure leaves the terminal transaction
+intact. Agent statistics sum available attempt CPU and elapsed time in a bounded window
+and show the largest individual memory peak, all after per-attempt output authorization.
+Disabling `resourceObservation.enabled` stops both Docker and native collection and preserves the durable
+receipts. Restore an older backup only while work admission stayed closed and the absence
+of durable writes and external effects after the backup can be proved.
+
 Run inspect now carries one `costReport` (v1), shared by local SDK, runtime, MCP and `deckent report
 --scope … --run …`. The canonical snapshot revision and full Attempt identity bind profile, model
 pin, effort and WorkClass acceptance. Docker wall time and sampled CPU/peak remain separate from

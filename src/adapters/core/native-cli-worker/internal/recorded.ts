@@ -70,6 +70,7 @@ export function recordedNativeCliWorkerSupervisor(profile: SupervisorProfile): E
         ...(stderr === CODEX_TOOL_ITEM_RESERVATION ? { diagnostic: CODEX_TOOL_ITEM_RESERVATION } : {}) };
     },
     async cancel(request) { const owner = await get(request); return owner ? owner.cancel(request) : observe(request); },
+    async readResourceReceipt(request) { return (await get(request))?.readResourceReceipt?.(request) ?? null; },
     // 246a: the machine proof that the recorded launcher is gone (no caller can supply it); a live owner in this process answers for itself.
     async observeTermination(request, worker) { const owner = await get(request); return owner ? owner.observeTermination?.(request, worker) ?? null : nativeWorkerTermination(worker); },
     async recoverOutput(request) {

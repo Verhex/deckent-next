@@ -157,7 +157,7 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
           expect(await readFile(join(request.workspace, 'note.txt'), 'utf8')).toBe('fixed base\n'); expect(requirements).toEqual(environment);
         }),
         openTools: vi.fn(async (request, _binding, _signal, context) => {
-          expect(await readFile(join(request.workspace, 'note.txt'), 'utf8')).toBe('fixed base\n'); expect(context).toEqual({});
+          expect(await readFile(join(request.workspace, 'note.txt'), 'utf8')).toBe('fixed base\n'); expect(context).toEqual({ observe: { shell: expect.any(Function), edit: expect.any(Function) } });
           return { session, propose: vi.fn(), revoke: vi.fn(), cancel: async () => ({ kind: 'cancelled' as const, turnId: session.turnId, generation: session.generation,
             termination: 'unverified' as const, effects: 'settled' as const, pendingCallIds: [] }) };
         }), driver: vi.fn(async input => { expect(input).not.toHaveProperty('workspace'); return { tools: input.tools, run: (...args: Parameters<typeof run>) => { if (report) input.onEvents?.(reported); return run(...args); }, close: async () => undefined }; }),

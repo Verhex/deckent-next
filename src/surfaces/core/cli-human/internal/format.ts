@@ -79,3 +79,31 @@ export function modelActivateCommand(reference: Readonly<{ providerId: string; p
   return t('tui.model.command.activate', { scope: word(values.scope), provider: word(reference.providerId), providerVersion: reference.providerVersion, model: word(reference.modelId),
     modelVersion: reference.modelVersion, revision: values.revision, digest: word(values.digest), catalog: word(values.catalog) }, locale);
 }
+
+type ResourcePart = { peakMemoryBytes: number | null; durationMs: number | null }
+  & ({ cpuUsec: number | null } | { userCpuUsec: number | null; systemCpuUsec: number | null });
+export function formatResourceBreakdown(parts: { model: ResourcePart; tools: ResourcePart & {
+  commands: number; edits: number; unmeasured: number; pending?: number } }, locale: Locale) {
+  const missing = t('resource.notMeasured', {}, locale);
+  const part = (value: ResourcePart) => {
+    const cpu = 'cpuUsec' in value ? value.cpuUsec : value.userCpuUsec === null || value.systemCpuUsec === null ? null : value.userCpuUsec + value.systemCpuUsec;
+    return t('resource.part', { cpu: cpu === null ? missing : formatDuration(cpu / SECOND, locale),
+      memory: value.peakMemoryBytes === null ? missing : formatBytes(value.peakMemoryBytes, locale),
+      duration: value.durationMs === null ? missing : formatDuration(value.durationMs, locale) }, locale);
+  };
+  return t('resource.breakdown', { model: part(parts.model), tools: part(parts.tools), commands: parts.tools.commands,
+    edits: parts.tools.edits, missing: parts.tools.unmeasured + (parts.tools.pending ?? 0) }, locale);
+}
+
+/** Qualify the subtotal on the same line, including older receipts without a breakdown. */
+export function formatResourceGaps(use: { tailGapMs?: number | null | undefined; incomplete?: boolean; missingModelCpu?: number;
+  breakdown?: { model: ResourcePart } | undefined }, locale: Locale) {
+  const model = use.breakdown?.model;
+  const missing = use.missingModelCpu ?? (model && 'userCpuUsec' in model && (model.userCpuUsec === null || model.systemCpuUsec === null) ? 1 : 0);
+  return [
+    use.incomplete ? t('resource.incomplete', {}, locale) : '',
+    missing ? t('resource.missingModel', { n: missing }, locale) : '',
+    !use.tailGapMs ? '' : use.tailGapMs < SECOND ? t('resource.tail', { ms: use.tailGapMs }, locale)
+      : t('resource.tailDuration', { duration: formatDuration(use.tailGapMs, locale) }, locale),
+  ].filter(Boolean).join(' · ');
+}

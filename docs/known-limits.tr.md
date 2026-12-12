@@ -1748,8 +1748,26 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   etki başlamadan duranı yeniden sıraya alır (en çok `targetQueue.requeueMax`, varsayılan 2) ve çakışmada bir kez yeniden dener.
   `/do` için henüz seçenek yok; bir AI (MCP) önerici niyet taşıyamaz (MCP `propose_run` bu alanı kabul etmez), AI'ın önerdiği bir plan da sizin onayınızla henüz niyet
   alamaz. Yeniden deneme çalışmanın kendi biletleri yeniden sıraya alınmaz. Servis niyetli çalışmaları kuyruk kirası başına bir kez okur.
-- **İşçinin kaynak kullanımı yalnız sınırlı yerel izlerle ölçülür.** `run inspect` sınırlı izlerden çalışma başına bir maliyet raporu,
-  `deckent agents stats` kabul istatistiklerini gösterir; ikisi de ölçülmüş bir kalite puanı değildir.
+- **Yerel süreç işçilerinin kaynak ölçümü yaklaşıktır.** Linux'ta (WSL2 dahil) her deneme için devredilmiş bir cgroup v2
+  grubu kullanılabilir veya işçinin kendi süreç ağacı örneklenebilir. Örnekleme kısa ömürlü alt süreçleri kaçırabilir ve
+  paylaşılan belleği birden çok kez sayabilir. Aynı işletim sistemi kullanıcısının başka bir süreci ölçümü karıştırabilir.
+  Kapsamı bilinmeyen disk G/Ç sayaçları gösterilmez. Bu makbuzlar gözlem içindir. Fatura, kota ve kabul kendi kayıtlarına
+  dayanır. Ayrı gözetmen kimliğiyle kesin ölçüm R1b işinde izlenir.
+  cgroup yolu yalnız elle `Delegate=yes` verilmiş kullanıcı hizmetinde denenir. Gerçek hizmette doğrulanmadı.
+  Model komutu ve yönetilen kabuk komutları ayrı ölçülür. Ortak hizmette çalışan dosya düzenlemelerinin yalnız süresi
+  alınır. CPU toplamı ölçülen kısımları, bellek en yüksek tekil tepeyi, deneme süresi geçen zamanı gösterir.
+  Linux'ta yönetilen komutların CPU süresi, üst süreç komutu bekledikten sonra ayrı kanaldan alınır. Bellek için örnek gerekir.
+  İlk araç örneği varsayılan olarak en geç 250 ms sonra planlanır (`resourceObservation.toolFirstSampleMs`). Bekleyen üst süreç ölçüme katılmaz.
+  Komut grupta çalışan süreç bırakırsa veya bitiş sayaçları örnekten düşükse makbuz gözlenen CPU süresini korur
+  ve örneklenmeyen son süreyi gösterir. Yerel denemelerde varsayılan aralık 1 saniyedir (`resourceObservation.attemptSampleIntervalMs`).
+  Docker ve iz toplama için varsayılan aralık 5 saniyedir (`resourceObservation.intervalMs`).
+  Modelin son CPU farkı yalnız üst süreç sayacı tek çocuğa bağlanabildiğinde eklenir.
+  Eşzamanlı süreçlerde örnekleme boşluğu kalabilir. Özetler bu süreyi ve ölçülemeyen model CPU süresini gösterir.
+  Ajan ara toplamı gösterilen revizyonun izinli makbuzlarını kapsar. Tarama bütçesi tükenirse pencere eksik olarak işaretlenir.
+  `resourceObservation.enabled` hem yerel süreç hem Docker gözlemini yönetir.
+  Yükseltme sonrası kalıcı yazı veya dış etki olduysa güncel defteri saklayın ve `resourceObservation.enabled` ayarını
+  `false` yaparak ölçümü kapatın. Önceki yedek yalnız iş kabulü kapalı kaldıysa ve böyle bir yazı veya etkinin olmadığı
+  kanıtlanabiliyorsa kullanılabilir.
 - **Defter, her sürecin paylaştığı tek bir yerel SQLite dosyasıdır.** Yazmalar sırayla yapılır; `storage.sqlite.busyTimeoutMs`
   süresinden (varsayılan 5 saniye) uzun bekleyen bir yazma `ATTEMPT_STORE_BUSY` ile reddedilir ve hiçbir şey yazılmaz. Kesinleştirme
   (commit) anında başarısız olan bir yazma ise yazılmış olabilir; bu yüzden `ATTEMPT_STORE_OUTCOME_UNKNOWN` ile reddedilir. *Geçici çözüm:*

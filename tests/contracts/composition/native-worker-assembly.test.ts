@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createProcessMeasurement } from '#adapters/core/process-runner/index.js';
 import * as adapters from '#adapters/index.js';
 import * as runs from '#composition/core/runs/index.js';
 import * as engine from '#engine/index.js';
@@ -116,11 +117,13 @@ it('K21: K1 tools use the exact Attempt tree with an MCP workload session and du
     const runtime = createConfiguredNativeCliWorkerRuntime(f.project, f.options)!;
     const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' };
     const request = { protocolVersion: 1 as const, identity, workspace: attempt, argv: [] };
-    port = await adapters.withMcpPrincipal(() => runtime.openTools(request, {} as NativeCliWorkerBinding, new AbortController().signal, {}));
+    const accounting = engine.createAttemptMeasurement(() => createProcessMeasurement({ intervalMs: 20, maxProcesses: 64, maxReadBytes: 65536 }), () => performance.now());
+    port = await adapters.withMcpPrincipal(() => runtime.openTools(request, {} as NativeCliWorkerBinding, new AbortController().signal, { observe: accounting.observe }));
     const propose = (id: string, name: string, args: object) => adapters.withMcpPrincipal(() => port!.propose({ id, name, argumentsJson: JSON.stringify(args) },
       { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, new AbortController().signal));
     expect((await propose('read', 'read_file', { path: 'note.txt' })).outcome).toMatchObject({ status: 'ok', text: expect.stringContaining('attempt-only') });
     expect((await propose('write', 'write_file', { path: 'result.txt', content: 'durable-attempt-result' })).outcome.status).toBe('ok');
+    expect(accounting.result().breakdown.tools).toMatchObject({ edits: 1, commands: 0, durationMs: expect.any(Number), userCpuUsec: null });
     expect(await readFile(join(attempt, 'result.txt'), 'utf8')).toBe('durable-attempt-result');
     await expect(readFile(join(f.project, 'result.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await adapters.withMcpPrincipal(() => port!.cancel())).toMatchObject({ effects: 'settled', pendingCallIds: [], termination: 'unverified' });
@@ -147,7 +150,7 @@ it('K21: configured drivers run both isolated fake CLIs and retain cancellation 
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
   for (const family of [registry.default.adapters.claude.capabilities.eventStream, registry.default.adapters.codex.headless.protocolFamily]) {
     const c = await connection(), { mkdir } = await import('node:fs/promises'), bin = join(c.root, 'worker-bin'); await mkdir(bin);
-    const executable = await writeFakeAgentCli(bin, family!, { answer: 'retained-worker-answer' });
+    const executable = await writeFakeAgentCli(bin, family!, { answer: 'retained-worker-answer', childCpuUsec: 180000 });
     const profile = modelInvocationProfileSchema.parse({ ...c.profile, protocol: { family, version: 'v1' },
       adapter: { ...c.profile.adapter, definition: { ...c.profile.adapter.definition, executable } } });
     vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile } as never);
@@ -159,11 +162,23 @@ it('K21: configured drivers run both isolated fake CLIs and retain cancellation 
     const runtime = createConfiguredNativeCliWorkerRuntime(c.root, { env: process.env })!;
     const events: WorkerEvent[] = [], signal = new AbortController().signal, input = { binding, tools, model: 'fixture-model', system: 'Use governed tools.', user: 'Complete the scoped task.', deadlineMs: 5000,
       outputBytes: 65536, execution, onEvents: (batch: readonly WorkerEvent[]) => { events.push(...batch); } };
-    const driver = await runtime.driver(input, signal);
+    const measurement = createProcessMeasurement({ intervalMs: 25, maxReadBytes: 65536, maxProcesses: 160 });
+    let sampledUser = 0, sampledSystem = 0;
+    const driver = await runtime.driver({ ...input, measurement: { ...measurement, exited() {
+      const sample = measurement.result();
+      sampledUser = sample.userCpuUsec ?? 0;
+      sampledSystem = sample.systemCpuUsec ?? 0;
+      measurement.exited();
+    } } }, signal);
     const bridge = await adapters.createNativeToolBridge({ port: driver.tools, bridge: entry.bridge, limits: runtime.bridgeLimits,
       correlationKind: entry.agent.transport.kind === 'claude-mcp' ? 'claude-tool-use' : 'codex-mcp', signal });
     try { expect(await driver.run(bridge, signal)).toMatchObject({ termination: 'confirmed', status: 'completed', text: 'retained-worker-answer' }); }
     finally { await bridge.close(); await driver.close(); }
+    expect(measurement.result()).toMatchObject({ approximate: true, source: 'proc-tree', peakKind: 'sampled' });
+    expect(measurement.result().userCpuUsec).toBeGreaterThan(0);
+    expect(measurement.result().userCpuUsec).toBeGreaterThanOrEqual(sampledUser);
+    expect(measurement.result().systemCpuUsec).toBeGreaterThanOrEqual(sampledSystem);
+    expect(measurement.result().peakMemoryBytes).toBeGreaterThan(0);
     // N0 producer: one count-only observation (all N built-in plugins, no paid fact) precedes session.ended; Codex reports none.
     const claude = entry.agent.transport.kind === 'claude-mcp', counted = { schemaVersion: 1, cliVersion: '9.1.0', builtinPlugins: { names: [], omitted: builtinPlugins.length } };
     const observations = () => events.splice(0).flatMap((event, index, all) => event.kind === 'cli.observation' ? [{ ...event.observation, before: all.slice(index).some(row => row.kind === 'session.ended') }] : []);
@@ -370,7 +385,8 @@ it('K22: an approved exact shell request cannot write input, handoff or dependen
     const resources = { inputs: [{ name: 'locked', sourceAttemptId: 'first-attempt', receipt, path: prepared.path }],
       handoffInputs: [{ target: '/deckent/inputs/_handoff/first.json', receipt, path: prepared.path }], readOnlyMounts: [{ source: dependencies, target: '/worker-deps' }] };
     await runtime.checkEnvironment!(request, {} as NativeCliWorkerBinding, { schemaVersion: 1, requirements: [{ id: 'input-readable', kind: 'path-readable', target: '/deckent/inputs/locked' }] }, resources, new AbortController().signal);
-    port = await adapters.withMcpPrincipal(() => runtime.openTools(request, {} as NativeCliWorkerBinding, new AbortController().signal, resources));
+    const accounting = engine.createAttemptMeasurement(() => createProcessMeasurement({ intervalMs: 20, maxProcesses: 64, maxReadBytes: 65536 }), () => performance.now());
+    port = await adapters.withMcpPrincipal(() => runtime.openTools(request, {} as NativeCliWorkerBinding, new AbortController().signal, { ...resources, observe: accounting.observe }));
     const targets = ['/deckent/inputs/locked', '/deckent/inputs/_handoff/first.json', '/worker-deps/note.txt'];
     const aiContext = await adapters.withMcpPrincipal(() => loadConfiguredScopeContext(f.project, 's', f.options, 'read'));
     const { decideAgentToolCall } = await import('#engine/index.js');
@@ -382,6 +398,7 @@ it('K22: an approved exact shell request cannot write input, handoff or dependen
     await writeFile(join(workspace, 'note.txt'), 'twelve bytes');
     expect((await adapters.withMcpPrincipal(() => port!.propose({ id: 'read-only-shell', name: 'run_shell', argumentsJson: JSON.stringify({ command: 'ls; test -f note.txt && wc -c note.txt' }) },
       { kind: 'claude-tool-use', toolUseId: 'read-only-shell', deckentCallId: 'read-only-shell' }, new AbortController().signal))).outcome).toMatchObject({ status: 'ok', text: expect.stringContaining('12 note.txt') });
+    expect(accounting.result().breakdown.tools).toMatchObject({ commands: 1, pending: 0 });
     { const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(f.path, { readOnly: true });
       try { expect(db.prepare(`SELECT count(*) AS n FROM audit_events WHERE record LIKE '%"kind":"permission-mode"%' AND record LIKE '%"cell":"shell-read"%'`).get()).toEqual({ n: 1 }); } finally { db.close(); } }
     // Keep the interpreter attack intact: the AI authority floor refuses it before any card.

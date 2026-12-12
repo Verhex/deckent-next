@@ -227,6 +227,7 @@
   "projectName": "deckent-project",
   "reconciliationRuntime": null,
   "resourceObservation": {
+    "attemptSampleIntervalMs": 1000,
     "enabled": true,
     "fileName": "resource-trace.json",
     "intervalMs": 5000,
@@ -250,7 +251,8 @@
     "segmentMaxEntries": 64,
     "staleMs": 15000,
     "syncIntervalMs": 15000,
-    "timeoutMs": 1000
+    "timeoutMs": 1000,
+    "toolFirstSampleMs": 250
   },
   "runRuntime": {
     "failureBackoffMs": 5000,

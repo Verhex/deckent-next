@@ -1,6 +1,11 @@
 import { timedAsync } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { processCommandSchema, validateProcessEvidence, ProcessRunnerError, type ProcessCommand, type ProcessEvidence } from './contract.js';
+import type { ProcessMeasurement } from './process-measurement.js';
+// The fixed realm shell joins itself before executing the same pinned launcher. Neither descriptor reaches the realm.
+const REALM_TRAP = 'trap "" INT; ';
+const REALM_EXEC = 'exec "$0" "$@"';
+const JOIN_GROUP = 'if printf "%s\\n" "$$" 2>/dev/null >&4; then printf 1 >&5; fi; exec 4>&- 5>&-; ';
 /** A v2 stdout line consumer: complete lines in order (UTF-8, without the newline); `stop` ends the process group at once (reason `stopped`).
  * `ended` runs once when stdout has ended (in the sandbox: the tree exited) and its last (partial) line was consumed; unsandboxed, that can be while the process itself still runs. */
 export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop' | void | Promise<'stop' | void>) & { readonly ended?: () => void;
@@ -9,7 +14,8 @@ export type ProcessLineConsumer = ((line: string, signal?: AbortSignal) => 'stop
 /** Linux comparison profile: explicit environment, closed (v1) or bounded (v2) stdin, owned process group, raw bounded output.
  * This reports the command process, never the Docker container or a Task's success.
  */
-async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, onLine?: ProcessLineConsumer, bindFd?: number): Promise<ProcessEvidence> {
+async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, onLine?: ProcessLineConsumer, bindFd?: number,
+  measurement?: ProcessMeasurement): Promise<ProcessEvidence> {
   const parsed = processCommandSchema.safeParse(input);
   if (!parsed.success) throw new ProcessRunnerError('PROCESS_RUNNER_INVALID');
   if (process.platform !== 'linux') throw new ProcessRunnerError('PROCESS_RUNNER_UNSUPPORTED');
@@ -20,10 +26,21 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
     started: false, reason: 'start-failed', exitCode: null, signal: null, stdoutBase64: '', stderrBase64: '',
     stdoutTruncated: false, stderrTruncated: false, ...values, durationMs: performance.now() - start });
   if (signal?.aborted) return validateProcessEvidence(command, evidence({ reason: 'cancelled' }));
+  const realmLaunch = bindFd !== undefined && command.args[0] === '-c' && command.args[1] === REALM_TRAP + REALM_EXEC;
+  const groupFd = realmLaunch ? await measurement?.prepare().catch(() => null) ?? null : null;
+  if (signal?.aborted) {
+    await measurement?.finish();
+    return validateProcessEvidence(command, evidence({ reason: 'cancelled' }));
+  }
+  const args = [...command.args];
+  if (groupFd !== null) args[1] = REALM_TRAP + JOIN_GROUP + REALM_EXEC;
   const result = await new Promise<ProcessEvidence>(resolve => {
     let child;
-    try { child = spawn(command.executable, [...command.args], { cwd: command.cwd, env: { ...command.env }, detached: true, shell: false, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', ...(bindFd === undefined ? [] : [bindFd])] }); }
+    try { child = spawn(command.executable, args, { cwd: command.cwd, env: { ...command.env }, detached: true, shell: false,
+      stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', ...(bindFd === undefined ? [] : [bindFd]), ...(groupFd === null ? [] : [groupFd, 'pipe' as const])] }); }
     catch { resolve(evidence({})); return; }
+    if (groupFd !== null) child.stdio.at(5)?.once('data', (chunk: Buffer) => { if (chunk.equals(Buffer.from('1'))) measurement?.joinedCgroup(); });
+    if (child.pid !== undefined && measurement) { measurement.start(child.pid); child.once('exit', measurement.exited); }
     if (child.pid !== undefined) { try { onLine?.spawned?.(child.pid); } catch { /* reporting never stops the process */ } }
     const out = child.stdout!, err = child.stderr!;
     const stdout: Buffer[] = []; const stderr: Buffer[] = []; let outBytes = 0; let errBytes = 0; let pending = Buffer.alloc(0);
@@ -87,6 +104,7 @@ async function runNodeProcessInner(input: ProcessCommand, signal?: AbortSignal, 
         stdoutBase64: Buffer.concat(stdout).toString('base64'), stderrBase64: Buffer.concat(stderr).toString('base64'), stdoutTruncated, stderrTruncated }));
     });
   });
+  await measurement?.finish();
   return validateProcessEvidence(command, result);
 }
 

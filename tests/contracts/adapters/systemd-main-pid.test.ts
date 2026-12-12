@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { querySystemdMainPid, type SystemdQueryExec } from '#adapters/index.js';
+import { queryDelegatedUserServiceMainPid, querySystemdMainPid, type SystemdQueryExec } from '#adapters/index.js';
 
 // CI-108: the manager's own answer to "which process is this unit's main process" (`systemctl show -p MainPID --value`), bounded, no shell, a
 // minimal environment (only what reaches the manager's bus), never a secret in argv or env. Anything but one positive process id is no answer.
@@ -21,6 +21,13 @@ it('asks the user manager for a user unit and the system manager for a system un
   await expect(querySystemdMainPid({ scope: 'system', unit: 'hosted-compute-agent.service' }, bounds, { PATH: '/usr/bin' }, system.exec)).resolves.toBe(977);
   expect(system.calls[0]!.args).toEqual(['show', '-p', 'MainPID', '--value', '--', 'hosted-compute-agent.service']);
   expect(system.calls[0]!.options.env).toEqual({ PATH: '/usr/bin' });
+  const unit = { scope: 'user', unit: 'deckent.service' } as const;
+  const delegated = recording(async () => 'MainPID=42\nDelegate=yes\n');
+  await expect(queryDelegatedUserServiceMainPid(unit, bounds, ENV, delegated.exec)).resolves.toBe(42);
+  expect(delegated.calls[0]!.args).toEqual(['--user', 'show', '-p', 'MainPID', '-p', 'Delegate', '--', 'deckent.service']);
+  await expect(queryDelegatedUserServiceMainPid(unit, bounds, ENV, recording(async () => 'MainPID=42\nDelegate=no\n').exec)).resolves.toBeNull();
+  await expect(queryDelegatedUserServiceMainPid({ ...unit, scope: 'system' }, bounds, ENV, delegated.exec)).resolves.toBeNull();
+  expect(delegated.calls).toHaveLength(1);
 });
 it('no main process (0), an empty, multi-line or non-numeric answer, a failed, absent or timed-out manager is no answer', async () => {
   for (const answer of [async () => '0\n', async () => '', async () => '12 13\n', async () => '12\n13\n', async () => '-4\n', async () => 'MainPID=12\n',

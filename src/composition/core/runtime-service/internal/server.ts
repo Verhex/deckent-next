@@ -9,6 +9,8 @@ import { prepareConfiguredRunRuntime, createConfiguredRunSession, type RunProgre
 import { socketOptions } from './socket-options.js';
 import { configuredServiceShutdown } from './shutdown.js';
 import { randomUUID } from 'node:crypto';
+import { queryDelegatedUserServiceMainPid, prepareNativeWorkerObservation } from '#adapters/index.js';
+import { detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS } from '#platform/index.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readBuildIdentity, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
@@ -92,7 +94,15 @@ const closeAnchor = (anchor: LedgerAnchor) => { const db = anchor.db; delete anc
   const endpoint = await prepareRuntimeSocket(config.productLayout, true, reason => { void Promise.resolve(observer.onRuntimeSocketHealed?.({ reason })).catch(() => undefined); });
   /* LEDGER-SINGLETON (Astra 2054 R1): acquire ledger then endpoint custody before upgrade; hold through listener start. */ const guard = await acquireLocalRuntimeSocketGuard(socketOptions(config.service, endpoint), await prepareProductCompanionPath(config.productLayout, 'ledger', '-lock'), config.admission?.graph);
   const anchor: LedgerAnchor = {};
-  try { await assertNoUninstallHold(config.productLayout.root); await assertNotRetired(config.productLayout.root); return await startUnderCustody(projectRoot, observer, options, config, guard, ports, anchor); }
+  try {
+    await assertNoUninstallHold(config.productLayout.root); await assertNotRetired(config.productLayout.root);
+    const service = config.resourceObservation.enabled && process.platform === 'linux'
+      ? await detectServiceManager(process.pid, unit => queryDelegatedUserServiceMainPid(unit, SERVICE_MANAGER_QUERY_BOUNDS, options.env)) : null;
+    const serviceOptions: ConfigLoadOptions & { readonly nativeResourceServiceUnit?: string } = {
+      ...options, ...await prepareNativeWorkerObservation(service, config.resourceObservation.maxReadBytes),
+    };
+    return await startUnderCustody(projectRoot, observer, serviceOptions, config, guard, ports, anchor);
+  }
   catch (error) { closeAnchor(anchor); await guard.release(); throw error; }
 }
 async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntimeServiceObserver, options: ConfigLoadOptions,

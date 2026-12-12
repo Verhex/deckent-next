@@ -2424,11 +2424,12 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/approval/index.ts`: `5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b`
 - `src/domain/core/approval/internal/ai-cells.ts`: `c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d`
 - `src/domain/core/approval/internal/contract.ts`: `a023fbb93c94475e453f9bfbf4cce01aba929ce1ae92d37aa409c4d69ecd348f`
-- `src/domain/core/attempt/index.ts`: `2ef16bfdc5d5645c3c84b87832bdf81f4139ee06bfece6a309f62eb49f807fd5`
+- `src/domain/core/attempt/index.ts`: `33acfa73d16f60869129a7c5d04a8d1a715528a22effd7a3391a99608b861144`
 - `src/domain/core/attempt/internal/contract.ts`: `b0439ca3825487d7ffeb418ff56bd1c51a7aa8c61eefbd7a4c66d141b5567cf8`
 - `src/domain/core/attempt/internal/dispatch-loss.ts`: `d5bf342eba664f6d2055abaf0c1756366c13d5fc32410f84afacfb233b0ab51f`
 - `src/domain/core/attempt/internal/isolation.ts`: `7e55bc6c8f2fe8cb86ae4ab1fa8782ad262064ffb84b43aeb0d7cefb4121cdd0`
 - `src/domain/core/attempt/internal/reduce.ts`: `c658466002047df6178eabff46ae069c9dbee9d075a4fa95181ba191a754d98c`
+- `src/domain/core/attempt/internal/resource-receipt.ts`: `e103a5caff80265ba98b24a126be8433f41eda2aa1f6b71c752b6e0561d2da00`
 - `src/domain/core/model-activation/index.ts`: `5fc222f01d12f2f6b687a8a21c9138d85ecac49ae65b58f87050ea3bc4ba65c7`
 - `src/domain/core/model-activation/internal/catalog.ts`: `1a0843d848f19a65eaa12664a3fa128be0f94952558580971ea127716e73e1c1`
 - `src/domain/core/model-activation/internal/connect.ts`: `7025d659001d968511a421f1fca4b65f7411e0c7e39d975506c5b39b34d779f9`

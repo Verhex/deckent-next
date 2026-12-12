@@ -19,7 +19,7 @@ import { cells } from '#surfaces/core/terminal-render/index.js';
 import { WORKLINE_SLASH_COMMANDS } from '#surfaces/core/terminal-kit/index.js';
 import { mountWorkline, until as untilWorkline, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { BLOCKER_CODES, emptySnapshot, fullSnapshot, longIdSnapshot, OBSERVED_AT } from '../../fixtures/monitor/snapshots.js';
-import { MONITOR_BLOCKER_CODES, MonitorSourceMemo, type MonitorBlockerCode, type MonitorWorkerContent } from '#engine/index.js';
+import { MONITOR_BLOCKER_CODES, MonitorSourceMemo, unavailableResourceView, type MonitorBlockerCode, type MonitorWorkerContent } from '#engine/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
@@ -102,6 +102,17 @@ describe('monitor text snapshot', () => {
     expect(text).toContain('Expired approvals: 1 (history; no decision available).'); expect(text).not.toContain('expired 2 min 0 s ago'); expect(text).toContain('expires in 45 min');
     expect(text).toContain('! 1 min 35 s (stale)');
     expect(text).not.toContain('\u001b[');
+    const sample = { ...unavailableResourceView('disabled'), approximate: true as const,
+      receipt: { schemaVersion: 1, approximate: true, source: 'proc-tree', userCpuUsec: 750000, systemCpuUsec: 250000,
+        peakMemoryBytes: 64000000, peakKind: 'sampled', durationMs: 2000, tailGapMs: 157 } as const };
+    const install = fullSnapshot.installs[0]!;
+    const snapshot = { ...fullSnapshot, installs: [{ ...install, workers: [{ ...install.workers[0]!, resources: sample }] }] };
+    expect(widest(surface.renderMonitorText(snapshot, { locale: 'tr', width: 60, ascii: true }))).toBeLessThanOrEqual(60);
+    const detail = surface.buildMonitorView(snapshot, 'tr', true).tabs.workers.flatMap(block => block.kind === 'table' ? block.rows : [])[0]!
+      .detail().flat().map(cell => cell.text).join('\n');
+    expect(detail).toContain('Kaynaklar (yaklaşık) · CPU süresi 1 sn');
+    expect(detail).toContain('süreç ağacı örneklemesi');
+    expect(detail).toContain('157 ms');
   });
   for (const locale of ['en', 'tr'] as const) it(`keeps parked Runs and awaiting decisions open with reason and deadline (${locale})`, () => {
     const run = { ...fullSnapshot.installs[0]!.runs[0]!, runId: 'run-human-wait', createdAtMs: OBSERVED_AT - 3_600_000, state: 'parked' as const,

@@ -1,10 +1,11 @@
 import type { DeckentError, HeadlessDiagnosticIdentifier } from '#platform/index.js';
 import type { NativeAgentExecution, NativeAgentReadiness, ToolSessionPort } from '#capabilities/index.js';
-import type { SandboxRequest } from '#engine/index.js';
+import type { SandboxRequest, createAttemptMeasurement } from '#engine/index.js';
 import type { WorkerEffort, WorkerEvent } from '#domain/index.js';
 import type { DockerSupervisorOptions } from '#adapters/core/docker-supervisor/index.js';
 import type { createNativeToolBridge, NativeToolBridgeLimits } from '#adapters/core/native-tool-bridge/index.js';
 import type { NativeCliWorkerBinding } from './profile.js';
+import type { ProcessMeasurement } from '#adapters/core/process-runner/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type NativeCliWorkerWaitReason = HeadlessDiagnosticIdentifier | 'NATIVE_PROJECTION_RETIRED' | 'NATIVE_WORKER_F08_REQUIRED' | 'NATIVE_WORKER_CAPACITY_WAIT'
   | 'NATIVE_WORKER_VERIFICATION_WAIT' | 'NATIVE_WORKER_F08_INVALID' | 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' | 'NATIVE_WORKER_PLUGIN_UNEXPECTED'
@@ -15,6 +16,7 @@ export type NativeCliWorkerReadiness = Readonly<{ state: 'ready'; execution: Nat
   refusal?: import('#capabilities/index.js').NativeAgentReadinessReason; stopped?: true; failureCode?: string; cleanupError?: DeckentError }>;
 /** Admitted tool-realm resources; never passed to the login-bearing CLI realm. */
 export type NativeCliWorkerToolContext = Readonly<Pick<DockerSupervisorOptions, 'readOnlyMounts' | 'inputs' | 'handoffInputs'> & {
+  observe?: ReturnType<typeof createAttemptMeasurement>['observe'];
   sealedNodeModules?: Readonly<{ source: string; target: string; digest: string; lockfile: string; validate(): Promise<void> }>;
 }>;
 export interface NativeCliWorkerDriver {
@@ -46,6 +48,7 @@ export interface NativeCliWorkerPorts {
   /** Shared K2/K3 transport composition. Deliberately receives no workspace, Docker socket or task argv. */
   driver(input: Readonly<{ binding: NativeCliWorkerBinding; tools: ToolSessionPort; model: string; system: string; user: string;
     deadlineMs: number; outputBytes: number; execution: NativeAgentExecution; effort?: WorkerEffort; maxTurns?: number;
-    onEvents?: (events: readonly WorkerEvent[]) => void; /** 246a: the realm launcher's pid right after spawn. */ onSpawn?: (pid: number) => void }>, signal: AbortSignal): Promise<NativeCliWorkerDriver>;
+    onEvents?: (events: readonly WorkerEvent[]) => void; /** 246a: the realm launcher's pid right after spawn. */ onSpawn?: (pid: number) => void;
+    measurement?: ProcessMeasurement }>, signal: AbortSignal): Promise<NativeCliWorkerDriver>;
   readonly bridgeLimits: NativeToolBridgeLimits;
 }

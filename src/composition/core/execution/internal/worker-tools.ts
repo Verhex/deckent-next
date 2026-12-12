@@ -28,7 +28,7 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   ]) : workspace.scope;
   const edits = createAgentFileEdits({ area: projectEditArea(editScope), context, sessions, scopeId, turnId, authority, locale: resolveLocale(undefined, options.env ?? process.env, context.config.language),
     selfSource: selfSource ? isSelfSourceWriteFloored : () => false });
-  const shell = createAgentShell({ worker: true, scope: workspace.scope, context, sessions, scopeId, turnId, config: readTerminalShellConfig(context.config as unknown as Record<string, unknown>),
+  const shell = createAgentShell({ worker: true, ...(resources.observe ? { measure: resources.observe.shell } : {}), scope: workspace.scope, context, sessions, scopeId, turnId, config: readTerminalShellConfig(context.config as unknown as Record<string, unknown>),
     channel: { signal, emit() {}, async drained() { return false; }, room: () => context.config.service.responseMaxBytes }, scratch: null, sandboxes, profile: current.profile,
     globalStateRoots: agentGlobalStateRoots([env, process.env]), productState: agentProductStateDeny(request.workspace, context.layout, env), authority,
     selfSource, writeFloor, writeSetRoot: () => sandboxWriteSetRoot(request.workspace, context.layout, env), sealed: sealedRootEntryRefused(request.workspace, sandbox.hardFloor) });
@@ -72,7 +72,8 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
       await recheckNativeWorkerUse(root, scopeId, binding, options);
       const result = tool.toolClass === 'edit' || tool.toolClass === 'shell'
         ? await decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'
-          ? edits.apply(tool.name, args, execution, gate) : shell.apply(tool.name, args, callSignal, callId, execution, gate, authority, writes, track))
+          ? resources.observe ? resources.observe.edit(() => edits.apply(tool.name, args, execution, gate)) : edits.apply(tool.name, args, execution, gate)
+          : shell.apply(tool.name, args, callSignal, callId, execution, gate, authority, writes, track))
         : await inputs.read(tool.name, args, callSignal) ?? await workspace.execute(tool.name, args, callSignal,
           reason => decisions.observeCall(tool, args, { ...execution, callId }, { basis: 'workspace-read-guard', reason, role: 'workspace-path', operationClass: 'read' }));
       return agentToolResult({ ...result, text: redactForRecord(result.text, known) }, result);

@@ -1,9 +1,10 @@
 import { copyFile, mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { bindCapacityResource, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V76_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 const roots: string[] = [];
 const options = { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' } as const;
@@ -55,27 +56,50 @@ it('migrates malformed JSON in every v75 indexed column unchanged and keeps subs
       const before = rows(f.db);
       f.db.exec('BEGIN IMMEDIATE');
       migrateLedger(f.db, 'allow'); f.db.exec('COMMIT');
-      const after = rows(f.db); delete after.ledger_extensions;
+      const after = rows(f.db); delete after.ledger_extensions; delete after.attempt_resource_receipts;
       after.model_invocations = after.model_invocations!.map(({ resource_key, ...row }) => { expect(resource_key).toBeNull(); return row; });
       expect(after, `${table}.${column}`).toEqual(before);
       write('corrupt-v75', 3);
       expect(f.db.prepare(`SELECT ${column} AS value FROM ${table} WHERE NOT json_valid(${column})`).all().length).toBeGreaterThan(0);
-      expect(f.db.prepare('PRAGMA user_version').get()?.user_version).toBe(76);
+      expect(f.db.prepare('PRAGMA user_version').get()?.user_version).toBe(77);
       expect(f.db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
       expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { f.db.close(); }
   }
 });
 it('upgrades every populated v74 table once, uses the lookup indexes, preserves records and restores the private pre-upgrade file', async () => {
+  const predecessor = await fixture();
+  try {
+    // v76 changed the record vocabulary only. Rebuild its populated shape from the retained v74 fixture.
+    predecessor.db.exec('BEGIN IMMEDIATE');
+    migrateLedger(predecessor.db, 'allow');
+    predecessor.db.exec(DOWNGRADE_TO_V76_LEDGER_SQL + ' COMMIT');
+    const previous = rows(predecessor.db);
+    predecessor.db.exec('CREATE INDEX attempt_resources_agent ON dispatches(scope_id)');
+    predecessor.db.exec('BEGIN IMMEDIATE');
+    expect(() => migrateLedger(predecessor.db, 'allow')).toThrow('ATTEMPT_STORE_VERSION');
+    predecessor.db.exec('ROLLBACK');
+    expect(predecessor.db.prepare('PRAGMA user_version').get()?.user_version).toBe(76);
+    expect(rows(predecessor.db)).toEqual(previous);
+    predecessor.db.exec('DROP INDEX attempt_resources_agent');
+    predecessor.db.exec('BEGIN IMMEDIATE');
+    migrateLedger(predecessor.db, 'allow');
+    predecessor.db.exec('COMMIT');
+    const next = rows(predecessor.db);
+    expect(next.attempt_resource_receipts).toEqual([]);
+    delete next.attempt_resource_receipts;
+    expect(next).toEqual(previous);
+  } finally { predecessor.db.close(); }
   const f = await fixture(), before = rows(f.db); f.db.close();
-  expect(CURRENT_LEDGER_VERSION).toBe(76);
+  expect(CURRENT_LEDGER_VERSION).toBe(77);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-09T00:00:00Z'))!;
-  expect(upgrade).toMatchObject({ from: 74, to: 76 });
+  expect(upgrade).toMatchObject({ from: 74, to: 77 });
   if (process.platform !== 'win32') expect((await stat(upgrade.backupPath)).mode & 0o777).toBe(0o600);
   let db = openSqliteLedger(f.path, options, 'forbid');
   try {
     const after = rows(db); expect(after.ledger_extensions).toEqual([]); delete after.ledger_extensions;
+    expect(after.attempt_resource_receipts).toEqual([]); delete after.attempt_resource_receipts;
     expect(after.model_invocations?.map(({ resource_key, ...row }) => { expect(resource_key).toBeNull(); return row; })).toEqual(before.model_invocations);
     after.model_invocations = before.model_invocations!; expect(after).toEqual(before);
     expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
@@ -119,19 +143,23 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
   const backup = new DatabaseSync(upgrade.backupPath, { readOnly: true });
   try { expect(backup.prepare('PRAGMA user_version').get()?.user_version).toBe(74); expect(rows(backup)).toEqual(before); }
   finally { backup.close(); }
-  await copyFile(upgrade.backupPath, f.path);
-  expect(await readFile(f.path)).toEqual(await readFile(upgrade.backupPath));
-  const restored = new DatabaseSync(f.path, { readOnly: true });
+  const unused = join(dirname(f.path), 'unused-restore-fixture.db');
+  await copyFile(upgrade.backupPath, unused);
+  expect(await readFile(unused)).toEqual(await readFile(upgrade.backupPath));
+  const restored = new DatabaseSync(unused, { readOnly: true });
   try { expect(restored.prepare('PRAGMA user_version').get()?.user_version).toBe(74); expect(rows(restored)).toEqual(before); expect(restored.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok'); }
   finally { restored.close(); }
   // A contradictory schema must roll back the column and every index, leaving the v74 data intact.
-  const bad = new DatabaseSync(f.path); bad.exec('CREATE TABLE ledger_extensions(wrong TEXT)'); bad.close();
-  expect(() => openSqliteLedger(f.path, options)).toThrow('ATTEMPT_STORE_VERSION');
-  const refused = new DatabaseSync(f.path);
+  const bad = new DatabaseSync(unused); bad.exec('CREATE TABLE ledger_extensions(wrong TEXT)'); bad.close();
+  expect(() => openSqliteLedger(unused, options)).toThrow('ATTEMPT_STORE_VERSION');
+  const refused = new DatabaseSync(unused);
   try {
     const unchanged = rows(refused); delete unchanged.ledger_extensions; expect(unchanged).toEqual(before);
     expect(refused.prepare('PRAGMA user_version').get()?.user_version).toBe(74);
     expect(refused.prepare('PRAGMA table_info(model_invocations)').all().some(row => row.name === 'resource_key')).toBe(false);
     expect(refused.prepare("SELECT name FROM sqlite_schema WHERE name='effect_intents_compensates'").get()).toBeUndefined();
   } finally { refused.close(); }
+  const kept = openSqliteLedger(f.path, options, 'forbid');
+  try { expect(kept.prepare('SELECT * FROM ledger_extensions').all()).toEqual([{ namespace: 'fixture.extension', version: 1 }]); }
+  finally { kept.close(); }
 });

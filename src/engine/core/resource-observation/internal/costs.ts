@@ -31,12 +31,14 @@ export function projectAttemptWorkCost(run: RunSnapshot, identity: AttemptIdenti
   return workCostSchema.parse({ schemaVersion: 1, identity, profile: { id: profile.id, version: profile.version },
     model: pin ? { channelId: pin.pin.channelId, modelId: pin.pin.modelId, evidence: modelEvidence } : null,
     effort: pin?.reasoningEffort?.level ?? null, acceptance: deriveAcceptanceView(run, identity.taskId, evaluation),
-    axes: { cpuSeconds: resources.cpuSeconds, sampledPeakBytes: resources.sampledPeakBytes, kernelPeakBytes: resources.latest?.kernelPeakBytes ?? null,
+    axes: { cpuSeconds: resources.approximate ? null : resources.cpuSeconds, sampledPeakBytes: resources.approximate ? null : resources.sampledPeakBytes,
+      kernelPeakBytes: resources.approximate ? null : resources.latest?.kernelPeakBytes ?? null,
       wallMs, apiMoney: matchingMetric?.cost ?? null,
       subscription: subscription ? { calls: null, durationMs: usage?.durationMs ?? null, limit: null } : null,
       localModel: null, humanInterventions: current && current.outcome.kind === 'task' ? current.outcome.decision === 'human' ? 1 : 0 : null },
     quality: { reworkCount: null,
-      rollbackCount: null, interventionCount: null, followup: 'unknown' }, coverage: 'partial', sampleCount: resources.sampleCount, gapCount: resources.gapCount });
+      rollbackCount: null, interventionCount: null, followup: 'unknown' }, coverage: 'partial',
+    sampleCount: resources.approximate ? 0 : resources.sampleCount, gapCount: resources.approximate ? 0 : resources.gapCount });
 }
 /** Uses the same per-attempt authority for values and aggregates; never reads denied worker evidence. */
 export async function inspectRunWorkCosts(run: RunSnapshot, evaluations: readonly Readonly<{ identity: { taskId: string } }>[], principal: VerifiedPrincipal,

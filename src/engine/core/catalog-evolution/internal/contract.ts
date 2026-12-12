@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { AgentCatalogStore, CatalogSuggestion } from '#engine/core/agent-catalog/index.js';
 import type { CatalogLessonSource } from './rules.js';
+import type { AgentResourceTotals, ResourceUse } from './resource-totals.js';
 
 /** One current metrics row as the ledger holds it: its row position, the record digest it was sealed with and the sealed time of the producer
  * command that wrote it (`null` when the producer recorded none: such a row never enters an age-bounded window). */
@@ -38,6 +39,7 @@ export type CatalogEvolutionPass = z.infer<typeof catalogEvolutionPassSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CatalogEvolutionKeyRecord = CatalogEvolutionPass['keys'][number];
 /** DB-neutral store of the pass (Core SQLite; Enterprise may store it elsewhere). Rows are scope-filtered and digest-checked by the adapter. */
 export interface CatalogEvolutionStore {
+  readAgentResources?(scopeId: string, agentId: string, revision: number, sinceMs: number, throughMs: number, limit: number, budget: number): Promise<{ receipts: readonly ResourceUse[]; incomplete: boolean }>;
   /** The scope's current task, quota-park and run rows, newest first, at most `limit`; with `upTo`, only rows at or before that position. */
   recentRows(scopeId: string, limit: number, upTo?: number): Promise<readonly CatalogEvolutionRow[]>;
   /** The scope's current rows after `after` (a row position), oldest first, at most `limit`. */
@@ -94,5 +96,6 @@ export type RollupStats = Readonly<{ workClass: string; members: number; decided
 export type AgentStatsView = Readonly<{ schemaVersion: 1; scopeId: string; labels: Readonly<{ relation: 'association-not-causation'; rate: 'acceptance-rate-not-accuracy' }>;
   mode: 'off' | 'shadow' | 'on'; registry: Readonly<{ revision: string; status: string; digest: string }>; asOfMs: number; rows: Readonly<{ read: number; truncated: boolean }>;
   lastPass: CatalogEvolutionPass | null; status: 'ok' | 'not-found';
-  agents: readonly Readonly<{ agentId: string; name: string; revision: number; parentAgentId: string | null; keys: readonly AgentStatsKey[]; rollup: readonly RollupStats[] }>[];
+  agents: readonly Readonly<{ agentId: string; name: string; revision: number; parentAgentId: string | null; keys: readonly AgentStatsKey[]; rollup: readonly RollupStats[];
+    resourceUse?: AgentResourceTotals }>[];
   workClasses: readonly Readonly<{ workClass: string; stats: KeyStats }>[] }>;

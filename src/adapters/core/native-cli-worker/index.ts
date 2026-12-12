@@ -13,3 +13,4 @@ export { createNativeCliWorkerDriver } from './internal/driver.js';
 export type { NativeCliWorkerTransport } from './internal/driver.js';
 export { executionTask, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ executionTaskBase, validateExecutionSupervisorProfile, executionTaskSilenceDeadline, executionTaskHiddenPaths, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ executionTaskEffects,
   recordedTaskSupervisor, inspectRecordedTaskActivity, taskProfileObservesWorker } from './internal/task-profiles.js';
+export { prepareNativeWorkerObservation } from './internal/supervisor.js';
