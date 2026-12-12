@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { RunView } from '#engine/index.js';
 import { shortId, t } from '#platform/index.js';
 import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisionLabels, DecisionCard } from '#surfaces/core/approval-presentation-ink/index.js';
-import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
+import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
@@ -28,7 +28,12 @@ export interface RunControlLabels {
   readonly reason: Readonly<{ label: string; hint: string; empty: string }>;
   /** The key word added for a Run whose task waits with a question (only where `answerTask` and `RunAnswerLabels` are both present). */
   readonly keyAnswer?: string;
+  /** Owner 266: the key word added for a Run whose task waits for a person's accept of an unconfirmed worker check (with `acceptTask` and `RunAcceptLabels`). */
+  readonly keyAccept?: string;
 }
+/** Owner 266: the accept card's words. The retained patch comes first (`{attempt}` `{count}` `{added}` `{removed}`, then one line per file), then why the
+ * task waits and who alone can accept; `{run}`: the Run no longer waits for that accept (nothing sent). */
+export interface RunAcceptLabels { readonly title: string; readonly patch: string; readonly file: string; readonly check: string; readonly personOnly: string; readonly prompt: string; readonly none: string }
 /** BR2 (K7 port, owner 2026-10-23 Q1): the needs-input answer card's words; the answer is typed in the card's reason field (Tab) and sent only with `y`. */
 export interface RunAnswerLabels {
   readonly title: string; readonly question: string; readonly detail: string; readonly prompt: string;
@@ -36,20 +41,24 @@ export interface RunAnswerLabels {
   /** `{run}`: `y` with no answer written (nothing sent); `{run}`: the Run no longer waits for an answer (nothing sent); the stale reread note shown on the card. */
   readonly empty: string; readonly none: string; readonly reread: string;
 }
-/** A row key of the Runs window: the three Y1 controls and the answer to a worker's question. */
-type RunRowAction = RunControlAction | 'answer';
+/** A row key of the Runs window: the three Y1 controls, the answer to a worker's question and a person's accept of an unconfirmed worker check. */
+type RunRowAction = RunControlAction | 'answer' | 'accept';
 export type RunsWindowPresentation = Readonly<{ kind: 'runs-window'; title: string; rows: readonly Readonly<{ runId: string; spans: readonly Span[]; actions: readonly RunRowAction[] }>[]; status: string;
   empty: string; selected: number; detailHint?: string }>;
 export type RunControlPresentation = Readonly<{ kind: 'run-control'; run: RunView; action: RunControlAction }>;
 export type RunAnswerPresentation = Readonly<{ kind: 'run-answer'; run: RunView; question: string; reread?: string }>;
+export type RunAcceptPresentation = Readonly<{ kind: 'run-accept'; run: RunView; taskId: string; patch: TaskPatchEvidence }>;
+/** The task of a live Run that waits for a person's accept of an unconfirmed worker check (display only; the service decides). */
+const uncheckedTask = (run: RunView) => run.state.kind === 'terminal' || run.cancellationRequested ? undefined
+  : run.tasks.find(task => task.phase === 'awaiting-decision' && task.decision?.reason === 'worker-check-unknown' && !task.unresolvedEffects);
 
-const KEYS: Readonly<Record<string, RunRowAction>> = Object.freeze({ h: 'hold', r: 'resume', c: 'close', a: 'answer' });
+const KEYS: Readonly<Record<string, RunRowAction>> = Object.freeze({ h: 'hold', r: 'resume', c: 'close', a: 'answer', k: 'accept' });
 /** One typed letter selects a key; Ctrl/Alt chords, pasted or coalesced text never do (the decision-key rule for an opening key). */
 function runControlKey(input: string, key: Readonly<{ ctrl?: boolean; meta?: boolean }>): RunRowAction | null {
   return key.ctrl || key.meta || input.length !== 1 ? null : KEYS[input] ?? null;
 }
 function runsHints(labels: RunControlLabels, actions: readonly RunRowAction[]): string {
-  const words = actions.map(action => action === 'hold' ? labels.keyHold : action === 'resume' ? labels.keyResume : action === 'answer' ? labels.keyAnswer ?? '' : labels.keyClose).filter(Boolean);
+  const words = actions.map(action => action === 'hold' ? labels.keyHold : action === 'resume' ? labels.keyResume : action === 'answer' ? labels.keyAnswer ?? '' : action === 'accept' ? labels.keyAccept ?? '' : labels.keyClose).filter(Boolean);
   return [labels.hints, ...(words.length ? words : [labels.noKeys])].join(' · ');
 }
 
@@ -98,6 +107,39 @@ export function RunAnswerDecisionCard({ value, work, labels, pending, onDecide }
     onDecide={(yes, _standing, answer) => onDecide(yes, answer)} />;
 }
 
+/** Owner 266: the accept card. The retained patch of the attempt the accept binds comes first, then why the task waits and who alone can accept. */
+export function RunAcceptDecisionCard({ value, work, labels, pending, onDecide }: { readonly value: RunAcceptPresentation; readonly work: WorkSurfaceLabels; readonly labels: ApprovalDecisionLabels;
+  readonly pending: boolean; readonly onDecide: (yes: boolean) => void }) {
+  const known = useHumanTextSecrets(), p = (text: string) => projectApprovalDecisionText(text, known), words = work.runAccept!, control = work.runControl!, jobs = work.jobs!, { run, patch } = value;
+  return <DecisionCard title={approvalTemplateLine(words.title, { run: p(shortId(run.runId)), title: p(runTitle(run, jobs)) })}
+    projectedLines={[approvalTemplateLine(words.patch, { attempt: p(patch.attemptId), count: String(patch.files.length), added: String(patch.added), removed: String(patch.removed) }),
+      ...patch.files.slice(0, RUN_CONTROL.acceptFilesShown).map(file => approvalTemplateLine(words.file, { path: p(file.path), added: String(file.added), removed: String(file.removed) })),
+      approvalTemplateLine(words.check, {}), approvalTemplateLine(words.personOnly, {}),
+      approvalTemplateLine(control.state, { state: runStateText(run, jobs), revision: String(run.revision) }), approvalTemplateLine(control.identity, { run: p(run.runId) })]}
+    decisionLabels={labels} prompt={words.prompt} pendingText={control.pending} position={work.window.position} pending={pending} onDecide={yes => onDecide(yes)} />;
+}
+
+/** Owner 266: `k` on a row. The Run is read again, the bound attempt's retained patch is read and shown on the card, and only `y` sends the accept,
+ * bound to that attempt at the shown revision; a stale Run is read and asked again (bounded), any other refusal is the typed line. `null`: aborted. */
+async function runAcceptFlow(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, runId: string,
+  errorText: (error: unknown) => string): Promise<string | null> {
+  for (let round = 0; ; round++) {
+    const fresh = await ledger.inspectRun(runId), task = fresh ? uncheckedTask(fresh) : undefined;
+    if (execution.signal.aborted) return null;
+    if (!fresh || !task) return fillTemplate(work.runAccept!.none, { run: shortId(runId) });
+    const patch = await ledger.inspectTaskPatch!(fresh.runId, task.id);
+    if (execution.signal.aborted) return null;
+    const decision = await panel.pick(execution, { kind: 'run-accept', run: fresh, taskId: task.id, patch }, ['allow', 'deny']);
+    if (execution.signal.aborted) return null;
+    if (decision !== 'allow') return fillTemplate(work.runControl!.kept, { run: shortId(fresh.runId) });
+    try { return await ledger.acceptTask!(fresh.runId, task.id, patch.attemptId, fresh.revision); }
+    catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (typeof code !== 'string' || !RUN_CONTROL.staleCodes.includes(code) || round >= RUN_CONTROL.staleRetries) return errorText(error);
+    }
+  }
+}
+
 /**
  * The answer to a worker's question from the Runs window (`a` on a row): the Run is read again (its revision and the waiting task's question are
  * what the card shows and what the command carries), the card asks, and only `y` with an answer written sends it. A Run changed by another writer
@@ -141,8 +183,8 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     if (execution.signal.aborted) break;
     const selected = Math.max(0, runs.findIndex(run => run.runId === selection.current));
     selection.current = runs[selected]?.runId ?? null; // A vanished row resets to the first remaining row.
-    const answerable = Boolean(ledger.answerTask && work.runAnswer && words.keyAnswer);
-    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : [])], spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
+    const answerable = Boolean(ledger.answerTask && work.runAnswer && words.keyAnswer), acceptable = Boolean(ledger.acceptTask && ledger.inspectTaskPatch && work.runAccept && words.keyAccept);
+    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(acceptable && uncheckedTask(run) ? ['accept' as const] : [])], spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
       ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' as const })] }));
     const choices = ['close', 'refresh', ...rows.map((_, index) => `inspect:${index}`), ...rows.flatMap((row, index) => row.actions.map(action => `${action}:${index}`))];
     const choice = await panel.pick(execution, { kind: 'runs-window', title, rows, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale) }, choices);
@@ -156,9 +198,10 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
       else status = fillTemplate(words.gone, { run: shortId(chosen.runId) });
       continue;
     }
-    if (action === 'answer') {
+    if (action === 'answer' || action === 'accept') {
       const chosen = runs[Number(index)]!; selection.current = chosen.runId;
-      const line = await runAnswerFlow(panel, execution, ledger, work, chosen.runId, errorText, reason).catch((error: unknown) => errorText(error));
+      const line = await (action === 'answer' ? runAnswerFlow(panel, execution, ledger, work, chosen.runId, errorText, reason) : runAcceptFlow(panel, execution, ledger, work, chosen.runId, errorText))
+        .catch((error: unknown) => errorText(error));
       if (line === null || execution.signal.aborted) break;
       status = line; results.push(status); continue;
     }

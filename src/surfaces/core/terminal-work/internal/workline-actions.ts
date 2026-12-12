@@ -1,6 +1,6 @@
 import { type WorkLedgerEntry, type WorkLedgerWorkerEntry, type WorkerAttemptIdentity, notice, fillTemplate, type WorklineLedgerPorts, ledgerEntriesForRuns, ledgerEntriesForWorkers, ledgerEntryForRun } from '#surfaces/core/terminal-ledger/index.js';
 import type { JobWindowLabels } from './job-windows.js';
-import type { RunAnswerLabels, RunControlLabels } from './run-control.js';
+import type { RunAcceptLabels, RunAnswerLabels, RunControlLabels } from './run-control.js';
 import type { ActiveWorkLabels } from './active-work.js';
 import type { LiveWindowKind, LiveWindowLabels, WorkerPanelLabels } from './live-windows.js';
 import type { ApprovalSurfaceLabels } from '#surfaces/core/terminal-approval/index.js';
@@ -38,6 +38,7 @@ export interface WorkSurfaceLabels extends ApprovalSurfaceLabels {
   readonly runControl?: RunControlLabels;
   /** BR2: the needs-input answer card (`a` on a Runs window row); absent with `runControl`: no answer key. */
   readonly runAnswer?: RunAnswerLabels;
+  readonly runAccept?: RunAcceptLabels;
   /** TERMINAL-SABIT slice 2: the active work strip above the composer; absent means no strip. */
   readonly activeWork?: ActiveWorkLabels;
   /** Live windows (`/monitor`, `/tasks`); absent means those commands are not offered as windows. */

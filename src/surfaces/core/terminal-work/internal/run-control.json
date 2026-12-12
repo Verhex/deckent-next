@@ -1,4 +1,5 @@
 {
   "staleRetries": 2,
-  "staleCodes": ["RUN_STORE_CONFLICT"]
+  "staleCodes": ["RUN_STORE_CONFLICT"],
+  "acceptFilesShown": 12
 }

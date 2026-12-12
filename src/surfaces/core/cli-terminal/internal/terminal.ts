@@ -435,6 +435,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.inspectRunControl ? { inspectRunControl: context.inspectRunControl } : {}),
     ...(context.describeDeliverySummaries ? { describeQueueSummaries: context.describeDeliverySummaries } : {}),
     ...(context.inspectInventory ? { inspectInventory: context.inspectInventory } : {}),
+    ...(context.previewWorkspacePatch && context.renderUnifiedDiff ? { previewWorkspacePatch: context.previewWorkspacePatch, renderUnifiedDiff: context.renderUnifiedDiff } : {}),
     ...(context.inspectWorkerTranscript ? { inspectWorkerTranscript: context.inspectWorkerTranscript } : {}),
     ...(context.listApprovals ? { listApprovals: context.listApprovals } : {}),
     ...(context.clearSessionStanding ? { clearSessionStanding: context.clearSessionStanding } : {}),

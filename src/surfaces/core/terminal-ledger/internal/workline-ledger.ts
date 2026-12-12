@@ -42,7 +42,12 @@ export interface WorklineLedgerPorts {
   /** BR2 (K7 port): the person's answer to a task's needs-input question through `run resume --task --answer`'s own lifecycle command (`answer`)
    * against the inspected revision; returns the rendered typed outcome. Human-only: the service records the person as the decider. */
   readonly answerTask?: (runId: string, taskId: string, answer: string, expectedRevision: number) => Promise<string>;
+  /** Owner 266: the retained patch of a task's bound attempt, as the accept card shows it before the question. */
+  readonly inspectTaskPatch?: (runId: string, taskId: string) => Promise<TaskPatchEvidence>;
+  /** Owner 266: a person's accept of a task whose worker could not confirm its check, bound to the attempt whose patch the card showed. */
+  readonly acceptTask?: (runId: string, taskId: string, attemptId: string, expectedRevision: number) => Promise<string>;
 }
+export type TaskPatchEvidence = Readonly<{ attemptId: string; files: readonly Readonly<{ path: string; added: number; removed: number }>[]; added: number; removed: number }>;
 /** The human Run controls the terminal offers; `answer` (`answerTask`), `accept` and `reject` are separate decisions and are not here. */
 export type RunControlAction = 'hold' | 'resume' | 'close';
 

@@ -10,5 +10,14 @@
   "terminal.runAnswer.empty": "Run {run}: no answer was written; nothing was sent.",
   "terminal.runAnswer.none": "Run {run} no longer waits for an answer; nothing was sent.",
   "terminal.runAnswer.reread": "The run changed meanwhile and was read again; check the question and answer once more.",
-  "terminal.runAnswer.result": "Answer for run {run} recorded, now {state} (revision {revision}). Command {command}"
+  "terminal.runAnswer.result": "Answer for run {run} recorded, now {state} (revision {revision}). Command {command}",
+  "terminal.runAccept.key": "k accept",
+  "terminal.runAccept.title": "Accept the work of run {run}: {title}?",
+  "terminal.runAccept.patch": "Retained patch of attempt {attempt}: {count} files, +{added} -{removed}",
+  "terminal.runAccept.file": "  {path}: +{added} -{removed} lines",
+  "terminal.runAccept.check": "The worker could not confirm its acceptance check; accept only if this patch is the work you asked for.",
+  "terminal.runAccept.personOnly": "Only you can accept this, here: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.",
+  "terminal.runAccept.prompt": "y accept this attempt · n keep · Enter/Esc keep (default)",
+  "terminal.runAccept.none": "Run {run} no longer waits for your accept; nothing was sent.",
+  "terminal.runAccept.result": "Run {run}, task {task}: {outcome} (revision {revision}). Command {command}"
 }
