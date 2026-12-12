@@ -15,4 +15,5 @@ export const cliErrors: ErrorDefinitions = errorTable('cli', {
   CLI_INSTALLATION_MISSING: 'usage',
   // L-HELP (J1b lead decision): a family called without its action or required argument; names what is missing and the actions, exit 2.
   CLI_ARGUMENT_MISSING: 'usage',
+  CLI_TASK_DELIVERY_COMMAND_ID_RESERVED: 'usage',
 }));

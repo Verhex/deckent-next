@@ -520,6 +520,7 @@
   "error.CLI_ID_TOO_SHORT": "'{prefix}' çok kısa: kimliğin en az {min} karakterini ya da tamamını yazın.",
   "cli.human.scope.pickBodyRead": "Okunacak kapsamı seçin. Hiçbir şey değişmez.",
   "error.CLI_ARGUMENT_MISSING": "Eksik komut: {command}.\n{usage}",
+  "error.CLI_TASK_DELIVERY_COMMAND_ID_RESERVED": "queue-delivery- ile başlayan teslim komutu kimlikleri kuyruk için ayrılmıştır. Kişisel teslim için başka bir önek kullanın.",
   "error.CLI_INSTALLATION_MISSING": "Bu klasörde deckent kurulumu yok. Kurmak için `deckent init` çalıştırın.",
   "mcp.tool.inspectModelRoles": "Bir kapsamın gördüğü haliyle hangi tam katalog modelinin hangi rolü (Brain, çalışan, kurtarma kararı, hafıza değerlendirici) üstlenebileceğini listeleyin: üretici, fiyat kanıtı, kademe, roller ve rolü hâlâ bekleyen modeller. Yalnız okuma; rol vermek bir kişinin terminal kartıdır.",
   "cli.operation.example.intro": "Örnek: ERP'nizin kayıt servisinde bir satın alma siparişi onayı. Aşağıdaki JSON'u operations.json olarak kaydedin (yalnız JSON için: deckent operation --example --json > operations.json); kind, baseUrl ve işlem kimliklerini değiştirin:",

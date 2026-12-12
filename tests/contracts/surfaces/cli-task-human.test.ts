@@ -591,14 +591,14 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     for (const lang of ['en', 'tr']) {
       const pending = await run([...direct, '--lang', lang], host, directRoot);
       expect(pending.code).toBe(1);
-      expect.soft(pending.text).toContain(`deckent task integration-deliver --scope s --run ${LONG} --task t --attempt att --generation 1 --layout-revision l --command-id open-d --candidate-command-id ready-c`);
+      expect.soft(pending.text).not.toContain('deckent task integration-deliver');
+      expect.soft(pending.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
     }
     settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'delivering', commandId: 'open-d',
       receipts: [{ state: 'integrated', commandId: 'ready-c' }, { state: 'integrated', commandId: 'other-c' }] } } };
     const multipleCandidates = await run(direct, host, directRoot);
     expect(multipleCandidates.code).toBe(1);
-    expect.soft(multipleCandidates.text).toContain("--command-id open-d --candidate-command-id '<C>'");
-    expect(multipleCandidates.text).not.toMatch(/--candidate-command-id (ready-c|other-c)/u);
+    expect.soft(multipleCandidates.text).not.toContain('deckent task integration-deliver');
     for (const commandId of [null, '[REDACTED]', 'token=fixture-synthetic-value', 'open-\u0085d', ' open-d']) {
       settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
         state: 'delivering', commit: null, commandId, receipts: [{ state: 'integrated', commit: null, commandId: 'ready-c' }],
@@ -615,14 +615,19 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       }
     }
     const queued = queueTicketCommandIds('s', 'ticket');
-    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
-      state: 'delivering', commit: null, commandId: queued.delivery, receipts: [{ state: 'integrated', commit: null, commandId: queued.candidate }],
-    }, { deliveryOutlook: 'awaiting-delivery' }) };
-    for (const lang of ['en', 'tr']) {
-      const result = await run([...direct, '--lang', lang], host, directRoot);
-      expect.soft(result.code).toBe(1);
-      expect.soft(result.text).toContain('inspect_delivery_queue');
-      expect.soft(result.text).not.toContain('deckent task integration-deliver');
+    expect(queued.delivery).toMatch(/^queue-delivery-[0-9a-f]{64}$/u);
+    for (const [commandId, queueFormat] of [[queued.delivery, true], ['queue-delivery-manual', false],
+      [queued.delivery + 'a', false], [queued.delivery.replace(/.$/u, 'A'), false]] as const) {
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state: 'delivering', commit: null, commandId, receipts: [{ state: 'integrated', commit: null, commandId: 'ready-c' }],
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      for (const lang of ['en', 'tr']) {
+        const result = await run([...direct, '--lang', lang], host, directRoot);
+        expect.soft(result.code).toBe(1);
+        expect.soft(result.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
+        expect.soft(result.text.includes('inspect_delivery_queue')).toBe(queueFormat);
+        expect.soft(result.text).not.toContain('deckent task integration-deliver');
+      }
     }
     expect(ask).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledTimes(1);
@@ -717,6 +722,14 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
   } finally { ask.mockRestore(); }
   const root = await project(), args = ['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', 'd', '--candidate-command-id', 'c'];
   let attempts = 0;
+  for (const [commandId, lang] of [['queue-delivery-manual', 'en'], ['queue-delivery-' + 'a'.repeat(64), 'tr']]) {
+    const refused = await run(['task', 'integration-deliver', ...patchArgs.slice(2), '--command-id', commandId!, '--candidate-command-id', 'c', '--lang', lang!, '--json'], {
+      async deliverWorkspaceIntegration() { attempts++; return { status: 'reference-delivered', plan: { ref: 'ref', commit: 'c' } }; },
+    }, root);
+    expect.soft(refused.code).toBe(2);
+    expect.soft(refused.err).toContain('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED');
+    expect.soft(refused.err).toContain(lang === 'en' ? 'reserved for the queue' : 'kuyruk için ayrılmıştır');
+  }
   for (const command of ["chmod go-w -- '/project/.git'", '']) {
     const warning = { path: '/project/.git', command, before: '0775', after: '0755' };
     for (const env of [{}, { AI_AGENT: '1' }]) {

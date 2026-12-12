@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
-import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
+import { queueDeliveryCommandId, runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import { awaitingDeliveryTargets, deliveredTargets, exactReceiptId, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
-import { deliverTask, deliveryReconciliationCommand, type TaskDeliveryIo } from './task-deliver.js';
+import { deliverTask, type TaskDeliveryIo } from './task-deliver.js';
 import { phaseWord } from './task-inspect.js';
 import REGISTRY from './task.json' with { type: 'json' };
 
@@ -170,29 +170,15 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
     const pending = run.tasks.filter(task => taskId === undefined || task.id === taskId)
       .filter(task => task.resultBrief?.runDelivery?.state === 'delivering');
     if (pending.length) for (const task of pending) {
-      const brief = task.resultBrief!, receipt = brief.runDelivery!;
-      // Receipt history is scoped to this attempt. With several completed candidates it does not identify which one D used.
-      const candidates = receipt.receipts?.filter(value => value.state === 'integrated') ?? [];
-      const candidate = candidates.length === 1 ? candidates[0]?.commandId : undefined;
-      print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: receipt.commandId ?? '<D>' }, locale));
-      // Queue publication uses the service principal. Its reserved name can withhold a personal replay, never authorize one.
-      if (receipt.commandId?.startsWith('queue-delivery-')) {
+      const commandId = task.resultBrief!.runDelivery!.commandId;
+      print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: commandId ?? '<D>' }, locale));
+      // The Run view omits the original actor. A stored ID can only guide inspection.
+      print(t('cli.task.deliver.reconcileActorUnknown', {}, locale));
+      if (commandId && queueDeliveryCommandId.matches(commandId)) {
         print(t('cli.task.deliver.reconcileQueue', {}, locale));
-        continue;
-      }
-      if (!exactReceiptId(receipt.commandId) || (candidates.length === 1 && !exactReceiptId(candidate))) {
+      } else if (!exactReceiptId(commandId)) {
         print(t('cli.task.deliver.reconcileMasked', {}, locale));
-        continue;
       }
-      const identity = brief.attemptId && context.inspectInventory
-        ? await resolveLatestAttempt(context.inspectInventory, root, scopeId, runId, task.id, options).catch(() => undefined) : undefined;
-      const bound = identity?.attemptId === brief.attemptId && identity?.layoutRevision === run.layoutRevision ? identity : undefined;
-      const command = deliveryReconciliationCommand(io, { scopeId, runId, taskId: task.id, attemptId: brief.attemptId ?? '<A>',
-        generation: bound?.generation ?? '<G>', layoutRevision: bound?.layoutRevision ?? '<L>' }, { candidate: candidate ?? '<C>', delivery: receipt.commandId });
-      if (command) {
-        print(command);
-        if (!bound || !candidate) print(t('cli.task.deliver.reconcileInputs', {}, locale));
-      } else print(t('cli.task.deliver.reconcileMasked', {}, locale));
     }
     else print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
     return 1;

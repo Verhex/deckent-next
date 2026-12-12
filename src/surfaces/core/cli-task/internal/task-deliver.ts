@@ -14,12 +14,12 @@ export type TaskDeliveryIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print:
 
 const yesNo = (locale: Locale) => [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' as const }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' as const }];
 
-export function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: Omit<DeliveryPreview['identity'], 'generation'> & { generation: number | string },
+function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: DeliveryPreview['identity'],
   { candidate, delivery }: Readonly<{ candidate: string; delivery: string }>): string | undefined {
   const command = shellCommand(['deckent', 'task', 'integration-deliver', '--scope', identity.scopeId, '--run', identity.runId, '--task', identity.taskId,
     '--attempt', identity.attemptId, '--generation', String(identity.generation), '--layout-revision', identity.layoutRevision,
     '--command-id', delivery, '--candidate-command-id', candidate]);
-  // The result brief may already be redacted. A changed D could start a new delivery.
+  // A changed D could start a new delivery.
   if (command.includes('[REDACTED]') || terminalSafeText(command) !== command || io.canPrintExactCommand?.(command) === false) return undefined;
   return command;
 }
