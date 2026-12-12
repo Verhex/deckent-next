@@ -33,7 +33,7 @@ export interface RunControlLabels {
 }
 /** Owner 266: the accept card's words. The retained patch comes first (`{attempt}` `{count}` `{added}` `{removed}`, then one line per file), then why the
  * task waits and who alone can accept; `{run}`: the Run no longer waits for that accept (nothing sent). */
-export interface RunAcceptLabels { readonly title: string; readonly patch: string; readonly file: string; readonly check: string; readonly personOnly: string; readonly prompt: string; readonly none: string }
+export interface RunAcceptLabels { readonly title: string; readonly patch: string; readonly file: string; readonly more: string; readonly check: string; readonly personOnly: string; readonly prompt: string; readonly none: string }
 /** BR2 (K7 port, owner 2026-10-23 Q1): the needs-input answer card's words; the answer is typed in the card's reason field (Tab) and sent only with `y`. */
 export interface RunAnswerLabels {
   readonly title: string; readonly question: string; readonly detail: string; readonly prompt: string;
@@ -114,6 +114,7 @@ export function RunAcceptDecisionCard({ value, work, labels, pending, onDecide }
   return <DecisionCard title={approvalTemplateLine(words.title, { run: p(shortId(run.runId)), title: p(runTitle(run, jobs)) })}
     projectedLines={[approvalTemplateLine(words.patch, { attempt: p(patch.attemptId), count: String(patch.files.length), added: String(patch.added), removed: String(patch.removed) }),
       ...patch.files.slice(0, RUN_CONTROL.acceptFilesShown).map(file => approvalTemplateLine(words.file, { path: p(file.path), added: String(file.added), removed: String(file.removed) })),
+      ...(patch.files.length > RUN_CONTROL.acceptFilesShown ? [approvalTemplateLine(words.more, { count: String(patch.files.length - RUN_CONTROL.acceptFilesShown) })] : []),
       approvalTemplateLine(words.check, {}), approvalTemplateLine(words.personOnly, {}),
       approvalTemplateLine(control.state, { state: runStateText(run, jobs), revision: String(run.revision) }), approvalTemplateLine(control.identity, { run: p(run.runId) })]}
     decisionLabels={labels} prompt={words.prompt} pendingText={control.pending} position={work.window.position} pending={pending} onDecide={yes => onDecide(yes)} />;

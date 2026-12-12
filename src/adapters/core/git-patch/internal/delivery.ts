@@ -8,6 +8,9 @@ import { queueGenerationRef, type IntegrationCommitMetadata, type GitQueueFence 
 import { GitCommand } from './git-command.js';
 import format from './delivery-format.json' with { type: 'json' };
 /** Writes Git objects and one create-only dedicated reference, never the source index/checkout. */
+/** The acceptance note: a person's accept of an unconfirmed worker check says so with the model evidence as recorded (owner 266); otherwise unchanged. */
+const note = (acceptance: IntegrationCommitMetadata['acceptance']) => acceptance.acceptedCause
+  ? acceptance.modelUnverified ? t('git.delivery.personAccept', {}, 'en') : t('git.delivery.personAcceptVerified', {}, 'en') : acceptance.modelUnverified ? ' (model-unverified)' : '';
 export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
   private readonly command: GitCommand;
   constructor(private readonly options: GitWorkspaceOptions, private readonly queueFence?: GitQueueFence) { this.command = new GitCommand(options); }
@@ -22,7 +25,7 @@ export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
     const tree = await this.tree(candidate, patch, baseCommit, deadline);
     const message = t('git.delivery.message', { title: redactForRecord(metadata.title).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 256),
         run: command.identity.runId, task: command.identity.taskId, phase: metadata.acceptance.phase, criteria: metadata.acceptance.criteria,
-        revision: metadata.acceptance.runRevision, unverified: metadata.acceptance.modelUnverified ? ' (model-unverified)' : '' }, 'en');
+        revision: metadata.acceptance.runRevision, unverified: note(metadata.acceptance) }, 'en');
     const args = ['commit-tree', '--no-gpg-sign', tree, '-p', baseCommit];
     let commit = await candidate.run(args, message, undefined, deadline, metadata.deliveredAtMs);
     if (metadata.expectedCommit && commit !== metadata.expectedCommit) {

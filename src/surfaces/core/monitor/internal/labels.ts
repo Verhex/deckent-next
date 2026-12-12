@@ -39,10 +39,12 @@ export function runStateLabel(state: MonitorRunState, locale: Locale): string {
 export function decisionLabel(reason: NonNullable<MonitorTask['decision']>['reason'], locale: Locale): string {
   return reason === 'worker-check-unknown' ? t('monitor.decision.workerCheckUnknown', {}, locale) : blockerLabel(reason === 'needs-input' ? 'awaiting-decision' : reason, locale);
 }
-/** 254/266: an accept resting on an uncertainty never reads as a plain accept; a person's accept of an unconfirmed worker check names the model evidence as recorded. */
+/** 254/266: an accept resting on an uncertainty never reads as a plain accept; a person's accept of an unconfirmed worker check names the model evidence as
+ * recorded and its level: the broker admits that accept only at the terminal witness's unverified level (peer-session), so it is always declared, not verified. */
 export function acceptedLabel(task: Readonly<{ phase: string; acceptedEvidence?: string | undefined; acceptedCause?: string | undefined }>, locale: Locale): string | null {
   if (task.phase !== 'accepted') return null;
-  if (task.acceptedCause) return task.acceptedEvidence === 'verified' ? t('cli.task.decision.acceptedCheckUnknownVerified', {}, locale) : t('cli.task.decision.acceptedCheckUnknown', {}, locale);
+  if (task.acceptedCause) return t('cli.task.decision.declaredLevel', { accepted: task.acceptedEvidence === 'verified' ? t('cli.task.decision.acceptedCheckUnknownVerified', {}, locale)
+    : t('cli.task.decision.acceptedCheckUnknown', {}, locale) }, locale);
   return task.acceptedEvidence === 'model-unverified' ? t('cli.task.decision.acceptedUnverified', {}, locale) : null;
 }
 export function blockerLabel(code: MonitorBlockerCode, locale: Locale): string {

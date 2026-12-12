@@ -53,12 +53,13 @@ describe('Runs window control keys', () => {
     const UNCHECKED = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a', base = view(UNCHECKED, { kind: 'running' }, 'Add the file', 6);
     const waiting = { ...base, tasks: [{ ...base.tasks[0]!, id: 'task-k', phase: 'awaiting-decision', decision: { reason: 'worker-check-unknown', since: 1, deadline: 2 } }] } as unknown as RunView;
     const accept = vi.fn(async () => 'ACCEPT-RESULT'), k = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger: { ...ports(vi.fn()), listRunIds: async () => [UNCHECKED],
-      inspectRun: async () => waiting, inspectTaskPatch: async () => ({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 3, removed: 1 }], added: 3, removed: 1 }), acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
+      inspectRun: async () => waiting, inspectTaskPatch: async () => ({ attemptId: 'attempt-k', files: [{ path: 'src/a.ts', added: 3, removed: 1 }, ...Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, added: 1, removed: 0 }))], added: 15, removed: 1 }), acceptTask: accept }, pollMs: 60_000 }, 160, { rows: 50 });
     mounted.push(k); await settle(30); k.stdin.write('/runs\r'); await until(() => k.stdout.frame.includes('› Add the file'), 'unchecked run row');
     expect(k.stdout.frame).toContain(EN.runControl!.keyAccept!);
     await press(k, 'k', 120); await until(() => k.stdout.frame.includes('Accept the work of run 5d4c3b2a: Add the file?'), 'accept card');
     const card = squeeze(k.stdout.frame);
-    expect(card.indexOf(squeeze('Retained patch of attempt attempt-k: 1 files, +3 -1'))).toBeGreaterThan(-1);
+    expect(card.indexOf(squeeze('Retained patch of attempt attempt-k: 13 files, +15 -1'))).toBeGreaterThan(-1);
+    expect(card).toContain(squeeze('and 1 more files (deckent task patch-preview shows them all)')); expect(card).not.toContain('src/f11.ts');
     expect(card.indexOf(squeeze('src/a.ts: +3 -1 lines'))).toBeLessThan(card.indexOf(squeeze('The worker could not confirm its acceptance check')));
     expect(card).toContain(squeeze('Only you can accept this, here: no AI, script, policy or card can.'));
     await press(k, 'n', 150); await until(() => k.stdout.frame.includes('Run 5d4c3b2a unchanged; nothing was sent.'), 'kept'); expect(accept).not.toHaveBeenCalled();
@@ -184,7 +185,7 @@ describe('terminal lifecycle port over the CLI handler', () => {
     const said = await make(acceptApply).acceptTask!(RUNNING, 'task-id', 'attempt-k', 7), sentAccept = acceptApply.mock.calls[0]![1] as Record<string, unknown>;
     expect(runLifecycleCommandSchema.parse(sentAccept)).toEqual(sentAccept);
     expect(sentAccept).toEqual({ schemaVersion: 1, commandId: sentAccept['commandId'], scopeId: 'scope-a', runId: RUNNING, action: 'accept', taskId: 'task-id', attemptId: 'attempt-k', expectedRevision: 7 });
-    expect(said).toBe(`Run 3f2a9c1e, task task-id: Accepted by you; the worker could not confirm its check; model evidence unverified (revision 8). Command ${String(sentAccept['commandId'])}`);
+    expect(said).toBe(`Run 3f2a9c1e, task task-id: Accepted by you; the worker could not confirm its check; model evidence unverified · your accept: declared, not verified (revision 8). Command ${String(sentAccept['commandId'])}`);
     const identity = { scopeId: 'scope-a', runId: RUNNING, taskId: 'task-id', attemptId: 'attempt-k', layoutRevision: 'l', generation: 1 };
     const patchPort = createWorklineLedgerPorts({ root: '/project', scopeId: 'scope-a', options: {}, renderRunCancellation: () => '', inspectWorkers: async () => ({}) as never, inspectRun: async () => ({}) as never,
       inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }) as never, renderUnifiedDiff: unifiedDiff,

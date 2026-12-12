@@ -928,7 +928,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   olmak yerine kararınızı bekler (`worker-check-unknown`). `/runs` (`k`), `deckent task` ve `deckent task accept` önce denemenin
   saklanan yamasını gösterir, sonra sorar; kabul o denemeye ve gördüğünüz iş revizyonuna bağlanır. Hiçbir AI, MCP istemcisi,
   betik, politika hücresi ya da onay kartı onu kabul edemez; terminal tanıklığından yüksek bir doğrulama düzeyi isteyen politika da
-  kabulü reddeder. Saklanan yama yoksa görev hazır değil olarak bekler ve yalnız reddedilebilir. Ret, süre dolması ve kapatma görevi
+  kabulü reddeder. Kabul terminal tanıklığının düzeyinde kaydedilir ve "beyan, doğrulanmadı" olarak gösterilir. Tanıklık, yazma
+  anındaki canlı terminal bağlantısıdır; hiçbir tanıklık saklanmaz, bu yüzden sonradan yeniden kullanılamaz ya da süresi dolamaz.
+  Saklanan yama yoksa görev hazır değil olarak bekler ve yalnız reddedilebilir. Ret, süre dolması ve kapatma görevi
   `worker-check-unknown` ile başarısız yapar; hiçbir şey kendiliğinden yeniden denenmez. Kabul edilen görev "sizin kabulünüz; işçi
   kontrolünü doğrulayamadı" olarak, model kanıtı kaydedildiği gibi okunur, hiçbir zaman düz kabul olarak değil. Başarısız ya da
   çalıştırılmamış bir kontrol eskisi gibi reddeder. *Etkisi:* bu karara yalnız işçi raporu olan iş görevleri gelir; işçi raporu

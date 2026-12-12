@@ -147,6 +147,7 @@ it.each(['en', 'tr'] as const)('run and task inspection render acceptance from t
   for (const argv of both) {
     const projected = await read(projectRunView(personAccept), argv);
     expect(projected).toContain(words.verified); expect(projected).not.toContain(unverifiedModel);
+    expect(projected).toContain(locale === 'en' ? 'your accept: declared, not verified' : 'kabulünüz: beyan, doğrulanmadı');
     expect(await read({ ...f.view, tasks: [{ ...task, acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown' }] }, argv)).toContain(words.unverified);
     expect(await read({ ...f.view, state: { kind: 'running' }, tasks: [{ ...task, phase: 'awaiting-decision', decision: unknown }] }, argv)).toContain(words.waiting);
   }

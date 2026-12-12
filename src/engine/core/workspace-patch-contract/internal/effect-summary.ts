@@ -37,6 +37,7 @@ export function deliverySummary(run: RunSnapshot, identity: AttemptIdentity, pat
   const phase = progress?.phase ?? 'pending';
   const title = redactForRecord(task?.workInput?.title ?? identity.taskId, known).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 256);
   const { added, removed } = patchLineCounts(patch);
-  return { title, acceptance: { phase, criteria: task?.acceptanceCriteria.length ?? 0, runRevision: run.revision, modelUnverified: progress?.acceptedEvidence === 'model-unverified' },
+  return { title, acceptance: { phase, criteria: task?.acceptanceCriteria.length ?? 0, runRevision: run.revision, modelUnverified: progress?.acceptedEvidence === 'model-unverified',
+    ...(progress?.acceptedCause ? { acceptedCause: progress.acceptedCause } : {}) },
     files: patch?.changes.map(change => change.path) ?? [], added, removed };
 }

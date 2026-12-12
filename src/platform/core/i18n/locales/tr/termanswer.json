@@ -15,6 +15,7 @@
   "terminal.runAccept.title": "{run} işinin çıktısı kabul edilsin mi: {title}?",
   "terminal.runAccept.patch": "{attempt} denemesinin saklanan yaması: {count} dosya, +{added} -{removed}",
   "terminal.runAccept.file": "  {path}: +{added} -{removed} satır",
+  "terminal.runAccept.more": "  ve {count} dosya daha (deckent task patch-preview hepsini gösterir)",
   "terminal.runAccept.check": "İşçi kabul kontrolünü doğrulayamadı; yalnız bu yama istediğiniz işse kabul edin.",
   "terminal.runAccept.personOnly": "Bunu yalnız siz, burada kabul edebilirsiniz: hiçbir AI, betik, politika ya da kart edemez. Reddederseniz ya da süresi dolarsa görev başarısız olur ve hiçbir şey yeniden denenmez.",
   "terminal.runAccept.prompt": "y bu denemeyi kabul et · n koru · Enter/Esc koru (varsayılan)",

@@ -15,6 +15,7 @@
   "terminal.runAccept.title": "Accept the work of run {run}: {title}?",
   "terminal.runAccept.patch": "Retained patch of attempt {attempt}: {count} files, +{added} -{removed}",
   "terminal.runAccept.file": "  {path}: +{added} -{removed} lines",
+  "terminal.runAccept.more": "  and {count} more files (deckent task patch-preview shows them all)",
   "terminal.runAccept.check": "The worker could not confirm its acceptance check; accept only if this patch is the work you asked for.",
   "terminal.runAccept.personOnly": "Only you can accept this, here: no AI, script, policy or card can. If you reject it or let it expire, the task fails and nothing is retried.",
   "terminal.runAccept.prompt": "y accept this attempt · n keep · Enter/Esc keep (default)",
