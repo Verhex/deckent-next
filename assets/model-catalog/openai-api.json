@@ -266,13 +266,7 @@
             }
           },
           "minCliVersion": null,
-          "efforts": [
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ],
+          "efforts": [],
           "aliases": [],
           "channelModelId": "gpt-6.3-astra",
           "vendorId": "openai",
@@ -291,14 +285,8 @@
           "contextWindow": 1050000,
           "maxOutputTokens": 128000,
           "reasoning": {
-            "supportedEfforts": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
-            "defaultEffort": "medium"
+            "supportedEfforts": [],
+            "defaultEffort": null
           },
           "capabilities": {
             "tools": "supported",

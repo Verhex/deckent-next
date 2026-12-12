@@ -920,6 +920,7 @@
           "vendorId": "openai",
           "canonicalModelId": "gpt-6.3-astra",
           "displayName": "GPT-6.3-Astra",
+          "description": "Our most capable and intuitive model.",
           "modalities": {
             "input": [
               "text",
@@ -964,7 +965,8 @@
             "fetchedOn": "2026-12-12",
             "clientVersion": "0.177.3"
           },
-          "visibility": "list"
+          "visibility": "list",
+          "priority": 0
         }
       ]
     }

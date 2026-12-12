@@ -23,7 +23,7 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
     const existingIds = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'];
     expect(doc.providers[0]!.models.map(m => m.nativeId).sort()).toEqual([...existingIds, 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'].sort());
     expect([...raw.providers[0].models].sort((a, b) => a.priority - b.priority).map(m => m.nativeId)).toEqual([
-      'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-6.3-astra',
+      'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
     ]);
     expect(doc.providers[0]!.models.find(m => m.nativeId === 'gpt-6.3-astra')).toMatchObject({ contextWindow: 272000, minCliVersion: '0.177.3',
       reasoning: { supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'low' },
