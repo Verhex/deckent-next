@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use crate::json::{self, Json};
+use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 33;
 /// The service's closed `desktop` allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`); the service enforces it again.
@@ -26,9 +26,9 @@ impl Limits {
     /// over, and 10 s is the service's own default header and response timeout; every other request uses the described limits.
     pub const BOOTSTRAP: Limits = Limits { response_max_bytes: 65_536, header_timeout: Duration::from_millis(10_000), response_timeout: Duration::from_millis(10_000) };
     /// The `limits` member of a `describeService` result; None when the service does not report them (it is then not a v33 service).
-    pub fn described(result: &Json) -> Option<Limits> {
+    pub fn described(result: &Value) -> Option<Limits> {
         let limits = result.get("limits")?;
-        let number = |name: &str| limits.get(name).and_then(Json::count).filter(|value| *value > 0);
+        let number = |name: &str| limits.get(name).and_then(count).filter(|value| *value > 0);
         Some(Limits { response_max_bytes: u32::try_from(number("responseMaxBytes")?).ok()?,
             header_timeout: Duration::from_millis(number("headerTimeoutMs")?), response_timeout: Duration::from_millis(number("responseTimeoutMs")?) })
     }
@@ -89,19 +89,24 @@ pub fn envelope(operation: &str, input: &str, request_id: &str) -> Result<String
 
 /// A checked answer: the result of a successful request, or the service's typed refusal code.
 #[derive(Debug, PartialEq)]
-pub enum Answer { Done(Json), Refused(String) }
+pub enum Answer { Done(Value), Refused(String) }
+
+/// A non-negative JSON integer that a JavaScript number carries exactly.
+fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value| *value <= 9_007_199_254_740_991) }
 
 /// The answer frame must be one v33 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
 pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
     let invalid = ServiceError::InvalidAnswer;
-    let frame = json::parse(text).ok_or(ServiceError::InvalidAnswer)?;
-    if frame.get("schemaVersion").and_then(Json::count) != Some(u64::from(PROTOCOL_VERSION)) || frame.get("requestId").and_then(Json::text) != Some(request_id) {
+    // serde_json reads exactly one value (trailing content is an error), with its default nesting limit.
+    let frame: Value = serde_json::from_str(text).map_err(|_| ServiceError::InvalidAnswer)?;
+    if !frame.is_object() || frame.get("schemaVersion").and_then(count) != Some(u64::from(PROTOCOL_VERSION))
+        || frame.get("requestId").and_then(Value::as_str) != Some(request_id) {
         return Err(invalid);
     }
     match frame.get("ok") {
-        Some(Json::Bool(true)) => match frame.get("result") { Some(result @ Json::Object(_)) => Ok(Answer::Done(result.clone())), _ => Err(invalid) },
-        Some(Json::Bool(false)) => {
-            let code = frame.get("error").and_then(|error| error.get("code")).and_then(Json::text).ok_or(ServiceError::InvalidAnswer)?;
+        Some(Value::Bool(true)) => match frame.get("result") { Some(result @ Value::Object(_)) => Ok(Answer::Done(result.clone())), _ => Err(invalid) },
+        Some(Value::Bool(false)) => {
+            let code = frame.get("error").and_then(|error| error.get("code")).and_then(Value::as_str).ok_or(ServiceError::InvalidAnswer)?;
             let typed = !code.is_empty() && code.len() <= 128 && code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
             if typed { Ok(Answer::Refused(code.to_string())) } else { Err(invalid) }
         }
@@ -111,22 +116,25 @@ pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
 
 /// The status the window shows from a `describeService` result: instance and start time are required, the build commit is optional.
 /// Returned as JSON text built here from checked values.
-pub fn describe_status(result: &Json) -> Result<String, ServiceError> {
-    let instance = result.get("instanceId").and_then(Json::text).filter(|text| !text.is_empty()).ok_or(ServiceError::InvalidAnswer)?;
-    let started = result.get("startedAt").and_then(Json::count).ok_or(ServiceError::InvalidAnswer)?;
+pub fn describe_status(result: &Value) -> Result<String, ServiceError> {
+    let instance = result.get("instanceId").and_then(Value::as_str).filter(|text| !text.is_empty()).ok_or(ServiceError::InvalidAnswer)?;
+    let started = result.get("startedAt").and_then(count).ok_or(ServiceError::InvalidAnswer)?;
     let commit = match result.get("build").and_then(|build| build.get("sourceCommit")) {
         None => None,
-        Some(value) => Some(value.text().filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(ServiceError::InvalidAnswer)?),
+        Some(value) => Some(value.as_str().filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(ServiceError::InvalidAnswer)?),
     };
-    Ok(format!(r#"{{"instanceId":{},"startedAt":{started},"sourceCommit":{}}}"#, json::quote(instance), commit.map_or("null".to_string(), json::quote)))
+    Ok(serde_json::json!({ "instanceId": instance, "startedAt": started, "sourceCommit": commit }).to_string())
 }
 
 /// Connect within the header timeout: a blocking Unix connect can wait on a full backlog, so it runs on a helper thread whose late
 /// result is dropped.
 fn connect(endpoint: &str, timeout: Duration) -> Result<UnixStream, ServiceError> {
-    let (sender, receiver) = mpsc::channel();
     let path = endpoint.to_string();
-    std::thread::spawn(move || { let _ = sender.send(UnixStream::connect(Path::new(&path))); });
+    within(timeout, move || UnixStream::connect(Path::new(&path)))
+}
+fn within(timeout: Duration, open: impl FnOnce() -> std::io::Result<UnixStream> + Send + 'static) -> Result<UnixStream, ServiceError> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || { let _ = sender.send(open()); });
     receiver.recv_timeout(timeout).map_err(|_| ServiceError::Transport)?.map_err(|_| ServiceError::Transport)
 }
 
@@ -175,33 +183,44 @@ mod tests {
         for path in ["/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
             assert_eq!(endpoint_from(Some(path.into())), Err(ServiceError::UnsafeEndpoint));
         }
-        let described = |text: &str| Limits::described(&json::parse(text).unwrap());
+        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let described = |text: &str| Limits::described(&parse(text));
         assert_eq!(described(r#"{"startedAt":1,"limits":{"responseMaxBytes":2048,"headerTimeoutMs":500,"responseTimeoutMs":700},"processId":9}"#),
             Some(Limits { response_max_bytes: 2048, header_timeout: Duration::from_millis(500), response_timeout: Duration::from_millis(700) }));
         assert_eq!(described(r#"{"startedAt":1}"#), None);
         assert_eq!(described(r#"{"limits":{"responseMaxBytes":0,"headerTimeoutMs":1,"responseTimeoutMs":1}}"#), None);
+        assert_eq!(described(r#"{"limits":{"responseMaxBytes":1.5,"headerTimeoutMs":1,"responseTimeoutMs":1}}"#), None);
         // The frame: version, this request's id and a result object, or a typed refusal; anything else is never status.
         let ok = r#"{"schemaVersion":33,"requestId":"r1","ok":true,"result":{"instanceId":"i-1","startedAt":1700000000000,"build":{"sourceCommit":"ab12"}}}"#;
         let Ok(Answer::Done(result)) = answer(ok, "r1") else { panic!("valid answer refused") };
-        assert_eq!(describe_status(&result).unwrap(), r#"{"instanceId":"i-1","startedAt":1700000000000,"sourceCommit":"ab12"}"#);
+        assert_eq!(parse(&describe_status(&result).unwrap()), serde_json::json!({ "instanceId": "i-1", "startedAt": 1_700_000_000_000_u64, "sourceCommit": "ab12" }));
+        assert_eq!(answer(&format!(" {ok}\n"), "r1"), Ok(Answer::Done(result)));
         assert_eq!(answer(r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
-        for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":33,", ":32,"), ok.replace("\"ok\":true", "\"ok\":1"), r#"{"schemaVersion":33,"requestId":"r1","ok":true}"#.into(),
-            r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), format!("{ok}{ok}"), "not json".into(), format!(r#"{{"x":"{ok}"}}"#)] {
+        let wrapped = |result: &str| format!(r#"{{"schemaVersion":33,"requestId":"r1","ok":true,"result":{result}}}"#);
+        for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":33,", ":32,"), ok.replace(":33,", ":33.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
+            r#"{"schemaVersion":33,"requestId":"r1","ok":true}"#.into(), wrapped("[]"), wrapped("null"),
+            r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":33,"requestId":"r1","ok":false}"#.into(),
+            format!("{ok}{ok}"), format!("{ok}x"), "not json".into(), String::new(), format!("[{ok}]"), format!(r#"{{"x":{}}}"#, serde_json::to_string(ok).unwrap()),
+            // Malformed JSON anywhere in the frame: leading zero, bad escape, lone surrogate, raw control character, trailing comma, nesting
+            // past the reader's limit.
+            wrapped(r#"{"a":01}"#), wrapped(r#"{"a":"\x"}"#), wrapped(r#"{"a":"\ud800"}"#), wrapped("{\"a\":\"\u{1}\"}"), wrapped("{\"a\":[1,]}"),
+            wrapped(&format!(r#"{{"a":{}1{}}}"#, "[".repeat(200), "]".repeat(200)))] {
             assert_eq!(answer(&bad, "r1"), Err(ServiceError::InvalidAnswer), "{bad}");
         }
-        for result in [r#"{"startedAt":1}"#, r#"{"instanceId":"","startedAt":1}"#, r#"{"instanceId":"i","startedAt":-1}"#, r#"{"instanceId":"i"}"#,
-            r#"{"instanceId":"i","startedAt":1,"build":{"sourceCommit":"zz"}}"#] {
-            assert_eq!(describe_status(&json::parse(result).unwrap()), Err(ServiceError::InvalidAnswer), "{result}");
+        for result in [r#"{"startedAt":1}"#, r#"{"instanceId":"","startedAt":1}"#, r#"{"instanceId":"i","startedAt":-1}"#, r#"{"instanceId":"i","startedAt":1.5}"#,
+            r#"{"instanceId":"i","startedAt":9007199254740992}"#, r#"{"instanceId":"i"}"#, r#"{"instanceId":7,"startedAt":1}"#,
+            r#"{"instanceId":"i","startedAt":1,"build":{"sourceCommit":"zz"}}"#, r#"{"instanceId":"i","startedAt":1,"build":{"sourceCommit":3}}"#] {
+            assert_eq!(describe_status(&parse(result)), Err(ServiceError::InvalidAnswer), "{result}");
         }
-        assert_eq!(describe_status(&json::parse(r#"{"instanceId":"i\"x","startedAt":2}"#).unwrap()).unwrap(), r#"{"instanceId":"i\"x","startedAt":2,"sourceCommit":null}"#);
-        // The reader itself: exactly one well-formed value, bounded nesting, strict strings and numbers.
-        assert_eq!(json::parse(r#" {"a":[1,-2.5e1,true,null],"b":"x\u00e9\ud83d\ude00\n"} "#).unwrap().get("b").and_then(Json::text), Some("xé😀\n"));
-        for bad in ["", "{", r#"{"a":1}x"#, r#"{"a":01}"#, r#"{"a":"\x"}"#, r#"{"a":"\ud800"}"#, "[1,]", "{\"a\":\"\u{1}\"}", "nul", r#"{"a" 1}"#] {
-            assert_eq!(json::parse(bad), None, "{bad}");
-        }
-        assert_eq!(json::parse(&format!("{}1{}", "[".repeat(json::MAX_DEPTH + 2), "]".repeat(json::MAX_DEPTH + 2))), None);
-        assert_eq!(json::quote("a\"b\\\n\u{1}"), r#""a\"b\\\n\u0001""#);
-        // Connecting is bounded too: nothing listens here, so it fails as transport, quickly.
+        assert_eq!(parse(&describe_status(&parse(r#"{"instanceId":"i\"x","startedAt":2}"#)).unwrap()),
+            serde_json::json!({ "instanceId": "i\"x", "startedAt": 2, "sourceCommit": null }));
+        // Connecting is bounded: nothing listens at this path (an immediate transport failure), and a connect that does not return within
+        // the header timeout is a transport failure at that bound; the held connect is then released so its thread ends.
         assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP).err(), Some(ServiceError::Transport));
+        let (release, held) = mpsc::channel::<()>();
+        let (bound, started) = (Duration::from_millis(50), std::time::Instant::now());
+        assert_eq!(within(bound, move || { let _ = held.recv(); Err(std::io::Error::other("released")) }).err(), Some(ServiceError::Transport));
+        assert!(started.elapsed() >= bound && started.elapsed() < Duration::from_secs(5));
+        drop(release);
     }
 }
