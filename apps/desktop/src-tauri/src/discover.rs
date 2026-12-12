@@ -1,12 +1,15 @@
 //! Finding this person's runtime service without a launcher variable: the `deckent` on PATH answers `paths --json` in a folder, and
 //! its `runtimeEndpoint` (the CLI's own resolver) is then checked like any endpoint before anything is sent.
-//! Folder order: the folder the window was started in, then the last folder whose service answered (a 0600 preference file).
+//! Folder order: the folder the window was started in, then the last folder whose service answered (a 0600 preference file). A folder
+//! whose installation has no service listening is passed over, so `deckent init`'s user-level configuration in the home folder (which
+//! makes the home folder an installation too) does not hide the last project's running service.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use serde_json::Value;
 use crate::service::ServiceError;
@@ -48,24 +51,38 @@ pub fn installation_language(program: &OsStr, folder: &Path, timeout: Duration) 
 }
 
 /// One `<program> <args>` in `folder`, bounded in time and size; its standard output must be one JSON value and its exit a success.
+/// The child leads its own process group: at the deadline the whole group is stopped, so a process it left holding the output open
+/// cannot keep the window waiting. Exit 127 is the shell's "command not found": the `deckent` script's interpreter is not on PATH.
 fn run_json(program: &OsStr, folder: &Path, args: &[&str], timeout: Duration) -> Result<Value, ServiceError> {
-    let invalid = ServiceError::DeckentAnswerInvalid;
-    let mut child = Command::new(program).args(args).current_dir(folder)
+    let mut child = Command::new(program).args(args).current_dir(folder).process_group(0)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|error| if error.kind() == std::io::ErrorKind::NotFound { ServiceError::DeckentMissing } else { ServiceError::DeckentAnswerInvalid })?;
-    let stdout = child.stdout.take().ok_or(ServiceError::DeckentAnswerInvalid)?;
-    let reader = std::thread::spawn(move || { let mut text = Vec::new(); stdout.take(ANSWER_MAX + 1).read_to_end(&mut text).map(|_| text) });
+    let Some(stdout) = child.stdout.take() else { stop(&mut child); return Err(ServiceError::DeckentAnswerInvalid) };
+    let (sender, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let mut text = Vec::new(); let _ = sender.send(stdout.take(ANSWER_MAX + 1).read_to_end(&mut text).map(|_| text)); });
     let deadline = Instant::now() + timeout;
+    let Ok(Ok(text)) = read.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { stop(&mut child); return Err(ServiceError::DeckentAnswerInvalid) };
+    // The output is closed; the exit is awaited under the same deadline.
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return Err(invalid); }
+            _ => { stop(&mut child); return Err(ServiceError::DeckentAnswerInvalid); }
         }
     };
-    let text = reader.join().map_err(|_| ServiceError::DeckentAnswerInvalid)?.map_err(|_| ServiceError::DeckentAnswerInvalid)?;
-    if !status.success() || text.len() as u64 > ANSWER_MAX { return Err(invalid); }
+    if status.code() == Some(127) { return Err(ServiceError::NodeMissing); }
+    if !status.success() || text.len() as u64 > ANSWER_MAX { return Err(ServiceError::DeckentAnswerInvalid); }
     serde_json::from_slice(&text).map_err(|_| ServiceError::DeckentAnswerInvalid)
+}
+
+/// Stops the child's whole process group, then reaps the child. The group is signalled before the child (its leader) is reaped, so its
+/// id cannot have been reused.
+fn stop(child: &mut Child) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: kill(2) takes integer arguments only; `-group` names the process group this child leads since its spawn.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let _ = child.wait();
 }
 
 /// The folders to ask, in order, without repeats.
@@ -75,13 +92,20 @@ pub fn folders(started_in: Option<PathBuf>, last: Option<PathBuf>) -> Vec<PathBu
     folders
 }
 
-/// The first folder whose installation names an endpoint; `DeckentMissing`, a version mismatch or an unreadable answer stop the search.
-/// A folder that no longer exists (a removed last project) is skipped, never reported as a missing `deckent`.
-pub fn find(program: &OsStr, folders: &[PathBuf], timeout: Duration) -> Result<(String, PathBuf), ServiceError> {
+/// The first folder whose service answers `ask` (with a result or a typed failure), and that folder. A folder without an installation, or
+/// whose installation has no service listening (`Absent`), moves on to the next; a folder that no longer exists (a removed last project)
+/// is skipped. When no folder answers, the band is that of the first folder with an installation (its service is not running), else
+/// `InstallationMissing`. `DeckentMissing`, `NodeMissing`, a version mismatch or an unreadable answer stop the search at once.
+pub fn find<T>(program: &OsStr, folders: &[PathBuf], timeout: Duration, mut ask: impl FnMut(&str) -> Result<T, ServiceError>) -> Result<(T, PathBuf), ServiceError> {
+    let mut band = ServiceError::InstallationMissing;
     for folder in folders.iter().filter(|folder| folder.is_dir()) {
-        if let Some(endpoint) = runtime_endpoint(program, folder, timeout)? { return Ok((endpoint, folder.clone())); }
+        let Some(endpoint) = runtime_endpoint(program, folder, timeout)? else { continue };
+        match ask(&endpoint) {
+            Err(ServiceError::Absent) => band = ServiceError::Absent,
+            outcome => return outcome.map(|value| (value, folder.clone())),
+        }
     }
-    Err(ServiceError::InstallationMissing)
+    Err(band)
 }
 
 /// The last folder whose service answered, only from a regular 0600 file of this user in a 0700 folder of this user; anything else is
@@ -153,17 +177,33 @@ mod tests {
         let started = Instant::now();
         assert_eq!(runtime_endpoint(program("hang", "exec sleep 30").as_os_str(), &here, Duration::from_millis(200)), Err(ServiceError::DeckentAnswerInvalid));
         assert!(started.elapsed() < Duration::from_secs(5));
-        // Folder order: the start folder, then the last project; a folder without an installation moves on, none at all is its own band.
-        let by_folder = program("folders", r#"case "$PWD" in *-b) echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/b/s"}';; *) echo '{"bootstrapConfigPath":"/nonexistent/config.json","runtimeEndpoint":"/tmp/a/s"}';; esac"#);
-        let (a, b) = (here.join(format!("dk-desktop-discover-{}-a", std::process::id())), here.join(format!("dk-desktop-discover-{}-b", std::process::id())));
-        for folder in [&a, &b] { std::fs::create_dir_all(folder).unwrap(); }
+        // A child that exits but leaves a process holding its output open is stopped with its group at the deadline.
+        let started = Instant::now();
+        let lingering = program("lingering", r#"sleep 30 & echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#);
+        assert_eq!(runtime_endpoint(lingering.as_os_str(), &here, Duration::from_millis(200)), Err(ServiceError::DeckentAnswerInvalid));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // A `deckent` whose interpreter is not on PATH (`#!/usr/bin/env node` without node): the shell's exit 127.
+        assert_eq!(runtime_endpoint(program("no-node", "exec /usr/bin/env dk-desktop-absent-interpreter").as_os_str(), &here, PATHS_TIMEOUT), Err(ServiceError::NodeMissing));
+        // Folder order: the start folder, then the last project. A folder without an installation, or whose service is not listening (the
+        // home folder `deckent init` configured), moves on; with none answering, the first installation's band, else no installation.
+        let by_folder = program("folders", r#"case "$PWD" in *-[ab]) printf '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/%s/s"}' "${PWD##*-}";; *) echo '{"bootstrapConfigPath":"/nonexistent/config.json","runtimeEndpoint":"/tmp/c/s"}';; esac"#);
+        let [a, b, c] = ["a", "b", "c"].map(|name| here.join(format!("dk-desktop-discover-{}-{name}", std::process::id())));
+        for folder in [&a, &b, &c] { std::fs::create_dir_all(folder).unwrap(); }
         assert_eq!(folders(Some(a.clone()), Some(a.clone())), vec![a.clone()]);
-        assert_eq!(find(by_folder.as_os_str(), &folders(Some(a.clone()), Some(b.clone())), PATHS_TIMEOUT), Ok(("/tmp/b/s".into(), b.clone())));
-        assert_eq!(find(by_folder.as_os_str(), &folders(Some(a.clone()), None), PATHS_TIMEOUT), Err(ServiceError::InstallationMissing));
+        let b_answers = |endpoint: &str| if endpoint == "/tmp/b/s" { Ok(endpoint.to_string()) } else { Err(ServiceError::Absent) };
+        let none_answers = |_: &str| -> Result<String, ServiceError> { Err(ServiceError::Absent) };
+        let find_in = |started: &Path, last: Option<&Path>, ask: &dyn Fn(&str) -> Result<String, ServiceError>| find(by_folder.as_os_str(), &folders(Some(started.into()), last.map(Into::into)), PATHS_TIMEOUT, ask);
+        assert_eq!(find_in(&a, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find_in(&c, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find_in(&a, Some(&b), &none_answers), Err(ServiceError::Absent));
+        assert_eq!(find_in(&c, Some(&a), &none_answers), Err(ServiceError::Absent));
+        assert_eq!(find_in(&c, None, &none_answers), Err(ServiceError::InstallationMissing));
+        // A service that answers with a failure ends the search there: the last project is not asked.
+        assert_eq!(find_in(&a, Some(&b), &|_| Err(ServiceError::Unanswered)), Err(ServiceError::Unanswered));
         let gone = here.join(format!("dk-desktop-discover-{}-gone", std::process::id()));
-        assert_eq!(find(by_folder.as_os_str(), &folders(Some(gone.clone()), Some(b.clone())), PATHS_TIMEOUT), Ok(("/tmp/b/s".into(), b.clone())));
-        assert_eq!(find(by_folder.as_os_str(), &folders(Some(gone), None), PATHS_TIMEOUT), Err(ServiceError::InstallationMissing));
-        assert_eq!(find(missing.as_os_str(), &folders(Some(a), Some(b)), PATHS_TIMEOUT), Err(ServiceError::DeckentMissing));
+        assert_eq!(find_in(&gone, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find_in(&gone, None, &b_answers), Err(ServiceError::InstallationMissing));
+        assert_eq!(find(missing.as_os_str(), &folders(Some(a), Some(b)), PATHS_TIMEOUT, b_answers), Err(ServiceError::DeckentMissing));
     }
 
     #[test]

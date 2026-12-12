@@ -1,6 +1,7 @@
 /** Each typed failure the Rust client (or the service) can return, and the catalog line that says what to do next. */
 export const FAILURES = Object.freeze({
-  DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
+  DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_NODE_NOT_FOUND: 'desktop.service.node_missing',
+  DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
@@ -22,6 +23,10 @@ export function statusFrom(outcome, t, locale) {
   return { state: 'running', text: t('desktop.service.running', { instance: instanceId.slice(0, 8), started: new Date(startedAt).toLocaleString(locale) }),
     detail: sourceCommit ? t('desktop.service.build', { build: sourceCommit.slice(0, 12) }) : null };
 }
+
+/** The language the window speaks after `outcome`: the one a successful describe carries, else the last one known (so a Retry, or a band
+ * after a success, does not switch the window back to its own language). */
+export const languageAfter = (known, outcome) => languageOf(outcome) ?? known;
 
 /** The installation's configured language a successful describe carries (`en`, `tr`, …), or undefined. */
 export function languageOf(outcome) {

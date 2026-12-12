@@ -5,11 +5,12 @@
   "desktop.service.deckent_missing": "Bu kullanıcı için deckent kurulu değil: PATH'te `deckent` komutu yok. README'deki Başlarken adımlarıyla kurun, sonra bu pencereyi yeniden açın.",
   "desktop.service.installation_missing": "Bu pencerenin açıldığı klasör ya da son projeniz için deckent kurulumu bulunamadı. Proje klasörünüzde `deckent init` çalıştırın, sonra bu pencereyi oradan açın.",
   "desktop.service.invalid": "deckent servisi bu uygulamanın durum olarak okuyamadığı bir cevap verdi. Hiçbir şey çalışıyor olarak gösterilmiyor; deckent ile bu uygulamanın aynı sürüm olduğunu denetleyip tekrar deneyin.",
+  "desktop.service.node_missing": "deckent kurulu, ama bu pencereye verilen PATH'te Node.js yok; bu yüzden `deckent` komutu başlayamıyor. Node.js'i README'deki Başlarken adımlarıyla kurun ya da masaüstünden açılan uygulamaların erişebileceği hale getirin, sonra yeniden deneyin.",
   "desktop.service.refused": "deckent servisi bu isteği reddetti ({code}). Hiçbir şey çalıştırılmadı.",
   "desktop.service.retry": "Tekrar dene",
   "desktop.service.running": "Çalışıyor · örnek {instance} · başlangıç {started}",
   "desktop.service.title": "deckent servisi",
   "desktop.service.unreachable": "deckent servisine ulaşılamadı. Servisi başlatın (deckent'i açın ya da `deckent runtime serve` çalıştırın), sonra tekrar deneyin.",
-  "desktop.service.unsafe": "Belirtilen yol bu kullanıcının özel deckent servis soketi değil. Hiçbir şey gönderilmedi.",
+  "desktop.service.unsafe": "deckent'in bu kurulum için gösterdiği soket bu kullanıcının özel servis soketi değil (klasörü ya da sahibi yanlış). Hiçbir şey gönderilmedi.",
   "desktop.service.version": "Bu pencere ile deckent'iniz farklı sürümler, bu yüzden hiçbir şey okunmadı. Bu pencereyle aynı deckent sürümünü kurun, sonra tekrar deneyin."
 }

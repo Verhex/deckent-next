@@ -55,10 +55,13 @@ xvfb-run -a npm --prefix apps/desktop run e2e    # embedded-WebDriver walks agai
 The embedded WebDriver plugin (an unauthenticated server on 127.0.0.1:4445) exists only in builds made with
 `--features e2e`; never ship one. The window talks to the service only through Rust, and finds it through the `deckent` on
 PATH: `deckent paths --json` (its `runtimeEndpoint`) in the folder the window starts in, then in the last project whose service
-answered. Start it from your project folder; a walk or smoke pins HOME, PATH and the folder to a scratch installation. With
-`DECKENT_SMOKE_V32` set to a previous-protocol build's CLI entry, the smoke also walks the version band against its CLI and its service.
-Both GUI checks refuse to run without xvfb-run and start their windows on its X server only (`GDK_BACKEND=x11`, no `WAYLAND_DISPLAY`):
-under WSLg, GTK would otherwise draw them on the Windows desktop through Wayland even inside xvfb-run.
+answered. A folder whose installation has no service listening (such as the home folder, which `deckent init` configures) is passed
+over. Start it from your project folder; a walk or smoke pins HOME, PATH and the folder to a scratch installation. With
+`DECKENT_SMOKE_V32` set to a previous-protocol build's CLI entry, the smoke also walks the version band against its CLI and its service;
+without it the smoke prints that walk under `skipped`.
+Both GUI checks refuse to run unless `DISPLAY` is served by Xvfb (as under xvfb-run) and start their windows on it only
+(`GDK_BACKEND=x11`, no `WAYLAND_DISPLAY`): under WSLg, GTK would otherwise draw them on the Windows desktop through Wayland even inside
+xvfb-run.
 
 ## A 30-minute quickstart
 

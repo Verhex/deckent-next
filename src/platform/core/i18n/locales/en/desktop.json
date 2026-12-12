@@ -5,11 +5,12 @@
   "desktop.service.deckent_missing": "deckent is not installed for this user: there is no `deckent` command on PATH. Install it as the README's Get started shows, then open this window again.",
   "desktop.service.installation_missing": "No deckent installation was found for the folder this window started in or for your last project. Run `deckent init` in your project folder, then open this window from there.",
   "desktop.service.invalid": "The deckent service answered with something this app cannot read as status. Nothing is shown as running; check that deckent and this app are the same build, then retry.",
+  "desktop.service.node_missing": "deckent is installed, but Node.js is not on the PATH this window was given, so the `deckent` command cannot start. Install Node.js as the README's Get started shows, or make it available to apps opened from the desktop, then retry.",
   "desktop.service.refused": "The deckent service refused this request ({code}). Nothing was run.",
   "desktop.service.retry": "Retry",
   "desktop.service.running": "Running · instance {instance} · started {started}",
   "desktop.service.title": "deckent service",
   "desktop.service.unreachable": "The deckent service could not be reached. Start it (open deckent, or run `deckent runtime serve`), then retry.",
-  "desktop.service.unsafe": "The named path is not this user's private deckent service socket. Nothing was sent.",
+  "desktop.service.unsafe": "The socket deckent names for this installation is not this user's private service socket (its folder or owner is wrong). Nothing was sent.",
   "desktop.service.version": "This window and your deckent are different versions, so nothing was read. Install the same deckent version as this window, then retry."
 }

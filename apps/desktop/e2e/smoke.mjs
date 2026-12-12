@@ -5,11 +5,12 @@
 //   DECKENT_SMOKE_SCRATCH  folder for the disposable HOME and project (default: a new folder under the OS temp directory)
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { remote } from 'webdriverio';
+import { headlessEnvironment } from '../scripts/headless.mjs';
 
 const app = new URL('..', import.meta.url).pathname, repo = join(app, '../..');
 const cli = join(repo, 'dist/composition/core/cli/internal/entry.js');
@@ -23,12 +24,7 @@ const bin = join(scratch, 'bin');
 mkdirSync(home); mkdirSync(project); mkdirSync(bin);
 // The window's PATH holds this checkout's CLI and the system folders only, so no other deckent on this machine can be asked.
 writeFileSync(join(bin, 'deckent'), `#!/bin/sh\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o700 });
-// The windows draw only on the headless X server xvfb-run provides: never on a Wayland compositor (WSLg shows those on the Windows
-// desktop even under xvfb-run, because GTK prefers Wayland) and never on a visible X display.
-if (!process.env.DISPLAY || process.env.DISPLAY === ':0') { console.error('run this under xvfb-run -a: the windows must not appear on a visible display'); process.exit(2); }
-const HEADLESS = { GDK_BACKEND: 'x11' };
-const env = { ...process.env, ...HEADLESS, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'), XDG_CACHE_HOME: join(home, '.cache') };
-delete env.WAYLAND_DISPLAY;
+const env = { ...headlessEnvironment(process.env), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'), XDG_CACHE_HOME: join(home, '.cache') };
 for (const name of ['CI', 'CLAUDECODE', 'AI_AGENT', 'CLAUDE_CODE_ENTRYPOINT']) delete env[name];
 const deckent = (...args) => execFileSync(process.execPath, [cli, ...args], { cwd: project, env, encoding: 'utf8' });
 /** Polls `probe` until it returns a value; a throw (not up yet) counts as not yet. */
@@ -91,8 +87,16 @@ try {
   // Started outside any project, with an empty HOME: the last project remembered above is found instead.
   const elsewhere = join(scratch, 'elsewhere'); mkdirSync(elsewhere);
   results.lastProject = { running: (await walk('last-project', { cwd: elsewhere, state: 'running' })).text.includes(instance.slice(0, 8)) };
+  // Started in the home folder, which `deckent init` made an installation too (its user-level configuration) with no service of its own
+  // running: the window passes over it to the last project's service.
+  const homeConfig = JSON.parse(execFileSync(process.execPath, [cli, 'paths', '--json'], { cwd: home, env, encoding: 'utf8' })).bootstrapConfigPath;
+  results.fromHome = { homeIsInstallation: existsSync(homeConfig) && statSync(homeConfig).isFile(),
+    running: (await walk('from-home', { cwd: home, state: 'running' })).text.includes(instance.slice(0, 8)) };
   // Bands: no deckent on PATH; no installation for the start folder nor a last project; the service stopped.
   results.notOnPath = (await walk('band-not-on-path', { path: '/usr/bin:/bin', state: 'unavailable' })).text === catalogs.en['desktop.service.deckent_missing'];
+  // `deckent` installed as npm links it (the CLI entry, `#!/usr/bin/env node`) on a PATH without node: its own line, not "not installed".
+  const noNode = join(scratch, 'bin-no-node'); mkdirSync(noNode); symlinkSync(cli, join(noNode, 'deckent'));
+  results.nodeMissing = (await walk('band-node-missing', { path: noNode, state: 'unavailable' })).text === catalogs.en['desktop.service.node_missing'];
   const memory = readFileSync(preference, 'utf8');
   writeFileSync(preference, `${elsewhere}\n`, { mode: 0o600 });
   results.noInstallation = (await walk('band-no-installation', { cwd: elsewhere, state: 'unavailable' })).text === catalogs.en['desktop.service.installation_missing'];
@@ -103,8 +107,9 @@ try {
 await until('the service to stop', () => !existsSync(endpoint));
 results.serviceDown = (await walk('band-service-down', { state: 'unavailable' })).text === catalogs.en['desktop.service.unreachable'];
 // The version band, against a build of the previous protocol (DECKENT_SMOKE_V32: its CLI entry): its CLI on PATH, then its service.
-const older = process.env.DECKENT_SMOKE_V32;
-if (older) {
+const older = process.env.DECKENT_SMOKE_V32, skipped = [];
+if (!older) skipped.push('version band: DECKENT_SMOKE_V32 (a previous-protocol build) is not set');
+else {
   const olderBin = join(scratch, 'bin-v32'), olderProject = join(scratch, 'project-v32'); mkdirSync(olderBin); mkdirSync(olderProject);
   writeFileSync(join(olderBin, 'deckent'), `#!/bin/sh\nexec '${process.execPath}' '${older}' "$@"\n`, { mode: 0o700 });
   results.olderCli = (await walk('band-version-cli', { path: `${olderBin}:/usr/bin:/bin`, state: 'unavailable' })).text === catalogs.en['desktop.service.version'];
@@ -121,6 +126,6 @@ if (older) {
     try { run('runtime', 'shutdown', '--reason', 'desktop smoke done'); } catch { olderService.kill('SIGTERM'); }
   }
 }
-console.log(JSON.stringify({ screenshots: shots, results }));
+console.log(JSON.stringify({ screenshots: shots, results, skipped }));
 const flat = Object.values(results).flatMap(value => (typeof value === 'object' ? Object.values(value) : [value]));
 if (!flat.every(Boolean)) process.exitCode = 1;
