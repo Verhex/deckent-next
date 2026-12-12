@@ -950,8 +950,8 @@ if (!Array.isArray(fileRoots) || !fileRoots.length || !Array.isArray(textExtensi
   || !Number.isSafeInteger(designTargetLines) || designTargetLines < 1 || designTargetLines > maxLinesPerFile) {
   fail('budget-config', 'arch.json', 'invalid file scope or line limits');
 }
-// Generated files are not written code: lockfiles by name, and an app's Tauri build output (`src-tauri/gen`, `src-tauri/target`).
-const generated = (p) => ['package-lock.json', 'Cargo.lock'].includes(basename(p)) || /^apps\/[^/]+\/src-tauri\/(gen|target)\//.test(rel(p));
+// Generated files under apps/ are not written code: lockfiles by name and an app's Tauri build output (`src-tauri/gen`, `src-tauri/target`).
+const generated = (p) => rel(p).startsWith('apps/') && (['package-lock.json', 'Cargo.lock'].includes(basename(p)) || /^apps\/[^/]+\/src-tauri\/(gen|target)\//.test(rel(p)));
 const textFiles = [...new Set((Array.isArray(fileRoots) ? fileRoots : []).flatMap(dir => walk(join(ROOT, dir),
   p => Array.isArray(textExtensions) && textExtensions.includes(extname(p)) && !generated(p))))];
 let aboveDesignTarget = 0;
