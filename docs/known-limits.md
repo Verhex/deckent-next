@@ -946,8 +946,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   recorded as `human-rejected` in the agent's statistics. *Workaround:* when the environment is the cause, fix it and ask for the
   work again; keep it in mind when you read the agent's statistics.
 - **Verifying an audit trail that holds such an accept needs beta.2.3 or newer (version limit).** A person's accept of an
-  unconfirmed worker check is sealed as audit event version 3 (the attempt and the required and met verification levels); every
-  other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
+  unconfirmed worker check, and an accept or reject given for a named attempt (`--attempt`), is sealed as audit event version 3
+  (the attempt, and for that accept the required and met verification levels); every other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
   such record; they never skip it or report success. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
   *Workaround:* rolling back to beta.2.2 needs the ledger and artifact backup taken before the switch, and restoring it drops what
   beta.2.3 recorded since.

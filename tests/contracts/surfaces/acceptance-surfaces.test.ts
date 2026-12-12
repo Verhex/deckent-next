@@ -5,7 +5,7 @@ import { applyTaskEvaluation, bindTaskAcceptance, deriveAcceptanceView, reconcil
 import { describeTaskEvaluationReceipt, dispatchRecordSchema, projectRunView, projectMonitorRun } from '#engine/index.js';
 import { main } from '#surfaces/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
-import { renderAcceptanceLine } from '#surfaces/core/monitor/index.js';
+import { renderAcceptanceLine, verdictLabel } from '#surfaces/core/monitor/index.js';
 import { resolveProductPaths } from '#platform/index.js';
 import { evaluating, evidence, identity } from '../domain/acceptance-fixture.js';
 
@@ -138,8 +138,15 @@ it.each(['en', 'tr'] as const)('run and task inspection render acceptance from t
     waiting: 'Waiting for you: the worker could not confirm its acceptance check.', failed: 'Not accepted: the worker could not confirm its acceptance check, and no person accepted the task.' }
     : { verified: 'Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulandı', unverified: 'Sizin kabulünüz; işçi kontrolünü doğrulayamadı; model kanıtı doğrulanamadı',
       waiting: 'Kararınızı bekliyor: işçi kabul kontrolünü doğrulayamadı.', failed: 'Kabul edilmedi: işçi kabul kontrolünü doğrulayamadı ve görevi hiçbir kişi kabul etmedi.' };
+  // The real projection of a person's accept with verified model evidence: no surface (run/task inspect, monitor verdict) says the model evidence was unverified.
+  const personAccept = { ...f.snapshot, progress: f.snapshot.progress.map(row => ({ ...row, acceptedEvidence: 'verified' as const, acceptedCause: 'worker-check-unknown' as const })) };
+  const monitored = projectMonitorRun({ run: { snapshot: personAccept, poolId: null, admitted: true, createdAtMs: null, attempts: [] }, pool: null, approvals: [], workers: new Map(), observedAt: 100 });
+  expect(monitored.tasks[0]!.evaluation.verdict).toBe('accepted-unverified');
+  const unverifiedModel = locale === 'en' ? 'model evidence unverified' : 'model kanıtı doğrulanamadı';
+  expect(verdictLabel(monitored.tasks[0]!.evaluation.verdict, locale)).not.toContain(unverifiedModel);
   for (const argv of both) {
-    expect(await read({ ...f.view, tasks: [{ ...task, acceptedEvidence: 'verified', acceptedCause: 'worker-check-unknown' }] }, argv)).toContain(words.verified);
+    const projected = await read(projectRunView(personAccept), argv);
+    expect(projected).toContain(words.verified); expect(projected).not.toContain(unverifiedModel);
     expect(await read({ ...f.view, tasks: [{ ...task, acceptedEvidence: 'model-unverified', acceptedCause: 'worker-check-unknown' }] }, argv)).toContain(words.unverified);
     expect(await read({ ...f.view, state: { kind: 'running' }, tasks: [{ ...task, phase: 'awaiting-decision', decision: unknown }] }, argv)).toContain(words.waiting);
   }

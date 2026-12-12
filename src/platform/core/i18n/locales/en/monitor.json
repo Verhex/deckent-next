@@ -58,7 +58,7 @@
   "monitor.blocker.awaitingDecision": "awaiting human decision",
   "monitor.phase.skipped": "skipped",
   "monitor.phase.awaitingDecision": "awaiting human decision",
-  "monitor.verdict.acceptedUnverified": "accepted — model evidence unverified",
+  "monitor.verdict.acceptedUnverified": "accepted — not independently verified",
   "monitor.detail.poolWait": "    {reason}: pool {pool}, occupancy {execution}/{inFlight}, effective capacity {executionSlots}/{inFlightSlots}",
   "monitor.human.title": "Work: {title} ({source})",
   "monitor.human.noTitle": "no title",
