@@ -152,8 +152,14 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     // Shutdown does not wait for a subscription: a held one ends with `stopping` and its position.
     const held = subscribe('follow-8', null);
     await vi.waitFor(() => expect(held.events[0]).toMatchObject({ type: 'snapshot', reason: 'start' }));
+    expect(handles().length).toBeGreaterThan(0);
     await stopTestRuntimeService(service); service = undefined;
     await expect(held.done).resolves.toMatchObject({ ok: true, result: { end: 'stopping' } });
+    // A configured response size too small for even an empty snapshot ends the subscription with the typed capacity failure, never `stopping`.
+    const small = JSON.parse(await readFile(configPath, 'utf8')); small.service.responseMaxBytes = 256; await writeFile(configPath, JSON.stringify(small));
+    service = await startTestRuntimeService(f.folder, f.env);
+    await expect(followLocalRuntime(await serviceSocket(f.folder, f.env), followRequest('small', null), () => undefined)).resolves
+      .toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
   } finally { for (const controller of opened) controller.abort(); live.controller.abort(); await live.iterator.return(); await stopTestRuntimeService(service); }
 });
 

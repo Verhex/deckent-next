@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { identitySchema } from '#domain/index.js';
-import { CodedError } from '#platform/index.js';
+import { ErrorRegistry } from '#platform/index.js';
 
 /** v33 `followSurfaceEvents`: one long-lived, bounded, resumable subscription to the ledger publications of one scope. Events carry ids
  * only; details stay behind the existing authorized reads. Delivery and generic operation/effect events cover work that is not code. */
@@ -101,7 +101,7 @@ function fitted(view: { readonly items: Record<SurfaceSubscriptionKind, readonly
 export async function followSurfaceSubscription(ports: SurfaceSubscriberPorts, from: string | null): Promise<FollowSurfaceEventsResult | null> {
   const { journal, signal } = ports;
   // A required frame that cannot fit (even an empty snapshot, or one change) is a typed capacity failure, never a clean stop.
-  const send = (event: SurfaceSubscriptionEvent) => { if (size(event) > ports.eventBytes) throw new CodedError('RUNTIME_SERVICE_RESPONSE_LIMIT'); ports.emit(event); };
+  const send = (event: SurfaceSubscriptionEvent) => { if (size(event) > ports.eventBytes) throw ErrorRegistry.createError('RUNTIME_SERVICE_RESPONSE_LIMIT'); ports.emit(event); };
   const granted = await ports.authorize();
   if (!granted) return { schemaVersion: 1, end: 'denied', position: null };
   const snapshot = async (reason: 'start' | 'gap' | 'overflow') => {

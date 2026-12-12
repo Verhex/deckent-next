@@ -101,7 +101,8 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
       expect(response).toMatchObject({ ok: false, error: { code: 'RUNTIME_CHAT_EVENT_TOO_LARGE' } }); expect(signal?.aborted).toBe(true);
       await expect(followLocalRuntime(options, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'follow-1', operation: 'followSurfaceEvents', delivery: { maxResultBytes: 2048 },
         input: { schemaVersion: 1, scopeId: 'scope-1', position: null } }, () => undefined)).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
-      // The producer refuses before emitting: an empty snapshot larger than one frame, or a first change larger than one frame.
+      // The producer refuses before emitting (its typed failure is the request's answer): an empty snapshot larger than one frame, or a first
+      // change larger than one frame.
       const journal = new SurfaceJournal(4), producer = (eventBytes: number): SurfaceSubscriberPorts => ({ journal, signal: new AbortController().signal, frameEvents: 64,
         eventBytes, heartbeatMs: 60_000, authorize: async () => ({ binding: 'b', kinds: ['run'] }), emit: () => { throw new Error('emitted past capacity'); },
         snapshot: async () => ({ items: { approval: [], run: [], worker: [], delivery: [], operation: [] }, truncated: false }), drained: async () => true });
