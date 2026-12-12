@@ -68,6 +68,7 @@
   "desktop.nova.scene.ready": "HAZIR",
   "desktop.service.build": "Sürüm {build}",
   "desktop.service.checking": "Servis denetleniyor…",
+  "desktop.service.invalid": "deckent servisi bu uygulamanın durum olarak okuyamadığı bir cevap verdi. Hiçbir şey çalışıyor olarak gösterilmiyor; deckent ile bu uygulamanın aynı sürüm olduğunu denetleyip tekrar deneyin.",
   "desktop.service.refused": "deckent servisi bu isteği reddetti ({code}). Hiçbir şey çalıştırılmadı.",
   "desktop.service.retry": "Tekrar dene",
   "desktop.service.running": "Çalışıyor · örnek {instance} · başlangıç {started}",

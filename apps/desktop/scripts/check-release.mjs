@@ -1,7 +1,7 @@
 // Release-build check: the shipped binary carries no embedded WebDriver plugin, no e2e capability and opens no listener.
 // 1. `cargo tree` of the default feature set has no tauri-plugin-wdio-webdriver crate.
 // 2. The release binary contains neither the plugin's crate name nor the e2e capability identifier.
-// 3. Positive control first: the e2e build starts and listens on its WebDriver port; then the release build runs at least three times
+// 3. Positive control first: the e2e build starts and listens on its WebDriver port 4445; then the release build runs at least three times
 //    as long as the e2e build needed to listen, and neither it nor any process it starts listens on any TCP port.
 // Usage: node scripts/check-release.mjs   (after `npm run build:release` and `npm run build:e2e`; needs a display, e.g. xvfb-run)
 import { execFileSync, spawn } from 'node:child_process';
@@ -47,8 +47,11 @@ function listeners(root) {
   }
   return found;
 }
+// The embedded WebDriver's default port; the probe clears any override so the positive control names the port the release must not open.
+const WEBDRIVER_PORT = 4445;
 async function run(binary, watch) {
-  const child = spawn(binary, [], { stdio: 'ignore', env: { ...process.env, DECKENT_RUNTIME_ENDPOINT: '' } });
+  const env = { ...process.env, DECKENT_RUNTIME_ENDPOINT: '' }; delete env.TAURI_WEBDRIVER_PORT;
+  const child = spawn(binary, [], { stdio: 'ignore', env });
   try { return await watch(child); } finally { child.kill('SIGTERM'); }
 }
 
@@ -56,11 +59,12 @@ const started = Date.now();
 const e2eListen = await run(e2e, async child => {
   for (; Date.now() - started < START_LIMIT_MS; await delay(POLL_MS)) {
     if (child.exitCode !== null) return null;
-    const found = listeners(child.pid); if (found.length) return { found, ms: Date.now() - started };
+    const found = listeners(child.pid); if (found.some(item => item.endsWith(` port ${WEBDRIVER_PORT}`))) return { found, ms: Date.now() - started };
   }
   return null;
 });
-check('positive control: the e2e build listens', e2eListen !== null, e2eListen ? `${e2eListen.found.join(', ')} after ${e2eListen.ms} ms` : 'no listener');
+check(`positive control: the e2e build listens on its WebDriver port ${WEBDRIVER_PORT}`, e2eListen !== null,
+  e2eListen ? `${e2eListen.found.join(', ')} after ${e2eListen.ms} ms` : `no listener on port ${WEBDRIVER_PORT}`);
 if (e2eListen) {
   const window = 3 * e2eListen.ms, from = Date.now();
   const seen = await run(release, async child => {

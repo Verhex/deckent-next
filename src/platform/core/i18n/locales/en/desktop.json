@@ -68,6 +68,7 @@
   "desktop.nova.scene.ready": "READY",
   "desktop.service.build": "Build {build}",
   "desktop.service.checking": "Checking the service…",
+  "desktop.service.invalid": "The deckent service answered with something this app cannot read as status. Nothing is shown as running; check that deckent and this app are the same build, then retry.",
   "desktop.service.refused": "The deckent service refused this request ({code}). Nothing was run.",
   "desktop.service.retry": "Retry",
   "desktop.service.running": "Running · instance {instance} · started {started}",
