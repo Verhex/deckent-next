@@ -12,7 +12,7 @@ export class NativeCliRegistryError extends CodedError {
   override readonly code = 'NATIVE_CLI_REGISTRY_INVALID';
   constructor() { super('NATIVE_CLI_REGISTRY_INVALID'); this.name = 'NativeCliRegistryError'; }
 }
-const vocabularyEnvelope = z.strictObject({ schemaVersion: z.literal(3), adapters: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), z.unknown().optional())
+const vocabularyEnvelope = z.strictObject({ schemaVersion: z.literal(4), workerPolicy: z.object({}).loose(), adapters: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), z.unknown().optional())
   .refine(value => Object.keys(value).length > 0), instructionSurface: z.strictObject({ hiddenPaths: workspaceHiddenPathsSchema }),
   // Vocabulary only; the adapter's registry schema validates this optional agent transport data in full.
   agentBridge: z.unknown().optional() });

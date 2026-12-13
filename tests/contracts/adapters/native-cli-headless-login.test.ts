@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readFile, readdir, symlink } from 'node:fs/promise
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { headlessOwnedLoginDir, runHeadlessLogin } from '#adapters/core/native-cli-headless/index.js';
+import { headlessLoginLockPath, headlessOwnedLoginDir, runHeadlessLogin } from '#adapters/core/native-cli-headless/index.js';
 import { nativeCliHeadless, parseNativeCliRegistry } from '#adapters/core/native-cli-registry/index.js';
 import registry from '../../../assets/native-coding/commands.json' with { type: 'json' };
 import { FAMILY } from '../../fixtures/native-headless/stream.js';
@@ -57,6 +57,21 @@ describe.skipIf(!sandbox)('s3c the Brain\'s own login dir and the person\'s sign
       ANTHROPIC_BASE_URL: 'https://proxy.invalid', CLAUDE_CONFIG_DIR: '/home/person/.claude', UNRELATED_SECRET: SECRET };
     const login = (sso = false) => runHeadlessLogin({ family: FAMILY, stateDir: join(c.root, 'login-state'), configDir: c.configDir, owned: true, executable: c.executable, sso,
       env: person, now: () => 1, isolation: testIsolation });
+    const { withExclusiveFileLock } = await import('#adapters/core/file-lock/index.js');
+    const stateDir = join(c.root, 'login-state'), locks = join(c.root, 'login-locks');
+    await mkdir(locks, { mode: 0o700, recursive: true });
+    const lock = await withExclusiveFileLock(headlessLoginLockPath(c.configDir, stateDir) + '.guard', { waitMs: 0, pollMs: 1 });
+    const listeners = process.listeners('SIGINT'), stop = new AbortController();
+    try {
+      const cancelled = await runHeadlessLogin({ family: FAMILY, stateDir, configDir: c.configDir, owned: true, executable: c.executable, sso: false,
+        env: person, now: () => 1, isolation: testIsolation, signal: stop.signal, onWait() {
+          const handler = process.listeners('SIGINT').find(fn => !listeners.includes(fn));
+          if (handler) handler('SIGINT'); else stop.abort();
+        } });
+      expect(cancelled.exit).toBe('cancelled');
+      expect(process.listeners('SIGINT')).toEqual(listeners);
+      expect((await readdir(locks)).filter(name => name.includes('.intent-'))).toEqual([]);
+    } finally { lock!.release(); }
     const result = await login();
     expect(result).toEqual({ schemaVersion: 1, configDir: c.configDir, owned: true, exit: 'completed', signedIn: true, authMethod: 'claude.ai', subscriptionType: 'fixture' });
     const signIn = (await c.log() as Logged[]).filter(entry => entry.mode === 'login');
@@ -71,7 +86,10 @@ describe.skipIf(!sandbox)('s3c the Brain\'s own login dir and the person\'s sign
     const status = (await c.log() as Logged[]).filter(entry => entry.mode === 'auth').at(-1)!;
     expect(status.env).toMatchObject({ HOME: join(c.root, 'login-state', 'run'), CLAUDE_CONFIG_DIR: c.configDir });
     expect(JSON.stringify(result)).not.toMatch(/person@|org-fixture|Fixture Org/u);
+    const stopped = headlessLoginLockPath(c.configDir, join(c.root, 'login-state')) + '.stopped';
+    await (await import('node:fs/promises')).writeFile(stopped, '1', { mode: 0o600 });
     await login(true);
+    expect(existsSync(stopped)).toBe(false);
     expect((await c.log() as Logged[]).filter(entry => entry.mode === 'login')[1]!.argv).toEqual([...registry.adapters.claude.headless.login.args, '--sso']);
     // Deckent's own record of the sign-in sits beside the lock, never in the login dir; the login dir holds only what the CLI wrote.
     expect((await readdir(join(c.root, 'login-locks'))).some(name => name.endsWith('.login'))).toBe(true);

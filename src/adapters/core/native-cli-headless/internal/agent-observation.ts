@@ -23,10 +23,11 @@ export function agentTarget(input: ModelInvocationProfile) {
   return { profile, entry, definition };
 }
 /** No model call. A separate agent flag set, never the tool-less v1 capability. Tool/plugin observations remain absent until a guarded turn. */
-export async function preflightNativeAgent(profile: ModelInvocationProfile, now: () => number, isolation: HeadlessIsolation, signal?: AbortSignal) {
+export async function preflightNativeAgent(profile: ModelInvocationProfile, now: () => number, isolation: HeadlessIsolation, signal?: AbortSignal,
+  worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse) {
   const { entry, definition } = agentTarget(profile), flagSetDigest = nativeAgentFlagSetDigest(entry);
   const requiredFlags = headlessRequiredFlags({ ...entry, headless: { ...entry.headless, args: entry.agent.args } });
-  const preflight = await headlessPreflight(entry, definition, now, isolation, signal, { flagSetDigest, requiredFlags });
+  const preflight = await headlessPreflight(entry, definition, now, isolation, signal, { flagSetDigest, requiredFlags, worker });
   const execution = nativeAgentExecutionSchema.parse({ schemaVersion: 1, capability: 'NativeAgentExecution', executable: preflight.executable,
     cliVersion: preflight.version, flagSetDigest, profileDigest: modelInvocationProfileDigest(profile), ownerUid: definition.ownerUid });
   if (!await readNativeAgentObservation(profile, now)) await recordNativeAgentObservation(profile, preflight, execution, now);

@@ -8,6 +8,9 @@ import { openSqliteAttemptStore, openSqliteModelActivationStore, openSqliteModel
 import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { headlessCapacityBinding, readCapacityResourceOccupancy } from '#adapters/core/sqlite-model-invocation/index.js';
 import { binding as baseDefinition, cleanupConnections, connection } from '../../fixtures/native-headless/connection.js';
+import { nativeCliWorkerProfile, nativeCliHeadlessDefinitionSchema } from '#capabilities/index.js';
+import { workerLogin } from '#adapters/core/native-cli-registry/index.js';
+import { CODEX_FAMILY } from '../../fixtures/native-headless/codex.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 afterEach(cleanupConnections);
 const sqlite = { journalMode: 'delete', durability: 'full', busyTimeoutMs: 100 } as const;
@@ -146,11 +149,71 @@ it('counts a model call against a worker reservation and a worker reservation ag
     await runs.createRun({ commandId: 'create', actor: runActor, identity: { scopeId: 'worker-project', runId: 'run', layoutRevision: 'layout' }, graph,
       execution: fixtureExecution(graph), now: 1, policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 4, inFlightSlots: 4 }, ordering: ['a'] } },
     undefined, undefined, [{ taskId: 'a', resourceKey: f.resourceKey! }]);
+    const definition = nativeCliHeadlessDefinitionSchema.parse(f.first.profile.adapter.definition);
+    const use = { ...definition, resourceKey: f.resourceKey!, family: CODEX_FAMILY, ledger: f.path };
+    expect(workerLogin(use, true)?.limit).toBe(8);
+    const run = (await runs.loadRun('worker-project', 'run'))!;
+    const worker = nativeCliWorkerProfile(run.execution.tasks[0]!.profile, { schemaVersion: 1, definition, protocolFamily: CODEX_FAMILY,
+      connectionId: '12345678-1234-4234-8234-123456789abc', resourceKey: f.resourceKey!, profileDigest: f.first.profileDigest });
+    const view = { ...run, execution: { ...run.execution, tasks: run.execution.tasks.map(task => ({ ...task, profile: worker })) } };
+    const slots = async () => (await runs.loadRunResourceCapacity(view)).resources[0]!.capacity;
+    expect(await slots()).toEqual({ executionSlots: 8, inFlightSlots: 8 });
+    const { reserveWorkerLogin, withHeadlessLoginLock, nativeCliHeadless } = await import('#adapters/core/native-cli-headless/index.js');
+    const { withExclusiveFileLock } = await import('#adapters/core/file-lock/index.js');
+    const target = { ...f.first.profile, protocol: { ...f.first.profile.protocol, family: CODEX_FAMILY } };
+    const project = await fixture(), ledger = openSqliteLedger(project.path, sqlite, 'forbid');
+    const other = { ...use, resourceKey: bindCapacityResource(ledger, headlessCapacityBinding(definition), { executionSlots: 1, inFlightSlots: 1 }).resourceKey, ledger: project.path };
+    ledger.close();
+    expect(workerLogin(other, true)?.state).toBe('ready');
+    const entry = nativeCliHeadless(CODEX_FAMILY)!;
+    const reserve = () => reserveWorkerLogin(entry, use, new AbortController().signal);
+    const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+    let active = 0;
+    const batch = Promise.all(Array.from({ length: 8 }, () => withHeadlessLoginLock(nativeCliHeadless(CODEX_FAMILY)!,
+      definition.configDir, definition.stateDir, Date.now, async () => {
+        if (++active === 8) started.resolve();
+        await gate.promise;
+      }, undefined, other)));
+    try {
+      await Promise.race([started.promise, batch]);
+      expect(await slots()).toEqual({ executionSlots: 0, inFlightSlots: 0 });
+      expect(await reserve()).toBeNull();
+      const controller = new AbortController(), waiting = vi.fn();
+      const chat = model.waitForCapacity!(target, f.first.requestDigest, controller.signal, waiting);
+      try { await vi.waitFor(() => expect(waiting).toHaveBeenCalledWith(expect.objectContaining({ execution: 8 }))); }
+      finally { controller.abort(); await chat.catch(() => undefined); }
+    } finally { gate.resolve(); await batch; }
+    expect(await slots()).toEqual({ executionSlots: 8, inFlightSlots: 8 });
+    const releaseWorker = await reserve();
+    expect(releaseWorker).toBeTypeOf('function');
+    const entered = vi.fn();
+    try {
+      await withHeadlessLoginLock(entry, definition.configDir, definition.stateDir, Date.now, entered, undefined, use);
+      expect(entered).toHaveBeenCalledOnce();
+    } finally { await releaseWorker!(); }
+    const held = await withExclusiveFileLock(workerLogin(use)!.path + '.guard', { waitMs: 0, pollMs: 1 });
+    const login = withHeadlessLoginLock(nativeCliHeadless(CODEX_FAMILY)!, definition.configDir, definition.stateDir, Date.now, async () => {}, undefined, undefined, true);
+    try { expect(await reserve()).toBeNull(); await vi.waitFor(async () => expect(await slots()).toEqual({ executionSlots: 0, inFlightSlots: 0 })); }
+    finally { held!.release(); await login; }
+    expect(await slots()).toEqual({ executionSlots: 8, inFlightSlots: 8 });
+    const release = await model.waitForCapacity!(target, f.first.requestDigest);
+    expect(await slots()).toEqual({ executionSlots: 0, inFlightSlots: 0 });
+    release!();
     await model.claim(f.first);
+    expect(await slots()).toEqual({ executionSlots: 0, inFlightSlots: 0 });
     await expect(runs.reserveRunTasks(claim)).rejects.toMatchObject({ code: 'RUN_CAPACITY_OR_ORDER' });
     await model.cancelInvocation({ command: { schemaVersion: 1, commandId: 'cancel', scopeId: 'one', targetCommandId: 'invoke', reference: f.first.command.reference,
       expectedRequestDigest: f.first.requestDigest }, actor, authorization, requestedAtMs: 3 });
+    expect(await slots()).toEqual({ executionSlots: 8, inFlightSlots: 8 });
     await runs.reserveRunTasks(claim);
+    const cancel = new AbortController();
+    const notice = vi.fn();
+    const queued = model.waitForCapacity!(target, f.second.requestDigest, cancel.signal, notice);
+    expect(notice).toHaveBeenCalledWith({ execution: 1, evaluating: 0, remainingMs: expect.any(Number) });
+    expect(await slots()).toEqual({ executionSlots: 1, inFlightSlots: 1 });
+    cancel.abort();
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await slots()).toEqual({ executionSlots: 8, inFlightSlots: 8 });
     await expect(model.claim(f.second)).rejects.toMatchObject({ code: 'MODEL_INVOCATION_CAPACITY_EXHAUSTED' });
     expect(await model.loadReceipt('two', 'invoke')).toBeNull();
   } finally { model.close(); runs.close(); }

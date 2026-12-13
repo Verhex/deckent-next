@@ -1,2 +1,2 @@
-export { inspectConfiguredWorkers } from './internal/inspect.js';
+export { inspectWorkerLoginWaits, inspectConfiguredWorkers } from './internal/inspect.js';
 export { inspectConfiguredWorkerTranscript } from './internal/transcript.js';

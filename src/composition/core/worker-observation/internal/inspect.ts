@@ -1,12 +1,13 @@
 import { dirname, resolve } from 'node:path';
 import { SystemTrustedClock, inspectProductDirectory, inspectProductFile, mapBounded, HOST_LIMITS_REGISTRY, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
-import { openSqliteInventoryReader, inspectRecordedTaskActivity, FileArtifactStore, readWorkerSidecars, inspectLegacyWorkers, isNativeCliWorkerSupervisorProfile, nativeWorkerReservationDiagnostics } from '#adapters/index.js';
+import { workerLoginNotices, workerLoginWaits, openSqliteInventoryReader, inspectRecordedTaskActivity, FileArtifactStore, readWorkerSidecars, inspectLegacyWorkers, isNativeCliWorkerSupervisorProfile, nativeWorkerReservationDiagnostics } from '#adapters/index.js';
 import { verifiedPrincipal, workerObservationQuerySchema, WorkerObservationError, DispatchInventoryApplication, DispatchInventoryPolicyAuthorization, assertRequestCompany, observeAttemptWorkerModels, parseRetainedOutputEnvelope, readThrough,
   type DispatchInventoryEntry, type MonitorRecall, type WorkerObservation, type WorkerObservationQuery, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { inspectConfiguredResources } from '#composition/core/resource-observation/index.js';
+export const inspectWorkerLoginWaits = workerLoginWaits;
 const denied = (error: unknown) => isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS });
 /** MON-CPU-FIX `walk` (the live monitor): `recall` keeps ledger/policy-derived reads of an unchanged source generation; one context and reader page a source up to `entries`. */
 export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number }): Promise<WorkerObservationReport> {
@@ -80,7 +81,7 @@ export async function inspectConfiguredWorkers(root: string, input: WorkerObserv
           } catch { return { ...basic, diagnostics: ['observation-unavailable'] }; }
         }).finally(() => opened?.then(value => value.close(), () => undefined));
         remaining -= workers.length;
-        sources.push({ ...source, status: 'available', workers, nextAfter: ledger.nextAfter, truncated: ledger.nextAfter !== null });
+        sources.push({ ...source, status: 'available', ...workerLoginNotices(target.config, query.scopeId), workers, nextAfter: ledger.nextAfter, truncated: ledger.nextAfter !== null });
       } catch (error) { sources.push({ ...source, status: denied(error) ? 'denied' : 'unavailable', workers: [], nextAfter: null, truncated: false }); }
     }
     return Object.freeze({ schemaVersion: 1, observedAt: clock.sample().wallMs, scopeId: query.scopeId, sources, control: 'observe-only' });

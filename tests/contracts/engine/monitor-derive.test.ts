@@ -113,6 +113,12 @@ describe('monitor run blocker and state derivation (pure)', () => {
     expect(blocker(held)).toEqual({ code: 'pool-held', taskId: 'a', sinceMs: 400, detail: 'p', pool: { code: 'pool-held', poolId: 'p', sinceMs: 400, capacity: { executionSlots: 2, inFlightSlots: 2 }, effectiveCapacity: { executionSlots: 2, inFlightSlots: 2 }, occupancy: { execution: 2, inFlight: 0 } } }); expect(state(held)).toBe('waiting');
     const reopened = evidence(snapshot([{ id: 'a' }]), [], { pool: pool({ hold: { state: 'open', changedAtMs: 400, changedBy: 'ops' } }) });
     expect(blocker(reopened)?.code).toBe('none');
+    const stopped = { ...reopened, run: { ...reopened.run, workerWaits: [{ taskId: 'a', stopped: true }] } };
+    expect(blocker(stopped)).toMatchObject({ taskId: 'a', code: 'waiting-resource-slot', detail: 'worker-stopped' });
+    expect(state(stopped)).toBe('blocked');
+    const busy = { ...reopened, run: { ...reopened.run, workerWaits: [{ taskId: 'a', stopped: false }] } };
+    expect(state(busy)).toBe('waiting');
+    expect(blocker(busy)?.detail).toBeNull();
   });
   it('waiting-pool-slot when either pool limit is exhausted', () => {
     for (const full of [{ execution: 2 }, { inFlight: 2 }]) {

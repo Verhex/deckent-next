@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
 import type { DeckentError } from '#platform/index.js';
-import { nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
+import { loginGuardPath, stopLogin, nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
 import { codexAgentTurn, nativeAgentLaunch } from '#adapters/core/native-cli-headless/index.js';
 import { createNativeLineObserver, createNormalizerState, createCodexState, flushUnmapped, nativeQuotaPolicy } from '#adapters/core/native-connection/index.js';
 import type { ProcessCommand, ProcessEvidence, ProcessLineConsumer, ProcessMeasurement } from '#adapters/core/process-runner/index.js';
@@ -45,10 +45,13 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
     throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
   const gate = nativeWorkerToolGate(input.tools, signal), tools = gate.tools;
   let claude: ClaudeDriver | undefined, runDir: string | undefined, dispose: (() => Promise<void>) | undefined, used = false, ended = false;
+  let probe: ReturnType<NativeCliWorkerTransport['preflight']> | undefined;
+  const check = (current: AbortSignal) => probe ??= transport.preflight(current);
   return { tools,
+    async preflight(current) { await check(current); },
     async run(bridge, runSignal) {
       if (used) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE'); used = true;
-      const combined = AbortSignal.any([signal, runSignal]), checked = await nativeWorkerPreflight(() => transport.preflight(combined), combined);
+      const combined = AbortSignal.any([signal, runSignal]), checked = await nativeWorkerPreflight(() => check(combined), combined);
       if (!checked) { ended = true; gate.stop(); return { termination: 'confirmed', status: 'cancelled', text: '' }; }
       if (!isDeepStrictEqual(checked.execution, input.execution)) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
       runDir = await realpath(await mkdtemp(join(input.binding.definition.stateDir, 'worker-run-')));
@@ -82,7 +85,9 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       const evidence = await transport.runIsolated(entry, { ...launch.spawn, executable: checked.preflight.executable, program: checked.preflight.program, stateDir: input.binding.definition.stateDir,
         mcp: bridge, now: Date.now, ...(input.measurement ? { measurement: input.measurement } : {}) },
       launch.bounds, AbortSignal.any([combined, gate.signal, ...(claude ? [claude.signal] : [])]), Object.assign((raw: string) => {
-        const stop = claude ? claude.line(raw) === 'stop' : !!turn!.line(raw);
+        const refusal = turn?.line(raw);
+        if (refusal?.body.refusal === 'login-required') stopLogin(loginGuardPath(input.binding.definition.configDir, input.binding.definition.stateDir));
+        const stop = claude ? claude.line(raw) === 'stop' : !!refusal;
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));

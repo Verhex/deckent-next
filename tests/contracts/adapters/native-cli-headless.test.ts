@@ -302,7 +302,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('Codex headless turn (
       const log = async () => (await readFile(logPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { mode: string; argv: string[]; env: Record<string, string>; stdin?: string; system?: string });
       // The answer: the argv-pinned model, the CLI's split input counters, the user message on stdin and the system prompt as the instructions file.
       await expect(call()).resolves.toMatchObject({ native: { model: PINNED, choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }], headless: { cliVersion: '9.1.0', guard: 'passed', modelEvidence: 'argv',
-        flagSetDigest: 'd2486ce12d386924b1e9fa39140d3d677d11bc4164c4cdf4c336e0689fe76704' } },
+        flagSetDigest: '97867eb02bfd9fbe41294be5677799d82661d2544489a5cd229681294f4f8109' } },
         usage: { prompt_tokens: 1200, completion_tokens: 7, cache_read: 1000, modelUsage: { [PINNED]: { inputTokens: 200, outputTokens: 7, cacheReadInputTokens: 1000 } } } });
       expect(deltas.map(delta => delta.text).join('')).toBe('{"ok":true}');
       // F10: Codex opens its identity read/write; only its private copy may change, never the person's existing file.

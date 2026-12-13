@@ -53,5 +53,8 @@ it.each([
     expect(pool.waiting).toEqual([{ taskId: 't', reason: { code: 'waiting-pool-slot', poolId: 'p', capacity, effectiveCapacity: capacity,
       occupancy: { execution: 2, inFlight: 2 }, sinceMs: null } }]);
   }
+  const { observeRunPool } = await import('#engine/core/runs/index.js');
+  expect(observeRunPool({ ...evidence, workerWaits: [{ taskId: 't', stopped: true }] }, Date.now())?.waiting)
+    .toMatchObject([{ taskId: 't', reason: { code: 'waiting-resource-slot' } }]);
   expect(JSON.stringify(evidence)).toBe(before);
 });

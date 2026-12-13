@@ -5,6 +5,7 @@ import { ErrorRegistry, type ConfigLoadOptions, type HeadlessDiagnosticIdentifie
 import { recheckNativeWorkerUse, resolveNativeWorkerUse, assertNativeWorkerReservation, type NativeWorkerUse } from '#composition/core/runs/index.js';
 /** K16 owns the shared isolated driver/readiness; K1 owns the tool session. No invocation claim is opened for this Run worker. */
 export interface NativeCliWorkerRuntime {
+  reserveLogin?(binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<null | ((() => Promise<void>) & { markTerminationUnconfirmed?(): Promise<void> })>;
   prepare?(profile: import('#domain/index.js').ModelInvocationProfile): Promise<import('#capabilities/index.js').NativeAgentReadinessReason | HeadlessDiagnosticIdentifier | null>;
   readonly readiness: SubscriptionReadinessReader;
   /** `use`: the point's fresh K5 resolution, reused by its evidence target; `execution`: the seal its readiness read (no second observation read). */
@@ -42,6 +43,10 @@ export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: stri
       await recheck(request, binding, signal);
       const run = await store.loadRun(scopeId, request.identity.runId);
       if (!run || !assertNativeWorkerReservation(run, request, binding, await store.loadRunResourceCapacity(run))) return { state: 'waiting' };
+      if (runtime.reserveLogin) {
+        const release = await runtime.reserveLogin(binding, signal);
+        return release ? { state: 'acquired', release, releaseLogin: release } : { state: 'waiting' };
+      }
       // Reservation/progress in the existing ledger owns both acquisition and release. Unknown remains occupied.
       return { state: 'acquired', async release() {} };
     } },
@@ -54,7 +59,9 @@ export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: stri
     },
     async driver(input, signal) {
       const driver = await withMcpPrincipal(() => runtime.driver(input, signal));
-      return { ...driver, tools: driver.tools, run: (...args) => withMcpPrincipal(() => driver.run(...args)), close: () => withMcpPrincipal(() => driver.close()) };
+      return { ...driver, tools: driver.tools,
+        ...(driver.preflight ? { preflight: (current: AbortSignal) => withMcpPrincipal(() => driver.preflight!(current)) } : {}),
+        run: (...args) => withMcpPrincipal(() => driver.run(...args)), close: () => withMcpPrincipal(() => driver.close()) };
     },
     ...(runtime.checkEnvironment ? { checkEnvironment: async (...args: Parameters<NonNullable<NativeCliWorkerPorts['checkEnvironment']>>) => {
       const [request, binding, , , signal] = args; await recheck(request, binding, signal);

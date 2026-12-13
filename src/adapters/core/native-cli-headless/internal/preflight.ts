@@ -7,6 +7,7 @@ import { BUBBLEWRAP_ARGUMENT_MAX_COUNT, SANDBOX_VIEW_TOO_LARGE, producibleIsolat
 import { refuse, type NativeCliHeadlessDefinition } from './contract.js';
 import { buildHeadlessEnv, headlessFlagSetDigest, headlessRequiredFlags, type HeadlessEntry } from './env.js';
 import { headlessIsolationSeal, runHeadlessIsolated, type HeadlessIsolation, type HeadlessIsolationSeal } from './realm.js';
+import { stopLogin, loginGuardPath, workerLogin, type LoginUse } from '#adapters/core/native-cli-registry/index.js';
 import { loginRecordPath } from './login-lock.js';
 import { headlessExecutableRefusal, resolveHeadlessExecutable, type HeadlessExecutable } from './executable.js';
 /** A closed record's stored refusal (Doctor and the provider panel). The named sandbox argument-count refusal counts only in the writer's own
@@ -83,7 +84,7 @@ export function headlessAuth(auth: HeadlessEntry['headless']['auth'], output: Re
  * unisolated spawn exist on any path: an unusable realm is refused typed before any spawn, on every check.
  */
 export async function headlessPreflight(entry: HeadlessEntry, definition: NativeCliHeadlessDefinition, now: () => number, isolation: HeadlessIsolation,
-  signal?: AbortSignal, agent?: Readonly<{ flagSetDigest: string; requiredFlags: readonly string[] }>, selection?: 'new' | 'path'): Promise<HeadlessPreflight> {
+  signal?: AbortSignal, agent?: Readonly<{ flagSetDigest: string; requiredFlags: readonly string[]; worker?: LoginUse | undefined }>, selection?: 'new' | 'path'): Promise<HeadlessPreflight> {
   const uid = process.getuid?.();
   if (uid === undefined) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'program-owner-unverified' });
   if (uid !== definition.ownerUid) refuse('HEADLESS_OWNER_MISMATCH');
@@ -92,6 +93,7 @@ export async function headlessPreflight(entry: HeadlessEntry, definition: Native
   const config = await stat(definition.configDir).catch(configReadRefusal);
   if (!config.isDirectory()) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: 'not-directory' });
   if (config.uid !== definition.ownerUid) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: 'untrusted-owner' });
+  const worker = agent?.worker && workerLogin(agent.worker) ? agent.worker : undefined;
   const { headless, command } = entry, runDir = join(definition.stateDir, 'run'), flagSetDigest = agent?.flagSetDigest ?? headlessFlagSetDigest(entry);
   await privateDir(definition.stateDir, definition.ownerUid); await privateDir(runDir, definition.ownerUid);
   const record = async (body: Record<string, unknown>) => {
@@ -120,8 +122,12 @@ export async function headlessPreflight(entry: HeadlessEntry, definition: Native
   const env = buildHeadlessEnv(headless, runDir, definition.configDir);
   const run = async (args: readonly string[], cwd = runDir, spawnEnv = env, configDir = definition.configDir) => {
     // No emptying here: another process's preflight must never remove an in-flight call's prompt file (only `send` empties, under maxInFlight).
-    const result = await runHeadlessIsolated(entry, isolation, { executable, program, args, env: spawnEnv, stateDir: definition.stateDir, runDir: cwd, configDir, now },
-      { timeoutMs: headless.limits.preflightTimeoutMs, outputBytes: headless.limits.preflightOutputBytes }, signal);
+    const temporary = worker && cwd === runDir ? await mkdtemp(join(definition.stateDir, 'worker-check-')) : undefined;
+    const result = await runHeadlessIsolated(entry, isolation, { executable, program, args,
+      env: temporary ? buildHeadlessEnv(headless, temporary, configDir) : spawnEnv,
+      worker: configDir === definition.configDir ? worker : undefined, stateDir: definition.stateDir, runDir: temporary ?? cwd, configDir, now },
+      { timeoutMs: headless.limits.preflightTimeoutMs, outputBytes: headless.limits.preflightOutputBytes }, signal)
+      .finally(async () => { if (temporary) await rm(temporary, { recursive: true, force: true }); });
     if (result.limit) refuse('HEADLESS_LIMIT_REACHED', { limit: result.limit });
     if (result.signalFromTrailer) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'relay-signal-diagnostic' });
     if (result.reason === 'signal' || result.reason === 'cancelled') refuse('HEADLESS_PREFLIGHT_FAILED', { check: result.reason });
@@ -166,7 +172,10 @@ export async function headlessPreflight(entry: HeadlessEntry, definition: Native
     if (helpRun.cleanupError) throw helpRun.cleanupError;
     const status = await run(headless.preflight.authStatusArgs);
     const auth = headlessAuth(headless.auth, status, definition.configDir);
-    if (auth.state === 'signed-out') refuse('HEADLESS_LOGIN_REQUIRED', { reason: auth.reason });
+    if (auth.state === 'signed-out') {
+      if (worker) stopLogin(loginGuardPath(definition.configDir, definition.stateDir));
+      refuse('HEADLESS_LOGIN_REQUIRED', { reason: auth.reason });
+    }
     if (auth.state === 'config-dir') refuse('HEADLESS_PREFLIGHT_FAILED', { check: auth.state, reason: auth.reason });
     if (auth.state !== 'signed-in') refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'auth-status' });
     if (status.cleanupError) throw status.cleanupError;

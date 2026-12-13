@@ -2486,7 +2486,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/provider-catalog/internal/endpoint-key.ts`: `c8dd1bc19a4d4a92776062154ebd4b367930cdee6a682e16e5726f756fea258a`
 - `src/domain/core/provider-catalog/internal/model-maker.ts`: `f21deeedab722f6f50bb21f268d9aa9bbd1f31049683bd9e85cbeeaf9d8c019c`
 - `src/domain/core/provider-catalog/internal/model-role.ts`: `ecfa20cf4b8197c3c130d6e63784bc3780db7dfaa8c4d8ae9ffa7c3a49828688`
-- `src/domain/core/provider-catalog/internal/native-cli.ts`: `497c444e81e3cfe299f88a339a3287fa697943a3934553b8b5145278e1d42f0a`
+- `src/domain/core/provider-catalog/internal/native-cli.ts`: `e6fa9cd8d4522e6b0b40fd3dfa33258ecb0dc532c1f6514e99ce1027fba6c931`
 - `src/domain/core/provider-catalog/internal/worker-effort.ts`: `18072f14a324e255c663dec0e94fb29199e2d58304f5532222b95399208b2458`
 - `src/domain/core/provider-catalog/internal/worker-readiness.ts`: `2c98aafae12a2eff21b0c0daf756b71130f3d7df3aab1ad5cfaa9e0096dbe02a`
 - `src/domain/core/worker-event/index.ts`: `2fcd55361bc63d6f5c140a2d07efdfe742dde4428ff9611156da356533308bef`

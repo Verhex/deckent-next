@@ -336,6 +336,15 @@ test('ledger lock: one exclusive close-on-exec holder per file, typed refusal of
     assert.equal(flags & 0o2000000, 0o2000000);
   } finally { closeSync(fd); }
   const again = addon.lockFile(lock); assert.equal(typeof again, 'number'); closeSync(again);
+  const readers = [addon.lockFileShared(lock), addon.lockFileShared(lock)];
+  for (const reader of readers) {
+    assert.equal(typeof reader, "number");
+    assert.equal(addon.lockFile(lock), null);
+    closeSync(reader);
+  }
+  const writer = addon.lockFile(lock);
+  assert.equal(addon.lockFileShared(lock), null);
+  closeSync(writer);
   await writeFile(`${path}-shared`, '', { mode: 0o600 }); await chmod(`${path}-shared`, 0o644);
   assert.throws(() => addon.lockFile(`${path}-shared`), { code: 'LOCAL_PEER_LOCK_UNSAFE' });
   for (const bad of ['', 'relative', `${path}\0x`, 7]) assert.throws(() => addon.lockFile(bad), { code: 'LOCAL_PEER_ARGUMENTS' });

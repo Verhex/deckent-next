@@ -1,4 +1,4 @@
-import { t, type Locale } from '#platform/index.js';
+import { terminalSafeText, t, type Locale } from '#platform/index.js';
 import { resolveWorkerUsage, workerKind, type WorkerKind, type WorkerObservation, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
 import { displayId, formatAgo, formatResourceBreakdown, formatResourceGaps, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
 const MICROSECONDS_PER_MILLISECOND = 1000;
@@ -46,6 +46,7 @@ export function renderWorkersView(input: WorkersViewInput): string {
   const attention = count('lost') + count('unknown');
   const lines = [t('cli.workers.summary', { scope: input.scopeLine, active: count('active'), unknown: count('unknown'), attention, history: count('finished') }, locale)];
   for (const source of report.sources) {
+    lines.push(...loginLines(source, locale));
     if (source.status !== 'available') lines.push(t('cli.workers.sourceDown', { source: source.id, status: sourceStatusText(source.status, locale) }, locale));
     if (source.truncated) lines.push(t('cli.workers.more', { source: source.id,
       command: input.nextPage && source.nextAfter ? input.nextPage(source.id, source.nextAfter) : '-' }, locale));
@@ -95,4 +96,13 @@ export function renderWorkersView(input: WorkersViewInput): string {
   }
   lines.push('', t('cli.workers.monitorHint', {}, locale), t('cli.workers.notice', {}, locale));
   return lines.join('\n');
+}
+
+export function loginLines(source: WorkerObservationSource, locale: Locale) {
+  const lines = source.serialLogin ? [t('headless.login.externalSerial', {}, locale)] : [];
+  if (source.loginLocksUnavailable) lines.push(t('headless.login.locksUnavailable', {}, locale));
+  if (source.loginTerminationUnconfirmed) lines.push(t('headless.login.terminationUnconfirmed', {}, locale));
+  if (source.loginCommands?.length) lines.push(...source.loginCommands.map(command => t('headless.login.recovery', { command: terminalSafeText(command) }, locale)));
+  else if (source.loginStopped) lines.push(t('error.headless.loginRequired.workerStopped', {}, locale));
+  return lines;
 }

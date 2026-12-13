@@ -1,8 +1,9 @@
 import { createNativeCliWorkerDriver, createClaudeAgentDriver, preflightNativeAgent, runHeadlessIsolated,
-  nativeBridgeLimits, nativeCliAgent, nativeAgentFlagSetDigest, nativeWorkerEvidenceFile, readNativeAgentObservation } from '#adapters/index.js';
+  reserveWorkerLogin, auditLogin, workerLogin, nativeBridgeLimits, nativeWorkerPolicy, nativeCliAgent, nativeAgentFlagSetDigest, nativeWorkerEvidenceFile, readNativeAgentObservation } from '#adapters/index.js';
 import { nativeCliHeadlessDefinitionSchema, prepareNativeWorkerObservation, nativeWorkerVerificationPorts, nativeWorkerEvidenceKey, nativeWorkerEvidenceTargetSchema } from '#capabilities/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
 import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
 import { configuredNativeChatReadiness } from '#composition/core/subscription-readiness/index.js';
 import { recheckNativeWorkerUse, type NativeWorkerUse } from '#composition/core/runs/index.js';
@@ -17,9 +18,24 @@ export function createConfiguredNativeCliWorkerRuntime(root: string, options: Co
     const { profile } = await recheckNativeWorkerUse(root, scopeId, binding, options, use), entry = nativeCliAgent(binding.protocolFamily);
     if (!entry) throw ErrorRegistry.createError('NATIVE_WORKER_F08_INVALID');
     const value = nativeWorkerEvidenceTargetSchema.parse({ scopeId, reference: profile.reference, connectionId: binding.connectionId, execution });
-    return { value, file: nativeWorkerEvidenceFile(binding.definition.stateDir, binding.definition.ownerUid, entry.headless.limits.preflightOutputBytes, nativeWorkerEvidenceKey(value)) };
+    const parallel = (nativeWorkerPolicy.limits[entry.id] ?? 0) > entry.headless.connect.maxInFlight;
+    return { value, shared: parallel ? entry.headless.isolation.refreshLock : undefined, file: nativeWorkerEvidenceFile(binding.definition.stateDir, binding.definition.ownerUid, entry.headless.limits.preflightOutputBytes, nativeWorkerEvidenceKey(value)) };
   });
-  return Object.freeze({ readiness, verification: evidence().verification,
+  const reserved = new WeakMap<Parameters<NativeCliWorkerRuntime['driver']>[0]['binding'], Parameters<typeof reserveWorkerLogin>[1]>();
+  return Object.freeze({ readiness,
+    async reserveLogin(binding, signal) {
+      const entry = nativeCliAgent(binding.protocolFamily);
+      if (!entry) return null;
+      const { configDir, stateDir } = binding.definition;
+      const worker = { configDir, stateDir, resourceKey: binding.resourceKey, family: binding.protocolFamily, ledger: '' };
+      const release = await reserveWorkerLogin(entry, worker, signal);
+      if (!release) return null;
+      reserved.set(binding, worker);
+      const releaseBinding = async () => { reserved.delete(binding); await release(); };
+      return release.markTerminationUnconfirmed
+        ? Object.assign(releaseBinding, { markTerminationUnconfirmed: release.markTerminationUnconfirmed })
+        : releaseBinding;
+    }, verification: evidence().verification,
     async f08(query) {
       const entry = nativeCliAgent(query.binding.protocolFamily); if (!entry) return null;
       const execution = query.execution ?? (await readiness.read({ surface: 'worker', scopeId: query.scopeId, reference: query.reference,
@@ -40,10 +56,16 @@ export function createConfiguredNativeCliWorkerRuntime(root: string, options: Co
       if (signal.aborted) throw ErrorRegistry.createError('DISPATCH_FENCED');
       const scopeId = input.binding.modelUsePin?.['scopeId'];
       if (typeof scopeId !== 'string' || !scopeId) throw ErrorRegistry.createError('DISPATCH_FENCED');
-      const { profile } = await recheckNativeWorkerUse(root, scopeId, input.binding, options);
-      return createNativeCliWorkerDriver(input, { profile, preflight: signal => preflightNativeAgent(profile, Date.now, isolation, signal),
+      const { profile, context } = await recheckNativeWorkerUse(root, scopeId, input.binding, options);
+      const { configDir, stateDir } = input.binding.definition;
+      const worker = reserved.get(input.binding) ?? { configDir, stateDir, resourceKey: input.binding.resourceKey, family: input.binding.protocolFamily, ledger: await context.path() };
+      const flush = async () => {
+        const policy = workerLogin(worker);
+        if (policy && policy.state !== 'conflict') await auditLogin(policy.path, worker.resourceKey, scopeId, context, work => withScopeAudit(context, work)).catch(() => { /* Pending files survive for the next writer. */ });
+      };
+      return createNativeCliWorkerDriver(input, { profile, preflight: signal => preflightNativeAgent(profile, Date.now, isolation, signal, worker).finally(flush),
         claudeDriver: createClaudeAgentDriver,
-        runIsolated: (entry, spawn, bounds, signal, line) => runHeadlessIsolated(entry, isolation, spawn, bounds, signal, line) }, signal);
+        runIsolated: (entry, spawn, bounds, signal, line) => runHeadlessIsolated(entry, isolation, { ...spawn, worker }, bounds, signal, line).finally(flush) }, signal);
     },
   } satisfies NativeCliWorkerRuntime);
 }

@@ -43,10 +43,14 @@ const commandSchema = z.strictObject({ executable: argument, args: argumentsSche
     && (!value.agent || value.headless !== undefined)
     && (!value.npmLauncher || value.headless !== undefined && value.npmLauncher.command === value.executable)
     && (value.capabilities.discovery === null || (value.disabledArgs!.length === 0) === (value.capabilities.discovery.checkout !== null))).readonly();
-const registrySchema = z.strictObject({ schemaVersion: z.literal(3), adapters: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), commandSchema)
+const positiveCount = z.number().int().positive();
+const workerPolicy = z.strictObject({ schemaVersion: z.literal(1), limits: z.record(z.string(), positiveCount).readonly(),
+  waitMs: positiveCount, pollMs: positiveCount, queueLimit: positiveCount }).readonly();
+const registrySchema = z.strictObject({ schemaVersion: z.literal(4), workerPolicy, adapters: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), commandSchema)
   .refine(value => Object.keys(value).length > 0).readonly(), instructionSurface: z.strictObject({ hiddenPaths: workspaceHiddenPathsSchema }).readonly(),
   agentBridge: nativeAgentBridgeSchema.optional(),
-}).refine(value => Object.values(value.adapters).every(command => {
+}).refine(value => Object.entries(value.adapters).every(([id, command]) => {
+  if (command.agent && !Object.hasOwn(value.workerPolicy.limits, id)) return false;
   if (!command.agent) return true;
   const { headless, agent } = command, bridge = value.agentBridge;
   if (!headless || !bridge || headless.env.deny.includes(bridge.tokenEnvName)) return false;

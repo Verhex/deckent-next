@@ -349,6 +349,9 @@ export const headlessDiagnosticCases = Object.freeze([
     cli: 'error.HEADLESS_LOGIN_BUSY.cli',
     guard: 'error.headless.loginBusy.guard',
     'legacy-unverified': 'error.headless.loginBusy.legacy-unverified',
+    slots: 'error.headless.loginBusy.slots',
+    metadata: 'error.headless.loginBusy.metadata',
+    'ledger-conflict': 'error.headless.loginBusy.ledgerConflict',
     'legacy-process': 'error.headless.loginBusy.legacy-process',
     'legacy-process-unverified': 'error.headless.loginBusy.legacy-process-unverified',
   }),
@@ -361,6 +364,7 @@ export const headlessDiagnosticCases = Object.freeze([
   diagnostic(ownerMismatch, {}, 'error.HEADLESS_OWNER_MISMATCH'),
   ...classified(loginRequired, 'reason', {}, {
     'legacy-unverified': 'error.headless.loginRequired.legacy-unverified',
+    'worker-stopped': 'error.headless.loginRequired.workerStopped',
     'status-unconfirmed': 'error.headless.loginRequired.status-unconfirmed',
     'reported-signed-out': 'error.headless.loginRequired.reported-signed-out',
     'subscription-unconfirmed': 'error.headless.loginRequired.subscription-unconfirmed',

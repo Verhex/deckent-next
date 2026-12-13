@@ -181,6 +181,8 @@ export function poolDriftLine(drift: PoolDrift, locale: Locale): string {
   return t('cli.pool.drift', { pool: drift.poolId, source, requestedExecution: drift.requested.executionSlots, requestedInFlight: drift.requested.inFlightSlots, execution: drift.capacity.executionSlots, inFlight: drift.capacity.inFlightSlots }, locale);
 }
 export function poolWaitLine(task: string, wait: PoolWait, locale: Locale): string {
+  if (wait.code === 'waiting-resource-slot') return task + ' · ' + (wait?.loginCommand ? t('headless.login.recovery', { command: terminalSafeText(wait.loginCommand) }, locale)
+    : wait?.stopped ? t('error.headless.loginRequired.workerStopped', {}, locale) : t('headless.login.waitSlot', {}, locale));
   const reason = wait.code === 'pool-held' ? t('monitor.blocker.poolHeld', {}, locale) : t('monitor.blocker.waitingPoolSlot', {}, locale);
   return t('cli.pool.wait', { task, code: wait.code, reason, pool: wait.poolId, execution: wait.occupancy.execution, inFlight: wait.occupancy.inFlight, executionSlots: wait.effectiveCapacity.executionSlots, inFlightSlots: wait.effectiveCapacity.inFlightSlots }, locale);
 }

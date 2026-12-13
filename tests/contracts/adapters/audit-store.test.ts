@@ -78,6 +78,14 @@ it('upgrades a real v40 ledger to v41 (audit events): backup at v40 first, every
       expect(raw.prepare('SELECT count(*) AS n FROM audit_events').get()).toEqual({ n: 1 });
     } finally { raw.close(); }
     expect(audit.list('scope', 0, 10)).toEqual([first]);
+    const { loginTransition, auditLogin } = await import('#adapters/core/native-cli-registry/index.js');
+    const marker = path + '.lock';
+    for (const action of ['stopped', 'reopened', 'recovered', 'ledger-changed', 'unsafe-temporary'] as const) loginTransition(marker, action);
+    const drain = () => auditLogin(marker, 'resource', 'scope', { principal: first.event.principal, document: { revision: 'p7' } }, async work => work(audit));
+    await drain(); await drain();
+    const records = audit.list('scope', 0, 10).slice(1);
+    expect(records).toHaveLength(5);
+    for (const row of records) expect(verifyAuditRecord(row, integrity).event.subject).toMatchObject({ kind: 'login-coordination', resourceKey: 'resource' });
   } finally { store.close(); }
 });
 

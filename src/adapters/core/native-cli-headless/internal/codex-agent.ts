@@ -28,7 +28,7 @@ function toolResult(value: unknown): NativeAgentToolResult | null { const result
 export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight, session: ToolSession, lookup: CodexAgentResultLookup, onDelta?: ModelInvocationDeltaSink, knownSecrets: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, signal?: AbortSignal, wire?: Parameters<typeof createClaudeAgentDriver>[0]['planning']) {
   const entry = prepared.entry.headless.protocolFamily ? nativeCliAgent(prepared.entry.headless.protocolFamily) : null;
   if (!entry || entry.agent.transport.kind !== 'codex-mcp' || !toolSessionSchema.safeParse(session).success || !('maxNotices' in entry.headless.guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
-  const beforeDelivery = new Set<string>();
+  const beforeDelivery = new Set<string>(), loginPatterns = entry.headless.guards.loginPatterns;
   const base = codexTurn(prepared, preflight, '', undefined, knownSecrets, answer => wire?.active ? wire.response() : answer), active = new Map<string, Record<string, unknown>>(), seen = new Set<string>(), calls = new Set<string>(), pendingText = new Map<string, string>(), maxNotices = entry.headless.guards.maxNotices;
   let threadId: string | undefined, turnId: string | undefined, conflictingIdentity = false, proseEndsWithWhitespace = true, toolBetweenProse = false;
   // Reserve synchronously before either driver can delegate to its tool session.
@@ -64,6 +64,7 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
         thread = true; threadId = data.thread_id; wire?.session(threadId);
       } else if (type === 'turn.started') { if (!thread || started) return fail('turn'); started = true; }
       else if (type.startsWith('item.')) {
+        if (item?.type === 'error' && line.errorText && loginPatterns.some(pattern => new RegExp(pattern, 'iu').test(line.errorText!))) return refusal = base.line(raw);
         if (started && type === 'item.completed' && item?.type === 'error') return ++turnNotices > maxNotices ? fail('notice') : null; // B3: a non-fatal mid-turn notice (fatal: turn.failed), apart from start-up, same bound
         if (nativeAgentItemReason(entry.agent, item)) return fail('item');
         if (item?.type === 'error') { if (!thread || started || type !== 'item.completed' || ++notices > maxNotices) return fail('notice'); return null; }

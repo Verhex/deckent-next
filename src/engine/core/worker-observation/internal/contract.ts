@@ -61,6 +61,8 @@ export function resolveWorkerUsage(worker: Pick<WorkerObservation, 'usage' | 'us
   return worker.usage ?? worker.files?.usage ?? null;
 }
 export interface WorkerObservationSource {
+  readonly loginLocksUnavailable?: true; readonly serialLogin?: true; readonly loginTerminationUnconfirmed?: true; readonly loginCommands?: readonly string[];
+  readonly loginStopped?: true;
   readonly id: string; readonly path: string; readonly kind: string; readonly status: 'available' | 'unavailable' | 'denied' | 'not-sampled';
   readonly workers: readonly WorkerObservation[]; readonly nextAfter: string | null; readonly truncated: boolean;
 }

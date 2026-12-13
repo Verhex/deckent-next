@@ -15,7 +15,7 @@ import { FAMILY, PINNED, assistantLine, happyLines, initLine, rateLimitLine, res
 
 describe('S3-1 headless registry data', () => {
   it('never copies identity files through configEphemeral, even when they are visible', () => {
-    for (const file of ['auth.json', '.credentials.json', '.claude.json']) {
+    for (const file of ['auth.json', 'auth.lock', '.credentials.json', '.claude.json']) {
       const invalid = structuredClone(registry);
       invalid.adapters.codex.headless.isolation.configVisible.push(file);
       invalid.adapters.codex.headless.isolation.configEphemeral.files = [file];
@@ -44,7 +44,7 @@ describe('S3-1 headless registry data', () => {
       Object.assign(invalid.adapters.codex.headless, { guards });
       expect(() => parseNativeCliRegistry(invalid)).toThrow('NATIVE_CLI_REGISTRY_INVALID');
     }
-    expect(codex.headless.isolation.configVisible).toEqual(['auth.json', 'config.toml', 'installation_id']);
+    expect(codex.headless.isolation.configVisible).toEqual(['auth.json', 'auth.lock', 'config.toml', 'installation_id']);
     expect(codex.headless.isolation.configEphemeral).toEqual({ files: ['installation_id'], maxBytes: 4096 });
     for (const configEphemeral of [{ files: ['..'], maxBytes: 4096 }, { files: ['not-visible'], maxBytes: 4096 }, { files: ['installation_id'], maxBytes: 0 }]) {
       const invalid = structuredClone(registry);
@@ -124,10 +124,10 @@ describe('S3-1 shared stream-json line parser', () => {
 const tool = { name: 'read_file', version: 1, toolClass: 'read' as const, description: 'Read the scoped record', inputSchema: { type: 'object' as const, properties: {} } };
 const session = toolSessionSchema.parse({ schemaVersion: 1, turnId: 'turn-1', generation: 1, tools: [tool], approvalTtlMs: 120000 });
 describe('A63-K0 separate NativeAgentExecution v1 contract', () => {
-  it('keeps both v1 seals and argv intact while sealing a separate sourced HTTP agent profile', () => {
+  it('keeps the Claude seal and pins the shared Codex lock visibility while sealing a separate sourced HTTP agent profile', () => {
     const claude = nativeCliAgent(FAMILY)!, codex = nativeCliAgent(CODEX_FAMILY)!;
     expect(headlessFlagSetDigest(claude)).toBe('05c1077990d8c3a58cb7b572a0c9e7c26764daac1233d42fb02bad33f645d739');
-    expect(headlessFlagSetDigest(codex)).toBe('d2486ce12d386924b1e9fa39140d3d677d11bc4164c4cdf4c336e0689fe76704');
+    expect(headlessFlagSetDigest(codex)).toBe('97867eb02bfd9fbe41294be5677799d82661d2544489a5cd229681294f4f8109');
     expect(nativeAgentFlagSetDigest(claude)).not.toBe(headlessFlagSetDigest(claude));
     expect(nativeAgentFlagSetDigest({ ...claude, bridge: { ...claude.bridge, bodyMaxBytes: claude.bridge.bodyMaxBytes + 1 } })).not.toBe(nativeAgentFlagSetDigest(claude));
     expect(claude.agent.args).toEqual([...claude.headless.args.filter((arg, index, args) => arg !== '--safe-mode' && arg !== '--disallowedTools' && args[index - 1] !== '--disallowedTools'),

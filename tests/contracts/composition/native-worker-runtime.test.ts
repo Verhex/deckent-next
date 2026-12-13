@@ -75,6 +75,8 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     expect(runtime.f08).toHaveBeenLastCalledWith(expect.objectContaining({ execution: seal, use: expect.objectContaining({ pin: frozen.modelUsePin }) }));
     expect(await ports.prepare!(frozen)).toBeNull(); expect(runtime.prepare).toHaveBeenCalledWith(profile);
     await ports.recheck(request, frozen, signal);
+    const contested = createConfiguredNativeCliWorkerPorts(f.project, 's', store as never, f.options, { ...runtime, reserveLogin: async () => null });
+    expect(await contested.capacity.acquire(request, frozen, signal)).toEqual({ state: 'waiting' });
     const slot = await ports.capacity.acquire(request, frozen, signal); expect(slot.state).toBe('acquired');
     await ports.openTools(request, frozen, signal, { inputs: [] }); expect(runtime.openTools).toHaveBeenCalledOnce();
     expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, false);

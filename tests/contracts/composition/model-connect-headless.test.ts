@@ -346,8 +346,12 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const h = await harness(null), configDir = join(platform.globalStateRoot(h.f.env)!, 'codex-k29'), path = join(h.f.project, '.deckent/config.json');
     await mkdir(configDir, { recursive: true, mode: 0o700 });
     const executable = await writeFakeCodexCli(join(h.f.data, 'bin'), { logPath: join(configDir, 'config.toml') });
+    // This fixture later removes the legacy resource to simulate an installation predating login ownership.
+    // A real current binding must never be reclaimed after its resource is deleted.
+    const legacy = vi.spyOn(adapters, 'workerLogin').mockReturnValue(null);
     await connectConfiguredModel(h.f.project, { schemaVersion: 1, commandId: 'codex-k29', scopeId: 'scope', connection: 'codex-cli-subscription',
       model: { nativeId: codexSeed.recommendedActivations[0]!.modelIds[0]! }, cli: { executable, configDir }, delegate: ['ai', 'system'] }, { env: h.f.env });
+    legacy.mockRestore();
     const config = JSON.parse(await readFile(path, 'utf8')), profile = config.provider_invocation_profiles.profiles.find((row: { protocol: { family: string } }) => row.protocol.family === CODEX_FAMILY);
     const docker = { imageId: `sha256:${'b'.repeat(64)}`, memoryBytes: 268435456, cpus: 1, pids: 64, logMaxSizeKiB: 64, logMaxFiles: 2,
       tmpBytes: 16777216, deadlineMs: 20000, controlTimeoutMs: 10000, outputBytes: 65536 };
@@ -878,7 +882,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     // K3: the existing person witness and declined-card path also fence an explicit Codex login method.
     const codexDir = join(h.f.data, 'codex-login'); await mkdir(codexDir, { mode: 0o700 });
     const codexExe = await writeFakeCodexCli(join(h.f.data, 'bin'), { logPath: join(codexDir, 'config.toml'), authFromLogin: true });
-    const codexLogin = (loginMethod: string, confirm = yes) => loginConfiguredHeadless({ connection: 'codex-cli-subscription', configDir: codexDir,
+    const codexLogin = (loginMethod: string, confirm = yes) => loginConfiguredHeadless({ connection: loginMethod === 'browser' ? 'codex' : 'codex-cli-subscription', configDir: codexDir,
       executable: codexExe, loginMethod }, { env: h.f.env }, confirm, { attest: async () => true });
     await expect(withMcpPrincipal(() => codexLogin('device-auth'))).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
     expect(await codexLogin('device-auth', async () => false)).toBeNull();

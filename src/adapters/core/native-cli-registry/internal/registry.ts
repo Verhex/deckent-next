@@ -2,10 +2,17 @@ import { realpathSync, statSync } from 'node:fs';
 import { nativeCliIds, nativeCliIdSchema, NativeCliRegistryError, NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
 import type { z } from 'zod';
 import asset from '../../../../../assets/native-coding/commands.json' with { type: 'json' };
-import { nativeCliHeadlessDefinitionSchema, parseNativeCliRegistry } from '#capabilities/index.js';
+import { execJsonTransportKind, nativeCliHeadlessDefinitionSchema, parseNativeCliRegistry } from '#capabilities/index.js';
 export { parseNativeCliRegistry, nativeEffortArgs, nativeCliHeadlessSchema, type NativeCliHeadless } from '#capabilities/index.js';
 export { NativeCliRegistryError, nativeCliIds, nativeCliIdSchema };
+export const LOGIN_OBSERVER = Object.freeze({ issuer: 'system', subject: 'login-observer' });
 const registry = parseNativeCliRegistry(asset);
+export const nativeWorkerPolicy = registry.workerPolicy;
+export function codexWorkerLimit() {
+  const match = Object.entries(registry.adapters).find(([, command]) => command.agent?.transport.kind === execJsonTransportKind);
+  if (!match) throw new NativeCliRegistryError();
+  return nativeWorkerPolicy.limits[match[0]]!;
+}
 /** Shared facade policy. Absent fields are never replaced by adapter defaults. */
 export const nativeCliAgentBridge = () => registry.agentBridge;
 export function nativeCliCommand(provider: z.infer<typeof nativeCliIdSchema>) {
@@ -55,5 +62,5 @@ export function nativeCliLoginCapacity(profile: Readonly<{ adapter: Readonly<{ i
   const definition = nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition), slots = nativeCliHeadless(profile.protocol.family)?.headless.connect.maxInFlight;
   const owned = () => { try { const dir = statSync(definition.configDir); return dir.isDirectory() && dir.uid === definition.ownerUid
     && definition.ownerUid === process.getuid?.() && realpathSync(definition.configDir) === definition.configDir; } catch { return false; } };
-  return Object.freeze({ binding: headlessCapacityBinding(definition), firstUseSlots: () => slots && owned() ? slots : null });
+  return Object.freeze({ definition, binding: headlessCapacityBinding(definition), firstUseSlots: () => slots && owned() ? slots : null });
 }

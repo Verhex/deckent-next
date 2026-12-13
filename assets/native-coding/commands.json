@@ -1,5 +1,12 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
+  "workerPolicy": {
+    "schemaVersion": 1,
+    "limits": { "codex": 8, "claude": 1 },
+    "waitMs": 30000,
+    "pollMs": 100,
+    "queueLimit": 32
+  },
   "instructionSurface": {
     "hiddenPaths": [
       "AGENTS.md",
@@ -328,7 +335,10 @@
           "loginPatterns": [
             "\\bunauthorized\\b",
             "\\bnot logged in\\b",
-            "\\blog ?in again\\b"
+            "\\b(?:log ?in|sign ?in) again\\b",
+            "\\b(?:session|access token|refresh token) (?:has |is )?(?:expired|invalid|revoked|lost)\\b",
+            "\\b(?:authentication (?:failed|required)|authorization failed|invalid_grant|refresh_token_reused)\\b",
+            "\\b(?:HTTP|status(?: code)?)[: ]+(?:401|403)\\b.{0,64}\\b(?:authentication|authorization|credentials|session|access token|refresh token)\\b"
           ],
           "errorAllow": {
             "maxBytes": 1024,
@@ -383,6 +393,7 @@
           },
           "configVisible": [
             "auth.json",
+            "auth.lock",
             "config.toml",
             "installation_id"
           ],
@@ -394,7 +405,7 @@
             "waitMs": 30000,
             "pollMs": 100,
             "staleMs": 600000,
-            "source": "Codex headless lane 2026-10-31: no refresh-lock file name of the Codex CLI is documented, so none is named (no invented name); Deckent still serializes its own spawns per login dir. Whether the CLI refreshes auth.json under its own lock is unverified."
+            "source": "Codex rust-v0.177.3 login storage uses auth.lock and conditional writes. Keep the real inode visible across workers. File presence does not imply a held lock. Remote refresh behavior remains unverified."
           },
           "limits": {
             "tmpfsBytes": 67108864,

@@ -44,7 +44,8 @@ export async function inspectTask(target: Readonly<{ scopeId: string; runId: str
   if (!task) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: runId, task: taskId } });
   const evaluators = [...new Map(run.criteria.filter(criterion => task.acceptanceCriteria.includes(criterion.id))
     .map(criterion => [`${criterion.evaluator.id}@${criterion.evaluator.version}`, criterion.evaluator])).values()];
-  emit({ schemaVersion: 1 as const, runId, task, models: (result.models ?? []).filter(value => value.taskId === taskId) }, {
+  const wait = run.pool?.waiting.find(row => row.taskId === taskId)?.reason;
+  emit({ schemaVersion: 1 as const, runId, task, ...(wait?.code === 'waiting-resource-slot' ? { waiting: wait.code } : {}), models: (result.models ?? []).filter(value => value.taskId === taskId) }, {
     json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => {
       const brief = renderBriefLines(data.task.taskBrief, data.task.resultBrief, locale, { scope: scopeId, run: runId, task: taskId });
       // With a result, the brief's last line is its delivery line: the acceptance evidence goes just before it (request → result → acceptance → delivery).
@@ -53,6 +54,8 @@ export async function inspectTask(target: Readonly<{ scopeId: string; runId: str
       return terminalSafeText([
         t('cli.run.inspect.task', { task: data.task.id, kind: data.task.kind }, locale),
         t('cli.run.inspect.stateLabel', { phase: phaseWord(data.task.phase, locale) }, locale),
+        ...(data.waiting ? [(wait?.loginCommand ? t('headless.login.recovery', { command: terminalSafeText(wait.loginCommand) }, locale)
+    : wait?.stopped ? t('error.headless.loginRequired.workerStopped', {}, locale) : t('headless.login.waitSlot', {}, locale))] : []),
         ...(data.task.custodyDisposition ? [data.task.custodyDisposition === 'released' ? t('task.custody.released', {}, locale) : t('task.custody.hold-manual', {}, locale)] : []),
         ...brief,
         ...(data.task.decision?.reason === 'worker-check-unknown' ? [t('task.acceptance.workerCheckUnknownNext', {}, locale)] : []),

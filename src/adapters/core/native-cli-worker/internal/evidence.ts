@@ -26,9 +26,9 @@ export function nativeWorkerEvidenceFile(directory: string, uid: number, bound: 
       finally { await file?.close(); }
     },
     /** Owner 2026-11-09 (B1 12b): the claim is the kernel lock, so a dead holder's claim is released and a live holder's is never taken. */
-    async claim() {
+    async claim(bounds) {
       await parent();
-      const held = await withExclusiveFileLock(lock, { waitMs: 0, pollMs: 0 }).catch((error: unknown) => {
+      const held = await withExclusiveFileLock(lock, bounds ?? { waitMs: 0, pollMs: 0 }).catch((error: unknown) => {
         throw isCodedError(error, 'LOCAL_RUNTIME_ENDPOINT_UNSAFE') ? invalid() : error; });
       if (!held) return null;
       const owned = await lstat(lock).catch((error: unknown) => { held.release(); throw error; });

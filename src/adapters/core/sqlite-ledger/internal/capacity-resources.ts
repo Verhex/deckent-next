@@ -40,7 +40,7 @@ export function bindCapacityResource(db: DatabaseSync, input: CapacityResourceBi
 }
 /** KG10 F3: the one occupancy reader. Existing receipts and Run progress own active custody; no second counter, expiry or restart-reset lease.
  * Each bound Run is decoded once. `heldLogin` verifies a claimed invocation row and names the login it holds (null: none). */
-export function readCapacityOccupancy(db: DatabaseSync, resourceKey: string, heldLogin: (row: Readonly<Record<string, unknown>>) => CapacityResourceBinding | null) {
+export function readCapacityOccupancy(db: DatabaseSync, resourceKey: string, heldLogin: (row: Readonly<Record<string, unknown>>) => CapacityResourceBinding | null, onClaim?: () => void) {
   const keyed = requireLedgerVersion(db, 0) >= LOOKUP_INDEX_LEDGER_VERSION;
   let execution = 0, inFlight = 0;
   const runs = new Map<string, { row: Readonly<Record<string, unknown>>; taskIds: unknown[] }>();
@@ -61,7 +61,7 @@ export function readCapacityOccupancy(db: DatabaseSync, resourceKey: string, hel
     .all(...(keyed ? [resourceKey] : []));
   for (const row of claims) {
     const held = heldLogin(row);
-    if (resource && held && held.kind === resource.binding_kind && held.id === resource.binding_id) { execution++; inFlight++; }
+    if (resource && held && held.kind === resource.binding_kind && held.id === resource.binding_id) { onClaim?.(); execution++; inFlight++; }
   }
   if (!Number.isSafeInteger(execution) || !Number.isSafeInteger(inFlight)) throw new RunStoreError('RUN_STORE_CORRUPT');
   return { execution, inFlight };

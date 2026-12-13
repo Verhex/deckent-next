@@ -11,7 +11,7 @@ import { contextDispatchAuthorization } from '#composition/core/policy/index.js'
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, assertNativeWorkerBinding, bindNativeWorkerEffort } from '#adapters/core/native-coding/index.js';
 import { ErrorRegistry, processStartedAtMs, snapshotKnownSecrets } from '#platform/index.js';
 import { validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
-import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
+import { nativeCliAgent, workerLogin, stopLogin, reopenLogin } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentFlagSetDigest } from '#adapters/core/native-cli-headless/index.js';
 import { finalReportTextInstruction, nativeProjectionDispatch, reportLanguageInstruction } from '#adapters/core/native-connection/index.js';
 import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNativeCliWorker, prepareNativeCliWorker,
@@ -341,13 +341,16 @@ it('K17: K1 effects-settled closure and separate confirmed CLI termination can f
   const q = await prepared(refused);
   expect(await q.supervisor.execute(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' } });
   await expect(q.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL'); expect(refused.release).not.toHaveBeenCalled();
-  const cleanup = fixture();
+  const cleanup = fixture(), releaseLogin = Object.assign(vi.fn(async () => {}), { markTerminationUnconfirmed: vi.fn(async () => {}) });
+  cleanup.ports.capacity.acquire = async () => ({ state: 'acquired', release: cleanup.release, releaseLogin });
   cleanup.run.mockResolvedValue({ termination: 'unverified', status: 'failed', text: '',
     refusal: 'NATIVE_AGENT_PLUGIN_UNEXPECTED',
     cleanupError: ErrorRegistry.createError('HEADLESS_PREFLIGHT_FAILED', { params: { check: 'lock-marker-remove' } }) });
   const unresolved = await prepared(cleanup);
   expect(await unresolved.supervisor.execute(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' },
     stdout: '', stderr: '', outputCompleteness: 'unavailable' });
+  expect(releaseLogin).not.toHaveBeenCalled();
+  expect(releaseLogin.markTerminationUnconfirmed).toHaveBeenCalledOnce();
   await expect(unresolved.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL');
   const lateCleanup = fixture();
   lateCleanup.run.mockResolvedValue({ termination: 'confirmed', status: 'failed', text: '', refusal: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' });
@@ -413,9 +416,9 @@ it('K17: normalized evidence is bounded and sealed by the existing host verdict;
   expect(accepted).toHaveLength(2); expect(collector.statistics().eventsUnreported).toBe(1);
 });
 
-async function transportFixture(family: string) {
-  const stateDir = await mkdtemp(join(tmpdir(), 'native-worker-driver-')), f = fixture(), cli = nativeCliAgent(family)!;
-  const bound = { ...binding, protocolFamily: family, definition: { ...binding.definition, stateDir } };
+async function transportFixture(family: string, root?: string) {
+  const stateDir = await mkdtemp(join(root ?? tmpdir(), 'native-worker-driver-')), f = fixture(), cli = nativeCliAgent(family)!;
+  const bound = { ...binding, protocolFamily: family, definition: { ...binding.definition, stateDir, ...(root ? { configDir: root + '/login' } : {}) } };
   const profile = modelInvocationProfileSchema.parse({ schemaVersion: 2, id: 'fixture', version: 1, scopeId: 'scope', billingAxis: 'subscription',
     reference: { providerId: 'fixture', providerVersion: 1, modelId: 'fixture-model', modelVersion: 1 }, bindingDigest: 'a'.repeat(64),
     protocol: { family, version: 'v1' }, adapter: { id: 'native-cli-headless', version: 1, definition: bound.definition },
@@ -474,6 +477,64 @@ it('K17: Codex worker uses the real K3 stream guard, token env and no invented t
     expect(f.transport.claudeDriver).not.toHaveBeenCalled(); expect(spawn.promptFile).toContain('worker-run-');
     await driver.close(); expect(await readdir(f.stateDir)).toEqual([]);
     expect(() => createNativeCliWorkerDriver({ ...f.input, maxTurns: 3 }, f.transport, new AbortController().signal)).toThrow('NATIVE_CLI_WORKER_UNAVAILABLE');
+    const failed = await transportFixture('codex-jsonl', f.stateDir);
+    const { configDir, stateDir } = failed.input.binding.definition, ledger = join(f.stateDir, 'ledger');
+    await mkdir(configDir, { mode: 0o700 }); await writeFile(ledger, 'fixture');
+    const use = { configDir, stateDir, ledger, family: 'codex-jsonl', resourceKey: failed.input.binding.resourceKey };
+    expect(workerLogin(use, true)?.state).toBe('ready');
+    const task = compileNativeCodingWorkInput(createNativeCodingTemplate(docker, { ...invocation, provider: 'codex' }, failed.input.binding), workInput);
+    const shared = await transportFixture('codex-jsonl', f.stateDir), releaseLogin = vi.fn(async () => {});
+    const sharedTask = compileNativeCodingWorkInput(createNativeCodingTemplate(docker, { ...invocation, provider: 'codex' }, shared.input.binding), workInput);
+    const sharedRequest = { ...request, argv: resolveNativeCliWorkerProfile(sharedTask).argv };
+    const openTools = vi.fn<NativeCliWorkerPorts['openTools']>(async (_request, _binding, _signal, context) => {
+      expect(context.observe).toBeDefined();
+      return shared.host.tools;
+    });
+    const sharedPorts: NativeCliWorkerPorts = { ...shared.host.ports, readiness: async () => ({ state: 'ready', execution: shared.input.execution }),
+      f08: async () => shared.input.execution, capacity: { acquire: async () => ({ state: 'acquired', releaseLogin, release: shared.host.release }) },
+      openTools, driver: async (input, signal) => createNativeCliWorkerDriver(input, shared.transport, signal) };
+    const admitted = await prepareNativeCliWorker({ profile: sharedTask, request: sharedRequest, ports: sharedPorts, fence: shared.host.fence,
+      resourceObservation: { intervalMs: 25, maxReadBytes: 65536, maxProcesses: 160 } });
+    if (admitted.state !== 'ready') throw new Error('fixture-not-ready');
+    try {
+      expect(openTools).toHaveBeenCalledOnce(); expect(shared.isolated).not.toHaveBeenCalled();
+      const runIsolated = shared.isolated.getMockImplementation()!;
+      shared.isolated.mockImplementationOnce(async (entry, spawn, bounds, signal, line) => {
+        expect(spawn.measurement).toBeDefined();
+        line.spawned?.(process.pid);
+        await openTools.mock.calls[0]![3].observe!.edit(async () => undefined);
+        return runIsolated(entry, spawn, bounds, signal, line);
+      });
+      expect(await admitted.supervisor.execute(sharedRequest)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } });
+      expect(await admitted.supervisor.readResourceReceipt(sharedRequest)).toMatchObject({ worker: { pid: process.pid },
+        receipt: { breakdown: { tools: { edits: 1, commands: 0 } } } });
+      expect(releaseLogin).toHaveBeenCalledOnce();
+      await admitted.supervisor.release(sharedRequest);
+    } finally { await admitted.supervisor.close(); }
+    for (const stage of ['bridge', 'preflight']) {
+      const release = vi.fn(async () => {}), path = workerLogin(use)!.path;
+      const ports: NativeCliWorkerPorts = { ...failed.host.ports, readiness: async () => ({ state: 'ready', execution: failed.input.execution }),
+        f08: async () => failed.input.execution, capacity: { acquire: async () => ({ state: 'acquired', releaseLogin: release, release }) },
+        openTools: async () => { if (stage === 'bridge') stopLogin(path); return failed.host.tools; },
+        driver: async (input, signal) => createNativeCliWorkerDriver(input, failed.transport, signal) };
+      if (stage === 'preflight') vi.mocked(failed.transport.preflight).mockImplementationOnce(async () => {
+        stopLogin(path); throw ErrorRegistry.createError('HEADLESS_LOGIN_REQUIRED', { params: { reason: 'worker-stopped' } });
+      });
+      const prepared = await prepareNativeCliWorker({ profile: task, request: { ...request, argv: resolveNativeCliWorkerProfile(task).argv }, ports, fence: failed.host.fence });
+      expect(prepared).toMatchObject({ state: 'waiting', reason: 'NATIVE_AGENT_LOGIN_REQUIRED' });
+      expect(release).toHaveBeenCalledOnce(); expect(failed.isolated).not.toHaveBeenCalled();
+      reopenLogin(path);
+    }
+    for (const message of ['Rate limit reached', 'HTTP 403 downloading asset', 'Please log in again']) {
+      failed.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, _signal, line) => {
+        expect(line(JSON.stringify({ type: 'turn.failed', error: { message } }))).toBe('stop');
+        return { ...await f.isolated.mock.results[0]!.value, reason: 'stopped', exitCode: 1 };
+      });
+      const attempt = createNativeCliWorkerDriver(failed.input, failed.transport, new AbortController().signal);
+      await attempt.run(failed.bridge, new AbortController().signal);
+      await attempt.close();
+      expect(workerLogin(use)?.state).toBe(message.startsWith('Please') ? 'stopped' : 'ready');
+    }
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });
 

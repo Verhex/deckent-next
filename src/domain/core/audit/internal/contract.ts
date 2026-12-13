@@ -229,6 +229,8 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
   z.strictObject({ get kind() { return z.literal('subscription-api-continuation'); }, get schemaVersion() { return z.literal(1); }, actor: auditPrincipalSchema, sourceInvocationId: identitySchema,
     get connectionId() { return persistedUuid(); }, profileDigest: digest, get reference() { return z.strictObject({ providerId: identitySchema, providerVersion: counterSchema,
       modelId: identitySchema, modelVersion: counterSchema }); }, commandId: identitySchema, get phase() { return z.literal('intent'); } }),
+  z.strictObject({ get kind() { return z.literal('login-coordination'); }, resourceKey: identitySchema,
+    get action() { return z.enum(['stopped', 'reopened', 'recovered', 'malformed-recovered', 'ledger-changed', 'unsafe-temporary']); } }),
   z.strictObject({ get kind() { return z.literal('model-connect'); }, commandId: identitySchema, get connection() { return z.string().regex(/^[a-z][a-z0-9-]{0,31}$/); },
     get reference() { return z.strictObject({ providerId: identitySchema, providerVersion: counterSchema, modelId: identitySchema, modelVersion: counterSchema }); },
     get credentialRef() { return z.string().regex(/^[A-Z_][A-Z0-9_]{0,127}$/).nullable(); },

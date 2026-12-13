@@ -1,4 +1,4 @@
-import { assertInvocationResourceCapacity, invocationResourceKey } from './resource-capacity.js';
+import { waitForResource, assertInvocationResourceCapacity, invocationResourceKey } from './resource-capacity.js';
 import { recordInvocationPlanUsage } from './plan-usage.js';
 import { readModelAllocationCheckpoint, writeModelAllocation } from './allocation.js';
 import { invocationControl, writeInvocationControl } from './control.js';
@@ -40,6 +40,9 @@ export class SqliteModelInvocationStore implements ModelInvocationStore, ModelAl
   async loadInvocation(scopeInput: string, invocationInput: string): Promise<ModelInvocationRecord | null> {
     try { return loadInvocationRecord(this.db, scopeInput, invocationInput); }
     catch (error) { return this.fail(error); }
+  }
+  async waitForCapacity(profile: ModelInvocationAdmission['profile'], request: string, signal?: AbortSignal, notify?: Parameters<typeof waitForResource>[4]) {
+    return waitForResource(this.db, profile, request, signal, notify);
   }
   async claim(input: ModelInvocationAdmission): Promise<ModelInvocationClaimResult> {
     try {

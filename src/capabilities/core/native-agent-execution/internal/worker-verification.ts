@@ -16,9 +16,10 @@ export const nativeWorkerEvidenceTargetSchema = z.strictObject({ scopeId: identi
     z.strictObject({ state: z.literal('verified') }), z.strictObject({ state: z.literal('refused'), reason: nativeWorkerRefusalSchema })]) }).readonly();
 export type NativeWorkerEvidenceVerdict = z.infer<typeof nativeWorkerEvidenceSchema>['verdict'];
 export const nativeWorkerEvidenceKey = (target: NativeWorkerEvidenceTarget) => createHash('sha256').update(JSON.stringify(nativeWorkerEvidenceTargetSchema.parse(target))).digest('hex');
+type Bounds = Readonly<{ waitMs: number; pollMs: number }>;
 export interface NativeWorkerEvidenceFile {
   read(): Promise<unknown | null>;
-  claim(): Promise<null | { release(): Promise<void> }>;
+  claim(bounds?: Bounds): Promise<null | { release(): Promise<void> }>;
   write(record: unknown): Promise<void>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export class NativeWorkerVerificationError extends CodedError {
@@ -52,13 +53,32 @@ export const nativeWorkerGuardRefusal = (reason: string): NativeWorkerRefusal =>
 
 /** Share the evidence lifecycle through a fresh, authorized target/file port. */
 export function nativeWorkerVerificationPorts(target: (scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) =>
-  Promise<{ value: NativeWorkerEvidenceTarget; file: NativeWorkerEvidenceFile }>) {
+  Promise<{ value: NativeWorkerEvidenceTarget; file: NativeWorkerEvidenceFile; shared?: Bounds | undefined }>) {
   return {
     async read(scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
       const { value, file } = await target(scopeId, binding, execution); return readNativeWorkerEvidence(file, value);
     },
     verification: { async acquire(request: { identity: { scopeId: string; attemptId: string } }, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
-      const { value, file } = await target(request.identity.scopeId, binding, execution);
+      const { value, file, shared } = await target(request.identity.scopeId, binding, execution);
+      // Establish the first seal under exclusive custody. A later success cannot overwrite a concurrent refusal.
+      if (shared && await readNativeWorkerEvidence(file, value)) {
+        let settled = false;
+        return {
+          async finish(verdict: NativeWorkerEvidenceVerdict) {
+            if (settled) return;
+            if (verdict.state === 'refused') {
+              const writer = await file.claim(shared);
+              if (!writer) throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
+              try {
+                if (!await readNativeWorkerEvidence(file, value)) throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
+                await file.write(nativeWorkerEvidenceSchema.parse({ schemaVersion: 1, target: value, attemptId: request.identity.attemptId, checkedAtMs: Date.now(), verdict }));
+              } finally { await writer.release(); }
+            }
+            settled = true;
+          },
+          async abandon() { settled = true; },
+        };
+      }
       return claimNativeWorkerVerification(file, value, request.identity.attemptId);
     } },
   };

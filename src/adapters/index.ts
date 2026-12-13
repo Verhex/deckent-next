@@ -136,5 +136,5 @@ export { withSideEffectFreeSqliteReads } from '#adapters/core/sqlite-read-view/i
 
 export { bindCapacityResource } from '#adapters/core/sqlite-ledger/index.js';
 export * from '#adapters/core/native-cli-worker/index.js';
-export { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
+export { codexWorkerLimit, nativeWorkerPolicy, auditLogin, workerLogin, nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
 export * from '#adapters/core/native-tool-bridge/index.js';
