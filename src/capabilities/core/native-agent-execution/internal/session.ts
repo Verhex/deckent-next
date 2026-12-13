@@ -12,6 +12,8 @@ export const toolSessionSchema = z.strictObject({ schemaVersion: z.literal(1), t
   readToolTimeoutMs: positive.optional(),
 }).readonly();
 export type ToolSession = z.infer<typeof toolSessionSchema>;
+export const nativeReadTimeoutMs = (session: ToolSession, name: string) =>
+  session.tools.some(tool => tool.name === name && tool.toolClass === 'read') ? session.readToolTimeoutMs : undefined;
 /** Claude _meta["claudecode/toolUseId"] matches tool_use.id. Codex _meta ids do NOT match JSONL item.id (A0-4). */
 export const nativeAgentCorrelationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('claude-tool-use'), toolUseId: callId, deckentCallId: callId }).readonly(),
@@ -43,6 +45,7 @@ export interface ToolSessionPort {
   /** Generation-local proof from the call recorder. Never inferred from a returned envelope. */
   recordedError?(call: AgentToolCall, result: NativeAgentToolResult): ToolErrorClass | undefined;
   /** The bridge selected this host result after the final response-size and abort checks. */
+  selectedReadTimeout?(call: AgentToolCall, host: NativeAgentToolResult, text: string, live: () => boolean): void;
   selected?(host: NativeAgentToolResult, text: string, live: () => boolean): void;
   propose(call: AgentToolCall, correlation: NativeAgentCorrelation, signal: AbortSignal): Promise<NativeAgentToolResult>;
   cancel(): Promise<ToolSessionCancellation>;

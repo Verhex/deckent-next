@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CallToolResult, Tool, RequestId } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { agentToolCallSchema, type AgentToolCall } from '#domain/index.js';
-import { nativeAgentBridgeSchema, nativeAgentCorrelationMeta, nativeAgentCorrelationSchema, nativeAgentToolResultSchema, toolSessionSchema, withToolErrorClass,
+import { nativeReadTimeoutMs, nativeAgentBridgeSchema, nativeAgentCorrelationMeta, nativeAgentCorrelationSchema, nativeAgentToolResultSchema, toolSessionSchema, withToolErrorClass,
   type NativeAgentBridge, type NativeAgentCorrelation, type ToolErrorClass, type ToolSessionPort } from '#capabilities/index.js';
 import { headlessDiagnostic, isCodedError, PACKAGE_VERSION, DeckentJsonSchemaValidator, combineKnownSecrets, redactForRecord, snapshotKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { bridgeBody, bridgeResponse, refuseBridge, type BridgeDelivery } from './http.js';
@@ -37,8 +37,7 @@ const nodeDelaySchema = z.number().int().positive().max(2_147_483_647);
 async function timedProposal(session: ToolSessionPort['session'], port: ToolSessionPort, call: AgentToolCall, lifetime: AbortSignal, signal: AbortSignal,
   received: number, record: RecordCall,
   cancelled: (code: string) => CallToolResult, run: (signal: AbortSignal) => Promise<CallToolResult>, unknown: () => CallToolResult) {
-  const { tools, readToolTimeoutMs, approvalTtlMs } = session;
-  const readMs = tools.some(tool => tool.name === call.name && tool.toolClass === 'read') ? readToolTimeoutMs : undefined;
+  const { approvalTtlMs } = session, readMs = nativeReadTimeoutMs(session, call.name);
   const deadline = new AbortController(), combined = AbortSignal.any([lifetime, signal, deadline.signal]);
   let settle!: (value: CallToolResult) => void;
   const waiting = new Promise<CallToolResult>(resolve => { settle = resolve; });
@@ -59,6 +58,37 @@ async function timedProposal(session: ToolSessionPort['session'], port: ToolSess
       outcome: deadline.signal.aborted ? 'timeout' : combined.aborted ? 'cancelled' : answer.isError ? 'error' : 'ok' });
     return answer;
   } finally { clearTimeout(approval); if (read) clearTimeout(read); combined.removeEventListener('abort', abort); }
+}
+
+type Candidate = { host: Awaited<ReturnType<ToolSessionPort['propose']>>; signal: AbortSignal; suppressed: boolean; readTimeout?: true };
+function observeDelivery(delivery: BridgeDelivery, id: RequestId, writing: Set<() => boolean>, check: () => boolean, port: ToolSessionPort,
+  call: AgentToolCall, value: CallToolResult, proof: Candidate | undefined, open: () => boolean) {
+  if (port.checkResultDelivery) delivery.beforeWrite = frame => {
+    const data = frame.split('\n').find(line => line.startsWith('data: '));
+    if (!data) return;
+    const message = object(JSON.parse(data.slice(6)));
+    if (message['id'] !== id || !Object.hasOwn(message, 'result')) return;
+    // A previous write can still be in the HTTP buffer when this preparation tries to leave.
+    if (!check()) throw new Error('BRAIN_SAME_TURN_REFUSED');
+    for (const pending of writing) if (!pending()) throw new Error('BRAIN_SAME_TURN_REFUSED');
+    writing.add(check);
+    return () => { writing.delete(check); };
+  };
+  const block = value.content[0];
+  if (proof && block?.type === 'text') {
+    const live = () => open() && !proof.suppressed && !proof.signal.aborted;
+    // The SDK or HTTP traffic budget may still suppress the selected response. Only a forwarded result can publish it.
+    delivery.sent = frame => {
+      const data = frame.split('\n').find(line => line.startsWith('data: '));
+      if (!data || !live()) return;
+      const message = object(JSON.parse(data.slice(6))), content = object(message['result'])['content'];
+      if (message['id'] === id && Array.isArray(content) && content.length === 1 && object(content[0])['text'] === block.text) {
+        if (proof.readTimeout) port.selectedReadTimeout?.(call, proof.host, block.text, live);
+        else port.selected?.(proof.host, block.text, live);
+        delete delivery.sent;
+      }
+    };
+  }
 }
 
 /** One host-side facade per generation. No listener or process is created inside the CLI realm. */
@@ -124,7 +154,7 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
     // Only the original stream may publish delivery proof. Replays share its result, including after a disconnect.
     return serve(pending, call.data, id, signal, delivery, true);
   });
-  const candidates = new WeakMap<CallToolResult, { host: Awaited<ReturnType<ToolSessionPort['propose']>>; signal: AbortSignal; suppressed: boolean }>();
+  const candidates = new WeakMap<CallToolResult, Candidate>();
   async function serve(pending: Promise<CallToolResult>, call: AgentToolCall, id: RequestId, signal: AbortSignal, delivery: BridgeDelivery | undefined, original = false) {
     const cancelled = () => transport.closeSSEStream(id);
     signal.addEventListener('abort', cancelled, { once: true });
@@ -133,45 +163,27 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
       const check = () => input.port.checkResultDelivery?.(call) !== false;
       if (!check()) return failure(call.id, 'BRAIN_SAME_TURN_REFUSED', 'session');
       if (!fits(id, value)) { if (proof) proof.suppressed = true; return failure(call.id, 'NATIVE_BRIDGE_FRAME_LIMIT', 'limit'); }
-      if (delivery && input.port.checkResultDelivery) delivery.beforeWrite = frame => {
-        const data = frame.split('\n').find(line => line.startsWith('data: '));
-        if (!data) return;
-        const message = object(JSON.parse(data.slice(6)));
-        if (message['id'] !== id || !Object.hasOwn(message, 'result')) return;
-        // A previous write can still be in the HTTP buffer when this preparation tries to leave.
-        if (!check()) throw new Error('BRAIN_SAME_TURN_REFUSED');
-        for (const pending of writing) if (!pending()) throw new Error('BRAIN_SAME_TURN_REFUSED');
-        writing.add(check);
-        return () => { writing.delete(check); };
-      };
-      const block = value.content[0];
-      if (original && proof && delivery && block?.type === 'text') {
-        const live = () => !closing && !proof.suppressed && !proof.signal.aborted && !signal.aborted;
-        // The SDK or HTTP traffic budget may still suppress the selected response. Only a forwarded result can publish it.
-        delivery.sent = frame => {
-          const data = frame.split('\n').find(line => line.startsWith('data: '));
-          if (!data || !live()) return;
-          const message = object(JSON.parse(data.slice(6))), content = object(message['result'])['content'];
-          if (message['id'] === id && Array.isArray(content) && content.length === 1 && object(content[0])['text'] === block.text) {
-            input.port.selected?.(proof.host, block.text, live);
-            delete delivery.sent;
-          }
-        };
-      }
+      if (delivery) observeDelivery(delivery, id, writing, check, input.port, call, value, original ? proof : undefined, () => !closing && !signal.aborted);
       return value;
     } finally { signal.removeEventListener('abort', cancelled); }
   }
   async function propose(call: AgentToolCall, correlation: NativeAgentCorrelation, signal: AbortSignal, received: number): Promise<CallToolResult> {
     return timedProposal(session, input.port, call, lifetime.signal, signal, received, record,
-      code => failure(call.id, code, 'cancelled'), async combined => {
-      const value = await input.port.propose(call, correlation, combined);
-      const parsed = nativeAgentToolResultSchema.safeParse(value);
-      if (!parsed.success || parsed.data.turnId !== session.turnId || parsed.data.generation !== session.generation || parsed.data.deckentCallId !== call.id) return failure(call.id, 'NATIVE_BRIDGE_RESULT_INVALID', 'session');
-      const answer = result(parsed.data, parsed.data.outcome.status === 'error');
-      if (!fits('', answer)) return failure(call.id, 'NATIVE_BRIDGE_FRAME_LIMIT', 'limit');
-      if ('callId' in correlation && input.port.selected && parsed.data.outcome.status === 'error') candidates.set(answer, { host: value, signal: combined, suppressed: false });
-      return answer;
-    }, () => failure(call.id, 'NATIVE_BRIDGE_RESULT_UNKNOWN', 'uncertain'));
+      code => {
+        const answer = failure(call.id, code, 'cancelled');
+        // A timeout is transport evidence only. Require the same original-stream delivery proof as a host error.
+        if (code === 'NATIVE_BRIDGE_READ_TIMEOUT' && 'callId' in correlation && input.port.selectedReadTimeout)
+          candidates.set(answer, { host: envelope(call.id, code), signal: lifetime.signal, suppressed: false, readTimeout: true });
+        return answer;
+      }, async combined => {
+        const value = await input.port.propose(call, correlation, combined);
+        const parsed = nativeAgentToolResultSchema.safeParse(value);
+        if (!parsed.success || parsed.data.turnId !== session.turnId || parsed.data.generation !== session.generation || parsed.data.deckentCallId !== call.id) return failure(call.id, 'NATIVE_BRIDGE_RESULT_INVALID', 'session');
+        const answer = result(parsed.data, parsed.data.outcome.status === 'error');
+        if (!fits('', answer)) return failure(call.id, 'NATIVE_BRIDGE_FRAME_LIMIT', 'limit');
+        if ('callId' in correlation && input.port.selected && parsed.data.outcome.status === 'error') candidates.set(answer, { host: value, signal: combined, suppressed: false });
+        return answer;
+      }, () => failure(call.id, 'NATIVE_BRIDGE_RESULT_UNKNOWN', 'uncertain'));
   }
   const close = () => {
     if (closing) return closing;

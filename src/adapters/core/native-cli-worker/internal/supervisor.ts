@@ -163,7 +163,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     });
     this.tools = tools;
     const binding = this.resolved.nativeSubscription!, delivery = binding.promptDelivery!;
-    this.driver = await this.input.ports.driver({ binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
+    this.driver = await this.input.ports.driver({ onInactivity: () => this.lifetime.abort('inactivity'), binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
       system: delivery.core, user: delivery.task + (this.input.dependencyContext ? `\n\n${this.input.dependencyContext}` : '') + (binding.finalReport ? `\n\n${finalReportTextInstruction(this.input.language)}` : ''),
       deadlineMs: this.resolved.options.deadlineMs, outputBytes: this.resolved.options.outputBytes, execution,
       ...(binding.reasoningEffort ? { effort: binding.reasoningEffort } : {}),
@@ -191,7 +191,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   private async run(signal?: AbortSignal): Promise<SandboxResult> {
     const deadline = AbortSignal.timeout(this.resolved.options.deadlineMs), combined = AbortSignal.any([this.lifetime.signal, deadline, ...(signal ? [signal] : [])]);
     let interruptCause: SandboxResult['interruptCause'];
-    const stop = () => { interruptCause ??= sandboxInterruptCause(deadline.aborted ? 'deadline' : 'signal', signal?.reason); };
+    const stop = () => { interruptCause ??= sandboxInterruptCause(deadline.aborted ? 'deadline' : 'signal', combined.reason); };
     combined.addEventListener('abort', stop, { once: true }); if (combined.aborted) stop();
     let confirmed = false, outcome: SandboxResult, diagnostic: typeof CODEX_TOOL_ITEM_RESERVATION | undefined, settledFailure: string | undefined, primaryFailure: string | undefined;
     try { work: {
@@ -223,6 +223,11 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         if (reason === CODEX_TOOL_ITEM_RESERVATION) diagnostic = reason;
         else this.verdict = { state: 'refused', reason };
         outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: reason, outputCompleteness: 'complete', interrupted: false }; break work;
+      }
+      if (primaryFailure === 'NATIVE_WORKER_READ_CALL_UNANSWERED') {
+        interruptCause ??= 'inactivity';
+        outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure,
+          outputCompleteness: 'partial', interrupted: true, interruptCause }; break work;
       }
       if (result.status === 'completed' && !combined.aborted) this.verdict = { state: 'verified' };
       const text = this.bridge!.project(result.text);

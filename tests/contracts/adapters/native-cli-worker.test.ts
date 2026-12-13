@@ -1,6 +1,8 @@
 import { withRecordedToolError, errorCallArgs } from '../../fixtures/native-headless/recorded-error.js';
 import { expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, rmdir, writeFile, readdir, readFile, lstat, unlink } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -13,7 +15,7 @@ import { ErrorRegistry, processStartedAtMs, snapshotKnownSecrets } from '#platfo
 import { validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
 import { nativeCliAgent, nativeWorkerPolicy, workerLogin, stopLogin, reopenLogin } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentFlagSetDigest } from '#adapters/core/native-cli-headless/index.js';
-import { finalReportTextInstruction, nativeProjectionDispatch, reportLanguageInstruction } from '#adapters/core/native-connection/index.js';
+import { openNativeEgressGateway, finalReportTextInstruction, nativeProjectionDispatch, reportLanguageInstruction } from '#adapters/core/native-connection/index.js';
 import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNativeCliWorker, prepareNativeCliWorker,
   validateNativeCliWorkerSupervisorProfile, nativeCliWorkerFence, recordedNativeCliWorkerSupervisor, nativeWorkerCustodyFile, createNativeWorkerEvents,
   createNativeCliWorkerDriver, executionTask, executionTaskSilenceDeadline, executionTaskHiddenPaths, type NativeCliWorkerTransport,
@@ -466,7 +468,101 @@ it('K17: Claude worker transport preserves task limits and private files through
     await expect(driver.run(f.bridge, new AbortController().signal)).rejects.toThrow('NATIVE_CLI_WORKER_UNAVAILABLE');
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });
+async function checkReadWatch(scenario: 'lost' | 'parallel' | 'write' | 'approval' | 'answered' | 'timeout' | 'received') {
+  const f = await transportFixture('codex-jsonl'), events: WorkerEvent[] = [];
+  const started = Promise.withResolvers<void>(), allow = Promise.withResolvers<void>();
+  let awaiting: string | undefined;
+  const tools: ToolSessionPort = { ...f.input.tools, session: { ...session, approvalTtlMs: 600_000, readToolTimeoutMs: 120_000,
+    tools: [...session.tools, { ...session.tools[0]!, name: 'write_file', toolClass: 'edit' as const }] },
+    async propose(...args) {
+      if (scenario === 'approval') awaiting = args[0].id;
+      started.resolve();
+      if (scenario === 'timeout' || scenario === 'approval') await allow.promise;
+      return f.input.tools.propose(...args);
+    },
+    readApprovalStarted: id => id === awaiting };
+  const driver = createNativeCliWorkerDriver({ ...f.input, tools, deadlineMs: 1_200_000, onEvents: batch => events.push(...batch) }, f.transport, new AbortController().signal);
+  const stops = scenario === 'lost' || scenario === 'received' || scenario === 'parallel';
+  const completes = scenario === 'answered' || scenario === 'approval' || scenario === 'timeout';
+  const name = scenario === 'write' ? 'write_file' : 'read_file';
+  const entry = nativeCliAgent('codex-jsonl')!;
+  const bridge = await createNativeToolBridge({ port: driver.tools, bridge: entry.bridge, limits: f.host.ports.bridgeLimits, correlationKind: 'codex-mcp' });
+  const gateway = await openNativeEgressGateway({ provider: entry.id, directory: f.stateDir, mcp: bridge });
+  const post = (id: number, method: string, params: unknown, sessionId?: string) => new Promise<{ sessionId?: string; text: string }>((resolve, reject) => {
+    const req = httpRequest({ socketPath: gateway.socketPath, path: bridge.url, method: 'POST', agent: false,
+      headers: { host: bridge.sentinelHost, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+        [entry.bridge.tokenHeaderName]: bridge.tokenHeader, ...(sessionId ? { 'mcp-session-id': sessionId } : {}) } }, response => {
+      let text = ''; response.on('data', chunk => { text += String(chunk); }); response.on('error', reject);
+      response.on('end', () => resolve({ sessionId: String(response.headers['mcp-session-id']), text }));
+    });
+    req.on('error', reject); req.end(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+  });
+  f.isolated.mockImplementationOnce(async (cli, _spawn, _bounds, signal, line) => {
+    const init = await post(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    try {
+      const send = (value: unknown) => expect(line(JSON.stringify(value))).not.toBe('stop');
+      send({ type: 'thread.started', thread_id: 'fixture' }); send({ type: 'turn.started' });
+      const item = { type: 'mcp_tool_call', id: 'item_1', tool: name, server: cli.bridge.serverName, arguments: {} };
+      send({ type: 'item.started', item: { ...item, status: 'in_progress' } });
+      if (completes || scenario === 'received') {
+        const pending = post(2, 'tools/call', { name, arguments: {}, _meta: { callId: 'wire', itemId: 'fc' } }, init.sessionId);
+        if (scenario === 'approval') {
+          await started.promise;
+          vi.advanceTimersByTime(125_000);
+          expect(signal.aborted).toBe(false);
+          expect(events.some(event => event.kind === 'bridge.call' && event.phase === 'settled')).toBe(false);
+          allow.resolve();
+        }
+        if (scenario === 'timeout') {
+          await started.promise;
+          vi.advanceTimersByTime(119_999);
+          expect(events.some(event => event.kind === 'bridge.call' && event.phase === 'settled')).toBe(false);
+          vi.advanceTimersByTime(1);
+        }
+        const data = (await pending).text.split('\n').find(row => row.startsWith('data: ') && row.includes('"result"'))!;
+        const result = JSON.parse(data.slice(6)).result;
+        if (scenario === 'timeout') expect(result.content[0].text).toContain('NATIVE_BRIDGE_READ_TIMEOUT');
+        if (scenario !== 'received')
+          send({ type: 'item.completed', item: { ...item, status: scenario === 'timeout' ? 'failed' : 'completed', error: null, result } });
+      }
+      if (scenario === 'parallel') {
+        send({ type: 'item.started', item: { ...item, id: 'item_2', arguments: { path: 'other' }, status: 'in_progress' } });
+        await post(3, 'tools/call', { name, arguments: { path: 'other' }, _meta: { callId: 'other', itemId: 'other' } }, init.sessionId);
+      }
+      vi.advanceTimersByTime(124_999);
+      expect(signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.aborted).toBe(stops);
+      expect(events.some(event => event.kind === 'tool.call' && event.toolId === 'item_1')).toBe(true);
+      if (completes) {
+        send({ type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'after read' } });
+        send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 } });
+      }
+      return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: completes ? 'exit' : 'cancelled', exitCode: completes ? 0 : null, signal: completes ? null : 'SIGTERM',
+        stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false, durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+    } finally { vi.useRealTimers(); }
+  });
+  try {
+    const result = await driver.run(bridge, new AbortController().signal);
+    if (stops) {
+      expect(result).toMatchObject({ status: 'cancelled', failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED' });
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'cli.error', reason: 'NATIVE_WORKER_READ_CALL_UNANSWERED received=' + (scenario === 'received') + ' item_1' }));
+      const host = fixture(); host.run.mockResolvedValueOnce(result);
+      const { supervisor } = await prepared(host);
+      expect(await supervisor.execute(request)).toMatchObject({ interrupted: true, interruptCause: 'inactivity', stderr: result.failureCode });
+      await supervisor.release(request);
+      const uncertain = fixture(); uncertain.run.mockResolvedValueOnce(result);
+      vi.mocked(uncertain.tools.cancel).mockResolvedValueOnce({ ...closure, kind: 'cancelled', effects: 'unknown' });
+      const held = await prepared(uncertain);
+      expect((await held.supervisor.execute(request)).result.kind).toBe('unknown');
+      await expect(held.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL');
+    } else if (completes) expect(result).toMatchObject({ status: 'completed', text: 'after read' });
+    else expect(result.failureCode).not.toBe('NATIVE_WORKER_READ_CALL_UNANSWERED');
+  } finally { await gateway.close(); await driver.close(); await rm(f.stateDir, { recursive: true, force: true }); }
+}
 it('K17: Codex worker uses the real K3 stream guard, token env and no invented turn limit', async () => {
+  for (const scenario of ['lost', 'parallel', 'write', 'approval', 'answered', 'timeout', 'received'] as const) await checkReadWatch(scenario);
   const f = await transportFixture('codex-jsonl');
   try {
     const driver = createNativeCliWorkerDriver(f.input, f.transport, new AbortController().signal);

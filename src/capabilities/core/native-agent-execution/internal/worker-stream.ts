@@ -19,19 +19,22 @@ export async function nativeWorkerPreflight<T>(run: () => Promise<T>, signal: Ab
   }
 }
 export function nativeWorkerToolGate(port: ToolSessionPort, signal: AbortSignal) {
+  const timedOut = new Map<string, { call: Call; result: Result; active(): boolean; selectedText(): string | undefined; readTimeout: true }>();
   const deliveries = new WeakMap<Result, () => string | undefined>();
   const calls = new Map<string, { call: Call; result: Result; active(): boolean; selectedText(): string | undefined; recordedError(): ReturnType<NonNullable<ToolSessionPort['recordedError']>> }>(), controller = new AbortController();
   let refused = false;
   let guard: { propose: ToolSessionPort['propose'] } | undefined;
   return {
     bind(value: { propose: ToolSessionPort['propose'] }) { guard = value; },
-    lookup: (id: string) => calls.get(id),
+    lookup: (id: string) => timedOut.get(id) ?? calls.get(id),
     get signal(): AbortSignal { return controller.signal; },
     refused: () => refused,
     terminalFailure: () => port.terminalFailure?.() ?? null,
     stop() { controller.abort(); },
-    clear() { calls.clear(); },
-    tools: { session: port.session, readApprovalStarted: id => port.readApprovalStarted?.(id) ?? false, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
+    clear() { timedOut.clear(); calls.clear(); },
+    tools: { session: port.session, readApprovalStarted: id => port.readApprovalStarted?.(id) ?? false, selectedReadTimeout(call, result, text, live) {
+      timedOut.set(call.id, { call, result, readTimeout: true, active: live, selectedText: () => live() ? text : undefined });
+    }, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
       if (!guard || signal.aborted || controller.signal.aborted || callSignal.aborted) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
       try { const result = await guard.propose(call, correlation, callSignal); const frozen = Object.freeze({ ...call });
         calls.set(call.id, { call: frozen, result, active: () => !callSignal.aborted && !signal.aborted && !controller.signal.aborted, selectedText: () => deliveries.get(result)?.(), recordedError: () => port.recordedError?.(frozen, result) }); if (port.terminalFailure?.()) controller.abort(); return result; }

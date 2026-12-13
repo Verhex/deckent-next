@@ -374,6 +374,14 @@ it('cancels waiting K1 calls and closes persistent GET at turn end; stale tokens
   const timed = await fixture({ trace, port: { ...f.port, propose: () => new Promise(() => undefined), session: { ...f.port.session, readToolTimeoutMs: 50 } } });
   const timeout = await timed.send(rpc(3, tool.name, { path: 'private-value' }), { headers: await timed.initialize() });
   expect(resultEnvelope(timeout).outcome.text).toBe('NATIVE_BRIDGE_READ_TIMEOUT');
+  const selectedReadTimeout = vi.fn();
+  const codex = await fixture({ correlationKind: 'codex-mcp', port: { ...timed.port, selectedReadTimeout,
+    propose: () => new Promise(() => undefined), session: { ...f.port.session, readToolTimeoutMs: 50 } } });
+  const reply = await codex.send(rpc(4, tool.name, {}, { callId: 'wire', itemId: 'fc' }), { headers: await codex.initialize() });
+  expect(resultEnvelope(reply).outcome.text).toBe('NATIVE_BRIDGE_READ_TIMEOUT');
+  expect(selectedReadTimeout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: resultEnvelope(reply).deckentCallId }),
+    resultEnvelope(reply), JSON.stringify(resultEnvelope(reply)), expect.any(Function));
+  expect(selectedReadTimeout.mock.calls[0]![3]()).toBe(true);
   expect(JSON.stringify(trace.mock.calls)).not.toContain('private-value');
   expect(trace.mock.calls.at(-1)![0]).toMatchObject({ phase: 'settled', outcome: 'timeout' });
   expect(await f.bridge.cancel()).toMatchObject({ kind: 'cancelled', effects: 'unknown' });

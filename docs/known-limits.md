@@ -1018,7 +1018,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Native worker tool calls.** The bridge waits up to `runRuntime.readToolTimeoutMs` (default 120000 ms) for
   `read_file`, `list_dir`, `grep` and `glob` without approval. An approval request keeps its approval window.
   Codex sets one timeout per MCP server. A read-only session uses the read limit. A mixed session keeps the approval
-  timeout (default 600 seconds), so a request lost before the bridge can still wait that long. The bounded worker log
+  timeout (default 600 seconds). From each Codex worker read start, deckent also watches for a matching result
+  within the read limit plus five seconds for local delivery (125 seconds by default). A missing result stops the
+  worker through inactivity recovery, even if the request never reached the bridge. Writes and reads awaiting
+  approval are exempt. In the attempt transcript, `NATIVE_WORKER_READ_CALL_UNANSWERED` includes the stream item ID
+  and whether a matching bridge receipt was observed (`received=true` or `received=false`). The bounded worker log
   records admitted calls as `received`, `started` and `settled` with a bridge call ID, plus MCP request and refusal
   counts and redacted CLI errors. A timeout settles the bridge wait only. Check dropped events before inferring that
   a call never arrived. These diagnostics cannot prove delivery or the outcome of a business operation.

@@ -36,6 +36,7 @@ async function fixture() {
     { schemaVersion: 1, kind: 'bridge.call', atMs: 99000, name: 'read_file', callId: 'call-1', phase: 'settled', outcome: 'timeout', durationMs: 1200 },
     { schemaVersion: 1, kind: 'bridge.gateway', atMs: 99001, requests: 3, refused: 1 },
     { schemaVersion: 1, kind: 'cli.error', atMs: 99002, reason: 'fixture timeout' },
+    { schemaVersion: 1, kind: 'cli.error', atMs: 99003, reason: 'NATIVE_WORKER_READ_CALL_UNANSWERED received=false item_1' },
     workerEventSchema.parse({ schemaVersion: 1, sequence: original.length + 2, atMs: 100000, kind: 'dropped', reason: 'byte-cap', count: 1 }),
     { ...observation, sequence: original.length + 3 }].map((event, index) => workerEventSchema.parse({ ...event, sequence: index + 1 }));
   expect(summarizeWorkerEvents(events)).toEqual({ ...summarizeWorkerEvents(original), events: events.length, dropped: 1 });
@@ -64,6 +65,7 @@ it.skipIf(process.platform === 'win32')('requires POSIX managed storage; MANAGED
   expect(text).toContain('önbellek okuma 65832');
   expect(text).toContain('read_file · call-1 · settled · timeout · 1200 ms');
   expect(text).toContain('MCP istekleri 3 · ret 1');
+  expect(text).toContain('Okuma sonucu zamanında gelmediği için işçi durdu. Deneme dökümündeki köprü olaylarını inceleyin. received=false item_1');
   expect(text).toContain('Komut satırı hatası · fixture timeout');
   expect(text).toMatch(/düzenliyor\s+hello\.txt/); expect(text).toMatch(/okuyor\s+hello\.txt/); expect(text).toContain('çalıştırıyor');
   expect(text).toContain('Sonuç ve kabul için otorite süreç çıkışı');

@@ -1015,7 +1015,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Yerel işçinin araç çağrıları.** Köprü, onaysız `read_file`, `list_dir`, `grep` ve `glob` çağrılarını en fazla
   `runRuntime.readToolTimeoutMs` kadar bekler (varsayılan 120000 ms). Onay istendiğinde onay süresi korunur.
   Codex her MCP sunucusu için tek süre kullanır. Yalnız okuma sunan oturumda okuma sınırı geçerlidir. Karma oturumda
-  onay süresi korunur (varsayılan 600 saniye). Köprüye ulaşmayan bir istek bu kadar bekleyebilir. Boyutu sınırlı işçi
+  onay süresi korunur (varsayılan 600 saniye). Codex işçisi okumayı başlattığında deckent, eşleşen sonucu okuma
+  süresine yerel iletim için beş saniye ekleyerek bekler (varsayılan toplam 125 saniye). İstek köprüye ulaşmasa bile
+  sonuç gelmezse sessizlik bekçisinin kurtarma yolu işçiyi durdurur. Yazma işlemleri ve onay bekleyen okumalar bu
+  sınırın dışındadır. Deneme dökümünde `NATIVE_WORKER_READ_CALL_UNANSWERED` ile birlikte akış öğesinin kimliği
+  ve köprüde eşleşen bir alım görülüp görülmediği (`received=true` veya `received=false`) yer alır. Boyutu sınırlı işçi
   günlüğü, kabul edilen çağrının kimliğiyle alınma (`received`), işleyiciye verilme (`started`) ve sonuçlanma
   (`settled`) aşamalarını, MCP istek ve ret sayılarını ve hassas değerleri maskelenmiş komut satırı hatalarını kaydeder.
   Zaman aşımı yalnız köprünün beklemesini sonlandırır. Çağrının hiç ulaşmadığı sonucuna varmadan önce kayıptaki

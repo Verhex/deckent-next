@@ -9,7 +9,7 @@ import { headlessArgv } from './env.js';
 import { codexTurn } from './codex.js';
 import type { HeadlessPreflight } from './preflight.js';
 import { emitDelta, reject, type HeadlessTurn, type Prepared, type Refusal } from './turn.js';
-export type CodexAgentResultLookup = (deckentCallId: string) => Readonly<{ call: Parameters<ToolSessionPort['propose']>[0]; result: NativeAgentToolResult; active?: () => boolean; recordedError?: () => ReturnType<NonNullable<ToolSessionPort['recordedError']>>; selectedText?: () => string | undefined }> | undefined;
+export type CodexAgentResultLookup = (deckentCallId: string) => Readonly<{ call: Parameters<ToolSessionPort['propose']>[0]; result: NativeAgentToolResult; active?: () => boolean; recordedError?: () => ReturnType<NonNullable<ToolSessionPort['recordedError']>>; readTimeout?: true; selectedText?: () => string | undefined }> | undefined;
 const MILLISECONDS_PER_SECOND = 1000; // Unit conversion, never a timeout policy.
 export function codexAgentArgv(entry: NonNullable<ReturnType<typeof nativeCliAgent>>, session: ToolSession, runDir: string, model: string, effortArgs: readonly string[], bridgeUrl: string): readonly string[] {
   const { agent, bridge } = entry, transport = agent.transport, { tools, readToolTimeoutMs, approvalTtlMs } = session;
@@ -25,7 +25,8 @@ function toolResult(value: unknown): NativeAgentToolResult | null { const result
   let decoded: unknown; try { decoded = JSON.parse(block['text']); } catch { return null; }
   const parsed = nativeAgentToolResultSchema.safeParse(decoded); if (!parsed.success || result?.['structured_content'] != null && !isDeepStrictEqual(result['structured_content'], parsed.data)) return null; return parsed.data; }
 /** Observes K4 results, never executes: item.id is stream lifecycle; deckentCallId is facade custody. Caller owns bounds and stop-on-refusal. */
-export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight, session: ToolSession, lookup: CodexAgentResultLookup, onDelta?: ModelInvocationDeltaSink, knownSecrets: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, signal?: AbortSignal, wire?: Parameters<typeof createClaudeAgentDriver>[0]['planning'], surface: 'chat' | 'worker' = 'chat') {
+export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight, session: ToolSession, lookup: CodexAgentResultLookup, onDelta?: ModelInvocationDeltaSink, knownSecrets: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, signal?: AbortSignal, wire?: Parameters<typeof createClaudeAgentDriver>[0]['planning'], surface: 'chat' | 'worker' = 'chat',
+  watch?: { start(id: string, name: string, reservation: () => string | undefined): void; finish(id: string): void }) {
   const entry = prepared.entry.headless.protocolFamily ? nativeCliAgent(prepared.entry.headless.protocolFamily) : null;
   if (!entry || entry.agent.transport.kind !== 'codex-mcp' || !toolSessionSchema.safeParse(session).success || !('maxNotices' in entry.headless.guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
   const beforeDelivery = new Set<string>(), loginPatterns = entry.headless.guards.loginPatterns, base = codexTurn(prepared, preflight, '', undefined, knownSecrets, answer => wire?.active ? wire.response() : answer), active = new Map<string, Record<string, unknown>>(), seen = new Set<string>(), calls = new Set<string>(), pendingText = new Map<string, string>(), maxNotices = entry.headless.guards.maxNotices;
@@ -38,13 +39,11 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
   return { refusal: () => refusal, accepts(call: Parameters<ToolSessionPort['propose']>[0]): boolean | null { // null: its proposal is not read yet
       if (refusal || completed) return false; if (!started) return null;
       let args: unknown; try { args = JSON.parse(call.argumentsJson); } catch { return false; }
-      const matches = [...active.values()].filter(item => item['tool'] === call.name && isDeepStrictEqual(item['arguments'], args));
-      const item = matches[0];
+      const [item, ...others] = [...active.values()].filter(item => item['tool'] === call.name && isDeepStrictEqual(item['arguments'], args));
       if (!item) return null;
       const previous = reserved.get(item);
-      if (matches.length !== 1 || previous !== undefined && previous !== call.id) {
-        fail(CODEX_TOOL_ITEM_RESERVATION);
-        return false;
+      if (others.length || previous !== undefined && previous !== call.id) {
+        fail(CODEX_TOOL_ITEM_RESERVATION); return false;
       }
       reserved.set(item, call.id);
       return true;
@@ -76,7 +75,7 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
           if (type === 'item.started') {
             if (wire?.active) return fail('planning-tool');
             if (prior || item.status !== 'in_progress' || item.result != null || item.error != null) return fail('mcp-start');
-            active.set(item.id, identity); return null;
+            active.set(item.id, identity); watch?.start(item.id, item.tool as string, () => reserved.get(identity)); return null;
           }
           if (!prior || !isDeepStrictEqual(prior, identity)) return fail('mcp-order');
           if (type === 'item.updated') return item.status === 'in_progress' && item.result == null && item.error == null ? null : fail('mcp-update');
@@ -93,7 +92,8 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
             if (item.status === 'failed' ? item.error !== null : item.status !== 'completed') return fail('mcp-result');
             const content = record(item.result)?.['content'] as readonly unknown[];
             if (envelope.outcome.status !== 'error' || recorded.call.id !== envelope.deckentCallId || reserved.get(prior) !== recorded.call.id
-              || recorded.recordedError?.() !== 'ordinary' || recorded.selectedText?.() !== record(content[0])?.['text']
+              || !(surface === 'worker' && recorded.readTimeout && envelope.outcome.text === 'NATIVE_BRIDGE_READ_TIMEOUT' || recorded.recordedError?.() === 'ordinary')
+              || recorded.selectedText?.() !== record(content[0])?.['text']
               || !isDeepStrictEqual(recorded.result, envelope)) return fail('mcp-correlation');
           }
           if (wire?.active) {
@@ -102,7 +102,7 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
             wire.delivery(envelope);
           }
           toolBetweenProse = true;
-          calls.add(envelope.deckentCallId); seen.add(item.id); active.delete(item.id); return null;
+          calls.add(envelope.deckentCallId); seen.add(item.id); active.delete(item.id); watch?.finish(item.id); return null;
         }
         if (wire && item.type === 'agent_message') {
           if (!wire.delivered) beforeDelivery.add(item.id);
