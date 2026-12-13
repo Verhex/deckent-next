@@ -2,9 +2,9 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, CURRENT_LEDGER_VERSION, ENVIRONMENT_READINESS_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
-import { DOWNGRADE_TO_V58_LEDGER_SQL, DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ATTEMPT_RESOURCE_LEDGER_VERSION, migrateLedger, openSqliteLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, ENVIRONMENT_READINESS_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V76_LEDGER_SQL, DOWNGRADE_TO_V58_LEDGER_SQL, DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { applyAttemptObservation, attemptSnapshotSchema, createAttempt, createRun, observeRunAttemptClosure, reserveRunTasks, runSnapshotSchema } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
@@ -35,7 +35,9 @@ async function fixture() {
 }
 
 it('backs up v58 and records v59 without reading or rewriting a byte; every v58 Run and attempt record still parses through the stores', async () => {
-  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(77);
+  expect(ATTEMPT_RESOURCE_LEDGER_VERSION).toBe(77); expect(WORKER_RESTART_LEDGER_VERSION).toBe(78);
+  // Every fresh fixture crosses all versions. Migration rejects overlapping SQL and code steps before applying either.
+  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgrade = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-21T00:00:00Z'));
   expect(upgrade?.from).toBe(58); expect(upgrade?.to).toBe(CURRENT_LEDGER_VERSION);
@@ -55,10 +57,39 @@ it('backs up v58 and records v59 without reading or rewriting a byte; every v58 
   const v75 = new DatabaseSync(f.path); v75.exec(DOWNGRADE_TO_V75_LEDGER_SQL); v75.close();
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const step = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-12-12T00:00:00Z'));
-  expect(step).toMatchObject({ from: 75, to: 77 });
+  expect(step).toMatchObject({ from: 75, to: CURRENT_LEDGER_VERSION });
   const after = new DatabaseSync(f.path);
   expect([after.prepare('SELECT snapshot FROM runs').get()?.snapshot, after.prepare('SELECT snapshot FROM attempts').get()?.snapshot]).toEqual([f.snapshot, f.attemptSnapshot]);
-  after.close();
+  after.exec(DOWNGRADE_TO_V76_LEDGER_SQL);
+  expect(() => after.exec("INSERT INTO approvals VALUES('s','unavailable','worker-restart',NULL,NULL,'digest',1,'{}',1)")).toThrow(/CHECK/);
+  const parked = JSON.parse(f.snapshot);
+  parked.progress[0].notAcceptedReason = 'worker-check-unknown';
+  const oldRun = JSON.stringify(runSnapshotSchema.parse(parked));
+  after.prepare('UPDATE runs SET snapshot=?').run(oldRun);
+  after.exec(`INSERT INTO approvals VALUES('s','old','agent-tool-call',NULL,NULL,'digest',1,'{"seal":"old"}',1);`); after.close();
+  // Simulate a second owner of v78 in the frozen SQL registry, only during this synchronous migration.
+  const conflict = new DatabaseSync(f.path), hasOwn = Object.hasOwn;
+  const lookup = vi.spyOn(Object, 'hasOwn').mockImplementation((registry, key) =>
+    (key === String(WORKER_RESTART_LEDGER_VERSION) && Reflect.get(registry, String(WORKER_CHECK_DECISION_LEDGER_VERSION)) === `PRAGMA user_version=${WORKER_CHECK_DECISION_LEDGER_VERSION};`) || hasOwn(registry, key));
+  try {
+    expect(() => migrateLedger(conflict, 'allow')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
+    expect(conflict.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_CHECK_DECISION_LEDGER_VERSION);
+    expect(conflict.prepare("SELECT sql FROM sqlite_master WHERE name='approvals'").get()?.sql).not.toContain('worker-restart');
+  } finally { lookup.mockRestore(); conflict.close(); }
+  const upgrade76 = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-12-12T01:00:00Z'));
+  expect(upgrade76).toMatchObject({ from: WORKER_CHECK_DECISION_LEDGER_VERSION, to: CURRENT_LEDGER_VERSION });
+  const current = new DatabaseSync(f.path);
+  expect(current.prepare('SELECT snapshot FROM approvals').get()?.snapshot).toBe('{"seal":"old"}');
+  expect(current.prepare('SELECT snapshot FROM runs').get()?.snapshot).toBe(oldRun);
+  const saved = new DatabaseSync(upgrade76!.backupPath, { readOnly: true });
+  expect(saved.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_CHECK_DECISION_LEDGER_VERSION);
+  expect(saved.prepare('SELECT snapshot FROM runs').get()?.snapshot).toBe(oldRun);
+  expect(saved.prepare("SELECT sql FROM sqlite_master WHERE name='approvals'").get()?.sql).not.toContain('worker-restart');
+  saved.close();
+  const insert = current.prepare(`INSERT INTO approvals VALUES('s',?,'worker-restart',NULL,NULL,'digest',1,'{}',1)`);
+  insert.run('new'); expect(() => insert.run('duplicate')).toThrow(/UNIQUE/);
+  expect(current.prepare(`SELECT name FROM sqlite_master WHERE name='approvals_pending'`).get()).toBeDefined();
+  current.close();
 });
 
 it('negative: a build refuses a newer ledger than its own (how alpha.49 meets a v59 ledger),', async () => {

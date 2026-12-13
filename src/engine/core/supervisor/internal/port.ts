@@ -1,4 +1,5 @@
 import { CodedError } from '#platform/index.js';
+import { workerApprovalExpirySchema } from '#domain/index.js';
 import { z } from 'zod';
 import { containerEvidenceSchema } from './container.js';
 import type { CollectedOutputFile } from './output-files.js';
@@ -26,6 +27,7 @@ const supervisorResultSchema = z.discriminatedUnion('kind', [
 export const sandboxObservationSchema = z.strictObject({ handle: identitySchema, result: supervisorResultSchema, worker: workerIncarnationSchema.optional(), container: containerEvidenceSchema.optional() }).readonly();
 export const sandboxOutputSchema = z.strictObject({ stdout: z.string(), stderr: z.string(), completeness: z.literal('partial') }).readonly();
 export const sandboxResultSchema = z.strictObject({ handle: identitySchema, result: supervisorResultSchema, worker: workerIncarnationSchema.optional(), container: containerEvidenceSchema.optional(),
+  workerApprovalExpiry: workerApprovalExpirySchema.optional(),
   outputCompleteness: z.enum(['complete', 'partial', 'unavailable']), stdout: z.string(), stderr: z.string(), interrupted: z.boolean(),
   interruptCause: z.enum(['deadline', 'inactivity', 'cancel']).optional(),
 }).readonly();

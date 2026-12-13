@@ -28,10 +28,12 @@ it('exposes policy-gated hold/resume through one command contract and refuses hu
   const client = new Client({ name: 'input-hold-test', version: '1' }); await client.connect(ct);
   try {
     const tools = (await client.listTools()).tools;
-    expect(tools.find(tool => tool.name === 'control_run')!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+    const control = tools.find(tool => tool.name === 'control_run')!;
+    expect(control.description).toContain('Native workers cannot propose tools while the Run is parked.');
+    expect(control.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
     expect(tools.some(tool => /answer|accept|decide/.test(tool.name))).toBe(false);
     // Ek A: one object at the schema root, so a client that keeps a single root variant still sees both actions.
-    const schema = tools.find(tool => tool.name === 'control_run')!.inputSchema as { anyOf?: unknown; properties: Record<string, { enum?: unknown[] }>; required: string[] };
+    const schema = control.inputSchema as { anyOf?: unknown; properties: Record<string, { enum?: unknown[] }>; required: string[] };
     expect(schema.anyOf).toBeUndefined(); expect(schema.properties['action']!.enum).toEqual(['hold', 'resume']);
     expect(schema.required).not.toContain('holdReason'); expect(Object.keys(schema.properties)).toContain('holdReason');
     const base = { schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'hold', expectedRevision: 0 };

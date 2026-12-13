@@ -5,7 +5,7 @@ import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
 import { acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
-import { runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
@@ -128,6 +128,10 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     // A4: a not-metered (subscription or local) Run says so, as its plan card did, instead of the API spending notice.
     ...(run.proposal ? [run.proposal.admission?.budgetSemantics === 'not-metered' ? t('proposal.budget.notMetered', {}, locale) : t('proposal.budget.notice', {}, locale)] : []),
     // F6: a dependency-failed park names the failed task (the state word) and carries no progression diagnosis (it cannot progress; its next step is below).
+    ...(run.workerApprovalWaits ?? []).map(w => t('approval.restart.inspect', { task: w.taskId, attempt: shownId(w.attemptId), old: shownId(w.approvalId),
+      card: w.renewalId ? shownId(w.renewalId) : '—', deadline: new Date(w.validUntil ?? w.expiresAt ?? w.deadline).toISOString(),
+      status: w.blocked ? restartWaitText(w, locale) : w.status === 'authorized' ? t('approval.restart.authorized', {}, locale) : w.renewalId ? t('approval.restart.pending', {}, locale)
+        : w.invalidated === 'changed' ? t('approval.restart.changed', {}, locale) : t('approval.restart.wait', {}, locale) }, locale)),
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
     ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),

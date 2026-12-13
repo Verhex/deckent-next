@@ -135,7 +135,7 @@ async function workerFixture(ttl = 5000) {
     }
     throw new Error('worker-card-not-visible');
   };
-  return { ...f, attempt, port, propose, pending };
+  return { ...f, attempt, port, propose, pending, options };
 }
 
 it('K23 witnessed worker approval writes only its Attempt; denial and unattended AI/SDK leave targets unchanged', async () => {
@@ -224,11 +224,43 @@ it('K23 the bridge deadline before the card TTL still expires durably and overri
     expect(await left()).toEqual([{ taskId: 'worker-task', approvalId: card.request.approvalId, expired: true, expiresAt: card.request.expiresAt, tool: 'write_file' }]);
     expect(await waiting()).toBe(0);
     expect(f.port.terminalFailure?.()).toBe('approval-expired');
+    const proof = f.port.workerApprovalExpiry?.();
+    expect(proof).toMatchObject({ schemaVersion: 1, approvalId: card.request.approvalId, cause: 'bridge-deadline', callId: 'expired-output',
+      identity: { attemptId: 'worker-attempt', generation: 1 }, actionDigest: card.request.actionDigest, enteredEffect: false });
+    expect(JSON.stringify(proof)).not.toContain('src/expired.ts');
     const gate = nativeWorkerToolGate(f.port, new AbortController().signal);
     expect(nativeWorkerProcessResult({ reason: 'exit', limit: null, stdoutTruncated: false, stderrTruncated: false }, false, false,
       { kind: 'completed', text: 'the model says done' }, undefined, gate.terminalFailure())).toMatchObject({ status: 'failed', text: 'APPROVAL_EXPIRED' });
     await expect(readFile(join(f.attempt, 'src/expired.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(f.propose('retry', 'src/retry.ts')).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
+    vi.spyOn(adapters, 'isSelfSourceProject').mockReturnValue(false);
+    const next = await adapters.withMcpPrincipal(() => createConfiguredNativeCliWorkerRuntime(f.project, f.options)!.openTools({ protocolVersion: 1,
+      identity: { ...proof!.identity, generation: 2, attemptId: 'new-attempt' }, workspace: f.attempt, argv: [] },
+      {} as adapters.NativeCliWorkerBinding, new AbortController().signal, {}, null, true));
+    try {
+      const target = join(f.attempt, 'src/expired.ts');
+      const effects = () => f.rows("SELECT state,json_extract(record,'$.intent.producer.identity.attemptId') attempt FROM effect_intents");
+      expect(effects()).toEqual([]);
+      await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' });
+      const again = adapters.withMcpPrincipal(() => next.propose({ id: 'fresh-call', name: 'write_file',
+        argumentsJson: JSON.stringify({ path: 'src/expired.ts', content: 'expired-output' }) },
+        { kind: 'claude-tool-use', toolUseId: 'fresh-call', deckentCallId: 'fresh-call' }, new AbortController().signal));
+      const fresh = await f.pending();
+      expect(effects()).toEqual([]);
+      expect(fresh.request.approvalId).not.toBe(card.request.approvalId);
+      expect(fresh.request).toMatchObject({ origin: { identity: { generation: 2, attemptId: 'new-attempt' } } });
+      await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' });
+      const { terminalRequest } = await import('../support/approval-terminal.js');
+      const answer = (approvalId: string) => terminalRequest(f, 'decideApproval', { schemaVersion: 1, scopeId: 'scope', approvalId,
+        expectedRevision: 0, reason: 'Reviewed this worker call', decision: 'allow', channel: 'local-terminal-card', commandId: 'answer-' + approvalId });
+      expect((await answer(card.request.approvalId)).response.ok).toBe(false);
+      await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(effects()).toEqual([]);
+      expect((await answer(fresh.request.approvalId)).response.ok).toBe(true);
+      expect((await again).outcome.status).toBe('ok');
+      expect(await readFile(target, 'utf8')).toBe('expired-output');
+      expect(effects()).toEqual([{ state: 'settled', attempt: 'new-attempt' }]);
+    } finally { await adapters.withMcpPrincipal(() => next.cancel()); }
   } finally { await adapters.withMcpPrincipal(() => f.port.cancel()); }
 }, 30_000);
 

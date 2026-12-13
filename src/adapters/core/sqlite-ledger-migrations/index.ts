@@ -29,3 +29,4 @@ export { migrateEffectProducerIndex, revertEffectProducerIndex } from './interna
 export { migrateProviderSpendPeriods } from './internal/migration-v72.js';
 
 export { migrateLedgerIndexes } from './internal/migration-v75.js';
+export { migrateWorkerRestartApprovals } from './internal/migration-v78.js';

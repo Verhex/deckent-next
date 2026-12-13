@@ -36,6 +36,7 @@ export interface ToolSessionPort {
   /** Consult the session's current planning fence immediately before releasing a tool result. */
   checkResultDelivery?(call: AgentToolCall): boolean;
   /** Producer-owned terminal cause, independent of the model's final answer. Not accepted from wire input. */
+  workerApprovalExpiry?(): import('#domain/index.js').WorkerApprovalExpiry | undefined;
   terminalFailure?(): 'approval-expired' | null;
   /** Generation-local proof from the call recorder. Never inferred from a returned envelope. */
   recordedError?(call: AgentToolCall, result: NativeAgentToolResult): ToolErrorClass | undefined;

@@ -1,3 +1,4 @@
+import { restartWaitText } from '#surfaces/core/recovery-text/index.js';
 import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, loadConfig, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
   heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
@@ -41,6 +42,7 @@ export function runStateWord(run: RunView, locale: Locale): string {
   const state = states[run.state.kind === 'terminal' ? run.state.outcome : run.state.kind]();
   if (run.state.kind !== 'parked') return state;
   const reasons: Readonly<Record<typeof run.state.reason, () => string>> = {
+    'worker-approval-expired': () => run.state.kind === 'parked' && run.state.operatorHold ? t('approval.restart.held', {}, locale) : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), locale),
     'dependency-failed': () => t('terminal.jobs.parked.dependency-failed', { tasks: run.tasks.filter(task => task.phase === 'failed').map(task => task.id).join(', ') || '-' }, locale), 'dependency-cancelled': () => t('terminal.jobs.parked.dependency-cancelled', {}, locale),
     'awaiting-decision': () => t('terminal.jobs.parked.awaiting-decision', {}, locale), 'evaluation-not-ready': () => t('terminal.jobs.parked.evaluation-not-ready', {}, locale),
     'needs-input': () => t('terminal.jobs.parked.needs-input', {}, locale), 'operator-hold': () => t('terminal.jobs.parked.operator-hold', {}, locale),

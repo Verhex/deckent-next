@@ -220,6 +220,9 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
           || closure.effects !== 'settled' || closure.pendingCallIds.length)) outcome = this.unknown(primaryFailure ?? 'NATIVE_WORKER_EFFECTS_UNKNOWN');
       }
     }
+    const expiry = tools?.workerApprovalExpiry?.();
+    if (expiry && !diagnostic && primaryFailure === 'APPROVAL_EXPIRED' && outcome.result.kind === 'exited'
+      && outcome.result.exitCode === 1 && !outcome.interrupted && !combined.aborted) return { ...outcome, workerApprovalExpiry: expiry };
     if (!diagnostic) return outcome;
     // The first call can settle its approval after the stream refuses the second request.
     return { ...outcome, stderr: diagnostic, stdout: tools?.terminalFailure?.() === 'approval-expired' ? 'APPROVAL_EXPIRED' : outcome.stdout };

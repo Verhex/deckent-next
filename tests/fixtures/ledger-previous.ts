@@ -1,5 +1,18 @@
+/** Restore the pre-restart approval constraint. A restart approval refuses the downgrade. */
+export const DOWNGRADE_TO_V77_LEDGER_SQL = `CREATE TABLE approvals_v77(scope_id TEXT NOT NULL,approval_id TEXT NOT NULL,subject_kind TEXT NOT NULL CHECK(subject_kind IN('task','agent-tool-call','operation','config-change','run-create')),
+    run_id TEXT,task_id TEXT,action_digest TEXT NOT NULL,revision INTEGER NOT NULL,snapshot TEXT NOT NULL,current INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY(scope_id,approval_id),CHECK((subject_kind='task')=(run_id IS NOT NULL AND task_id IS NOT NULL)));
+    INSERT INTO approvals_v77 SELECT scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot,current FROM approvals;
+    DROP TABLE approvals; ALTER TABLE approvals_v77 RENAME TO approvals;
+    CREATE UNIQUE INDEX approvals_current_action ON approvals(scope_id,run_id,task_id,action_digest) WHERE current=1 AND subject_kind='task';
+    CREATE UNIQUE INDEX approvals_current_tool_call ON approvals(scope_id,action_digest) WHERE current=1 AND subject_kind='agent-tool-call';
+    CREATE UNIQUE INDEX approvals_current_operation ON approvals(scope_id,action_digest) WHERE current=1 AND subject_kind='operation';
+    CREATE UNIQUE INDEX approvals_current_config_change ON approvals(scope_id,action_digest) WHERE current=1 AND subject_kind='config-change';
+    CREATE UNIQUE INDEX approvals_current_run_create ON approvals(scope_id,json_extract(snapshot,'$.request.subject.commandId')) WHERE current=1 AND subject_kind='run-create';
+    CREATE INDEX approvals_pending ON approvals(subject_kind,scope_id,approval_id) WHERE current=1 AND (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.status') END)='pending';
+    PRAGMA user_version=77;`;
 /** Test fixture only, for an empty resource receipt table. */
-export const DOWNGRADE_TO_V76_LEDGER_SQL = 'DROP TABLE IF EXISTS attempt_resource_receipts; PRAGMA user_version=76;';
+export const DOWNGRADE_TO_V76_LEDGER_SQL = DOWNGRADE_TO_V77_LEDGER_SQL + 'DROP TABLE IF EXISTS attempt_resource_receipts; PRAGMA user_version=76;';
 /** v76 (owner 266) is a version step only: every v75 row is unchanged. */
 export const DOWNGRADE_TO_V75_LEDGER_SQL = DOWNGRADE_TO_V76_LEDGER_SQL + ' PRAGMA user_version=75;';
 export const DOWNGRADE_TO_V74_LEDGER_SQL = DOWNGRADE_TO_V75_LEDGER_SQL + ' DROP INDEX IF EXISTS model_invocations_resource_claimed; DROP INDEX IF EXISTS runs_nonterminal; DROP INDEX IF EXISTS runs_pool; DROP INDEX IF EXISTS effect_intents_compensates; DROP INDEX IF EXISTS run_receipts_evaluation; DROP INDEX IF EXISTS approvals_pending; DROP INDEX IF EXISTS hub_client_receipts_revocations; DROP INDEX IF EXISTS hub_client_receipts_revocation_cursor; DROP INDEX IF EXISTS memory_entry_support_run; DROP INDEX IF EXISTS target_queue_run; DROP INDEX IF EXISTS target_queue_run_effect; DROP INDEX IF EXISTS target_queue_epoch; DROP INDEX IF EXISTS target_queue_retry_candidates; DROP INDEX IF EXISTS target_queue_reattempt; DROP INDEX IF EXISTS dispatches_run; DROP TABLE IF EXISTS ledger_extensions; ALTER TABLE model_invocations DROP COLUMN resource_key; PRAGMA user_version=74;';

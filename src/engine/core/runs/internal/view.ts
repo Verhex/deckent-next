@@ -10,26 +10,24 @@ import { workerTreeExclusionSchema, type WorkerTreeExclusionRecord } from '#engi
 /** Public query contract. Storage schema changes must be mapped here, never spread into the API. */
 export const runViewSchema = z.strictObject({
   targetQueue: z.strictObject({ records: z.array(targetQueueViewSchema), truncated: z.boolean() }).optional(),
-  costReport: workCostReportSchema.optional(),
-  authority: authorityAdmissionSchema.optional(), proposal: runProposalBindingSchema.optional(),
+  costReport: workCostReportSchema.optional(), authority: authorityAdmissionSchema.optional(), proposal: runProposalBindingSchema.optional(),
   schemaVersion: z.literal(3), runId: identitySchema, scopeId: identitySchema, layoutRevision: identitySchema, registryRevision: identitySchema, pool: runPoolObservationSchema.optional(),
   /** PARALLEL-S3 (additive): DAG summary from the same domain projection the monitor uses; always set by `projectRunView`. */
   graphSummary: taskGraphSummarySchema.optional(),
   branch: branchDecisionSchema.unwrap().omit({ sourceGraph: true }).optional(),
   criteria: z.array(z.strictObject({ id: identitySchema, version: counterSchema.positive(), description: z.string(), evaluator: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).readonly()).readonly(),
   channelWaits: z.array(taskQuotaHoldSchema).readonly().optional(),
+  workerApprovalWaits: z.array(z.strictObject({ taskId: identitySchema, attemptId: identitySchema, approvalId: identitySchema, since: counterSchema,
+    deadline: counterSchema, status: z.enum(['authorized', 'awaiting-decision']), renewalId: identitySchema.optional(), expiresAt: counterSchema.optional(),
+    validUntil: counterSchema.optional(), blocked: z.enum(['RUN_RESTART_EFFECT_SETTLED', 'RUN_RESTART_EFFECT_UNCERTAIN']).optional(), invalidated: z.enum(['expired', 'changed']).optional() }).readonly()).readonly().optional(),
   quotaWaits: z.array(taskQuotaHoldSchema.unwrap().extend({ retryLimitReached: z.boolean() }).strict().readonly()).readonly().optional(),
   /** f3 (additive) `recoveryMode`: the recovery mode the Run froze at admission; absent: none frozen (recovery off, or admitted before the switch). */
   revision: counterSchema, cancellationRequested: z.boolean(), state: runStateSchema, recoveryMode: z.enum(RECOVERY_RUN_MODES).optional(),
-  tasks: z.array(z.strictObject({
-    taskBrief: taskBriefSchema.optional(), resultBrief: resultBriefSchema.optional(),
-    custodyDisposition: z.enum(['hold-manual', 'released']).optional(), workerCustody: taskProgressSchema.unwrap().shape.workerCustody,
-    acceptance: acceptanceViewSchema.optional(),
-    id: identitySchema, kind: identitySchema, dependencies: z.array(identitySchema).readonly(),
-    acceptanceCriteria: z.array(identitySchema).readonly(), handoffs: z.array(handoffReceiptViewSchema).readonly().optional(),
+  tasks: z.array(z.strictObject({ taskBrief: taskBriefSchema.optional(), resultBrief: resultBriefSchema.optional(),
+    custodyDisposition: z.enum(['hold-manual', 'released']).optional(), workerCustody: taskProgressSchema.unwrap().shape.workerCustody, acceptance: acceptanceViewSchema.optional(),
+    id: identitySchema, kind: identitySchema, dependencies: z.array(identitySchema).readonly(), acceptanceCriteria: z.array(identitySchema).readonly(), handoffs: z.array(handoffReceiptViewSchema).readonly().optional(),
     /** S6 (owner 2026-10-15): hits the operator's `execution.secretGate` lists lifted for this task's attempt (path, rule, lifting entry; never a value). */
-    configExclusions: z.strictObject({ count: counterSchema.positive(), entries: z.array(workerTreeExclusionSchema).readonly() }).readonly().optional(),
-    inputs: taskDefinitionSchema.unwrap().shape.inputs,
+    configExclusions: z.strictObject({ count: counterSchema.positive(), entries: z.array(workerTreeExclusionSchema).readonly() }).readonly().optional(), inputs: taskDefinitionSchema.unwrap().shape.inputs,
     profile: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(),
     phase: taskProgressSchema.unwrap().shape.phase,
     notAcceptedReason: taskProgressSchema.unwrap().shape.notAcceptedReason,
@@ -40,7 +38,6 @@ export const runViewSchema = z.strictObject({
   }).readonly()).readonly(),
 }).readonly();
 export type RunView = z.infer<typeof runViewSchema>;
-
 /** Read the task question that is open in this view. The lifecycle application validates the write. */
 export function openTaskQuestion(run: RunView, taskId?: string): Readonly<{ taskId: string; question: string }> | null {
   const now = Date.now();
@@ -62,6 +59,10 @@ export function projectRunView(input: unknown, receipts: readonly HandoffStartRe
     ...(run.authority ? { authority: run.authority } : {}),
     layoutRevision: run.identity.layoutRevision, ...(run.branch ? { branch: { schemaVersion: run.branch.schemaVersion, request: run.branch.request, selectedTaskId: run.branch.selectedTaskId, notSelectedTaskId: run.branch.notSelectedTaskId } } : {}), registryRevision: run.execution.registryRevision,
     criteria: run.graph.criterionDefinitions.map(criterion => ({ id: criterion.id, version: criterion.version, description: criterion.description, evaluator: criterion.evaluator, fingerprint: run.execution.criteria.find(entry => entry.criterionId === criterion.id)!.fingerprint })),
+    ...(run.workerApprovalWaits ? { workerApprovalWaits: [...run.workerApprovalWaits].sort((a,b) => a.deadline - b.deadline || (a.source.taskId < b.source.taskId ? -1 : 1))
+      .map(w => ({ taskId: w.source.taskId, attemptId: w.source.attemptId, approvalId: w.approvalId, since: w.since, deadline: w.deadline, status: w.status,
+        ...(w.renewal ? { renewalId: w.renewal.approvalId, expiresAt: w.renewal.expiresAt } : {}), ...(w.restartGrant ? { validUntil: w.restartGrant.validUntil } : {}),
+        ...(w.blocked ? { blocked: w.blocked } : {}), ...(w.invalidated ? { invalidated: w.invalidated } : {}) })) } : {}),
     ...(run.quotaWaits ? { quotaWaits: run.quotaWaits.filter(wait => wait.releasedAtMs === undefined && run.bindings.some(row => row.identity.attemptId === wait.identity.attemptId)).map(wait => ({ taskId: wait.identity.taskId, since: wait.since, deadline: wait.deadline, resetsAtMs: !wait.resetBoundExceeded && wait.quota.resetsAtMs !== null && wait.quota.resetsAtMs > wait.since ? wait.quota.resetsAtMs : null, retryLimitReached: run.quotaWaits!.filter(row => row.identity.taskId === wait.identity.taskId).length > wait.maxResumes })) } : {}), revision: run.revision, ...(run.execution.recovery ? { recoveryMode: run.execution.recovery.mode } : {}), cancellationRequested: run.cancelRequested, state: run.state, graphSummary: summarizeTaskGraph(run.graph, run.progress),
     tasks: run.graph.tasks.map(task => ({ acceptance: deriveAcceptanceView(run, task.id, evaluations.find(row => row.identity.taskId === task.id)), taskBrief: projectTaskBrief(run, task.id), resultBrief: projectResultBrief(run.bindings.find(binding => binding.identity.taskId === task.id)?.identity.attemptId ?? null,
       { verdict: progress.get(task.id)!.phase === 'accepted' ? acceptedUnverified(progress.get(task.id)!) ? 'accepted-unverified' : 'accepted' : null,

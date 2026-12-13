@@ -1,3 +1,4 @@
+import { SqliteEffectJournal } from '#adapters/core/sqlite-effect-store/index.js';
 import { readRunResourceCapacity } from '#adapters/core/sqlite-model-invocation/index.js';
 import { SqliteRunProposals } from '#adapters/core/run-proposal-store/index.js';
 import { readDispatchFence } from './dispatch-fence.js';
@@ -6,7 +7,7 @@ import { settleRunCancellation } from './run-settlement.js';
 import { SqliteExecutionPools } from './pools.js';
 import { type RunAdmissionFilter, assertLostDispatchReleaseReplay, assertLostDispatchReleaseAudit, dispatchReleaseReceiptId, encodeLostDispatchWrite, proposeLostDispatchFence, assertLostDispatchAudit, assertLostDispatchReplay, DispatchError, type LostDispatchWrite, type LostDispatchAudit, runCancellationSchema, type RunCancellation, runCreateSchema, runReservationSchema, runProjectionSchema, RunStoreError, planSchedulingWave, assertRunExecution, assertTaskEvaluationCustody, diagnoseReservationWave, proposeTaskEvaluationCommit, taskEvaluationCommitSchema, type TaskEvaluationCommit, type ExecutionPool, runExecutionPolicySchema, type RunCapacityBinding, type RunCreate, type RunReservation, type RunProjection, type RunReceipt, type RunWorkspaceCustody, matchRunLifecycleCommand, proposeRunLifecycleWrite, runLifecycleWriteSchema, RunLifecycleError, type RunLifecycleWrite, type AuditStore } from '#engine/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { releaseWorkerCustody, verifiedPrincipalSchema, readWorkerModelPin, identitySchema, requestRunCancellation, createRun, reserveRunTasks, runSnapshotSchema, createAttempt, attemptSnapshotSchema, observeRunAttempt, observeRunAttemptClosure, closesAttemptWithoutExit, RunError, TaskEvaluationError, type TaskDecisionHostEvidence } from '#domain/index.js';
+import { sameAttemptIdentity, type AttemptIdentity, nextWorkerApproval, updateWorkerApproval, type RunSnapshot, type WorkerApprovalWait, type WorkerApprovalExpiry, releaseWorkerCustody, verifiedPrincipalSchema, readWorkerModelPin, identitySchema, requestRunCancellation, createRun, reserveRunTasks, runSnapshotSchema, createAttempt, attemptSnapshotSchema, observeRunAttempt, observeRunAttemptClosure, closesAttemptWithoutExit, RunError, TaskEvaluationError, type TaskDecisionHostEvidence } from '#domain/index.js';
 import { readRunBoundDispatch } from './run-dispatch-lookup.js';
 import { readTaskHandoffEvaluation } from './handoff-evaluation.js';
 import { SqliteRunWorkspaceCustody } from './run-workspace-custody.js';
@@ -28,12 +29,74 @@ export function readRunSnapshot(db: DatabaseSync, scopeId: string, runId: string
     if (!row) return null;
     const snapshot = decodeRunSnapshot(row.snapshot, scopeId, runId);
     if (snapshot.revision !== row.revision) throw new RunStoreError('RUN_STORE_CORRUPT');
-    return snapshot;
+    if (!snapshot.workerApprovalWaits) return snapshot;
+    return runSnapshotSchema.parse({ ...snapshot, workerApprovalWaits: snapshot.workerApprovalWaits.map(w => ({
+      ...w, blocked: restartEffects(db, snapshot, w, false).blocked })) });
   } catch (error) { throw sqliteFailure(error); }
 }
+interface RestartPort {
+  source(db: DatabaseSync, proof: WorkerApprovalExpiry): void;
+  open(db: DatabaseSync, run: RunSnapshot, proof: WorkerApprovalExpiry, evidence: unknown, write: RunLifecycleWrite): RunSnapshot;
+  check(db: DatabaseSync, run: RunSnapshot, wait: WorkerApprovalWait, evidence: unknown, now: number): boolean;
+}
+function restartEffects(db: DatabaseSync, run: RunSnapshot, wait: WorkerApprovalWait, evidence = true) {
+  const { scopeId, taskId } = wait.source, journal = new SqliteEffectJournal(db);
+  let blocked: WorkerApprovalWait['blocked'];
+  const prior = run.previousBindings?.filter(b => b.identity.taskId === taskId) ?? [];
+  const records = prior.map(b => {
+    const rows = db.prepare("SELECT state,command_id,target_kind,target_id,sequence,idempotency_key_hash,record FROM effect_intents WHERE scope_id=? AND json_extract(record,'$.intent.producer.identity.attemptId')=? ORDER BY sequence,command_id")
+      .iterate(scopeId, b.identity.attemptId);
+    const effects: string[] = [];
+    let workspace: string | undefined;
+    for (const effect of rows) {
+      workspace ??= readRunBoundDispatch(db, b.identity).dispatch?.request.workspace;
+      const local = workspace && journal.workspaceWriter(effect, scopeId, workspace);
+      if (local && sameAttemptIdentity(local, b.identity)) continue;
+      if (evidence) effects.push(String(effect.record));
+      if (effect.state === 'settled') blocked ??= 'RUN_RESTART_EFFECT_SETTLED';
+      else if (effect.state !== 'refused') blocked = 'RUN_RESTART_EFFECT_UNCERTAIN';
+    }
+    return [b.identity, effects] as const;
+  });
+  return { blocked, records };
+}
+function restartEvidence(db: DatabaseSync, run: RunSnapshot, wait: WorkerApprovalWait) {
+  const effects = restartEffects(db, run, wait);
+  if (effects.blocked) throw new RunError(effects.blocked);
+  const records = effects.records.map(([id, rows]) => [id, rows, readEvaluationDigests(db, id)]);
+  const origin = run.previousBindings?.find(b => b.observedKind === 'exited' && b.restartRequired === wait.proofDigest && b.identity.taskId === wait.source.taskId);
+  if (!origin) throw new RunError('RUN_DECISION_NOT_READY');
+  const source = readRunBoundDispatch(db, origin.identity).dispatch;
+  const proof = source?.terminal?.workerApprovalExpiry;
+  if (!proof || !source?.output || source.terminal?.interrupted !== false) throw new RunError('RUN_DECISION_NOT_READY');
+  return { proof, records };
+}
 export class SqliteRunJournal {
+  assertRestartLaunch(identity: AttemptIdentity) {
+    ledgerTransaction(this.db, () => {
+      const run = readRunSnapshot(this.db, identity.scopeId, identity.runId);
+      const receipt = run?.bindings.find(b => sameAttemptIdentity(b.identity, identity))?.restartReceipt;
+      if (!run || run.state.kind !== 'running' || run.cancelRequested || !receipt || !this.restart) throw new RunError('RUN_RESTART_NOT_LAUNCHED');
+      try {
+        const basis = restartEvidence(this.db, run, receipt);
+        this.restart.source(this.db, basis.proof);
+        if (this.restart.check(this.db, run, receipt, basis, this.timing.now())) return;
+      } catch (error) {
+        if (!(error instanceof RunError)) throw error;
+      }
+      throw new RunError('RUN_RESTART_NOT_LAUNCHED');
+    }, { join: true });
+  }
+  static decideRestart(db: DatabaseSync, scope: string, id: string, decide: (run: RunSnapshot, evidence: unknown) => RunSnapshot) {
+    if (!db.isTransaction) throw new RunStoreError('RUN_STORE_CONFLICT');
+    const run = readRunSnapshot(db, scope, id), wait = run && nextWorkerApproval(run);
+    if (!run || !wait) throw new RunStoreError('RUN_STORE_CONFLICT');
+    const next = decide(run, restartEvidence(db, run, wait));
+    if (db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      .run(next.revision, JSON.stringify(next), scope, id, run.revision).changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
+  }
   constructor(private readonly db: DatabaseSync, private readonly admission: Pick<RunAdmissionFilter, 'excluded'> | undefined,
-    private readonly timing: { now: () => number; timeoutMs: number }, private readonly poolCeiling?: number) {}
+    private readonly timing: { now: () => number; timeoutMs: number }, private readonly poolCeiling?: number, private readonly restart?: RestartPort) {}
   private receipt(scopeId: string, runId: string, commandId: string, command: string, matches: (prior: string) => boolean = prior => prior === command): RunReceipt | null {
     const row = this.db.prepare('SELECT command,snapshot FROM run_receipts WHERE scope_id=? AND command_id=?').get(scopeId, commandId);
     if (!row) return null;
@@ -138,6 +201,10 @@ export class SqliteRunJournal {
       const replay = this.receipt(scopeId, runId, parsed.commandId, command, prior => prior === command || prior === JSON.stringify({ action: 'apply-task-evaluation', ...parsed })); if (replay) return replay;
       if (!dispatch) throw new RunStoreError('RUN_STORE_CONFLICT');
       assertTaskEvaluationCustody(parsed.dispatch, dispatch);
+      if (dispatch.terminal?.workerApprovalExpiry) {
+        if (!this.restart) throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
+        this.restart.source(this.db, dispatch.terminal.workerApprovalExpiry);
+      }
       assertEvaluationDigests(this.db, parsed.evaluation);
       const row = this.db.prepare('SELECT revision,snapshot FROM attempts WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
       if (!row) throw new RunStoreError('RUN_STORE_CONFLICT');
@@ -170,7 +237,7 @@ export class SqliteRunJournal {
       if (replay) return replay;
       const current = await this.loadRun(scopeId, runId);
       if (!current || current.revision !== expectedRevision) throw new RunStoreError('RUN_STORE_CONFLICT');
-      const due = (current.state.kind === 'parked' && current.state.deadline <= now) || current.progress.some(task => task.decision && task.decision.deadline <= now);
+      const due = (current.state.kind === 'parked' && current.state.deadline <= now) || (current.progress.some(task => task.decision && task.decision.deadline <= now) || current.workerApprovalWaits?.some(w => w.deadline <= now || w.renewal && (w.renewal.expiresAt <= now || !w.restartGrant && w.renewal.revision !== current.revision)));
       if (!due) return Object.freeze({ commandId, command, snapshot: current });
     }
     return ledgerTransaction(this.db, () => {
@@ -197,7 +264,14 @@ export class SqliteRunJournal {
       }
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
       const write = clock ? runLifecycleWriteSchema.parse({ ...parsed, now: clock() }) : parsed;
-      const snapshot = proposeRunLifecycleWrite(current, write, !!audit, evidence, host);
+      let snapshot = proposeRunLifecycleWrite(current, write, !!audit, evidence, host);
+      if (write.action === 'resume' && current.state.kind === 'parked' && current.state.reason === 'worker-approval-expired' && !current.state.operatorHold) {
+        const wait = nextWorkerApproval(current);
+        if (!wait || !this.restart || !write.decision || write.decision.step !== 'human-step' || !(write.decision.deciderClass === 'human-tty'
+          || write.decision.deciderClass === 'ai-policy' && write.decision.ruleId)) throw new RunError('RUN_DECISION_NOT_READY');
+        const basis = restartEvidence(this.db, current, wait);
+        snapshot = this.restart.open(this.db, current, basis.proof, basis, write);
+      }
       // Runtime checks that found no transition write neither a revision nor a replay receipt on every poll.
       if (parsed.action === 'expire' && snapshot.revision === current.revision) return Object.freeze({ commandId, command, snapshot });
       const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
@@ -273,14 +347,29 @@ export class SqliteRunJournal {
       catch { throw new RunStoreError('RUN_STORE_CORRUPT'); }
       if (parsed.identities.length > wave.selectedTaskIds.length || parsed.identities.some((id, i) => id.taskId !== wave.selectedTaskIds[i])) throw new RunStoreError('RUN_CAPACITY_OR_ORDER', diagnoseReservationWave(wave, 'transaction-wave-mismatch', parsed.identities.length, policy.capacity));
       // Validate every candidate before trimming; an invalid suffix must never disappear silently.
-      const proposed = reserveRunTasks(current, parsed.expectedRevision, parsed.identities, parsed.now);
+      const verified = new Set<string>();
+      const now = current.workerApprovalWaits ? this.timing.now() : parsed.now;
+      for (const wait of current.workerApprovalWaits ?? []) {
+        if (!parsed.identities.some(id => id.taskId === wait.source.taskId)) continue;
+        if (!wait.renewal || !wait.restartGrant || !this.restart || now >= wait.deadline) throw new RunError('RUN_DECISION_NOT_READY');
+        const basis = restartEvidence(this.db, current, wait);
+        this.restart.source(this.db, basis.proof);
+        if (!this.restart.check(this.db, current, wait, basis, now)) {
+          const next = updateWorkerApproval(current, wait, { ...wait, status: 'awaiting-decision', restartGrant: undefined, renewal: undefined,
+            invalidated: now >= wait.renewal.expiresAt ? 'expired' : 'changed' }, now, this.timing.timeoutMs);
+          if (this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+            .run(next.revision, JSON.stringify(next), scopeId, runId, current.revision).changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
+          return this.record({ commandId: parsed.commandId, command, snapshot: next });
+        }
+        verified.add(wait.renewal.actionDigest);
+      }
+      reserveRunTasks(current, parsed.expectedRevision, parsed.identities, now, verified);
       // K5: a held pool admits no new reservation (precedence: cancel, wave, candidates, hold, capacity); nothing is written.
       const pools = new SqliteExecutionPools(this.db); pools.assertNotHeld(policy.poolId);
       const available = pools.available(policy.poolId, this.poolCeiling);
       if (available <= 0) throw new RunStoreError('RUN_POOL_FULL');
       const admitted = parsed.identities.slice(0, available);
-      const snapshot = admitted.length === parsed.identities.length ? proposed
-        : reserveRunTasks(current, parsed.expectedRevision, admitted, parsed.now);
+      const snapshot = reserveRunTasks(current, parsed.expectedRevision, admitted, verified.size ? this.timing.now() : now, verified);
       for (const identity of admitted) {
         const effort = readWorkerModelPin(current.execution.tasks.find(task => task.taskId === identity.taskId)?.profile.parameters)?.reasoningEffort;
         const attempt = createAttempt(identity, effort);

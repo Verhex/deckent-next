@@ -1,5 +1,6 @@
 import { CodedError } from '#platform/index.js';
 import { artifactReceiptSchema, type ArtifactReceipt } from '#capabilities/index.js';
+import { workerApprovalExpirySchema } from '#domain/index.js';
 import { z } from 'zod';
 import { identitySchema, counterSchema, processExitCauseShape, isValidExitCause, type AttemptIdentity, type VerifiedPrincipal } from '#domain/index.js';
 import { workerIncarnationSchema, sandboxRequestSchema, supervisorProfileSchema, containerEvidenceSchema } from '#engine/core/supervisor/index.js';
@@ -11,6 +12,7 @@ export const dispatchClaimSchema = claimObject.readonly();
  * failure). Only `inactivity` is ever retried. */
 const DISPATCH_INTERRUPT_CAUSES = ['deadline', 'inactivity', 'cancel'] as const;
 export const dispatchTerminalSchema = z.strictObject({ handle: identitySchema, ...processExitCauseShape, container: containerEvidenceSchema.optional(), interrupted: z.boolean().nullable(),
+  workerApprovalExpiry: workerApprovalExpirySchema.optional(),
   interruptCause: z.enum(DISPATCH_INTERRUPT_CAUSES).nullable().optional() }).refine(isValidExitCause, 'ATTEMPT_EXIT_CAUSE_INVALID')
   .refine(value => !value.interruptCause || value.interrupted === true, 'ATTEMPT_EXIT_CAUSE_INVALID').readonly();
 const actorSchema = z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema }).readonly();

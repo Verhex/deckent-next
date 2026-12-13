@@ -1,4 +1,5 @@
-import { agentToolResult } from '#engine/index.js';
+import { workerApprovalExpirySchema, type WorkerApprovalExpiry } from '#domain/index.js';
+import { approvalRequestDigest, verifyApproval, agentToolResult } from '#engine/index.js';
 import { nativeWorkerToolFloor } from './worker-floor.js';
 import { workerToolCardSummary, nativeWorkerToolLifetime, type ToolSessionPort } from '#capabilities/index.js';
 import { ErrorRegistry, SystemTrustedClock, sha256, redactForRecord, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
@@ -17,7 +18,7 @@ type OpenTools = NativeCliWorkerPorts['openTools'];
 /** The K1 coordinator owns proposals and durable settlement. The model CLI never receives this workspace. */
 export async function openConfiguredNativeWorkerTools(root: string, request: Parameters<OpenTools>[0], binding: Parameters<OpenTools>[1],
   signal: AbortSignal, resources: Parameters<OpenTools>[3], options: ConfigLoadOptions, plan: import('#domain/index.js').RunExecutionSnapshot['workerMode'] | null = null,
-  onRefusalAuditLoss?: (loss: 'refusal-audit-loss') => void): Promise<ToolSessionPort> {
+  onRefusalAuditLoss?: (loss: 'refusal-audit-loss') => void, restarted = false): Promise<ToolSessionPort> {
   const { scopeId, generation, runId, taskId, attemptId } = request.identity, turnId = sha256(JSON.stringify(request.identity));
   const { current, context, person, env, known, workspace, inputs, authority, selfSource, writeFloor, sandbox, sandboxes } = await nativeWorkerToolFloor(root, request, binding, resources, options);
   const clock = new SystemTrustedClock();
@@ -26,18 +27,20 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     ...agentWorkspaceDeny(request.workspace, context.layout, false, env), relative(request.workspace, sealed.lockfile),
     relative(request.workspace, sealed.target), `${relative(request.workspace, sealed.target)}/**`,
   ]) : workspace.scope;
-  const edits = createAgentFileEdits({ area: projectEditArea(editScope), context, sessions, scopeId, turnId, authority, locale: resolveLocale(undefined, options.env ?? process.env, context.config.language),
+  const producer = { kind: 'attempt' as const, identity: request.identity };
+  const edits = createAgentFileEdits({ producer, area: projectEditArea(editScope), context, sessions, scopeId, turnId, authority, locale: resolveLocale(undefined, options.env ?? process.env, context.config.language),
     selfSource: selfSource ? isSelfSourceWriteFloored : () => false });
-  const shell = createAgentShell({ worker: true, ...(resources.observe ? { measure: resources.observe.shell } : {}), scope: workspace.scope, context, sessions, scopeId, turnId, config: readTerminalShellConfig(context.config as unknown as Record<string, unknown>),
+  const shell = createAgentShell({ producer, worker: true, ...(resources.observe ? { measure: resources.observe.shell } : {}), scope: workspace.scope, context, sessions, scopeId, turnId, config: readTerminalShellConfig(context.config as unknown as Record<string, unknown>),
     channel: { signal, emit() {}, async drained() { return false; }, room: () => context.config.service.responseMaxBytes }, scratch: null, sandboxes, profile: current.profile,
     globalStateRoots: agentGlobalStateRoots([env, process.env]), productState: agentProductStateDeny(request.workspace, context.layout, env), authority,
     selfSource, writeFloor, writeSetRoot: () => sandboxWriteSetRoot(request.workspace, context.layout, env), sealed: sealedRootEntryRefused(request.workspace, sandbox.hardFloor) });
   const tools = [...workspace.specs, ...WORKSPACE_EDIT_TOOL_SPECS, RUN_SHELL_TOOL_SPEC], describe = describeAgentCall;
   const approvals = createAgentCallApprovals({ context, clock, scopeId, turnId, describe });
-  const decisions = createAgentCallDecisions({ context, clock, scopeId, turnId, edits: () => edits, shell, approvals, fetch: null, person, origin: { kind: 'run', ceiling: plan }, attempt: { runId, taskId, attemptId, generation } });
+  const decisions = createAgentCallDecisions({ context, clock, scopeId, turnId, edits: () => edits, shell, approvals, fetch: null, person, requireFreshApproval: restarted, origin: { kind: 'run', ceiling: plan }, attempt: { runId, taskId, attemptId, generation } });
   const store = await openSqliteAgentTurnStore(await context.path(), context.config.storage.sqlite, 'forbid');
   const lifetime = nativeWorkerToolLifetime();
   let failure: 'approval-expired' | null = null;
+  let expiry: WorkerApprovalExpiry | undefined;
   const ports: AgentTurnPorts = {
     async invokeRound() { throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE'); },
     async invokeAgent(input) { lifetime.ready(input.session); await lifetime.finished;
@@ -64,7 +67,20 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
           refused: () => decisions.refusedAfterApproval(input.tool, input.args, { round: input.round, index: input.index, callId: input.call.id }, policy.revision),
           allowed: approval => approvals.allowed(input, approval) });
         const outcome = typeof answer === 'string' ? answer : answer.outcome;
-        if (outcome === 'expired' || outcome === 'cancelled' && (!signal.aborted && callSignal.reason?.name === 'TimeoutError' || agentToolApprovalLeft(record.request.expiresAt, started, clock.sample()) <= 0)) failure = 'approval-expired';
+        const sampled = clock.sample(), due = agentToolApprovalLeft(record.request.expiresAt, started, sampled) <= 0;
+        const bridge = callSignal.aborted && callSignal.reason?.name === 'TimeoutError';
+        if (outcome === 'expired' || outcome === 'cancelled' && (bridge || due)) {
+          failure = 'approval-expired';
+          const current = verifyApproval(journal.store.load(scopeId, record.request.approvalId), integrity);
+          if (!signal.aborted && (bridge || due) && current.status !== 'pending' && current.decision?.decision !== 'deny'
+            && approvalRequestDigest(current.request) === approvalRequestDigest(record.request)) {
+            expiry = workerApprovalExpirySchema.parse({ schemaVersion: 1, identity: request.identity, turnId, callId: input.call.id,
+              round: input.round, index: input.index, approvalId: record.request.approvalId, requestDigest: approvalRequestDigest(record.request),
+              actionDigest: record.request.actionDigest, observedAt: sampled.wallMs, enteredEffect: false,
+              operationKey: input.tool.toolClass === 'shell' ? null : sha256(JSON.stringify(['worker-operation:1', scopeId, runId, taskId, input.tool.name, input.tool.version, input.argsDigest])),
+              cause: current.decision ? 'admission-expired' : due ? 'request-deadline' : 'bridge-deadline' });
+          }
+        }
         return answer;
       } finally { journal.close(); if (kept) await dropFullPreview(kept); }
     },
@@ -93,6 +109,6 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   // Cancellation before K1 reaches invokeAgent must not leave an unresolved openTools promise.
   void turn.then(() => lifetime.failed(ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE')), lifetime.failed);
   const session = await lifetime.opened;
-  return { ...session, terminalFailure: () => failure, propose: async (...args) => {
+  return { ...session, workerApprovalExpiry: () => expiry, terminalFailure: () => failure, propose: async (...args) => {
     if (failure) throw ErrorRegistry.createError('APPROVAL_EXPIRED'); return session.propose(...args); }, cancel: () => lifetime.close(() => session.cancel(), turn), revoke: () => lifetime.close(() => session.revoke(), turn) };
 }

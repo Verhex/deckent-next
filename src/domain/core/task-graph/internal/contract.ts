@@ -60,7 +60,7 @@ export const taskGraphSchema = z.strictObject({
  * bounded silence retry is exhausted; `acceptance-check-not-run` (PRE-7): its report says an acceptance check was not run (an observed
  * claim, not an environment verdict); `worker-check-unknown` (owner 266): the worker could not confirm its check and no person accepted the
  * task before it was rejected, expired or closed. Only report-missing/report-invalid are retried by the run recovery owner (R3). */
-export const TASK_NOT_ACCEPTED_REASONS = ['no-change-produced', 'report-missing', 'report-invalid', 'declared-check-not-passed', 'worker-stalled', 'acceptance-check-not-run', 'worker-check-unknown'] as const;
+export const TASK_NOT_ACCEPTED_REASONS = ['no-change-produced', 'report-missing', 'report-invalid', 'declared-check-not-passed', 'worker-stalled', 'acceptance-check-not-run', 'worker-check-unknown', 'worker-restart-denied'] as const;
 export type TaskNotAcceptedReason = typeof TASK_NOT_ACCEPTED_REASONS[number];
 export const taskProgressSchema = z.strictObject({
   taskId: identity,

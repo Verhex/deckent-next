@@ -101,7 +101,7 @@ export function notAcceptedLabel(reason: NonNullable<MonitorTask['evaluation']['
   const labels = { 'no-change-produced': t('task.acceptance.noChangeProduced', {}, locale), 'report-missing': t('task.acceptance.reportMissing', {}, locale),
     'report-invalid': t('task.acceptance.reportInvalid', {}, locale), 'declared-check-not-passed': declared,
     'worker-stalled': t('task.acceptance.workerStalled', {}, locale), 'acceptance-check-not-run': t('task.acceptance.checkNotRun', {}, locale),
-    'worker-check-unknown': t('task.acceptance.workerCheckUnknown', {}, locale) };
+    'worker-restart-denied': t('approval.restart.denied', {}, locale), 'worker-check-unknown': t('task.acceptance.workerCheckUnknown', {}, locale) };
   return labels[reason];
 }
 /** The engine's environment-park detail prefix, tied to its constant by type (a value import would load the host graph at CLI startup). */

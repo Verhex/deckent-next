@@ -12,8 +12,7 @@ export const MCP_UNGROUPED_WRITE_TOOLS = Object.freeze({
   connect_model: 'person-activation-preflight-or-separate-scoped-grant',
   manage_provider_spending: 'separate-budget-grant-ai-reconcile-non-delegable',
   purge_model_invocation_content: 'separate-person-content-purge-grant',
-  // Only the ordinary operator control is advertised: hold, and resume of an operator hold, under the existing run cancel/reserve
-  // policy. The human step (close, resume of any other park) stays unadvertised until the post-beta delegation slice.
+  // Explicit resume authority can request a new attempt after worker approval expiry. Only a person decides.
   control_run: 'human-step-withheld-until-delegation-slice',
   // The Run create decision (run/create) and its approval card decide; MCP cannot decide approvals. Tool rows stay out of the add-only groups.
   plan_run: 'run-create-policy-and-approval',

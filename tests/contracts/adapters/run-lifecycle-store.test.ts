@@ -61,6 +61,7 @@ it('does not persist empty deadline polls, and records a human resume even when 
 });
 
 it('releases the waiting decision slot while preserving occupancy for genuinely evaluating work in another Run', async () => {
+  for (const variant of ['admit', 'trim', 'policy', 'input', 'plan', 'effects', 'expired', 'deny', 'cancel', 'stale', 'settled', 'unknown'] as const) await restartReservation(variant);
   const f = await fixture(); expect((await f.store.readPoolHold('pool')).occupancy).toEqual({ execution: 0, inFlight: 1 });
   await f.park(); expect((await f.store.readPoolHold('pool')).occupancy).toEqual({ execution: 0, inFlight: 0 });
   await f.store.createRun({ commandId: 'create-other', actor: f.lookup.actor, identity: { ...f.run.identity, runId: 'other' },
@@ -173,3 +174,209 @@ it('dual reader replays an old lifecycle receipt without adding decision evidenc
   expect(JSON.stringify(await f.store.loadRunReceipt('s', write.commandId))).toBe(before);
   await expect(f.store.commitRunLifecycle({ ...write, holdReason: 'different command' }, () => undefined)).rejects.toMatchObject({ code: 'RUN_COMMAND_CONFLICT' });
 });
+
+async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input' | 'plan' | 'effects' | 'expired' | 'deny' | 'cancel' | 'stale' | 'settled' | 'unknown') {
+  const f = await fixture(), db = new DatabaseSync(f.path);
+  const { SqliteApprovalStore, WORKSPACE_FILE_WRITE_OPERATION, HOST_SHELL_RUN_OPERATION } = await import('#adapters/index.js');
+  const { requestAgentToolApproval, approvalRequestDigest, expireApproval, sealApproval } = await import('#engine/core/approval/index.js');
+  const { WorkerRestartAuthority, dispatchRecordSchema } = await import('#engine/index.js');
+  const { parkWorkerApproval, workerApprovalExpirySchema, encodeCommandProjection, effectRecordSchema } = await import('#domain/index.js');
+  const { sha256 } = await import('#platform/index.js');
+  const integrity = createHmacIntegrity('key', (await import('node:crypto')).randomBytes(32));
+  const document = { revision: 'policy', schemaVersion: 1, restrictions: [], grants: [] };
+  const context = { document, companyId: 'company', location: ['installation', 'project', 'ledger'], ttl: 50000, timeout: 90000, summary: () => 'New attempt' };
+  const authority = new WorkerRestartAuthority(integrity, context), cards = new SqliteApprovalStore(db);
+  const now = Date.now(), run = (await f.store.loadRun('s', 'r'))!, identity = run.bindings[0]!.identity;
+  const argsDigest = 'a'.repeat(64), turnId = 'turn';
+  try {
+    const old = requestAgentToolApproval(cards, integrity, { scopeId: 's', requester: f.lookup.actor, policyRevision: 'policy',
+      summary: 'Call', createdAt: now - 100, expiresAt: now - 10, origin: { kind: 'worker-tool-call', identity, turnId, argsDigest, resourceDigest: sha256('file') },
+      subject: { kind: 'agent-tool-call', turnId, round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'file', argsDigest } });
+    const expired = expireApproval(cards, integrity, old);
+    const proof = workerApprovalExpirySchema.parse({ schemaVersion: 1, identity, turnId, callId: 'call', round: 1, index: 0,
+      approvalId: old.request.approvalId, requestDigest: approvalRequestDigest(old.request), actionDigest: old.request.actionDigest,
+      operationKey: null, cause: 'request-deadline', observedAt: now, enteredEffect: false });
+    const dispatch = dispatchRecordSchema.parse({ schemaVersion: 2, owner: 'worker-owner', launch: 'granted',
+      profile: { schemaVersion: 1, adapterId: 'test', adapterVersion: 1, parameters: {} },
+      request: { protocolVersion: 1, identity, workspace: tmpdir(), argv: ['fixture-command'] },
+      grant: { generation: 1, grantedAt: 1, principal: f.lookup.actor },
+      terminal: { handle: 'handle', exitCode: 1, interrupted: false, workerApprovalExpiry: proof },
+      output: { schemaVersion: 1, scopeId: 's', digest: argsDigest, byteLength: 10 } });
+    db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run('s', identity.attemptId, JSON.stringify(dispatch));
+    const expanded = { ...graph, tasks: [{ ...graph.tasks[0]!, id: 'first' }, ...graph.tasks] };
+    const source = variant === 'trim' ? runSnapshotSchema.parse({ ...run, graph: expanded, execution: fixtureExecution(expanded),
+      progress: [{ ...run.progress[0], taskId: 'first', phase: 'pending' }, ...run.progress] }) : run;
+    if (variant === 'trim') db.prepare('UPDATE runs SET policy=?').run(JSON.stringify({ schemaVersion: 2, poolId: 'pool',
+      capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: ['first', 'task'] }));
+    const waiting = parkWorkerApproval(source, 0, proof, sha256(JSON.stringify(proof)), now, context.timeout);
+    db.prepare('UPDATE runs SET revision=?,snapshot=?').run(waiting.revision, JSON.stringify(waiting));
+    const bind = (store: SqliteAttemptStore, current = authority) => store.setWorkerRestart({
+      source: (connection, expiry) => current.source(new SqliteApprovalStore(connection), expiry),
+      open: (connection, snapshot, expiry, evidence, write) => current.open(new SqliteApprovalStore(connection), snapshot, expiry, evidence, write.actor, write.now),
+      check: (connection, snapshot, wait, evidence, time) => current.canReserve(new SqliteApprovalStore(connection), snapshot, wait, evidence, time),
+    });
+    bind(f.store);
+    const resume = f.write('resume', { expectedRevision: 1, now: now + 1, timeoutMs: context.timeout });
+    await expect(f.store.commitRunLifecycle(resume, () => {})).rejects.toThrow();
+    const request = { ...resume, decision: { schemaVersion: 1 as const, step: 'human-step' as const, policyRevision: 'policy', deciderClass: 'human-tty' as const } };
+    const write = (state: 'settled' | 'unknown', root: string, shell = false, path = 'result.txt') => {
+      const descriptor = shell ? HOST_SHELL_RUN_OPERATION : WORKSPACE_FILE_WRITE_OPERATION;
+      const target = { kind: descriptor.targetKind, id: path };
+      const targetBinding = sha256(`effect-binding:1\0${encodeCommandProjection('effect-descriptor', descriptor)}\0${root}`);
+      const record = effectRecordSchema.parse({ sequence: 1, state, refusal: null,
+        evidence: state === 'settled' ? { kind: 'fence', version: null, observedAt: now } : null,
+        intent: { schemaVersion: 1, descriptor, targetBinding, producer: { kind: 'attempt', identity },
+          actor: { id: actor.id, issuer: actor.issuer, subject: actor.subject }, inputDigest: argsDigest, idempotencyKeyHash: argsDigest,
+          command: { schemaVersion: 1, scopeId: 's', commandId: 'cmd', operation: descriptor.operation, target, expectedVersion: null, idempotencyKey: 'cmd' } } });
+      db.prepare("INSERT OR REPLACE INTO effect_intents VALUES('s','cmd',?,?,1,?,?,?)").run(target.kind, target.id, argsDigest, state, JSON.stringify(record));
+    };
+    if (variant === 'admit') {
+      for (const state of ['settled', 'unknown'] as const) {
+        const blocked = state === 'settled' ? 'RUN_RESTART_EFFECT_SETTLED' : 'RUN_RESTART_EFFECT_UNCERTAIN';
+        for (const [root, shell, path] of [[`workspace-file:${tmpdir()}/outside`, false], [`workspace-file:${tmpdir()}`, false, '../escape'], [`host-shell:${tmpdir()}`, true]] as const) {
+          write(state, root, shell, path);
+          expect((await f.store.loadRun('s', 'r'))?.workerApprovalWaits?.[0]?.blocked).toBe(blocked);
+          await expect(f.store.commitRunLifecycle(request, () => {})).rejects.toMatchObject({ code: blocked });
+        }
+        write(state, `workspace-file:${tmpdir()}`);
+        expect((await f.store.loadRun('s', 'r'))?.workerApprovalWaits?.[0]?.blocked).toBeUndefined();
+      }
+      write('settled', `workspace-file:${tmpdir()}`);
+    }
+    if (variant === 'settled' || variant === 'unknown') {
+      db.prepare("INSERT INTO effect_intents VALUES('s','cmd','file','target',1,'hash',?,?)").run(variant,
+        JSON.stringify({ intent: { producer: { kind: 'attempt', identity } }, state: variant }));
+      const code = variant === 'settled' ? 'RUN_RESTART_EFFECT_SETTLED' : 'RUN_RESTART_EFFECT_UNCERTAIN';
+      expect((await f.store.loadRun('s', 'r'))?.workerApprovalWaits?.[0]?.blocked).toBe(code);
+      await expect(f.store.commitRunLifecycle(request, () => {})).rejects.toMatchObject({ code });
+      expect(db.prepare("SELECT count(*) n FROM approvals WHERE json_extract(snapshot,'$.status')='pending'").get()?.n).toBe(0);
+      return;
+    }
+    const opened = await f.store.commitRunLifecycle(request, () => {});
+    expect(await f.store.commitRunLifecycle(request, () => {})).toEqual(opened);
+    const renewal = opened.snapshot.workerApprovalWaits![0]!.renewal!;
+    expect((await f.store.listRunLifecycleDue({ ...f.lookup, now: renewal.expiresAt - 1 })).items).toHaveLength(0);
+    expect((await f.store.listRunLifecycleDue({ ...f.lookup, now: renewal.expiresAt })).items).toHaveLength(1);
+    if (variant === 'admit') write('unknown', `worker-sandbox:${tmpdir()}`, true);
+    if (variant === 'stale') {
+      db.prepare("UPDATE runs SET revision=3,snapshot=json_set(snapshot,'$.revision',3)").run();
+      const maintained = await f.store.commitRunLifecycle(f.write('expire', { expectedRevision: 3, now: now + 2 }));
+      const replaced = await f.store.commitRunLifecycle({ ...request, commandId: 'again', expectedRevision: maintained.snapshot.revision }, () => {});
+      expect(replaced.snapshot.workerApprovalWaits![0]!.renewal!.approvalId).not.toBe(renewal.approvalId);
+      expect(cards.load('s', renewal.approvalId)?.status).toBe('expired');
+      expect(db.prepare("SELECT count(*) n FROM approvals WHERE json_extract(snapshot,'$.status')='pending'").get()?.n).toBe(1);
+      return;
+    }
+    const card = cards.load('s', renewal.approvalId)!;
+    const decision = { schemaVersion: 4 as const, commandId: 'permit', actor: f.lookup.actor, decision: variant === 'deny' ? 'deny' as const : 'allow' as const,
+      assurance: 'peer-session' as const, deciderClass: 'human-tty' as const, channel: 'local-terminal-card', sessionId: 'session', reason: 'Reviewed',
+      decidedAt: now + 2, requestDigest: approvalRequestDigest(card.request), commandDigest: 'c'.repeat(64), idempotencyKeyHash: 'd'.repeat(64) };
+    const decided = sealApproval({ ...card, revision: 1, status: 'decided', decision }, integrity);
+    const receipt = { scopeId: 's', commandId: 'permit', fingerprint: decision.commandDigest, record: decided };
+    cards.onWorkerRestart((connection, record) => f.store.decideWorkerRestart(connection, 's', 'r', (snapshot, evidence) => authority.decide(record, snapshot, evidence, now + 2)));
+    if (variant === 'deny') {
+      document.revision = 'changed';
+      const allowed = sealApproval({ ...card, revision: 1, status: 'decided', decision: { ...decision, decision: 'allow' } }, integrity);
+      expect(() => cards.transition(card, allowed, { ...receipt, record: allowed })).toThrow(expect.objectContaining({ code: 'APPROVAL_CONFLICT' }));
+      expect(cards.load('s', renewal.approvalId)?.status).toBe('pending');
+    }
+    if (variant === 'cancel') {
+      const closed = await f.store.commitRunLifecycle(f.write('close', { expectedRevision: 2, now: now + 2 }), () => {});
+      expect(closed.snapshot.state.kind).toBe('terminal');
+      expect(() => cards.transition(card, decided, receipt)).toThrow();
+      expect(cards.receipt('s', 'permit')).toBeNull();
+      return;
+    }
+    db.exec("CREATE TRIGGER fail_event BEFORE INSERT ON approval_outbox BEGIN SELECT RAISE(ABORT,'fault'); END");
+    expect(() => cards.transition(card, decided, receipt)).toThrow();
+    expect(await f.store.loadRun('s', 'r')).toEqual(opened.snapshot);
+    expect(cards.receipt('s', 'permit')).toBeNull();
+    db.exec('DROP TRIGGER fail_event');
+    cards.transition(card, decided, receipt);
+    cards.transition(card, decided, receipt);
+    const authorized = (await f.store.loadRun('s', 'r'))!;
+    expect(authorized.revision).toBe(3);
+    if (variant === 'deny') {
+      expect(authorized.progress[0]).toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-restart-denied' });
+      expect(authorized.workerApprovalWaits).toBeUndefined();
+      return;
+    }
+    expect(authorized.state.kind).toBe('running');
+    let time = variant === 'expired' ? renewal.expiresAt : now + 3;
+    const peer = await openSqliteAttemptStore(f.path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: () => time, timeoutMs: context.timeout }, 'forbid', { validate: () => undefined });
+    stores.push(peer); bind(peer);
+    const reservation = { actor: f.lookup.actor, scopeId: 's', runId: 'r', commandId: 'reserve', expectedRevision: 3, now: now + 3,
+      identities: [{ ...identity, attemptId: 'next', generation: 2 }] };
+    if (variant === 'trim') {
+      const trimmed = await peer.reserveRunTasks({ ...reservation, identities: [{ ...identity, taskId: 'first', attemptId: 'prefix' }, ...reservation.identities] });
+      expect(trimmed.snapshot.bindings.map(b => b.identity.taskId)).toEqual(['first']);
+      expect(trimmed.snapshot.workerApprovalWaits).toEqual(authorized.workerApprovalWaits);
+      return;
+    }
+    if (variant !== 'admit') {
+      if (variant === 'policy') bind(peer, new WorkerRestartAuthority(integrity, { ...context, document: { revision: 'changed' } }));
+      if (variant === 'plan') db.prepare("UPDATE runs SET snapshot=json_set(snapshot,'$.execution.registryRevision','new')").run();
+      if (variant === 'input') db.prepare("UPDATE runs SET snapshot=json_set(snapshot,'$.graph.tasks[0].kind','other')").run();
+      if (variant === 'effects') db.prepare("UPDATE dispatches SET record=json_set(record,'$.output.digest',?)").run('b'.repeat(64));
+      const stopped = await peer.reserveRunTasks(reservation);
+      expect(stopped.snapshot.workerApprovalWaits?.[0]).toMatchObject({ status: 'awaiting-decision', deadline: now + context.timeout,
+        invalidated: variant === 'expired' ? 'expired' : 'changed' });
+      expect(stopped.snapshot.workerApprovalWaits?.[0]?.restartGrant).toBeUndefined();
+      expect(stopped.snapshot.bindings).toHaveLength(0);
+      expect(db.prepare("SELECT 1 FROM attempts WHERE attempt_id='next'").get()).toBeUndefined();
+      return;
+    }
+    // A delivery that appears after the decision still fences reservation alongside the local write.
+    db.prepare("INSERT INTO effect_intents VALUES('s','delivery','git-ref','main',1,'other','settled',?)").run(
+      JSON.stringify({ intent: { producer: { kind: 'attempt', identity }, command: { target: { kind: 'git-ref', id: 'main' } } }, state: 'settled' }));
+    await expect(peer.reserveRunTasks(reservation)).rejects.toMatchObject({ code: 'RUN_RESTART_EFFECT_SETTLED' });
+    expect((await peer.loadRun('s', 'r'))?.workerApprovalWaits?.[0]?.restartGrant).toEqual(authorized.workerApprovalWaits![0]!.restartGrant);
+    db.prepare("DELETE FROM effect_intents WHERE command_id='delivery'").run();
+    const busy = { ...run, identity: { ...run.identity, runId: 'busy' }, bindings: [{ ...run.bindings[0], identity: { ...identity, runId: 'busy', attemptId: 'busy' } }] };
+    db.prepare("INSERT INTO runs SELECT scope_id,'busy',0,?,policy FROM runs WHERE run_id='r'").run(JSON.stringify(busy));
+    await expect(peer.reserveRunTasks(reservation)).rejects.toMatchObject({ code: 'RUN_POOL_FULL' });
+    expect(await peer.loadRun('s', 'r')).toEqual(authorized);
+    db.prepare("DELETE FROM runs WHERE run_id='busy'").run();
+    await expect(peer.reserveRunTasks({ ...reservation, identities: [{ ...identity, generation: 3 }] })).rejects.toThrow();
+    db.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON run_receipts BEGIN SELECT RAISE(ABORT,'fault'); END");
+    await expect(peer.reserveRunTasks(reservation)).rejects.toThrow();
+    expect(await peer.loadRun('s', 'r')).toEqual(authorized);
+    expect(db.prepare("SELECT 1 FROM attempts WHERE attempt_id='next'").get()).toBeUndefined();
+    db.exec('DROP TRIGGER fail_receipt');
+    const admitted = await peer.reserveRunTasks(reservation);
+    expect(admitted.snapshot.workerApprovalWaits).toBeUndefined();
+    expect(admitted.snapshot.bindings[0]?.restartReceipt?.renewal).toEqual(renewal);
+    peer.assertRestartLaunch(reservation.identities[0]!);
+    bind(peer, new WorkerRestartAuthority(integrity, { ...context, document: { revision: 'revoked' } }));
+    expect(() => peer.assertRestartLaunch(reservation.identities[0]!)).toThrow();
+    bind(peer);
+    expect(await f.store.reserveRunTasks(reservation)).toEqual(admitted);
+    await expect(f.store.reserveRunTasks({ ...reservation, commandId: 'race' })).rejects.toThrow();
+    expect(cards.load('s', proof.approvalId)).toEqual(expired);
+    const id = reservation.identities[0]!, consumed = admitted.snapshot.bindings[0]!.restartReceipt!;
+    time = renewal.expiresAt;
+    const { nativeCliWorkerFence } = await import('#adapters/index.js');
+    const reader = { loadRun: () => peer.loadRun('s', 'r'), load: () => peer.load('s', id.attemptId), loadRunReceipt: async () => null,
+      loadBoundDispatch: async () => ({ ...dispatch, request: { ...dispatch.request, identity: id }, terminal: null, output: undefined }) };
+    expect(await nativeCliWorkerFence(reader, id, consumed)).toBe(true);
+    expect(await nativeCliWorkerFence(reader, id, { ...consumed, proofDigest: argsDigest })).toBe(false);
+    const parked = { ...admitted.snapshot, state: { kind: 'parked', reason: 'operator-hold', note: 'wait', since: time, deadline: time + 1000 } };
+    db.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify(parked));
+    expect(await nativeCliWorkerFence(reader, id, consumed)).toBe(false);
+    expect(await nativeCliWorkerFence(reader, id)).toBe(false);
+    expect(await nativeCliWorkerFence({ ...reader, loadRun: async () => ({ ...admitted.snapshot, cancelRequested: true }) }, id, consumed)).toBe(false);
+    db.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify(admitted.snapshot));
+    peer.setRestartLaunchLock(work => work());
+    const claim = { request: { ...dispatch.request, identity: id }, profile: dispatch.profile, owner: dispatch.owner };
+    await expect(peer.claimDispatch(claim)).rejects.toMatchObject({ code: 'RUN_RESTART_NOT_LAUNCHED' });
+    expect(await peer.loadBoundDispatch(id)).toBeNull();
+    const { recordAttemptClosure, classifyLaunchRefusal } = await import('#engine/index.js');
+    expect(classifyLaunchRefusal({ code: 'RUN_RESTART_NOT_LAUNCHED' })).toEqual({ disposition: 'permanent', code: 'RUN_RESTART_NOT_LAUNCHED' });
+    await recordAttemptClosure(peer, id, { kind: 'launch-refused', code: 'RUN_RESTART_NOT_LAUNCHED' }, f.lookup.actor);
+    const closed = (await peer.loadRun('s', 'r'))!;
+    expect(closed.bindings).toHaveLength(0);
+    expect(closed.workerApprovalWaits?.[0]).toMatchObject({ status: 'awaiting-decision', deadline: now + context.timeout });
+    const next = await peer.commitRunLifecycle({ ...request, commandId: 'next-card', expectedRevision: closed.revision, now: time }, () => {});
+    expect(next.snapshot.workerApprovalWaits?.[0]?.renewal?.generation).toBe(3);
+  } finally { db.close(); }
+}

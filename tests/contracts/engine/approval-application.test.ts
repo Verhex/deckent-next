@@ -45,6 +45,23 @@ it.skipIf(process.platform !== 'linux')('PROPFIX2: AI proposal decisions require
     const capabilities = createTurnDecisionCapabilities();
     const app = new ApprovalApplication(f.journal.store, { verify: async () => actor }, sessions, { load: async () => policy }, f.integrity,
       { sample: () => f.clock }, 'local-sdk', 20, undefined, undefined, { interactive: async () => witnessed, producers: [capabilities], peerPid: process.pid });
+    const hash = 'd'.repeat(64);
+    const restart = f.journal.store.create(sealApproval({ request: { schemaVersion: 4, approvalId: 'retry', scopeId: 'scope', requester,
+      subject: { kind: 'worker-restart', source: { scopeId: 'scope', runId: 'run', taskId: 'task', attemptId: 'a', layoutRevision: 'layout', generation: 1 },
+        approvalId: 'previous', generation: 2, proofDigest: hash, operationKey: null, revision: 4, deadline: 1200,
+        planDigest: hash, inputDigest: hash, policyDigest: hash, effectsDigest: hash, companyId: 'company', locationDigest: hash },
+      actionDigest: hash, policyRevision: 'policy', summary: 'New attempt', createdAt: 1000, expiresAt: 1100,
+      facts: { risk: null, reversibility: null, onExpiry: 'nothing-runs', requiredAssurance: 'peer-session' } }, revision: 0, status: 'pending', decision: null }, f.integrity));
+    for (const decision of ['allow', 'deny']) {
+      const command = { ...f.command, commandId: 'retry-' + decision, approvalId: 'retry', decision };
+      actor = ai; witnessed = true;
+      await expect(app.decide(command)).rejects.toMatchObject({ code: 'AI_AUTHORITY_NON_DELEGABLE' });
+      actor = person; witnessed = false;
+      await expect(app.decide(command)).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(f.journal.store.load('scope', 'retry')).toEqual(restart);
+      expect(f.journal.store.receipt('scope', command.commandId)).toBeNull();
+    }
+    actor = ai;
     for (const subject of [
       { kind: 'config-change', commandId: 'setting', action: 'set', layer: 'project', keyPath: 'language', before: '"en"', after: '"tr"', expectDigest: null, valueDigest: 'b'.repeat(64), ruleId: 'proposal' },
       { kind: 'run-create', commandId: 'work', runId: 'r', inputDigest: 'b'.repeat(64), admissionDigest: 'c'.repeat(64), decisionRecordId: 'decision' },

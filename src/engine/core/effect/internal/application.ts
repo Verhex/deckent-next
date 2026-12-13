@@ -1,6 +1,6 @@
 import { CodedError } from '#platform/index.js';
 import { createHash } from 'node:crypto';
-import { describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
+import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
   evaluatePolicy, policyResources, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
   type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
@@ -100,8 +100,6 @@ export const effectWireKey = (command: EffectCommand) => digest(['effect-key:1',
  */
 export const taskScopedIdempotencyKey = (taskId: string, operation: OperationRef, target: EffectTargetRef) =>
   digest(['effect-task-key:1', taskId, target.kind, target.id, `${operation.id}@${operation.version}`].join('\0'));
-const binding = (descriptor: OperationDescriptor, target: EffectTarget) =>
-  digest(`effect-binding:1\0${encodeCommandProjection('effect-descriptor', descriptor)}\0${target.identity()}`);
 /** Unwinds `run` at the gate with the pending outcome (an outcome, never surfaced as an error). */
 class PendingSignal { constructor(readonly outcome: EffectApprovalPending) {} }
 
@@ -150,7 +148,7 @@ export class EffectApplication {
     if (descriptor?.surface === 'authority' && this.options.surface !== 'authority') throw new EffectError('OPERATION_SURFACE_RESTRICTED');
     const target = descriptor ? this.targets.resolve(descriptor.targetKind) : null;
     if (!descriptor || !target || descriptor.targetKind !== command.target.kind || target.kind !== descriptor.targetKind) throw new EffectError('EFFECT_OPERATION_UNKNOWN');
-    const current = binding(descriptor, target);
+    const current = digest(encodeEffectBinding(descriptor, target.identity()));
     // Policy before any ledger access (no grant → POLICY_DENIED, never a conflict probe); the gate follows once the record is known.
     const policy = () => this.authorization.authorize(action, command.scopeId, command.operation, verified.principal);
     const decision = await policy();

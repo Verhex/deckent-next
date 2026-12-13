@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openSqliteLedger, CURRENT_LEDGER_VERSION, MEMORY_JOURNAL_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, MEMORY_JOURNAL_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { memoryKeyedDigest, openSqliteMemoryJournalStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { MemoryJournalApplication } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
@@ -28,7 +28,7 @@ const propose = (commandId: string, scopeId: string, title = 'Fatura eşleştirm
 
 describe('ledger v61 memory journal migration', () => {
   it('pins the version: v61 is the memory journal step', () => {
-    expect(MEMORY_JOURNAL_LEDGER_VERSION).toBe(61); expect(CURRENT_LEDGER_VERSION).toBe(77);
+    expect(MEMORY_JOURNAL_LEDGER_VERSION).toBe(61); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
   });
   it('backs up v60 and adds only the memory tables; an older reader refuses the upgraded ledger', async () => {
     const f = await ledger(); const db = new DatabaseSync(f.path); db.exec(DOWNGRADE_TO_V60_LEDGER_SQL); db.close();

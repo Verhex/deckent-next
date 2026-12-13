@@ -7,7 +7,6 @@ import { runQuerySchema, type RunAuthorization } from './application.js';
 import { runExecutionPolicySchema, runReservationSchema, RunStoreError, type RunStore, type RunReceipt, type RunReservation } from './store.js';
 import { assertRunExecution } from './registry.js';
 import { projectRunView } from './view.js';
-
 export const runReservationCommandSchema = runQuerySchema.extend({ commandId: clientCommandIdSchema, expectedRevision: counterSchema }).strict();
 export type RunReservationCommand = z.infer<typeof runReservationCommandSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface RunReservationStore extends Pick<RunStore, 'loadRun' | 'loadRunReceipt' | 'reserveRunTasks'> {
@@ -30,7 +29,6 @@ function checkedSnapshot(input: unknown) {
   try { const run = parseRun(input); assertRunExecution(run.graph, run.execution); return run; }
   catch { throw new RunStoreError('RUN_STORE_CORRUPT'); }
 }
-
 /** Public reservation selects a bounded scheduler wave; callers cannot mint identities, choose
  * tasks, supply capacity or override time. The ledger remains the atomic shared-pool authority.
  */
@@ -58,7 +56,7 @@ export class RunReservationApplication {
     const firstMissing = recorded.identities.findIndex(identity => !run.bindings.some(binding => sameAttemptIdentity(binding.identity, identity)));
     const admitted = firstMissing < 0 ? recorded.identities : recorded.identities.slice(0, firstMissing);
     const deferred = recorded.identities.slice(admitted.length);
-    if (!admitted.length || deferred.some(identity => identity.scopeId !== run.identity.scopeId
+    if ((!admitted.length && !run.workerApprovalWaits?.some(w => w.invalidated && deferred.some(i => i.taskId === w.source.taskId))) || deferred.some(identity => identity.scopeId !== run.identity.scopeId
       || identity.runId !== run.identity.runId || identity.layoutRevision !== run.identity.layoutRevision
       || run.bindings.some(binding => binding.identity.taskId === identity.taskId || binding.identity.attemptId === identity.attemptId)
       || !run.progress.some(task => task.taskId === identity.taskId && task.phase === 'pending'))) {

@@ -5,8 +5,9 @@ import type { RunControlAction } from './workline-ledger.js';
 export function runControlActions(run: RunView): readonly RunControlAction[] {
   if (run.state.kind === 'terminal' || run.cancellationRequested) return [];
   if (run.state.kind !== 'parked') return ['hold'];
+  const restart = run.state.reason === 'worker-approval-expired' && run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision');
   const held = run.state.reason === 'operator-hold' || run.state.operatorHold !== undefined;
-  return [...(held ? [] : ['hold' as const]), ...(held || run.state.reason === 'progression-failed' || run.state.reason === 'environment-not-ready' ? ['resume' as const] : []), 'close'];
+  return [...(held ? [] : ['hold' as const]), ...(held || restart && !restart.blocked && !restart.renewalId || run.state.reason === 'progression-failed' || run.state.reason === 'environment-not-ready' ? ['resume' as const] : []), 'close'];
 }
 /** L3: a Run parked because a dependency failed cannot continue; its next step is close, then a new /do. */
 export const runNeedsClose = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'dependency-failed' && !run.cancellationRequested;

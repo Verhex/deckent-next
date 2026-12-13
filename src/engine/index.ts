@@ -112,3 +112,4 @@ export { runProgressionDiagnosticSchema, runProgressionMissingPermissions, runPr
 export type { RunProgressionDiagnostic } from '#engine/core/run-progression/index.js';
 export { assertAttemptPackageInput, capturePackageSecrets, changePackageAllowance, inspectNativePackageInputs, nativePackageAdmission, reopenAttemptPackage, scanPackageSecrets, withPackageUse,
   type PackageBinding, type PackageConsentCard, type PackageConsentRequest, type PackageKnownSecrets, type PackageSecretPort, type PackageSecretSnapshot, type WorkerPackagePorts } from '#engine/core/worker-packages/index.js';
+export { WorkerRestartAuthority } from '#engine/core/run-progression/index.js';

@@ -6,11 +6,13 @@ import { CURRENT_LEDGER_VERSION, ledgerTransaction, openSqliteLedger, openSqlite
 /** Uses the shared ledger; callers may supply the current reservation transaction's connection. */
 export class SqliteApprovalStore implements ApprovalStore {
   constructor(private readonly db: DatabaseSync, private readonly committed?: (record: ApprovalRecord, kind: 'create' | 'supersede' | 'transition') => void) {}
+  private restart?: (db: DatabaseSync, record: ApprovalRecord) => void;
+  onWorkerRestart(action: (db: DatabaseSync, record: ApprovalRecord) => void) { this.restart = action; }
   private decode(input: unknown): ApprovalRecord {
     try { return approvalRecordSchema.parse(JSON.parse(String(input))); } catch { throw new ApprovalError('APPROVAL_INTEGRITY'); }
   }
   private transaction<T>(fn: () => T): T {
-    return ledgerTransaction(this.db, fn, { failure: error => error });
+    return ledgerTransaction(this.db, fn, { join: true, failure: error => error });
   }
   private event(record: ApprovalRecord) {
     this.db.prepare('INSERT INTO approval_outbox(scope_id,approval_id,revision,snapshot) VALUES(?,?,?,?)')
@@ -33,7 +35,7 @@ export class SqliteApprovalStore implements ApprovalStore {
     return record;
   }
   /** The current record of a digest-keyed subject (tool call or operation): one current row per (scope, kind, digest) by the v38/v40/v48 indexes. */
-  private findByDigest(kind: 'agent-tool-call' | 'operation' | 'config-change' | 'run-create', scopeId: string, actionDigest: string) {
+  private findByDigest(kind: 'agent-tool-call' | 'operation' | 'config-change' | 'run-create' | 'worker-restart', scopeId: string, actionDigest: string) {
     const row = this.db.prepare('SELECT approval_id FROM approvals WHERE scope_id=? AND subject_kind=? AND action_digest=? AND current=1')
       .get(scopeId, kind, actionDigest);
     if (!row) return null;
@@ -155,6 +157,10 @@ export class SqliteApprovalStore implements ApprovalStore {
       if (updated.changes !== 1) throw new ApprovalError('APPROVAL_CONFLICT');
       if (receipt) this.db.prepare('INSERT INTO approval_receipts(scope_id,command_id,operation,fingerprint,snapshot) VALUES(?,?,?,?,?)')
         .run(receipt.scopeId, receipt.commandId, receipt.operation ?? 'decide', receipt.fingerprint, JSON.stringify(next));
+      if (next.request.schemaVersion === 4 && next.status === 'decided') {
+        if (!receipt || !this.restart) throw new ApprovalError('APPROVAL_CONFLICT');
+        this.restart(this.db, next);
+      }
       this.event(next); fresh = true; return { record: next, commit: 'fresh' as const };
     });
     if (fresh) this.committed?.(result.record, 'transition');

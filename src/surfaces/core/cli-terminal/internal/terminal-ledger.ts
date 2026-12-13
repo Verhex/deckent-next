@@ -28,7 +28,7 @@ function approvalDeciderLabel(record: ApprovalRecord, locale?: Locale): string {
 }
 function approvalView(record: ApprovalRecord, locale?: Locale): WorklineApproval {
   const { request } = record, subject = approvalSubject(request), facts = approvalFacts(request), worker = readWorkerToolCard(request);
-  return Object.freeze({ approvalId: request.approvalId, runId: subject.kind === 'task' || subject.kind === 'run-create' ? subject.runId : '-', taskId: subject.kind === 'task' ? subject.taskId : '-', summary: request.summary,
+  return Object.freeze({ approvalId: request.approvalId, runId: subject.kind === 'worker-restart' ? subject.source.runId : subject.kind === 'task' || subject.kind === 'run-create' ? subject.runId : '-', taskId: subject.kind === 'worker-restart' ? subject.source.taskId : subject.kind === 'task' ? subject.taskId : '-', summary: request.summary,
     ...(worker ? { worker: { ...worker, resource: readWorkerToolCard(request.summary)?.resource ?? request.summary } } : {}), requester: request.requester.id, revision: record.revision, status: record.status, decision: record.decision?.decision ?? null, expiresAt: request.expiresAt,
     risk: riskWord(facts?.risk ?? null), undo: undoWord(facts?.reversibility ?? null), ...(facts ? { requiredAssurance: facts.requiredAssurance } : {}),
     ...(record.decision ? { deciderLabel: approvalDeciderLabel(record, locale) } : {}),
@@ -171,6 +171,7 @@ export function createWorklineLedgerPorts(input: {
           : { schemaVersion: 1, commandId, scopeId, runId, action, expectedRevision });
         const result = await applyRunLifecycle(root, command, options, ...(binding === undefined ? [] : [binding])), run = result?.lifecycle.run;
         const params = { run: shortId(runId), command: commandId, revision: run?.revision ?? '—', state: run ? runStateWord(run.state, locale) : '—' };
+        if (action === 'resume' && run?.workerApprovalWaits?.some(w => w.status === 'awaiting-decision' && w.renewalId)) params.state = t('approval.restart.pending', {}, locale);
         return action === 'hold' ? t('terminal.runControl.result.hold', params, locale)
           : action === 'resume' ? t('terminal.runControl.result.resume', params, locale) : t('terminal.runControl.result.close', params, locale);
       },
