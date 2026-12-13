@@ -77,6 +77,15 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async listForeignProgressionScopes(query: Parameters<SqliteRunProgression['listForeignProgressionScopes']>[0]) { return new SqliteRunProgression(this.db).listForeignProgressionScopes(query); }
   async listRunLifecycleDue(query: ProgressionQuery & { readonly now: number }) { return new SqliteRunProgression(this.db).listRunLifecycleDue(query); }
   async hasTaskEvaluation(identity: unknown, revision: number) { return new SqliteRunProgression(this.db).hasTaskEvaluation(identity, revision); }
+  /** The reservation command may contain a trimmed suffix. Only the recorded bindings prove admission. */
+  reservationTime(identity: AttemptIdentity): number | null {
+    const row = this.db.prepare(`SELECT json_extract(command,'$.now') AS stamp FROM run_receipts
+      WHERE scope_id=? AND json_extract(command,'$.action')='reserve-run-tasks' AND json_extract(command,'$.runId')=?
+      AND EXISTS (SELECT 1 FROM json_each(command,'$.identities') WHERE json_extract(value,'$.attemptId')=?)
+      AND EXISTS (SELECT 1 FROM json_each(snapshot,'$.bindings') WHERE json_extract(value,'$.identity.attemptId')=?)
+      ORDER BY rowid DESC LIMIT 1`).get(identity.scopeId, identity.runId, identity.attemptId, identity.attemptId);
+    return typeof row?.stamp === 'number' && Number.isSafeInteger(row.stamp) && row.stamp >= 0 ? row.stamp : null;
+  }
   async loadRunReceipt(scopeId: string, commandId: string) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).loadRunReceipt(scopeId, commandId); }
   async retainDispatchContainer(...args: Parameters<SqliteDispatchJournal['retainDispatchContainer']>) { return new SqliteDispatchJournal(this.db).retainDispatchContainer(...args); }
   async retainDispatchWorker(...args: Parameters<SqliteDispatchJournal['retainDispatchWorker']>) { return new SqliteDispatchJournal(this.db).retainDispatchWorker(...args); }

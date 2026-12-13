@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
+import { workerCheckGuidance } from '#surfaces/core/recovery-text/index.js';
+import { readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
@@ -12,13 +13,14 @@ import { systemSummaryEntry } from './system-summary.js';
 export function runParkText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
+  const guidance = workerCheckGuidance(run, params.run, locale), diagnosis = guidance && readFailureReasonText(guidance.code, locale);
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNextChat', params, locale)
-    : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
+    : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report)] : []));
   // A5 #14: a worker call this terminal denied is named with the park; it never ran.
   const refusals = denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, locale));
-  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...refusals, ...causes, next].join('\n');
+  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...(diagnosis ? [diagnosis] : []), ...refusals, ...causes, next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 /** `cards`: this terminal opens an awaiting delivery's card by itself (F-W3), so the line points at that card instead of /deliver. */

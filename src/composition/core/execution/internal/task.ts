@@ -25,9 +25,11 @@ type NativeCliWorkerOptions = ConfigLoadOptions & { nativeCliWorker?: Readonly<{
   readonly nativeResourceServiceUnit?: string };
 /** E1: park refusals meaning another transition already holds, ended or changed the Run (the timed-out refusal then stays the error). */
 const HELD_PARK_SUPERSEDED: ReadonlySet<string> = new Set(['RUN_PARKED', 'RUN_TERMINAL', 'RUN_STORE_CONFLICT']);
-async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentity, layout: ProductLayout, store: Pick<SqliteAttemptStore, 'loadRun'>,
-  options: ConfigLoadOptions, reason: string, legacy: boolean) {
-  const current = await store.loadRun(identity.scopeId, identity.runId);
+async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentity, layout: ProductLayout, store: Pick<SqliteAttemptStore, 'loadRun' | 'reservationTime'>,
+  options: ConfigLoadOptions, reason: string, legacy: boolean, waitMs?: number) {
+  // Only a pre-dispatch lock wait may defer to the next service turn. Missing or future evidence never extends the window.
+  const since = waitMs === undefined ? null : store.reservationTime(identity), age = since === null ? -1 : Date.now() - since;
+  const current = waitMs !== undefined && age >= 0 && age < waitMs ? null : await store.loadRun(identity.scopeId, identity.runId);
   if (current?.state.kind === 'running' && !current.cancelRequested) await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1,
     scopeId: identity.scopeId, runId: identity.runId, commandId: randomUUID(), expectedRevision: current.revision, failureCode: reason }, options)
     .catch((failure: unknown) => { if (!HELD_PARK_SUPERSEDED.has(queryFailure(failure).code)) throw failure; });
@@ -91,7 +93,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
           reopenAttemptPackage(packagePorts, scope, identity, dependencies, selected, scannedPackages, 'environment', args[3].sealedNodeModules?.validate, () => configuredPorts.checkEnvironment!(...args)) } : {}),
       } : configuredPorts;
       const docker = native ? null : resolveDockerTaskProfile(selected), profile = native ?? docker!, relayed = profile.siwcWorker && profile.nativeSubscription;
-      const waiting = (reason: string) => nativeWorkerWaiting(projectRoot, identity, layout, store, options, reason, !native);
+      const waiting = (reason: string, waitMs?: number) => nativeWorkerWaiting(projectRoot, identity, layout, store, options, reason, !native, waitMs);
       // Existing dispatch replay above is deliberately outside the new-dispatch retirement/readiness gates.
       if (!native && !relayed && nativeProjectionDispatch(profile.nativeSubscription, options.nativeCliWorker?.projectionRetired === true) === 'retired') return await waiting('NATIVE_PROJECTION_RETIRED');
       // Owner 2026-11-08: an admitted Docker subscription profile parks typed before any login read, workspace or container when its CLI has no
@@ -100,7 +102,8 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const dockerRefusal = !native && !relayed && profile.nativeSubscription ? nativeDockerSubscriptionRefusal(profile.nativeSubscription.provider, runPrincipal) : null;
       if (dockerRefusal) return await waiting(dockerRefusal);
       const backend = native ? prepareNativeWorkerBackend() : prepareDockerWorkerBackend();
-      const backendRefusal = await backend.prepare(); if (backendRefusal) return await waiting(backendRefusal);
+      const backendRefusal = await backend.prepare(); if (backendRefusal) return await waiting(backendRefusal,
+        backendRefusal === 'NATIVE_WORKER_PREPARATION_BUSY' ? native?.entry.headless.limits.preflightTimeoutMs : undefined);
       // U9-7: a relay worker passes the launch gate before any workspace, probe, connection or container; held/unprovable is a typed refusal, never another route.
       if (profile.siwcWorker) assertSiwcWorkerLaunchable({ platform: process.platform, imageCodexVersion: relayed ? relayed.preflight?.cliVersion ?? null : null });
       if (profile.options.outputFiles && profile.options.outputFiles.maxBytes > config.artifacts.maxBytes) throw new DispatchError('DISPATCH_ARTIFACT_REQUIRED');
@@ -263,7 +266,8 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       // Worker-reported events (redacted in the container, validated by the gateway) project live next to the other sidecars.
       events = profile.nativeSubscription && !relayed ? await openWorkerEventSink(dirname(lease.workspace)).catch(() => null) : undefined;
       const preparedBackend = await backend.open();
-      if ('reason' in preparedBackend) return await waiting(preparedBackend.reason);
+      if ('reason' in preparedBackend) return await waiting(preparedBackend.reason,
+        preparedBackend.reason === 'NATIVE_WORKER_VERIFICATION_WAIT' ? native?.options.deadlineMs : undefined);
       const { supervisor } = preparedBackend;
       app = new DispatchApplication(store, supervisor, verifier, authorization, principal.id, artifacts, Date.now, configuredResourceCollector(config, layout));
       for (const { source } of start.declarations) await authorization.authorizeIdentity('read-output', source, principal);

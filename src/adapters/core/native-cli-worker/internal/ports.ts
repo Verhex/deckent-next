@@ -8,7 +8,7 @@ import type { NativeCliWorkerBinding } from './profile.js';
 import type { ProcessMeasurement } from '#adapters/core/process-runner/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type NativeCliWorkerWaitReason = HeadlessDiagnosticIdentifier | 'NATIVE_PROJECTION_RETIRED' | 'NATIVE_WORKER_F08_REQUIRED' | 'NATIVE_WORKER_CAPACITY_WAIT'
-  | 'NATIVE_WORKER_VERIFICATION_WAIT' | 'NATIVE_WORKER_F08_INVALID' | 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' | 'NATIVE_WORKER_PLUGIN_UNEXPECTED'
+  | 'NATIVE_WORKER_PREPARATION_BUSY' | 'NATIVE_WORKER_VERIFICATION_WAIT' | 'NATIVE_WORKER_F08_INVALID' | 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' | 'NATIVE_WORKER_PLUGIN_UNEXPECTED'
   | 'NATIVE_AGENT_CAPABILITY_UNSEALED' | 'NATIVE_AGENT_ENVIRONMENT_REFUSED' | 'NATIVE_AGENT_CLI_UNAVAILABLE'
   | 'NATIVE_AGENT_LOGIN_REQUIRED' | 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' | 'NATIVE_AGENT_PLUGIN_UNEXPECTED' | 'NATIVE_AGENT_BRIDGE_UNAVAILABLE';
 export type NativeCliWorkerReadiness = Readonly<{ state: 'ready'; execution: NativeAgentExecution; verification?: true } | { state: 'waiting'; reason: NativeCliWorkerWaitReason }>;

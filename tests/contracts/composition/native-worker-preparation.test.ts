@@ -110,14 +110,14 @@ it('K26: concurrent preparation shares one binding claim; a live holder is never
     const started = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
     const preflight = vi.spyOn(adapters, 'preflightNativeAgent').mockImplementation(async () => { entered(); await held; throw { code: 'HEADLESS_CLI_UNAVAILABLE' }; });
     const first = h.runtime.prepare!(h.profile); await started;
-    expect(await h.runtime.prepare!(h.profile)).toBe('NATIVE_AGENT_CAPABILITY_UNSEALED');
+    expect(await h.runtime.prepare!(h.profile)).toBe('NATIVE_WORKER_PREPARATION_BUSY');
     release(); expect(await first).toBe('NATIVE_AGENT_CLI_UNAVAILABLE'); expect(preflight).toHaveBeenCalledTimes(1);
     const child = spawn(process.execPath, ['-e', 'require(process.argv[1]).lockFile(process.argv[2]); process.send("held"); setInterval(() => {}, 1000);',
       resolve('src/adapters/core/local-runtime-socket/native/build/Release/peer_credentials.node'), join(h.stateDir, `worker-preflight-${h.query.profileDigest}.json.lock`)],
     { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: {} });
     try {
       await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('lock holder exited before ready'); })]);
-      expect(await h.runtime.prepare!(h.profile)).toBe('NATIVE_AGENT_CAPABILITY_UNSEALED'); expect(preflight).toHaveBeenCalledTimes(1);
+      expect(await h.runtime.prepare!(h.profile)).toBe('NATIVE_WORKER_PREPARATION_BUSY'); expect(preflight).toHaveBeenCalledTimes(1);
       const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
       expect(await h.runtime.prepare!(h.profile)).toBe('NATIVE_AGENT_CLI_UNAVAILABLE'); expect(preflight).toHaveBeenCalledTimes(2);
     } finally { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited; } }

@@ -22,6 +22,14 @@ export function runProgressionWord(input: RunProgressionDiagnostic | undefined, 
   return input.state === 'eligible' ? t('run.progression.eligible', {}, locale) : t('run.progression.suspended', {}, locale);
 }
 const commandArgument = (value: string) => /^[A-Za-z0-9._/:@%+=,-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+/** The diagnosis survives a missing dispatch observation. Only a proven pre-dispatch wait suggests resume. */
+export function workerCheckGuidance(run: RunView, shown: string, locale: Locale) {
+  if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed') return undefined;
+  const code = run.state.failureCode;
+  if (code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT') return undefined;
+  return { code, resume: !run.cancellationRequested && run.pool?.activeDispatch === false
+    ? t('run.control.workerCheckResume', { scope: commandArgument(run.scopeId), run: commandArgument(shown) }, locale) : undefined };
+}
 export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested'>>, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
   // The service gives a diagnosis only for a Run under its automatic progression (an AI actor's intent); none given is no claim, never "unavailable".
   if (run.state?.kind === 'terminal' || run.cancellationRequested || input === undefined) return [];

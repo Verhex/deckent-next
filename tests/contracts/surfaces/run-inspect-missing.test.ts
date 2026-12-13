@@ -45,10 +45,21 @@ it('still prints an existing Run with exit 0; a dependency-failed Run names the 
   // B3/246a: parked after a progression failure while its task is still active and counted by the pool: the attempt's outcome is unknown; the step
   // is the person's run cancel, which frees the slot only once the worker is proven ended (never "inspect again"); nothing is retried.
   const held = { ...failed, state: { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 1, deadline: 2 },
-    tasks: [{ ...failed.tasks[0], phase: 'active' }], pool: { poolId: 'workers', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } };
+    tasks: [{ ...failed.tasks[0], phase: 'active' }], pool: { activeDispatch: true, poolId: 'workers', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } };
   const heldEn = renderRunInspect({ run: held } as never, 'en', false), heldTr = renderRunInspect({ run: held } as never, 'tr', false);
   expect(heldEn).toContain("The attempt's outcome is unknown and it keeps a pool slot. `deckent run cancel --scope s --id 9c7f9e72` frees the slot once deckent proves the worker has ended; the outcome stays unknown and nothing is retried.");
   expect(heldTr).toContain('deckent işçinin bittiğini kanıtladığında yeri boşaltır'); expect(heldEn).not.toMatch(/Inspect again|service diagnosis/u);
+  for (const locale of ['en', 'tr'] as const) for (const [failureCode, enText, trText] of [
+    ['NATIVE_WORKER_PREPARATION_BUSY', 'Another worker held the preparation lock', 'hazırlık kilidi başka bir işçideydi'],
+    ['NATIVE_AGENT_CAPABILITY_UNSEALED', 'Current verification for agent execution', 'ajan yürütmesinin güncel doğrulaması'],
+    ['NATIVE_WORKER_VERIFICATION_WAIT', 'Another verification Attempt', 'başka bir doğrulama denemesi'],
+  ] as const) {
+    const reserved = { ...held, state: { ...held.state, failureCode }, pool: { ...held.pool, activeDispatch: false } };
+    const text = renderRunInspect({ run: reserved } as never, locale, false);
+    expect(text).toContain(locale === 'en' ? enText : trText);
+    expect(text).toContain('deckent run resume --scope s --id 9c7f9e72');
+    expect(text).not.toMatch(/keeps a pool slot|işçinin bittiğini kanıtladığında|specific cause|kesin nedeni/u);
+  }
   // 246a: once released on the proof, the cancellation and task lines say so and the outcome stays unknown; nothing says "not confirmed" or
   // "stays held" any more. A cancel that freed nothing (an older Run without a proof) keeps the held line.
   const released = renderRunInspect({ run: { ...held, cancellationRequested: true, tasks: [{ ...held.tasks[0], phase: 'reconciling', unresolvedEffects: true, custodyDisposition: 'released' }],

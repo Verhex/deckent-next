@@ -9,12 +9,12 @@ export async function prepareNativeWorkerObservation(ports: {
   read(diagnose: (error: DeckentError) => void): Promise<unknown | null | undefined>;
   claim: NativeWorkerEvidenceFile['claim'];
   preflight(): Promise<unknown>;
-}): Promise<NativeAgentReadinessReason | HeadlessDiagnosticIdentifier | null> {
+}): Promise<NativeAgentReadinessReason | 'NATIVE_WORKER_PREPARATION_BUSY' | HeadlessDiagnosticIdentifier | null> {
   let observed: HeadlessDiagnosticIdentifier | undefined;
   try {
     if (await ports.read(error => { observed = headlessDiagnosticIdentifier(error.code, error.params ?? {}); })) return null;
     const claim = await ports.claim();
-    if (!claim) return observed ?? 'NATIVE_AGENT_CAPABILITY_UNSEALED';
+    if (!claim) return observed ?? 'NATIVE_WORKER_PREPARATION_BUSY';
     let failed = false;
     try { if (!await ports.read(() => undefined)) await ports.preflight(); }
     catch (error) { failed = true; throw error; }

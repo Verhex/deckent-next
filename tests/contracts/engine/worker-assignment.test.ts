@@ -197,6 +197,13 @@ it('the approval card shows the assigned worker, its effort and the list positio
 it('D2 F1 readiness stays on the first-job kind when another profile is eligible', async () => {
   const { reader } = await catalog({ 's/claude-cli-subscription': [], 's/codex-cli-subscription': ['gpt-6-luna'] });
   const data = registry(); data.kinds[1]!.kind = 'review';
+  const coding = { ...data, kinds: [{ ...data.kinds[1]!, kind: 'coding' }] };
+  const onlyStandard = await catalog({ 's/codex-cli-subscription': ['gpt-6.2-sol'] });
+  const check = (source: ModelCatalogReader, profile = coding.profiles[1]!) => inspectWorkerReadiness(coding as never, [{ profile: profile as never, provider: 'codex' }],
+    source, context(), (value, work, evidence) => compileNativeCodingWorkInput(value, work, undefined, evidence), async (_, model) => model.modelId === 'gpt-6.2-sol', 'coding');
+  expect(await check(onlyStandard.reader)).toMatchObject({ ready: false, code: 'WORKER_MODEL_CLI_TOO_OLD' });
+  expect(await check(onlyStandard.reader, template('codex-t', { ...codex, cliVersion: 'codex-cli 0.169.1' }))).toEqual({ ready: true, code: '', cli: [] });
+  expect(await check(reader)).toMatchObject({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE' });
   const readiness = await inspectWorkerReadiness(data as never, data.profiles.map(profile => ({ profile: profile as never, provider: (profile.parameters.invocation as { provider: string }).provider })),
     reader, context(), (value, work, evidence) => compileNativeCodingWorkInput(value, work, undefined, evidence), async () => true, 'coding');
   expect(readiness).toMatchObject({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE' });

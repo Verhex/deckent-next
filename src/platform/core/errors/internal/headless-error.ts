@@ -9,7 +9,7 @@ import { ErrorRegistry } from './registry.js';
  * provider's credits-required refusal (worker result, Brain planning), and its sentence names the recorded request. */
 const FAILURE_REASON_SENTENCES: ReadonlySet<string> = new Set(['NATIVE_CLI_WORKER_UNAVAILABLE', 'NATIVE_WORKER_DEADLINE_REACHED',
   'NATIVE_WORKER_EFFECTS_UNKNOWN', 'NATIVE_WORKER_NOT_STARTED', 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED',
-  'HEADLESS_CREDITS_REQUIRED']);
+  'NATIVE_AGENT_CAPABILITY_UNSEALED', 'NATIVE_WORKER_PREPARATION_BUSY', 'NATIVE_WORKER_VERIFICATION_WAIT', 'HEADLESS_CREDITS_REQUIRED']);
 /** A recorded failure identifier in words: an encoded diagnostic; an allowlisted code's sentence; any other registered code as the recorded code
  * whose cause was not determined; undefined for an unregistered value. */
 export function readFailureReasonText(value: string, locale: Locale): string | undefined {

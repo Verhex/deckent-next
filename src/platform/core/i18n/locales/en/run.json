@@ -490,6 +490,7 @@
   "run.sessionCapacity.proposalNextStep": "Try the proposal again after capacity becomes available.",
   "run.sessionCapacity.approvalNextStep": "Answer the same card again if it is still valid; if it expired, propose again.",
   "run.control.noActionInState": "Run {run} is {state}. No action was sent.",
+  "run.control.workerCheckResume": "Once the worker check is available, resume with `deckent run resume --scope {scope} --id {run}`.",
   "run.control.heldUnknown": "The attempt's outcome is unknown and it keeps a pool slot. `deckent run cancel --scope {scope} --id {run}` frees the slot once deckent proves the worker has ended; the outcome stays unknown and nothing is retried. A Run started before this version keeps its slot.",
   "run.control.unknownAttemptShort": "attempt outcome unknown; it keeps a pool slot",
   "run.control.releasedUnknownShort": "attempt outcome unknown; slot freed",
