@@ -94,6 +94,7 @@ export const failedGatewayDirectoryRemoval = (error: DeckentError): boolean => g
 
 export async function openNativeEgressGateway(input: { readonly provider: NativeSubscription['provider']; readonly directory: string;
   readonly mcp?: { readonly sentinelHost: string; readonly path: string; readonly maxConnections: number; readonly progressIntervalMs: number;
+    readonly observeStatistics?: (sample: () => Readonly<{ requests: number; refused: number }>) => void;
     readonly handle: (request: IncomingMessage, response: ServerResponse, count: (bytes: number) => boolean) => Promise<void>;
     readonly close: () => Promise<void> } }) {
   const spec = nativeProviderSpec(input.provider), limits = catalog.limits;
@@ -103,6 +104,7 @@ export async function openNativeEgressGateway(input: { readonly provider: Native
   const socketPath = join(directory, 'gateway.sock');
   let closed = false, transferred = 0, mcpActive = 0;
   const mcpStatistics = { requests: 0, refused: 0 };
+  input.mcp?.observeStatistics?.(() => ({ ...mcpStatistics }));
   const sockets = new Set<Socket>(), statistics = { connected: 0, rejected: 0, bytes: 0 }, refused = refusedHosts(limits.refusedHostsMax);
   const reject = (target?: string, reason: HeadlessEgressReason = 'unknown') => { statistics.rejected++; refused.add(target, reason); };
   const count = (bytes: number) => { transferred += bytes; statistics.bytes = transferred; return transferred <= limits.trafficBytes; };

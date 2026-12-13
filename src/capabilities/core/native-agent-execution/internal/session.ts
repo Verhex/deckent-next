@@ -9,6 +9,7 @@ export const toolSessionSchema = z.strictObject({ schemaVersion: z.literal(1), t
   tools: z.array(agentToolSpecSchema).readonly().refine(tools => new Set(tools.map(tool => tool.name)).size === tools.length
     && !tools.some(tool => tool.name === 'decide_approval')),
   approvalTtlMs: positive,
+  readToolTimeoutMs: positive.optional(),
 }).readonly();
 export type ToolSession = z.infer<typeof toolSessionSchema>;
 /** Claude _meta["claudecode/toolUseId"] matches tool_use.id. Codex _meta ids do NOT match JSONL item.id (A0-4). */
@@ -33,6 +34,7 @@ export type ToolSessionClosure = Readonly<{ turnId: string; generation: number; 
 /** K1 owns call authorization/execution/settlement. K2/K3 and K4 only transport proposals and these results. */
 export interface ToolSessionPort {
   readonly session: ToolSession;
+  readApprovalStarted?(callId: string): boolean;
   /** Consult the session's current planning fence immediately before releasing a tool result. */
   checkResultDelivery?(call: AgentToolCall): boolean;
   /** Producer-owned terminal cause, independent of the model's final answer. Not accepted from wire input. */

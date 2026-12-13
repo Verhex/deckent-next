@@ -8,6 +8,9 @@ import { nativeAgentBridgeSchema, nativeAgentCorrelationMeta, nativeAgentCorrela
 import { headlessDiagnostic, isCodedError, PACKAGE_VERSION, DeckentJsonSchemaValidator, combineKnownSecrets, redactForRecord, snapshotKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { bridgeBody, bridgeResponse, refuseBridge, type BridgeDelivery } from './http.js';
 
+type Trace = (event: { callId: string; name: string; atMs: number; phase: 'received' | 'started' | 'settled';
+  durationMs?: number; outcome?: 'ok' | 'error' | 'timeout' | 'cancelled' }) => void;
+type RecordCall = (call: AgentToolCall, phase: Parameters<Trace>[0]['phase'], end?: Pick<Parameters<Trace>[0], 'outcome' | 'durationMs'>) => void;
 export interface NativeToolBridgeLimits {
   readonly idleMs: number;
   readonly maxConnections: number;
@@ -17,6 +20,7 @@ export interface NativeToolBridgeLimits {
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface NativeToolBridgeOptions {
   /** Composition supplies K1's AI/MCP session, never a human application port. */
   readonly port: ToolSessionPort;
+  readonly trace?: Trace;
   readonly bridge: NativeAgentBridge;
   readonly limits: NativeToolBridgeLimits;
   readonly correlationKind: NativeAgentCorrelation['kind'];
@@ -29,11 +33,40 @@ const object = (value: unknown): Record<string, unknown> => value !== null && ty
 // Node timers use a signed 32-bit delay. Refuse overflow rather than silently turning a long approval wait into 1 ms.
 const nodeDelaySchema = z.number().int().positive().max(2_147_483_647);
 
+// A policy can require approval even for a read. Only the host approval path can select the longer wait.
+async function timedProposal(session: ToolSessionPort['session'], port: ToolSessionPort, call: AgentToolCall, lifetime: AbortSignal, signal: AbortSignal,
+  received: number, record: RecordCall,
+  cancelled: (code: string) => CallToolResult, run: (signal: AbortSignal) => Promise<CallToolResult>, unknown: () => CallToolResult) {
+  const { tools, readToolTimeoutMs, approvalTtlMs } = session;
+  const readMs = tools.some(tool => tool.name === call.name && tool.toolClass === 'read') ? readToolTimeoutMs : undefined;
+  const deadline = new AbortController(), combined = AbortSignal.any([lifetime, signal, deadline.signal]);
+  let settle!: (value: CallToolResult) => void;
+  const waiting = new Promise<CallToolResult>(resolve => { settle = resolve; });
+  let readTimeout = false;
+  const abort = () => settle(cancelled(readTimeout ? 'NATIVE_BRIDGE_READ_TIMEOUT' : 'NATIVE_BRIDGE_CANCELLED'));
+  const expire = () => deadline.abort(new DOMException('Timeout', 'TimeoutError'));
+  const approval = setTimeout(() => { if (!readMs || port.readApprovalStarted?.(call.id)) expire(); }, approvalTtlMs);
+  const read = readMs && setTimeout(() => {
+    if (!port.readApprovalStarted?.(call.id)) { readTimeout = true; expire(); }
+    else if (readMs >= approvalTtlMs) expire();
+  }, readMs);
+  combined.addEventListener('abort', abort, { once: true });
+  try {
+    if (combined.aborted) abort();
+    else { record(call, 'started'); void run(combined).then(settle, () => settle(unknown())); }
+    const answer = await waiting;
+    record(call, 'settled', { durationMs: Math.max(0, Date.now() - received),
+      outcome: deadline.signal.aborted ? 'timeout' : combined.aborted ? 'cancelled' : answer.isError ? 'error' : 'ok' });
+    return answer;
+  } finally { clearTimeout(approval); if (read) clearTimeout(read); combined.removeEventListener('abort', abort); }
+}
+
 /** One host-side facade per generation. No listener or process is created inside the CLI realm. */
 export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
   const bridge = nativeAgentBridgeSchema.parse(input.bridge), session = toolSessionSchema.parse(input.port.session), limits = input.limits;
   if ([limits.idleMs, limits.maxConnections, limits.replayMaxEntries, limits.replayMaxBytes].some(value => !Number.isSafeInteger(value) || value <= 0)
-    || limits.idleMs <= 1 || limits.replayMaxBytes < bridge.frameMaxBytes || !nodeDelaySchema.safeParse(session.approvalTtlMs).success) throw new Error('NATIVE_BRIDGE_LIMITS_INVALID');
+    || limits.idleMs <= 1 || limits.replayMaxBytes < bridge.frameMaxBytes || !nodeDelaySchema.safeParse(session.approvalTtlMs).success
+    || !nodeDelaySchema.optional().safeParse(session.readToolTimeoutMs).success) throw new Error('NATIVE_BRIDGE_LIMITS_INVALID');
   const { Server, WebStandardStreamableHTTPServerTransport } = await import('@modelcontextprotocol/server');
   const turnToken = `~${randomBytes(32).toString('base64url')}`, tokenHeader = bridge.tokenValueTemplate.replace('{turnToken}', turnToken); // '~' head (RFC 6750 b64token): a field ending in a known-secret prefix is masked, and ordinary text practically never ends in '~'
   const tokenDigest = digest(tokenHeader), known = snapshotKnownSecrets([{ name: bridge.tokenEnvName, value: turnToken }]);
@@ -46,6 +79,11 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
   const server = new Server({ name: bridge.serverName, version: PACKAGE_VERSION }, { capabilities: { tools: {} }, jsonSchemaValidator: new DeckentJsonSchemaValidator() });
   // KG8 P12/P13: the turn token's one snapshot and one combined projection (the configured snapshot plus the token); callers reuse both.
   const projected = input.knownSecrets ? combineKnownSecrets(input.knownSecrets, known) : known, safe = (value: string) => redactForRecord(value, projected);
+  let trace = input.trace;
+  let sample: (() => Readonly<{ requests: number; refused: number }>) | undefined;
+  const record: RecordCall = (call, phase, end = {}) => {
+    try { trace?.({ name: call.name, callId: call.id, atMs: Date.now(), phase, ...end }); } catch { /* observation only */ }
+  };
   const envelope = (deckentCallId: string, code: string) => ({ schemaVersion: 1 as const, turnId: session.turnId, generation: session.generation,
     deckentCallId, outcome: { status: 'error' as const, text: code } });
   const result = (value: unknown, isError: boolean): CallToolResult => ({ content: [{ type: 'text', text: safe(JSON.stringify(value)) }], isError });
@@ -78,7 +116,9 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
     }
     // Reserve before awaiting K1; duplicates share this promise even during approval. No eviction permits a second effect.
     replayBytes += bridge.frameMaxBytes;
-    const pending = Promise.resolve().then(() => propose(call.data, correlation.data, context.mcpReq.signal));
+    const received = Date.now();
+    record(call.data, 'received');
+    const pending = Promise.resolve().then(() => propose(call.data, correlation.data, context.mcpReq.signal, received));
     replay.set(key, { digest: fingerprint, deckentCallId: call.data.id, result: pending });
     // The SDK suppresses a cancelled request's response; explicitly end its SSE instead of keeping it alive forever.
     // Only the original stream may publish delivery proof. Replays share its result, including after a disconnect.
@@ -121,12 +161,10 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
       return value;
     } finally { signal.removeEventListener('abort', cancelled); }
   }
-  async function propose(call: AgentToolCall, correlation: NativeAgentCorrelation, signal: AbortSignal): Promise<CallToolResult> {
-    const deadline = AbortSignal.timeout(session.approvalTtlMs), combined = AbortSignal.any([lifetime.signal, signal, deadline]);
-    if (combined.aborted) return failure(call.id, 'NATIVE_BRIDGE_CANCELLED', 'cancelled');
-    let onAbort = () => {};
-    const aborted = new Promise<CallToolResult>(resolve => { onAbort = () => resolve(failure(call.id, 'NATIVE_BRIDGE_CANCELLED', 'cancelled')); combined.addEventListener('abort', onAbort, { once: true }); });
-    const executed = Promise.resolve().then(() => input.port.propose(call, correlation, combined)).then(value => {
+  async function propose(call: AgentToolCall, correlation: NativeAgentCorrelation, signal: AbortSignal, received: number): Promise<CallToolResult> {
+    return timedProposal(session, input.port, call, lifetime.signal, signal, received, record,
+      code => failure(call.id, code, 'cancelled'), async combined => {
+      const value = await input.port.propose(call, correlation, combined);
       const parsed = nativeAgentToolResultSchema.safeParse(value);
       if (!parsed.success || parsed.data.turnId !== session.turnId || parsed.data.generation !== session.generation || parsed.data.deckentCallId !== call.id) return failure(call.id, 'NATIVE_BRIDGE_RESULT_INVALID', 'session');
       const answer = result(parsed.data, parsed.data.outcome.status === 'error');
@@ -134,8 +172,6 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
       if ('callId' in correlation && input.port.selected && parsed.data.outcome.status === 'error') candidates.set(answer, { host: value, signal: combined, suppressed: false });
       return answer;
     }, () => failure(call.id, 'NATIVE_BRIDGE_RESULT_UNKNOWN', 'uncertain'));
-    try { return await Promise.race([executed, aborted]); }
-    finally { combined.removeEventListener('abort', onAbort); }
   }
   const close = () => {
     if (closing) return closing;
@@ -192,6 +228,8 @@ export async function createNativeToolBridge(input: NativeToolBridgeOptions) {
     finally { active--; responses.delete(response); if (rpcKey !== undefined) inFlight.delete(rpcKey); }
   }
   return Object.freeze({ sentinelHost: bridge.sentinelHost, path: bridge.path, maxConnections: limits.maxConnections, url,
+    observeStatistics(read: NonNullable<typeof sample>) { sample = read; }, mcpStatistics: () => sample?.(),
+    observeCalls(listener: Trace) { trace = listener; },
     get replayLimitReached() { return replayLimitReached; },
     toJSON: () => ({ url, turnId: session.turnId, generation: session.generation }),
     /** Only put these into the private Claude MCP file or the explicitly built Codex environment. Never log this object. */

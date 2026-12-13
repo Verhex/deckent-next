@@ -177,6 +177,7 @@ export const CONFIG_VALUE_CHOICES: Readonly<Record<string, ConfigChoiceDeclarati
   'runRuntime.quotaRecovery.maxWaitMs': { kind: 'numeric', unit: 'ms', step: 3600000, presets: [3600000, 18000000, 86400000, 604800000] },
   'runRuntime.quotaRecovery.maxRewaits': { kind: 'numeric', unit: 'count', step: 1, presets: [0, 1, 3, 5] },
   'runRuntime.quotaRecovery.maxResumes': { kind: 'numeric', unit: 'count', step: 1, presets: [0, 1, 2, 3, 5] },
+  'runRuntime.readToolTimeoutMs': { kind: 'numeric', unit: 'ms', step: 1000, presets: [30000, 60000, 120000, 240000] },
   'runRuntime.stallRecovery.schemaVersion': { kind: 'schema' },
   'runRuntime.stallRecovery.warnAfterMs': { kind: 'numeric', unit: 'ms', step: 60000, presets: [60000, 180000, 300000, 600000] },
   'runRuntime.stallRecovery.stopAfterMs': { kind: 'numeric', unit: 'ms', step: 60000, presets: [600000, 900000, 1800000, 3600000] },

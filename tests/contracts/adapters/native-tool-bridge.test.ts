@@ -45,11 +45,14 @@ async function fixture(over: Partial<Parameters<typeof createNativeToolBridge>[0
 }
 
 it('routes only the exact sentinel; exposes only session tools and sends correlated proposals through K1', async () => {
-  const f = await fixture(), headers = await f.initialize();
+  const trace = vi.fn(), f = await fixture({ trace }), headers = await f.initialize();
   const list = await f.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { headers });
   expect(jsonMessages(list)[0].result.tools.map((entry: { name: string }) => entry.name)).toEqual(['read_file']);
   const answer = await f.send(rpc(3), { headers }); expect(resultEnvelope(answer)).toMatchObject({ generation: 1, outcome: { text: 'scoped-result' } });
   expect(f.submit).toHaveBeenCalledOnce(); expect(f.submit.mock.calls[0]![1]).toMatchObject({ kind: 'claude-tool-use', toolUseId: 'tool-3' });
+  const id = resultEnvelope(answer).deckentCallId;
+  expect(trace.mock.calls.map(([event]) => event)).toEqual(['received', 'started', 'settled'].map(phase => ({
+    phase, callId: id, name: 'read_file', atMs: expect.any(Number), ...(phase === 'settled' ? { durationMs: expect.any(Number), outcome: 'ok' } : {}) })));
   const forbidden = await f.send(rpc(4, 'decide_approval'), { headers }); expect(resultEnvelope(forbidden).outcome.text).toBe('NATIVE_BRIDGE_TOOL_UNKNOWN');
   expect(jsonMessages(forbidden)[0].result.isError).toBe(true);
   expect(resultEnvelope(forbidden).outcome.status).toBe('error');
@@ -69,6 +72,7 @@ it('authenticates before parsing, rejects second initialize/foreign sessions and
   expect((await f.send(rpc(2), { headers: { 'mcp-session-id': 'foreign' } })).body).toContain('NATIVE_BRIDGE_SESSION_INVALID');
   expect((await f.send(rpc(2), { headers: { ...headers, Origin: 'https://foreign.invalid' } })).body).toContain('NATIVE_BRIDGE_ORIGIN_INVALID');
   expect(f.submit).not.toHaveBeenCalled(); expect(f.gateway.mcpStatistics().refused).toBe(4);
+  expect(f.bridge.mcpStatistics()).toEqual(f.gateway.mcpStatistics());
   expect((await f.send({ ...rpc(2), id: 'x'.repeat(registry.bridge.frameMaxBytes / 2) }, { headers })).status).toBe(400);
 });
 
@@ -353,17 +357,25 @@ it('returns after waiting longer than the configured idle bound with SSE keepali
     schemaVersion: 1, turnId: 'fixture-turn', generation: 1, deckentCallId: call.id, outcome: { status: 'ok', text: 'approved-later' } }; });
   const headers = await f.initialize(), answer = await f.send(rpc(2), { headers });
   expect(answer.body).toMatch(/:/u); expect(resultEnvelope(answer).outcome.text).toBe('approved-later');
+  const guarded = await fixture({ port: { ...f.port, readApprovalStarted: () => true, session: { ...f.port.session, readToolTimeoutMs: 30 } } });
+  expect(resultEnvelope(await guarded.send(rpc(3), { headers: await guarded.initialize() })).outcome.text).toBe('approved-later');
 });
 
 it('cancels waiting K1 calls and closes persistent GET at turn end; stale tokens cannot enter the new generation', async () => {
   let signal: AbortSignal | undefined;
-  const f = await fixture({}, async (_call, _correlation, abort) => { signal = abort; return new Promise(() => undefined); });
+  const trace = vi.fn(), f = await fixture({ trace }, async (_call, _correlation, abort) => { signal = abort; return new Promise(() => undefined); });
   const headers = await f.initialize();
   const stream = httpRequest({ socketPath: f.gateway.socketPath, path: f.bridge.url, method: 'GET', agent: false,
     headers: { host: f.bridge.sentinelHost, accept: 'text/event-stream', Authorization: f.bridge.tokenHeader, ...headers } });
   const streamClosed = new Promise<void>(resolve => { stream.on('response', response => { response.on('data', () => undefined); response.on('close', resolve); response.on('error', () => undefined); }); stream.on('error', () => resolve()); }); stream.end();
   const call = f.send(rpc(2), { headers }).catch(() => null);
   await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce());
+  expect(trace.mock.calls.map(([event]) => event.phase)).toEqual(['received', 'started']);
+  const timed = await fixture({ trace, port: { ...f.port, propose: () => new Promise(() => undefined), session: { ...f.port.session, readToolTimeoutMs: 50 } } });
+  const timeout = await timed.send(rpc(3, tool.name, { path: 'private-value' }), { headers: await timed.initialize() });
+  expect(resultEnvelope(timeout).outcome.text).toBe('NATIVE_BRIDGE_READ_TIMEOUT');
+  expect(JSON.stringify(trace.mock.calls)).not.toContain('private-value');
+  expect(trace.mock.calls.at(-1)![0]).toMatchObject({ phase: 'settled', outcome: 'timeout' });
   expect(await f.bridge.cancel()).toMatchObject({ kind: 'cancelled', effects: 'unknown' });
   expect(signal?.aborted).toBe(true); await call; await streamClosed;
   expect((await f.send(rpc(2), { headers })).status).toBe(403);

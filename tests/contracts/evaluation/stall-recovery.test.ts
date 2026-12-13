@@ -45,15 +45,21 @@ describe('admission freezes the silence policy per watchable task', () => {
   const quiet = { schemaVersion: 2, revision: 'quiet-v1', classes: [{ id: 'quiet', parentClassId: 'small', defaultEffort: 'high', acceptanceProfile: { schemaVersion: 1, version: 1,
     criterionTypes: ['completion'], evidenceTypes: ['verification-result'], rubric: [{ criterionType: 'completion', evidenceTypes: ['verification-result'], weight: 1 }],
     ceilingRules: [], decisionThresholds: { rejectBelow: 0.2, acceptAt: 1 } }, inactivity: { warnAfterMs: 60_000, stopAfterMs: 120_000 } }], bindings: [{ kind: 'fixture', classId: 'quiet' }] };
-  const admit = (deadline: number | null, workClasses?: unknown) => resolveExecutionRegistry(graph, { schemaVersion: 1, revision: 'fixture', ...(workClasses ? { workClasses } : {}),
+  const admit = (deadline: number | null, workClasses?: unknown, installation = policy) => resolveExecutionRegistry(graph, { schemaVersion: 1, revision: 'fixture', ...(workClasses ? { workClasses } : {}),
     profiles: [{ id: 'p', version: 1, adapter: { id: 'test-supervisor', version: 1 }, parameters: { fixture: true } }], kinds: [{ kind: 'fixture', profile: { id: 'p', version: 1 } }],
     evaluators: [{ id: 'test-evaluator', version: 1, implementation: { id: 'test-evaluator', version: 1 } }] },
-  { profile() { return undefined; }, criterion() { return undefined; }, silence: { policy, deadline: () => deadline } }).tasks[0]!.stall;
+  { profile() { return undefined; }, criterion() { return undefined; }, silence: { policy: installation, deadline: () => deadline } }).tasks[0]!.stall;
   it('freezes the installation default only for a profile with a liveness channel whose deadline comes later', () => {
     expect(admit(null)).toBeUndefined();
     expect(admit(1_200_000)).toEqual(policy);
-    // The default never refuses a short-deadline task: that task keeps today's deadline bound alone.
-    expect(admit(600_000)).toBeUndefined();
+    expect(admit(180_000)).toBeUndefined();
+    expect(admit(180_001)).toBeUndefined();
+    expect(admit(300_000)).toEqual({ ...policy, stopAfterMs: 240_000 });
+    expect(admit(600_000)).toEqual({ ...policy, stopAfterMs: 420_000 });
+    const frozen = admit(1_200_000, undefined, { ...policy, stopAfterMs: 3_600_000 });
+    expect(frozen).toEqual({ ...policy, stopAfterMs: 1_020_000 });
+    const watch = inactivityWatch(frozen!, 0), idle = { events: 0, eventsDropped: 0, eventsUnreported: 0, bytes: 0 };
+    expect([179_999, 180_000, 1_019_999, 1_020_000].map(now => watch(now, idle))).toEqual(['active', 'warn', 'warn', 'stop']);
   });
   it('a work class policy overrides warn/stop and is refused typed when it cannot stop before the deadline', () => {
     expect(admit(1_200_000, quiet)).toEqual({ warnAfterMs: 60_000, stopAfterMs: 120_000, maxRetries: 1 });

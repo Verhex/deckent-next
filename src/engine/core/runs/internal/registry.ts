@@ -87,7 +87,7 @@ export function resolveExecutionRegistry(graphInput: unknown, registryInput: unk
     ...(workClassProfiles.length ? { workClassProfiles } : {}), tasks: Object.freeze(tasks), criteria: Object.freeze(criteria) });
 }
 /** R3: a watchable task freezes its work class's silence policy (an explicit class policy that cannot stop before the deadline is refused) or
- * the installation default, which simply does not apply to a profile whose deadline comes first: that task keeps the deadline bound alone. */
+ * the installation default. Reserve up to one warning interval for the stop to take effect before the deadline. */
 function freezeSilencePolicy(task: TaskGraph['tasks'][number], profile: ExecutionProfileDefinition, classes: Parameters<typeof resolveTaskWorkClass>[2], silence: ExecutionRegistryValidation['silence']) {
   const deadline = silence?.deadline(profile) ?? null;
   if (!silence || deadline === null) return undefined;
@@ -96,5 +96,6 @@ function freezeSilencePolicy(task: TaskGraph['tasks'][number], profile: Executio
   const policy = { ...silence.policy, ...override };
   if (policy.stopAfterMs < deadline) return policy;
   if (override) throw new ExecutionRegistryError('WORKER_INACTIVITY_POLICY_INVALID');
-  return undefined;
+  const stopAfterMs = deadline - Math.min(policy.warnAfterMs, Math.max(1, Math.ceil((deadline - policy.warnAfterMs) / 2)));
+  return stopAfterMs > policy.warnAfterMs ? { ...policy, stopAfterMs } : undefined;
 }

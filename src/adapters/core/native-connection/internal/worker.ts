@@ -335,7 +335,7 @@ export interface QuotaPolicy { readonly claudeRejectedStatuses: readonly string[
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). `bridgeTools` (F2-7): the class of each Deckent tool the worker reaches through the tool bridge, keyed by its Claude wire name
  * (`mcp__<server>__<tool>`); without it every MCP tool reads as `network` (a fetch with no target). */
 export interface NormalizerState { readonly quotaPolicy?: QuotaPolicy; sequence: number; readonly startMs: number; cwd: string; readonly usageIds: Set<string>; readonly unmapped: Map<string, number>; readonly secrets: readonly string[];
-  readonly bridgeTools?: ReadonlyMap<string, string> }
+  projectError?: (value: string) => string; readonly bridgeTools?: ReadonlyMap<string, string> }
 export function createNormalizerState(secrets: readonly string[], startMs = Date.now(), quotaPolicy?: QuotaPolicy, bridgeTools?: ReadonlyMap<string, string>): NormalizerState {
   return { ...(quotaPolicy ? { quotaPolicy } : {}), ...(bridgeTools ? { bridgeTools } : {}), sequence: 0, startMs, cwd: '/workspace', usageIds: new Set(), unmapped: new Map(), secrets };
 }
@@ -572,7 +572,11 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
     } else if (item.type === 'web_search') {
       call(rawId, id, 'web_search', 'network', null, red(item.query, 240));
       if (done) emit('tool.result', { toolId: id, status: 'ok', bytes: 0 });
-    } else if (item.type === 'error') { if (done) miss('item:error'); }
+    } else if (item.type === 'error') {
+      if (done) {
+        const reason = red(errorText && state.projectError ? state.projectError(errorText) : errorText, 200).replace(/[\p{Cc}]+/gu, ' ').trim();
+        if (reason) emit('cli.error', { reason }); else miss('item:error');
+      } }
     else if (item.type !== 'todo_list') miss(`item:${item.type}`);
   } else if (type === 'turn.completed' || type === 'turn.failed') {
     codex.turns++;

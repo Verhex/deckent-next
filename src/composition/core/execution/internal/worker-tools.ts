@@ -14,6 +14,16 @@ import { recheckNativeWorkerUse } from '#composition/core/runs/index.js';
 import { relative } from 'node:path';
 import { agentWorkspaceDeny, createWorkspaceScope } from '#adapters/index.js';
 
+// Only a read may relinquish the turn queue on cancellation. Never detach an effect or its settlement.
+async function cancellableRead<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let stop!: () => void;
+  const cancelled = new Promise<never>((_, reject) => { stop = () => reject(signal.reason); });
+  signal.addEventListener('abort', stop, { once: true });
+  try { return await Promise.race([read(), cancelled]); }
+  finally { signal.removeEventListener('abort', stop); }
+}
+
 type OpenTools = NativeCliWorkerPorts['openTools'];
 /** The K1 coordinator owns proposals and durable settlement. The model CLI never receives this workspace. */
 export async function openConfiguredNativeWorkerTools(root: string, request: Parameters<OpenTools>[0], binding: Parameters<OpenTools>[1],
@@ -41,6 +51,7 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   const lifetime = nativeWorkerToolLifetime();
   let failure: 'approval-expired' | null = null;
   let expiry: WorkerApprovalExpiry | undefined;
+  const approvalsStarted = new Set<string>();
   const ports: AgentTurnPorts = {
     async invokeRound() { throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE'); },
     async invokeAgent(input) { lifetime.ready(input.session); await lifetime.finished;
@@ -49,6 +60,8 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     refusal: decisions.coordinatorRefusal,
     prepare: async (tool, args) => tool.toolClass === 'shell' || tool.toolClass === 'edit' ? decisions.prepare(tool, args) : Promise.resolve({ ok: true }), describe,
     async requestApproval(input, callSignal) {
+      if (callSignal.aborted) return 'cancelled';
+      if (input.tool.toolClass === 'read') approvalsStarted.add(input.call.id);
       const journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
       let kept: string | null = null;
       try {
@@ -85,20 +98,26 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
       } finally { journal.close(); if (kept) await dropFullPreview(kept); }
     },
     async execute(tool, args, callSignal, callId, execution) {
-      await recheckNativeWorkerUse(root, scopeId, binding, options);
-      const result = tool.toolClass === 'edit' || tool.toolClass === 'shell'
-        ? await decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'
-          ? resources.observe ? resources.observe.edit(() => edits.apply(tool.name, args, execution, gate)) : edits.apply(tool.name, args, execution, gate)
-          : shell.apply(tool.name, args, callSignal, callId, execution, gate, authority, writes, track))
-        : await inputs.read(tool.name, args, callSignal) ?? await workspace.execute(tool.name, args, callSignal,
+      const recheck = () => recheckNativeWorkerUse(root, scopeId, binding, options);
+      if (tool.toolClass === 'read') return cancellableRead(callSignal, async () => {
+        await recheck();
+        callSignal.throwIfAborted();
+        const result = await inputs.read(tool.name, args, callSignal) ?? await workspace.execute(tool.name, args, callSignal,
           reason => decisions.observeCall(tool, args, { ...execution, callId }, { basis: 'workspace-read-guard', reason, role: 'workspace-path', operationClass: 'read' }));
+        return agentToolResult({ ...result, text: redactForRecord(result.text, known) }, result);
+      });
+      if (tool.toolClass !== 'edit' && tool.toolClass !== 'shell') throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE');
+      await recheck();
+      const result = await decisions.execute(tool, args, execution, callId, (gate, authority, writes, track) => tool.toolClass === 'edit'
+          ? resources.observe ? resources.observe.edit(() => edits.apply(tool.name, args, execution, gate)) : edits.apply(tool.name, args, execution, gate)
+          : shell.apply(tool.name, args, callSignal, callId, execution, gate, authority, writes, track));
       return agentToolResult({ ...result, text: redactForRecord(result.text, known) }, result);
     }, now: Date.now,
   };
   const turn = runDurableAgentTurn({ claim: { scopeId, turnId, principalKey: `${context.principal.issuer}\0${context.principal.subject}`,
     requestDigest: sha256(JSON.stringify({ identity: request.identity, workspace: workspace.scope.root, binding, tools,
       ...(sealed ? { packageListDigest: sealed.digest } : {}) })), claimedAtMs: Date.now() },
-    messages: [], tools, nativeSession: { schemaVersion: 1, turnId, generation, tools, approvalTtlMs: context.config.approvals.requestTtlMs }, signal,
+    messages: [], tools, nativeSession: { schemaVersion: 1, turnId, generation, tools, readToolTimeoutMs: context.config.runRuntime.readToolTimeoutMs, approvalTtlMs: context.config.approvals.requestTtlMs }, signal,
     admission: { outputReserveTokens: 0, safetyReserveTokens: 0, requestMaxBytes: context.config.service.inputMaxBytes }, emit() {} }, store, ports)
     .then(result => { if (!result.recorded || result.replayed) throw ErrorRegistry.createError('NATIVE_WORKER_EFFECTS_UNKNOWN'); return result; })
     .finally(async () => { try {
@@ -109,6 +128,6 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   // Cancellation before K1 reaches invokeAgent must not leave an unresolved openTools promise.
   void turn.then(() => lifetime.failed(ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE')), lifetime.failed);
   const session = await lifetime.opened;
-  return { ...session, workerApprovalExpiry: () => expiry, terminalFailure: () => failure, propose: async (...args) => {
+  return { ...session, readApprovalStarted: id => approvalsStarted.has(id), workerApprovalExpiry: () => expiry, terminalFailure: () => failure, propose: async (...args) => {
     if (failure) throw ErrorRegistry.createError('APPROVAL_EXPIRED'); return session.propose(...args); }, cancel: () => lifetime.close(() => session.cancel(), turn), revoke: () => lifetime.close(() => session.revoke(), turn) };
 }

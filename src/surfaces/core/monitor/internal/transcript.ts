@@ -61,6 +61,10 @@ export function renderWorkerTranscript(data: Awaited<ReturnType<WorkerTranscript
     else if (event.kind === 'message' && !event.thinking && event.excerpt) lines.push(`${at}  ${JSON_MESSAGE.test(event.excerpt) ? t('cli.task.transcript.reportMessage', {}, locale) : `${t('cli.task.transcript.message', {}, locale)}  ${event.excerpt}`}`);
     else if (event.kind === 'limit') lines.push(`${at}  ${t('cli.task.transcript.limit', { limit: event.limit }, locale)}`);
     else if (event.kind === 'quota-exhausted') lines.push(`${at}  ${event.resetsAtMs === null ? t('run.quota.unknown', {}, locale) : quotaWaitText(event.resetsAtMs, true, locale)}`);
+    else if (event.kind === 'cli.error') lines.push(`${at}  ${t('cli.task.transcript.cliError', { reason: event.reason }, locale)}`);
+    else if (event.kind === 'bridge.gateway') lines.push(`${at}  ${t('cli.task.transcript.gateway', { requests: event.requests, refused: event.refused }, locale)}`);
+    else if (event.kind === 'bridge.call') lines.push(`${at}  ${[event.name, event.callId, event.phase, event.outcome,
+      event.durationMs === undefined ? undefined : `${event.durationMs} ms`].filter(Boolean).join(' · ')}`);
     else if (event.kind === 'cli.observation') {
       const observation = event.observation, plugins = observation.builtinPlugins;
       const facts = [

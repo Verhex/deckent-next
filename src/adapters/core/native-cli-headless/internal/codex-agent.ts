@@ -12,11 +12,11 @@ import { emitDelta, reject, type HeadlessTurn, type Prepared, type Refusal } fro
 export type CodexAgentResultLookup = (deckentCallId: string) => Readonly<{ call: Parameters<ToolSessionPort['propose']>[0]; result: NativeAgentToolResult; active?: () => boolean; recordedError?: () => ReturnType<NonNullable<ToolSessionPort['recordedError']>>; selectedText?: () => string | undefined }> | undefined;
 const MILLISECONDS_PER_SECOND = 1000; // Unit conversion, never a timeout policy.
 export function codexAgentArgv(entry: NonNullable<ReturnType<typeof nativeCliAgent>>, session: ToolSession, runDir: string, model: string, effortArgs: readonly string[], bridgeUrl: string): readonly string[] {
-  const { agent, bridge } = entry, transport = agent.transport;
+  const { agent, bridge } = entry, transport = agent.transport, { tools, readToolTimeoutMs, approvalTtlMs } = session;
   if (transport.kind !== 'codex-mcp' || !nativeCliAgentSchema.safeParse(agent).success || !nativeAgentBridgeSchema.safeParse(bridge).success || !toolSessionSchema.safeParse(session).success) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
   let url: URL; try { url = new URL(bridgeUrl); } catch { refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' }); }
   if (url.protocol !== 'http:' || url.hostname !== bridge.sentinelHost || url.pathname !== bridge.path || url.port || url.username || url.password || url.search || url.hash) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
-  const values: Record<string, unknown> = { ...transport.mcpConfig, url: url.href, bearer_token_env_var: bridge.tokenEnvName, enabled_tools: session.tools.map(tool => tool.name), tool_timeout_sec: session.approvalTtlMs / MILLISECONDS_PER_SECOND }, server = `{ ${Object.entries(values).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(', ')} }`;
+  const values: Record<string, unknown> = { ...transport.mcpConfig, url: url.href, bearer_token_env_var: bridge.tokenEnvName, enabled_tools: tools.map(tool => tool.name), tool_timeout_sec: (readToolTimeoutMs && tools.length && tools.every(tool => tool.toolClass === 'read') ? readToolTimeoutMs : approvalTtlMs) / MILLISECONDS_PER_SECOND }, server = `{ ${Object.entries(values).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(', ')} }`;
   return Object.freeze([...headlessArgv({ ...entry, headless: { ...entry.headless, args: agent.args, forbiddenFlags: agent.forbiddenFlags } }, runDir, model, effortArgs), transport.configFlag, `mcp_servers.${bridge.serverName}=${server}`]);
 }
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;

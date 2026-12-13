@@ -15,6 +15,16 @@ const normalize = (input: readonly string[]) => {
 describe('Codex token evidence reaches the sealed attempt log (alpha.54 CX step 0)', () => {
   it('a real Codex stream seals measured tokens: cached input apart, never "no token use"', async () => {
     // Characterization of the shipped path since B09-3 (4eec4552a): stdout → normalizer → schema → seal → summary.
+    const state = createNormalizerState(['private-value'], 0);
+    const [error] = normalizeCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'error', id: 'e', message: 'timeout private-value\n' + 'x'.repeat(500) } }), state, createCodexState());
+    expect(error).toMatchObject({ kind: 'cli.error', reason: expect.stringMatching(/^timeout /u) });
+    expect(String(error!.reason)).not.toMatch(/private-value|\n/u);
+    expect(String(error!.reason).length).toBeLessThanOrEqual(200);
+    expect(workerEventSchema.parse(error)).toEqual(error);
+    state.projectError = message => message.replace('configured-secret', '[REDACTED]');
+    const [cut] = normalizeCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'error', id: 'e2', message: 'x'.repeat(190) + 'configured-secret' } }), state, createCodexState());
+    expect(String(cut!.reason)).toContain('[REDACTED]');
+    expect(String(cut!.reason)).not.toContain('configured');
     const sealed = sealWorkerEventLog(normalize(await lines()), null, 0, 1_048_576).map(line => workerEventSchema.parse(JSON.parse(line)) as WorkerEvent);
     const summary = summarizeWorkerEvents(sealed);
     // Expected values are the probe's own `turn.completed.usage`: input 21320 of which cached 11520, output 5, reasoning 0.

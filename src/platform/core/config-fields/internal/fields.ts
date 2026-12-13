@@ -137,6 +137,7 @@ export const CONFIG_FIELDS = Object.freeze(mergeConfigFields({
   runRuntime: field('config.field.runRuntime', { state: 'bound', consumers: ['src/composition/core/run-progression'] }, 'restart', z.strictObject({
     get parking() { return RUN_PARKING_SETTINGS.prefault({ schemaVersion: 1 }); },
     get quotaRecovery() { return QUOTA_RECOVERY_SETTINGS.prefault({ schemaVersion: 1 }); },
+    get readToolTimeoutMs() { return persistedInteger().positive().max(2_147_483_647).prefault(120_000).describe('config.field.runRuntime.readToolTimeoutMs'); },
     get stallRecovery() { return STALL_RECOVERY_SETTINGS.prefault({ schemaVersion: 1 }); },
     /** S6R-2/3 Nervous (owner 2026-10-23 Q-R2: shadow first, customer default off): `shadow` seals proposals and executes nothing; `live` executes a
      * measured (`live`) rule's stop step only under the owner's standing policy grant (`recovery-action`); anything else stays a sealed proposal. */

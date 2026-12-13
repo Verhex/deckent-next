@@ -10,6 +10,8 @@ describe('bounded concurrent Run configuration (schema 4 additive)', () => {
   it('defaults to the registry execution cap and derives from an authored effective service cap', () => {
     const defaults = createDefaultConfig();
     expect(getConfigValue(defaults, 'runRuntime.maxConcurrentRuns')).toBe(defaults.service.maxConcurrentExecutions);
+    expect(() => validateConfig({ runRuntime: { readToolTimeoutMs: 2_147_483_648 } })).toThrow();
+    expect(getConfigValue(validateConfig({ runRuntime: { readToolTimeoutMs: 42_000 } }).config, 'runRuntime.readToolTimeoutMs')).toBe(42_000);
     const config = validateConfig({ service: { maxConcurrentExecutions: 2 } }).config;
     expect(getConfigValue(config, 'runRuntime.maxConcurrentRuns')).toBe(2);
     expect(getConfigValue(validateConfig({ service: { maxConcurrentExecutions: 2 }, runRuntime: { maxConcurrentRuns: 3 } }).config,
@@ -17,6 +19,7 @@ describe('bounded concurrent Run configuration (schema 4 additive)', () => {
   });
   it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null, '2'])('refuses invalid bound %j', maxConcurrentRuns => {
     expect(() => validateConfig({ runRuntime: { maxConcurrentRuns } })).toThrow();
+    expect(() => validateConfig({ runRuntime: { readToolTimeoutMs: maxConcurrentRuns } })).toThrow();
   });
   it('config set/unset derives the service default while preserving explicit Run bound precedence', () => {
     const snapshot = { document: {}, project: {}, global: { service: { maxConcurrentExecutions: 2 } }, effective: createDefaultConfig(),

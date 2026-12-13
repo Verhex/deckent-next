@@ -31,7 +31,7 @@ export function nativeWorkerToolGate(port: ToolSessionPort, signal: AbortSignal)
     terminalFailure: () => port.terminalFailure?.() ?? null,
     stop() { controller.abort(); },
     clear() { calls.clear(); },
-    tools: { session: port.session, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
+    tools: { session: port.session, readApprovalStarted: id => port.readApprovalStarted?.(id) ?? false, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
       if (!guard || signal.aborted || controller.signal.aborted || callSignal.aborted) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
       try { const result = await guard.propose(call, correlation, callSignal); const frozen = Object.freeze({ ...call });
         calls.set(call.id, { call: frozen, result, active: () => !callSignal.aborted && !signal.aborted && !controller.signal.aborted, selectedText: () => deliveries.get(result)?.(), recordedError: () => port.recordedError?.(frozen, result) }); if (port.terminalFailure?.()) controller.abort(); return result; }

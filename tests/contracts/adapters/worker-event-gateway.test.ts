@@ -40,13 +40,15 @@ it('accepts worker events only after the bootstrap, validates each against the c
   expect(await call(socket, 'POST', '/events', hostile + '\n')).toBe(413);
   expect(received).toEqual([]); expect(connection.statistics()).toMatchObject({ events: 0, rejected: 2 });
   expect(await call(socket, 'POST', '/events', [event(1), event(2)].join('\n') + '\n')).toBe(204);
-  expect(await call(socket, 'POST', '/events', [event(2), '{bad json', event(3, { kind: 'forged-kind' }), event(4)].join('\n') + '\n')).toBe(204);
+  expect(await call(socket, 'POST', '/events', [event(2), '{bad json', event(3, { kind: 'forged-kind' }),
+    JSON.stringify({ schemaVersion: 1, sequence: 3, atMs: 0, kind: 'bridge.call', phase: 'started', name: 'read_file', callId: 'forged' }),
+    JSON.stringify({ schemaVersion: 1, sequence: 3, atMs: 0, kind: 'bridge.gateway', requests: 1, refused: 0 }), event(4)].join('\n') + '\n')).toBe(204);
   expect(await call(socket, 'POST', '/events', 'x', 300_000)).toBe(413);
   const flat = received.flat();
   expect(flat.map(item => [item.sequence, item.kind])).toEqual([[1, 'unmapped'], [2, 'unmapped'], [4, 'unmapped'], [5, 'dropped']]);
-  expect(flat.at(-1)).toMatchObject({ kind: 'dropped', reason: 'invalid', count: 3 });
+  expect(flat.at(-1)).toMatchObject({ kind: 'dropped', reason: 'invalid', count: 5 });
   // The loss marker is charged to the same event budget as worker events (3 events + 1 marker).
-  expect(connection.statistics()).toMatchObject({ events: 4, eventsDropped: 3, eventsUnreported: 0,
+  expect(connection.statistics()).toMatchObject({ events: 4, eventsDropped: 5, eventsUnreported: 0,
     eventBytes: Buffer.byteLength(flat.map(value => JSON.stringify(value) + '\n').join('')) });
 });
 

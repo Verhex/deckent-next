@@ -2,6 +2,8 @@
   "monitor.diagnostic.refusalAuditLoss": "bir araç reddi denetim günlüğüne kaydedilemedi",
   "cli.task.transcript.pluginCount": "Bildirilen yerleşik eklenti sayısı: {count}",
   "cli.task.transcript.paidLimit": "Sağlayıcı ücretli ek kullanım sınırı bildirdi.",
+  "cli.task.transcript.cliError": "Komut satırı hatası · {reason}",
+  "cli.task.transcript.gateway": "MCP istekleri {requests} · ret {refused}",
   "cli.task.transcript.observation": "İşçinin bildirdiği: {facts}",
   "cli.worker.phase.starting": "başlıyor",
   "cli.worker.phase.thinking": "düşünüyor",

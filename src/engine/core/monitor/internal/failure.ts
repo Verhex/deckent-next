@@ -75,6 +75,9 @@ const SUMMARY_CHARS = 120;
 export function summarizeMonitorEvent(event: WorkerEvent): { readonly kind: string; readonly summary: string } {
   const text = (() => {
     switch (event.kind) {
+      case 'cli.error': return event.reason;
+      case 'bridge.call': return [event.name, event.phase, event.outcome, event.durationMs, event.callId].filter(value => value !== undefined).join(' ');
+      case 'bridge.gateway': return `MCP requests=${event.requests} refused=${event.refused}`;
       case 'tool.call': return [event.toolClass, event.name, event.target].filter(Boolean).join(' ');
       case 'tool.result': return event.status;
       case 'session.started': return [event.provider, event.model].filter(Boolean).join(' ');

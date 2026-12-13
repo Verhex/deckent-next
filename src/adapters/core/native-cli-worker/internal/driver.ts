@@ -73,14 +73,27 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         user: input.user, effortArgs, ...(input.maxTurns === undefined ? {} : { maxTurns: input.maxTurns }), turnToken: bridge.turnToken, bridgeUrl: bridge.url,
         timeoutMs: input.deadlineMs, outputMaxBytes: input.outputBytes }); dispose = launch.dispose;
       const state = createNormalizerState([bridge.turnToken], Date.now(), undefined, bridgeToolClasses(entry.bridge.toolPrefix, tools.session.tools)), observer = createNativeLineObserver(entry.command.capabilities.eventStream, state, createCodexState(),
-        events => input.onEvents?.(events as import('#domain/index.js').WorkerEvent[]));
+        events => {
+          for (const event of events) {
+            if (event.kind === 'session.ended') gateway();
+            input.onEvents?.([{ ...event, sequence: ++sequence } as import('#domain/index.js').WorkerEvent]);
+          }
+        });
+      if (bridge.project) state.projectError = bridge.project;
+      let sequence = 0, sampled = false;
+      const gateway = () => {
+        const counts = !sampled && bridge.mcpStatistics?.();
+        if (counts) input.onEvents?.([{ schemaVersion: 1, kind: 'bridge.gateway', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), ...counts }]);
+        sampled = true;
+      };
+      bridge.observeCalls?.(event => input.onEvents?.([{ ...event, schemaVersion: 1, kind: 'bridge.call', sequence: ++sequence, atMs: Math.max(0, event.atMs - state.startMs) }]));
       let lineStopped = false, observed = false;
       // N0: at most one count-only observation from host-known values: before session.ended on an accepted result line, otherwise once the runner settles.
       const observe = () => {
         const facts = claude?.observedFacts?.(); if (observed || !facts || !input.onEvents) return; observed = true;
         const observation = nativeCallObservationSchema.safeParse({ schemaVersion: 1, cliVersion: checked.preflight.version,
           builtinPlugins: facts.builtinPluginCount ? { names: [], omitted: facts.builtinPluginCount } : null, paidExtraUsage: facts.paidExtraUsage });
-        if (observation.success) input.onEvents([{ schemaVersion: 1, kind: 'cli.observation', sequence: ++state.sequence, atMs: Math.max(0, Date.now() - state.startMs), observation: observation.data }]);
+        if (observation.success) input.onEvents([{ schemaVersion: 1, kind: 'cli.observation', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), observation: observation.data }]);
       };
       const evidence = await transport.runIsolated(entry, { ...launch.spawn, executable: checked.preflight.executable, program: checked.preflight.program, stateDir: input.binding.definition.stateDir,
         mcp: bridge, now: Date.now, ...(input.measurement ? { measurement: input.measurement } : {}) },
@@ -92,7 +105,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
       }, input.onSpawn ? { spawned: input.onSpawn } : {})).finally(observe);
-      ended = true; gate.stop(); observer.flush(); input.onEvents?.(flushUnmapped(state) as import('#domain/index.js').WorkerEvent[]);
+      ended = true; gate.stop(); observer.flush(); gateway(); input.onEvents?.(flushUnmapped(state).map(event => ({ ...event, sequence: ++sequence })) as import('#domain/index.js').WorkerEvent[]);
       const finished = claude?.finish(evidence), result = turn?.end({ exited: evidence.reason === 'exit', exitCode: evidence.exitCode }, evidence.egress);
       // A clean-up failure keeps the established classification below; the turn-only refusal applies to a settled run.
       if (!evidence.cleanupError && result && 'refusal' in result && 'field' in result.refusal.body && result.refusal.body.field === CODEX_TOOL_ITEM_RESERVATION)

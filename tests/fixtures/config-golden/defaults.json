@@ -275,6 +275,7 @@
       "maxWaitMs": 18000000,
       "schemaVersion": 1
     },
+    "readToolTimeoutMs": 120000,
     "recovery": {
       "mode": "off"
     },

@@ -1000,18 +1000,22 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   with a `/node_modules` dependency mount); an existing task kind keeps its template (re-running the command for it is refused with
   `CODING_TEMPLATE_KIND_CONFLICT`), so adding a requirement to it today means editing `admission.registry` with `deckent config set`.
   doctor does not list Runs parked for the environment yet; `monitor` and `run inspect` do.
-- **A silent worker is stopped and retried once, but only some tasks are watched.** Since 1.0.0-alpha.47 a native-subscription worker
-  that sends no event and no model traffic for the silence limit (default 1 hour, `runRuntime.stallRecovery.stopAfterMs`; warning
-  after 3 minutes) is stopped. A task whose effects stay in its own workspace is retried once on a new Attempt; any other task waits
-  for a human as before. The limit applies only when it stops before the profile deadline: a task whose profile deadline is shorter
-  than the limit (with the 1-hour default, any deadline under an hour) is not watched, gets no silence warning and is bounded by its
-  deadline only. Runs created before alpha.47 and workers without the native gateway are also bounded by the deadline only. A silent
-  worker keeps its execution slot until it is stopped, so a hung worker can hold a slot for up to the limit. The monitor's
-  `worker-silent` warning sees worker events, not model traffic, so it can warn while the worker is still working. A single long
-  tool call inside the worker (a build, a test run or a lock wait) sends no event and no model traffic while it runs, so it counts as
-  silence: a call longer than the limit is stopped, and a repeat fails the task as `worker-stalled`. The stopped Attempt's workspace
-  clone stays held. *Workaround:* keep `runRuntime.stallRecovery.stopAfterMs` (or a work class's `inactivity`) above your longest
-  tool call; lower it, or raise the profile deadline, when the deadline comes first and you want silent workers stopped earlier.
+- **Silent workers and pending reads.** For newly admitted tasks with a worker activity channel, the monitor warns after
+  three minutes without events by default. It cannot see model traffic. The watchdog checks activity on each heartbeat.
+  If the installation stop limit (`runRuntime.stallRecovery.stopAfterMs`, one hour by default) reaches or exceeds the
+  profile deadline, Deckent reserves up to one warning interval before the deadline. With a 20-minute deadline the stop
+  threshold is 17 minutes of silence. The deadline still applies if activity resumes. Very short deadlines without room
+  for both thresholds and workers without an activity channel keep the deadline alone. Explicit work class limits must
+  fit the deadline. Long commands and approval waits can look silent. Check the transcript and pending approvals.
+  Existing recovery rules allow one retry by default only when the effects are safe to repeat. Check unresolved effects
+  before restarting a failed task. The stopped attempt's workspace stays held.
+- **Native worker tool calls.** The bridge waits up to `runRuntime.readToolTimeoutMs` (default 120000 ms) for
+  `read_file`, `list_dir`, `grep` and `glob` without approval. An approval request keeps its approval window.
+  Codex sets one timeout per MCP server. A read-only session uses the read limit. A mixed session keeps the approval
+  timeout (default 600 seconds), so a request lost before the bridge can still wait that long. The bounded worker log
+  records admitted calls as `received`, `started` and `settled` with a bridge call ID, plus MCP request and refusal
+  counts and redacted CLI errors. A timeout settles the bridge wait only. Check dropped events before inferring that
+  a call never arrived. These diagnostics cannot prove delivery or the outcome of a business operation.
 - **The target queue is available and awaits beta acceptance.** It was released in 1.0.0-alpha.43. It connects registered Git targets, private
   combined-candidate verification, separate publish/adopt batch cards and a separately confirmed rollback. Runtime protocol
   v31 and the current ledger (v75; the queue arrived with ledger v57–v59 and protocol v29) need a rebuilt binary and a verified pre-switch ledger

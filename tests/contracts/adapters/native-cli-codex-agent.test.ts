@@ -35,6 +35,10 @@ it('K3: argv carries only registry HTTP MCP data, exact tools, fractional policy
   expect(args.at(-2)).toBe('-c'); expect(config).toContain(`mcp_servers.${entry.bridge.serverName}={`);
   expect(config).toContain(`bearer_token_env_var = "${entry.bridge.tokenEnvName}"`);
   expect(config).toContain('tool_timeout_sec = 125.001'); expect(config).toContain('enabled_tools = ["read_file"]');
+  const timed = { ...session, approvalTtlMs: 600_000, readToolTimeoutMs: 120_000 };
+  const argv = (tools: typeof session.tools) => codexAgentArgv(entry, { ...timed, tools }, '/tmp/fixture-run', prepared.model, [], `http://${entry.bridge.sentinelHost}${entry.bridge.path}`).at(-1);
+  expect(argv(session.tools)).toContain('tool_timeout_sec = 120 }');
+  expect(argv([...session.tools, { ...session.tools[0]!, toolClass: 'edit', name: 'write_file' }])).toContain('tool_timeout_sec = 600');
   expect(config).toContain('omit_tools_from = ["deferred","code_mode"]'); expect(config).toContain('default_tools_approval_mode = "approve"');
   expect(config).not.toMatch(/command|args|Bearer|\{bridgeUrl\}|\{approvalTtl/u);
   for (const url of ['https://evil.invalid/mcp', `http://${entry.bridge.sentinelHost}/other`, `http://${entry.bridge.sentinelHost}${entry.bridge.path}?secret=x`])
