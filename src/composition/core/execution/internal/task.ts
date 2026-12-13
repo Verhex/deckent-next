@@ -35,19 +35,13 @@ function nativeWorkerWaitExpired(since: number | null, serviceStartedAt: number 
   return age < 0 || age >= waitMs;
 }
 /** Maintenance only checks undispatched reservations. It cannot prepare, claim a verification lock or launch a worker. */
-export async function maintainNativeWorkerReservations(projectRoot: string, run: RunSnapshot,
-  store: Pick<SqliteAttemptStore, 'quotaHeldTasks' | 'loadBoundDispatch' | 'reservationTime'>, options: NativeCliWorkerOptions, signal: AbortSignal) {
-  const held = await store.quotaHeldTasks(run, Date.now());
-  for (const { identity, observedKind } of run.bindings) {
-    if (signal.aborted) return;
-    const task = run.progress.find(row => row.taskId === identity.taskId);
-    if (observedKind || task?.phase !== 'active' || task.unresolvedEffects || held.includes(identity.taskId)) continue;
-    const profile = run.execution.tasks.find(row => row.taskId === identity.taskId)?.profile;
-    if (!profile || !isNativeCliWorkerProfile(profile) || await store.loadBoundDispatch(identity)) continue;
-    if (!nativeWorkerWaitExpired(store.reservationTime(identity), options.serviceStartedAt, resolveNativeCliWorkerProfile(profile).options.deadlineMs)) continue;
-    if (!signal.aborted) await parkWorkerWait(projectRoot, run, 'NATIVE_WORKER_VERIFICATION_WAIT', options);
-    return;
-  }
+export async function maintainNativeWorkerReservations(projectRoot: string, query: Pick<AttemptIdentity, 'scopeId' | 'runId'>,
+  store: Pick<SqliteAttemptStore, 'expiredReservationRun'>, options: NativeCliWorkerOptions, signal: AbortSignal) {
+  const run = store.expiredReservationRun(query.scopeId, query.runId, Date.now(), (snapshot, identity, since) => {
+    const profile = snapshot.execution.tasks.find(row => row.taskId === identity.taskId)?.profile;
+    return !!profile && isNativeCliWorkerProfile(profile) && nativeWorkerWaitExpired(since(), options.serviceStartedAt, resolveNativeCliWorkerProfile(profile).options.deadlineMs);
+  });
+  if (run && !signal.aborted) await parkWorkerWait(projectRoot, run, 'NATIVE_WORKER_RESERVATION_EXPIRED', options);
 }
 async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentity, layout: ProductLayout, store: Pick<SqliteAttemptStore, 'loadRun' | 'reservationTime'>,
   options: NativeCliWorkerOptions, reason: string, legacy: boolean, waitMs?: number) {

@@ -26,9 +26,12 @@ const commandArgument = (value: string) => /^[A-Za-z0-9._/:@%+=,-]+$/u.test(valu
 export function workerCheckGuidance(run: RunView, shown: string, locale: Locale) {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed') return undefined;
   const code = run.state.failureCode;
-  if (code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT') return undefined;
+  const expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
+  if (!expired && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT') return undefined;
+  const args = { scope: commandArgument(run.scopeId), run: commandArgument(shown) };
   return { code, resume: !run.cancellationRequested && run.pool?.activeDispatch === false
-    ? t('run.control.workerCheckResume', { scope: commandArgument(run.scopeId), run: commandArgument(shown) }, locale) : undefined };
+    ? expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)
+    : undefined };
 }
 export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested'>>, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
   // The service gives a diagnosis only for a Run under its automatic progression (an AI actor's intent); none given is no claim, never "unavailable".

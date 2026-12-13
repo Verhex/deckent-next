@@ -288,6 +288,7 @@
   "headless.agent.agents.action": "bir görev için ajanı ve sabit beceri sürümlerini hazırla (salt okunur)",
   "headless.agent.readiness.verifying": "Bu tur için CLI araç yüzeyi doğrulanıyor.",
   "headless.agent.worker.NATIVE_WORKER_PREPARATION_BUSY": "Bu bağlantının hazırlık kilidi başka bir işçideydi. Bu denemenin işçisi henüz başlamadı.",
+  "headless.agent.worker.NATIVE_WORKER_RESERVATION_EXPIRED": "Görev işçiye gönderilmeden önce rezervasyon süresi doldu.",
   "headless.agent.worker.NATIVE_WORKER_VERIFICATION_WAIT": "Yer ayrılan işçi, doğrulama için tanınan sürede başlayamadı. Devam etmeden önce ilk işçinin sonucunu denetleyin.",
   "headless.agent.worker.NATIVE_WORKER_F08_INVALID": "Kalıcı işçi doğrulama kaydı güvenle okunamadı. Kayıt uzlaştırılana kadar yürütme durur.",
   "headless.agent.worker.NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED": "CLI'ın araç yüzeyi veya araç protokolü beklendiği gibi doğrulanamadı.",

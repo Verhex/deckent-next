@@ -6,4 +6,4 @@ export { propagateRunCancellation, loadCancellationDispatch } from './internal/r
 export { readRunBoundDispatch, readRunBoundTask } from './internal/run-dispatch-lookup.js';
 export { readAttempt, readDispatch, settleBoundAttempt, settleRunCancellation, settleAttemptCancellation } from './internal/run-settlement.js';
 export { SqliteRunWorkspaceCustody } from './internal/run-workspace-custody.js';
-export { readRunReceipt, readRunSnapshot, SqliteRunJournal } from './internal/runs.js';
+export { hasLiveRunDispatch, readRunReceipt, readRunSnapshot, SqliteRunJournal } from './internal/runs.js';

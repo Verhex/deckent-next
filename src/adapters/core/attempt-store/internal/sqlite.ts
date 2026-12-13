@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { readRunResourceCapacity } from '#adapters/core/sqlite-model-invocation/index.js';
 import { readEnvironmentProbeHolds, commitEnvironmentProbeSettlement, writeEnvironmentProbeCustody, releaseEnvironmentProbeCustody, type EnvironmentProbeHold, quotaHeldTasks, readAcceptedOperationSettlements, openLedgerStore, sqliteFailure, ledgerTransaction, decodeStored, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { loadQuotaReleasePools, releaseQuota } from '#adapters/core/quota-control-store/index.js';
-import { readDispatchFence, readTaskHandoffEvaluation, readRunBoundDispatch, readRunBoundTask, readRunEvaluationPrincipal, loadCancellationDispatch, settleAttemptCancellation, SqliteRunWorkspaceCustody, SqliteRunJournal } from '#adapters/core/run-store/index.js';
+import { hasLiveRunDispatch, readRunSnapshot, readDispatchFence, readTaskHandoffEvaluation, readRunBoundDispatch, readRunBoundTask, readRunEvaluationPrincipal, loadCancellationDispatch, settleAttemptCancellation, SqliteRunWorkspaceCustody, SqliteRunJournal } from '#adapters/core/run-store/index.js';
 import { SqliteDeliveryJournal } from './delivery.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { SqliteAdoptionJournal } from './adoption.js';
@@ -44,6 +44,21 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   }
   async loadQuotaReleasePools(write: Omit<import('#engine/index.js').QuotaReleaseWrite, 'authorizedPoolIds'>) { return loadQuotaReleasePools(this.db, write); }
   async releaseQuota(write: import('#engine/index.js').QuotaReleaseWrite, audit: (store: import('#engine/index.js').AuditStore, released: number, poolIds: readonly string[]) => void) { return releaseQuota(this.db, write, audit); }
+  /** Read the Run, dispatch ownership, holds and reservation ages at one ledger revision. */
+  expiredReservationRun(scopeId: string, runId: string, now: number, expired: (run: import('#domain/index.js').RunSnapshot, identity: AttemptIdentity, since: () => number | null) => boolean) {
+    return ledgerTransaction(this.db, () => {
+      const run = readRunSnapshot(this.db, scopeId, runId);
+      if (run?.state.kind !== 'running' || run.cancelRequested || hasLiveRunDispatch(this.db, scopeId, runId)) return null;
+      const held = quotaHeldTasks(this.db, run, now);
+      const dispatched = this.db.prepare('SELECT 1 FROM dispatches WHERE scope_id=? AND attempt_id=?');
+      for (const { identity, observedKind } of run.bindings) {
+        const task = run.progress.find(row => row.taskId === identity.taskId);
+        if (observedKind || task?.phase !== 'active' || task.unresolvedEffects || held.includes(identity.taskId)) continue;
+        if (!dispatched.get(scopeId, identity.attemptId) && expired(run, identity, () => this.reservationTime(identity))) return run;
+      }
+      return null;
+    }, { mode: 'read' });
+  }
   async quotaHeldTasks(run: import('#domain/index.js').RunSnapshot, now: number) { return quotaHeldTasks(this.db, run, now); }
   async loadTaskHandoffEvaluation(identity: AttemptIdentity) { return readTaskHandoffEvaluation(this.db, identity); }
   async loadBoundDispatch(identity: AttemptIdentity) {

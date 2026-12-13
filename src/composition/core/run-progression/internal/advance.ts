@@ -36,8 +36,7 @@ export async function advanceConfiguredRun(projectRoot: string, input: RunQuery,
         await settleConfiguredEnvironmentProbes(projectRoot, request, options);
         await advanceConfiguredRunLifecycle(projectRoot, request, options);
         if (maintenanceOnly && !signal.aborted) await withRunStore(request, async store => {
-          const run = await store.loadRun(request.scopeId, request.runId);
-          if (run?.state.kind === 'running' && !run.cancelRequested) await maintainNativeWorkerReservations(projectRoot, run, store, executionOptions, signal);
+          await maintainNativeWorkerReservations(projectRoot, request, store, executionOptions, signal);
         });
       },
       read: request => withRunStore(request, store => store.loadRun(request.scopeId, request.runId).then(run => { if (!run) throw new RunStoreError('RUN_STORE_CONFLICT'); return run; })),

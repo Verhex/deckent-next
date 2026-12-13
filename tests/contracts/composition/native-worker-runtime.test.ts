@@ -6,7 +6,7 @@ import { brainProviderFixture } from '../support/brain-provider.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { createConfiguredNativeCliWorkerRuntime, nativeWorkerAdmission, createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { inspectConfiguredRun, applyConfiguredRunLifecycle, recheckNativeWorkerUse } from '#composition/core/runs/index.js';
+import { parkConfiguredRunProgression, inspectConfiguredRun, applyConfiguredRunLifecycle, recheckNativeWorkerUse } from '#composition/core/runs/index.js';
 import * as adapterExports from '#adapters/index.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, nativeCliAgent, nativeAgentFlagSetDigest,
   resolveNativeCliWorkerProfile, inspectNativeCliWorker, readLocalOsIdentity, localPrincipalChannel, type NativeCliWorkerBinding, type NativeCliWorkerPorts } from '#adapters/index.js';
@@ -321,21 +321,46 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
       expect.soft(ledger.prepare(`SELECT count(*) AS n FROM audit_events WHERE kind='worker-tree-excluded'
         AND json_extract(record,'$.event.subject.runId')='cold'
         AND EXISTS (SELECT 1 FROM json_each(record,'$.event.subject.entries') WHERE json_extract(value,'$.path')='.npmrc')`).get()!.n).toBe(ids.length);
-      await store.createExecutionPool({ schemaVersion: 1, poolId: 'maintenance', capacity: { executionSlots: 1, inFlightSlots: 1 } });
-      const maintenance = await reserveRun('maintenance', 'maintenance', Date.now());
-      await execute(maintenance, { ...verify, verification: { busy: async () => true, acquire } });
+      // The first reservation never ran. A live dispatch on the second must veto a Run-wide maintenance park.
+      const maintenance = { ...identity, runId: 'maintenance', attemptId: 'untouched' };
+      const sibling = { ...maintenance, taskId: 'sibling', attemptId: 'sibling' };
+      const pair = [maintenance, sibling], slots = { executionSlots: pair.length, inFlightSlots: pair.length };
+      const concurrent = { ...graph, tasks: pair.map(id => ({ ...graph.tasks[0]!, id: id.taskId })) };
+      await store.createExecutionPool({ schemaVersion: 1, poolId: maintenance.runId, capacity: slots });
+      await store.createRun({ commandId: 'create-maintenance', actor, identity: { scopeId: 's', runId: maintenance.runId, layoutRevision: identity.layoutRevision },
+        graph: concurrent, execution: { ...fixtureExecution(concurrent), tasks: pair.map(id => ({ taskId: id.taskId, profile: compiled })) }, now: Date.now(),
+        policy: { schemaVersion: 2, poolId: maintenance.runId, capacity: slots, ordering: pair.map(id => id.taskId) } });
+      await store.reserveRunTasks({ commandId: 'reserve-maintenance', actor, scopeId: 's', runId: maintenance.runId, expectedRevision: 0, now: Date.now(), identities: pair });
       const admit = vi.fn(async () => { throw new Error('maintenance must never start work'); });
       const maintain = () => advanceConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: maintenance.runId },
         new AbortController().signal, options, admit, undefined, true);
       expect((await maintain()).attempted).toBe(0);
       expect((await store.loadRun('s', maintenance.runId))!.state.kind).toBe('running');
+      const during = vi.fn(async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + limits.deadlineMs);
+        try { await maintain(); } finally { clock.mockRestore(); }
+        const live = (await store.loadRun('s', maintenance.runId))!;
+        expect.soft(live.state.kind).toBe('running');
+        // A claim arriving after the maintenance read must veto even a matching-revision write.
+        await expect(parkConfiguredRunProgression(project, { schemaVersion: 1, scopeId: 's', runId: maintenance.runId,
+          commandId: 'race-park', expectedRevision: live.revision, failureCode: 'NATIVE_WORKER_RESERVATION_EXPIRED' }, options))
+          .rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
+        return { termination: 'confirmed' as const, status: 'completed' as const, text: done };
+      });
+      expect((await execute(sibling, own(during))).execution.status).toBe('terminal');
+      expect(during).toHaveBeenCalledOnce();
       const timeout = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + limits.deadlineMs);
       try { expect((await maintain()).attempted).toBe(0); } finally { timeout.mockRestore(); }
       expect(admit).not.toHaveBeenCalled();
       expect(await store.loadBoundDispatch(maintenance)).toBeNull();
-      expect.soft((await store.loadRun('s', maintenance.runId))!.state).toMatchObject({ kind: 'parked', failureCode: 'NATIVE_WORKER_VERIFICATION_WAIT' });
+      expect.soft((await store.loadRun('s', maintenance.runId))!.state).toMatchObject({ kind: 'parked', failureCode: 'NATIVE_WORKER_RESERVATION_EXPIRED' });
       expect((await inspectConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: maintenance.runId }, options)).run?.pool?.activeDispatch).toBe(false);
-      await finish(maintenance);
+      // Reverse order: a late claim cannot start a worker once maintenance has parked the Run.
+      const completed = (await store.loadBoundDispatch(sibling))!;
+      await expect(store.claimDispatch({ owner: 'late', profile: completed.profile, request: { ...completed.request, identity: maintenance } }))
+        .rejects.toMatchObject({ code: 'DISPATCH_NOT_ADMITTED' });
+      expect(await store.loadBoundDispatch(maintenance)).toBeNull();
+      await finish(maintenance); await store.settleCancelledAttempt(sibling);
       for (const [name, worker, failureCode] of [['expired-prep', { ...own(start), prepare: async () => 'NATIVE_WORKER_PREPARATION_BUSY' as const }, 'NATIVE_WORKER_PREPARATION_BUSY'],
         ['expired-verify', verify, 'NATIVE_WORKER_VERIFICATION_WAIT']] as const) {
         await store.createExecutionPool({ schemaVersion: 1, poolId: name, capacity: { executionSlots: 1, inFlightSlots: 1 } });
