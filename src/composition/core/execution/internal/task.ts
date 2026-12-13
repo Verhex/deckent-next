@@ -22,13 +22,14 @@ import { createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } fro
 import { startConfiguredWorkerObservation } from './observation.js';
 /** Lead fan-in supplies trusted transport/capacity/lease owners and enables retirement at the alpha.63 switch. Never task-authored flags. */
 type NativeCliWorkerOptions = ConfigLoadOptions & { nativeCliWorker?: Readonly<{ ports?: NativeCliWorkerPorts; runtime?: NativeCliWorkerRuntime; projectionRetired: boolean }>;
-  readonly nativeResourceServiceUnit?: string };
+  readonly nativeResourceServiceUnit?: string; readonly serviceStartedAt?: number | undefined };
 /** E1: park refusals meaning another transition already holds, ended or changed the Run (the timed-out refusal then stays the error). */
 const HELD_PARK_SUPERSEDED: ReadonlySet<string> = new Set(['RUN_PARKED', 'RUN_TERMINAL', 'RUN_STORE_CONFLICT']);
 async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentity, layout: ProductLayout, store: Pick<SqliteAttemptStore, 'loadRun' | 'reservationTime'>,
-  options: ConfigLoadOptions, reason: string, legacy: boolean, waitMs?: number) {
+  options: NativeCliWorkerOptions, reason: string, legacy: boolean, waitMs?: number) {
   // Only a pre-dispatch lock wait may defer to the next service turn. Missing or future evidence never extends the window.
-  const since = waitMs === undefined ? null : store.reservationTime(identity), age = since === null ? -1 : Date.now() - since;
+  const since = waitMs === undefined ? null : store.reservationTime(identity);
+  const age = since === null ? -1 : Date.now() - Math.max(since, options.serviceStartedAt ?? since);
   const current = waitMs !== undefined && age >= 0 && age < waitMs ? null : await store.loadRun(identity.scopeId, identity.runId);
   if (current?.state.kind === 'running' && !current.cancelRequested) await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1,
     scopeId: identity.scopeId, runId: identity.runId, commandId: randomUUID(), expectedRevision: current.revision, failureCode: reason }, options)
@@ -103,7 +104,8 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       if (dockerRefusal) return await waiting(dockerRefusal);
       const backend = native ? prepareNativeWorkerBackend() : prepareDockerWorkerBackend();
       const backendRefusal = await backend.prepare(); if (backendRefusal) return await waiting(backendRefusal,
-        backendRefusal === 'NATIVE_WORKER_PREPARATION_BUSY' ? native?.entry.headless.limits.preflightTimeoutMs : undefined);
+        backendRefusal === 'NATIVE_WORKER_PREPARATION_BUSY' ? native?.entry.headless.limits.preflightTimeoutMs
+          : backendRefusal === 'NATIVE_WORKER_VERIFICATION_WAIT' ? native?.options.deadlineMs : undefined);
       // U9-7: a relay worker passes the launch gate before any workspace, probe, connection or container; held/unprovable is a typed refusal, never another route.
       if (profile.siwcWorker) assertSiwcWorkerLaunchable({ platform: process.platform, imageCodexVersion: relayed ? relayed.preflight?.cliVersion ?? null : null });
       if (profile.options.outputFiles && profile.options.outputFiles.maxBytes > config.artifacts.maxBytes) throw new DispatchError('DISPATCH_ARTIFACT_REQUIRED');
@@ -171,7 +173,10 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
             if (!nativePorts) return 'NATIVE_AGENT_BRIDGE_UNAVAILABLE';
             const refusal = await nativePorts.prepare?.(native!.binding); if (refusal) return refusal;
             const ready = await inspectNativeCliWorker(native!.binding, nativePorts);
-            return ready.state === 'ready' ? null : ready.reason;
+            if (ready.state === 'waiting') return ready.reason;
+            // A sealed parallel worker needs no exclusive claim. The supervisor still arbitrates every actual launch.
+            if (ready.verification && await nativePorts.verification?.busy?.(identity.scopeId, native!.binding, ready.execution)) return 'NATIVE_WORKER_VERIFICATION_WAIT';
+            return null;
           },
           async checkEnvironment() {
             if (profile.environment?.requirements.length) {

@@ -13,7 +13,7 @@ export type RunExecutionAdmission = (work: () => Promise<void>, onSlotWait?: (wa
  * Every operation reloads local scope/policy; a previous turn or reservation is not a new permission.
  */
 export async function advanceConfiguredRun(projectRoot: string, input: RunQuery, signal: AbortSignal,
-  options: ConfigLoadOptions = {}, admitExecution: RunExecutionAdmission = work => work(), maxReservations?: number, maintenanceOnly = false, firstUse: FirstUse = 'create'): Promise<ConfiguredRunProgressionResult> {
+  options: ConfigLoadOptions = {}, admitExecution: RunExecutionAdmission = work => work(), maxReservations?: number, maintenanceOnly = false, firstUse: FirstUse = 'create', serviceStartedAt?: number): Promise<ConfiguredRunProgressionResult> {
   try {
     const query = runQuerySchema.parse(input), initial = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'write', undefined, undefined, firstUse); let waitedForSlotMs = 0;
     async function withRunStore<T>(request: RunQuery, work: (store: Awaited<ReturnType<typeof openConfiguredLedger>>) => Promise<T>) {
@@ -29,7 +29,7 @@ export async function advanceConfiguredRun(projectRoot: string, input: RunQuery,
       await authorization.authorize('reserve', query, initial.principal);
       await authorization.authorize('cancel', query, initial.principal);
     }
-    const executionOptions = withNativeCliWorkerOptions(projectRoot, options);
+    const executionOptions = { ...withNativeCliWorkerOptions(projectRoot, options), serviceStartedAt };
     const turn = new RunProgressionTurn({
       // REVISE 2693: a held uncertain probe of this Run is proven again first; only its proven removal releases the slot.
       async advanceLifecycle(request) { await settleConfiguredEnvironmentProbes(projectRoot, request, options); await advanceConfiguredRunLifecycle(projectRoot, request, options); },

@@ -752,24 +752,30 @@ it('fails a worker whose isolated process returns valid output with a cleanup er
 
 it('K22: first Attempt verifies once, retains F08 only after terminal custody, then the next Attempt uses its seal', async () => {
   const { nativeWorkerEvidenceFile } = await import('#adapters/core/native-cli-worker/index.js');
-  const { claimNativeWorkerVerification, readNativeWorkerEvidence, nativeWorkerEvidenceKey } = await import('#capabilities/index.js');
+  const { nativeWorkerVerificationPorts, readNativeWorkerEvidence, nativeWorkerEvidenceKey } = await import('#capabilities/index.js');
   const { mkdir } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'k22-verification-')), state = join(root, 'state'); await mkdir(state, { mode: 0o700 });
   const f = fixture(), target = { scopeId: request.identity.scopeId, connectionId: binding.connectionId,
     reference: { providerId: 'fixture', providerVersion: 1, modelId: 'fixture', modelVersion: 1 }, execution };
   const file = nativeWorkerEvidenceFile(state, process.getuid!(), 8192, nativeWorkerEvidenceKey(target));
   f.ports.f08 = () => readNativeWorkerEvidence(file, target);
-  f.ports.verification = { acquire: async (request) => claimNativeWorkerVerification(file, target, request.identity.attemptId) };
+  const verification = nativeWorkerVerificationPorts(async () => ({ value: target, file })).verification;
+  f.ports.verification = verification;
+  const busy = () => verification.busy(target.scopeId, binding, execution);
   const scoped = { ...request, workspace: join(root, 'workspace') }, options = { profile: profile(), request: scoped, ports: f.ports, fence: f.fence, custody: nativeWorkerCustodyFile(scoped) };
   try {
     expect(await inspectNativeCliWorker(binding, f.ports)).toMatchObject({ state: 'ready', verification: true });
+    expect(await busy()).toBe(false);
     const first = await prepareNativeCliWorker(options); if (first.state !== 'ready') throw Error('not-ready');
+    expect(await busy()).toBe(true);
     expect(await prepareNativeCliWorker({ ...options, request: { ...scoped, identity: { ...scoped.identity, attemptId: 'concurrent' } } }))
       .toEqual({ state: 'waiting', reason: 'NATIVE_WORKER_VERIFICATION_WAIT' });
     expect(f.ports.driver).not.toHaveBeenCalled();
     expect(await first.supervisor.execute(scoped)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } });
     expect(await file.read()).toBeNull(); // Realm exit alone is not retained Dispatch output.
+    expect(await busy()).toBe(true);
     await first.supervisor.release(scoped);
+    expect(await busy()).toBe(false);
     expect(await file.read()).toMatchObject({ attemptId: scoped.identity.attemptId, verdict: { state: 'verified' } });
     expect(await inspectNativeCliWorker(binding, f.ports)).toEqual({ state: 'ready', execution });
     const secondRequest = { ...scoped, identity: { ...scoped.identity, attemptId: 'second' } };

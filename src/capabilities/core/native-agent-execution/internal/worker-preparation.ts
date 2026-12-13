@@ -14,7 +14,11 @@ export async function prepareNativeWorkerObservation(ports: {
   try {
     if (await ports.read(error => { observed = headlessDiagnosticIdentifier(error.code, error.params ?? {}); })) return null;
     const claim = await ports.claim();
-    if (!claim) return observed ?? 'NATIVE_WORKER_PREPARATION_BUSY';
+    if (!claim) {
+      // A contender may still hold the lock after publishing the seal.
+      if (await ports.read(error => { observed = headlessDiagnosticIdentifier(error.code, error.params ?? {}); })) return null;
+      return observed ?? 'NATIVE_WORKER_PREPARATION_BUSY';
+    }
     let failed = false;
     try { if (!await ports.read(() => undefined)) await ports.preflight(); }
     catch (error) { failed = true; throw error; }

@@ -334,6 +334,7 @@ it('K22: isolated fake CLIs produce host F08 after retained terminal custody; co
     try {
       expect(await h.runtime.f08(h.query)).toBeNull();
       const first = await h.prepare(); if (first.state !== 'ready') throw Error(JSON.stringify(first));
+      expect(await h.runtime.verification!.busy!(h.query.scopeId, h.binding, h.execution)).toBe(true);
       expect(await h.prepare({ ...h.request, identity: { ...h.request.identity, attemptId: 'concurrent' } })).toEqual({ state: 'waiting', reason: 'NATIVE_WORKER_VERIFICATION_WAIT' });
       const actual = await first.supervisor.execute(h.request); expect(actual, JSON.stringify(actual)).toMatchObject({ result: { kind: 'exited', exitCode: 0 }, stdout: expect.stringContaining('first-real-worker-answer') });
       expect(await h.runtime.f08(h.query)).toBeNull(); await first.supervisor.release(h.request);

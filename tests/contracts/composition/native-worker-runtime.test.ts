@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { fixtureExecution } from '../support/execution-registry.js';
-import { nativeWorkerAdmission, createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } from '#composition/core/execution/index.js';
+import { createConfiguredNativeCliWorkerRuntime, nativeWorkerAdmission, createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { inspectConfiguredRun, applyConfiguredRunLifecycle, recheckNativeWorkerUse } from '#composition/core/runs/index.js';
 import * as adapterExports from '#adapters/index.js';
@@ -249,12 +249,12 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
       // An invocation after which the same Attempt can still be dispatched (here: login capacity busy, the Run parks) seals neither
       // a verdict-only nor a failure row; the parked Run is resumed by command (no wait) and the same Attempt's real start and close then seal ITS log.
       const artifactReader = adapterExports.FileArtifactStore.reader(async () => productResourcePath(opened.layout, 'artifacts'), 65536);
-      const reserveRun = async (runId: string, poolId = 'pool') => {
+      const reserveRun = async (runId: string, poolId = 'pool', now = 0) => {
         await store.createRun({ commandId: `create-${runId}`, actor, identity: { scopeId: 's', runId, layoutRevision: identity.layoutRevision }, graph,
           execution: { ...fixtureExecution(graph), tasks: [{ taskId: 't', profile: compiled }] }, now: 0,
           policy: { schemaVersion: 2, poolId, capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
         const reserved = { ...identity, runId, attemptId: runId };
-        await store.reserveRunTasks({ commandId: `reserve-${runId}`, actor, scopeId: 's', runId, expectedRevision: 0, now: 0, identities: [reserved] }); return reserved;
+        await store.reserveRunTasks({ commandId: `reserve-${runId}`, actor, scopeId: 's', runId, expectedRevision: 0, now, identities: [reserved] }); return reserved;
       };
       const finish = async (done: typeof identity) => {
         await store.cancelRun({ commandId: `cancel-${done.runId}`, actor, scopeId: 's', runId: done.runId, expectedRevision: (await store.loadRun('s', done.runId))!.revision });
@@ -265,7 +265,6 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
         driver: vi.fn(async (input: Parameters<NativeCliWorkerPorts['driver']>[0]) => ({ tools: input.tools, run: () => { for (const row of rows) input.onEvents?.([row]); return run(); }, close: async () => undefined })) });
       const waited = await reserveRun('waited'), done = JSON.stringify({ schemaVersion: 1, summary: 'fixed note read', changedFiles: [], checks: [], openIssues: [] });
       // Eight cold reservations share one preparation. Keep the winner behind a barrier until all seven contenders arrive.
-      const { prepareNativeWorkerObservation } = await import('#capabilities/core/native-agent-execution/index.js');
       const ids = Array.from({ length: 8 }, (_, i) => ({ ...identity, runId: 'cold', taskId: 'cold-' + i, attemptId: 'cold-' + i }));
       const capacity = { executionSlots: ids.length, inFlightSlots: ids.length };
       const wave = { ...graph, tasks: ids.map(id => ({ ...graph.tasks[0]!, id: id.taskId })) };
@@ -275,50 +274,106 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
         policy: { schemaVersion: 2, poolId: 'cold', capacity, ordering: ids.map(id => id.taskId) } });
       await store.reserveRunTasks({ commandId: 'reserve-cold', actor, scopeId: 's', runId: 'cold', expectedRevision: 0, now: Date.now(), identities: ids });
       const barrier = Promise.withResolvers<void>();
-      let claims = 0, warm = false;
+      let reads = 0, warm = false;
       const start = vi.fn(async () => ({ termination: 'confirmed' as const, status: 'completed' as const, text: done }));
-      const coldPorts = { ...own(start), prepare: () => prepareNativeWorkerObservation({
-        read: async () => warm || null, claim: async () => {
-          if (++claims === ids.length) barrier.resolve();
-          return claims === 1 ? { release: async () => undefined } : null;
-        }, preflight: async () => { await barrier.promise; warm = true; },
-      }) };
-      const execute = (id: typeof identity, worker: NativeCliWorkerPorts) => executeConfiguredTask(project, id, { ...options, nativeCliWorker: { projectionRetired: true, ports: worker } });
-      const firstWave = await Promise.allSettled(ids.map(id => execute(id, coldPorts)));
-      expect((await store.loadRun('s', 'cold'))!.state.kind).toBe('running');
-      expect(firstWave.filter(row => row.status === 'fulfilled' && row.value.execution.waiting?.reason === 'NATIVE_WORKER_PREPARATION_BUSY')).toHaveLength(7);
-      expect(start).toHaveBeenCalledOnce();
-      const losers = [];
-      for (const id of ids) if (!await store.loadBoundDispatch(id)) losers.push(id);
-      expect(losers).toHaveLength(7);
-      const verify = { ...coldPorts, verification: { acquire: async () => null } };
-      expect((await execute(losers[0]!, verify)).execution).toMatchObject({ waiting: { reason: 'NATIVE_WORKER_VERIFICATION_WAIT' } });
-      expect((await store.loadRun('s', 'cold'))!.state.kind).toBe('running');
-      expect(await store.loadBoundDispatch(losers[0]!)).toBeNull();
-      // The next service turn evaluates the winner and launches only the remaining reservations.
+      const stateDir = join(root, 'cold-state'); await mkdir(stateDir, { mode: 0o700 });
+      const fixture = await brainProviderFixture({ headless: { executable: process.execPath, configDir: '/synthetic/login', stateDir, delegatedUse: null } });
+      const profile = modelInvocationProfileSchema.parse(fixture.config.provider_invocation_profiles.profiles[0]);
+      const runtime = createConfiguredNativeCliWorkerRuntime(project, options)!;
+      const read = vi.spyOn(adapterExports, 'readNativeAgentObservation').mockImplementation(async () => {
+        if (++reads <= ids.length) {
+          if (reads === ids.length) barrier.resolve();
+          await barrier.promise; return null;
+        }
+        return warm ? { execution: seal } as never : null;
+      });
+      const preflight = vi.spyOn(adapterExports, 'preflightNativeAgent').mockImplementation(async () => {
+        await new Promise(resolve => setTimeout(resolve, entry.headless.isolation.refreshLock.pollMs));
+        warm = true; return {} as never;
+      });
+      const coldPorts = { ...own(start), prepare: () => runtime.prepare!(profile) };
+      const execute = (id: typeof identity, worker: NativeCliWorkerPorts, serviceStartedAt?: number) => executeConfiguredTask(project, id, { ...options, serviceStartedAt, nativeCliWorker: { projectionRetired: true, ports: worker } });
       const evaluated = new Set<string>();
       const turn = new RunProgressionTurn({
         read: async () => (await store.loadRun('s', 'cold'))!,
         reserve: async () => { throw new Error('unexpected new reservation'); },
-        execute: async id => { expect((await execute(id, coldPorts)).execution.status).toBe('terminal'); },
+        execute: async id => { await execute(id, coldPorts); },
         evaluate: async command => { evaluated.add(command.identity.attemptId); return 'recorded'; },
         evaluationRecorded: async id => evaluated.has(id.attemptId),
       }, capacity.executionSlots, { commandId: () => 'cold-turn' });
-      expect((await turn.advance({ schemaVersion: 1, scopeId: 's', runId: 'cold' }, new AbortController().signal)).attempted).toBe(losers.length);
-      expect(evaluated).toEqual(new Set(ids.map(id => id.attemptId)));
-      for (const id of ids) expect((await execute(id, coldPorts)).execution.status).toBe('terminal');
-      expect(start).toHaveBeenCalledTimes(ids.length);
+      try {
+        expect((await turn.advance({ schemaVersion: 1, scopeId: 's', runId: 'cold' }, new AbortController().signal)).attempted).toBe(ids.length);
+        expect.soft(start).toHaveBeenCalledTimes(ids.length);
+        expect.soft(evaluated.size).toBe(ids.length);
+        expect(preflight).toHaveBeenCalledOnce();
+        expect((await store.loadRun('s', 'cold'))!.state.kind).toBe('running');
+        for (const id of ids) expect((await execute(id, coldPorts)).execution.status).toBe('terminal');
+        expect(start).toHaveBeenCalledTimes(ids.length);
+      } finally { read.mockRestore(); preflight.mockRestore(); await fixture.close(); }
       await store.cancelRun({ commandId: 'cancel-cold', actor, scopeId: 's', runId: 'cold', expectedRevision: (await store.loadRun('s', 'cold'))!.revision });
       for (const id of ids) await store.settleCancelledAttempt(id);
-      for (const [name, worker, failureCode] of [['expired-prep', { ...coldPorts, prepare: async () => 'NATIVE_WORKER_PREPARATION_BUSY' as const }, 'NATIVE_WORKER_PREPARATION_BUSY'],
+      const probe = vi.fn(async () => true), acquire = vi.fn(async () => null);
+      const verify = { ...own(start), f08: async () => null, verification: { busy: probe, acquire } };
+      const ledger = new DatabaseSync(opened.path);
+      const exclusions = () => ledger.prepare("SELECT count(*) AS n FROM audit_events WHERE kind='worker-tree-excluded'").get()!.n;
+      for (const [name, worker, failureCode] of [['expired-prep', { ...own(start), prepare: async () => 'NATIVE_WORKER_PREPARATION_BUSY' as const }, 'NATIVE_WORKER_PREPARATION_BUSY'],
         ['expired-verify', verify, 'NATIVE_WORKER_VERIFICATION_WAIT']] as const) {
         await store.createExecutionPool({ schemaVersion: 1, poolId: name, capacity: { executionSlots: 1, inFlightSlots: 1 } });
         const expired = await reserveRun(name, name);
         await execute(expired, worker);
         expect((await store.loadRun('s', name))!.state).toMatchObject({ kind: 'parked', failureCode });
         expect(await store.loadBoundDispatch(expired)).toBeNull();
+        const parked = (await store.loadRun('s', name))!;
+        await applyConfiguredRunLifecycle(project, { schemaVersion: 1, scopeId: 's', runId: name, commandId: 'resume-' + name, action: 'resume', expectedRevision: parked.revision }, options);
+        const before = exclusions();
+        await execute(expired, worker);
+        expect((await store.loadRun('s', name))!.state.kind, name).toBe('running');
+        await execute(expired, worker);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + limits.deadlineMs);
+        try { await execute(expired, worker); } finally { clock.mockRestore(); }
+        expect.soft(exclusions(), name).toBe(before);
+        expect((await store.loadRun('s', name))!.state).toMatchObject({ kind: 'parked', failureCode });
+        expect(await store.loadBoundDispatch(expired)).toBeNull();
         await finish(expired);
       }
+      expect.soft(acquire).not.toHaveBeenCalled();
+      expect(probe).toHaveBeenCalledTimes(4);
+      const busyWorker = { ...own(start), prepare: async () => 'NATIVE_WORKER_PREPARATION_BUSY' as const };
+      await store.createExecutionPool({ schemaVersion: 1, poolId: 'retry', capacity: { executionSlots: 1, inFlightSlots: 1 } });
+      const retry = await reserveRun('retry', 'retry', Date.now());
+      const attempts = [busyWorker, verify, own(start)];
+      const retryTurn = new RunProgressionTurn({
+        read: async () => (await store.loadRun('s', 'retry'))!,
+        reserve: async () => { throw new Error('unexpected new reservation'); },
+        execute: async id => { await execute(id, attempts.shift()!); },
+        evaluate: async () => 'recorded', evaluationRecorded: async () => true,
+      }, 1, { commandId: () => 'retry-turn' });
+      const advance = (maintenance = false) => retryTurn.advance({ schemaVersion: 1, scopeId: 's', runId: 'retry' }, new AbortController().signal, maintenance);
+      expect((await advance()).attempted).toBe(1);
+      expect((await advance(true)).attempted).toBe(0);
+      expect((await advance()).attempted).toBe(1);
+      expect(await store.loadBoundDispatch(retry)).toBeNull();
+      expect((await advance()).attempted).toBe(1);
+      expect(start).toHaveBeenCalledTimes(ids.length + 1);
+      await finish(retry);
+      const restarted = await reserveRun('restarted', 'retry'), boot = Date.now();
+      await execute(restarted, busyWorker, boot);
+      expect((await store.loadRun('s', 'restarted'))!.state.kind).toBe('running');
+      const later = vi.spyOn(Date, 'now').mockReturnValue(boot + entry.headless.limits.preflightTimeoutMs);
+      try { await execute(restarted, busyWorker, boot); } finally { later.mockRestore(); }
+      expect((await store.loadRun('s', 'restarted'))!.state).toMatchObject({ kind: 'parked', failureCode: 'NATIVE_WORKER_PREPARATION_BUSY' });
+      await finish(restarted);
+      for (const name of ['future', 'missing']) {
+        await store.createExecutionPool({ schemaVersion: 1, poolId: name, capacity: { executionSlots: 1, inFlightSlots: 1 } });
+        const id = await reserveRun(name, name, Date.now() + limits.deadlineMs);
+        if (name === 'missing') ledger.prepare("DELETE FROM run_receipts WHERE command_id=?").run('reserve-' + name);
+        ledger.prepare("INSERT INTO run_receipts VALUES('s',?,'{','{')").run('broken-' + name);
+        expect(store.reservationTime(id)).toEqual(name === 'missing' ? null : expect.any(Number));
+        await execute(id, busyWorker, boot);
+        expect((await store.loadRun('s', name))!.state).toMatchObject({ kind: 'parked', failureCode: 'NATIVE_WORKER_PREPARATION_BUSY' });
+        await finish(id);
+      }
+      ledger.close();
       const observedDispatch = async (runId: string) => (await inspectConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId }, options)).run?.pool?.activeDispatch;
       const busy = await executeConfiguredTask(project, waited, { ...options, nativeCliWorker: { projectionRetired: true,
         ports: { ...ports, capacity: { acquire: async () => ({ state: 'busy' }) as never } } } });

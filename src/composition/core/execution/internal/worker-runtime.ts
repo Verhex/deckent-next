@@ -47,7 +47,8 @@ export function createConfiguredNativeCliWorkerRuntime(root: string, options: Co
       const definition = nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition);
       return prepareNativeWorkerObservation({ read: diagnose => readNativeAgentObservation(profile, Date.now, false, diagnose),
         claim: () => nativeWorkerEvidenceFile(definition.stateDir, definition.ownerUid, entry.headless.limits.preflightOutputBytes,
-          modelInvocationProfileDigest(profile), 'worker-preflight').claim(), preflight: () => preflightNativeAgent(profile, Date.now, isolation) });
+          modelInvocationProfileDigest(profile), 'worker-preflight').claim({ waitMs: entry.headless.limits.preflightTimeoutMs, pollMs: entry.headless.isolation.refreshLock.pollMs }),
+        preflight: () => preflightNativeAgent(profile, Date.now, isolation) });
     },
     checkEnvironment: nativeWorkerEnvironment(root, options),
     bridgeLimits,

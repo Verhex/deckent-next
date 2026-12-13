@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, type AttemptIdentity } from '#domain/index.js';
 import { modelInvocationTargetId } from '#engine/index.js';
-import { openLocalIntegrityAuthority, openSqliteAttemptStore, readLocalOsIdentity, type SqliteAttemptStore } from '#adapters/index.js';
+import { openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteAttemptStore, readLocalOsIdentity, type SqliteAttemptStore } from '#adapters/index.js';
 import { clearConfigCache, loadConfig } from '#platform/index.js';
 import { prepareConfiguredRecovery } from '#composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -76,6 +76,15 @@ it('off loads nothing; live decides the released case once under the recovery pr
   // A restart: a fresh pass re-reads the detections from the start; the sealed, applied case replays, nothing is sent again.
   expect(await prepareConfiguredRecovery(h.f.project, h.f.options, 'live')!.run('s')).toEqual([expect.objectContaining({ kind: 'continued', replay: true })]);
   expect(h.f.posts).toBe(1); expect(h.sealed()).toHaveLength(1);
+  // The lost generation has a dispatch. Its reserved replacement has none, so it must not hide resume.
+  const actor = { id: 'fixture', issuer: 'test', subject: 'service' }, replacement = { ...h.identity, generation: 2, attemptId: 'attempt-2' };
+  const reserved = await h.store.reserveRunTasks({ actor, commandId: 'reserve-next', scopeId: 's', runId: 'lost-run',
+    expectedRevision: run.revision, now: Date.now(), identities: [replacement] });
+  await h.store.commitRunLifecycle({ schemaVersion: 1, scopeId: 's', runId: 'lost-run', action: 'park-progression', commandId: 'park-next',
+    failureCode: 'NATIVE_WORKER_PREPARATION_BUSY', actor: readLocalOsIdentity(), expectedRevision: reserved.snapshot.revision, now: Date.now(), timeoutMs: 1000 }, () => {});
+  expect(h.rows("SELECT attempt_id FROM dispatches WHERE scope_id='s'")).toEqual([{ attempt_id: h.identity.attemptId }]);
+  const reader = await openSqliteInventoryReader(h.f.path, { busyTimeoutMs: LEDGER_OPTIONS.busyTimeoutMs });
+  try { expect((await reader.loadRunPoolEvidence('s', 'lost-run')).activeDispatch).toBe(false); } finally { reader.close(); }
 });
 
 it('without the recovery principal\'s model grant the call is refused before any provider effect: sealed escalation with the typed reason, the Run held for a person', async () => {

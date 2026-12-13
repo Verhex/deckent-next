@@ -19,6 +19,7 @@ export const nativeWorkerEvidenceKey = (target: NativeWorkerEvidenceTarget) => c
 type Bounds = Readonly<{ waitMs: number; pollMs: number }>;
 export interface NativeWorkerEvidenceFile {
   read(): Promise<unknown | null>;
+  busy?(): Promise<boolean>;
   claim(bounds?: Bounds): Promise<null | { release(): Promise<void> }>;
   write(record: unknown): Promise<void>;
 }
@@ -58,28 +59,34 @@ export function nativeWorkerVerificationPorts(target: (scopeId: string, binding:
     async read(scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
       const { value, file } = await target(scopeId, binding, execution); return readNativeWorkerEvidence(file, value);
     },
-    verification: { async acquire(request: { identity: { scopeId: string; attemptId: string } }, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
-      const { value, file, shared } = await target(request.identity.scopeId, binding, execution);
-      // Establish the first seal under exclusive custody. A later success cannot overwrite a concurrent refusal.
-      if (shared && await readNativeWorkerEvidence(file, value)) {
-        let settled = false;
-        return {
-          async finish(verdict: NativeWorkerEvidenceVerdict) {
-            if (settled) return;
-            if (verdict.state === 'refused') {
-              const writer = await file.claim(shared);
-              if (!writer) throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
-              try {
-                if (!await readNativeWorkerEvidence(file, value)) throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
-                await file.write(nativeWorkerEvidenceSchema.parse({ schemaVersion: 1, target: value, attemptId: request.identity.attemptId, checkedAtMs: Date.now(), verdict }));
-              } finally { await writer.release(); }
-            }
-            settled = true;
-          },
-          async abandon() { settled = true; },
-        };
-      }
-      return claimNativeWorkerVerification(file, value, request.identity.attemptId);
-    } },
+    verification: {
+      async busy(scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
+        const { file } = await target(scopeId, binding, execution);
+        return !!file.busy && await file.busy();
+      },
+      async acquire(request: { identity: { scopeId: string; attemptId: string } }, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
+        const { value, file, shared } = await target(request.identity.scopeId, binding, execution);
+        // Establish the first seal under exclusive custody. A later success cannot overwrite a concurrent refusal.
+        if (shared && await readNativeWorkerEvidence(file, value)) {
+          let settled = false;
+          return {
+            async finish(verdict: NativeWorkerEvidenceVerdict) {
+              if (settled) return;
+              if (verdict.state === 'refused') {
+                const writer = await file.claim(shared);
+                if (!writer) throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
+                try {
+                  if (!await readNativeWorkerEvidence(file, value)) throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
+                  await file.write(nativeWorkerEvidenceSchema.parse({ schemaVersion: 1, target: value, attemptId: request.identity.attemptId, checkedAtMs: Date.now(), verdict }));
+                } finally { await writer.release(); }
+              }
+              settled = true;
+            },
+            async abandon() { settled = true; },
+          };
+        }
+        return claimNativeWorkerVerification(file, value, request.identity.attemptId);
+      },
+    },
   };
 }

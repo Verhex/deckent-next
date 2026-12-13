@@ -29,6 +29,8 @@ it('keeps the current release refusal after a successful reread, and reports the
   read.mockImplementationOnce(async diagnose => { diagnose(headlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'agent-owner-mismatch' })); return null; });
   const busy = await prepareNativeWorkerObservation({ read, preflight, claim: async () => null });
   expect(readHeadlessDiagnosticIdentifier(busy!, 'en')).toContain('operating-system user');
+  read.mockResolvedValueOnce(null).mockResolvedValueOnce({});
+  expect(await prepareNativeWorkerObservation({ read, preflight, claim: async () => null })).toBeNull();
   expect(preflight).not.toHaveBeenCalled();
 });
 async function fixture() {
@@ -106,6 +108,9 @@ it('K26: a preflight failure returns its typed wait without starting a model or 
 it('K26: concurrent preparation shares one binding claim; a live holder is never displaced and a dead one releases it', async () => {
   const h = await fixture();
   try {
+    const entry = adapters.nativeCliAgent(h.profile.protocol.family)!;
+    vi.spyOn(adapters, 'nativeCliAgent').mockReturnValue({ ...entry, headless: { ...entry.headless,
+      limits: { ...entry.headless.limits, preflightTimeoutMs: entry.headless.isolation.refreshLock.pollMs } } });
     let entered!: () => void, release!: () => void;
     const started = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
     const preflight = vi.spyOn(adapters, 'preflightNativeAgent').mockImplementation(async () => { entered(); await held; throw { code: 'HEADLESS_CLI_UNAVAILABLE' }; });

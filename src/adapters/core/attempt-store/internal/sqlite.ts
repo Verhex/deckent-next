@@ -77,14 +77,30 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async listForeignProgressionScopes(query: Parameters<SqliteRunProgression['listForeignProgressionScopes']>[0]) { return new SqliteRunProgression(this.db).listForeignProgressionScopes(query); }
   async listRunLifecycleDue(query: ProgressionQuery & { readonly now: number }) { return new SqliteRunProgression(this.db).listRunLifecycleDue(query); }
   async hasTaskEvaluation(identity: unknown, revision: number) { return new SqliteRunProgression(this.db).hasTaskEvaluation(identity, revision); }
-  /** The reservation command may contain a trimmed suffix. Only the recorded bindings prove admission. */
+  /** One reverse read bounded by the indexed admission receipt. A trimmed candidate needs an actual binding. */
   reservationTime(identity: AttemptIdentity): number | null {
-    const row = this.db.prepare(`SELECT json_extract(command,'$.now') AS stamp FROM run_receipts
-      WHERE scope_id=? AND json_extract(command,'$.action')='reserve-run-tasks' AND json_extract(command,'$.runId')=?
-      AND EXISTS (SELECT 1 FROM json_each(command,'$.identities') WHERE json_extract(value,'$.attemptId')=?)
-      AND EXISTS (SELECT 1 FROM json_each(snapshot,'$.bindings') WHERE json_extract(value,'$.identity.attemptId')=?)
-      ORDER BY rowid DESC LIMIT 1`).get(identity.scopeId, identity.runId, identity.attemptId, identity.attemptId);
-    return typeof row?.stamp === 'number' && Number.isSafeInteger(row.stamp) && row.stamp >= 0 ? row.stamp : null;
+    const rows = this.db.prepare(`SELECT json_extract(command,'$.now') stamp, json_extract(command,'$.action') action,
+      json_extract(snapshot,'$.revision') revision, json_extract(snapshot,'$.state.kind') state,
+      CASE WHEN json_extract(command,'$.action')='reserve-run-tasks' THEN
+        EXISTS (SELECT 1 FROM json_each(command,'$.identities') WHERE CASE WHEN type='object' THEN json_extract(value,'$.attemptId')=? END)
+        AND EXISTS (SELECT 1 FROM json_each(snapshot,'$.bindings') WHERE CASE WHEN type='object' THEN json_extract(value,'$.identity.attemptId')=? END)
+      END admitted
+      FROM run_receipts NOT INDEXED WHERE scope_id=? AND rowid > (SELECT r.rowid FROM run_execution_intents i JOIN run_receipts r
+        ON r.scope_id=i.scope_id AND r.command_id=i.command_id WHERE i.scope_id=? AND i.run_id=?)
+      AND CASE WHEN json_valid(command) THEN json_extract(command,'$.runId')=? AND
+        (json_extract(command,'$.action')='reserve-run-tasks' OR json_extract(command,'$.operation')='run-lifecycle') END
+      AND CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.identity.runId')=? END
+      ORDER BY rowid DESC`).iterate(identity.attemptId, identity.attemptId, identity.scopeId, identity.scopeId, identity.runId, identity.runId, identity.runId);
+    let resumed: number | undefined, next: { revision: number; stamp: number } | undefined;
+    for (const { stamp, action, admitted, revision, state } of rows) {
+      // A lifecycle decision other than resume can also lift a park. Require consecutive revisions.
+      if (state === 'parked' && next && next.revision - 1 === revision) resumed ??= next.stamp;
+      if (typeof stamp !== 'number' || !Number.isSafeInteger(stamp) || stamp < 0) return null;
+      if (admitted) return Math.max(stamp, resumed ?? stamp);
+      if (state === 'running' && action === 'resume') resumed ??= stamp;
+      next = state === 'running' && typeof revision === 'number' && action !== 'reserve-run-tasks' ? { revision, stamp } : undefined;
+    }
+    return null;
   }
   async loadRunReceipt(scopeId: string, commandId: string) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).loadRunReceipt(scopeId, commandId); }
   async retainDispatchContainer(...args: Parameters<SqliteDispatchJournal['retainDispatchContainer']>) { return new SqliteDispatchJournal(this.db).retainDispatchContainer(...args); }
