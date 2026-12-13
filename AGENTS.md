@@ -20,6 +20,12 @@ the finished product, where customers run business processes on their own
 systems (ERP, CRM) with no test suite. Code verification is one adapter's
 evidence, never the product's acceptance model.
 
+## Language
+
+Answer each person in the language they write to you in; the maintainer works in
+Turkish, so every reply, question, summary and report to the maintainer is fully
+Turkish. Code, commit messages, PR bodies and repository documentation stay English.
+
 ## Setup and checks
 
 Use a Node.js version supported by [package.json](package.json) and its npm.
