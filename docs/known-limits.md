@@ -4,7 +4,7 @@
 
 - **Restart gate.** The gate reads effects recorded by the source attempt. Worker file, shell and sandbox writes are bound to that attempt. The gate treats any row it cannot tie to the workspace as external. Delivery, integration, queue, external tool and network effects currently record a `principal` as producer, so the gate cannot see them. The native worker has neither MCP nor `fetch` in its tool set.
 
-- **Worker shell and restart.** On a machine without a sandbox (`degraded` or `landlock`, `host` realm), every shell call counts as an external effect and blocks restart, including read-only calls. Worker shell intents bound to `host-shell:` before the upgrade also count as external. Resuming those intents returns `EFFECT_TARGET_CHANGED`.
+- **Worker shell and restart.** On a machine with no enforcing sandbox (`host` realm, or a `degraded` sandbox such as Landlock below ABI 6), every shell call counts as an external effect and blocks restart, including read-only calls. Worker shell intents bound to `host-shell:` before the upgrade also count as external. Resuming those intents returns `EFFECT_TARGET_CHANGED`.
 
 - **Worker writes and recovery (beta.2.3).** New worker writes identify the attempt that produced them. If that attempt is lost, recovery checks its effects and requires a person's decision before continuing. Unresolved writes block memory extraction and evaluation for that attempt. Before retrying, reconcile any open worker intent recorded before the upgrade with a principal as its producer. Recovery cannot link it to the attempt automatically.
 

@@ -4,7 +4,7 @@
 
 - **Yeniden başlatma kapısı.** Kapı kaynak denemenin kaydettiği etkileri okur. İşçinin dosya, kabuk ve korumalı alan yazıları denemeye bağlıdır. Klasöre bağı kanıtlanamayan her satır dış etki sayılır. Teslim, entegrasyon, kuyruk, dış araç ve ağ etkileri bugün üretici olarak aktör kimliğiyle (`principal`) kaydedilir ve kapıya görünmez. Yerleşik işçinin araç setinde MCP ve `fetch` yoktur.
 
-- **İşçi kabuğu ve yeniden başlatma.** Korumalı alanı olmayan bir makinede (`degraded` veya `landlock`, `host` ortamı) salt okuma dahil her kabuk çağrısı dış etki sayılır ve yeniden başlatmayı engeller. Güncellemeden önce `host-shell:` hedefine bağlanan işçi kabuk niyetleri de dış etki sayılır. Bu niyetleri sürdürme girişimi `EFFECT_TARGET_CHANGED` hatasıyla durur.
+- **İşçi kabuğu ve yeniden başlatma.** Zorlayıcı korumalı alanı olmayan bir makinede (`host` ortamı ya da Landlock ABI 6 altı gibi `degraded` korumalı alan) salt okuma dahil her kabuk çağrısı dış etki sayılır ve yeniden başlatmayı engeller. Güncellemeden önce `host-shell:` hedefine bağlanan işçi kabuk niyetleri de dış etki sayılır. Bu niyetleri sürdürme girişimi `EFFECT_TARGET_CHANGED` hatasıyla durur.
 
 - **İşçi yazma işlemleri ve kurtarma (beta.2.3).** Yeni yazma işlemlerinde işçinin hangi denemede işlem yaptığı kaydedilir. Deneme kaybolursa kurtarma süreci o denemenin etkilerini denetler ve devam etmek için kişi kararı ister. Sonucu belirsiz yazma işlemleri o denemeden hafıza çıkarılmasını ve hafıza değerlendirmesini engeller. Güncellemeden önce üreticisi aktör kimliği (`principal`) olarak kaydedilmiş açık işçi niyetlerini yeniden denemeden önce uzlaştırın. Kurtarma süreci bu kayıtları denemeyle otomatik olarak eşleştiremez.
 
