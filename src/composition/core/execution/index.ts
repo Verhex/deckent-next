@@ -1,5 +1,5 @@
 export { openConfiguredExecution } from './internal/open.js';
-export { executeConfiguredTask } from './internal/task.js';
+export { executeConfiguredTask, maintainNativeWorkerReservations } from './internal/task.js';
 export { releaseConfiguredPreflightProbes, settleConfiguredEnvironmentProbes } from './internal/preflight.js';
 /** @deprecated B1-17 (KG7 F3): adapter symbols re-exported here have no importer; kept one release for unverified Enterprise callers. Import them from `#adapters/index.js`. */
 export { validateExecutionSupervisorProfile, executionTaskSilenceDeadline, executionTaskHiddenPaths } from '#adapters/index.js';

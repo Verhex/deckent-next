@@ -2,7 +2,7 @@ import { localPrincipalChannel, withLocalPrincipalChannel } from '#adapters/inde
 import { randomUUID } from 'node:crypto';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import { verifiedPrincipal, authenticate, DispatchPolicyAuthorization, reservationRefusalOutcome, RunPolicyAuthorization, RunProgressionFailure, RunProgressionTurn, runQuerySchema, RunStoreError, type RunQuery } from '#engine/index.js';
-import { executeConfiguredTask, settleConfiguredEnvironmentProbes, withNativeCliWorkerOptions } from '#composition/core/execution/index.js';
+import { executeConfiguredTask, maintainNativeWorkerReservations, settleConfiguredEnvironmentProbes, withNativeCliWorkerOptions } from '#composition/core/execution/index.js';
 import { advanceConfiguredRunLifecycle, evaluateConfiguredTask, reserveConfiguredRunTasks } from '#composition/core/runs/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -13,7 +13,7 @@ export type RunExecutionAdmission = (work: () => Promise<void>, onSlotWait?: (wa
  * Every operation reloads local scope/policy; a previous turn or reservation is not a new permission.
  */
 export async function advanceConfiguredRun(projectRoot: string, input: RunQuery, signal: AbortSignal,
-  options: ConfigLoadOptions = {}, admitExecution: RunExecutionAdmission = work => work(), maxReservations?: number, maintenanceOnly = false, firstUse: FirstUse = 'create'): Promise<ConfiguredRunProgressionResult> {
+  options: ConfigLoadOptions = {}, admitExecution: RunExecutionAdmission = work => work(), maxReservations?: number, maintenanceOnly = false, firstUse: FirstUse = 'create', serviceStartedAt?: number): Promise<ConfiguredRunProgressionResult> {
   try {
     const query = runQuerySchema.parse(input), initial = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'write', undefined, undefined, firstUse); let waitedForSlotMs = 0;
     async function withRunStore<T>(request: RunQuery, work: (store: Awaited<ReturnType<typeof openConfiguredLedger>>) => Promise<T>) {
@@ -29,10 +29,16 @@ export async function advanceConfiguredRun(projectRoot: string, input: RunQuery,
       await authorization.authorize('reserve', query, initial.principal);
       await authorization.authorize('cancel', query, initial.principal);
     }
-    const executionOptions = withNativeCliWorkerOptions(projectRoot, options);
+    const executionOptions = { ...withNativeCliWorkerOptions(projectRoot, options), serviceStartedAt };
     const turn = new RunProgressionTurn({
       // REVISE 2693: a held uncertain probe of this Run is proven again first; only its proven removal releases the slot.
-      async advanceLifecycle(request) { await settleConfiguredEnvironmentProbes(projectRoot, request, options); await advanceConfiguredRunLifecycle(projectRoot, request, options); },
+      async advanceLifecycle(request) {
+        await settleConfiguredEnvironmentProbes(projectRoot, request, options);
+        await advanceConfiguredRunLifecycle(projectRoot, request, options);
+        if (maintenanceOnly && !signal.aborted) await withRunStore(request, async store => {
+          await maintainNativeWorkerReservations(projectRoot, request, store, executionOptions, signal);
+        });
+      },
       read: request => withRunStore(request, store => store.loadRun(request.scopeId, request.runId).then(run => { if (!run) throw new RunStoreError('RUN_STORE_CONFLICT'); return run; })),
       async reserve(command) {
         try { await reserveConfiguredRunTasks(projectRoot, command, options, undefined, firstUse); return 'reserved'; }

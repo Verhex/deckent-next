@@ -116,7 +116,7 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       expect(window(failed)).toContain('RUN_STORE_CONFLICT');
       // B3: the same park with its task still active and counted by the pool names the unknown attempt and its cancel key on the row.
       const holding = { ...view('u', { kind: 'parked', reason: 'progression-failed', failureCode: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', since: 0, deadline: 1 },
-        [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
+        [{ id: 't', kind: 'k', phase: 'active', dependencies: [], acceptanceCriteria: [], taskBrief: brief('HOLD') }]), pool: { activeDispatch: true, poolId: 'w', occupancy: { execution: 1, inFlight: 1 }, drift: [], waiting: [] } } as RunView;
       expect(items(labels, [{ run: holding, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['parked']} · ${labels.jobs!.parkReasons!['progression-failed']} · ${labels.jobs!.unknownAttempt}`);
       // 246a: released on the proof: the slot is free and the state says the outcome stays unknown.
       const freed = { ...holding, state: { kind: 'running' }, tasks: [{ ...holding.tasks[0]!, phase: 'reconciling', custodyDisposition: 'released' }], pool: { poolId: 'w', occupancy: { execution: 0, inFlight: 0 }, drift: [], waiting: [] } } as RunView;
@@ -126,6 +126,11 @@ describe('active work rows: one line per Run (owner 2026-10-17)', () => {
       expect(items(labels, [{ run: holdingRun, sinceMs: 0 }])[0]!.state).toBe(`${labels.jobs!.runStates['running']} · ${labels.jobs!.holdsSlot}`);
       expect(items(labels, [{ run: { ...holdingRun, cancellationRequested: true }, sinceMs: 0 }])[0]!.state).toContain(labels.jobs!.cancelHeld!);
       // F-3: the conversation says the park once, with its cause and, for a held unknown attempt, how the person's cancel frees the slot (246a).
+      const reserved = { ...holding, state: { kind: 'parked', reason: 'progression-failed', since: 0, deadline: 1, failureCode: 'NATIVE_WORKER_PREPARATION_BUSY' } as const, pool: { ...holding.pool!, activeDispatch: false } };
+      expect(items(labels, [{ run: reserved, sinceMs: 0 }])[0]!.state).not.toContain(labels.jobs!.unknownAttempt);
+      expect(runParkText(reserved, labels.jobs!)).toContain(labels === EN ? 'Another worker held the preparation lock' : 'hazırlık kilidi başka bir işçideydi');
+      expect(window(reserved)).toContain('deckent run resume --scope');
+      expect(runParkText(reserved, labels.jobs!)).toContain('deckent run resume --scope');
       const told = runParkText(holding, labels.jobs!)!;
       expect(told).toContain('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'); expect(told).toContain('deckent run cancel --scope'); // 246a
       expect(runParkText(held, labels.jobs!)).toBeNull();

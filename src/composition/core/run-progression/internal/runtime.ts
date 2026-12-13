@@ -12,7 +12,7 @@ export interface RunProgressionObserver {
   onScopeSkipped?(note: DeckentError): void | Promise<void>;
 }
 export async function prepareConfiguredRunRuntime(projectRoot: string, observer: RunProgressionObserver,
-  admitExecution: RunExecutionAdmission, options: ConfigLoadOptions = {}, session?: RunSessionRegistry) {
+  admitExecution: RunExecutionAdmission, options: ConfigLoadOptions = {}, session?: RunSessionRegistry, serviceStartedAt?: number) {
   const config = await loadConfig(projectRoot, { ...options, heal: false }), settings = config.runRuntime;
   const identity = (channel: 'mcp' | undefined) => withLocalPrincipalChannel(channel, readLocalOsIdentity);
   const actors = [undefined, 'mcp'] as const;
@@ -68,7 +68,7 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     }, 'maintenance'),
     expire: query => asActor(query, async () => { await advanceConfiguredRunLifecycle(projectRoot, { schemaVersion: 1, ...query }, options); }, 'maintenance'),
     canResume: query => asActor(query, async (maintenance, channel) => channel === 'mcp' && !maintenance),
-    advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require')),
+    advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require', serviceStartedAt)),
   }, { ...(observer.onRun ? { onRun: observer.onRun } : {}),
     onScopeSkipped: note => observer.onScopeSkipped?.(ErrorRegistry.createError('RUN_PROGRESSION_SCOPE_SKIPPED', { params: { scopeId: note.scopeId, reason: note.reason } })),
     onError: (query, error) => observer.onError?.(query, queryFailure(error)) }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });

@@ -1,7 +1,7 @@
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
+import { withExclusiveFileLock, withSharedFileLock } from '#adapters/core/file-lock/index.js';
 import { isCodedError, ErrorRegistry, writeTextAtomic } from '#platform/index.js';
 import type { NativeWorkerEvidenceFile } from '#capabilities/index.js';
 const invalid = () => ErrorRegistry.createError('NATIVE_WORKER_F08_INVALID'); // owner B2-11: the registered F08 reason, never a bare Error
@@ -15,6 +15,12 @@ export function nativeWorkerEvidenceFile(directory: string, uid: number, bound: 
     if (process.getuid?.() !== uid || constants.O_NOFOLLOW === undefined || await realpath(directory) !== directory
       || !s.isDirectory() || s.uid !== uid || (s.mode & 0o077) !== 0) throw invalid(); };
   return {
+    // Advisory probe only. Never take verification ownership or keep a lock across workspace preparation.
+    async busy() {
+      await parent();
+      const reader = await withSharedFileLock(lock, { waitMs: 0, pollMs: 0 });
+      reader?.release(); return !reader;
+    },
     async read() {
       await parent(); let file;
       try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

@@ -64,7 +64,7 @@ it('scans after the tree is final and before any connection, supervisor or claim
   expect(at('await openSealedNativeInput(')).toBeLessThan(at('sealedNodeModules.scanView'));
   expect(at('sealedNodeModules.scanView')).toBeLessThan(gate);
   expect(at('.concat(sealedViews)')).toBeGreaterThan(gate);
-  expect(at('await nativePorts.prepare?.(native!.binding)')).toBeLessThan(at('await inspectNativeCliWorker(native!.binding, nativePorts)'));
+  expect(at('await nativePorts.prepare(native!.binding, probeSignal)')).toBeLessThan(at('await inspectNativeCliWorker(native!.binding, nativePorts)'));
   expect(at('if (refusal) return refusal')).toBeLessThan(at('await inspectNativeCliWorker(native!.binding, nativePorts)'));
   expect(text.indexOf('enforceAdmittedWorkerTreeGate(')).toBe(text.lastIndexOf('enforceAdmittedWorkerTreeGate(')); expect(at('scan: async views => scanWorkerTree(views,')).toBeGreaterThan(gate);
   // The one decision stays `enforceWorkerTreeGate`, called only by the admitted gate (no second, unadmitted gate path in src).

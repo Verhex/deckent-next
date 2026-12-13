@@ -160,7 +160,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
     ...(observer.onRunProgression ? { onRun: observer.onRunProgression } : {}),
     onError: async (query, failure) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure); },
     onScopeSkipped: (note: DeckentError) => observer.onRunProgressionError?.(null, note),
-  }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession);
+  }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession, descriptor.startedAt);
   /* v33: `desktop` is a label on the host actor (never the MCP actor, never a person witness); its closed allow list is checked before anything else. */
   const server = await guard.start((request, peer, stream, turn, surface) => withLocalPrincipalChannel(request.channel === 'mcp' ? 'mcp' : undefined, () => withRunProgressionSession(runSession, () => withRunProgressionObservation(preparedRunRuntime, () => idle.track(async () => {
     try {

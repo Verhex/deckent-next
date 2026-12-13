@@ -5,7 +5,7 @@ import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
 import { acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
-import { restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
@@ -121,7 +121,7 @@ function cancelledBeforeLaunch(run: RunView): boolean {
 export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = [], approvals: readonly ApprovalLeft[] = []): string {
   const run = data.run;
   if (!run) return '';
-  const runShown = verbose ? run.runId : shownId(run.runId);
+  const runShown = verbose ? run.runId : shownId(run.runId), resume = workerCheckGuidance(run, runShown, locale)?.resume;
   return terminalSafeText([...notice,
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
     t('cli.run.inspect.request', { title: runTitle(run, locale) }, locale),
@@ -150,6 +150,7 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...holdLines(run, locale),
     // L3: a dependency-failed park cannot resume; its next step is close, then a new /do.
     ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
+    ...(resume ? [resume] : []),
     // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
     ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),

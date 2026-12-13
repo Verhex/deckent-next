@@ -23,6 +23,12 @@ export async function readRunReceipt(db: DatabaseSync, scopeInput: string, comma
     return Object.freeze({ commandId, command: String(row.command), snapshot });
   } catch (error) { throw sqliteFailure(error); }
 }
+/** Uses dispatches_run. A pending claim already owns the attempt, even before launch. */
+export function hasLiveRunDispatch(db: DatabaseSync, scopeId: string, runId: string) {
+  return !!db.prepare(`SELECT 1 FROM dispatches WHERE scope_id=? AND json_valid(record)
+    AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.request.identity.runId') END)=?
+    AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.terminal') END) IS NULL LIMIT 1`).get(scopeId, runId);
+}
 export function readRunSnapshot(db: DatabaseSync, scopeId: string, runId: string) {
   try {
     const row = db.prepare('SELECT revision,snapshot FROM runs WHERE scope_id=? AND run_id=?').get(scopeId, runId);
@@ -250,6 +256,9 @@ export class SqliteRunJournal {
       if (!row || row.revision !== expectedRevision) throw new RunStoreError('RUN_STORE_CONFLICT');
       const current = decodeRunSnapshot(row.snapshot, scopeId, runId);
       if (current.revision !== row.revision) throw new RunStoreError('RUN_STORE_CORRUPT');
+      // A dispatch claim does not advance the Run revision. Recheck under the park write lock.
+      if (parsed.action === 'park-progression' && parsed.failureCode === 'NATIVE_WORKER_RESERVATION_EXPIRED'
+        && hasLiveRunDispatch(this.db, scopeId, runId)) throw new RunStoreError('RUN_STORE_CONFLICT');
       const binding = current.bindings.find(value => value.identity.taskId === parsed.taskId);
       let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {

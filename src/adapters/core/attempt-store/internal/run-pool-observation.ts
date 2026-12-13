@@ -17,6 +17,15 @@ export async function readRunPoolEvidence(db: DatabaseSync, scopeId: string, run
       const admitted = requireLedgerVersion(db, 0) >= 25 && !!db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(scopeId, runId);
       pool = { poolId: current.poolId, capacity: current.capacity, runCapacity: policy.capacity, occupancy: pools.occupancy(current.poolId), hold: requireLedgerVersion(db, 0) >= POOL_HOLD_LEDGER_VERSION ? pools.hold(current.poolId) : null, admitted };
     }
-    return { snapshot, pool, ...(snapshot ? { workerWaits: resourceTaskWaits(snapshot), quotaHolds: readQuotaHolds(db, snapshot, Date.now()) } : {}) };
+    // Occupancy is pool-wide. Check this Run's current active bindings in the same transaction, without reading worker output.
+    // Lost attempts belong to previousBindings. Keep only the last current identity per active task.
+    const active = snapshot?.state.kind === 'parked' && snapshot.state.reason === 'progression-failed'
+      ? snapshot.progress.filter(task => task.phase === 'active') : [];
+    const current = active.length ? new Map(snapshot!.bindings.map(({ identity }) => [identity.taskId, identity.attemptId])) : null;
+    const dispatched = current ? db.prepare('SELECT 1 FROM dispatches WHERE scope_id=? AND attempt_id=?') : null;
+    const activeDispatch = dispatched && current ? active.some(({ taskId }) => {
+      const id = current.get(taskId); return id !== undefined && !!dispatched.get(scopeId, id);
+    }) : undefined;
+    return { snapshot, pool, ...(activeDispatch !== undefined && { activeDispatch }), ...(snapshot ? { workerWaits: resourceTaskWaits(snapshot), quotaHolds: readQuotaHolds(db, snapshot, Date.now()) } : {}) };
   }, { mode: 'read' });
 }
