@@ -2,7 +2,7 @@ export { nativeCliHeadlessSchema, type NativeCliHeadless } from './internal/head
 export { SAME_TURN_PLANNING_POLICY, SAME_TURN_CHALLENGE_PREFIX, sameTurnRefusalText } from './internal/planning.js';
 export type { SameTurnPlanningPort, SameTurnPlanningPin, SameTurnPlanningCall, SameTurnPlanningCustody, SameTurnPlanningEnvelope,
   SameTurnPlanningFinish, SameTurnPlanningRefusal, SameTurnToolSessionPort } from './internal/planning.js';
-export { nativeCliAgentSchema, nativeAgentBridgeSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ nativeAgentLoginMethodSchema } from './internal/registry.js';
+export { execJsonTransportKind, nativeCliAgentSchema, nativeAgentBridgeSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ nativeAgentLoginMethodSchema } from './internal/registry.js';
 export type { NativeCliAgent, NativeAgentBridge, NativeAgentLoginMethod } from './internal/registry.js';
 export { nativeCliHeadlessDefinitionSchema, nativeAgentExecutionSchema, nativeAgentReadinessReasonSchema, nativeAgentReadinessSchema } from './internal/contract.js';
 export { localNativeAgentReadinessSchema } from './internal/contract.js';
@@ -20,7 +20,7 @@ export * from './internal/worker-profile.js';
 export { nativeWorkerPreflight, nativeWorkerToolLifetime, nativeWorkerToolGate, nativeWorkerProcessResult } from './internal/worker-stream.js';
 export { nativeWorkerReadiness, sealMatchesDefinition } from './internal/worker-readiness.js';
 export { CODEX_TOOL_ITEM_RESERVATION, nativeAgentReasonText, nativeAgentPreflightReason, nativeAgentContainmentDiagnostic, type NativeAgentDiagnostic } from './internal/readiness.js';
-export { prepareNativeWorkerObservation } from './internal/worker-preparation.js';
+export { prepareNativeWorkerObservation, prepareWorkerTools } from './internal/worker-preparation.js';
 export { nativeWorkerInputViews, nativeWorkerInputSandboxes, nativeWorkerEnvironmentProbe } from './internal/worker-inputs.js';
 export { nativeWorkerEnvironmentProbes, nativeWorkerTemplateEnvironment, nativeWorkerToolBounds, nativeWorkerBoundSandboxes, nativeWorkerContainedLayout, type NativeWorkerProbeRunner } from './internal/worker-environment.js';
 export { workerToolPreviewComplete, mintAttendedWorkerDecision, workerToolCardSummary, readWorkerToolCard, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type WorkerToolCard } from './internal/worker-card.js';
@@ -29,3 +29,4 @@ export { classifyClaudeRateLimit, nativeQuotaRejection, nativeQuotaText, nativeP
   type ClaudeQuotaPolicy, type ClaudeRateLimit } from './internal/quota.js';
 export { paidFactAttribution, paidLineSession } from './internal/paid-fact.js';
 export { proposalHolds, type ProposalHoldOutcome } from './internal/proposal-hold.js';
+export { nativeWorkerLoginViews } from './internal/worker-login.js';

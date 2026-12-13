@@ -142,8 +142,8 @@ async function loginMasks(configDir: string, realm: HeadlessEntry['headless']['i
   return Object.freeze({ directories: directories.sort(), files: files.sort(), copies, cleanupError });
 }
 
-export type HeadlessSpawn = Readonly<{ executable: string; program: HeadlessExecutable; args: readonly string[]; env: Readonly<Record<string, string>>; measurement?: ProcessMeasurement;
-  stateDir: string; runDir: string; configDir: string; promptFile?: string | undefined; mcpConfigFile?: string | undefined; mcp?: Parameters<typeof openNativeEgressGateway>[0]['mcp']; now: () => number }>;
+export type HeadlessSpawn = Readonly<{ worker?: import('#adapters/core/native-cli-registry/index.js').LoginUse | undefined; executable: string; program: HeadlessExecutable; args: readonly string[]; env: Readonly<Record<string, string>>; stateDir: string; runDir: string; configDir: string;
+  promptFile?: string | undefined; mcpConfigFile?: string | undefined; mcp?: Parameters<typeof openNativeEgressGateway>[0]['mcp']; measurement?: ProcessMeasurement; now: () => number }>;
 /** f5: the connection's refusal record beside `preflight.json` (doctor reads it without a spawn). */
 export const HEADLESS_EGRESS_RECORD = 'egress.json';
 /**
@@ -181,13 +181,13 @@ type HeadlessProcessResult = ProcessEvidence & { egress: HeadlessEgress; limit: 
  */
 export async function runHeadlessIsolated(entry: HeadlessEntry, isolation: HeadlessIsolation, spawn: HeadlessSpawn, bounds: Bounds, signal?: AbortSignal,
   onLine?: ProcessLineConsumer): Promise<HeadlessProcessResult> {
-  // f5: one spawn per login dir across the person's connections, none while the CLI's own refresh lock exists (item 5).
+  // Only the admitted worker transport supplies a verified login use.
   const start = performance.now(); let entered = false, primaryResult: HeadlessProcessResult | undefined;
   try { return await withLoginLock(entry, spawn.configDir, spawn.stateDir, spawn.now, async () => {
     entered = true;
     primaryResult = await runLocked(entry, isolation, spawn, bounds, signal, onLine);
     return primaryResult;
-  }, signal); }
+  }, signal, spawn.worker); }
   catch (error) {
     if (primaryResult && error instanceof DeckentError)
       return { ...primaryResult, cleanupError: primaryResult.cleanupError ?? error };

@@ -5,14 +5,14 @@ import { isAbsolute, join } from 'node:path';
 import { DEFAULT_DELEGATED_CLASSES, executionRegistrySchema, type ExecutionRegistry, type ModelConnectCommand, type ModelInvocationProfile } from '#domain/index.js';
 import { ModelConnectError, assertAuthorityWitness, configuredInvocationProfiles, modelInvocationProfileDigest, prepareSubscriptionConsent, type AuthorityWitness, type ConnectedAdapter } from '#engine/index.js';
 import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConnectionAdapter, headlessOwnedLoginDir, localPrincipalChannel, localPrincipalPeer,
-  bindCapacityResource, headlessCapacityBinding, invocationCapacityResource, nativeCliAgent, openSqliteLedger, openSqliteLedgerReadOnly, readHeadlessSealedVersion,
+  auditLogin, workerLogin, bindCapacityResource, headlessCapacityBinding, invocationCapacityResource, nativeCliAgent, openSqliteLedger, openSqliteLedgerReadOnly, readHeadlessSealedVersion,
   prepareHeadlessConnection, readHeadlessLogins, readProviderConnectSeed, runHeadlessLogin, isNativeCodingTemplate, rebindNativeCodingTemplate, type HeadlessLoginResult,
   type ProviderConnectKind } from '#adapters/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
 import { headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
   resolveGlobalScopePaths, resolveProductLayout, type ConfigLoadOptions } from '#platform/index.js';
-import type { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { withScopeAudit, type loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 type Env = NodeJS.ProcessEnv;
 const stateRoot = (env: Env) => resolveGlobalScopePaths(normalizeGlobalScopePlatform(process.platform, env), env).stateDir;
 const loginsLayout = (env: Env) => { const root = stateRoot(env); return resolveProductLayout({ projectRoot: root, root }); };
@@ -58,7 +58,7 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
     return { ...adapter, cli: { configDir: definition.configDir, owned: definition.configDir === owned, delegate: definition.delegatedUse?.classes ?? [],
       ...(custody === 'outside-installation' ? { governedUse: 'outside-installation' as const } : {}) } };
   };
-  const bindings = new Map<string, { binding: ReturnType<typeof headlessCapacityBinding>; slots: number }>();
+  const bindings = new Map<string, { binding: ReturnType<typeof headlessCapacityBinding>; slots: number; family: string; definition: NativeCliHeadlessDefinition }>();
   return {
     async observe(kind: ProviderConnectKind, nativeId: string, profile: ModelInvocationProfile) {
       const { cli } = command, existing = profile.adapter.definition, parsed = nativeCliHeadlessDefinitionSchema.safeParse(existing);
@@ -87,7 +87,14 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
     async commit(beforeWrite?: () => Promise<void>) {
       const context = await ledger('write'), db = openSqliteLedger(await context.path(), context.config.storage.sqlite, 'forbid');
       try {
-        for (const { binding, slots } of bindings.values()) { await beforeWrite?.(); bindCapacityResource(db, binding, { executionSlots: slots, inFlightSlots: slots }); }
+        for (const { binding, slots, family, definition } of bindings.values()) {
+          await beforeWrite?.();
+          const { resourceKey } = bindCapacityResource(db, binding, { executionSlots: slots, inFlightSlots: slots });
+          const { configDir, stateDir } = definition;
+          const policy = workerLogin({ configDir, stateDir, family, resourceKey, ledger: db.location()! }, true);
+          if (policy?.state === 'conflict') throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'ledger-conflict' });
+          if (policy) await auditLogin(policy.path, resourceKey, command.scopeId, context, work => withScopeAudit(context, work));
+        }
       } finally { db.close(); }
     },
     async adapter(kind: ProviderConnectKind, value: Readonly<{ nativeId: string; existing?: Record<string, unknown> | null }>): Promise<ConnectedAdapter> {
@@ -116,7 +123,7 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
       const { base, protocol, owned } = await preparation, consent = prepareSubscriptionConsent(value.existing as never,
         command.delegate ?? (existing.some(Boolean) ? undefined : DEFAULT_DELEGATED_CLASSES), context.principal, Date.now()); // a first connect takes the owner default
       const definition = { ...base, delegatedUse: consent, sourceBinding }, adapter = await shape(definition, protocol, owned);
-      bindings.set(value.nativeId, { binding: headlessCapacityBinding(definition), slots: adapter.maxInFlight });
+      bindings.set(value.nativeId, { binding: headlessCapacityBinding(definition), slots: adapter.maxInFlight, family: protocol.family, definition });
       return adapter;
     },
   };
@@ -124,9 +131,10 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
 /** PV 3: the person check and the kind check of `models login`, then the Brain's own login dir (created 0700), so the `/provider` window can show it before anything starts. */
 export async function headlessLoginDir(connection: string, options: ConfigLoadOptions, witness: AuthorityWitness) {
   await assertAuthorityWitness('models.login', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), witness);
-  const kind = PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.id === connection), family = kind?.connect?.personOnly ? kind.connect.protocolFamily : undefined;
+  const kind = PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.id === connection)
+    ?? PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.connect?.personOnly && item.connect.protocolFamily && nativeCliAgent(item.connect.protocolFamily)?.id === connection), family = kind?.connect?.personOnly ? kind.connect.protocolFamily : undefined;
   if (!kind?.available || !family) throw ErrorRegistry.createError('MODEL_CONNECT_NOT_CONNECTABLE');
-  return { family, owned: await ownedLoginDir(family, options.env ?? process.env) };
+  return { family, ...(kind.id === connection ? {} : { canonical: kind.id }), owned: await ownedLoginDir(family, options.env ?? process.env) };
 }
 /** The doctor's Brain-login rows (no spawn, nothing created): s3c each connection says whether it uses the Brain's own login dir. */
 export async function readConfiguredHeadlessLogins(section: unknown, scopeId: string, options: ConfigLoadOptions = {}) {
@@ -144,8 +152,8 @@ export type HeadlessLoginCommand = Readonly<{ connection: string; configDir?: st
  * exact dir first (the person's card); false = nothing runs. The kind must be a person-only CLI kind with a headless step (registry data).
  */
 export async function loginConfiguredHeadless(command: HeadlessLoginCommand, options: ConfigLoadOptions, confirm: (dir: Readonly<{ configDir: string; owned: boolean }>) => Promise<boolean>,
-  witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() }): Promise<HeadlessLoginResult | null> {
-  const { family, owned } = await headlessLoginDir(command.connection, options, witness), env = options.env ?? process.env;
+  witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() }, onWait?: (active: number) => void): Promise<(HeadlessLoginResult & { connection?: string }) | null> {
+  const { family, owned, canonical } = await headlessLoginDir(command.connection, options, witness), env = options.env ?? process.env;
   if (command.configDir !== undefined && !isAbsolute(command.configDir))
     refuseHeadlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: 'relative-path' });
   const configDir = command.configDir === undefined ? owned : await realpath(command.configDir)
@@ -153,7 +161,8 @@ export async function loginConfiguredHeadless(command: HeadlessLoginCommand, opt
   if (!await confirm({ configDir, owned: configDir === owned })) return null;
   // Deckent's own state for this sign-in sits beside the connections' (the same per-login-dir lock), never in the login dir.
   const stateDir = join(stateRoot(env), 'headless', `login-${createHash('sha256').update(configDir).digest('hex').slice(0, 16)}`);
-  return runHeadlessLogin({ family, stateDir, configDir, owned: configDir === owned, executable: command.executable, sso: command.sso === true, loginMethod: command.loginMethod, env, now: Date.now, isolation: configuredBubblewrap(options) });
+  const result = await runHeadlessLogin({ onWait, family, stateDir, configDir, owned: configDir === owned, executable: command.executable, sso: command.sso === true, loginMethod: command.loginMethod, env, now: Date.now, isolation: configuredBubblewrap(options) });
+  return canonical ? { ...result, connection: canonical } : result;
 }
 /** The profile fields a consent change may move: the consent itself, the version (exactly +1, checked by the caller) and the response limit every
  * connect narrows again from the installation's result frames (only narrower, checked by the caller). Everything else must be equal. */

@@ -1,3 +1,4 @@
+export { loginHelp } from './internal/help.js';
 export { readJsonInput } from './internal/json-input.js';
 export { offerTarget, type CliBaseContext } from './internal/context.js';
 export { CLI_CATALOG, HELP_GROUPS, hasCliAction, type CliCommandSpec, type CliCommandName, type CliInstallationContract } from './internal/command-catalog.js';

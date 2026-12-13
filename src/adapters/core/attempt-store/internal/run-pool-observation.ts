@@ -1,3 +1,4 @@
+import { resourceTaskWaits } from '#adapters/core/sqlite-model-invocation/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { identitySchema } from '#domain/index.js';
 import { RunStoreError, runExecutionPolicySchema, type RunPoolEvidence } from '#engine/index.js';
@@ -16,6 +17,6 @@ export async function readRunPoolEvidence(db: DatabaseSync, scopeId: string, run
       const admitted = requireLedgerVersion(db, 0) >= 25 && !!db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(scopeId, runId);
       pool = { poolId: current.poolId, capacity: current.capacity, runCapacity: policy.capacity, occupancy: pools.occupancy(current.poolId), hold: requireLedgerVersion(db, 0) >= POOL_HOLD_LEDGER_VERSION ? pools.hold(current.poolId) : null, admitted };
     }
-    return { snapshot, pool, ...(snapshot ? { quotaHolds: readQuotaHolds(db, snapshot, Date.now()) } : {}) };
+    return { snapshot, pool, ...(snapshot ? { workerWaits: resourceTaskWaits(snapshot), quotaHolds: readQuotaHolds(db, snapshot, Date.now()) } : {}) };
   }, { mode: 'read' });
 }

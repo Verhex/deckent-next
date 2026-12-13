@@ -15,7 +15,7 @@ export type HumanState = { readonly state: Exclude<HumanStateCode, 'held'> } | {
   | { readonly kind: 'delivery'; readonly value: MonitorDeliveryState };
 const plain = (state: Exclude<HumanStateCode, 'held'>): HumanState => Object.freeze({ state });
 const held = (reason: MonitorBlockerCode, proof?: MonitorBlocker | null): HumanState => Object.freeze({ state: 'held',
-  waitingOn: reason === 'awaiting-approval' || reason === 'awaiting-decision' ? 'you' : reason === 'pool-held' ? 'operator' : 'system', reason,
+  waitingOn: reason === 'waiting-resource-slot' && !!proof?.detail || reason === 'awaiting-approval' || reason === 'awaiting-decision' ? 'you' : reason === 'pool-held' ? 'operator' : 'system', reason,
   detail: proof?.detail ?? null, since: proof?.sinceMs ?? null, deadline: proof?.deadlineMs ?? null,
   nextAction: reason === 'awaiting-approval' ? 'inspect-approvals' : reason === 'pool-held' ? 'inspect-pool'
     : reason === 'awaiting-decision' ? 'inspect-task' : reason === 'worker-stale-heartbeat' || reason === 'worker-silent' ? 'inspect-worker' : 'inspect-run' });
@@ -24,6 +24,7 @@ const BLOCKER_STATE: Readonly<Partial<Record<MonitorBlockerCode, Exclude<HumanSt
   'worker-running': 'running', 'worker-exited-unevaluated': 'checking', 'evaluation-not-ready': 'checking',
 });
 function blockerState(proof: MonitorBlocker): HumanState {
+  if (proof.code === 'waiting-resource-slot' && !proof.detail) return plain('queued');
   const state = BLOCKER_STATE[proof.code]; return state ? plain(state) : held(proof.code, proof);
 }
 function taskState(task: MonitorTask, proof?: MonitorBlocker | null, worker?: MonitorWorker): HumanState {

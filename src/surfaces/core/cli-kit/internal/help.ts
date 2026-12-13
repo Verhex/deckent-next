@@ -124,6 +124,8 @@ export function wrapHelp(text: string, width = 80): string {
 /** The action column of a family: at least 22 columns, and always one name plus two spaces so a long action never runs into its summary. */
 const childColumn = (children: readonly { readonly name: string }[]) => Math.max(22, ...children.map(child => child.name.length + 2));
 /** Catalog-owned messages contain no interpolation; their keys are validated in both locales. */
+export function loginHelp(locale: Locale, params: Params = {}) {
+  return t('headless.help.login', { workers: t('headless.login.catalogLimit', {}, locale), ...params }, locale); }
 function message(key: MessageKey, locale: Locale): string { return messageText(key, locale)!; }
 /** CLI syntax keeps flags verbatim; `<word>` placeholders are shown in the reader's language when the help family names them. */
 function placeholders(syntax: string, locale: Locale): string {
@@ -188,7 +190,7 @@ export function renderCommandHelp(command: CliHelpSpec, locale: Locale, params: 
   const bare = !family && command.bare && command.bare !== 'handler' && command.bare.read
     ? [t('cli.help.family.withoutAction', { command: `${CLI_NAME} ${command.name} ${command.bare.read}` }, locale)] : [];
   const rows = children.flatMap(child => hanging(`  ${child.name.padEnd(childColumn(children))}`, message(child.summary, locale)));
-  return [wrapHelp([...overview, (command.detail === 'cli.help.modelsConnect' ? t('cli.help.modelsConnect', { kinds: t('cli.help.modelsConnect.kindsFromProvider', {}, locale), ...params }, locale) : message(command.detail, locale)).replace(/ ?\[--(?:json|no-color|lang (?:en\|tr|<locale>))\]/g, '').replace(/\n +(?=\n)/g, ''), ...(family ? [] : ['', message(command.summary, locale)])].join('\n')),
+  return [wrapHelp([...overview, (command.detail === 'cli.help.modelsConnect' ? t('cli.help.modelsConnect', { kinds: t('cli.help.modelsConnect.kindsFromProvider', {}, locale), ...params }, locale) : command.detail === 'headless.help.login' ? loginHelp(locale, params) : message(command.detail, locale)).replace(/ ?\[--(?:json|no-color|lang (?:en\|tr|<locale>))\]/g, '').replace(/\n +(?=\n)/g, ''), ...(family ? [] : ['', message(command.summary, locale)])].join('\n')),
     ...(children.length ? [t('cli.help.heading.commands', {}, locale), ...rows] : []), ...bare,
     wrapHelp(['', t('cli.help.common', {}, locale), t('cli.help.output', {}, locale), ...(examples ? [examples] : [])].join('\n'))].join('\n');
 }

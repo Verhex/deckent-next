@@ -58,7 +58,7 @@ it('K21: production driver binds the fresh K5 profile to K16 public transport, r
   const fixture = await connection(), profile = fixture.profile;
   const binding = { schemaVersion: 1, protocolFamily: profile.protocol.family, profileDigest: modelInvocationProfileDigest(profile), definition: profile.adapter.definition,
     connectionId: '12345678-1234-4234-8234-123456789abc', resourceKey: 'slot', modelUsePin: { scopeId: profile.scopeId } } as NativeCliWorkerBinding;
-  const current = vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile } as never);
+  const current = vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile, context: { path: async () => 'fixture.db' } } as never);
   const driver = { tools: {} as NativeCliWorkerDriver['tools'], run: vi.fn(), close: vi.fn() };
   let transport!: NativeCliWorkerTransport;
   const create = vi.spyOn(adapters, 'createNativeCliWorkerDriver').mockImplementation((_input, ports) => { transport = ports; return driver; });
@@ -70,10 +70,10 @@ it('K21: production driver binds the fresh K5 profile to K16 public transport, r
   expect(create).toHaveBeenCalledWith(input, expect.any(Object), signal);
   expect(transport.profile).toBe(profile); expect(transport.claudeDriver).toBe(adapters.createClaudeAgentDriver);
   const preflight = vi.spyOn(adapters, 'preflightNativeAgent').mockResolvedValue({} as never);
-  await transport.preflight(signal); expect(preflight).toHaveBeenCalledWith(profile, Date.now, expect.any(Function), signal);
+  await transport.preflight(signal); expect(preflight).toHaveBeenCalledWith(profile, Date.now, expect.any(Function), signal, expect.objectContaining({ ledger: 'fixture.db', resourceKey: binding.resourceKey }));
   const isolated = vi.spyOn(adapters, 'runHeadlessIsolated').mockResolvedValue({} as never), entry = adapters.nativeCliAgent(binding.protocolFamily)!;
   const spawn = {} as Parameters<NativeCliWorkerTransport['runIsolated']>[1], bounds = {} as Parameters<NativeCliWorkerTransport['runIsolated']>[2], line = vi.fn();
-  await transport.runIsolated(entry, spawn, bounds, signal, line); expect(isolated).toHaveBeenCalledWith(entry, expect.any(Function), spawn, bounds, signal, line);
+  await transport.runIsolated(entry, spawn, bounds, signal, line); expect(isolated).toHaveBeenCalledWith(entry, expect.any(Function), { ...spawn, worker: expect.objectContaining({ ledger: 'fixture.db', resourceKey: binding.resourceKey }) }, bounds, signal, line);
   await expect(runtime.driver({ ...input, binding: { ...binding, modelUsePin: undefined } } as never, signal)).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
   expect(create).toHaveBeenCalledOnce();
   // B2-11: an evidence target without a registry entry is the typed F08 refusal the readiness reader names, not an untyped error.
@@ -153,9 +153,12 @@ it('K21: configured drivers run both isolated fake CLIs and retain cancellation 
     const executable = await writeFakeAgentCli(bin, family!, { answer: 'retained-worker-answer', childCpuUsec: 180000 });
     const profile = modelInvocationProfileSchema.parse({ ...c.profile, protocol: { family, version: 'v1' },
       adapter: { ...c.profile.adapter, definition: { ...c.profile.adapter.definition, executable } } });
-    vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile } as never);
+    const ledger = join(c.root, 'fixture.db'); await writeFile(ledger, 'fixture');
+    vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile, context: { path: async () => ledger } } as never);
     const binding = { schemaVersion: 1, protocolFamily: family, profileDigest: modelInvocationProfileDigest(profile), definition: profile.adapter.definition,
       connectionId: '12345678-1234-4234-8234-123456789abc', resourceKey: 'slot', modelUsePin: { scopeId: profile.scopeId } } as NativeCliWorkerBinding;
+    const policy = adapters.workerLogin({ ...binding.definition, resourceKey: binding.resourceKey, ledger, family: binding.protocolFamily }, true);
+    expect(policy?.state).toBe(family === registry.default.adapters.codex.headless.protocolFamily ? 'ready' : undefined);
     const entry = adapters.nativeCliAgent(family!)!, execution = (await adapters.preflightNativeAgent(profile, Date.now, testIsolation)).execution;
     const session = { schemaVersion: 1 as const, turnId: 'isolated-worker', generation: 1, approvalTtlMs: 1000, tools: [] };
     const tools = { session, propose: vi.fn(), cancel: vi.fn(), revoke: vi.fn() };
@@ -281,7 +284,7 @@ async function verificationHarness(family: string, scenario: import('../../fixtu
   const { mkdir } = await import('node:fs/promises');
   const { writeFakeAgentCli } = await import('../../fixtures/native-headless/agent.js');
   const { modelInvocationProfileSchema } = await import('#domain/index.js');
-  const c = await connection(), global = join(c.root, 'global'), configDir = join(global, 'headless', 'logins', 'fixture'), stateDir = join(global, 'headless', 'connections', 'fixture'), bin = join(c.root, 'agent-bin');
+  const c = await connection(), global = join(c.root, 'global'), configDir = join(global, 'headless', 'logins', 'fixture'), stateDir = join(global, 'headless', 'fixture'), bin = join(c.root, 'agent-bin');
   await mkdir(configDir, { recursive: true, mode: 0o700 }); await mkdir(bin);
   const executable = await writeFakeAgentCli(bin, family, scenario), inputCanary = join(global, 'private-input.json');
   await writeFile(inputCanary, 'INPUT-CLI-CANARY');
@@ -293,10 +296,13 @@ async function verificationHarness(family: string, scenario: import('../../fixtu
     principal: { issuer: owner.issuer, subject: owner.subject }, ...FIRST_RUN_TOOL_NAMES });
   await writeFile(join(f.data, 'policy.json'), JSON.stringify(firstRun.policy), { mode: 0o600 });
   await writeFile(join(f.data, 'bindings.json'), JSON.stringify(firstRun.bindings), { mode: 0o600 }); clearConfigCache();
-  vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile } as never);
+  const ledger = join(c.root, 'fixture.db'); await writeFile(ledger, 'fixture');
+    vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile, context: { path: async () => ledger } } as never);
   const entry = adapters.nativeCliAgent(family)!, execution = (await adapters.preflightNativeAgent(profile, Date.now, (await import('../../fixtures/native-headless/connection.js')).testIsolation)).execution;
   const binding = { schemaVersion: 1, protocolFamily: family, profileDigest: modelInvocationProfileDigest(profile), definition: profile.adapter.definition,
     connectionId: '12345678-1234-4234-8234-123456789abc', resourceKey: 'slot', modelUsePin: { scopeId: profile.scopeId } } as NativeCliWorkerBinding;
+  const policy = adapters.workerLogin({ ...binding.definition, resourceKey: binding.resourceKey, ledger, family: binding.protocolFamily }, true);
+  expect(policy?.state).toBe(adapters.nativeCliAgent(family)!.id === 'codex' ? 'ready' : undefined);
   const runtime = createConfiguredNativeCliWorkerRuntime(f.project, options)!, query = { scopeId: profile.scopeId, reference: profile.reference, binding };
   const tools = { propose: vi.fn() };
   const ports: NativeCliWorkerPorts = { readiness: async () => ({ state: 'ready', execution }), f08: () => runtime.f08(query), verification: runtime.verification,
@@ -304,7 +310,10 @@ async function verificationHarness(family: string, scenario: import('../../fixtu
       const session = await adapters.withMcpPrincipal(() => runtime.openTools(...args));
       return { ...session, propose: (...args) => { tools.propose(...args); return adapters.withMcpPrincipal(() => session.propose(...args)); },
         cancel: () => adapters.withMcpPrincipal(() => session.cancel()), revoke: () => adapters.withMcpPrincipal(() => session.revoke()) };
-    }, bridgeLimits: runtime.bridgeLimits, recheck: async () => {}, capacity: { acquire: async () => ({ state: 'acquired', release: async () => {} }) } };
+    }, bridgeLimits: runtime.bridgeLimits, recheck: async () => {}, capacity: { acquire: async (_request, current, signal) => {
+      const release = await runtime.reserveLogin!(current, signal);
+      return release ? { state: 'acquired', release, releaseLogin: release } : { state: 'waiting' };
+    } } };
   const task = adapters.compileNativeCodingWorkInput(adapters.createNativeCodingTemplate({ imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 268435456, pids: 64, cpus: 1,
     logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216, deadlineMs: 10000, controlTimeoutMs: 10000, outputBytes: 65536 },
   { provider: entry.id, cliVersion: execution.cliVersion, discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' }, binding),
@@ -333,6 +342,14 @@ it('K22: isolated fake CLIs produce host F08 after retained terminal custody; co
       if (second.state !== 'ready') throw Error(JSON.stringify(second));
       expect(await second.supervisor.execute(next)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } }); await second.supervisor.release(next);
       expect(h.tools.propose).not.toHaveBeenCalled(); expect(h.f.posts).toBe(0);
+      if (family === registry.adapters.codex.headless.protocolFamily) {
+        const uses = await Promise.all(Array.from({ length: 8 }, (_, i) => h.runtime.verification!.acquire(
+          { ...next, identity: { ...next.identity, attemptId: 'parallel-' + i } }, h.binding, h.execution)));
+        expect(uses.every(Boolean)).toBe(true);
+        await uses[0]!.finish({ state: 'refused', reason: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' });
+        for (const use of uses.slice(1)) await use!.finish({ state: 'verified' });
+        await expect(h.runtime.f08(h.query)).rejects.toMatchObject({ code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' });
+      }
     } finally { await h.f.close(); }
   }
 });

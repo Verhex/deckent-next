@@ -369,7 +369,7 @@ napi_value connection_active(napi_env env, napi_callback_info info) {
 // description, so it is independent of the endpoint and the network namespace; the kernel frees it when the last descriptor
 // closes, and O_CLOEXEC keeps exec'd children from inheriting it. Returns the locked descriptor, or null while another
 // description holds the lock; the caller releases by closing the descriptor.
-napi_value lock_file(napi_env env, napi_callback_info info) {
+template<int Mode> napi_value lock_file(napi_env env, napi_callback_info info) {
   size_t count = 1; napi_value args[1]; napi_valuetype type;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   size_t length = 0;
@@ -385,7 +385,7 @@ napi_value lock_file(napi_env env, napi_callback_info info) {
   if (fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode) || opened.st_uid != geteuid()
       || (opened.st_mode & 0777) != 0600 || opened.st_nlink != 1) { ::close(fd); return fail(env, "LOCAL_PEER_LOCK_UNSAFE"); }
   int locked;
-  do { locked = flock(fd, LOCK_EX | LOCK_NB); } while (locked != 0 && errno == EINTR);
+  do { locked = flock(fd, Mode | LOCK_NB); } while (locked != 0 && errno == EINTR);
   if (locked != 0) {
     const int error = errno; ::close(fd);
     if (error == EWOULDBLOCK) { napi_value busy; napi_get_null(env, &busy); return busy; }
@@ -416,8 +416,10 @@ NAPI_MODULE_INIT() {
   napi_define_properties(env, exports, 1, &witness);
   napi_property_descriptor method = {"createListener", nullptr, create_listener, nullptr, nullptr, nullptr, napi_default, nullptr};
   napi_define_properties(env, exports, 1, &method);
-  napi_property_descriptor lock = {"lockFile", nullptr, lock_file, nullptr, nullptr, nullptr, napi_default, nullptr};
+  napi_property_descriptor lock = {"lockFile", nullptr, lock_file<LOCK_EX>, nullptr, nullptr, nullptr, napi_default, nullptr};
   napi_define_properties(env, exports, 1, &lock);
+  napi_property_descriptor shared = {"lockFileShared", nullptr, lock_file<LOCK_SH>, nullptr, nullptr, nullptr, napi_default, nullptr};
+  napi_define_properties(env, exports, 1, &shared);
 #ifdef DECKENT_LOCAL_PEER_TEST_FAULTS
   napi_property_descriptor injection = {"__testFailNextStart", nullptr, fail_next_start, nullptr, nullptr, nullptr, napi_default, nullptr};
   napi_define_properties(env, exports, 1, &injection);

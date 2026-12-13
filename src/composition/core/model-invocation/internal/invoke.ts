@@ -16,6 +16,7 @@ import { createConfiguredModelInvocationNative, type ModelInvocationNativeBindin
 import { modelSpendRefusal } from './spend-refusal.js';
 type InvocationGuard = { profile(profile: import('#domain/index.js').ModelInvocationProfile): Promise<void>; spending(value: import('#engine/index.js').ModelInvocationSpending): void };
 type ApplicationOptions = {
+  capacityNotice?: import('#engine/index.js').ModelInvocationRuntime['capacityNotice'];
   context: Awaited<ReturnType<typeof loadInvocationContext>>; options: ConfigLoadOptions; host?: RuntimeModelInvocationHost | undefined;
   onPaidUsage?: ((limit: ClaudeRateLimit, signal?: AbortSignal) => Promise<void>) | undefined; snapshot?: ModelInspectionSnapshot; readOnly?: boolean; entry?: 'raw' | 'feature'; profileGuard?: InvocationGuard['profile'] | undefined;
   observeSpending?: InvocationGuard['spending'] | undefined; agent?: ModelInvocationNativeBinding | undefined;
@@ -57,6 +58,7 @@ export async function invoke({ input, loadContext, options, signal, delivery, ho
     const language = resolveLocale(undefined, options.env ?? process.env, context.config.language);
     const onPaidUsage = onNotice ? (limit: ClaudeRateLimit, lineSignal?: AbortSignal) => notifyNativePaidUsage(limit, language, host ?? options, terminal ?? '', command.scopeId, onNotice, AbortSignal.any([...(signal ? [signal] : []), ...(lineSignal ? [lineSignal] : [])])) : undefined;
     const forCommand = (value: ModelInvocationCommand) => application({ context, options, host, entry, agent, onPaidUsage, observeSpending: guard?.spending,
+      capacityNotice: onNotice ? counts => onNotice(t('headless.agent.resource.modelWait', { ...counts, remainingSeconds: Math.ceil(counts.remainingMs / MILLISECONDS_PER_SECOND) }, language)) : undefined,
       profileGuard: async profile => { await configuredContinuationPin(value)?.(profile); await guard?.profile(profile); } });
     const app = forCommand(input);
     const result = await app.invoke(command, undefined, signal, delivery, onDelta).catch(error => modelSpendRefusal(context, command.scopeId, error));
@@ -88,7 +90,7 @@ function parsedCommand(input: ModelInvocationCommand) {
   if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
   return parsed.data as ModelInvocationCommand;
 }
-export function application({ context, options, host, readOnly = false, entry = 'raw', profileGuard, observeSpending, agent, snapshot, onPaidUsage }: ApplicationOptions) {
+export function application({ context, options, host, capacityNotice, readOnly = false, entry = 'raw', profileGuard, observeSpending, agent, snapshot, onPaidUsage }: ApplicationOptions) {
   // One trusted clock for pricing and durable invocation records (I40).
   const clock = host?.clock ?? new SystemTrustedClock(), configuredNative = createConfiguredModelInvocationNative(context, options, clock, readOnly, agent, readOnly ? snapshot : undefined, onPaidUsage);
   const verifier = verifiedPrincipal(context.principal), bindings = readOnly && snapshot ? snapshot.bindings : new ModelBindingApplication({ async read() { return (await context.freshConfig())['provider_catalog']; } });
@@ -101,7 +103,7 @@ export function application({ context, options, host, readOnly = false, entry = 
       return profile;
     } },
     configuredNative.natives, async () => openSqliteModelInvocationStore(await context.path(), context.config.storage.sqlite, 'forbid'),
-    { invocationId: randomUUID, ownerId: () => host?.ownerId ?? randomUUID(), now: () => clock.sample().wallMs, ...(host ? { register: host.controllers.register.bind(host.controllers) } : {}) }, observeSpending ? { ...configuredNative.spending,
+    { capacityNotice, invocationId: randomUUID, ownerId: () => host?.ownerId ?? randomUUID(), now: () => clock.sample().wallMs, ...(host ? { register: host.controllers.register.bind(host.controllers) } : {}) }, observeSpending ? { ...configuredNative.spending,
       async authorize(input, signal) { const value = await configuredNative.spending.authorize(input, signal); observeSpending(value); return value; } } : configuredNative.spending, async command => {
       const config = await context.freshConfig();
       return new ModelActivationApplication(verifier, new ModelActivationPolicyAuthorization(context.policy), bindings,
@@ -116,6 +118,7 @@ export async function invokeConfiguredFeatureModel(projectRoot: string, input: M
 export async function invokePeerConfiguredFeatureModel(projectRoot: string, input: ModelInvocationCommand, peer: LocalPeerIdentity, options: ConfigLoadOptions = {}, delivery?: ModelInvocationDelivery, host?: RuntimeModelInvocationHost, onDelta?: ModelInvocationDeltaSink, signal?: AbortSignal, onNotice?: (text: string) => void | Promise<void>) {
   return invoke({ input, loadContext: scopeId => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'), options, signal, delivery, host, onDelta, entry: 'feature', onNotice, terminal: `${peer.uid}:${peer.pid}` });
 }
+const MILLISECONDS_PER_SECOND = 1000;
 
 /** Brain keeps its explicit source lineage when an authorized billing continuation changes the model reference. */
 export async function prepareConfiguredFeatureContinuation(root: string, command: ModelInvocationCommand, result: import('#engine/index.js').ModelInvocationResult,

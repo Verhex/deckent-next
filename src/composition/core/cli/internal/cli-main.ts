@@ -39,7 +39,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2), serv
   const controller = new AbortController(), stop = () => controller.abort();
   if (handlesSignals) { process.once('SIGINT', stop); process.once('SIGTERM', stop); }
   const base = { root, rootResolution: resolution, locale, ...(agentEnvironment ? { agentEnvironment } : {}), signal: controller.signal };
-  try { return await runCli(argv, { ...base, helpParams: async key => key !== 'cli.help.modelsConnect' ? {} : { kinds: (await import('./model-help.js')).modelConnectHelpKinds() },
+  try { return await runCli(argv, { ...base, helpParams: async key => key === 'headless.help.login' ? (await import('./model-help.js')).loginHelpParams()
+      : key !== 'cli.help.modelsConnect' ? {} : { kinds: (await import('./model-help.js')).modelConnectHelpKinds() },
     loadHost: async yieldToInput => {
       if (yieldToInput) await prepareTerminalSurface(yieldToInput);
       // Evaluate existing host dependencies in pieces while the launch composer owns input.

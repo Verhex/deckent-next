@@ -1,3 +1,8 @@
+import { nativeCliWorkerProfile, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
+import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { headlessCapacityBinding, workerLogin } from '#adapters/core/native-cli-registry/index.js';
+import { nativeCliHeadless, reserveWorkerLogin, withHeadlessLoginLock } from '#adapters/core/native-cli-headless/index.js';
+import { CODEX_FAMILY } from '../../fixtures/native-headless/codex.js';
 import { runProgressionMissingPermissions, runProgressionUnreservedCoverage, RunSessionRegistry, runSessionRegistryData, selectProgressionActor, selectRunProgression, mergeProgressionPages, progressionCustodyActor, sealApproval, approvalRequestDigest, type RunSessionState } from '#engine/index.js';
 import { createHmacIntegrity, ErrorRegistry, clearConfigCache, loadConfig, productResourcePath, sha256 } from '#platform/index.js';
 import { policySchema, type VerifiedPrincipal } from '#domain/index.js';
@@ -20,7 +25,7 @@ const roots: string[] = [], stores: SqliteAttemptStore[] = [];
 afterEach(async () => { stores.splice(0).forEach(store => store.close()); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const actor = { id: 'operator', issuer: 'test', subject: 'operator' };
 const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
-async function fixture(verdict: 'pass' | 'unknown' = 'pass', dependencies = ['a', 'b'], tasks = ['a', 'b', 'c'], capacitySlots = 2) {
+async function fixture(verdict: 'pass' | 'unknown' = 'pass', dependencies = ['a', 'b'], tasks = ['a', 'b', 'c'], capacitySlots = 2, login?: NativeCliHeadlessDefinition) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-progression-')); roots.push(root);
   const path = join(root, 'ledger.db');
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 100, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'allow', custodyProfiles); stores.push(store);
@@ -28,8 +33,22 @@ async function fixture(verdict: 'pass' | 'unknown' = 'pass', dependencies = ['a'
     criterionDefinitions: [{ id: 'verified', version: 1, description: 'fixture', evaluator: { id: 'test', version: 1 }, parameters: {} }] };
   const capacity = { executionSlots: capacitySlots, inFlightSlots: capacitySlots };
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity });
+  const execution = fixtureExecution(graph);
+  let use;
+  if (login) {
+    const db = openSqliteLedger(path, { busyTimeoutMs: 100, journalMode: 'wal', durability: 'full' }, 'forbid');
+    try {
+      const { resourceKey } = bindCapacityResource(db, headlessCapacityBinding(login), capacity);
+      use = { ...login, family: CODEX_FAMILY, resourceKey, ledger: path };
+      expect(workerLogin(use, true)?.state).toBe('ready');
+    } finally { db.close(); }
+  }
+  const binding = login && use && { schemaVersion: 1 as const, definition: login, protocolFamily: CODEX_FAMILY,
+    resourceKey: use.resourceKey, connectionId: '12345678-1234-4234-8234-123456789abc', profileDigest: 'a'.repeat(64) };
   await store.createRun({ commandId: 'create', actor, identity: { scopeId: 's', runId: 'r', layoutRevision: 'layout' },
-    graph, execution: fixtureExecution(graph), now: 0, policy: { schemaVersion: 2, poolId: 'p', capacity, ordering: tasks } });
+    graph, execution: binding ? { ...execution, tasks: execution.tasks.map(t => ({ ...t, profile: nativeCliWorkerProfile(t.profile, binding) })) } : execution,
+    now: 0, policy: { schemaVersion: 2, poolId: 'p', capacity, ordering: tasks } }, undefined, undefined,
+  binding ? tasks.map(taskId => ({ taskId, resourceKey: binding.resourceKey })) : []);
   let sequence = 0, active = 0, maximum = 0, evaluations = 0;
   const id = () => `id-${++sequence}`;
   const reservation = new RunReservationApplication(store, { async verify() { return { ...actor, assurance: 'os-user', scopeIds: ['s'] }; } },
@@ -57,7 +76,7 @@ async function fixture(verdict: 'pass' | 'unknown' = 'pass', dependencies = ['a'
       return 'recorded';
     },
   };
-  return { path, store, operations, turn: new RunProgressionTurn(operations, 2, { commandId: id }), stats: () => ({ maximum, evaluations }) };
+  return { path, store, operations, use, turn: new RunProgressionTurn(operations, 2, { commandId: id }), stats: () => ({ maximum, evaluations }) };
 }
 it('executes in parallel, serializes acceptance against fresh revisions and advances dependencies without a second host turn', async () => {
   const f = await fixture(); const signal = new AbortController().signal;
@@ -67,6 +86,46 @@ it('executes in parallel, serializes acceptance against fresh revisions and adva
   const second = await f.turn.advance(query, signal); expect(second.attempted).toBe(0);
   expect(second.run.tasks.every(t => t.phase === 'accepted')).toBe(true);
   expect((await f.turn.advance(query, signal)).attempted).toBe(0);
+  if (process.platform !== 'linux') return;
+  const root = await mkdtemp(join(tmpdir(), 'deckent-shared-')); roots.push(root);
+  const login = { schemaVersion: 1 as const, executable: '/fixture/cli', configDir: join(root, 'login'), stateDir: join(root, 'state'),
+    ownerUid: process.getuid!(), minCliVersion: '1.0.0', delegatedUse: null };
+  await mkdir(login.configDir, { mode: 0o700 });
+  const a = await fixture('pass', [], ['a'], 8, login), b = await fixture('pass', [], ['b'], 1, login);
+  expect(a.use!.resourceKey).not.toBe(b.use!.resourceKey);
+  const entry = nativeCliHeadless(CODEX_FAMILY)!, gates = Array.from({ length: 8 }, () => Promise.withResolvers<void>());
+  const started = Promise.withResolvers<void>();
+  let count = 0;
+  const workers = gates.map(gate => withHeadlessLoginLock(entry, login.configDir, login.stateDir, Date.now, async () => {
+    if (++count === gates.length) started.resolve();
+    await gate.promise;
+  }, undefined, a.use));
+  const stop = new AbortController(), execute = b.operations.execute, reserve = vi.spyOn(b.operations, 'reserve');
+  const launch = b.operations.execute = vi.fn<typeof execute>(async identity => {
+    const release = await reserveWorkerLogin(entry, b.use!, stop.signal);
+    if (!release) throw new Error('slot unavailable');
+    try { await execute(identity); } finally { await release(); }
+  });
+  const errors: unknown[] = [];
+  let polls = 0;
+  const loop = new RunLifecycleRuntimeLoop({
+    async discover() { return { page: { items: [query], next: null }, due: { items: [], next: null } }; },
+    async expire() {}, advance: () => b.turn.advance(query, stop.signal),
+  }, { async onRun(_, result) {
+    if (++polls === 1) {
+      expect(await reserve.mock.results[0]!.value).toBe('waiting');
+      expect(result.attempted).toBe(0); expect(launch).not.toHaveBeenCalled();
+      expect(result.run.tasks[0]!.phase).toBe('pending');
+      gates[0]!.resolve(); await workers[0];
+    } else if (result.attempted) stop.abort();
+  }, onError(_, error) { errors.push(error); stop.abort(); } }, { pollIntervalMs: 5, failureBackoffMs: 5 });
+  try {
+    await Promise.race([started.promise, Promise.all(workers)]);
+    await loop.run(AbortSignal.any([stop.signal, AbortSignal.timeout(3000)]));
+    expect(errors).toEqual([]); expect(polls).toBeGreaterThanOrEqual(2); expect(launch).toHaveBeenCalledOnce();
+    expect((await b.operations.read(query)).state.kind).toBe('terminal');
+  } finally { for (const gate of gates) gate.resolve(); await Promise.all(workers); }
+
 });
 it('does not repeat unknown evaluations or unlock their dependency on another turn', async () => {
   const f = await fixture('unknown'); const signal = new AbortController().signal;

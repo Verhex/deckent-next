@@ -38,7 +38,7 @@ export function codexTurn(prepared: Prepared, preflight: HeadlessPreflight, _run
       if (type === 'thread.started') { if (thread) return reject('invalid-response', { refusal: 'guard', field: 'thread' }); thread = true; return null; }
       if (type === 'turn.started') return ++turns > prepared.entry.headless.maxTurns || !thread ? reject('invalid-response', { refusal: 'guard', field: 'turn' }) : null;
       // The CLI's own counted stream retry is a notice up to the registry bound (lead 2026-10-31); past it, and any other error, refuses.
-      if (type === 'error' && line.errorText !== null && matches(guards.reconnectPatterns, line.errorText)) {
+      if (type === 'error' && line.errorText !== null && matches(guards.reconnectPatterns, line.errorText) && !matches(guards.loginPatterns, line.errorText)) {
         return ++reconnects > guards.maxReconnects ? diagnostic(reject('invalid-response', { refusal: 'invalid-output', subtype: 'reconnect-limit' }), line.errorText) : null;
       }
       if (type === 'error' || type === 'turn.failed') return failure(line.errorText, type);

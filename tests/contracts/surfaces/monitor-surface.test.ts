@@ -67,6 +67,7 @@ describe('monitor text snapshot', () => {
     const text = surface.renderMonitorText(fullSnapshot, { locale: 'en', width: 200, ascii: true });
     // TC: every blocker code of the engine contract is worded (the label map is complete by type) and rendered, not only the fixture's.
     const labels: Record<MonitorBlockerCode, string> = { parked: 'Run parked; human decision or timeout', 'awaiting-decision': 'awaiting human decision',
+      'waiting-resource-slot': 'waiting for a resource slot',
       'waiting-execution-slot': 'waiting for an execution slot', 'waiting-scope-conflict': 'waiting: another task is changing the same resource',
       'worker-silent': 'worker silent (no events)', none: 'progressing normally', 'waiting-pool-slot': 'waiting for a pool slot', 'pool-held': 'pool on hold',
       'waiting-dependency': 'waiting for a dependency', 'awaiting-approval': 'awaiting approval', 'worker-running': 'worker running',

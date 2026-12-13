@@ -33,6 +33,7 @@ const execJsonTransportSchema = z.strictObject({ kind: z.literal('codex-mcp'), s
     default_tools_approval_mode: z.literal('approve'), tool_timeout_sec: z.literal('{approvalTtlSeconds}') }).readonly(), approvalModeSource: text,
   guards: z.strictObject({ allowedItems: z.array(z.enum(['agent_message', 'mcp_tool_call', 'reasoning'])).min(1).readonly(), codeModeError: text, source: text }).readonly(),
 }).readonly();
+export const execJsonTransportKind = execJsonTransportSchema.unwrap().shape.kind.value;
 /** The agent profile inherits all v1 environment, isolation and output bounds. It has its own argv and forbidden set. */
 export const nativeCliAgentSchema = z.strictObject({ schemaVersion: z.literal(1), capability: z.literal('NativeAgentExecution'), revision: text, source: text,
   observationMaxAgeMs: positive.optional(),

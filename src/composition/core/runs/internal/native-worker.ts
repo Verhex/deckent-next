@@ -2,10 +2,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { immutableJsonObjectSchema, type RunExecutionSnapshot, type VerifiedPrincipal } from '#domain/index.js';
 import { modelInvocationProfileDigest, configuredInvocationProfiles, pinCurrentModelUse, sameModelUseOwner, connectedModelProfile, ModelBindingApplication, RunStoreError, RunReservationApplication } from '#engine/index.js';
 import { isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, createNativeCliWorkerProfile, withMcpPrincipal, withLocalPrincipalChannel,
-  headlessCapacityBinding, openSqliteInventoryReader, type SqliteAttemptStore, type NativeCliWorkerBinding } from '#adapters/index.js';
-import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+  auditLogin, workerLogin, headlessCapacityBinding, openSqliteInventoryReader, type SqliteAttemptStore, type NativeCliWorkerBinding } from '#adapters/index.js';
+import { headlessDiagnostic, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
-import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { withScopeAudit, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 
 /** Workload identity is resolved by the existing AI channel, never promoted from the Run creator or a persona. */
 export async function resolveNativeWorkerUse(root: string, scopeId: string, binding: NativeCliWorkerBinding, options: ConfigLoadOptions) {
@@ -73,7 +73,12 @@ export function nativeWorkerAdmission(root: string, scopeId: string, options: Co
       const result = [];
       for (const task of execution.tasks) if (isNativeCliWorkerProfile(task.profile)) {
         const { binding } = resolveNativeCliWorkerProfile(task.profile);
-        await recheckNativeWorkerUse(root, scopeId, binding, options);
+        const { context } = await recheckNativeWorkerUse(root, scopeId, binding, options);
+        const { configDir, stateDir } = binding.definition;
+        const policy = workerLogin({ configDir, stateDir, family: binding.protocolFamily, resourceKey: binding.resourceKey, ledger: await context.path() }, true);
+        if (policy?.state === 'conflict') throw headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'ledger-conflict' });
+        if (policy) await auditLogin(policy.path, binding.resourceKey, scopeId, context, work => withScopeAudit(context, work));
+        if (policy?.state === 'stopped') throw headlessDiagnostic('HEADLESS_LOGIN_REQUIRED', { reason: 'worker-stopped' });
         result.push({ taskId: task.taskId, resourceKey: binding.resourceKey });
       }
       return result;

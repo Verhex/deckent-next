@@ -49,7 +49,7 @@ export function acceptedLabel(task: Readonly<{ phase: string; acceptedEvidence?:
 }
 export function blockerLabel(code: MonitorBlockerCode, locale: Locale): string {
   const labels: Record<MonitorBlockerCode, string> = { parked: t('monitor.blocker.parked', {}, locale), 'awaiting-decision': t('monitor.blocker.awaitingDecision', {}, locale),
-    none: t('monitor.blocker.none', {}, locale), 'waiting-pool-slot': t('monitor.blocker.waitingPoolSlot', {}, locale),
+    none: t('monitor.blocker.none', {}, locale), 'waiting-resource-slot': t('headless.login.waitSlot', {}, locale), 'waiting-pool-slot': t('monitor.blocker.waitingPoolSlot', {}, locale),
     'waiting-execution-slot': t('monitor.blocker.waitingExecutionSlot', {}, locale),
     'pool-held': t('monitor.blocker.poolHeld', {}, locale), 'waiting-dependency': t('monitor.blocker.waitingDependency', {}, locale),
     'waiting-scope-conflict': t('monitor.blocker.waitingScopeConflict', {}, locale),
@@ -109,6 +109,8 @@ const ENVIRONMENT_DETAIL: typeof MONITOR_ENVIRONMENT_DETAIL = 'environment-not-r
 /** A blocker's detail in words where one is known (a missing patch; PRE-7: an environment park names its requirement); else the recorded detail. */
 const registeredDetail = (detail: string, sentence: string | undefined) => !sentence ? detail : sentence.includes(detail) ? sentence : `${sentence} (${detail})`;
 export function blockerDetailText(detail: string, locale: Locale): string {
+  if (detail === 'worker-stopped') return t('error.headless.loginRequired.workerStopped', {}, locale);
+  if (detail.startsWith('deckent models login --connection ')) return t('headless.login.recovery', { command: detail }, locale);
   const diagnostic = readHeadlessDiagnosticIdentifier(detail, locale);
   if (diagnostic) return diagnostic;
   // S6R-6: a system safety hold's note (the engine passes it only for a nervous/auditor hold) in its catalog words, never the raw code.

@@ -19,6 +19,8 @@ const invocation = (provider: string) => ({ schemaVersion: 4, provider, cliVersi
 
 it('uses one registry-fed accepted set on every schema and refuses unknown ids', () => {
   expect(nativeCliIds).toEqual(Object.keys(registry.adapters));
+  expect(parseNativeCliRegistry(registry).workerPolicy).toMatchObject({ schemaVersion: 1, limits: { codex: 8, claude: 1 } });
+  expect(() => parseNativeCliRegistry({ ...registry, workerPolicy: { schemaVersion: 1, limits: { codex: 0 } } })).toThrow(NativeCliRegistryError);
   expect([...NATIVE_CLI_CHANNELS].sort()).toEqual([...nativeCliIds].sort());
   for (const id of nativeCliIds) {
     expect(nativeCliIdSchema.safeParse(id).success).toBe(true);
@@ -112,7 +114,7 @@ it('rejects old unversioned assets and unsupported versions', () => {
   expect(() => parseNativeCliRegistry({ ...registry, schemaVersion: 1 })).toThrow('NATIVE_CLI_REGISTRY_INVALID');
 });
 it('accepts a new adapter id in a registry without code vocabulary changes', () => {
-  const asset = { ...registry, adapters: { experimental: registry.adapters.codex } };
+  const asset = { ...registry, workerPolicy: { ...registry.workerPolicy, limits: { experimental: 1 } }, adapters: { experimental: registry.adapters.codex } };
   expect(Object.keys(parseNativeCliRegistry(asset).adapters)).toEqual(['experimental']);
 });
 it('compiles and binds maxTurns/settings by capability even for another provider id', () => {

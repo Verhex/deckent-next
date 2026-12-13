@@ -1,9 +1,10 @@
 import type { ExecutionProfileDefinition, NativeNodeDependencyParameters, NativeNodeDependencyReference } from '#domain/index.js';
 import { isNativeCliWorkerProfile, nativeCliWorkerParameters, nativeCliWorkerProfile, NativeCliWorkerError, type NativeCliWorkerBinding } from '#capabilities/index.js';
 import { resolveHostSandboxTaskProfile } from '#adapters/core/docker-supervisor/index.js';
-import { nativeCliAgent } from '#adapters/core/native-cli-registry/index.js';
+import { nativeCliAgent, loginTaskWaits, workerLoginNotices as loginNotices } from '#adapters/core/native-cli-registry/index.js';
 export { NATIVE_CLI_WORKER_ADAPTER, nativeCliWorkerBindingSchema, isNativeCliWorkerProfile, NativeCliWorkerError, type NativeCliWorkerBinding } from '#capabilities/index.js';
 
+export const workerLoginWaits = loginTaskWaits, workerLoginNotices = loginNotices;
 const NO_IMAGE = `sha256:${'0'.repeat(64)}`;
 /** @deprecated B1-17: kept one release for unverified Enterprise callers. A worker base resolves through `resolveHostSandboxTaskProfile` (no image). */
 export const nativeCliWorkerTaskBase = (base: ExecutionProfileDefinition): ExecutionProfileDefinition => 'imageId' in base.parameters ? base : { ...base, parameters: { ...base.parameters, imageId: NO_IMAGE } };

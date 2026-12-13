@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { DeckentError, headlessDiagnosticIdentifier, processExists, processGroupGone, processStartedAtMs, type KnownSecretSnapshot, type JsonRecordFile } from '#platform/index.js';
-import { CODEX_TOOL_ITEM_RESERVATION, nativeWorkerGuardRefusal, toolSessionSchema, type ToolSessionPort } from '#capabilities/index.js';
+import { CODEX_TOOL_ITEM_RESERVATION, nativeWorkerGuardRefusal, prepareWorkerTools, type ToolSessionPort } from '#capabilities/index.js';
 import { executionProfileDefinitionSchema, type ExecutionProfileDefinition, type WorkerEvent } from '#domain/index.js';
 import { createAttemptMeasurement, sameSandboxRequest, sandboxRequestSchema, sandboxResultSchema, workerIncarnationSchema, supervisorProfileSchema, sandboxInterruptCause, SupervisorError, protectedWorkerObservation,
   type ExecutionSupervisor, type SupervisorLaunchHooks, type SandboxRequest, type SandboxResult, type SupervisorProfile, type SupervisorProfileSource } from '#engine/index.js';
 import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
+import { workerLogin } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentCorrelationKind } from '#adapters/core/native-cli-headless/index.js';
 import { finalReportTextInstruction, readFinalReportText } from '#adapters/core/native-connection/index.js';
 import { collectDockerOutputFiles } from '#adapters/core/docker-supervisor/index.js';
@@ -43,13 +44,24 @@ export async function prepareNativeCliWorker(input: Readonly<{ profile: Executio
   if (signal.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
   await frozen.ports.recheck(frozen.request, resolved.binding, signal);
   if (!await frozen.fence()) return { state: 'waiting' as const, reason: 'NATIVE_AGENT_ENVIRONMENT_REFUSED' as const };
+  const { definition, protocolFamily, resourceKey } = resolved.binding;
+  const login = () => workerLogin({ ...definition, family: protocolFamily, resourceKey, ledger: '' });
   const slot = await frozen.ports.capacity.acquire(frozen.request, resolved.binding, signal);
-  if (slot.state !== 'acquired') return { state: 'waiting' as const, reason: 'NATIVE_WORKER_CAPACITY_WAIT' as const };
+  if (slot.state !== 'acquired') return { state: 'waiting' as const, reason: login()?.state === 'stopped' ? 'NATIVE_AGENT_LOGIN_REQUIRED' as const : 'NATIVE_WORKER_CAPACITY_WAIT' as const };
   if (signal.aborted) { await slot.release(); throw new SupervisorError('SUPERVISOR_CANCELLED'); }
   if (frozen.ports.verification && !input.custody) { await slot.release(); return { state: 'waiting' as const, reason: 'NATIVE_WORKER_F08_REQUIRED' as const }; }
   const verification = frozen.ports.verification ? await frozen.ports.verification!.acquire(frozen.request, resolved.binding, ready.execution).catch(async (error: unknown) => { await slot.release(); throw error; }) : undefined;
   if (verification === null) { await slot.release(); return { state: 'waiting' as const, reason: 'NATIVE_WORKER_VERIFICATION_WAIT' as const }; }
-  const supervisor = new NativeCliWorkerSupervisor(frozen, resolved, slot.release.bind(slot), verification);
+  const supervisor = new NativeCliWorkerSupervisor(frozen, resolved, slot.release.bind(slot), login, verification, slot.releaseLogin);
+  if (slot.releaseLogin && login()) {
+    try { await supervisor.prepareLaunch(signal, ready.execution); }
+    catch (error) {
+      await supervisor.close();
+      if (error instanceof DeckentError && error.code === 'HEADLESS_LOGIN_REQUIRED')
+        return { state: 'waiting' as const, reason: 'NATIVE_AGENT_LOGIN_REQUIRED' as const };
+      throw error;
+    }
+  }
   return Object.freeze({ state: 'ready' as const, supervisor });
 }
 
@@ -85,7 +97,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   /** 246a: the realm launcher's incarnation (recorded at spawn) and its durable retention through the dispatch hook. */
   private hooks: SupervisorLaunchHooks | undefined; private worker: ProcessIncarnation | undefined; private spawnRetained: Promise<void> | undefined;
   constructor(private readonly input: Parameters<typeof prepareNativeCliWorker>[0], private readonly resolved: ReturnType<typeof resolveNativeCliWorkerProfile>,
-    private readonly releaseCapacity: () => Promise<void>, private readonly verification?: Awaited<ReturnType<NonNullable<NativeCliWorkerPorts['verification']>['acquire']>>) {
+    private readonly releaseCapacity: () => Promise<void>, private readonly login: () => ReturnType<typeof workerLogin>, private readonly verification?: Awaited<ReturnType<NonNullable<NativeCliWorkerPorts['verification']>['acquire']>>, private readonly releaseLogin?: Extract<Awaited<ReturnType<NativeCliWorkerPorts['capacity']['acquire']>>, { state: 'acquired' }>['releaseLogin']) {
     this.handle = nativeCliWorkerHandle(input.request.identity);
     this.measurement = input.resourceObservation ? createAttemptMeasurement(() => createProcessMeasurement(input.resourceObservation!), () => performance.now()) : null;
   }
@@ -128,56 +140,72 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     }
     return this.running;
   }
+  private tools: ToolSessionPort | undefined;
+  private seal: Parameters<NativeCliWorkerPorts['driver']>[0]['execution'] | undefined;
+  private guard: (() => Promise<void>) | undefined;
+  /** A shared worker can lose its login while opening tools. No tool calls or model launch before the dispatch grant. */
+  async prepareLaunch(signal: AbortSignal, execution: Parameters<NativeCliWorkerPorts['driver']>[0]['execution']) {
+    const combined = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(this.resolved.options.deadlineMs)]);
+    this.guard = await this.setup(combined, execution);
+    this.seal = execution;
+    await this.guard();
+    await this.driver!.preflight?.(combined);
+    await this.guard();
+  }
+  private async setup(combined: AbortSignal, execution: Parameters<NativeCliWorkerPorts['driver']>[0]['execution']) {
+    const { request, ports, toolContext } = this.input, { binding: worker } = this.resolved;
+    const { tools, guarded, guard, session } = await prepareWorkerTools(combined, {
+      fence: () => this.input.fence(), recheck: () => ports.recheck(request, worker, combined),
+      started: () => this.started, stopped: () => this.login()?.state === 'stopped',
+      abort: () => this.lifetime.abort(), cancelled: () => new SupervisorError('SUPERVISOR_CANCELLED'),
+      open: () => ports.openTools(request, worker, combined, { ...toolContext,
+        ...(this.measurement ? { observe: this.measurement.observe } : {}) })
+    });
+    this.tools = tools;
+    const binding = this.resolved.nativeSubscription!, delivery = binding.promptDelivery!;
+    this.driver = await this.input.ports.driver({ binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
+      system: delivery.core, user: delivery.task + (this.input.dependencyContext ? `\n\n${this.input.dependencyContext}` : '') + (binding.finalReport ? `\n\n${finalReportTextInstruction(this.input.language)}` : ''),
+      deadlineMs: this.resolved.options.deadlineMs, outputBytes: this.resolved.options.outputBytes, execution,
+      ...(binding.reasoningEffort ? { effort: binding.reasoningEffort } : {}),
+      ...(this.input.onEvents ? { onEvents: batch => {
+        if (!this.acceptingEvents) return;
+        if (!this.bridge) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
+        // KG8 P13: the bridge's one projection (configured secrets and the turn token), keys included.
+        const project = this.bridge.project, redact = (value: unknown): unknown => typeof value === 'string' ? project(value) : Array.isArray(value) ? value.map(redact)
+          : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, child]) => [project(key), redact(child)])) : value;
+        const ordinary = batch.filter(event => event.kind !== 'cli.observation');
+        if (ordinary.length === batch.length) { this.input.onEvents!(redact(batch) as readonly WorkerEvent[]); return; }
+        if (ordinary.length) this.input.onEvents!(redact(ordinary) as readonly WorkerEvent[]);
+        // N0: the first observation travels alone, projected by the host; a refused handover is reported by the close owner, never rethrown here.
+        const row = protectedWorkerObservation(batch.find(event => event.kind === 'cli.observation'), project); this.offered = true;
+        try { if (row) this.input.onEvents!([row]); } catch { /* unconfirmed handover: WORKER_EVENTS_SEAL_FAILED at close */ }
+      } } : {}),
+      ...(this.resolved.maxTurns === undefined ? {} : { maxTurns: this.resolved.maxTurns }),
+      ...(this.measurement ? { measurement: this.measurement.model } : {}), onSpawn: pid => this.spawned(pid) }, combined);
+    if (!isDeepStrictEqual(this.driver.tools.session, session)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
+    this.bridge = await createNativeToolBridge({ port: this.driver.tools, bridge: this.resolved.entry.bridge, limits: this.input.ports.bridgeLimits,
+      correlationKind: nativeAgentCorrelationKind(this.resolved.entry), signal: combined,
+      ...(this.input.knownSecrets ? { knownSecrets: this.input.knownSecrets } : {}) });
+    return guard;
+  }
   private async run(signal?: AbortSignal): Promise<SandboxResult> {
     const deadline = AbortSignal.timeout(this.resolved.options.deadlineMs), combined = AbortSignal.any([this.lifetime.signal, deadline, ...(signal ? [signal] : [])]);
     let interruptCause: SandboxResult['interruptCause'];
     const stop = () => { interruptCause ??= sandboxInterruptCause(deadline.aborted ? 'deadline' : 'signal', signal?.reason); };
     combined.addEventListener('abort', stop, { once: true }); if (combined.aborted) stop();
-    let tools: ToolSessionPort | undefined, outcome: SandboxResult, diagnostic: typeof CODEX_TOOL_ITEM_RESERVATION | undefined, settledFailure: string | undefined, primaryFailure: string | undefined;
+    let confirmed = false, outcome: SandboxResult, diagnostic: typeof CODEX_TOOL_ITEM_RESERVATION | undefined, settledFailure: string | undefined, primaryFailure: string | undefined;
     try { work: {
       const ready = await inspectNativeCliWorker(this.resolved.binding, this.input.ports);
       if (ready.state !== 'ready') { outcome = this.unknown(ready.reason); break work; }
-      const guard = async () => {
-        try {
-          if (combined.aborted || !await this.input.fence()) throw new SupervisorError('SUPERVISOR_CANCELLED');
-          await this.input.ports.recheck(this.input.request, this.resolved.binding, combined);
-        } catch (error) { if (tools) { try { await tools.revoke(); } finally { this.lifetime.abort(); } } throw error; }
-      };
-      await guard();
-      tools = await this.input.ports.openTools(this.input.request, this.resolved.binding, combined, { ...this.input.toolContext,
-        ...(this.measurement ? { observe: this.measurement.observe } : {}) });
-      const session = toolSessionSchema.parse(tools.session), delegate = tools;
-      const guarded: ToolSessionPort = { ...delegate, session, terminalFailure: () => delegate.terminalFailure?.() ?? null, async propose(call, correlation, signal) {
-        await guard(); if (signal.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
-        return delegate.propose(call, correlation, AbortSignal.any([combined, signal]));
-      }, cancel: () => delegate.cancel(), revoke: () => delegate.revoke() };
-      const binding = this.resolved.nativeSubscription!, delivery = binding.promptDelivery!;
-      this.driver = await this.input.ports.driver({ binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
-        system: delivery.core, user: delivery.task + (this.input.dependencyContext ? `\n\n${this.input.dependencyContext}` : '') + (binding.finalReport ? `\n\n${finalReportTextInstruction(this.input.language)}` : ''),
-        deadlineMs: this.resolved.options.deadlineMs, outputBytes: this.resolved.options.outputBytes, execution: ready.execution,
-        ...(binding.reasoningEffort ? { effort: binding.reasoningEffort } : {}),
-        ...(this.input.onEvents ? { onEvents: batch => {
-          if (!this.acceptingEvents) return;
-          if (!this.bridge) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
-          // KG8 P13: the bridge's one projection (configured secrets and the turn token), keys included.
-          const project = this.bridge.project, redact = (value: unknown): unknown => typeof value === 'string' ? project(value) : Array.isArray(value) ? value.map(redact)
-            : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, child]) => [project(key), redact(child)])) : value;
-          const ordinary = batch.filter(event => event.kind !== 'cli.observation');
-          if (ordinary.length === batch.length) { this.input.onEvents!(redact(batch) as readonly WorkerEvent[]); return; }
-          if (ordinary.length) this.input.onEvents!(redact(ordinary) as readonly WorkerEvent[]);
-          // N0: the first observation travels alone, projected by the host; a refused handover is reported by the close owner, never rethrown here.
-          const row = protectedWorkerObservation(batch.find(event => event.kind === 'cli.observation'), project); this.offered = true;
-          try { if (row) this.input.onEvents!([row]); } catch { /* unconfirmed handover: WORKER_EVENTS_SEAL_FAILED at close */ }
-        } } : {}),
-        ...(this.resolved.maxTurns === undefined ? {} : { maxTurns: this.resolved.maxTurns }),
-        ...(this.measurement ? { measurement: this.measurement.model } : {}), onSpawn: pid => this.spawned(pid) }, combined);
-      if (!isDeepStrictEqual(this.driver.tools.session, session)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
-      this.bridge = await createNativeToolBridge({ port: this.driver.tools, bridge: this.resolved.entry.bridge, limits: this.input.ports.bridgeLimits,
-        correlationKind: nativeAgentCorrelationKind(this.resolved.entry), signal: combined,
-        ...(this.input.knownSecrets ? { knownSecrets: this.input.knownSecrets } : {}) });
+      if (this.seal && !isDeepStrictEqual(this.seal, ready.execution)) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
+      const guard = this.guard ?? await this.setup(combined, ready.execution);
+      const binding = this.resolved.nativeSubscription!;
       // The last fence and lease check is immediately before the sole CLI spawn; the runtime receives no workspace path.
-      await guard(); this.started = true; this.acceptingEvents = true;
-      const result = await this.driver.run(this.bridge, combined);
+      await guard();
+      if (combined.aborted) throw new SupervisorError('SUPERVISOR_CANCELLED');
+      this.started = true; this.acceptingEvents = true;
+      const result = await this.driver!.run(this.bridge!, combined);
+      confirmed = result.termination === 'confirmed';
       primaryFailure = result.refusal ?? result.failureCode;
       if (result.cleanupError) {
         settledFailure = primaryFailure
@@ -196,7 +224,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: reason, outputCompleteness: 'complete', interrupted: false }; break work;
       }
       if (result.status === 'completed' && !combined.aborted) this.verdict = { state: 'verified' };
-      const text = this.bridge.project(result.text);
+      const text = this.bridge!.project(result.text);
       if (Buffer.byteLength(text) > this.resolved.options.outputBytes) { outcome = this.unknown('NATIVE_WORKER_OUTPUT_LIMIT'); break work; }
       const report = binding.finalReport ? readFinalReportText(text, []) : null;
       const stdout = report ? `${JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', ...report })}\n` : text;
@@ -211,18 +239,22 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       this.acceptingEvents = false;
       combined.removeEventListener('abort', stop);
       // Failed/unverified tool settlement cannot become a successful process result.
-      const [closed, cancelled, disposed] = await Promise.allSettled([this.bridge?.close(), tools?.cancel(), this.driver?.close()]);
+      const [closed, cancelled, disposed] = await Promise.allSettled([this.bridge?.close(), this.tools?.cancel(), this.driver?.close()]);
       if (!settledFailure && [closed, cancelled, disposed].some(result => result.status === 'rejected'))
         outcome = this.unknown(primaryFailure ?? 'NATIVE_WORKER_STOP_UNCONFIRMED');
       else if (!settledFailure && cancelled.status === 'fulfilled') {
         const closure = cancelled.value;
+        const tools = this.tools;
         if (tools && (!closure || closure.turnId !== tools.session.turnId || closure.generation !== tools.session.generation
           || closure.effects !== 'settled' || closure.pendingCallIds.length)) outcome = this.unknown(primaryFailure ?? 'NATIVE_WORKER_EFFECTS_UNKNOWN');
       }
     }
+    // An unconfirmed launcher can still be using the sign-in. Keep its kernel slot until host exit.
+    if (this.started && confirmed) await this.releaseLogin?.();
+    if (this.started && !confirmed) await this.releaseLogin?.markTerminationUnconfirmed?.().catch(() => { /* Keep custody and report the original failure. */ });
     if (!diagnostic) return outcome;
     // The first call can settle its approval after the stream refuses the second request.
-    return { ...outcome, stderr: diagnostic, stdout: tools?.terminalFailure?.() === 'approval-expired' ? 'APPROVAL_EXPIRED' : outcome.stdout };
+    return { ...outcome, stderr: diagnostic, stdout: this.tools?.terminalFailure?.() === 'approval-expired' ? 'APPROVAL_EXPIRED' : outcome.stdout };
   }
   /** 246a: the launcher's start-time identity at spawn; without it there is no incarnation and so no later proof (the slot stays held). */
   private spawned(pid: number) {
@@ -267,5 +299,10 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     }
     await this.releaseCapacity(); this.released = true; this.forget?.(); return 'absent';
   }
-  async close(): Promise<void> { if (!this.started) await this.release(this.input.request); }
+  async close(): Promise<void> {
+    if (this.started || this.released) return;
+    try {
+      if (!this.running) await Promise.all([this.bridge?.close(), this.tools?.cancel(), this.driver?.close()]);
+    } finally { await this.release(this.input.request); }
+  }
 }

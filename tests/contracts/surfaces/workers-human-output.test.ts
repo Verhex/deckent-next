@@ -14,7 +14,7 @@ const model = { provider: 'codex', requested: { channelId: 'codex-cli', modelId:
 const base = { authority: 'next-ledger', workspace: null, handle: null, outputRecorded: true, patchRecorded: false, files: null, diagnostics: [] };
 const files = (freshness: string) => ({ heartbeat: { state: 'available', ageMs: 1, freshness, phase: 'x' } });
 const report = { schemaVersion: 1, observedAt: 0, scopeId: 's', control: 'observe-only', sources: [
-  { id: 'a', path: '/p/a', kind: 'next-project', status: 'available', nextAfter: 'cursor9', truncated: true, workers: [
+  { id: 'a', loginStopped: true, loginLocksUnavailable: true, loginTerminationUnconfirmed: true, path: '/p/a', kind: 'next-project', status: 'available', nextAfter: 'cursor9', truncated: true, workers: [
     { ...base, taskId: 't1', identity: id('t1', 'abcdefghijkl'), provider: 'claude', process: 'exited', terminal: { handle: 'h', exitCode: 0, interrupted: false }, files: { ...files('fresh'), usage: { turns: 6, durationMs: 24664, tokenUsageRecorded: true, tokens: { input: 8, output: 1066 }, costUsd: 0.107503, outcome: 'success' } }, model },
     { ...base, taskId: 't2', identity: id('t2', '12345678zzzz'), provider: 'codex', process: 'running', terminal: null, files: files('stale') },
     { ...base, taskId: 't3', identity: id('t3', 'qrstuvwxyz'), provider: 'docker', process: 'exited', terminal: { handle: 'h', exitCode: 1, interrupted: false }, files: { heartbeat: { state: 'missing', ageMs: null, freshness: 'unknown', phase: 'x' } } },
@@ -29,6 +29,12 @@ it('workers list --verbose keeps the per-source detail lines, JSON is unchanged'
     const code = await main(['workers', command, '--scope', 's', '--lang', lang, ...extra], { root, env: { HOME: join(root, 'h'), USERPROFILE: join(root, 'h') }, initialize() {},
       stdout: { write(v: string) { out.push(v); } }, stderr: { write() {} }, async inspectWorkers() { return report; } } as never); return { code, text: out.join('') }; };
   const human = await run(['--verbose']); expect(human.code).toBe(0);
+  expect(human.text).toContain('The kernel lock table is unavailable');
+  expect(human.text).toContain('A worker’s termination could not be confirmed');
+  expect((await run([], 'list', 'tr')).text).toContain('Bir işçinin sonlandığı doğrulanamadı');
+  expect((await run([], 'list', 'tr')).text).toContain('Çekirdek kilit tablosu okunamıyor');
+  expect(human.text).toContain('deckent models login --connection codex');
+  expect((await run([], 'list', 'tr')).text).toContain('Codex girişi yenilenmeli');
   const lines = human.text.split('\n').filter(Boolean);
   for (const line of lines) expect(() => JSON.parse(line), line).toThrow();
   // PRE-5: the next page is the exact command to run, not a bare cursor.

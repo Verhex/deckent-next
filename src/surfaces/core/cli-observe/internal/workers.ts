@@ -3,7 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { optionalField, ErrorRegistry, emit, loadConfig, t, terminalSafeText, isCodedError, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode, cliTableStyle, formatClock, formatDuration, formatKnown, formatUsd, resolveCommandScope, scopeLister, scopeNotice, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
-import { renderWorkersView, sourceStatusText } from './workers-view.js';
+import { loginLines, renderWorkersView, sourceStatusText } from './workers-view.js';
 import { resolveWorkerUsage, workerFinished, type WorkerObservation, type WorkerObservationSource } from '#engine/index.js';
 import { processExitText, renderWorkerModelLine, renderResourceDetail, type MonitorCommandContext } from '#surfaces/core/monitor/index.js';
 function renderHeartbeat(w: WorkerObservation, locale: Locale): string {
@@ -44,6 +44,7 @@ const renderUsage = (worker: WorkerObservation, locale: Locale): string[] => {
 export const renderWorkerSource = (s: WorkerObservationSource, locale: Locale, nextPage?: (source: string, after: string) => string): string[] => [
   t('cli.workers.source', { source: s.id, path: s.path, status: sourceStatusText(s.status, locale) }, locale)
     + (s.truncated ? t('cli.workers.sourceMore', { command: nextPage && s.nextAfter ? nextPage(s.id, s.nextAfter) : '-' }, locale) : ''),
+  ...loginLines(s, locale),
   ...(s.workers.length ? s.workers.flatMap(w => [renderWorkerRow(w, locale),
     ...(w.diagnostics.includes('APPROVAL_EXPIRED') ? [t('error.APPROVAL_EXPIRED', {}, locale)] : []),
     ...(w.diagnostics.includes('mcp-item-reservation') ? [t('headless.agent.toolItemStopped', {}, locale)] : []),

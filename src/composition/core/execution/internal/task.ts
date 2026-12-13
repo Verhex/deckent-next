@@ -201,7 +201,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,
               toolContext: { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}) },
               fence: () => nativeCliWorkerFence(store, identity)
-            });
+            }, signal);
             if (prepared.state !== 'ready') { await release(); return { reason: prepared.reason }; }
             worker = prepared;
             return { supervisor: worker!.supervisor };

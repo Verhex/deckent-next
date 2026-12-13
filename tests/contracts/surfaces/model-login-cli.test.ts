@@ -504,6 +504,10 @@ limits/limit-application	limit-related diagnostic	sınıra ilişkin
 limits/limit-verification	limit-verification diagnostic	sınır doğrulama
 limits/legacy-unverified	The previous check concerned isolation limits. The specific cause could not be determined.	Önceki denetim yalıtım sınırlarıyla ilgiliydi. Kesin neden belirlenemedi.
 holder/cli	refresh marker was still present	yenileme işareti hâlâ duruyordu
+holder/ledger-conflict	coordination directory	koordinasyon dizini
+holder/slots	Shared sign-in slots	Paylaşılan giriş yerleri
+holder/metadata	abandoned records	sahipsiz kayıtlar
+worker-stopped	deckent models login --connection codex	deckent models login --connection codex
 holder/guard	lock guard remained held	kilidi koruması hâlâ tutuluyordu
 holder/legacy-family-unverified	The previous check recorded a busy sign-in lock. The holder could not be verified.	Önceki denetimde oturum açma kilidi meşgul olarak kaydedildi. Kilidi kimin tuttuğu doğrulanamadı.
 holder/legacy-unverified	no verifiable holder	sahibi hâlâ doğrulanamamıştı

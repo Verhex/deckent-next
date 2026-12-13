@@ -38,6 +38,16 @@ it('keeps dependent work closed until acceptance and retains uncertain execution
   expect(planSchedulingWave(dependent, input).selectedTaskIds).toEqual(['1']);
   progress[0] = { ...progress[0]!, phase: 'failed' };
   expect(planSchedulingWave(dependent, input).readiness.find(x => x.taskId === '1')!.disposition).toBe('blocked');
+  const parallel = fixture(9), parallelSlots = { executionSlots: 8, inFlightSlots: 8 };
+  const wave = (held: number, running: number) => planSchedulingWave(parallel.graph, { ...parallel.input,
+    capacity: { executionSlots: 9, inFlightSlots: 9 }, resourceCapacity: {
+      bindings: parallel.graph.tasks.map(task => ({ taskId: task.id, resourceKey: subscription })),
+      resources: [{ resourceKey: subscription, capacity: parallelSlots, occupancy: { execution: running, inFlight: held } }],
+    } });
+  expect(wave(0, 0).selectedTaskIds).toEqual(parallel.input.ordering.slice(0, 8));
+  expect(wave(8, 0).selectedTaskIds).toEqual([]);
+  expect(wave(8, 8).selectedTaskIds).toEqual([]);
+  expect(wave(7, 0).selectedTaskIds).toEqual(['0']);
   // Two projects/models share one opaque subscription resource; an unrelated resource can still progress.
   const otherProject = fixture(1), current = fixture(3), capacity = { executionSlots: 1, inFlightSlots: 1 };
   otherProject.progress[0] = { ...otherProject.progress[0]!, phase: 'active' };

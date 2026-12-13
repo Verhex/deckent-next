@@ -436,15 +436,19 @@ it.each(['admission', 'send'] as const)('renders a path-free typed refusal at th
   } finally { write.mockRestore(); }
 
   if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
-  const c = await connection();
-  cleanups.push(cleanupConnections);
-  const protocolFamily = 'codex-jsonl', executable = await writeFakeAgentCli(join(c.root, 'bin'), protocolFamily,
-    { events: [{ type: 'turn.failed', error: { message: 'Rate limit reached' } }] });
-  const codex = await fixture(false, { executable, configDir: c.configDir, stateDir: join(c.root, 'codex-state'), protocolFamily });
-  Object.assign(codex.f.options.env, { DECKENT_LANGUAGE: 'en' });
-  const sealed = await preflightNativeAgent(codex.profile, Date.now, testIsolation);
-  Object.assign(codex.execution, sealed.execution);
-  codex.runtime.driver = async ({ profile, execution, session }) => createNativeAgentDriver({ profile, execution, session, now: Date.now, isolation: testIsolation });
+  const quotaFixture = async () => {
+    const c = await connection();
+    cleanups.push(cleanupConnections);
+    const protocolFamily = 'codex-jsonl', executable = await writeFakeAgentCli(join(c.root, 'bin'), protocolFamily,
+      { events: [{ type: 'turn.failed', error: { message: 'Rate limit reached' } }] });
+    const codex = await fixture(false, { executable, configDir: c.configDir, stateDir: join(c.root, 'codex-state'), protocolFamily });
+    Object.assign(codex.f.options.env, { DECKENT_LANGUAGE: 'en' });
+    const sealed = await preflightNativeAgent(codex.profile, Date.now, testIsolation);
+    Object.assign(codex.execution, sealed.execution);
+    codex.runtime.driver = async ({ profile, execution, session }) => createNativeAgentDriver({ profile, execution, session, now: Date.now, isolation: testIsolation });
+    return codex;
+  };
+  const codex = await quotaFixture();
   const quotaWithoutTools = 'Your subscription usage limit was reached. Try again after it resets or choose another model in /model. No API call is made automatically.';
   const rejectWrite = vi.fn(async () => { throw new Error('fixture-codex-record-failed'); });
   const rejectStore = vi.spyOn(adapters, 'openSqliteModelInvocationStore').mockImplementation(async (...args) => Object.assign(await open(...args),
@@ -456,9 +460,14 @@ it.each(['admission', 'send'] as const)('renders a path-free typed refusal at th
     expect.soft(result.note).toContain(quotaWithoutTools);
     expect.soft(result.note).not.toContain('it is recorded');
   } finally { rejectStore.mockRestore(); }
+  // A failed rejection write leaves the original claim occupying the login. A read failure needs its own independent turn.
+  const pending = new DatabaseSync(codex.f.path, { readOnly: true });
+  try { expect(pending.prepare("SELECT count(*) AS n FROM model_invocations WHERE state='claimed'").get()).toEqual({ n: 1 }); }
+  finally { pending.close(); }
+  const inspection = await quotaFixture();
   const unavailableRead = vi.spyOn(readerMethods, 'loadInspection').mockRejectedValue(new ModelInvocationStoreError('MODEL_INVOCATION_UNAVAILABLE'));
   try {
-    const result = await codex.run('codex-inspection-unavailable');
+    const result = await inspection.run('codex-inspection-unavailable');
     expect(unavailableRead).toHaveBeenCalledOnce();
     expect(result).toMatchObject({ finish: 'error', answer: null, toolCalls: 0, recorded: true });
     expect.soft(result.note).toContain(quotaWithoutTools);

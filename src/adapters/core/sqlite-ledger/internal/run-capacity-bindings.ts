@@ -6,9 +6,16 @@ export const readRunCapacityBindings = (db: DatabaseSync, run: Readonly<{ identi
   db.prepare('SELECT task_id,resource_key FROM run_capacity_resources WHERE scope_id=? AND run_id=? ORDER BY task_id')
     .all(run.identity.scopeId, run.identity.runId).map(row => ({ taskId: String(row.task_id), resourceKey: String(row.resource_key) }));
 /** A Run's bound resources, each with its all-scope occupancy (`readCapacityOccupancy`). */
-export function readRunResourceCapacity(db: DatabaseSync, run: RunSnapshot, heldLogin: Parameters<typeof readCapacityOccupancy>[2]) {
+export function readRunResourceCapacity(db: DatabaseSync, run: RunSnapshot, heldLogin: Parameters<typeof readCapacityOccupancy>[2],
+  workerSlots?: (key: string, modelHeld: boolean, held: number) => number | undefined) {
   const bindings = readRunCapacityBindings(db, run);
-  const resources = [...new Set(bindings.map(row => row.resourceKey))].map(key => ({ ...readCapacityResource(db, key), occupancy: readCapacityOccupancy(db, key, heldLogin) }));
+  const resources = [...new Set(bindings.map(row => row.resourceKey))].map(key => {
+    let modelHeld = false;
+    const resource = readCapacityResource(db, key), occupancy = readCapacityOccupancy(db, key, heldLogin, () => { modelHeld = true; });
+    const slots = workerSlots?.(key, modelHeld, occupancy.inFlight);
+    const capacity = slots === undefined ? resource.capacity : { executionSlots: slots, inFlightSlots: slots };
+    return { resourceKey: key, capacity, occupancy };
+  });
   return { bindings, resources };
 }
 /** Called inside the Run writer's transaction; replay cannot change or omit its original resource metadata. */

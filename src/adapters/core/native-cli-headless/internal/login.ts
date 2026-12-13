@@ -3,19 +3,19 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { headlessDiagnostic, DeckentError } from '#platform/index.js';
-import { nativeCliAgent, nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
+import { reopenLogin, nativeCliAgent, nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
 import { failedGatewayDirectoryRemoval } from '#adapters/core/native-connection/index.js';
 import { refuse } from './contract.js';
 import { headlessExecutable } from './connect.js';
 import { resolveHeadlessExecutable } from './executable.js';
 import { buildHeadlessEnv, headlessLoginEnv } from './env.js';
-import { loginRecordPath, withLoginLock } from './login-lock.js';
+import { loginLockPath, loginRecordPath, withLoginLock } from './login-lock.js';
 import { configReadRefusal, emptyRunDir, headlessAuth, privateDir } from './preflight.js';
 import { headlessIsolationSeal, runHeadlessIsolated, type HeadlessIsolation } from './realm.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type HeadlessLoginExit = 'completed' | 'cancelled' | 'failed';
 export type HeadlessLoginResult = Readonly<{ schemaVersion: 1; configDir: string; owned: boolean; exit: HeadlessLoginExit; signedIn: boolean; authMethod: string | null;
   subscriptionType: string | null; statusIssue?: DeckentError; cleanupIssue?: DeckentError; followUpFailed?: true }>;
-type HeadlessLoginInput = Readonly<{ family: string; stateDir: string; configDir: string; owned: boolean; executable?: string | undefined; sso: boolean; loginMethod?: string | undefined; env: Readonly<Record<string, string | undefined>>; now: () => number; isolation: HeadlessIsolation; signal?: AbortSignal }>;
+type HeadlessLoginInput = Readonly<{ onWait?: ((active: number) => void) | undefined; family: string; stateDir: string; configDir: string; owned: boolean; executable?: string | undefined; sso: boolean; loginMethod?: string | undefined; env: Readonly<Record<string, string | undefined>>; now: () => number; isolation: HeadlessIsolation; signal?: AbortSignal }>;
 function headlessLoginArgs(family: string, method: string | undefined, sso: boolean): readonly string[] {
   const entry = nativeCliHeadless(family), selected = method === undefined ? undefined : nativeCliAgent(family)?.agent.loginMethods.find(row => row.method === method);
   if (!entry) refuse('HEADLESS_REQUEST_INVALID', { reason: 'login-family' });
@@ -49,18 +49,20 @@ export async function runHeadlessLogin(input: HeadlessLoginInput): Promise<Headl
   let observedExit: HeadlessLoginExit | undefined;
   const unverified = (exit: HeadlessLoginExit) => ({ schemaVersion: 1 as const, configDir: input.configDir, owned: input.owned,
     exit, signedIn: false, authMethod: null, subscriptionType: null });
-  const env = headlessLoginEnv(headless, input.env, input.configDir), exit = await withLoginLock(entry, input.configDir, input.stateDir, input.now, async (): Promise<HeadlessLoginExit> => {
-    input.signal?.throwIfAborted();
-    const hold = () => undefined; process.on('SIGINT', hold);
-    try {
-      let run: ReturnType<typeof spawnSync>;
-      try { run = spawnSync(executable, args, { stdio: 'inherit', shell: false, cwd: runDir, env, timeout: headless.login.timeoutMs, killSignal: 'SIGTERM' }); }
-      catch { refuse('HEADLESS_CLI_UNAVAILABLE', { check: 'login-launch-unverified' }); }
-      if (run.error && (run.error as { code?: unknown }).code !== 'ETIMEDOUT') refuse('HEADLESS_CLI_UNAVAILABLE', { check: 'login-launch-unverified' });
-      observedExit = run.status === 0 ? 'completed' : run.signal === 'SIGINT' || run.status === 130 ? 'cancelled' : 'failed';
-      return observedExit;
-    } finally { process.off('SIGINT', hold); }
-  }, input.signal).catch((error: unknown) => {
+  const interrupt = new AbortController(), cancelWait = () => interrupt.abort();
+  const signal = input.signal ? AbortSignal.any([input.signal, interrupt.signal]) : interrupt.signal;
+  const env = headlessLoginEnv(headless, input.env, input.configDir);
+  process.on('SIGINT', cancelWait);
+  const exit = await withLoginLock(entry, input.configDir, input.stateDir, input.now, async (): Promise<HeadlessLoginExit> => {
+    signal.throwIfAborted();
+    let run: ReturnType<typeof spawnSync>;
+    try { run = spawnSync(executable, args, { stdio: 'inherit', shell: false, cwd: runDir, env, timeout: headless.login.timeoutMs, killSignal: 'SIGTERM' }); }
+    catch { refuse('HEADLESS_CLI_UNAVAILABLE', { check: 'login-launch-unverified' }); }
+    if (run.error && (run.error as { code?: unknown }).code !== 'ETIMEDOUT') refuse('HEADLESS_CLI_UNAVAILABLE', { check: 'login-launch-unverified' });
+    observedExit = run.status === 0 ? 'completed' : run.signal === 'SIGINT' || run.status === 130 ? 'cancelled' : 'failed';
+    return observedExit;
+  }, signal, undefined, input.onWait ?? true).finally(() => process.off('SIGINT', cancelWait)).catch((error: unknown) => {
+    if (interrupt.signal.aborted && (error === interrupt.signal.reason || error instanceof Error && error.name === 'AbortError')) return unverified('cancelled');
     if (observedExit !== undefined && error instanceof DeckentError) return Object.freeze({ ...unverified(observedExit), cleanupIssue: error });
     throw error;
   });
@@ -84,6 +86,7 @@ async function finishSignIn(input: HeadlessLoginInput, entry: NonNullable<Return
   const decoded = (base64: string) => Buffer.from(base64, 'base64').toString('utf8');
   const auth = status.reason === 'exit' && !status.limit ? headlessAuth(headless.auth, { exitCode: status.exitCode, stdout: decoded(status.stdoutBase64), stderr: decoded(status.stderrBase64) }, input.configDir) : null;
   const signedIn = auth?.state === 'signed-in';
+  if (signedIn && status.exitCode === 0 && exit === 'completed' && !status.cleanupError) reopenLogin(loginLockPath(input.configDir, input.stateDir));
   const statusIssue = status.limit ? headlessDiagnostic('HEADLESS_LIMIT_REACHED', { limit: status.limit })
     : auth?.state === 'signed-out' ? headlessDiagnostic('HEADLESS_LOGIN_REQUIRED', { reason: auth.reason })
       : auth?.state === 'config-dir' ? headlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: auth.reason })

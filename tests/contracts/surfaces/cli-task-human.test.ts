@@ -102,6 +102,13 @@ it('task inspect: request → result → what the acceptance rests on → delive
   let asked = '';
   const inspectRun = async (_root: string, query: { runId: string }) => { asked = query.runId; return result; };
   const args = ['task', 'inspect', '--scope', 's', '--run', LONG, '--task', 't'];
+  const reason = { code: 'waiting-resource-slot', stopped: false, loginCommand: '' };
+  const pending = { inspectRun: async () => ({ ...result, run: { ...view([{ phase: 'pending' }]), pool: { waiting: [{ taskId: 't', reason }] } } }) };
+  expect((await run(args, pending, root)).text).toContain('waiting for a resource slot');
+  reason.stopped = true;
+  reason.loginCommand = "deckent models login --connection codex --config-dir '/some login'";
+  expect((await run(args, pending, root)).text).toContain(reason.loginCommand);
+  expect(JSON.parse((await run([...args, '--json'], pending, root)).text).waiting).toBe('waiting-resource-slot');
   const plain = await run(args, { inspectRun }, root);
   expect(plain.code).toBe(0);
   const lines = plain.text.split('\n');

@@ -68,6 +68,7 @@ export interface ModelInvocationNativeRegistry {
   admit?(profile: ModelInvocationProfile, signal?: AbortSignal): Promise<void>;
 }
 export interface ModelInvocationRuntime {
+  capacityNotice?: import('./port.js').ModelCapacityNotice | undefined;
   invocationId(): string; ownerId(): string; now(): number;
   register?(claim: ModelInvocationClaim, ownerId: string): ModelInvocationControllerHandle;
 }
@@ -246,6 +247,7 @@ export class ModelInvocationApplication {
       subject: principal.subject, assurance: principal.assurance });
     modelActivationAuthorizationSchema.parse(await this.authorization.authorize('invoke',
       { scopeId: command.scopeId, reference: command.reference }, principal));
+    let releaseWait: (() => void) | undefined;
     const store = await this.openStore();
     try {
       const prior = await store.loadReceipt(command.scopeId, command.commandId);
@@ -260,6 +262,7 @@ export class ModelInvocationApplication {
       assertSubscriptionRawUse(principal, profile, this.entry);
       assertSubscriptionDelegation(principal, profile);
       if (!this.spending && !(profile.schemaVersion !== 1 && profile.billingAxis === 'subscription')) throw new ProviderSpendError('PROVIDER_SPEND_UNAVAILABLE');
+      releaseWait = await store.waitForCapacity?.(profile, requestDigest, signal, this.runtime.capacityNotice);
       await this.natives.admit?.(profile, signal);
       await acquireModelInvocationEvidence(this.natives, { profile, definition: binding.definition, native }, signal);
       const prepared = await native.prepare(profile, binding.definition, command.nativeRequest, signal);
@@ -293,6 +296,7 @@ export class ModelInvocationApplication {
       const live = this.runtime.register?.(prospectiveReceipt.claim, ownerId);
       try {
         const claimResult = checkedResult(await claimModelInvocation(store, admission), command, requestDigest, actor, admission);
+        releaseWait?.(); releaseWait = undefined;
         if (claimResult.replayed) return checkInvocationResultDelivery(publicResult(true, claimResult.record), delivery);
         const claimReceipt = claimResult.record.receipt;
         const permission = await store.permitSend(claimReceipt.claim, ownerId, this.runtime.now());
@@ -353,7 +357,7 @@ export class ModelInvocationApplication {
           return checkInvocationResultDelivery(publicResult(false, record), delivery);
         } catch { throw new ModelInvocationStoreError('MODEL_INVOCATION_OUTCOME_UNKNOWN'); }
       } finally { live?.release(); }
-    } finally { store.close(); }
+    } finally { try { releaseWait?.(); } finally { store.close(); } }
   }
 }
 import { isDeepStrictEqual } from 'node:util';

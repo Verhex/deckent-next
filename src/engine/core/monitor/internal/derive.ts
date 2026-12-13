@@ -23,10 +23,10 @@ export interface MonitorRunEvidence {
  * evidence) sits above the progressing codes so missing evidence is never shown as healthy progress.
  */
 export const MONITOR_BLOCKER_PRECEDENCE: readonly MonitorBlockerCode[] = Object.freeze(['parked', 'awaiting-decision', 'cancellation-pending', 'unresolved-effect', 'evaluation-unknown',
-  'evaluation-not-ready', 'worker-stale-heartbeat', 'worker-silent', 'worker-exited-unevaluated', 'awaiting-approval', 'not-admitted', 'pool-held', 'waiting-pool-slot', 'waiting-execution-slot',
+  'evaluation-not-ready', 'worker-stale-heartbeat', 'worker-silent', 'worker-exited-unevaluated', 'awaiting-approval', 'not-admitted', 'waiting-resource-slot', 'pool-held', 'waiting-pool-slot', 'waiting-execution-slot',
   'unknown', 'worker-running', 'waiting-scope-conflict', 'none', 'waiting-dependency']);
 const STATE: Readonly<Record<MonitorBlockerCode, MonitorRunState>> = Object.freeze({ parked: 'parked', 'awaiting-decision': 'waiting', 'none': 'progressing', 'worker-running': 'progressing', 'worker-silent': 'progressing',
-  'waiting-pool-slot': 'waiting', 'waiting-execution-slot': 'waiting', 'pool-held': 'waiting', 'awaiting-approval': 'waiting', 'cancellation-pending': 'waiting', 'worker-exited-unevaluated': 'waiting',
+  'waiting-resource-slot': 'blocked', 'waiting-pool-slot': 'waiting', 'waiting-execution-slot': 'waiting', 'pool-held': 'waiting', 'awaiting-approval': 'waiting', 'cancellation-pending': 'waiting', 'worker-exited-unevaluated': 'waiting',
   'waiting-dependency': 'waiting', 'waiting-scope-conflict': 'waiting', 'worker-stale-heartbeat': 'blocked', 'evaluation-not-ready': 'blocked', 'evaluation-unknown': 'blocked',
   'unresolved-effect': 'blocked', 'not-admitted': 'blocked', 'unknown': 'blocked' });
 /** PRE-7: the parked blocker's detail for an environment park: this prefix + the unmet requirement id (the view names it in words). */
@@ -95,6 +95,14 @@ function pendingBlocker(task: TaskReadiness, e: MonitorRunEvidence, conflicting:
     && value.scopeId === e.run.snapshot.identity.scopeId && (value.status === undefined || value.status === 'pending') && value.expiresAtMs > e.observedAt);
   if (approval) return blocker('awaiting-approval', id, approval.createdAtMs, approval.approvalId);
   if (e.run.admitted === false) return blocker('not-admitted', id, e.run.createdAtMs);
+  const resource = e.run.workerWaits?.find(row => row.taskId === id);
+  if (resource) {
+    const reason = blocker('waiting-resource-slot', id, null, resource.stopped ? resource.loginCommand ?? 'worker-stopped' : null), pool = e.pool;
+    if (!pool) return reason;
+    const effectiveCapacity = { executionSlots: pool.executionSlots, inFlightSlots: pool.inFlightSlots };
+    return { ...reason, pool: { code: 'waiting-resource-slot', ...(resource.stopped ? { stopped: true, loginCommand: resource.loginCommand } : {}), poolId: pool.poolId, sinceMs: null, capacity: pool.capacity ?? effectiveCapacity,
+      effectiveCapacity, occupancy: { execution: pool.execution, inFlight: pool.inFlight } } };
+  }
   if (e.run.capacity && !hasRunReservationRoom(e.run.snapshot, e.run.capacity)) return blocker('none', id, null, 'run-capacity');
   const pool = e.pool;
   const effective = pool ? { executionSlots: pool.executionSlots, inFlightSlots: pool.inFlightSlots } : null;
@@ -131,6 +139,7 @@ export function deriveRunState(e: MonitorRunEvidence, current: MonitorBlocker | 
   const phases = e.run.snapshot.progress.map(task => task.phase);
   if (!current) return phases.includes('failed') ? 'failed' : phases.includes('cancelled') ? 'cancelled' : 'accepted';
   if (current.code === 'waiting-dependency' && current.taskId && readiness(e.run, e.observedAt).get(current.taskId)?.disposition === 'blocked') return 'blocked';
+  if (current.code === 'waiting-resource-slot' && !current.detail) return 'waiting';
   return STATE[current.code];
 }
 /** How the process closed (never a verdict); null while it still runs or when no terminal record exists. A cancelled observation wins over the exit it caused. */

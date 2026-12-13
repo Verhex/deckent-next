@@ -22,6 +22,8 @@ export type NativeCliWorkerToolContext = Readonly<Pick<DockerSupervisorOptions, 
 export interface NativeCliWorkerDriver {
   /** K2/K3's guarded session delegates to the supplied K1 session; no new effect owner. */
   readonly tools: ToolSessionPort;
+  /** Bounded probes only, before the irreversible dispatch claim for a shared sign-in. */
+  preflight?(signal: AbortSignal): Promise<void>;
   /** Must use the existing isolated headless runner, private login lock and bounded process owner; never host execution. */
   run(bridge: Awaited<ReturnType<typeof createNativeToolBridge>>, signal: AbortSignal): Promise<NativeCliWorkerProcessResult>;
   close(): Promise<void>;
@@ -39,7 +41,7 @@ export interface NativeCliWorkerPorts {
   recheck(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<void>;
   /** K6b owns installation-wide durable custody. A busy login is waiting, never more parallel processes. */
   capacity: { acquire(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal): Promise<
-    Readonly<{ state: 'waiting' }> | Readonly<{ state: 'acquired'; release(): Promise<void> }>> };
+    Readonly<{ state: 'waiting' }> | Readonly<{ state: 'acquired'; releaseLogin?: (() => Promise<void>) & { markTerminationUnconfirmed?(): Promise<void> }; release(): Promise<void> }>> };
   /** Existing K1 effect/approval/audit owner, always AI/MCP, scoped to this exact Attempt workspace. */
   openTools(request: SandboxRequest, binding: NativeCliWorkerBinding, signal: AbortSignal, context: NativeCliWorkerToolContext): Promise<ToolSessionPort>;
   /** Probe requirements in the tool realm, never in the login realm or through the base Docker profile. */
