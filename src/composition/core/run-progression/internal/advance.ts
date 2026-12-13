@@ -2,7 +2,7 @@ import { localPrincipalChannel, withLocalPrincipalChannel } from '#adapters/inde
 import { randomUUID } from 'node:crypto';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import { verifiedPrincipal, authenticate, DispatchPolicyAuthorization, reservationRefusalOutcome, RunPolicyAuthorization, RunProgressionFailure, RunProgressionTurn, runQuerySchema, RunStoreError, type RunQuery } from '#engine/index.js';
-import { executeConfiguredTask, settleConfiguredEnvironmentProbes, withNativeCliWorkerOptions } from '#composition/core/execution/index.js';
+import { executeConfiguredTask, maintainNativeWorkerReservations, settleConfiguredEnvironmentProbes, withNativeCliWorkerOptions } from '#composition/core/execution/index.js';
 import { advanceConfiguredRunLifecycle, evaluateConfiguredTask, reserveConfiguredRunTasks } from '#composition/core/runs/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -32,7 +32,14 @@ export async function advanceConfiguredRun(projectRoot: string, input: RunQuery,
     const executionOptions = { ...withNativeCliWorkerOptions(projectRoot, options), serviceStartedAt };
     const turn = new RunProgressionTurn({
       // REVISE 2693: a held uncertain probe of this Run is proven again first; only its proven removal releases the slot.
-      async advanceLifecycle(request) { await settleConfiguredEnvironmentProbes(projectRoot, request, options); await advanceConfiguredRunLifecycle(projectRoot, request, options); },
+      async advanceLifecycle(request) {
+        await settleConfiguredEnvironmentProbes(projectRoot, request, options);
+        await advanceConfiguredRunLifecycle(projectRoot, request, options);
+        if (maintenanceOnly && !signal.aborted) await withRunStore(request, async store => {
+          const run = await store.loadRun(request.scopeId, request.runId);
+          if (run?.state.kind === 'running' && !run.cancelRequested) await maintainNativeWorkerReservations(projectRoot, run, store, executionOptions, signal);
+        });
+      },
       read: request => withRunStore(request, store => store.loadRun(request.scopeId, request.runId).then(run => { if (!run) throw new RunStoreError('RUN_STORE_CONFLICT'); return run; })),
       async reserve(command) {
         try { await reserveConfiguredRunTasks(projectRoot, command, options, undefined, firstUse); return 'reserved'; }

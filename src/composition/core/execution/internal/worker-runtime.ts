@@ -19,7 +19,7 @@ export function createConfiguredNativeCliWorkerRuntime(root: string, options: Co
     if (!entry) throw ErrorRegistry.createError('NATIVE_WORKER_F08_INVALID');
     const value = nativeWorkerEvidenceTargetSchema.parse({ scopeId, reference: profile.reference, connectionId: binding.connectionId, execution });
     const parallel = (nativeWorkerPolicy.limits[entry.id] ?? 0) > entry.headless.connect.maxInFlight;
-    return { value, shared: parallel ? entry.headless.isolation.refreshLock : undefined, file: nativeWorkerEvidenceFile(binding.definition.stateDir, binding.definition.ownerUid, entry.headless.limits.preflightOutputBytes, nativeWorkerEvidenceKey(value)) };
+    return { value, pollMs: nativeWorkerPolicy.pollMs, shared: parallel ? entry.headless.isolation.refreshLock : undefined, file: nativeWorkerEvidenceFile(binding.definition.stateDir, binding.definition.ownerUid, entry.headless.limits.preflightOutputBytes, nativeWorkerEvidenceKey(value)) };
   });
   const reserved = new WeakMap<Parameters<NativeCliWorkerRuntime['driver']>[0]['binding'], Parameters<typeof reserveWorkerLogin>[1]>();
   return Object.freeze({ readiness,
@@ -42,13 +42,15 @@ export function createConfiguredNativeCliWorkerRuntime(root: string, options: Co
         profileDigest: query.binding.profileDigest, flagSetDigest: nativeAgentFlagSetDigest(entry) }))?.execution;
       return execution ? evidence(query.use).read(query.scopeId, query.binding, execution) : null;
     },
-    async prepare(profile) {
+    async prepare(profile, signal) {
       const entry = nativeCliAgent(profile.protocol.family); if (!entry) return 'NATIVE_AGENT_CAPABILITY_UNSEALED';
       const definition = nativeCliHeadlessDefinitionSchema.parse(profile.adapter.definition);
-      return prepareNativeWorkerObservation({ read: diagnose => readNativeAgentObservation(profile, Date.now, false, diagnose),
+      const result = await prepareNativeWorkerObservation({ read: diagnose => readNativeAgentObservation(profile, Date.now, false, diagnose),
         claim: () => nativeWorkerEvidenceFile(definition.stateDir, definition.ownerUid, entry.headless.limits.preflightOutputBytes,
-          modelInvocationProfileDigest(profile), 'worker-preflight').claim({ waitMs: entry.headless.limits.preflightTimeoutMs, pollMs: entry.headless.isolation.refreshLock.pollMs }),
-        preflight: () => preflightNativeAgent(profile, Date.now, isolation) });
+          modelInvocationProfileDigest(profile), 'worker-preflight').claim({ waitMs: entry.headless.limits.preflightTimeoutMs, pollMs: nativeWorkerPolicy.pollMs, signal }),
+        preflight: () => preflightNativeAgent(profile, Date.now, isolation, signal) });
+      if (signal?.aborted) throw ErrorRegistry.createError('DISPATCH_FENCED');
+      return result;
     },
     checkEnvironment: nativeWorkerEnvironment(root, options),
     bridgeLimits,

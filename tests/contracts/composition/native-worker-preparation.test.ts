@@ -115,6 +115,16 @@ it('K26: concurrent preparation shares one binding claim; a live holder is never
     const started = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
     const preflight = vi.spyOn(adapters, 'preflightNativeAgent').mockImplementation(async () => { entered(); await held; throw { code: 'HEADLESS_CLI_UNAVAILABLE' }; });
     const first = h.runtime.prepare!(h.profile); await started;
+    const stop = new AbortController(), locks = await import('#adapters/core/file-lock/index.js');
+    const exclusive = locks.withExclusiveFileLock;
+    const writer = vi.spyOn(locks, 'withExclusiveFileLock').mockImplementationOnce((path, bounds) => {
+      const pending = exclusive(path, bounds);
+      stop.abort();
+      return pending;
+    });
+    await expect(h.runtime.prepare!(h.profile, stop.signal)).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
+    expect(writer).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: stop.signal, pollMs: adapters.nativeWorkerPolicy.pollMs }));
+    writer.mockRestore();
     expect(await h.runtime.prepare!(h.profile)).toBe('NATIVE_WORKER_PREPARATION_BUSY');
     release(); expect(await first).toBe('NATIVE_AGENT_CLI_UNAVAILABLE'); expect(preflight).toHaveBeenCalledTimes(1);
     const child = spawn(process.execPath, ['-e', 'require(process.argv[1]).lockFile(process.argv[2]); process.send("held"); setInterval(() => {}, 1000);',

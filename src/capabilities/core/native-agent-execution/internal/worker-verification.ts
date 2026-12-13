@@ -16,7 +16,7 @@ export const nativeWorkerEvidenceTargetSchema = z.strictObject({ scopeId: identi
     z.strictObject({ state: z.literal('verified') }), z.strictObject({ state: z.literal('refused'), reason: nativeWorkerRefusalSchema })]) }).readonly();
 export type NativeWorkerEvidenceVerdict = z.infer<typeof nativeWorkerEvidenceSchema>['verdict'];
 export const nativeWorkerEvidenceKey = (target: NativeWorkerEvidenceTarget) => createHash('sha256').update(JSON.stringify(nativeWorkerEvidenceTargetSchema.parse(target))).digest('hex');
-type Bounds = Readonly<{ waitMs: number; pollMs: number }>;
+type Bounds = Readonly<{ waitMs: number; pollMs: number; signal?: AbortSignal | undefined }>;
 export interface NativeWorkerEvidenceFile {
   read(): Promise<unknown | null>;
   busy?(): Promise<boolean>;
@@ -36,8 +36,9 @@ export async function readNativeWorkerEvidence(file: NativeWorkerEvidenceFile, t
   if (parsed.data.verdict.state === 'refused') throw new NativeWorkerVerificationError(parsed.data.verdict.reason);
   return parsed.data.target.execution;
 }
-export async function claimNativeWorkerVerification(file: NativeWorkerEvidenceFile, target: NativeWorkerEvidenceTarget, attemptId: string) {
-  const claim = await file.claim(); if (!claim) return null;
+export async function claimNativeWorkerVerification(file: NativeWorkerEvidenceFile, target: NativeWorkerEvidenceTarget, attemptId: string, pollMs?: number) {
+  // Let a short shared probe drain, without waiting for a full verification run.
+  const claim = await file.claim(pollMs === undefined ? undefined : { waitMs: pollMs * 2, pollMs }); if (!claim) return null;
   try { await readNativeWorkerEvidence(file, target); } catch (error) { await claim.release(); throw error; }
   let settled = false;
   return {
@@ -54,7 +55,7 @@ export const nativeWorkerGuardRefusal = (reason: string): NativeWorkerRefusal =>
 
 /** Share the evidence lifecycle through a fresh, authorized target/file port. */
 export function nativeWorkerVerificationPorts(target: (scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) =>
-  Promise<{ value: NativeWorkerEvidenceTarget; file: NativeWorkerEvidenceFile; shared?: Bounds | undefined }>) {
+  Promise<{ value: NativeWorkerEvidenceTarget; file: NativeWorkerEvidenceFile; pollMs: number; shared?: Bounds | undefined }>) {
   return {
     async read(scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
       const { value, file } = await target(scopeId, binding, execution); return readNativeWorkerEvidence(file, value);
@@ -65,7 +66,7 @@ export function nativeWorkerVerificationPorts(target: (scopeId: string, binding:
         return !!file.busy && await file.busy();
       },
       async acquire(request: { identity: { scopeId: string; attemptId: string } }, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) {
-        const { value, file, shared } = await target(request.identity.scopeId, binding, execution);
+        const { value, file, shared, pollMs } = await target(request.identity.scopeId, binding, execution);
         // Establish the first seal under exclusive custody. A later success cannot overwrite a concurrent refusal.
         if (shared && await readNativeWorkerEvidence(file, value)) {
           let settled = false;
@@ -85,7 +86,7 @@ export function nativeWorkerVerificationPorts(target: (scopeId: string, binding:
             async abandon() { settled = true; },
           };
         }
-        return claimNativeWorkerVerification(file, value, request.identity.attemptId);
+        return claimNativeWorkerVerification(file, value, request.identity.attemptId, pollMs);
       },
     },
   };

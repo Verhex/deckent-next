@@ -12,6 +12,7 @@ import { createNativeCodingTemplate, compileNativeCodingWorkInput, nativeCliAgen
   resolveNativeCliWorkerProfile, inspectNativeCliWorker, readLocalOsIdentity, localPrincipalChannel, type NativeCliWorkerBinding, type NativeCliWorkerPorts } from '#adapters/index.js';
 import { openSqliteLedgerReadOnly, findCapacityResource } from '#adapters/core/sqlite-ledger/index.js';
 import { headlessCapacityBinding } from '#adapters/core/sqlite-model-invocation/index.js';
+import { advanceConfiguredRun } from '#composition/core/run-progression/index.js';
 import { RunProgressionTurn, FIRST_RUN_TOOL_NAMES, modelInvocationProfileDigest, connectedModelProfile } from '#engine/index.js';
 import { FIRST_RUN_UPGRADE_RULE_IDS, firstRunPolicyTemplate, modelInvocationProfileSchema } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
@@ -73,7 +74,7 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     const reads = vi.mocked(runtime.readiness.read).mock.calls.length;
     expect(await inspectNativeCliWorker(frozen, ports)).toEqual({ state: 'ready', execution: seal }); expect(runtime.readiness.read).toHaveBeenCalledTimes(reads + 1);
     expect(runtime.f08).toHaveBeenLastCalledWith(expect.objectContaining({ execution: seal, use: expect.objectContaining({ pin: frozen.modelUsePin }) }));
-    expect(await ports.prepare!(frozen)).toBeNull(); expect(runtime.prepare).toHaveBeenCalledWith(profile);
+    expect(await ports.prepare!(frozen, signal)).toBeNull(); expect(runtime.prepare).toHaveBeenCalledWith(profile, signal);
     await ports.recheck(request, frozen, signal);
     const contested = createConfiguredNativeCliWorkerPorts(f.project, 's', store as never, f.options, { ...runtime, reserveLogin: async () => null });
     expect(await contested.capacity.acquire(request, frozen, signal)).toEqual({ state: 'waiting' });
@@ -130,7 +131,8 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
     await mkdir(join(project, '.deckent'), { recursive: true });
     const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-C', project, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     git('init'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
-    await writeFile(join(project, 'note.txt'), 'fixed base\n'); git('add', 'note.txt'); git('commit', '-m', 'fixture');
+    await writeFile(join(project, 'note.txt'), 'fixed base\n'); await writeFile(join(project, '.npmrc'), 'engine-strict=true\n');
+    git('add', 'note.txt'); git('commit', '-m', 'fixture');
     const limits = { imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 268435456, pids: 64, cpus: 1, logMaxSizeKiB: 64, logMaxFiles: 2,
       tmpBytes: 16777216, deadlineMs: 20000, controlTimeoutMs: 10000, outputBytes: 65536 };
     await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, execution: {
@@ -316,6 +318,24 @@ it('K17: reserved native task reaches retained dispatch output without Docker pr
       const verify = { ...own(start), f08: async () => null, verification: { busy: probe, acquire } };
       const ledger = new DatabaseSync(opened.path);
       const exclusions = () => ledger.prepare("SELECT count(*) AS n FROM audit_events WHERE kind='worker-tree-excluded'").get()!.n;
+      expect.soft(ledger.prepare(`SELECT count(*) AS n FROM audit_events WHERE kind='worker-tree-excluded'
+        AND json_extract(record,'$.event.subject.runId')='cold'
+        AND EXISTS (SELECT 1 FROM json_each(record,'$.event.subject.entries') WHERE json_extract(value,'$.path')='.npmrc')`).get()!.n).toBe(ids.length);
+      await store.createExecutionPool({ schemaVersion: 1, poolId: 'maintenance', capacity: { executionSlots: 1, inFlightSlots: 1 } });
+      const maintenance = await reserveRun('maintenance', 'maintenance', Date.now());
+      await execute(maintenance, { ...verify, verification: { busy: async () => true, acquire } });
+      const admit = vi.fn(async () => { throw new Error('maintenance must never start work'); });
+      const maintain = () => advanceConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: maintenance.runId },
+        new AbortController().signal, options, admit, undefined, true);
+      expect((await maintain()).attempted).toBe(0);
+      expect((await store.loadRun('s', maintenance.runId))!.state.kind).toBe('running');
+      const timeout = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + limits.deadlineMs);
+      try { expect((await maintain()).attempted).toBe(0); } finally { timeout.mockRestore(); }
+      expect(admit).not.toHaveBeenCalled();
+      expect(await store.loadBoundDispatch(maintenance)).toBeNull();
+      expect.soft((await store.loadRun('s', maintenance.runId))!.state).toMatchObject({ kind: 'parked', failureCode: 'NATIVE_WORKER_VERIFICATION_WAIT' });
+      expect((await inspectConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: maintenance.runId }, options)).run?.pool?.activeDispatch).toBe(false);
+      await finish(maintenance);
       for (const [name, worker, failureCode] of [['expired-prep', { ...own(start), prepare: async () => 'NATIVE_WORKER_PREPARATION_BUSY' as const }, 'NATIVE_WORKER_PREPARATION_BUSY'],
         ['expired-verify', verify, 'NATIVE_WORKER_VERIFICATION_WAIT']] as const) {
         await store.createExecutionPool({ schemaVersion: 1, poolId: name, capacity: { executionSlots: 1, inFlightSlots: 1 } });

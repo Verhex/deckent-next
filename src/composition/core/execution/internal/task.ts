@@ -3,7 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path'; import { constants } from 'node:fs'; import { open } from 'node:fs/promises';
 import { prepareProductDirectory, productResourcePath, ErrorRegistry, getConfigKnownSecrets, jsonRecordDirectory, pathsShareTree, relativeInside, resolveLocale, t, type ConfigLoadOptions, type ProductLayout, type ProductResource } from '#platform/index.js';
-import { RunError, attemptIdentitySchema, environmentRequirementsSchema, type AttemptIdentity } from '#domain/index.js';
+import { RunError, attemptIdentitySchema, environmentRequirementsSchema, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { DockerSupervisor, GitWorkspaceBroker, GitRunWorkspaceProvider, FileArtifactStore, HubArtifactCache, openSqliteHubClientStore, openSqliteAttemptStore, resolveGitWorkTarget,
   resolveDockerTaskProfile, resolveDockerReadOnlyMounts, readLocalNativeCredential, openNativeConnection, openSealedNativeInput, scanWorkerTree, workerTreeViews, openSqliteAuditStore, openLocalIntegrityAuthority,
   gitQueueCandidateSource, captureWorkingTreeBase, workerTreeDenied, applyAcceptedPredecessorPatches, assertSiwcWorkerLaunchable, SiwcWorkerSupervisor, siwcWorkerTurn, openWorkerEventSink, selectWorkTarget, closeAndSealAttemptWorkerEvents, recordUnreachedWorkerEventSeal, nativeCodingEnvironmentProbes, nativeProjectionDispatch, nativeDockerSubscriptionRefusal, type WorkerEventSealing } from '#adapters/index.js';
@@ -25,15 +25,36 @@ type NativeCliWorkerOptions = ConfigLoadOptions & { nativeCliWorker?: Readonly<{
   readonly nativeResourceServiceUnit?: string; readonly serviceStartedAt?: number | undefined };
 /** E1: park refusals meaning another transition already holds, ended or changed the Run (the timed-out refusal then stays the error). */
 const HELD_PARK_SUPERSEDED: ReadonlySet<string> = new Set(['RUN_PARKED', 'RUN_TERMINAL', 'RUN_STORE_CONFLICT']);
+function parkWorkerWait(root: string, run: RunSnapshot, failureCode: string, options: NativeCliWorkerOptions) {
+  return parkConfiguredRunProgression(root, { schemaVersion: 1, scopeId: run.identity.scopeId, runId: run.identity.runId,
+    commandId: randomUUID(), expectedRevision: run.revision, failureCode }, options)
+    .catch((failure: unknown) => { if (!HELD_PARK_SUPERSEDED.has(queryFailure(failure).code)) throw failure; });
+}
+function nativeWorkerWaitExpired(since: number | null, serviceStartedAt: number | undefined, waitMs: number) {
+  const age = since === null ? -1 : Date.now() - Math.max(since, serviceStartedAt ?? since);
+  return age < 0 || age >= waitMs;
+}
+/** Maintenance only checks undispatched reservations. It cannot prepare, claim a verification lock or launch a worker. */
+export async function maintainNativeWorkerReservations(projectRoot: string, run: RunSnapshot,
+  store: Pick<SqliteAttemptStore, 'quotaHeldTasks' | 'loadBoundDispatch' | 'reservationTime'>, options: NativeCliWorkerOptions, signal: AbortSignal) {
+  const held = await store.quotaHeldTasks(run, Date.now());
+  for (const { identity, observedKind } of run.bindings) {
+    if (signal.aborted) return;
+    const task = run.progress.find(row => row.taskId === identity.taskId);
+    if (observedKind || task?.phase !== 'active' || task.unresolvedEffects || held.includes(identity.taskId)) continue;
+    const profile = run.execution.tasks.find(row => row.taskId === identity.taskId)?.profile;
+    if (!profile || !isNativeCliWorkerProfile(profile) || await store.loadBoundDispatch(identity)) continue;
+    if (!nativeWorkerWaitExpired(store.reservationTime(identity), options.serviceStartedAt, resolveNativeCliWorkerProfile(profile).options.deadlineMs)) continue;
+    if (!signal.aborted) await parkWorkerWait(projectRoot, run, 'NATIVE_WORKER_VERIFICATION_WAIT', options);
+    return;
+  }
+}
 async function nativeWorkerWaiting(projectRoot: string, identity: AttemptIdentity, layout: ProductLayout, store: Pick<SqliteAttemptStore, 'loadRun' | 'reservationTime'>,
   options: NativeCliWorkerOptions, reason: string, legacy: boolean, waitMs?: number) {
   // Only a pre-dispatch lock wait may defer to the next service turn. Missing or future evidence never extends the window.
-  const since = waitMs === undefined ? null : store.reservationTime(identity);
-  const age = since === null ? -1 : Date.now() - Math.max(since, options.serviceStartedAt ?? since);
-  const current = waitMs !== undefined && age >= 0 && age < waitMs ? null : await store.loadRun(identity.scopeId, identity.runId);
-  if (current?.state.kind === 'running' && !current.cancelRequested) await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1,
-    scopeId: identity.scopeId, runId: identity.runId, commandId: randomUUID(), expectedRevision: current.revision, failureCode: reason }, options)
-    .catch((failure: unknown) => { if (!HELD_PARK_SUPERSEDED.has(queryFailure(failure).code)) throw failure; });
+  const current = waitMs === undefined || nativeWorkerWaitExpired(store.reservationTime(identity), options.serviceStartedAt, waitMs)
+    ? await store.loadRun(identity.scopeId, identity.runId) : null;
+  if (current?.state.kind === 'running' && !current.cancelRequested) await parkWorkerWait(projectRoot, current, reason, options);
   return Object.freeze({ schemaVersion: 1 as const, layout, execution: Object.freeze({ identity,
     status: 'unresolved' as const, terminal: null, outputRecorded: false, waiting: Object.freeze({ reason, legacy }) }) });
 }
@@ -103,6 +124,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const dockerRefusal = !native && !relayed && profile.nativeSubscription ? nativeDockerSubscriptionRefusal(profile.nativeSubscription.provider, runPrincipal) : null;
       if (dockerRefusal) return await waiting(dockerRefusal);
       const backend = native ? prepareNativeWorkerBackend() : prepareDockerWorkerBackend();
+      // Configured preparation waits in the claim itself. A port returning busy earlier still has a bounded deferral.
       const backendRefusal = await backend.prepare(); if (backendRefusal) return await waiting(backendRefusal,
         backendRefusal === 'NATIVE_WORKER_PREPARATION_BUSY' ? native?.entry.headless.limits.preflightTimeoutMs
           : backendRefusal === 'NATIVE_WORKER_VERIFICATION_WAIT' ? native?.options.deadlineMs : undefined);
@@ -168,10 +190,29 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       let worker: Extract<Awaited<ReturnType<typeof prepareNativeCliWorker>>, { state: 'ready' }> | undefined;
       let nativeEvents: ReturnType<typeof createNativeWorkerEvents> | undefined, app: DispatchApplication | undefined;
       function prepareNativeWorkerBackend() {
+        function watchFence() {
+          const stop = new AbortController(), probeSignal = AbortSignal.any([signal, stop.signal]);
+          const watched = (async () => {
+            try {
+              while (!probeSignal.aborted) {
+                if (!await nativeCliWorkerFence(store, identity, consumed)) { stop.abort(); return; }
+                await wait(config.runRuntime.pollIntervalMs, undefined, { signal: probeSignal });
+              }
+            } catch (error) { if (!probeSignal.aborted) stop.abort(error); }
+          })();
+          return { stop, probeSignal, watched };
+        }
         return {
           async prepare() {
             if (!nativePorts) return 'NATIVE_AGENT_BRIDGE_UNAVAILABLE';
-            const refusal = await nativePorts.prepare?.(native!.binding); if (refusal) return refusal;
+            if (nativePorts.prepare) {
+              const { stop, probeSignal, watched } = watchFence();
+              try {
+                const refusal = await nativePorts.prepare(native!.binding, probeSignal);
+                if (probeSignal.aborted) throw ErrorRegistry.createError('DISPATCH_FENCED');
+                if (refusal) return refusal;
+              } finally { stop.abort(); await watched; }
+            }
             const ready = await inspectNativeCliWorker(native!.binding, nativePorts);
             if (ready.state === 'waiting') return ready.reason;
             // A sealed parallel worker needs no exclusive claim. The supervisor still arbitrates every actual launch.
@@ -181,15 +222,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
           async checkEnvironment() {
             if (profile.environment?.requirements.length) {
               if (!nativePorts?.checkEnvironment) { await release(); return 'NATIVE_AGENT_ENVIRONMENT_REFUSED' as const; }
-              const stop = new AbortController(), probeSignal = AbortSignal.any([signal, stop.signal]);
-              const watched = (async () => {
-                try {
-                  while (!probeSignal.aborted) {
-                    if (!await nativeCliWorkerFence(store, identity, consumed)) { stop.abort(); return; }
-                    await wait(config.runRuntime.pollIntervalMs, undefined, { signal: probeSignal });
-                  }
-                } catch (error) { if (!probeSignal.aborted) stop.abort(error); }
-              })();
+              const { stop, probeSignal, watched } = watchFence();
               try {
                 await nativePorts.checkEnvironment(request, native!.binding, profile.environment,
                   { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), inputs: start.inputs, handoffInputs: start.handoffInputs }, probeSignal);
@@ -323,9 +356,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
         // parked, ended or changed keeps the typed refusal (the runtime's bounded failure path then parks it with the same code); any other
         // park failure (denied, store) replaces it, so no surface claims a hold that was not written.
         const run = refusal.disposition === 'held' ? await store.loadRun(identity.scopeId, identity.runId) : null;
-        if (refusal.disposition === 'held' && run?.state.kind === 'running' && !run.cancelRequested) await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1,
-          scopeId: identity.scopeId, runId: identity.runId, commandId: randomUUID(), expectedRevision: run.revision, failureCode: refusal.code }, options)
-          .catch((failure: unknown) => { if (!HELD_PARK_SUPERSEDED.has(queryFailure(failure).code)) throw failure; });
+        if (refusal.disposition === 'held' && run?.state.kind === 'running' && !run.cancelRequested) await parkWorkerWait(projectRoot, run, refusal.code, options);
       }
       throw error;
     } finally { if (!kept) await preparation.settle(); store.close(); }
