@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { readRunResourceCapacity } from '#adapters/core/sqlite-model-invocation/index.js';
 import { readEnvironmentProbeHolds, commitEnvironmentProbeSettlement, writeEnvironmentProbeCustody, releaseEnvironmentProbeCustody, type EnvironmentProbeHold, quotaHeldTasks, readAcceptedOperationSettlements, openLedgerStore, sqliteFailure, ledgerTransaction, decodeStored, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { loadQuotaReleasePools, releaseQuota } from '#adapters/core/quota-control-store/index.js';
-import { readDispatchFence, readTaskHandoffEvaluation, readRunBoundDispatch, readRunBoundTask, readRunEvaluationPrincipal, loadCancellationDispatch, settleAttemptCancellation, SqliteRunWorkspaceCustody, SqliteRunJournal } from '#adapters/core/run-store/index.js';
+import { hasLiveRunDispatch, readRunSnapshot, readDispatchFence, readTaskHandoffEvaluation, readRunBoundDispatch, readRunBoundTask, readRunEvaluationPrincipal, loadCancellationDispatch, settleAttemptCancellation, SqliteRunWorkspaceCustody, SqliteRunJournal } from '#adapters/core/run-store/index.js';
 import { SqliteDeliveryJournal } from './delivery.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { SqliteAdoptionJournal } from './adoption.js';
@@ -44,6 +44,21 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   }
   async loadQuotaReleasePools(write: Omit<import('#engine/index.js').QuotaReleaseWrite, 'authorizedPoolIds'>) { return loadQuotaReleasePools(this.db, write); }
   async releaseQuota(write: import('#engine/index.js').QuotaReleaseWrite, audit: (store: import('#engine/index.js').AuditStore, released: number, poolIds: readonly string[]) => void) { return releaseQuota(this.db, write, audit); }
+  /** Read the Run, dispatch ownership, holds and reservation ages at one ledger revision. */
+  expiredReservationRun(scopeId: string, runId: string, now: number, expired: (run: import('#domain/index.js').RunSnapshot, identity: AttemptIdentity, since: () => number | null) => boolean) {
+    return ledgerTransaction(this.db, () => {
+      const run = readRunSnapshot(this.db, scopeId, runId);
+      if (run?.state.kind !== 'running' || run.cancelRequested || hasLiveRunDispatch(this.db, scopeId, runId)) return null;
+      const held = quotaHeldTasks(this.db, run, now);
+      const dispatched = this.db.prepare('SELECT 1 FROM dispatches WHERE scope_id=? AND attempt_id=?');
+      for (const { identity, observedKind } of run.bindings) {
+        const task = run.progress.find(row => row.taskId === identity.taskId);
+        if (observedKind || task?.phase !== 'active' || task.unresolvedEffects || held.includes(identity.taskId)) continue;
+        if (!dispatched.get(scopeId, identity.attemptId) && expired(run, identity, () => this.reservationTime(identity))) return run;
+      }
+      return null;
+    }, { mode: 'read' });
+  }
   async quotaHeldTasks(run: import('#domain/index.js').RunSnapshot, now: number) { return quotaHeldTasks(this.db, run, now); }
   async loadTaskHandoffEvaluation(identity: AttemptIdentity) { return readTaskHandoffEvaluation(this.db, identity); }
   async loadBoundDispatch(identity: AttemptIdentity) {
@@ -77,6 +92,31 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async listForeignProgressionScopes(query: Parameters<SqliteRunProgression['listForeignProgressionScopes']>[0]) { return new SqliteRunProgression(this.db).listForeignProgressionScopes(query); }
   async listRunLifecycleDue(query: ProgressionQuery & { readonly now: number }) { return new SqliteRunProgression(this.db).listRunLifecycleDue(query); }
   async hasTaskEvaluation(identity: unknown, revision: number) { return new SqliteRunProgression(this.db).hasTaskEvaluation(identity, revision); }
+  /** One reverse read bounded by the indexed admission receipt. A trimmed candidate needs an actual binding. */
+  reservationTime(identity: AttemptIdentity): number | null {
+    const rows = this.db.prepare(`SELECT json_extract(command,'$.now') stamp, json_extract(command,'$.action') action,
+      json_extract(snapshot,'$.revision') revision, json_extract(snapshot,'$.state.kind') state,
+      CASE WHEN json_extract(command,'$.action')='reserve-run-tasks' THEN
+        EXISTS (SELECT 1 FROM json_each(command,'$.identities') WHERE CASE WHEN type='object' THEN json_extract(value,'$.attemptId')=? END)
+        AND EXISTS (SELECT 1 FROM json_each(snapshot,'$.bindings') WHERE CASE WHEN type='object' THEN json_extract(value,'$.identity.attemptId')=? END)
+      END admitted
+      FROM run_receipts NOT INDEXED WHERE scope_id=? AND rowid > (SELECT r.rowid FROM run_execution_intents i JOIN run_receipts r
+        ON r.scope_id=i.scope_id AND r.command_id=i.command_id WHERE i.scope_id=? AND i.run_id=?)
+      AND CASE WHEN json_valid(command) THEN json_extract(command,'$.runId')=? AND
+        (json_extract(command,'$.action')='reserve-run-tasks' OR json_extract(command,'$.operation')='run-lifecycle') END
+      AND CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.identity.runId')=? END
+      ORDER BY rowid DESC`).iterate(identity.attemptId, identity.attemptId, identity.scopeId, identity.scopeId, identity.runId, identity.runId, identity.runId);
+    let resumed: number | undefined, next: { revision: number; stamp: number } | undefined;
+    for (const { stamp, action, admitted, revision, state } of rows) {
+      // A lifecycle decision other than resume can also lift a park. Require consecutive revisions.
+      if (state === 'parked' && next && next.revision - 1 === revision) resumed ??= next.stamp;
+      if (typeof stamp !== 'number' || !Number.isSafeInteger(stamp) || stamp < 0) return null;
+      if (admitted) return Math.max(stamp, resumed ?? stamp);
+      if (state === 'running' && action === 'resume') resumed ??= stamp;
+      next = state === 'running' && typeof revision === 'number' && action !== 'reserve-run-tasks' ? { revision, stamp } : undefined;
+    }
+    return null;
+  }
   async loadRunReceipt(scopeId: string, commandId: string) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).loadRunReceipt(scopeId, commandId); }
   async retainDispatchContainer(...args: Parameters<SqliteDispatchJournal['retainDispatchContainer']>) { return new SqliteDispatchJournal(this.db).retainDispatchContainer(...args); }
   async retainDispatchWorker(...args: Parameters<SqliteDispatchJournal['retainDispatchWorker']>) { return new SqliteDispatchJournal(this.db).retainDispatchWorker(...args); }

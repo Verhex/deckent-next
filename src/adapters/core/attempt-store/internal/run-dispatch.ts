@@ -17,6 +17,7 @@ export class SqliteRunDispatch {
   }
   admit(identity: AttemptIdentity, now: number, restart?: () => void): void {
     const { run, binding, policy } = this.read(identity);
+    if (run.state.kind === 'parked' && run.state.reason === 'progression-failed' && run.state.failureCode === 'NATIVE_WORKER_RESERVATION_EXPIRED') throw new DispatchError('DISPATCH_NOT_ADMITTED');
     if (run.cancelRequested || run.progress.find(task => task.taskId === identity.taskId)?.phase !== 'active') throw new DispatchError('DISPATCH_NOT_ADMITTED');
     if (binding.restartReceipt) {
       if (!restart) throw new DispatchError('DISPATCH_NOT_ADMITTED');

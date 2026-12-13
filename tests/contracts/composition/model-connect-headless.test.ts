@@ -461,8 +461,17 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'coding-template-proposal-changed' } });
     expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('execution');
     await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
-    // The binding activates only the models this scope connected on that login: the small class's candidate was never connected, so it stays a
-    // named step. Observation never changes either catalog activation.
+    // The registered coding kind can run on its connected model without activating the small candidate.
+    expect(await inspectConfiguredWorkerReadiness(h.f.project, 'scope', options, 'coding')).toMatchObject({ ready: true });
+    const coding = await wired.observeSetup(h.f.project, { ...options, person: true });
+    const stages = planSetup(coding.observation, { schemaVersion: 2, values: {} }, coding.registry, { phase: 'onboarding' }).stages;
+    expect(stages.find(row => row.id === 'work:kind')?.state).toBe('done');
+    expect(stages.find(row => row.id === 'work:pool')?.reason.code).not.toBe('setup.work.workerMissing');
+    // A registry explicitly binding coding to small still needs that candidate. Keep the negative role and consent cases on this policy.
+    bound.admission.registry.workClasses = { schemaVersion: 2, revision: 'small-coding',
+      classes: [{ id: 'local', defaultEffort: 'high', acceptanceProfile: workClasses.classes[0]!.acceptanceProfile }],
+      bindings: [{ kind: 'coding', classId: 'small', override: { previousClassId: 'feature' } }] };
+    await writeFile(path, JSON.stringify(bound)); platform.clearConfigCache();
     const observedWorker = await wired.observeSetup(h.f.project, { ...options, person: true });
     const stage = planSetup(observedWorker.observation, { schemaVersion: 2, values: {} }, observedWorker.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
     expect(stage.state).toBe('blocked');
@@ -519,7 +528,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const unreadable = await configuredSetup({ listIdentityProfiles, inspectPolicyTemplate, inspectWorkerReadiness: async () => { throw new Error('unreadable'); } }).observeSetup(h.f.project, options);
     const unknown = planSetup(unreadable.observation, { schemaVersion: 2, values: {} }, unreadable.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
     expect(unknown).toMatchObject({ state: 'blocked', reason: { code: 'setup.work.workerUnknown' } });
-    expect(platform.messageText(unknown.reason.code, 'en', unknown.reason.params)).toBe('Small worker readiness could not be read.');
+    expect(platform.messageText(unknown.reason.code, 'en', unknown.reason.params)).toBe('First worker readiness could not be read.');
     expect(missingRole.state).toBe('blocked'); expect(missingRole.reason.params).toMatchObject({ code: 'WORKER_MODEL_ROLE_REFUSED' });
     expect(missingRole.cli).toEqual(['deckent', 'models', 'roles', 'set', '--scope', 'scope', '--channel', role.channelId, '--model', role.modelId, '--tier', '<tier>', '--roles', '<roles>']);
     await writeFile(rolePath, globalBefore); platform.clearConfigCache();

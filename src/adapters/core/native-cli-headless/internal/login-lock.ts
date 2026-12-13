@@ -66,7 +66,7 @@ async function acquireLogin(entry: HeadlessEntry, configDir: string, stateDir: s
       if (lock) {
         try {
           if (share || await read(path) === barrier) {
-            custody = await enterSharedFile(path, share?.resourceKey, { waitMs: Math.max(0, deadline - performance.now()), pollMs, signal }, read, waitMs, () => {
+            custody = await enterSharedFile(path, share?.resourceKey, { waitMs: immediate ? waitMs : Math.max(0, deadline - performance.now()), pollMs, signal }, read, waitMs, () => {
               const policy = share && workerLogin(share);
               if (!policy || policy.path !== path || policy.state === 'conflict') refuse('HEADLESS_LOGIN_BUSY', { holder: 'ledger-conflict' });
               if (policy.state === 'stopped') refuse('HEADLESS_LOGIN_REQUIRED', { reason: 'worker-stopped' });

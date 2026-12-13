@@ -6,13 +6,13 @@ const capacity = z.strictObject({ executionSlots: counterSchema, inFlightSlots: 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const poolWaitSchema = z.strictObject({ code: z.enum(['waiting-resource-slot', 'waiting-pool-slot', 'pool-held']), poolId: identitySchema, loginCommand: z.string().optional(), stopped: z.boolean().optional(), capacity, effectiveCapacity: capacity, occupancy: poolOccupancySchema, sinceMs: counterSchema.nullable() }).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const poolDriftSchema = z.strictObject({ code: z.literal('POOL_ADMISSION_CAPACITY_DRIFT'), poolId: identitySchema,
   source: z.enum(['admission', 'run']), requested: capacity, capacity }).readonly();
-export const runPoolObservationSchema = z.strictObject({ poolId: identitySchema, capacity, effectiveCapacity: capacity, occupancy: poolOccupancySchema,
+export const runPoolObservationSchema = z.strictObject({ activeDispatch: z.boolean().optional(), poolId: identitySchema, capacity, effectiveCapacity: capacity, occupancy: poolOccupancySchema,
   drift: z.array(poolDriftSchema).readonly(), waiting: z.array(z.strictObject({ taskId: identitySchema, reason: poolWaitSchema }).readonly()).readonly() }).readonly();
 export type PoolWait = z.infer<typeof poolWaitSchema>;
 export type PoolDrift = z.infer<typeof poolDriftSchema>;
 export const taskQuotaHoldSchema = z.strictObject({ taskId: identitySchema, since: counterSchema, deadline: counterSchema, resetsAtMs: counterSchema.nullable() }).readonly();
 export type TaskQuotaHold = z.infer<typeof taskQuotaHoldSchema>;
-export interface RunPoolEvidence { readonly workerWaits?: readonly { taskId: string; stopped: boolean; loginCommand?: string | undefined }[]; readonly quotaHolds?: readonly TaskQuotaHold[]; readonly snapshot: RunSnapshot | null; readonly pool: { readonly poolId: string; readonly capacity: z.infer<typeof capacity>; readonly runCapacity: z.infer<typeof capacity>; readonly occupancy: z.infer<typeof poolOccupancySchema>; readonly hold: PoolHoldRecord | null; readonly admitted: boolean } | null }
+export interface RunPoolEvidence { readonly activeDispatch?: boolean; readonly workerWaits?: readonly { taskId: string; stopped: boolean; loginCommand?: string | undefined }[]; readonly quotaHolds?: readonly TaskQuotaHold[]; readonly snapshot: RunSnapshot | null; readonly pool: { readonly poolId: string; readonly capacity: z.infer<typeof capacity>; readonly runCapacity: z.infer<typeof capacity>; readonly occupancy: z.infer<typeof poolOccupancySchema>; readonly hold: PoolHoldRecord | null; readonly admitted: boolean } | null }
 export const poolCapacityDrift = (poolId: string, requested: z.infer<typeof capacity>, current: z.infer<typeof capacity>, source: PoolDrift['source']): PoolDrift | null =>
   requested.executionSlots > current.executionSlots || requested.inFlightSlots > current.inFlightSlots
     ? poolDriftSchema.parse({ code: 'POOL_ADMISSION_CAPACITY_DRIFT', poolId, source, requested: { executionSlots: requested.executionSlots, inFlightSlots: requested.inFlightSlots }, capacity: current }) : null;
@@ -36,5 +36,5 @@ export function observeRunPool(e: RunPoolEvidence, now: number, admission?: z.in
     if (disposition === 'ready' && (reason || wait)) waiting.push({ taskId, reason: wait ? { code: 'waiting-resource-slot', poolId: pool.poolId, capacity: pool.capacity,
       effectiveCapacity, occupancy: pool.occupancy, sinceMs: null, ...(wait.stopped ? { stopped: true, loginCommand: wait.loginCommand } : {}) } : reason });
   }
-  return runPoolObservationSchema.parse({ poolId: pool.poolId, capacity: pool.capacity, effectiveCapacity, occupancy: pool.occupancy, drift, waiting });
+  return runPoolObservationSchema.parse({ ...(e.activeDispatch !== undefined && { activeDispatch: e.activeDispatch }), poolId: pool.poolId, capacity: pool.capacity, effectiveCapacity, occupancy: pool.occupancy, drift, waiting });
 }

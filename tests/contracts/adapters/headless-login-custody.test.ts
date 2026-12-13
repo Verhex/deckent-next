@@ -2,7 +2,7 @@ import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { getEventListeners, once } from 'node:events';
 import { resolve } from 'node:path';
 import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,36 @@ async function fixture() {
   const base = nativeCliHeadless(FAMILY)!;
   const entry = { ...base, headless: { ...base.headless, isolation: { ...base.headless.isolation, refreshLock: { ...base.headless.isolation.refreshLock, waitMs: 30, pollMs: 2 } } } };
   return { configDir, stateDir, entry, marker: headlessLoginLockPath(configDir, stateDir) };
+}
+async function checkWorkerReservations(marker: string, use: Parameters<typeof reserveWorkerLogin>[1]) {
+  const entry = nativeCliHeadless(CODEX_FAMILY)!;
+  const metadata = await withExclusiveFileLock(marker + '.metadata', { waitMs: 0, pollMs: 1 });
+  const reserve = (signal = new AbortController().signal) => reserveWorkerLogin(entry, { ...use }, signal);
+  const signals = Array.from({ length: 8 }, () => new AbortController().signal);
+  const pending = Promise.all(signals.map(signal => reserve(signal)));
+  try {
+    // Hold the writer until every reservation is polling, or an immediate refusal is observable.
+    await Promise.race([pending, vi.waitFor(() => {
+      for (const signal of signals) expect(getEventListeners(signal, 'abort')).not.toHaveLength(0);
+    })]);
+    expect(loginOccupancy(marker).execution).toBe(0);
+  } finally { metadata!.release(); }
+  const reservations = await pending;
+  try {
+    expect(reservations.filter(Boolean)).toHaveLength(8);
+    expect(loginOccupancy(marker).execution).toBe(8);
+    expect(await reserve()).toBeNull();
+  } finally { for (const release of reservations) await release?.(); }
+  expect(loginOccupancy(marker).execution).toBe(0);
+  const writerLock = await withExclusiveFileLock(marker + '.metadata', { waitMs: 0, pollMs: 1 });
+  const cancellation = new AbortController();
+  try {
+    const cancelled = reserve(cancellation.signal);
+    await vi.waitFor(() => expect(getEventListeners(cancellation.signal, 'abort')).not.toHaveLength(0));
+    cancellation.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  } finally { writerLock!.release(); }
+  expect(loginOccupancy(marker).execution).toBe(0);
 }
 it.skipIf(process.platform !== 'linux')('does not reclaim an old live holder and never runs its callback', async () => {
   const f = await fixture(); await writeFile(f.marker, JSON.stringify({ pid: process.pid, atMs: 0, token: 'legacy' }), { mode: 0o600 });
@@ -73,8 +103,8 @@ it.skipIf(process.platform !== 'linux')('holds the same kernel inode through a l
   expect(workerLogin({ ...use, stateDir: join(linked, 'connection') })?.limit).toBe(8);
   const external = await fixture();
   expect(workerLogin({ ...use, configDir: external.configDir }, true)?.limit).toBe(1);
-  const ready: number[] = [];
-  const gate = Promise.withResolvers<void>(), all = Promise.withResolvers<void>();
+  await checkWorkerReservations(f.marker, use);
+  const ready: number[] = [], gate = Promise.withResolvers<void>(), all = Promise.withResolvers<void>();
   const workers = Array.from({ length: 8 }, (_, i) => withHeadlessLoginLock(entry, f.configDir, f.stateDir, Date.now, async () => {
     const child = spawn(process.execPath, ['-e', 'process.send("ready");process.on("message",()=>process.exit(0))'], { env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     const exited = once(child, 'exit');
