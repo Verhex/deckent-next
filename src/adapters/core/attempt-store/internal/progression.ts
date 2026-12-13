@@ -37,10 +37,13 @@ export class SqliteRunProgression {
           AND (? IS NULL OR (i.scope_id,i.run_id)>(?,?)) AND (? IS NULL OR EXISTS (SELECT 1 FROM scope_registry s WHERE s.scope_id=i.scope_id AND s.company_id=?))
           AND (CASE WHEN json_valid(r.snapshot) THEN json_extract(r.snapshot,'$.state.kind') END)!='terminal'
           AND ((json_extract(r.snapshot,'$.state.kind')='parked' AND json_extract(r.snapshot,'$.state.deadline')<=?)
+            OR EXISTS (SELECT 1 FROM json_each(r.snapshot,'$.workerApprovalWaits') w
+              WHERE json_extract(w.value,'$.deadline')<=? OR json_extract(w.value,'$.renewal.expiresAt')<=?
+                OR (json_extract(w.value,'$.status')='awaiting-decision' AND json_extract(w.value,'$.renewal.revision')!=r.revision))
             OR EXISTS (SELECT 1 FROM json_each(r.snapshot,'$.progress') p
               WHERE json_extract(p.value,'$.phase')='awaiting-decision' AND json_extract(p.value,'$.decision.deadline')<=?))
         ORDER BY i.scope_id,i.run_id LIMIT ?`).all(query.actor.id, query.actor.issuer, query.actor.subject,
-        query.after?.scopeId ?? null, query.after?.scopeId ?? null, query.after?.runId ?? null, query.companyId ?? null, query.companyId ?? null, time, time, query.limit + 1);
+        query.after?.scopeId ?? null, query.after?.scopeId ?? null, query.after?.runId ?? null, query.companyId ?? null, query.companyId ?? null, time, time, time, time, query.limit + 1);
       const items = rows.slice(0, query.limit).map(row => progressionCursorSchema.parse({ scopeId: row.scope_id, runId: row.run_id }));
       return Object.freeze({ items: Object.freeze(items), next: rows.length > query.limit ? items.at(-1)! : null as ProgressionCursor | null });
     } catch (error) { throw sqliteFailure(error); }

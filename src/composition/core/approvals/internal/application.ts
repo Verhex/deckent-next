@@ -5,9 +5,9 @@ import { verifyApproval, verifiedPrincipal, ApprovalApplication, AuditApplicatio
   EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, assertApprovalLocation, locatedPolicySource, type EffectTarget, type ApprovalStore, type PolicySource } from '#engine/index.js';
 import { attestLocalInteractiveTerminal, openReadOnlyApprovalStore, openSqliteApprovalStore, openSqliteAuditStore, openLocalIntegrityAuthority, readOperationsConfig, resolveOperationCatalog, LocalOsSessionAuthority, createLocalPeerSession, type LocalPeerIdentity } from '#adapters/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, type AuditEvent, type EffectCommand, type OperationDescriptor } from '#domain/index.js';
-import { contextPolicySource } from '#composition/core/policy/index.js';
+import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, loadConfiguredPeerScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
-import { runProgressionSession, beginRunDecisionSession } from '#engine/index.js';
+import { WorkerRestartAuthority, runProgressionSession, beginRunDecisionSession } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 for (const id of ['local-terminal-card', 'local-cli', 'local-sdk', 'mcp']) registerApprovalChannel(id);
 export async function configuredApproval(projectRoot: string, action: 'list' | 'inspect' | 'decide' | 'renew', input: unknown,
@@ -39,18 +39,33 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
     const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite, 'forbid', (record, kind) => {
       if (kind === 'transition' && pin && record.decision?.decision === 'allow') session?.decision(pin, verifyApproval(record, integrity));
     });
+    let runs: Awaited<ReturnType<typeof openConfiguredLedger>> | undefined;
     try {
+      if (action === 'decide' && 'approvalId' in parsed && journal.store.load(parsed.scopeId, parsed.approvalId)?.request.schemaVersion === 4)
+        runs = await openConfiguredLedger(context, { migration: 'forbid' });
+      let restartPolicy = context.document;
+      journal.store.onWorkerRestart((db, record) => {
+        const request = record.request;
+        if (request.schemaVersion !== 4) throw ErrorRegistry.createError('APPROVAL_CONFLICT');
+        const authority = new WorkerRestartAuthority(integrity, { document: restartPolicy, companyId: config.company.id,
+          location: [context.installationId, context.projectId, context.ledgerFile], ttl: config.approvals.requestTtlMs, timeout: config.runRuntime.parking.timeoutMs });
+        if (!runs) throw ErrorRegistry.createError('APPROVAL_CONFLICT');
+        runs.decideWorkerRestart(db, request.scopeId, request.subject.source.runId, (run, evidence) => authority.decide(record, run, evidence, Date.now()));
+      });
       if (session && action === 'decide' && 'decision' in parsed && parsed.decision === 'allow' && 'approvalId' in parsed) {
         const loaded = journal.store.load(parsed.scopeId, parsed.approvalId);
         pin = await beginRunDecisionSession(session, loaded && verifyApproval(loaded, integrity), { ledger: sha256(await context.path()), companyId: config.company.id });
       }
       if (action === 'decide') audit = await openSqliteAuditStore(await context.path(), config.storage.sqlite, 'forbid');
       const { app, check } = make(locatedPolicySource(load, location), journal.store, integrity, locatedPolicySource(() => load('read'), location));
-      const result = action === 'list'  ? await app.list(parsed, undefined, view) : action === 'inspect' ? await app.inspect(parsed) : action === 'renew' ? await app.renew(parsed, config.approvals.requestTtlMs) : ('standing' in parsed && parsed.standing === 'session' ? await (answers ?? new SessionApprovalAnswers()).answer(approvalCommandSchema.parse(parsed), principal, peer?.pid ?? null, app, entry) : await app.decide(parsed));
+      const result = action === 'list'  ? await app.list(parsed, undefined, view) : action === 'inspect' ? await app.inspect(parsed) : action === 'renew' ? await app.renew(parsed, config.approvals.requestTtlMs) : ('standing' in parsed && parsed.standing === 'session' ? await (answers ?? new SessionApprovalAnswers()).answer(approvalCommandSchema.parse(parsed), principal, peer?.pid ?? null, app, entry) : runs ? await withLayoutPolicyWriteLock(context.layout, async () => {
+        restartPolicy = await contextPolicySource(context).load();
+        return app.decide(parsed);
+      }) : await app.decide(parsed));
       const answer = action === 'decide' ? parseApprovalAnswer('standing' in parsed, result) : result;
       check(answer); return answer;
     } catch (error) { failed = true; throw error; }
-    finally { try { if (pin) { if (failed) await session?.finish(pin).catch(() => undefined); else await session?.finish(pin); } } finally { audit?.close(); journal.close(); } }
+    finally { try { if (pin) { if (failed) await session?.finish(pin).catch(() => undefined); else await session?.finish(pin); } } finally { runs?.close(); audit?.close(); journal.close(); } }
   } catch (error) { throw queryFailure(error); }
 }
 /** A person's confirmed card applies its exact commands through the scope's operation broker and the shared effect contract. The card already

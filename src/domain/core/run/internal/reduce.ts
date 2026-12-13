@@ -12,7 +12,7 @@ export function createRun(identityInput: unknown, graphInput: unknown, nowInput:
 /** Admission transition only. Application/store must atomically reserve capacity and create these
  * attempts with the Run revision. A domain result alone never grants supervisor dispatch.
  */
-export function reserveRunTasks(input: unknown, expectedRevision: number, identitiesInput: unknown, nowInput: unknown) {
+export function reserveRunTasks(input: unknown, expectedRevision: number, identitiesInput: unknown, nowInput: unknown, verified?: ReadonlySet<string>) {
   const run = checkedRun(input, expectedRevision); if (run.cancelRequested) throw new RunError('RUN_CANCEL_REQUESTED');
   if (run.state.kind === 'parked') throw new RunError('RUN_PARKED');
   if (run.state.kind === 'terminal') throw new RunError('RUN_TERMINAL');
@@ -22,15 +22,24 @@ export function reserveRunTasks(input: unknown, expectedRevision: number, identi
   for (const id of identities) {
     const previous = (run.previousBindings ?? []).filter(row => row.identity.taskId === id.taskId).at(-1);
     if (previous && (id.generation !== previous.identity.generation + 1 || attempts.has(id.attemptId))) throw new RunError('RUN_ATTEMPT_CONFLICT');
+    if (previous?.restartRequired) {
+      const wait = run.workerApprovalWaits?.find(w => w.source.taskId === id.taskId);
+      if (!wait?.restartGrant || !wait.renewal || !verified?.has(wait.renewal.actionDigest) || now < wait.restartGrant.decidedAt
+        || now >= wait.restartGrant.validUntil || id.generation !== wait.renewal.generation) throw new RunError('RUN_DECISION_NOT_READY');
+    }
     const answer = run.progress.find(task => task.taskId === id.taskId)?.inputAnswer;
     if (answer && !previous && (id.generation !== answer.source.generation + 1 || id.attemptId === answer.source.attemptId)) throw new RunError('RUN_ATTEMPT_CONFLICT');
     if (id.runId !== run.identity.runId || id.scopeId !== run.identity.scopeId || id.layoutRevision !== run.identity.layoutRevision || attempts.has(id.attemptId) || selected.has(id.taskId) || run.bindings.some(binding => binding.identity.taskId === id.taskId)) throw new RunError('RUN_ATTEMPT_CONFLICT');
     if (!ready.has(id.taskId)) throw new RunError('RUN_TASK_NOT_READY');
     selected.add(id.taskId); attempts.add(id.attemptId);
   }
-  return runSnapshotSchema.parse({ ...run, revision: run.revision + 1,
+  const remaining = run.workerApprovalWaits?.filter(w => !selected.has(w.source.taskId));
+  return runSnapshotSchema.parse({ ...run, revision: run.revision + 1, ...(run.workerApprovalWaits ? { workerApprovalWaits: remaining?.length ? remaining : undefined } : {}),
     progress: run.progress.map(task => selected.has(task.taskId) ? { ...task, phase: 'active' } : task),
-    bindings: [...run.bindings, ...identities.map(identity => ({ identity, observedRevision: null, observedKind: null }))] });
+    bindings: [...run.bindings, ...identities.map(identity => {
+      const wait = run.workerApprovalWaits?.find(w => w.source.taskId === identity.taskId);
+      return { identity, observedRevision: null, observedKind: null, ...(wait ? { restartReceipt: wait } : {}) };
+    })] });
 }
 /** Attempt evidence that fails its task without a process exit: only a typed refusal before any launch (`handoff-refused`,
  * `launch-refused`). A granted launch never closes this way: without exit evidence its effects are unknown and stay held. */
@@ -74,7 +83,7 @@ export function requestRunCancellation(input: unknown, expectedRevision: number,
   // REVISE 2693: a pending task with an unresolved effect (an uncertain probe) keeps its slot until its settlement closes it.
   const unreserved = run.progress.some(task => (task.phase === 'pending' && !task.unresolvedEffects && pendingCanClose(task.taskId)) || task.phase === 'awaiting-decision');
   if (run.cancelRequested && !unreserved) return run;
-  return reconcileRunLifecycle({ ...run, revision: run.revision + 1, cancelRequested: true,
+  return reconcileRunLifecycle({ ...run, revision: run.revision + 1, cancelRequested: true, workerApprovalWaits: undefined,
     progress: run.progress.map(task => {
       if (task.phase !== 'awaiting-decision' && !(task.phase === 'pending' && !task.unresolvedEffects && pendingCanClose(task.taskId))) return task;
       return { ...task, decision: undefined, phase: 'cancelled' };

@@ -3,7 +3,7 @@ import { effectToolError, isRecordedTargetFailure } from './effect-error.js';
 import { agentToolResult } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { relative, resolve, sep } from 'node:path';
-import { PRINCIPAL_EFFECT_PRODUCER, type ModelInvocationProfile, EffectError, type AgentToolOutcome, type EffectCommand } from '#domain/index.js';
+import { PRINCIPAL_EFFECT_PRODUCER, type ModelInvocationProfile, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority, agentToolArgumentsDigest, type AgentTurnShellPosture, boundApprovalPreview, classifyReadOnlyShellCommand, classifyShellContainment, classifyShellMutation,
   classifyShellAuthority, classifyShellRisk, scanShellCommand, shellNamedPaths, shellPermissionTier, type EffectApprovalGate, type ShellPermissionTier, type ShellRiskClassification, isolatesAsSubscription } from '#engine/index.js';
 import { globalStateRoot, loadConfig, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
@@ -22,7 +22,7 @@ type ShellPlan = { readonly ok: true; readonly command: string; readonly risk: S
 
 /** Permission-tiered, C11-governed shell calls: policy and intent precede spawn; uncertain effects are never repeated. */
 export function createAgentShell(input: { readonly scope: WorkspaceScope; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>; readonly config: TerminalShellConfig;
-  readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly scopeId: string; readonly turnId: string; readonly channel: RuntimeServiceTurnChannel;
+  readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly producer?: EffectProducer; readonly scopeId: string; readonly turnId: string; readonly channel: RuntimeServiceTurnChannel;
   /** SCR-A: the conversation's scratch area — the command's `TMPDIR`, and a second root its path checks accept. */
   readonly scratch: { readonly scope: WorkspaceScope; readonly dir: string } | null;
   /** S9: sandbox providers in preference order; the realm is resolved per call against the service's host measurement. */
@@ -177,7 +177,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
       const { writeFloorReadOnly } = posture, projectReadOnly = posture.projectReadOnly || (posture.writeSet && !directory);
       const unavailable = posture.writeSet && !directory ? `\n${HOST_SHELL_NOTES.writeSetUnavailable}` : '';
       const open = posture.open && realm.opens === true;
-      const target = new HostShellTarget(scope.root, { realm, ...(input.measure ? { measure: input.measure } : {}), ...(open ? { open: true } : {}), timeoutMs: input.config.timeoutMs, extraEnv: input.config.environment, signal, onOutput, writeFloorReadOnly, projectReadOnly,
+      const target = new HostShellTarget(scope.root, { realm, ...(input.worker ? { worker: true } : {}), ...(input.measure ? { measure: input.measure } : {}), ...(open ? { open: true } : {}), timeoutMs: input.config.timeoutMs, extraEnv: input.config.environment, signal, onOutput, writeFloorReadOnly, projectReadOnly,
         ...(directory ? { writeSet: { upper: directory.upper, work: directory.work } } : {}),
         ...(input.scratch ? { fixedEnv: { TMPDIR: input.scratch.dir } } : {}), onResult: value => { result = value; } });
       // FA-TRACKED-WARN (owner 2026-09-30): a full-access call's effect on git-tracked files is measured around it — shown, told to the model, audited through `track` (the sealed `tracked-files-changed` event), never blocked.
@@ -199,7 +199,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
         await new EffectApplication({ async resolve(ref) {
           return ref.id === HOST_SHELL_RUN_OPERATION.operation.id && ref.version === HOST_SHELL_RUN_OPERATION.operation.version ? HOST_SHELL_RUN_OPERATION : null;
         } }, { resolve: kind => kind === HOST_SHELL_TARGET_KIND ? target : null }, store, gate, sessions,
-        new OperationPolicyAuthorization(context.policy), clock, { producer: PRINCIPAL_EFFECT_PRODUCER }).execute(command);
+        new OperationPolicyAuthorization(context.policy), clock, { producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER }).execute(command);
         // The streamed display must be delivered before the result joins it on the channel.
         await channel.drained();
         const ran = result as HostShellResult | null;
@@ -216,7 +216,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
         // SHELL-OVERLAY: the command exited (whatever its code: a direct-write posture keeps its writes too), so its write set is decided
         // and applied now, entry by entry, like edits; the directory is removed afterwards.
         const report = directory && writes ? await settleSandboxWriteSet({ directory, scope, decider: writes, authority: input.authority ?? (() => false), selfSource: input.selfSource === true, ...(input.sealed ? { sealed: input.sealed } : {}),
-          context, ...(input.peer ? { peer: input.peer } : {}), ...(input.sessions ? { sessions: input.sessions } : {}), scopeId, shellCommandId: commandId, signal }) : null;
+          context, ...(input.peer ? { peer: input.peer } : {}), ...(input.sessions ? { sessions: input.sessions } : {}), producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER, scopeId, shellCommandId: commandId, signal }) : null;
         const settled = report ? describeSandboxWriteSetResult(report, input.language) : '';
         const evidenceMissing = trackedMissing || report?.evidenceMissing || report?.notApplied.some(entry => entry.reason === 'audit-unavailable');
         return agentToolResult({ status: ran.exitCode === 0 && !evidenceMissing ? 'ok' as const : 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts)}${note}${floorNote ? `\n${floorNote}` : ''}${unavailable}${settled ? `\n${settled}` : ''}${trackedLine}`,

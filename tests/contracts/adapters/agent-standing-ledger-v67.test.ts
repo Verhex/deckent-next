@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, CURRENT_LEDGER_VERSION, AGENT_STANDING_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, AGENT_STANDING_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V66_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -25,17 +25,17 @@ async function v66() {
 const insert = (db: DatabaseSync, standing: string, revision = 1) => db.prepare("INSERT INTO agent_standings(scope_id,agent_id,revision,work_class,standing,standing_revision,record) VALUES('s','a',1,'feature',?,?,'{}')").run(standing, revision);
 
 it('pins the step: v67 is agent standing (v70, the S8-3 suggestions, is current)', () => {
-  expect(AGENT_STANDING_LEDGER_VERSION).toBe(67); expect(CURRENT_LEDGER_VERSION).toBe(77);
+  expect(AGENT_STANDING_LEDGER_VERSION).toBe(67); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
 });
 it('N25: backs up a v66 ledger with no agents and adds only the empty standing tables; an older build refuses the result', async () => {
   const f = await v66();
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgrade = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-23T00:00:00Z'));
-  expect(upgrade).toMatchObject({ from: 66, to: 77 });
+  expect(upgrade).toMatchObject({ from: 66, to: CURRENT_LEDGER_VERSION });
   const backup = new DatabaseSync(upgrade!.backupPath, { readOnly: true }), db = new DatabaseSync(f.path, { readOnly: true });
   try {
     expect(backup.prepare('PRAGMA user_version').get()?.user_version).toBe(66); expect(tables(backup)).toEqual([]);
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(77); expect(tables(db)).toEqual(TABLES);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION); expect(tables(db)).toEqual(TABLES);
     for (const table of TABLES) expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.['n']).toBe(0);
   } finally { backup.close(); db.close(); }
 });

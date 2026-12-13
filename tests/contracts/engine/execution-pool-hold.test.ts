@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteAttemptStore, upgradeExistingProductLedger, type SqliteAttemptStore } from '#adapters/index.js';
 import { openSqliteAuditStore } from '#adapters/core/audit-store/index.js';
-import { CURRENT_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { AuditApplication, ExecutionPoolHoldApplication, PoolControlPolicyAuthorization, RunProgressionTurn, RunReservationApplication, reservationRefusalOutcome,
   RunStoreError, type RunProgressionOperations } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
@@ -229,7 +229,7 @@ describe.skipIf(process.platform === 'win32')('ledger v44 pool hold tables', () 
   }
   const read = (path: string, sql: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(); } finally { db.close(); } };
   it('upgrades a v43 ledger losslessly: 0600 backup at v43, every existing table unchanged, two empty hold tables; a v43 open refuses v44', async () => {
-    expect(CURRENT_LEDGER_VERSION).toBe(77); expect(POOL_HOLD_LEDGER_VERSION).toBe(44); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
+    expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(POOL_HOLD_LEDGER_VERSION).toBe(44); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
     const { path, backups } = await ledger();
     const db = new DatabaseSync(path); db.exec(DOWNGRADE_TO_V43_LEDGER_SQL);
     db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run('p', '{"kept":true}');

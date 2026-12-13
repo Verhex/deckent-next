@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { assertEffectTransition, claimEffectRecord, effectIntentSchema, effectRecordSchema, EffectError, type EffectIntent, type EffectRecord } from '#domain/index.js';
+import { encodeEffectBinding, assertEffectTransition, claimEffectRecord, effectIntentSchema, effectRecordSchema, EffectError, type EffectIntent, type EffectRecord } from '#domain/index.js';
 import { EFFECT_OPEN_STATE_SQL, ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
 
 /** Generic effect intents (ledger v34; producer from S6R-1). Intent is durable before the effect; state moves only by the domain rule and CAS on the stored record. */
@@ -8,12 +9,32 @@ export class SqliteEffectJournal {
   read(scopeId: string, commandId: string): EffectRecord | null {
     const row = this.db.prepare('SELECT target_kind,target_id,sequence,state,idempotency_key_hash,record FROM effect_intents WHERE scope_id=? AND command_id=?').get(scopeId, commandId);
     if (!row) return null;
+    return this.decode(row, scopeId, commandId);
+  }
+  private decode(row: Record<string, unknown>, scopeId: string, commandId: string) {
     let record: EffectRecord;
     try { record = effectRecordSchema.parse(JSON.parse(String(row.record))); } catch { throw new EffectError('EFFECT_CORRUPT'); }
     const { command } = record.intent;
     if (command.scopeId !== scopeId || command.commandId !== commandId || command.target.kind !== row.target_kind || command.target.id !== row.target_id
       || record.sequence !== row.sequence || record.state !== row.state || record.intent.idempotencyKeyHash !== row.idempotency_key_hash) throw new EffectError('EFFECT_CORRUPT');
     return record;
+  }
+  /** Only a validated endpoint binding proves confinement. Unclassifiable rows remain external. */
+  workspaceWriter(row: Record<string, unknown>, scopeId: string, workspace: string) {
+    let record: EffectRecord;
+    try { record = this.decode(row, scopeId, String(row.command_id)); }
+    catch (error) { if (error instanceof EffectError && error.code === 'EFFECT_CORRUPT') return null; throw error; }
+    const { command, descriptor, producer, targetBinding } = record.intent;
+    const { target, operation } = command;
+    if (producer?.kind !== 'attempt' || descriptor.targetKind !== target.kind || descriptor.effectClass !== 'write'
+      || operation.id !== descriptor.operation.id || operation.version !== 1 || descriptor.operation.version !== 1) return null;
+    let endpoint: string;
+    if (target.kind === 'host-shell' && operation.id === 'host.shell.run') endpoint = `worker-sandbox:${workspace}`;
+    else if (target.kind === 'workspace-file' && operation.id === 'workspace.file.write'
+      && !/[:\\]/.test(target.id) && target.id.split('/').every(part => part && part !== '.' && part !== '..')) endpoint = `workspace-file:${workspace}`;
+    else return null;
+    const expected = createHash('sha256').update(encodeEffectBinding(descriptor, endpoint)).digest('hex');
+    return targetBinding === expected ? producer.identity : null;
   }
   async loadEffect(scopeId: string, commandId: string) { return this.read(scopeId, commandId); }
   /** Settled compensation wins over later refusals; an open intent otherwise holds acceptance. One canonical result. */

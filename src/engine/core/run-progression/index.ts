@@ -10,3 +10,4 @@ export type { RunSessionIdentity, RunSessionState, RunSessionRead, RunSessionPin
 
 export { runProgressionDiagnosticSchema, runProgressionMissingPermissions, runProgressionEvaluationUnverified, runProgressionUnreservedCoverage, runProgressionObservation, withRunProgressionObservation } from './internal/diagnostic.js';
 export type { RunProgressionDiagnostic } from './internal/diagnostic.js';
+export { WorkerRestartAuthority } from './internal/restart.js';

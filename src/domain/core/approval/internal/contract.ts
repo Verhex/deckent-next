@@ -34,7 +34,10 @@ export const configChangeSubjectConsistent = (subject: z.infer<typeof configChan
  * another input or a changed catalog/endpoint is another subject, never covered by an earlier allow. A config change (T3 L2) binds its command,
  * layer, key, value digest and previewed layer digest the same way.
  */
-export const approvalSubjectSchema = z.discriminatedUnion('kind', [
+const restartSubject = z.strictObject({ kind: z.literal('worker-restart'), source: attemptIdentitySchema, generation: counterSchema.positive(),
+  approvalId: identitySchema, proofDigest: digest, operationKey: digest.nullable(), revision: counterSchema, deadline: counterSchema,
+  planDigest: digest, inputDigest: digest, policyDigest: digest, effectsDigest: digest, companyId: identitySchema, locationDigest: digest }).readonly();
+const legacySubjects = z.discriminatedUnion('kind', [
   z.strictObject({ get kind() { return z.literal('run-create'); }, commandId: identitySchema, runId: identitySchema,
     inputDigest: digest, admissionDigest: digest, decisionRecordId: identitySchema }),
   z.strictObject({ get kind() { return z.literal('task'); }, runId: identitySchema, taskId: identitySchema }),
@@ -51,6 +54,7 @@ export const approvalSubjectSchema = z.discriminatedUnion('kind', [
  * says. `peer-session`: a session-verified peer of the owner's OS user; `turn-bound`: the one-time capability the agent turn sent only to the
  * connection that started it. A level is an id, not a closed list: Enterprise producers (IdP step-up, WebAuthn) register further levels.
  */
+export const approvalSubjectSchema = z.union([legacySubjects, restartSubject]);
 export const APPROVAL_ASSURANCE = Object.freeze({ peerSession: 'peer-session', turnBound: 'turn-bound' } as const);
 export const approvalAssuranceSchema = z.string().regex(/^[a-z][a-z0-9-]{1,63}$/);
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
@@ -69,7 +73,7 @@ export const approvalFactsSchema = z.strictObject({
 }).readonly();
 /** The card summary a v2/v3 request stores; a producer that must fit a structured summary checks it against this schema. */
 export const approvalSummarySchema = persistedString(z.string().min(1).max(2048));
-const requestShape = { approvalId: identitySchema, scopeId: identitySchema, subject: approvalSubjectSchema, requester: approvalActorSchema, actionDigest: digest,
+const requestShape = { approvalId: identitySchema, scopeId: identitySchema, subject: legacySubjects, requester: approvalActorSchema, actionDigest: digest,
   policyRevision: identitySchema, summary: approvalSummarySchema, createdAt: counterSchema, expiresAt: counterSchema, renewal: renewalSchema.optional() };
 /** Operation-keyed approval request (v2, C12): agent tool calls and catalog operation commands; task admission keeps v1. */
 const operationApprovalRequestSchema = z.strictObject({ get schemaVersion() { return z.literal(2); }, ...requestShape }).refine(r => r.expiresAt > r.createdAt).readonly();
@@ -81,7 +85,10 @@ const workerOriginSchema = z.strictObject({ kind: z.literal('worker-tool-call'),
 /** Card-facts approval request (v3, B1/APPROVAL-SURFACE): the v2 shape plus the producer's `facts`; v1/v2 records stay readable as written. */
 const factualApprovalRequestSchema = z.strictObject({ get schemaVersion() { return z.literal(3); }, ...requestShape, facts: approvalFactsSchema,
   preview: approvalPreviewSchema.optional(), origin: workerOriginSchema.optional() }).refine(r => r.expiresAt > r.createdAt).readonly();
-export const approvalRequestSchema = z.union([taskApprovalRequestSchema, operationApprovalRequestSchema, factualApprovalRequestSchema]);
+export const approvalRequestSchema = z.union([taskApprovalRequestSchema, operationApprovalRequestSchema, factualApprovalRequestSchema,
+  z.strictObject({ schemaVersion: z.literal(4), ...requestShape, subject: restartSubject, facts: approvalFactsSchema, renewal: z.never().optional() })
+    .refine(r => r.expiresAt > r.createdAt && r.expiresAt <= r.subject.deadline && r.subject.generation === r.subject.source.generation + 1
+      && r.subject.source.scopeId === r.scopeId).readonly()]);
 export type ApprovalSubject = z.infer<typeof approvalSubjectSchema>;
 export type ApprovalFacts = z.infer<typeof approvalFactsSchema>;
 /** The subject of any request version (a v1 request is a task subject). */
@@ -89,7 +96,7 @@ export function approvalSubject(request: z.infer<typeof approvalRequestSchema>):
   return request.schemaVersion === 1 ? Object.freeze({ kind: 'task' as const, runId: request.runId, taskId: request.taskId }) : request.subject;
 }
 /** The producer's facts of a v3 request; null for v1/v2 records (a card says "not declared"). */
-export const approvalFacts = (request: z.infer<typeof approvalRequestSchema>): ApprovalFacts | null => request.schemaVersion === 3 ? request.facts : null;
+export const approvalFacts = (request: z.infer<typeof approvalRequestSchema>): ApprovalFacts | null => request.schemaVersion === 3 || request.schemaVersion === 4 ? request.facts : null;
 const decisionShape = { commandId: identitySchema, decision: z.enum(['allow', 'deny']), actor: approvalActorSchema, sessionId: identitySchema,
   /** The surface the client declared (a registered channel id): recorded, never an input of any authorization. */
   channel: identitySchema, reason: persistedString(z.string().min(1).max(2048)).refine(v => v.trim() === v), decidedAt: counterSchema,

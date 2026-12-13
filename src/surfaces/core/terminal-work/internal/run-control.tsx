@@ -5,7 +5,7 @@ import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisio
 import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries } from './job-windows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
@@ -89,8 +89,9 @@ export function RunsControlWindow({ value, labels, position, onAnswer, onSelect 
 export function RunControlDecisionCard({ value, work, labels, pending, onDecide }: { readonly value: RunControlPresentation; readonly work: WorkSurfaceLabels; readonly labels: ApprovalDecisionLabels;
   readonly pending: boolean; readonly onDecide: (yes: boolean, reason?: string) => void }) {
   const known = useHumanTextSecrets(), p = (text: string) => projectApprovalDecisionText(text, known), words = work.runControl!, jobs = work.jobs!, { run, action } = value;
-  const title = action === 'hold' ? words.holdTitle : action === 'resume' ? words.resumeTitle : words.closeTitle;
-  const detail = action === 'hold' ? words.holdDetail : action === 'resume' ? words.resumeDetail : words.closeDetail, held = action === 'hold' || !words.heldReason ? null : runHoldText(run, jobs);
+  const restart = action === 'resume' && run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' && !run.state.operatorHold;
+  const title = restart ? t('approval.restart.title', {}, jobs.locale) : action === 'hold' ? words.holdTitle : action === 'resume' ? words.resumeTitle : words.closeTitle;
+  const detail = restart ? t('approval.restart.detail', {}, jobs.locale) : action === 'hold' ? words.holdDetail : action === 'resume' ? words.resumeDetail : words.closeDetail, held = action === 'hold' || !words.heldReason ? null : runHoldText(run, jobs);
   return <DecisionCard title={approvalTemplateLine(title, { run: p(shortId(run.runId)), title: p(runTitle(run, jobs)) })}
     projectedLines={[approvalTemplateLine(detail, {}), approvalTemplateLine(words.state, { state: runStateText(run, jobs), revision: String(run.revision) }), ...(held ? [approvalTemplateLine(words.heldReason!, { reason: p(held) })] : []),
       approvalTemplateLine(words.identity, { run: p(run.runId) })]}
@@ -200,7 +201,8 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
         patchless.set(run.runId, fillTemplate(work.runAccept!.noPatch, { attempt: task.resultBrief?.attemptId ?? '-' }));
     }
     if (execution.signal.aborted) break;
-    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(acceptable && uncheckedTask(run) && !patchless.has(run.runId) ? ['accept' as const] : [])], ...(patchless.has(run.runId) ? { note: patchless.get(run.runId)! } : {}), spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
+    const rows = runs.map(run => ({ runId: run.runId, actions: [...runControlActions(run), ...(answerable && openTaskQuestion(run) ? ['answer' as const] : []), ...(acceptable && uncheckedTask(run) && !patchless.has(run.runId) ? ['accept' as const] : [])], ...(run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' ? { note: run.state.operatorHold ? t('approval.restart.held', {}, jobs.locale)
+        : restartWaitText(run.workerApprovalWaits?.find(w => w.status === 'awaiting-decision'), jobs.locale, true) } : patchless.has(run.runId) ? { note: patchless.get(run.runId)! } : {}), spans: [span(runTitle(run, jobs), { bold: true }), span(` [${runStateText(run, jobs)}]`, { role: run.cancellationRequested ? 'warning' as const : 'accent' as const }),
       ...runProgressionLines(run, run.progression, jobs.locale).slice(0, 1).map(text => span(` · ${text}`)), span(` · ${shortId(run.runId)}`, { role: 'muted' as const })] }));
     const choices = ['close', 'refresh', ...rows.map((_, index) => `inspect:${index}`), ...rows.flatMap((row, index) => row.actions.map(action => `${action}:${index}`))];
     const choice = await panel.pick(execution, { kind: 'runs-window', title, rows, status, empty: work.live!.empty, selected, detailHint: t('run.progression.openDetail', {}, jobs.locale) }, choices);

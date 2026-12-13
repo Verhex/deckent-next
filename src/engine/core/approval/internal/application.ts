@@ -79,7 +79,7 @@ export class ApprovalApplication {
   private async assertDecisionAuthority(record: ApprovalRecord, principal: VerifiedPrincipal, policy: Policy, decision: 'allow' | 'deny'): Promise<boolean> {
     const interactive = !isAiPrincipal(principal) && await this.assurance.interactive?.() === true, worker = readWorkerToolCard(record.request);
     const subject = approvalSubject(record.request), proposal = requiresPersonProposalDecision(record.request);
-    if ((worker || proposal || requiresPersonPackageConsent(record.request) || requiresPersonRunInputDecision(record.request) || subject.kind === 'run-create' && this.store.hasRunProposal(record.request.scopeId, subject.commandId, subject.runId)) && !interactive) throw new ApprovalError(isAiPrincipal(principal) ? 'AI_AUTHORITY_NON_DELEGABLE' : 'APPROVAL_DENIED');
+    if ((subject.kind === 'worker-restart' || worker || proposal || requiresPersonPackageConsent(record.request) || requiresPersonRunInputDecision(record.request) || subject.kind === 'run-create' && this.store.hasRunProposal(record.request.scopeId, subject.commandId, subject.runId)) && !interactive) throw new ApprovalError(isAiPrincipal(principal) ? 'AI_AUTHORITY_NON_DELEGABLE' : 'APPROVAL_DENIED');
     if (proposal && samePrincipalRef(approvalActorRef(principal), proposalProposer(record.request))) throw new ApprovalError('APPROVAL_DENIED');
     if (decision === 'allow') {
       const preview = record.request.schemaVersion === 3 ? record.request.preview : undefined;
@@ -152,7 +152,7 @@ export class ApprovalApplication {
     const now = this.clock.sample().wallMs;
     const previous = this.expired(verifyApproval(current, this.integrity), now);
     if (previous.request.policyRevision !== policy.revision) throw new ApprovalError('APPROVAL_STALE');
-    if (previous.revision !== command.expectedRevision) throw new ApprovalError('APPROVAL_CONFLICT');
+    if (previous.request.schemaVersion === 4 || previous.revision !== command.expectedRevision) throw new ApprovalError('APPROVAL_CONFLICT');
     const next = sealApproval({ request: { ...previous.request, approvalId: randomUUID(), createdAt: now, expiresAt: now + ttlMs,
       renewal: { previousApprovalId: previous.request.approvalId, commandId: command.commandId, commandDigest: fingerprint, actor, reason: command.reason } },
       revision: 0, status: 'pending', decision: null }, this.integrity), refused = approvalRenewalRefusal(previous, next);
@@ -230,11 +230,11 @@ export class ApprovalApplication {
     if (record.status !== 'pending' || record.revision !== command.expectedRevision) throw new ApprovalError('APPROVAL_CONFLICT');
     const last = await this.lastChecks(command, record, actor, credential), { verified, policy, interactive, now } = last; record = last.record;
     // B1: the service derives the assurance from evidence it holds; an allow below the minimum (Core's, raised by policy) is refused and the
-    // request stays pending. A deny needs no minimum (withdrawing grants nothing). A single-use capability is spent only after the commit.
+    // request stays pending. A restart denial ends the task, so it also needs the minimum. A single-use capability is spent only after the commit.
     const registry = approvalAssuranceRegistry(this.assurance.producers);
     const attested = registry.derive({ scopeId: command.scopeId, approvalId: command.approvalId, decider: verified.session.principalRef, peerPid: this.assurance.peerPid ?? null,
       capability: command.decisionCapability ?? null, nowMs: now });
-    if (command.decision === 'allow' && (interactive ? attested.rank : 0) < registry.rank(requiredApprovalAssurance(policy, record.request, registry))) throw new ApprovalError('APPROVAL_ASSURANCE_INSUFFICIENT');
+    if ((command.decision === 'allow' || record.request.schemaVersion === 4) && (interactive ? attested.rank : 0) < registry.rank(requiredApprovalAssurance(policy, record.request, registry))) throw new ApprovalError('APPROVAL_ASSURANCE_INSUFFICIENT');
     const decided = { commandId: command.commandId, decision: command.decision, actor, sessionId: verified.session.sessionId,
       // Another process may have created the request at a later wall time than this host's (stepped-back) clock reports;
       // the decision certainly happened after creation, so it is never recorded earlier than it.

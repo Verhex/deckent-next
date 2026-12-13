@@ -1,3 +1,4 @@
+import { nextWorkerApproval } from './restart.js';
 import { resetRunQuota, askRunQuota } from './quota.js';
 import { counterSchema } from '#domain/core/primitives/index.js';
 import { inspectTaskReadiness, blockingDependencyIds, type TaskProgress } from '#domain/core/task-graph/index.js';
@@ -43,6 +44,7 @@ export function reconcileRunLifecycle(input: unknown, now: number, timeoutMs: nu
   } while (changed);
   const tasks = run.progress.map(task => progress.get(task.taskId)!);
   const readiness = inspectTaskReadiness(run.graph, { graphRevision: run.graph.revision, now, progress: tasks });
+  const worker = nextWorkerApproval(run);
   let state: RunSnapshot['state'];
   if (tasks.every(task => task.phase === 'accepted')) state = { kind: 'terminal', outcome: 'completed', reason: 'completed' };
   else if (!run.cancelRequested && run.state.kind === 'parked' && RUN_PARKS.kept.has(run.state.reason)) state = run.state;
@@ -54,6 +56,7 @@ export function reconcileRunLifecycle(input: unknown, now: number, timeoutMs: nu
     const decision = tasks.find(task => task.decision?.reason === 'needs-input')!.decision!;
     state = { kind: 'parked', reason: 'needs-input', since: decision.since, deadline: decision.deadline };
   }
+  else if (!run.cancelRequested && worker) state = { kind: 'parked', reason: 'worker-approval-expired', since: worker.since, deadline: worker.deadline };
   else if (tasks.some(hasLiveWork) || readiness.some(task => ['ready', 'delayed'].includes(task.disposition))) state = { kind: 'running' };
   else if (run.cancelRequested && !tasks.some(task => task.phase === 'awaiting-decision')) state = { kind: 'terminal', outcome: tasks.some(task => task.phase === 'accepted') ? 'incomplete' : 'cancelled', reason: 'cancelled' };
   else {
@@ -78,6 +81,18 @@ export function advanceRunLifecycle(input: unknown, expectedRevision: number, no
   // S9: an expired quota wait asks a person; it never ends the Run. Every other park keeps its own deadline rule.
   const ask = askRunQuota(run, now);
   if (ask) return ask;
+  if (run.workerApprovalWaits) {
+    const due = new Set(run.workerApprovalWaits.filter(w => w.deadline <= now).map(w => w.source.taskId));
+    const waits = run.workerApprovalWaits.filter(w => !due.has(w.source.taskId)).map(w =>
+      w.renewal && (w.renewal.expiresAt <= now || (!w.restartGrant && w.renewal.revision !== run.revision))
+        ? { ...w, status: 'awaiting-decision', invalidatedCard: w.restartGrant ? undefined : w.renewal.approvalId, renewal: undefined, restartGrant: undefined, invalidated: w.renewal.expiresAt <= now ? 'expired' : 'changed' } : w);
+    const progress = run.progress.map(t => due.has(t.taskId) ? { ...t, phase: 'failed' } : t.decision && t.decision.deadline <= now ? declined(t) : t);
+    const state = run.state.kind === 'parked' && run.state.reason === 'worker-approval-expired' && due.size ? { kind: 'running' } : run.state;
+    let next = reconcileRunLifecycle({ ...run, state, workerApprovalWaits: waits.length ? waits : undefined, progress }, now, timeoutMs);
+    if (due.size && !waits.length && !next.progress.some(t => t.decision || hasLiveWork(t)) && next.state.kind === 'parked' && next.state.reason === 'dependency-failed')
+      next = runSnapshotSchema.parse({ ...next, state: { kind: 'terminal', outcome: next.progress.some(t => t.phase === 'accepted') ? 'incomplete' : 'failed', reason: 'park-timeout' } });
+    return incrementIfChanged(run, next);
+  }
   const expired = run.progress.some(task => task.decision && task.decision.deadline <= now);
   const progress = run.progress.map(task => {
     if (run.state.kind === 'parked' && RUN_PARKS.deadline.has(run.state.reason) && run.state.deadline <= now && task.phase === 'pending' && !task.unresolvedEffects) return { ...task, phase: 'cancelled' as const };
@@ -103,7 +118,7 @@ export function closeParkedRun(input: unknown, expectedRevision: number, now: nu
     if (task.phase !== 'awaiting-decision') return task;
     return declined(task);
   });
-  const next = reconcileRunLifecycle({ ...run, progress }, now, timeoutMs);
+  const next = reconcileRunLifecycle({ ...run, workerApprovalWaits: undefined, progress }, now, timeoutMs);
   return runSnapshotSchema.parse({ ...next, revision: run.revision + 1, state: { kind: 'terminal', outcome: next.progress.some(task => task.phase === 'accepted') ? 'incomplete' : 'failed', reason: 'operator-close' } });
 }
 export function resumeParkedRun(input: unknown, expectedRevision: number, now: number, timeoutMs: number): RunSnapshot {

@@ -2,7 +2,7 @@ import type { LocalRefusal } from './refusal-audit.js';
 import { effectToolError } from './effect-error.js';
 import { agentToolResult } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
-import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectCommand } from '#domain/index.js';
+import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
 import { SystemTrustedClock, prepareProductDirectory, t, type Locale } from '#platform/index.js';
 import { agentFileEffectCommandId, createLocalPeerSession, type LocalPeerIdentity, type WorkspaceEditArea, type WorkspaceEditPlan } from '#adapters/index.js';
@@ -16,7 +16,7 @@ import type { loadPeerInvocationContext } from '#composition/core/model-invocati
  * nothing here admits a write by itself.
  */
 export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
-  readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly scopeId: string; readonly turnId: string;
+  readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly producer?: EffectProducer; readonly scopeId: string; readonly turnId: string;
   /** MODES-3: the area's paths that decide authority (the installation's configuration file): a write there asks in every mode. */
   readonly authority?: (rel: string) => boolean; readonly selfSource?: (rel: string) => boolean;
   /** The person's language for the card preview's count line (F2-10); the model-facing tool result stays the protocol's English. */ readonly locale?: Locale }) {
@@ -77,7 +77,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
         const effects = new EffectApplication({ async resolve(ref) {
           return ref.id === descriptor.operation.id && ref.version === descriptor.operation.version ? descriptor : null;
         } }, { resolve: kind => kind === descriptor.targetKind ? target : null }, store, gate, sessions,
-        new OperationPolicyAuthorization(context.policy), clock, { producer: PRINCIPAL_EFFECT_PRODUCER });
+        new OperationPolicyAuthorization(context.policy), clock, { producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER });
         const result = await effects.execute(command);
         const made = planned.folders?.length ? `, created folder ${planned.folders.map(folder => `${area.shown(folder)}/`).join(', ')}` : '';
         return { status: 'ok', text: `[deckent] ${tool}: wrote ${area.shown(planned.rel)} (+${planned.added} −${planned.removed} lines${made}, version ${String(result.version).slice(0, 12)})` };

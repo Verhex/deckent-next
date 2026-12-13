@@ -1,5 +1,5 @@
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
-import { PRINCIPAL_EFFECT_PRODUCER, type EffectCommand } from '#domain/index.js';
+import { PRINCIPAL_EFFECT_PRODUCER, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority } from '#engine/index.js';
 import { prepareProductDirectory, sha256, SystemTrustedClock } from '#platform/index.js';
 import { applySandboxWriteSet, classifySandboxWritePath, createLocalPeerSession, ensureWorkspaceParents, EMPTY_DIRECTORY_VERSION, removeSandboxWriteSetDirectory, scanSandboxWriteSetCall, WORKSPACE_FILE_TARGET_KIND, WORKSPACE_FILE_WRITE_OPERATION, WorkspaceFileTarget, type LocalPeerIdentity, type SandboxWriteDecider, type SandboxWriteSetDirectory, type SandboxWriteSetReport, type WorkspaceScope } from '#adapters/index.js';
@@ -14,7 +14,7 @@ import type { loadPeerInvocationContext } from '#composition/core/model-invocati
  */
 export async function settleSandboxWriteSet(input: { readonly directory: SandboxWriteSetDirectory; readonly scope: WorkspaceScope; readonly decider: SandboxWriteDecider;
   readonly authority: (rel: string) => boolean; readonly selfSource?: boolean; readonly sealed?: (rel: string) => boolean; readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
-  readonly scopeId: string; readonly shellCommandId: string; readonly signal: AbortSignal }): Promise<SandboxWriteSetReport> {
+  readonly producer?: EffectProducer; readonly scopeId: string; readonly shellCommandId: string; readonly signal: AbortSignal }): Promise<SandboxWriteSetReport> {
   const { scope, context } = input;
   type Store = Awaited<ReturnType<typeof openConfiguredLedger>>;
   let store: Store | null = null;
@@ -42,7 +42,7 @@ export async function settleSandboxWriteSet(input: { readonly directory: Sandbox
         const { sessions, store: attempts } = await lazy();
         await new EffectApplication({ async resolve(ref) {
           return ref.id === WORKSPACE_FILE_WRITE_OPERATION.operation.id && ref.version === WORKSPACE_FILE_WRITE_OPERATION.operation.version ? WORKSPACE_FILE_WRITE_OPERATION : null;
-        } }, { resolve: kind => kind === WORKSPACE_FILE_TARGET_KIND ? target : null }, attempts, gate, sessions, new OperationPolicyAuthorization(context.policy), clock, { producer: PRINCIPAL_EFFECT_PRODUCER }).execute(command);
+        } }, { resolve: kind => kind === WORKSPACE_FILE_TARGET_KIND ? target : null }, attempts, gate, sessions, new OperationPolicyAuthorization(context.policy), clock, { producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER }).execute(command);
       } });
   } finally {
     (store as { close(): void } | null)?.close();

@@ -118,7 +118,7 @@ export class TaskEvaluationApplication {
         || snapshot.identity.layoutRevision !== identity.layoutRevision || snapshot.revision !== stored.expectedRevision + 1
         || !snapshot.bindings.some(binding => sameAttemptIdentity(binding.identity, identity)
           && binding.observedRevision === stored.evaluation.attemptRevision + (stored.evaluation.quota ? 1 : 0))
-          && !(stored.evaluation.stall && (snapshot.previousBindings ?? []).some(binding => sameAttemptIdentity(binding.identity, identity)))) throw new RunStoreError('RUN_STORE_CORRUPT');
+          && !((stored.evaluation.stall || stored.evaluation.workerApprovalExpiryDigest) && (snapshot.previousBindings ?? []).some(binding => sameAttemptIdentity(binding.identity, identity)))) throw new RunStoreError('RUN_STORE_CORRUPT');
       assertRunExecution(snapshot.graph, snapshot.execution);
       return replay;
     }
@@ -161,6 +161,13 @@ export class TaskEvaluationApplication {
         return this.store.commitTaskEvaluation({ commandId: command.commandId, actor, expectedRevision: command.expectedRevision, evaluation, dispatch,
           now: this.lifecycle.now(), timeoutMs: this.lifecycle.timeoutMs });
       }
+    }
+    if (dispatch.terminal.workerApprovalExpiry) {
+      const workerApprovalExpiryDigest = createHash('sha256').update(JSON.stringify(dispatch.terminal.workerApprovalExpiry)).digest('hex');
+      const evaluation = taskEvaluationSchema.parse(bindTaskAcceptance(run, { ...manifestEvaluation, ...(model ? { model } : {}), workerApprovalExpiryDigest }));
+      proposeTaskEvaluationCommit(run, attempt, dispatch, command.expectedRevision, evaluation, { now: this.lifecycle.now(), timeoutMs: this.lifecycle.timeoutMs });
+      await this.authorization.authorize(identity, principal);
+      return this.store.commitTaskEvaluation({ commandId: command.commandId, actor, expectedRevision: command.expectedRevision, evaluation, dispatch });
     }
     const finalReport = readWorkerFinalReport(retained.stdout);
     const workerExit = dispatch.terminal.exitCode === 0 && dispatch.terminal.interrupted !== true && finalReport.status === 'reported' ? finalReport.report.exit : undefined;

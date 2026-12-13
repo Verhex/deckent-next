@@ -31,6 +31,12 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
     if (value !== 'auto' && (!Number.isSafeInteger(value) || value <= 0)) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
     this.poolCeiling = value === 'auto' ? undefined : value;
   }
+  private launchLock?: <T>(work: () => Promise<T>) => Promise<T>;
+  setRestartLaunchLock(lock: NonNullable<SqliteAttemptStore['launchLock']>) { this.launchLock = lock; }
+  assertRestartLaunch(identity: AttemptIdentity) { new SqliteRunJournal(this.db, undefined, this.lifecycleTiming, undefined, this.restart).assertRestartLaunch(identity); }
+  readonly decideWorkerRestart = SqliteRunJournal.decideRestart;
+  private restart?: ConstructorParameters<typeof SqliteRunJournal>[4];
+  setWorkerRestart(port: NonNullable<ConstructorParameters<typeof SqliteRunJournal>[4]>) { this.restart = port; }
   setRunAdmissionFilter(admission: import('#engine/index.js').RunAdmissionFilter) { this.admission = admission; }
   async loadTargetQueueVerification(scopeId: string, runId: string) { return new SqliteTargetQueue(this.db).forVerification(scopeId, runId); }
   constructor(private readonly path: string, options: SqliteLedgerOptions, private readonly lifecycleTiming: { now: () => number; timeoutMs: number }, migration: 'allow' | 'forbid' = 'allow', private readonly profiles?: SupervisorProfileValidator) {
@@ -81,7 +87,7 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
     audit?: (store: import('#engine/index.js').AuditStore, snapshot: import('#domain/index.js').RunSnapshot, at: number) => void, _recheck?: unknown, clock?: () => number,
     file?: string | null) { // `file`: the ledger file (dev:ino) the caller's binding was read from, checked holding the write lock
     const same = file === undefined ? undefined : () => { const { dev, ino } = lstatSync(this.path, { bigint: true, throwIfNoEntry: false }) ?? {}; return file !== null && `${dev}:${ino}` === file; };
-    return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).commitRunLifecycle(input, audit, clock, same);
+    return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming, undefined, this.restart).commitRunLifecycle(input, audit, clock, same);
   }
   async createExecutionPool(input: ExecutionPool) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).createExecutionPool(input); }
   // K5 typed pool hold (ledger v44): status read, the one hold/resume writer, and a refusal's audit event.
@@ -95,20 +101,25 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async holdEnvironmentProbes(identity: unknown, probes: readonly string[]) { writeEnvironmentProbeCustody(this.db, identity, probes); }
   async releaseEnvironmentProbes(identity: unknown) { return releaseEnvironmentProbeCustody(this.db, identity, this.lifecycleTiming); }
   async projectRunAttempt(input: RunProjection) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).projectRunAttempt(input); }
-  async commitTaskEvaluation(input: TaskEvaluationCommit) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).commitTaskEvaluation(input); }
+  async commitTaskEvaluation(input: TaskEvaluationCommit) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming, undefined, this.restart).commitTaskEvaluation(input); }
   async loadAcceptedOperationSettlements(run: import('#domain/index.js').RunSnapshot) { return readAcceptedOperationSettlements(this.db, run); }
   async loadRunEvaluationPrincipal(identity: AttemptIdentity) { return readRunEvaluationPrincipal(this.db, identity); }
   async loadRun(scopeId: string, runId: string) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).loadRun(scopeId, runId); }
   async loadRunExecutionPolicy(scopeId: string, runId: string) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).loadRunExecutionPolicy(scopeId, runId); }
   async loadRunResourceCapacity(run: import('#domain/index.js').RunSnapshot) { return readRunResourceCapacity(this.db, run); }
   async createRun(input: RunCreate, workspace?: import('#engine/index.js').RunWorkspaceCustody, assertAuthority?: () => void, resources?: readonly import('#engine/index.js').RunCapacityBinding[], committed?: (receipt: import('#engine/index.js').RunReceipt, commit: 'fresh' | 'replay') => void) { return new SqliteRunJournal(this.db, undefined, this.lifecycleTiming).createRun(input, workspace, assertAuthority, resources, committed); }
-  async reserveRunTasks(input: RunReservation) { return new SqliteRunJournal(this.db, this.admission, this.lifecycleTiming, this.poolCeiling).reserveRunTasks(input); }
+  async reserveRunTasks(input: RunReservation) { return new SqliteRunJournal(this.db, this.admission, this.lifecycleTiming, this.poolCeiling, this.restart).reserveRunTasks(input); }
   async listDispatches(query: DispatchInventoryQuery) { return new SqliteDispatchJournal(this.db).listDispatches(query); }
   async requestDispatchCancellation(request: DispatchClaim['request'], principal: VerifiedPrincipal) { return new SqliteDispatchJournal(this.db).requestDispatchCancellation(request, principal); }
   async retainDispatchPatch(claim: DispatchClaim, receipt: ArtifactReceipt) { return new SqliteDispatchJournal(this.db).retainDispatchPatch(claim, receipt); }
   async retainDispatchOutput(claim: DispatchClaim, receipt: ArtifactReceipt) { return new SqliteDispatchJournal(this.db).retainDispatchOutput(claim, receipt); }
   async readDispatch(request: DispatchClaim['request']) { return new SqliteDispatchJournal(this.db).readDispatch(request); }
-  async claimDispatch(claim: DispatchAdmission) { return new SqliteDispatchJournal(this.db, this.profiles).claimDispatch(claim, this.lifecycleTiming.now()); }
+  async claimDispatch(claim: DispatchAdmission) {
+    const lock = this.launchLock;
+    const write = () => new SqliteDispatchJournal(this.db, this.profiles).claimDispatch(claim, this.lifecycleTiming.now(),
+      lock ? () => this.assertRestartLaunch(claim.request.identity) : undefined);
+    return lock ? lock(write) : write();
+  }
   async grantLaunch(input: LaunchRequest) { return new SqliteDispatchJournal(this.db).grantLaunch(input, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }); }
   async finishDispatch(claim: DispatchClaim, terminal: DispatchTerminal, resource?: Parameters<DispatchStore['finishDispatch']>[2]) {
     return new SqliteDispatchJournal(this.db).finishDispatch(claim, terminal, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }, resource);

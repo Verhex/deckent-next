@@ -10,6 +10,34 @@ function evaluated(verdict: 'pass'|'fail'|'unknown') {
   return domain.applyTaskEvaluation(run, run.revision, { schemaVersion: 1, evaluationId: 'e', identity, graphRevision: 1, attemptRevision: 1, criteria: [{ criterionId: 'verified', verdict, evidenceIds: verdict === 'unknown' ? [] : ['proof'] }] }, { now: 10, timeoutMs: 100 }).snapshot;
 }
 it('closes transitive never-run dependencies as skipped in one transition and parks visibly', () => {
+  const reserved = domain.reserveRunTasks(domain.createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, graph, 10, fixtureExecution(graph)), 0, [identity], 10);
+  const attempt = domain.applyAttemptObservation(domain.createAttempt(identity), { protocolVersion: 1, identity, sequence: 1, eventId: 'exit', result: { kind: 'exited', exitCode: 137 } }, 0);
+  const exited = domain.observeRunAttempt(reserved, 1, attempt);
+  const proof = { schemaVersion: 1 as const, identity, turnId: 'turn', callId: 'call', round: 1, index: 0, approvalId: 'old',
+    requestDigest: 'a'.repeat(64), actionDigest: 'b'.repeat(64), operationKey: null, observedAt: 9, cause: 'bridge-deadline' as const, enteredEffect: false as const };
+  const wait = domain.parkWorkerApproval(exited, exited.revision, proof, 'c'.repeat(64), 10, 100);
+  expect(wait.progress.map(t => t.phase)).toEqual(['pending', 'pending', 'pending']);
+  expect(wait.state).toEqual({ kind: 'parked', reason: 'worker-approval-expired', since: 10, deadline: 110 });
+  expect(wait.bindings).toHaveLength(0); expect(wait.previousBindings).toHaveLength(1);
+  expect(() => domain.parkWorkerApproval(wait, wait.revision, proof, 'c'.repeat(64), 11, 100)).toThrow();
+  expect(() => domain.reserveRunTasks(wait, wait.revision, [{ ...identity, attemptId: 'new', generation: 2 }], 109)).toThrow();
+  expect(domain.advanceRunLifecycle(wait, wait.revision, 109, 100)).toEqual(wait);
+  for (const now of [110, 111]) expect(domain.advanceRunLifecycle(wait, wait.revision, now, 100).state).toMatchObject({ reason: 'park-timeout' });
+  expect(domain.requestRunCancellation(wait, wait.revision, { now: 11, timeoutMs: 100 }).workerApprovalWaits).toBeUndefined();
+  expect(domain.closeParkedRun(wait, wait.revision, 11, 100).workerApprovalWaits).toBeUndefined();
+  const parallel = { ...graph, tasks: graph.tasks.map(t => ({ ...t, dependencies: [] })) };
+  const other = { ...identity, taskId: 'b', attemptId: 'other' };
+  const start = domain.reserveRunTasks(domain.createRun({ runId: 'r', scopeId: 's', layoutRevision: 'l' }, parallel, 10, fixtureExecution(parallel)), 0, [identity, other], 10);
+  const a = domain.parkWorkerApproval(domain.observeRunAttempt(start, 1, attempt), 2, proof, 'c'.repeat(64), 10, 100);
+  expect(() => domain.closeParkedRun(a, a.revision, 11, 100)).toThrow();
+  const bExit = domain.applyAttemptObservation(domain.createAttempt(other), { protocolVersion: 1, identity: other, sequence: 1, eventId: 'exit-b', result: { kind: 'exited', exitCode: 1 } }, 0);
+  const b = domain.observeRunAttempt(a, a.revision, bExit);
+  const both = domain.parkWorkerApproval(b, b.revision, { ...proof, identity: other, approvalId: 'second' }, 'd'.repeat(64), 11, 100);
+  expect(domain.nextWorkerApproval(both)?.source.taskId).toBe('a');
+  const remaining = domain.advanceRunLifecycle(both, both.revision, 110, 100);
+  expect(remaining.state).toMatchObject({ reason: 'worker-approval-expired', since: 11, deadline: 111 });
+  expect(remaining.progress.map(t => t.phase)).toEqual(['failed', 'pending', 'pending']);
+  expect(domain.nextWorkerApproval(remaining)?.source.taskId).toBe('b');
   const run = evaluated('fail');
   expect(run.progress.map(t => t.phase)).toEqual(['failed', 'skipped', 'skipped']);
   expect(run.progress.slice(1).every(t => t.skippedReason === 'dependency-failed')).toBe(true);
