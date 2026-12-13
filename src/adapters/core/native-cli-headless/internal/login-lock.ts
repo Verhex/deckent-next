@@ -34,6 +34,7 @@ export async function reserveWorkerLogin(entry: HeadlessEntry, worker: LoginUse,
       try { await held.cleanup(); } finally { releaseGuard(held.lock); }
     }, { markTerminationUnconfirmed: async () => { if (reserved.has(worker)) await held.custody?.markTerminationUnconfirmed?.(); } });
   } catch (error) {
+    if (error instanceof DeckentError && error.code === 'HEADLESS_LOGIN_BUSY' && (error.params?.['holder'] === 'legacy-unverified' || error.params?.['holder'] === 'legacy-process-unverified')) throw error;
     if (error instanceof DeckentError && (error.code === 'HEADLESS_LOGIN_BUSY' || error.code === 'HEADLESS_LOGIN_REQUIRED')) return null;
     throw error;
   }

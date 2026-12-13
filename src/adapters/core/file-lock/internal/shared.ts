@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, basename, join } from 'node:path';
+import { markerBusy } from './marker.js';
 import { withExclusiveFileLock } from './lock.js';
 import { isCodedError, refuseHeadlessDiagnostic as refuse } from '#platform/index.js';
 
@@ -21,7 +22,13 @@ export async function enterSharedFile(path: string, key: string | undefined, bou
   if (!metadata) return null;
   try {
     const existing = await read(path);
-    if (existing !== null && existing !== barrier) return null;
+    // The caller holds the permanent guard. Serialize the first readers here and
+    // replace a proven orphan atomically only when a slot can actually be issued.
+    if (existing !== null && existing !== barrier) {
+      const holder = markerBusy(existing, probeProcessExistence);
+      if (holder === 'legacy-process') return null;
+      if (holder) refuse('HEADLESS_LOGIN_BUSY', { holder });
+    }
     let held = 0;
     const directory = dirname(path), previousWarnings = new Map(warnedTemporary), names = new Set(await readdir(directory));
     for (const [file, identity] of previousWarnings)
@@ -67,7 +74,7 @@ export async function enterSharedFile(path: string, key: string | undefined, bou
     }
     if (!key) return held ? null : { release: async () => {} };
     if (held >= capacity()) return null;
-    if (existing === null) await persist(path, barrier);
+    if (existing !== barrier) await persist(path, barrier);
     let record = slotPrefix + randomUUID();
     await persist(record, JSON.stringify({ schemaVersion: 1, resourceKey: key, pid: process.pid }));
     const owner = await withExclusiveFileLock(record, { ...bounds, signal: undefined, waitMs: 0 });

@@ -219,7 +219,30 @@ it.skipIf(process.platform !== 'linux')('releases kernel custody after the holde
   try {
     await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('lock holder exited before ready'); })]);
     await expect(withHeadlessLoginLock(f.entry, f.configDir, f.stateDir, () => 0, async () => { calls++; })).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_BUSY' });
+    const guard = f.marker + '.guard', inode = fs.statSync(guard).ino;
+    const ledger = join(f.stateDir, 'fixture.db'), entry = nativeCliHeadless(CODEX_FAMILY)!;
+    await mkdir(f.stateDir); await writeFile(ledger, 'fixture');
+    const use = { configDir: f.configDir, stateDir: f.stateDir, resourceKey: 'fixture', family: CODEX_FAMILY, ledger };
+    expect(workerLogin(use, true)?.state).toBe('ready');
+    const reserve = () => reserveWorkerLogin(entry, use, new AbortController().signal);
+    expect(await reserve()).toBeNull();
     const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
+    const release = await reserve();
+    expect(release).toBeTypeOf('function');
+    try {
+      expect(fs.statSync(guard).ino).toBe(inode);
+      expect(JSON.parse(await readFile(f.marker, 'utf8'))).toEqual({ schemaVersion: 3, shared: true });
+    } finally { await release!(); }
+    for (const invalid of ['{broken', JSON.stringify({ schemaVersion: 2, pid: child.pid, token: 'partial' }),
+      JSON.stringify({ schemaVersion: 4, pid: child.pid, atMs: 0, token: 'unknown' })]) {
+      await writeFile(f.marker, invalid);
+      await expect(reserve()).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_BUSY', params: { holder: 'legacy-unverified' } });
+      expect(await readFile(f.marker, 'utf8')).toBe(invalid);
+    }
+    await writeFile(f.marker, JSON.stringify({ pid: process.pid, atMs: 0, token: 'live' }));
+    expect(await reserve()).toBeNull();
+    expect(JSON.parse(await readFile(f.marker, 'utf8')).token).toBe('live');
+    await writeFile(f.marker, JSON.stringify({ schemaVersion: 2, pid: child.pid, atMs: 0, token: 'crashed' }));
     await withHeadlessLoginLock(f.entry, f.configDir, f.stateDir, () => 1, async () => { calls++; });
     expect(calls).toBe(1);
     const record = f.marker + '.use-crashed';
