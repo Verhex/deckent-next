@@ -23,6 +23,14 @@ export const attemptIdentitySchema = z.strictObject({
   runId: identity, taskId: identity, attemptId: identity,
   scopeId: identity, layoutRevision: identity, generation: counter.positive(),
 }).readonly();
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+/** Host evidence only. No preview, model text or executable arguments cross this boundary. */
+export const workerApprovalExpirySchema = z.strictObject({
+  schemaVersion: z.literal(1), identity: attemptIdentitySchema, turnId: identity, callId: z.string().min(1).max(256),
+  round: counter, index: counter, approvalId: identity, requestDigest: digest, actionDigest: digest, operationKey: digest.nullable(),
+  observedAt: counter, cause: z.enum(['request-deadline', 'bridge-deadline', 'admission-expired']), enteredEffect: z.literal(false),
+}).readonly();
+export type WorkerApprovalExpiry = z.infer<typeof workerApprovalExpirySchema>;
 export const attemptObservationSchema = z.strictObject({
   protocolVersion: z.literal(ATTEMPT_PROTOCOL_VERSION),
   identity: attemptIdentitySchema,

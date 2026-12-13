@@ -44,3 +44,11 @@ export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 're
     cancel: `deckent run cancel --scope ${scope} --id ${id}` }, locale));
   return lines.map(line => terminalSafeText(line));
 }
+
+type Wait = NonNullable<RunView['workerApprovalWaits']>[number];
+export function restartWaitText(wait: Wait | undefined, locale: Locale, key = false) {
+  if (wait?.blocked === 'RUN_RESTART_EFFECT_SETTLED') return t('error.RUN_RESTART_EFFECT_SETTLED', {}, locale);
+  if (wait?.blocked === 'RUN_RESTART_EFFECT_UNCERTAIN') return t('error.RUN_RESTART_EFFECT_UNCERTAIN', {}, locale);
+  if (wait?.renewalId) return t('approval.restart.pending', {}, locale);
+  return key ? t('approval.restart.key', {}, locale) : t('approval.restart.wait', {}, locale);
+}

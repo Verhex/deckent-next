@@ -13,7 +13,7 @@ export interface NativeCliWorkerRuntime {
     execution?: NativeAgentExecution }>): Promise<NativeAgentExecution | null>;
   readonly verification?: NativeCliWorkerPorts['verification'];
   readonly driver: NativeCliWorkerPorts['driver'];
-  /** `plan`: the Run's recorded worker ceiling (R9; null: none recorded). */ readonly openTools: (...args: [...Parameters<NativeCliWorkerPorts['openTools']>, plan?: import('#domain/index.js').RunExecutionSnapshot['workerMode'] | null]) => ReturnType<NativeCliWorkerPorts['openTools']>;
+  /** `plan`: the Run's recorded worker ceiling (R9; null: none recorded). */ readonly openTools: (...args: [...Parameters<NativeCliWorkerPorts['openTools']>, plan?: import('#domain/index.js').RunExecutionSnapshot['workerMode'] | null, restarted?: boolean]) => ReturnType<NativeCliWorkerPorts['openTools']>;
   readonly bridgeLimits: NativeCliWorkerPorts['bridgeLimits'];
   readonly checkEnvironment?: NativeCliWorkerPorts['checkEnvironment'];
 }
@@ -51,8 +51,9 @@ export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: stri
       return { state: 'acquired', async release() {} };
     } },
     async openTools(request, binding, signal, context) {
-      await recheck(request, binding, signal); const plan = (await store.loadRun(scopeId, request.identity.runId))?.execution.workerMode ?? null;
-      const tools = await withMcpPrincipal(() => runtime.openTools(request, binding, signal, context, plan));
+      await recheck(request, binding, signal); const run = await store.loadRun(scopeId, request.identity.runId);
+      const restarted = run?.previousBindings?.some(b => b.identity.taskId === request.identity.taskId && b.restartRequired !== undefined) ?? false;
+      const tools = await withMcpPrincipal(() => runtime.openTools(request, binding, signal, context, run?.execution.workerMode ?? null, restarted));
       return { ...tools, terminalFailure: () => tools.terminalFailure?.() ?? null, propose: (...args) => withMcpPrincipal(() => tools.propose(...args)),
         cancel: () => withMcpPrincipal(() => tools.cancel()), revoke: () => withMcpPrincipal(() => tools.revoke()) };
     },

@@ -2,9 +2,9 @@ import { copyFile, mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, it } from 'vitest';
-import { bindCapacityResource, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { DOWNGRADE_TO_V76_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION, bindCapacityResource, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V77_LEDGER_SQL, DOWNGRADE_TO_V76_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 const roots: string[] = [];
 const options = { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' } as const;
@@ -61,7 +61,7 @@ it('migrates malformed JSON in every v75 indexed column unchanged and keeps subs
       expect(after, `${table}.${column}`).toEqual(before);
       write('corrupt-v75', 3);
       expect(f.db.prepare(`SELECT ${column} AS value FROM ${table} WHERE NOT json_valid(${column})`).all().length).toBeGreaterThan(0);
-      expect(f.db.prepare('PRAGMA user_version').get()?.user_version).toBe(77);
+      expect(f.db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION);
       expect(f.db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
       expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { f.db.close(); }
@@ -79,22 +79,46 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
     predecessor.db.exec('BEGIN IMMEDIATE');
     expect(() => migrateLedger(predecessor.db, 'allow')).toThrow('ATTEMPT_STORE_VERSION');
     predecessor.db.exec('ROLLBACK');
-    expect(predecessor.db.prepare('PRAGMA user_version').get()?.user_version).toBe(76);
+    expect(predecessor.db.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_CHECK_DECISION_LEDGER_VERSION);
     expect(rows(predecessor.db)).toEqual(previous);
     predecessor.db.exec('DROP INDEX attempt_resources_agent');
     predecessor.db.exec('BEGIN IMMEDIATE');
-    migrateLedger(predecessor.db, 'allow');
+    const versions: number[] = [WORKER_CHECK_DECISION_LEDGER_VERSION], execute = predecessor.db.exec.bind(predecessor.db);
+    const trace = vi.spyOn(predecessor.db, 'exec').mockImplementation(sql => {
+      execute(sql);
+      const version = Number(predecessor.db.prepare('PRAGMA user_version').get()?.user_version);
+      if (version !== versions.at(-1)) versions.push(version);
+    });
+    try { migrateLedger(predecessor.db, 'allow'); } finally { trace.mockRestore(); }
+    expect(versions).toEqual([WORKER_CHECK_DECISION_LEDGER_VERSION, ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_RESTART_LEDGER_VERSION]);
     predecessor.db.exec('COMMIT');
     const next = rows(predecessor.db);
     expect(next.attempt_resource_receipts).toEqual([]);
     delete next.attempt_resource_receipts;
     expect(next).toEqual(previous);
+    const db = predecessor.db;
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_RESTART_LEDGER_VERSION);
+    db.exec(DOWNGRADE_TO_V77_LEDGER_SQL);
+    db.exec(`INSERT INTO attempt_resource_receipts(scope_id,attempt_id,identity,ended_at_ms,record)
+      SELECT scope_id,attempt_id,'{}',100,'{"retained":true}' FROM dispatches LIMIT 1`);
+    const populated = rows(db);
+    expect(populated.attempt_resource_receipts).toHaveLength(1);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(ATTEMPT_RESOURCE_LEDGER_VERSION);
+    expect(() => migrateLedger(db, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
+    expect(() => db.exec("INSERT INTO approvals VALUES('s','old','worker-restart',NULL,NULL,'digest',1,'{}',1)")).toThrow(/CHECK/);
+    db.exec('BEGIN IMMEDIATE');
+    migrateLedger(db, 'allow');
+    db.exec('COMMIT');
+    expect(rows(db)).toEqual(populated);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_RESTART_LEDGER_VERSION);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    db.exec("INSERT INTO approvals VALUES('s','new','worker-restart',NULL,NULL,'digest',1,'{}',1)");
   } finally { predecessor.db.close(); }
   const f = await fixture(), before = rows(f.db); f.db.close();
-  expect(CURRENT_LEDGER_VERSION).toBe(77);
+  expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-09T00:00:00Z'))!;
-  expect(upgrade).toMatchObject({ from: 74, to: 77 });
+  expect(upgrade).toMatchObject({ from: 74, to: CURRENT_LEDGER_VERSION });
   if (process.platform !== 'win32') expect((await stat(upgrade.backupPath)).mode & 0o777).toBe(0o600);
   let db = openSqliteLedger(f.path, options, 'forbid');
   try {

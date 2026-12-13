@@ -1,3 +1,4 @@
+import { bindWorkerRestart } from './restart.js';
 import { DeckentError, ErrorRegistry, automationMarker, resolveLocale, type ConfigLoadOptions, type IntegrityAuthority } from '#platform/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, openSqliteApprovalStore, openLocalIntegrityAuthority, openSqliteInventoryReader, type SqliteInventoryReader } from '#adapters/index.js';
 import { verifiedPrincipal, RunDecisionApprovalBroker, AuditApplication, DispatchPolicyAuthorization, RunLifecycleApplication, runLifecycleCommandSchema, runProgressionParkCommandSchema, runSafetyHoldOnceSchema, RunPolicyAuthorization, projectRunView, runQuerySchema, type RunQuery } from '#engine/index.js';
@@ -74,11 +75,12 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
               integrity = await openLocalIntegrityAuthority(admitted.layout, admitted.config.approvals.keyFile, true);
             }
             const writer = await openConfiguredLedger(admitted, { migration: 'forbid' });
+            if (control && integrity) bindWorkerRestart(writer, admitted, integrity);
             // The person's accept carries the shown patch digest and its target's ledger file into the transaction, which checks both under the write lock.
             const person = shown && write.action === 'accept' ? { ...write, shownPatch: shown.patch } : write;
-            try { return await writer.commitRunLifecycle(person, audit, undefined, clock, shown ? admitted.ledgerFile : undefined); } finally { writer.close(); }
+            try { return await writer.commitRunLifecycle(person, audit, undefined, clock, shown || control ? admitted.ledgerFile : undefined); } finally { writer.close(); }
           };
-          if (!channel && !recheck) return commit();
+          if (!channel && !recheck && !control) return commit();
           let entered = false;
           return withLayoutPolicyWriteLock(layout, () => { entered = true; return commit(); }).catch((error: unknown) => {
             throw entered || error instanceof DeckentError ? error : ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: error });

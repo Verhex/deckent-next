@@ -22,7 +22,7 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false) {
+async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged') {
   const root = await mkdtemp(join(tmpdir(), 'deckent-configured-evaluation-')); roots.push(root);
   const project = join(root, 'project'); const data = join(root, 'data'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
   const configPath = join(project, '.deckent/config.json'); const registry = fixtureDockerRegistry(['purchase']);
@@ -54,7 +54,26 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   const artifactRoot = await prepareProductDirectory(opened.layout, 'artifacts'); const artifacts = new FileArtifactStore({ root: artifactRoot, maxBytes: 65536 });
   const envelope = { schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' };
   const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(envelope))); await store.retainDispatchOutput(claim, receipt);
-  await store.finishDispatch(claim, { handle: 'fixture-handle', exitCode, interrupted: false }); store.close();
+  let workerApprovalExpiry;
+  if (expiry) {
+    const { openLocalIntegrityAuthority, openSqliteApprovalStore } = await import('#adapters/index.js');
+    const { requestAgentToolApproval, approvalRequestDigest, expireApproval } = await import('#engine/core/approval/index.js');
+    const { loadConfiguredScopeContext } = await import('#composition/core/scoped-request/index.js');
+    const context = await loadConfiguredScopeContext(project, 's', options, 'read');
+    const integrity = await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true);
+    const journal = openSqliteApprovalStore(opened.path, context.config.storage.sqlite);
+    try {
+      const turnId = 'turn', argsDigest = 'e'.repeat(64), now = Date.now();
+      const card = requestAgentToolApproval(journal.store, integrity, { scopeId: 's', requester: actor, policyRevision: 'allow',
+        summary: 'Call', createdAt: now - 100, expiresAt: now - 1, origin: { kind: 'worker-tool-call', identity, turnId, argsDigest, resourceDigest: 'a'.repeat(64) },
+        subject: { kind: 'agent-tool-call', turnId, round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'file', argsDigest } });
+      expireApproval(journal.store, integrity, card);
+      workerApprovalExpiry = { schemaVersion: 1 as const, identity, turnId, callId: 'call', round: 1, index: 0, approvalId: card.request.approvalId,
+        requestDigest: expiry === 'verified' ? approvalRequestDigest(card.request) : '0'.repeat(64), actionDigest: card.request.actionDigest,
+        operationKey: null, cause: 'request-deadline' as const, observedAt: now, enteredEffect: false as const };
+    } finally { journal.close(); }
+  }
+  await store.finishDispatch(claim, { handle: 'fixture-handle', exitCode, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) }); store.close();
   const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
   const snapshot = async () => {
     const current = await openConfiguredAttemptStore(project, options);
@@ -285,6 +304,21 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
   });
   it.each([[0, 'accepted', [0]], [7, 'failed', [0]], [7, 'accepted', [7]]] as const)(
     'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes) => {
+    if (exitCode === 0) {
+      for (const expiry of ['verified', 'forged', undefined] as const) {
+        const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry);
+        const evaluate = () => evaluateConfiguredTask(sample.project, sample.command, sample.options);
+        if (expiry === 'forged') {
+          await expect(evaluate()).rejects.toThrow();
+          expect((await sample.snapshot()).receipt).toBeNull();
+        } else {
+          const first = await evaluate();
+          expect(first.evaluation.run.state).toMatchObject({ reason: expiry ? 'worker-approval-expired' : 'dependency-failed' });
+          expect(first.evaluation.run.tasks[0]!.phase).toBe(expiry ? 'pending' : 'failed');
+          expect((await evaluate()).evaluation.run).toEqual(first.evaluation.run);
+        }
+      }
+    }
     const f = await fixture(exitCode, [...acceptedExitCodes]); const config = JSON.parse(await readFile(f.configPath, 'utf8')); config.admission = null;
     await writeFile(f.configPath, JSON.stringify(config)); clearConfigCache();
     const result = await evaluateConfiguredTask(f.project, f.command, f.options);

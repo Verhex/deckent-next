@@ -40,8 +40,8 @@ export function deriveAcceptanceMetrics(command: string, input: RunSnapshot, pri
   if (payload['action'] === 'apply-task-evaluation') {
     const value = { ...payload }; delete value['action'];
     const commit = taskEvaluationCommitSchema.parse(value), evaluation = taskEvaluationSchema.parse(commit.evaluation);
-    // An R3 stall retry is not an outcome: the task runs again (an exhausted stall is recorded as failed). A quota park is its own row.
-    if (!evaluation.quota && evaluation.stall && run.progress.find(row => row.taskId === evaluation.identity.taskId)?.phase === 'pending') return [];
+    // A retry or an expired worker approval leaves the task pending. A quota park has its own row.
+    if (!evaluation.quota && (evaluation.stall || evaluation.workerApprovalExpiryDigest) && run.progress.find(row => row.taskId === evaluation.identity.taskId)?.phase === 'pending') return [];
     const references = new Map<string, string>();
     if (commit.dispatch.output) references.set('dispatch-output', commit.dispatch.output.digest);
     if (commit.dispatch.patch) references.set('workspace-patch', commit.dispatch.patch.digest);

@@ -1,3 +1,4 @@
+import { encodeCommandProjection } from '#domain/core/command/index.js';
 import { CodedError, persistedString, persistedInteger, clientCommandIdSchema, identitySchema, counterSchema } from '#domain/core/primitives/index.js';
 import { z } from 'zod';
 import { attemptIdentitySchema } from '#domain/core/attempt/index.js';
@@ -35,6 +36,8 @@ export const operationDescriptorSchema = z.strictObject({
   if (value.effectClass === 'read' && value.compensation) context.addIssue({ code: 'custom', message: 'EFFECT_READ_NOT_COMPENSABLE' });
 }).readonly();
 export type OperationDescriptor = z.infer<typeof operationDescriptorSchema>;
+export const encodeEffectBinding = (descriptor: OperationDescriptor, identity: string) =>
+  `effect-binding:1\0${encodeCommandProjection('effect-descriptor', descriptor)}\0${identity}`;
 /** Opaque, adapter-interpreted record address (ERP entity key, Git ref, ...). Never a URL or credential, and never a host path: the one
  * path-shaped address is the Core `workspace-file` target's workspace-relative path, resolved only through its workspace scope. */
 export const effectTargetRefSchema = z.strictObject({ kind: identitySchema, get id() { return persistedString(z.string().min(1).max(512))

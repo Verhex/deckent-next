@@ -85,6 +85,14 @@ arama, kendi geçici alanı ve web okuması kalır. MCP sunucusu ekleme ve ayar 
 olarak kalır. Kayıtlı bir Git entegrasyon hedefine teslim o hedefin kuyruğundan geçer: yayımlama ve
 benimseme dondurulmuş partilerini gösterir ve ayrı onay ister; geri alma ayrıca onaylanan bir işlemdir.
 
+**Süresi dolan işçi onayından sonra yeniden başlatma (beta.2.3).** Kaynak denemenin çalışma
+klasörüyle sınırlı dosya ve kapalı korumalı alan yazıları yeniden başlatmayı durdurmaz.
+Yeni deneme Run tabanından kendi çalışma klasörüyle başlar; önceki denemenin yarım değişiklikleri taşınmaz.
+
+Kapı kaynak denemenin kaydettiği etkileri okur. İşçinin dosya, kabuk ve korumalı alan yazıları denemeye bağlıdır. Klasöre bağı kanıtlanamayan her satır dış etki sayılır. Teslim, entegrasyon, kuyruk, dış araç ve ağ etkileri bugün üretici olarak aktör kimliğiyle (`principal`) kaydedilir ve kapıya görünmez. Yerleşik işçinin araç setinde MCP ve `fetch` yoktur.
+
+Dış etki değişirse mevcut izin geçersiz kılınmaz. Rezervasyon tipli bir retle durur ve izin kendi süresi dolunca sona erer.
+
 İşlemsel SQLite kaydı işleri, ayrılan kaynakları, onayları, etkileri ve makbuzları saklar.
 Mühürlü denetim kayıtları kararları bağlamına bağlar. Kaynak sınırları, iptal, süre sonu ve
 çökme sonrası kurtarma belirsiz işi sessizce silmek yerine kanıtı korur. Yürütme karar veya

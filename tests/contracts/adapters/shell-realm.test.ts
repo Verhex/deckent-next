@@ -87,6 +87,11 @@ describe('shell realm configuration and measured capabilities (S5)', () => {
     const usable = { kind: 'bubblewrap' as const, usable: vi.fn(() => ({ ok: true as const, realm, marker: 'sandbox: bubblewrap', posture, notice: null, containment: 'sandbox' as const })) };
     // REALM-NOTICE: a later provider that wins after one was passed over says so (stream/result notice, card posture), whatever the reason.
     const later = resolveShellRealm('prefer-sandbox', capabilities, [unusable, usable]);
+    const options = { timeoutMs: 1000, extraEnv: [], signal: new AbortController().signal, onOutput: vi.fn(), onResult: vi.fn(), realm: later };
+    expect(new HostShellTarget('/project', { ...options, worker: true }).identity()).toBe('worker-sandbox:/project');
+    expect(new HostShellTarget('/project', { ...options, worker: true, open: true }).identity()).toBe('host-shell:/project');
+    expect(new HostShellTarget('/project', options).identity()).toBe('host-shell:/project');
+    expect(new HostShellTarget('/project', { ...options, worker: true, realm: resolveShellRealm('host', capabilities) }).identity()).toBe('host-shell:/project');
     expect(later).toEqual({ ok: true, realm, marker: 'sandbox: bubblewrap', notice: '[deckent] sandbox: bubblewrap instead of landlock (landlock: no-abi).',
       posture: expect.any(Function), containment: 'sandbox', rejected: [{ kind: 'landlock', reason: 'no-abi' }] });
     expect(later.ok && later.posture(OWNER_APPROVED_STANDART)).toBe('in a bubblewrap sandbox\n[deckent] sandbox: bubblewrap instead of landlock (landlock: no-abi).');

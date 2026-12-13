@@ -84,6 +84,13 @@ setting stay proposals, each on its own card. Delivery to a registered Git integ
 publish and adopt each show their frozen batch and need a separate confirmation, and rollback is its own
 confirmed operation.
 
+**Restart after worker approval expiry (beta.2.3).** File and closed sandbox writes confined
+to the source attempt’s workspace do not block a restart. The new attempt starts in its own workspace from the Run base. Partial edits from the previous attempt do not carry over.
+
+The gate reads effects recorded by the source attempt. Worker file, shell and sandbox writes are bound to that attempt. The gate treats any row it cannot tie to the workspace as external. Delivery, integration, queue, external tool and network effects currently record a `principal` as producer, so the gate cannot see them. The native worker has neither MCP nor `fetch` in its tool set.
+
+A change to an external effect leaves the grant in place. Reservation stops with a typed refusal and the grant expires at its own deadline.
+
 The transactional SQLite ledger stores work, reservations, approvals, effect records and
 receipts. Sealed audit records bind decisions to their context. Resource limits, cancellation,
 expiry and crash recovery preserve evidence instead of silently discarding uncertain work.

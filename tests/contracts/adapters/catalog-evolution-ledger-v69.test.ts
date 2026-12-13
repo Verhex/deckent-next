@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { encodeDeckentJson, type DeckentMetrics, type JsonValue } from '#domain/index.js';
-import { openSqliteLedger, migrateLedger, CURRENT_LEDGER_VERSION, CATALOG_EVOLUTION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, CATALOG_EVOLUTION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteCatalogEvolutionStore, upgradeExistingProductLedger } from '#adapters/index.js';
-import { DOWNGRADE_TO_V76_LEDGER_SQL, DOWNGRADE_TO_V74_LEDGER_SQL, DOWNGRADE_TO_V67_LEDGER_SQL, DOWNGRADE_TO_V68_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { DOWNGRADE_TO_V74_LEDGER_SQL, DOWNGRADE_TO_V67_LEDGER_SQL, DOWNGRADE_TO_V68_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { metric } from '../support/catalog-metrics.js';
 
 // S8-2 (S8-DESIGN §4, §13; lane v69 — v68 is s85's signer step, an empty step on this lane; the lead renumbers at landing): the aggregator pass
@@ -35,17 +35,17 @@ const pass = (position: number, previousPosition = 0) => ({ schemaVersion: 1 as 
   registry: { revision: 'seed', digest: 'e'.repeat(64) }, rowsRead: position, truncated: false, keys: [], skippedKeys: 0 });
 
 it('pins the step: v69 is the catalog evolution pass position (v72, the alpha.56 budget periods, is the current ledger)', () => {
-  expect(CATALOG_EVOLUTION_LEDGER_VERSION).toBe(69); expect(CURRENT_LEDGER_VERSION).toBe(77);
+  expect(CATALOG_EVOLUTION_LEDGER_VERSION).toBe(69); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
 });
 it('backs up a v67 ledger and adds only the empty position table; an older build refuses the result', async () => {
   const f = await ledger(DOWNGRADE_TO_V67_LEDGER_SQL);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgrade = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-23T00:00:00Z'));
-  expect(upgrade).toMatchObject({ from: 67, to: 77 });
+  expect(upgrade).toMatchObject({ from: 67, to: CURRENT_LEDGER_VERSION });
   const backup = new DatabaseSync(upgrade!.backupPath, { readOnly: true }), db = new DatabaseSync(f.path, { readOnly: true });
   try {
     expect(backup.prepare('PRAGMA user_version').get()?.user_version).toBe(67); expect(tables(backup)).toEqual([]);
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(77); expect(tables(db)).toEqual(['catalog_evolution_positions']);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION); expect(tables(db)).toEqual(['catalog_evolution_positions']);
     expect(db.prepare('SELECT count(*) AS n FROM catalog_evolution_positions').get()?.['n']).toBe(0);
   } finally { backup.close(); db.close(); }
 });
@@ -66,8 +66,9 @@ it('the v69 → v67 down steps are exact; negative: an existing position table a
     db.exec('CREATE TABLE catalog_evolution_positions(x)');
     db.exec('BEGIN IMMEDIATE'); expect(() => migrateLedger(db, 'allow')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' })); db.exec('ROLLBACK');
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(68);
-    db.exec(DOWNGRADE_TO_V76_LEDGER_SQL + DOWNGRADE_TO_V67_LEDGER_SQL.slice(DOWNGRADE_TO_V74_LEDGER_SQL.length)); expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(67); migrateLedger(db, 'allow');
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(77); expect(tables(db)).toEqual(['catalog_evolution_positions']);
+    // The first downgrade already removed the v75 indexes and v77 receipts and restored v77 approvals.
+    db.exec(DOWNGRADE_TO_V67_LEDGER_SQL.slice(DOWNGRADE_TO_V74_LEDGER_SQL.length)); expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(67); migrateLedger(db, 'allow');
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION); expect(tables(db)).toEqual(['catalog_evolution_positions']);
   } finally { db.close(); }
 });
 it('reads the scope\'s current rows with their digest and the producer\'s sealed time; superseded rows and other scopes never appear', async () => {

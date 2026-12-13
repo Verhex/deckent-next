@@ -1,4 +1,5 @@
-import { parkRunQuota, recoverStalledTask, applyTaskEvaluation, attemptSnapshotSchema, readWorkerModelPin, parseRun, sameAttemptIdentity, taskEvaluationSchema, TaskEvaluationError, type AttemptIdentity } from '#domain/index.js';
+import { createHash } from 'node:crypto';
+import { parkWorkerApproval, parkRunQuota, recoverStalledTask, applyTaskEvaluation, attemptSnapshotSchema, readWorkerModelPin, parseRun, sameAttemptIdentity, taskEvaluationSchema, TaskEvaluationError, type AttemptIdentity } from '#domain/index.js';
 import { dispatchRecordSchema } from '#engine/core/dispatch/index.js';
 import { assertRunExecution } from '#engine/core/runs/index.js';
 
@@ -45,6 +46,15 @@ export function proposeTaskEvaluationCommit(runInput: unknown, attemptInput: unk
   if (attempt.revision !== evaluation.attemptRevision) stale();
   if ((evaluation.workerExit || evaluation.report) && dispatch.terminal!.exitCode !== 0) notReady();
   if (evaluation.workspaceChange && evaluation.workspaceChange.patchDigest !== dispatch.patch?.digest) stale();
+  const expiry = dispatch.terminal!.workerApprovalExpiry;
+  if (expiry || evaluation.workerApprovalExpiryDigest) {
+    if (!expiry || !sameAttemptIdentity(expiry.identity, evaluation.identity) || dispatch.terminal!.interrupted !== false
+      || dispatch.terminal!.exitCode !== 1 || evaluation.quota || evaluation.stall || evaluation.workerExit || evaluation.report
+      || evaluation.model?.verdict === 'substituted' || evaluation.criteria.some(c => c.verdict !== 'unknown')
+      || createHash('sha256').update(JSON.stringify(expiry)).digest('hex') !== evaluation.workerApprovalExpiryDigest) invalid();
+    const snapshot = parkWorkerApproval(run, expectedRunRevision, expiry, evaluation.workerApprovalExpiryDigest!, timing.now, timing.timeoutMs);
+    return Object.freeze({ snapshot, evaluation, conclusion: 'unknown' as const, attempt: undefined, output: dispatch.output });
+  }
   if (evaluation.quota) {
     if (!pinned || pinned.pin.channelId !== evaluation.quota.channelId || evaluation.model?.verdict === 'substituted' || evaluation.workerExit || dispatch.terminal!.exitCode === 0 || dispatch.terminal!.interrupted !== false
       || !evaluation.evidenceDigests?.includes(evaluation.quota.evidenceDigest)) notReady();

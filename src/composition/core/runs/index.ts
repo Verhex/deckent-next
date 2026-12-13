@@ -20,6 +20,7 @@ export { releaseConfiguredQuota } from './internal/pool-hold.js';
 export { inspectConfiguredWorkerInstructions, changeConfiguredWorkerInstructionTrust } from './internal/worker-instructions.js';
 export { createRecordedCancellationDelivery } from './internal/cancellation-runtime.js';
 
+export { bindWorkerRestart } from './internal/restart.js';
 export { nativeWorkerAdmission, resolveNativeWorkerUse, recheckNativeWorkerUse, assertNativeWorkerReservation, type NativeWorkerUse } from './internal/native-worker.js';
 export { inspectConfiguredNativeInputs, produceConfiguredNativeInputs } from './internal/native-inputs.js';
 

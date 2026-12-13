@@ -1,6 +1,6 @@
 import standingListBounds from './internal/standing-list.json' with { type: 'json' };
 export { agentToolUndo } from './internal/assurance.js';
-export { approvalActionDigest, approvalRequestDigest, sealApproval, verifyApproval, expireApproval } from './internal/integrity.js';
+export { witnessedPersonDecision, approvalActionDigest, approvalRequestDigest, sealApproval, verifyApproval, expireApproval } from './internal/integrity.js';
 export { decidedRefusal, admitDecided, agentToolApprovalLeft, expireDue } from './internal/integrity.js';
 export type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettlement } from './internal/store.js';
 export { ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';

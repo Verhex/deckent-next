@@ -24,6 +24,18 @@ export function observeRunAttemptClosure(input: unknown, expectedRevision: numbe
   const run = result?.kind === 'launch-refused' && result.requirement !== undefined ? withoutCustody(checkedRun(input, expectedRevision), attempt.identity) : checkedRun(input, expectedRevision);
   // REVISE 2693: an uncertain probe (its container not proven gone) keeps the task's slot as an unresolved effect, also on a cancelled Run.
   const uncertain = result?.kind === 'launch-refused' && result.probe !== undefined;
+  if (result?.kind === 'launch-refused' && result.code === 'RUN_RESTART_NOT_LAUNCHED' && !run.cancelRequested) {
+    const binding = run.bindings.find(b => sameAttemptIdentity(b.identity, attempt.identity)), receipt = binding?.restartReceipt;
+    if (!binding || !receipt || binding.observedKind !== null || result.requirement || !run.progress.some(t =>
+      t.taskId === attempt.identity.taskId && t.phase === 'active' && !t.unresolvedEffects)) throw new RunError('RUN_ATTEMPT_CONFLICT');
+    if (now < receipt.deadline) {
+      const wait = { ...receipt, source: attempt.identity, status: 'awaiting-decision', invalidated: 'changed', renewal: undefined, restartGrant: undefined };
+      return reconcileRunLifecycle({ ...run, revision: run.revision + 1, bindings: run.bindings.filter(b => b !== binding),
+        previousBindings: [...run.previousBindings ?? [], { ...binding, observedKind: 'launch-refused', observedRevision: attempt.revision, restartRequired: receipt.proofDigest }],
+        workerApprovalWaits: [...run.workerApprovalWaits ?? [], wait],
+        progress: run.progress.map(t => t.taskId === attempt.identity.taskId ? { ...t, phase: 'pending' } : t) }, now, timeoutMs);
+    }
+  }
   if (result?.kind !== 'launch-refused' || result.requirement === undefined || (run.cancelRequested && !uncertain)) return reconcileRunLifecycle(projectRunAttempt(run, expectedRevision, attempt, true), now, timeoutMs);
   const task = run.progress.find(row => row.taskId === attempt.identity.taskId), binding = run.bindings.find(row => sameAttemptIdentity(row.identity, attempt.identity));
   if (!task || !binding || binding.observedKind !== null || task.phase !== 'active' || task.unresolvedEffects || run.state.kind === 'terminal') throw new RunError('RUN_ATTEMPT_CONFLICT');

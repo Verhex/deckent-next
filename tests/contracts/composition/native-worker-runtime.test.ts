@@ -79,7 +79,22 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     expect(await contested.capacity.acquire(request, frozen, signal)).toEqual({ state: 'waiting' });
     const slot = await ports.capacity.acquire(request, frozen, signal); expect(slot.state).toBe('acquired');
     await ports.openTools(request, frozen, signal, { inputs: [] }); expect(runtime.openTools).toHaveBeenCalledOnce();
-    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling);
+    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, false);
+    store.loadRun.mockResolvedValueOnce(run).mockResolvedValueOnce({ ...run, previousBindings: [{ identity, restartRequired: 'a'.repeat(64) }] } as typeof run);
+    await ports.openTools(request, frozen, signal, { inputs: [] });
+    expect(runtime.openTools).toHaveBeenLastCalledWith(request, frozen, signal, { inputs: [] }, ceiling, true);
+    const restarted = { ...run, bindings: [{ identity, restartReceipt: { renewal: { expiresAt: 1 } } }] };
+    const granted = { launch: 'granted', owner: 'owner', request } as never;
+    store.loadRun.mockResolvedValueOnce(restarted);
+    store.loadBoundDispatch.mockResolvedValueOnce(granted);
+    await ports.recheck(request, frozen, signal);
+    for (const worker of [run, restarted]) {
+      store.loadRun.mockResolvedValueOnce({ ...worker, state: { kind: 'parked' } });
+      store.loadBoundDispatch.mockResolvedValueOnce(granted);
+      await expect(ports.recheck(request, frozen, signal)).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
+    }
+    store.loadRun.mockResolvedValueOnce({ ...run, state: { kind: 'parked' } });
+    await expect(ports.recheck(request, frozen, signal)).rejects.toMatchObject({ code: 'DISPATCH_FENCED' });
     if (slot.state === 'acquired') await slot.release();
     resourceState.resources[0]!.occupancy.execution = resource.capacity.executionSlots + 1;
     expect(await ports.capacity.acquire(request, frozen, signal)).toEqual({ state: 'waiting' });
@@ -89,7 +104,7 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
     // Withdrawing the MCP actor's v19 model rule (what `policy upgrade --rollback` removes) stops every later spawn and tool session.
     policy.grants = policy.grants.filter(row => row.id !== FIRST_RUN_UPGRADE_RULE_IDS.mcpModelInvocation);
     await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 }); clearConfigCache();
-    await expect(ports.openTools(request, frozen, signal, {})).rejects.toBeTruthy(); expect(runtime.openTools).toHaveBeenCalledOnce(); expect(runtime.driver).not.toHaveBeenCalled();
+    await expect(ports.openTools(request, frozen, signal, {})).rejects.toBeTruthy(); expect(runtime.openTools).toHaveBeenCalledTimes(2); expect(runtime.driver).not.toHaveBeenCalled();
     await expect(ports.prepare!(frozen)).rejects.toBeTruthy(); expect(runtime.prepare).toHaveBeenCalledOnce();
     // KG6 OQ1: the guard that passed before the change and the execute recheck after it each read a fresh snapshot, as does every readiness point.
     for (const point of [() => ports.recheck(request, frozen, signal), () => recheckNativeWorkerUse(f.project, 's', frozen, f.options), () => ports.readiness(frozen), () => ports.readinessPoint!(frozen), () => ports.f08(frozen)])

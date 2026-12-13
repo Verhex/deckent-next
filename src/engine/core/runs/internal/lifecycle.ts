@@ -129,7 +129,7 @@ export class RunLifecycleApplication {
       run = receipt.snapshot;
     }
     const now = this.now();
-    if (!(run.state.kind === 'parked' && run.state.deadline <= now) && !run.progress.some(task => task.decision && task.decision.deadline <= now)) return receipt;
+    if (!(run.state.kind === 'parked' && run.state.deadline <= now) && !(run.progress.some(task => task.decision && task.decision.deadline <= now) || run.workerApprovalWaits?.some(w => w.deadline <= now || w.renewal && (w.renewal.expiresAt <= now || !w.restartGrant && w.renewal.revision !== run.revision)))) return receipt;
     // Only due Run/task expiry uses the same terminal write authority as operator close.
     await this.runAuthorization.authorize('cancel', query, principal);
     return this.store.commitRunLifecycle({ ...query, commandId: randomUUID(), expectedRevision: run.revision, action: 'expire', actor,
@@ -210,7 +210,7 @@ export class RunLifecycleApplication {
         // Check the same transition before write admission. The ledger rechecks current state and revision.
         proposeRunLifecycleWrite(run, write, true);
       }
-      const recheck = (control || acceptsUncheckedWork(run, command)) && this.decisions ? async (policy: Policy) => { // 266: an unchecked accept re-reads floor and witness
+      const recheck = (control || command.action === 'resume' && run.workerApprovalWaits?.length || acceptsUncheckedWork(run, command)) && this.decisions ? async (policy: Policy) => { // 266: an unchecked accept re-reads floor and witness
         try { decision = await this.decisions!.authorize(command, principal, run, undefined, policy); }
         catch (error) {
           if (error instanceof PolicyAuthorizationError || error instanceof RunLifecycleError && error.code === 'TASK_DECISION_HUMAN_REQUIRED')
@@ -231,7 +231,7 @@ export class RunLifecycleApplication {
       }, recheck, () => counterSchema.parse(this.now())); // a decision's or control's time: read by the ledger at the write
     } catch (error) {
       if (control && (error instanceof RunLifecycleError && ['RUN_NOT_FOUND', 'RUN_HOLD_PERSON_REQUIRED', 'TASK_DECISION_HUMAN_REQUIRED'].includes(error.code)
-        || error instanceof RunError && ['RUN_REVISION_CONFLICT', 'RUN_PARKED', 'RUN_TERMINAL', 'RUN_NOT_PARKED', 'RUN_DECISION_NOT_READY'].includes(error.code)
+        || error instanceof RunError && ['RUN_REVISION_CONFLICT', 'RUN_PARKED', 'RUN_TERMINAL', 'RUN_NOT_PARKED', 'RUN_DECISION_NOT_READY', 'RUN_RESTART_EFFECT_SETTLED', 'RUN_RESTART_EFFECT_UNCERTAIN'].includes(error.code)
         || error instanceof RunStoreError && ['RUN_STORE_CONFLICT', 'RUN_COMMAND_CONFLICT'].includes(error.code)
         || error instanceof PolicyAuthorizationError && error.code === 'POLICY_APPROVAL_UNSUPPORTED'
         || error instanceof DeckentError && ['CONFIG_WRITE_LOCKED', 'CONFIG_READ_IO_HOLD', 'CONFIG_CONCURRENT_REVISION_HOLD'].includes(error.code))) {

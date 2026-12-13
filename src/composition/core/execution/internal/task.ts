@@ -3,14 +3,14 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path'; import { constants } from 'node:fs'; import { open } from 'node:fs/promises';
 import { prepareProductDirectory, productResourcePath, ErrorRegistry, getConfigKnownSecrets, jsonRecordDirectory, pathsShareTree, relativeInside, resolveLocale, t, type ConfigLoadOptions, type ProductLayout, type ProductResource } from '#platform/index.js';
-import { attemptIdentitySchema, environmentRequirementsSchema, type AttemptIdentity } from '#domain/index.js';
+import { RunError, attemptIdentitySchema, environmentRequirementsSchema, type AttemptIdentity } from '#domain/index.js';
 import { DockerSupervisor, GitWorkspaceBroker, GitRunWorkspaceProvider, FileArtifactStore, HubArtifactCache, openSqliteHubClientStore, openSqliteAttemptStore, resolveGitWorkTarget,
   resolveDockerTaskProfile, resolveDockerReadOnlyMounts, readLocalNativeCredential, openNativeConnection, openSealedNativeInput, scanWorkerTree, workerTreeViews, openSqliteAuditStore, openLocalIntegrityAuthority,
   gitQueueCandidateSource, captureWorkingTreeBase, workerTreeDenied, applyAcceptedPredecessorPatches, assertSiwcWorkerLaunchable, SiwcWorkerSupervisor, siwcWorkerTurn, openWorkerEventSink, selectWorkTarget, closeAndSealAttemptWorkerEvents, recordUnreachedWorkerEventSeal, nativeCodingEnvironmentProbes, nativeProjectionDispatch, nativeDockerSubscriptionRefusal, type WorkerEventSealing } from '#adapters/index.js';
 import { assertAttemptPackageInput, reopenAttemptPackage, scanPackageSecrets, type PackageSecretSnapshot, verifiedPrincipal, authenticate, selectedHubSkillFiles, AuditApplication, enforceAdmittedWorkerTreeGate, DispatchApplication, DispatchPolicyAuthorization, RunWorkspaceAcquisitionApplication, TaskStartApplication,
   RunStoreError, DispatchError, DispatchPreparationGuard, HandoffError, recordHandoffRefusal, recordAttemptClosure, classifyLaunchRefusal, prepareOpenedTaskStart as prepareTaskStart, withheldBaseStart, withheldBaseEvent, workingTreeSource, WORKER_TREE_SHOWN_PATHS, recordAttemptHandoffStart, workTargetAttemptAuthorization, assertTaskEnvironment, environmentProbeRegistry } from '#engine/index.js';
-import { contextPolicySource } from '#composition/core/policy/index.js';
-import { parkConfiguredRunProgression } from '#composition/core/runs/index.js';
+import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
+import { bindWorkerRestart, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
 import { configuredWorkerPackagePorts } from '#composition/core/workspace-patch/index.js';
 import { loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -52,7 +52,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       now: Date.now, record: audit, parked: async commandId => !!await store.loadRunReceipt(identity.scopeId, commandId), loadRun: () => store.loadRun(identity.scopeId, identity.runId), park: command => parkConfiguredRunProgression(projectRoot, command, options) });
     const store = await openSqliteAttemptStore(await path(), config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, 'forbid', {
       validate: validateExecutionSupervisorProfile });
-    // Set immediately before the dispatch application may claim; a refusal after this point is never a pre-launch refusal.
+    // Set immediately before the dispatch application may claim; only the restart check inside claim can still prove a pre-launch refusal.
     let dispatching = false, kept = false;
     // REVISE 2695: set while the ledger holds this attempt's probe custody that no closure below may transition (only its proven end releases it).
     let custody = false;
@@ -74,6 +74,12 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const dependencies = native?.dependencies;
       if (dependencies) await assertAttemptPackageInput(dependencies, run, identity, (scopeId, commandId) => store.loadRunReceipt(scopeId, commandId));
       const packagePorts = configuredWorkerPackagePorts(projectRoot, options, firstUse);
+      const consumed = run.bindings.find(b => b.identity.attemptId === identity.attemptId)?.restartReceipt;
+      if (consumed) store.setRestartLaunchLock(work => withLayoutPolicyWriteLock(layout, async () => {
+        const fresh = await loadConfiguredScopeContext(projectRoot, identity.scopeId, { ...options, force: true }, 'read');
+        bindWorkerRestart(store, fresh, await openLocalIntegrityAuthority(fresh.layout, fresh.config.approvals.keyFile));
+        return work();
+      }));
       const configuredPorts = options.nativeCliWorker?.ports ?? (options.nativeCliWorker?.runtime
         ? createConfiguredNativeCliWorkerPorts(projectRoot, identity.scopeId, store, options, options.nativeCliWorker.runtime) : undefined);
       let scannedPackages: PackageSecretSnapshot | undefined;
@@ -171,7 +177,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
               const watched = (async () => {
                 try {
                   while (!probeSignal.aborted) {
-                    if (!await nativeCliWorkerFence(store, identity)) { stop.abort(); return; }
+                    if (!await nativeCliWorkerFence(store, identity, consumed)) { stop.abort(); return; }
                     await wait(config.runRuntime.pollIntervalMs, undefined, { signal: probeSignal });
                   }
                 } catch (error) { if (!probeSignal.aborted) stop.abort(error); }
@@ -200,7 +206,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
                 ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,
               toolContext: { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}) },
-              fence: () => nativeCliWorkerFence(store, identity)
+              fence: () => nativeCliWorkerFence(store, identity, consumed)
             }, signal);
             if (prepared.state !== 'ready') { await release(); return { reason: prepared.reason }; }
             worker = prepared;
@@ -299,7 +305,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
     } catch (error) {
       const actor = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
       if (error instanceof HandoffError) await recordHandoffRefusal(store, identity, error, actor);
-      else if (!dispatching && !custody) {
+      else if ((!dispatching || error instanceof RunError && error.code === 'RUN_RESTART_NOT_LAUNCHED') && !custody) {
         // A permanent refusal before any dispatch claim closes the attempt once (no launch, no effect); transient ones keep the turn's backoff and (D-05) the
         // breaker record, so a process that dies after the refusal is counted at the next start in another instance (a same-instance retry counts nothing).
         const refusal = classifyLaunchRefusal(error); kept = refusal.disposition === 'transient';

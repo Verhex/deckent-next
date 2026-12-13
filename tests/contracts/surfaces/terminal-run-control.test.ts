@@ -40,6 +40,13 @@ const squeeze = (text: string) => text.replace(/[│┃\s]+/gu, '');
 
 describe('Runs window control keys', () => {
   it('lists the runs with a selection and offers only the keys each state allows; k shows the retained patch before the accept question and accepts the shown attempt', async () => {
+    const expired = view(RUNNING, { kind: 'parked', reason: 'worker-approval-expired', since: 1, deadline: 200 }, 'Approval');
+    const wait = { taskId: 'task-id', attemptId: 'old', approvalId: 'expired', since: 1, deadline: 200, status: 'awaiting-decision' as const };
+    expect(runControlActions({ ...expired, workerApprovalWaits: [wait] })).toEqual(['hold', 'resume', 'close']);
+    expect(runControlActions({ ...expired, workerApprovalWaits: [{ ...wait, renewalId: 'pending' }] })).toEqual(['hold', 'close']);
+    for (const blocked of ['RUN_RESTART_EFFECT_SETTLED', 'RUN_RESTART_EFFECT_UNCERTAIN'] as const)
+      expect(runControlActions({ ...expired, workerApprovalWaits: [{ ...wait, blocked }] })).toEqual(['hold', 'close']);
+    expect(runControlActions({ ...expired, cancellationRequested: true, workerApprovalWaits: [wait] })).toEqual([]);
     const h = await open(ports(vi.fn()));
     expect(h.stdout.frame).toMatch(/› Fix checkout \[running\]/u);
     expect(h.stdout.frame).toContain(`${EN.runControl!.hints} · ${EN.runControl!.keyHold}`); expect(h.stdout.frame).not.toContain(EN.runControl!.keyResume);

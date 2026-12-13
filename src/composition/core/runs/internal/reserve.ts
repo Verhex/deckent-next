@@ -1,15 +1,17 @@
+import { bindWorkerRestart } from './restart.js';
 import { randomUUID } from 'node:crypto';
 import { SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { openSqliteApprovalStore, openLocalIntegrityAuthority, selectWorkTarget } from '#adapters/index.js';
 import { verifiedPrincipal, assertApprovalPolicyCurrent, TaskApprovalAdmission, authenticate, policyGatesTaskAdmission, executionResourceAuthorization, RunPolicyAuthorization, RunReservationApplication, runReservationCommandSchema, type RunReservationCommand } from '#engine/index.js';
-import { contextPolicySource } from '#composition/core/policy/index.js';
+import { withLayoutPolicyWriteLock, contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 export async function reserveConfiguredRunTasks(projectRoot: string, input: RunReservationCommand, options: ConfigLoadOptions = {}, attemptId: (taskId: string) => string = () => randomUUID(),
   firstUse: FirstUse = 'create') {
   try {
     const command = runReservationCommandSchema.parse(input);
-    const { config, layout, principal, path, document } = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write', undefined, undefined, firstUse);
+    const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write', undefined, undefined, firstUse);
+    const { config, layout, principal, path, document } = context;
     const verifier = verifiedPrincipal(principal);
     const source = contextPolicySource({ layout, config });
     const pinnedSource = contextPolicySource({ layout, config }, async () => assertApprovalPolicyCurrent(document, await source.load()));
@@ -30,7 +32,12 @@ export async function reserveConfiguredRunTasks(projectRoot: string, input: RunR
       const clock = new SystemTrustedClock();
       const application = new RunReservationApplication(store, verifier, authorization, poolAuthorization,
         { now: () => clock.sample().wallMs, attemptId }, admission);
-      return Object.freeze({ schemaVersion: 1 as const, layout, reservation: await application.reserve(command) });
+      const restart = (await store.loadRun(command.scopeId, command.runId))?.workerApprovalWaits?.length;
+      const reservation = restart ? await withLayoutPolicyWriteLock(layout, async () => {
+        bindWorkerRestart(store, { ...context, document: await source.load() }, await openLocalIntegrityAuthority(layout, config.approvals.keyFile));
+        return application.reserve(command);
+      }) : await application.reserve(command);
+      return Object.freeze({ schemaVersion: 1 as const, layout, reservation });
     } finally { approvalJournal?.close(); store.close(); }
   } catch (error) { throw queryFailure(error); }
 }

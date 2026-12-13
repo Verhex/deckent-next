@@ -1,4 +1,4 @@
-import { migrateCapacityResources, migrateLedgerIndexes } from '#adapters/core/sqlite-ledger-migrations/index.js';
+import { migrateCapacityResources, migrateWorkerRestartApprovals, migrateLedgerIndexes } from '#adapters/core/sqlite-ledger-migrations/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { migrateProviderSpendPeriods, migrateAdoptionVerification, migrateAuditCheckpoints, migrateAuditEvents, migrateDecisionPort, migrateEffectProducerIndex, migrateExecutionPoolHolds, migrateImmediateEligibility, migrateMeasuredTariffSpend, migrateModelAllocationCheckpoints, migrateModelCatalog, migrateModelInvocationContents, migrateModelInvocationControl, migrateModelInvocationEvidence, migrateModelInvocationPurge, migratePoolCapacity, migrateProviderReportedSpend, migrateProviderSpend, migrateQuotaWaits, migrateRunCreateApprovals, migrateRunParking, migrateScopeRegistry, requireLedgerV5Custody, requireLedgerV6ProfileCompatibility, requireLedgerV8ExecutionRegistry } from '#adapters/core/sqlite-ledger-migrations/index.js';
 import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/index.js';
@@ -22,7 +22,8 @@ export const LOOKUP_INDEX_LEDGER_VERSION = 75;
 // ledger) from reading the new vocabulary. Downgrade = restore the pre-switch backup.
 export const WORKER_CHECK_DECISION_LEDGER_VERSION = 76;
 export const ATTEMPT_RESOURCE_LEDGER_VERSION = 77;
-export const CURRENT_LEDGER_VERSION = ATTEMPT_RESOURCE_LEDGER_VERSION;
+export const WORKER_RESTART_LEDGER_VERSION = 78;
+export const CURRENT_LEDGER_VERSION = WORKER_RESTART_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -425,7 +426,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
   // Older custody validators inspect the current Run shape. Prove and convert old eligibility
   // before those validators, inside the same transaction; never skip their independent checks.
   if (version >= 3 && version < IMMEDIATE_ELIGIBILITY_LEDGER_VERSION) migrateImmediateEligibility(db);
-  const codeSteps: Readonly<Record<number, () => void>> = { [LOOKUP_INDEX_LEDGER_VERSION]: () => migrateLedgerIndexes(db), [CAPACITY_RESOURCE_LEDGER_VERSION]: () => migrateCapacityResources(db), [PROVIDER_SPEND_PERIOD_LEDGER_VERSION]: () => migrateProviderSpendPeriods(db), 5: () => requireLedgerV5Custody(db), 6: () => requireLedgerV6ProfileCompatibility(db, profiles),
+  const codeSteps: Readonly<Record<number, () => void>> = { [WORKER_RESTART_LEDGER_VERSION]: () => migrateWorkerRestartApprovals(db), [LOOKUP_INDEX_LEDGER_VERSION]: () => migrateLedgerIndexes(db), [CAPACITY_RESOURCE_LEDGER_VERSION]: () => migrateCapacityResources(db), [PROVIDER_SPEND_PERIOD_LEDGER_VERSION]: () => migrateProviderSpendPeriods(db), 5: () => requireLedgerV5Custody(db), 6: () => requireLedgerV6ProfileCompatibility(db, profiles),
     8: () => requireLedgerV8ExecutionRegistry(db), 15: () => migrateModelInvocationEvidence(db), 16: () => migrateModelInvocationContents(db),
     17: () => migrateModelInvocationPurge(db), 18: () => migrateModelInvocationControl(db), 19: () => migrateModelAllocationCheckpoints(db),
     20: () => migrateProviderSpend(db), 21: () => migrateProviderReportedSpend(db), [SCOPE_REGISTRY_LEDGER_VERSION]: () => migrateScopeRegistry(db, companyId),
@@ -434,6 +435,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
     [RUN_PARKING_LEDGER_VERSION]: () => migrateRunParking(db), [DECISION_PORT_LEDGER_VERSION]: () => migrateDecisionPort(db),
     [POOL_CAPACITY_LEDGER_VERSION]: () => migratePoolCapacity(db), 49: () => migrateMeasuredTariffSpend(db),
     [EFFECT_PRODUCER_LEDGER_VERSION]: () => migrateEffectProducerIndex(db) };
+  if (Object.keys(codeSteps).some(key => Object.hasOwn(migrations, key))) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
   for (let next = version + 1; next <= CURRENT_LEDGER_VERSION; next++) {
     if (next === 52) { migrateRunCreateApprovals(db); continue; }
     // Code-owned steps: each runs, then the version is recorded, in this one transaction.

@@ -230,6 +230,27 @@ it('K12: each tool admission rechecks the fence and lease; a later denial is nev
   expect(await p.supervisor.execute(request)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, interrupted: true });
   expect(f.tools.propose).toHaveBeenCalledTimes(1); expect(f.tools.propose).toHaveBeenCalledWith(call, expect.anything(), expect.any(AbortSignal));
   expect(f.ports.recheck).toHaveBeenCalledTimes(4); await p.supervisor.release(request);
+  const restarted = fixture(), next = { ...request, identity: { ...request.identity, generation: 2, attemptId: 'replacement' } };
+  const receipt = { renewal: { expiresAt: Date.now() - 1 } } as NonNullable<import('#domain/index.js').RunSnapshot['bindings'][number]['restartReceipt']>;
+  const bindings = [{ identity: next.identity, observedRevision: null, observedKind: null, restartReceipt: receipt }];
+  const reader: NativeCliWorkerFenceReader = {
+    loadRun: async () => ({ state: { kind: 'running' }, bindings, cancelRequested: false }),
+    load: async () => ({ identity: next.identity, cancelRequested: false }), loadRunReceipt: async () => null,
+    loadBoundDispatch: async () => ({ launch: 'granted', owner: 'worker', request: next } as never),
+  };
+  restarted.fence.mockImplementation(() => nativeCliWorkerFence(reader, next.identity, receipt));
+  restarted.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run() {
+    const propose = (id: string) => input.tools.propose({ ...call, id }, { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, new AbortController().signal);
+    await propose('after-expiry');
+    reader.loadRun = async () => ({ state: { kind: 'parked', reason: 'operator-hold', note: 'hold', since: 20, deadline: 100 }, bindings, cancelRequested: false });
+    await expect(propose('after-park')).rejects.toThrow('SUPERVISOR_CANCELLED');
+    return { termination: 'confirmed', status: 'completed', text: JSON.stringify(report) };
+  } });
+  const live = await prepared(restarted, undefined, { request: next });
+  expect(await live.supervisor.execute(next)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, interrupted: true });
+  expect(restarted.tools.propose).toHaveBeenCalledOnce();
+  expect(restarted.tools.revoke).toHaveBeenCalledOnce();
+  await live.supervisor.release(next);
   const withdrawn = fixture();
   withdrawn.ports.driver = vi.fn(async input => ({ tools: input.tools, close: async () => {}, async run() {
     withdrawn.ports.recheck = async () => { throw new Error('lease-revoked'); };

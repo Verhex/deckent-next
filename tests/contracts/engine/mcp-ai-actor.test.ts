@@ -53,7 +53,7 @@ async function fixture(snapshot: RunSnapshot, grants: unknown[] = [], person = a
   const sessions = { async verifySession() { return { principal: person, session }; }, async isSessionActive() { return true; }, async revoke() {} };
   const approvalApp = new ApprovalApplication(approvals.store, verifier, sessions, source, integrity, { sample: () => ({ wallMs: now, monotonicMs: now }) },
     'local-sdk', 20, undefined, undefined, { interactive: async () => witness });
-  return { lifecycle, approvals, approvalApp, audits, store, source, broker, integrity,
+  return { path, lifecycle, approvals, approvalApp, audits, store, source, broker, integrity,
     witness(value: boolean) { witness = value; }, time(value: number) { now = value; }, policy(value: typeof policy) { policy = value; } };
 }
 
@@ -99,6 +99,8 @@ it('the explicit resume cell resumes an environment park as an ai-policy decisio
 });
 it('explicit resume cell permits the step and records ai-policy; revocation denies replay', async () => {
   const run = parkRunProgression(baseRun(), 0, 'PROGRESSION_FAILED', 10, 1000), f = await fixture(run, [grant('run-decision', ['resume'])]);
+  await workerRestartRequest(false);
+  await workerRestartRequest(true);
   const resumed = await f.lifecycle.execute(command('resume', run.revision));
   expect(resumed.snapshot.state.kind).toBe('running');
   expect(f.audits[0]).toMatchObject({ subject: { action: 'resume', deciderClass: 'ai-policy', decisionRuleId: 'run-decision-resume-ai' } });
@@ -271,3 +273,49 @@ it('AI never records a session standing approval (self-widening), even with an a
   await expect(f.approvalApp.decide({ schemaVersion: 1, scopeId: 's', approvalId: record.request.approvalId, commandId: 'standing', expectedRevision: 0,
     decision: 'allow', standing: 'session', reason: 'remember' })).rejects.toMatchObject({ code: 'AI_AUTHORITY_NON_DELEGABLE' });
 });
+
+async function workerRestartRequest(delegated: boolean) {
+  const { parkWorkerApproval, workerApprovalExpirySchema } = await import('#domain/index.js');
+  const { WorkerRestartAuthority, dispatchRecordSchema } = await import('#engine/index.js');
+  const { approvalRequestDigest, expireApproval } = await import('#engine/core/approval/index.js');
+  const { SqliteApprovalStore } = await import('#adapters/index.js');
+  const run = baseRun(), identity = { ...run.identity, taskId: 't', attemptId: 'old', generation: 1 };
+  const f = await fixture(run, delegated ? [grant('run-decision', ['resume'])] : []);
+  const argsDigest = sha256('args'), turnId = 'turn', requester = { id: ai.id, issuer: ai.issuer, subject: ai.subject };
+  const old = requestAgentToolApproval(f.approvals.store, f.integrity, { scopeId: 's', requester, policyRevision: 'p',
+    summary: 'Call', createdAt: 1, expiresAt: 10, origin: { kind: 'worker-tool-call', identity, turnId, argsDigest, resourceDigest: sha256('file') },
+    subject: { kind: 'agent-tool-call', turnId, round: 1, index: 0, tool: 'write_file', toolVersion: 1, resource: 'file', argsDigest } });
+  expireApproval(f.approvals.store, f.integrity, old);
+  const proof = workerApprovalExpirySchema.parse({ schemaVersion: 1, identity, turnId, callId: 'call', round: 1, index: 0,
+    approvalId: old.request.approvalId, requestDigest: approvalRequestDigest(old.request), actionDigest: old.request.actionDigest,
+    operationKey: null, cause: 'request-deadline', observedAt: 11, enteredEffect: false });
+  const waiting = parkWorkerApproval({ ...run, progress: [{ ...run.progress[0], phase: 'evaluating' }],
+    bindings: [{ identity, observedRevision: 1, observedKind: 'exited' }] }, 0, proof, sha256(JSON.stringify(proof)), 12, 1000);
+  const dispatch = dispatchRecordSchema.parse({ schemaVersion: 2, owner: 'worker-owner', launch: 'granted',
+    profile: { schemaVersion: 1, adapterId: 'test', adapterVersion: 1, parameters: {} },
+    request: { protocolVersion: 1, identity, workspace: tmpdir(), argv: ['fixture-command'] },
+    grant: { generation: 1, grantedAt: 1, principal: requester },
+    terminal: { handle: 'handle', exitCode: 1, interrupted: false, workerApprovalExpiry: proof },
+    output: { schemaVersion: 1, scopeId: 's', digest: argsDigest, byteLength: 10 } });
+  const db = new DatabaseSync(f.path);
+  try {
+    db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run('s', identity.attemptId, JSON.stringify(dispatch));
+    db.prepare('UPDATE runs SET revision=?,snapshot=?').run(waiting.revision, JSON.stringify(waiting));
+    const authority = new WorkerRestartAuthority(f.integrity, { document: await f.source.load(), companyId: 'company',
+      location: ['project'], ttl: 500, timeout: 1000, summary: () => 'New attempt' });
+    f.store.setWorkerRestart({ source: () => {}, check: () => false, open: (connection, snapshot, expiry, evidence, write) =>
+      authority.open(new SqliteApprovalStore(connection), snapshot, expiry, evidence, write.actor, write.now) });
+    const resume = f.lifecycle.execute(command('resume', waiting.revision));
+    if (!delegated) await expect(resume).rejects.toMatchObject({ code: 'TASK_DECISION_HUMAN_REQUIRED' });
+    else {
+      const { snapshot } = await resume;
+      expect(snapshot.state.kind).toBe('parked');
+      const approvalId = snapshot.workerApprovalWaits![0]!.renewal!.approvalId;
+      for (const decision of ['allow', 'deny']) await expect(f.approvalApp.decide({ schemaVersion: 1, scopeId: 's', approvalId,
+        commandId: 'forbidden-' + decision, expectedRevision: 0, decision, reason: 'reviewed' })).rejects.toMatchObject({ code: 'AI_AUTHORITY_NON_DELEGABLE' });
+      expect(f.approvals.store.load('s', approvalId)?.status).toBe('pending');
+    }
+    expect(db.prepare("SELECT count(*) n FROM approvals WHERE subject_kind='worker-restart'").get()?.n).toBe(delegated ? 1 : 0);
+    expect(db.prepare('SELECT count(*) n FROM attempts').get()?.n).toBe(0);
+  } finally { db.close(); }
+}

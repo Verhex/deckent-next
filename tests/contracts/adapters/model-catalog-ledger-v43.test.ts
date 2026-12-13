@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CURRENT_LEDGER_VERSION, MODEL_CATALOG_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, MODEL_CATALOG_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteModelCatalogReader, openSqliteModelCatalogStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { createHash } from 'node:crypto';
 import { encodeModelBindingDefinition, parseModelCatalogCommand, parseProviderCatalog, parseProviderCatalogDocument } from '#domain/index.js';
@@ -33,7 +33,7 @@ const channel = 'claude-cli-subscription';
 
 describe.skipIf(process.platform === 'win32')('ledger v43 model catalog', () => {
   it('upgrades a v42 ledger losslessly: 0600 backup at v42, every existing table byte-equal, four empty catalog tables', async () => {
-    expect(CURRENT_LEDGER_VERSION).toBe(77); expect(MODEL_CATALOG_LEDGER_VERSION).toBe(43); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
+    expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(MODEL_CATALOG_LEDGER_VERSION).toBe(43); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
     const { root, path } = await ledger(); const backups = join(root, 'backups'); await mkdir(backups, { mode: 0o700 });
     const db = new DatabaseSync(path); db.exec(DOWNGRADE_TO_V42_LEDGER_SQL);
     // An existing chat activation row and receipt must survive untouched.

@@ -48,6 +48,8 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
   readonly standing?: { readonly memory: SessionStanding; readonly session: string };
   /** MODES-3: the turn was launched in full access (admitted and audited by the turn); every decision asks the company grant again. */
   readonly fullAccess?: boolean; /** R4a: the person who started a native turn; the AI actor follows their mode. */ readonly person?: VerifiedPrincipal; /** R9: a Run worker's call and its plan ceiling. */ readonly origin?: AgentToolCallRequest['origin'];
+  /** No stable equivalence proof across worker generations. Gate every possible effect again. */
+  readonly requireFreshApproval?: boolean;
   readonly attempt?: Parameters<typeof createRefusalAudit>[0]['attempt'] }) {
   const { context, clock, scopeId, turnId, edits, shell, approvals, fetch } = input, mcp = input.mcp ?? null;
   const fetches = (tool: AgentToolSpec) => tool.name === FETCH_URL_TOOL_SPEC.name, mcps = (tool: AgentToolSpec) => tool.toolClass === 'mcp';
@@ -209,6 +211,10 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
       const shellInput = tool.toolClass === 'shell' ? shell?.containment(tool.name, args) : undefined, decision = await decide(tool, cell, snapshot, args, shellInput);
       if (decision?.decision === 'deny') policyRefused(tool, call, decision.revision);
       if (!decision || decision.decision !== 'allow') turnRecord.note(tool, call, cell, decision, 'cell', key); if (!decision) return 'deny';
+      if (input.requireFreshApproval && decision.decision === 'allow') {
+        stored.set(key, { cell, shell: shellInput, decision: { ...decision, decision: 'require-approval' } });
+        return 'require-approval';
+      }
       stored.set(key, { cell, shell: shellInput, decision });
       return decision.decision;
     },
@@ -265,6 +271,7 @@ export function createAgentCallDecisions(input: { readonly context: Context; rea
       const observe = (revision: string) => (decision: LocalRefusal) => observed(decision, revision, tool, position);
       const { gate: inner, close, approvalId } = approvals.gate(tool, args, execution);
       try {
+        if (input.requireFreshApproval && !approvalId) throw new EffectError('EFFECT_APPROVAL_REQUIRED');
         if (!kept || 'planError' in kept || kept.decision.decision !== 'allow') {
           // SBX-05 x company policy (lead 2026-10-09): the card lifts only the destructive-risk gate; outside full access the call's writes are kept
           // aside and decided (`approvedWriteSet`) wherever the realm can keep them aside.

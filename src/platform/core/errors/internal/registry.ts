@@ -338,11 +338,13 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   TASK_DECISION_HUMAN_REQUIRED: 'error', RUN_HOLD_PERSON_REQUIRED: 'error', RUN_QUOTA_PERSON_REQUIRED: 'error', RUN_QUOTA_WAIT_LIMIT: 'error',
   TASK_ACCEPT_PERSON_REQUIRED: 'error', RUN_DECISION_ATTEMPT_STALE: 'error',
   NERVOUS_RULES_UNREADABLE: 'error', NERVOUS_SIGNAL_INVALID: 'error', NERVOUS_ACTION_REFUSED: 'error', RUN_PARKED: 'error', RUN_TERMINAL: 'error',
+  RUN_RESTART_EFFECT_SETTLED: 'error', RUN_RESTART_EFFECT_UNCERTAIN: 'error',
   RUN_NOT_PARKED: 'error', RUN_DECISION_NOT_READY: 'error', RUN_DECISION_EXPIRED: 'error', TASK_EVALUATION_INVALID: 'error', TASK_EVALUATION_STALE: 'error',
   TASK_EVALUATION_NOT_READY: 'error', TASK_EVALUATION_CRITERIA: 'error', TASK_EVIDENCE_INVALID: 'error', TASK_EVIDENCE_UNAVAILABLE: 'error',
   TASK_EVIDENCE_UNLINKED: 'error', EVALUATION_EVIDENCE_INVALID: 'error', EVALUATION_EVIDENCE_INCOMPLETE: 'error', EVALUATION_EVIDENCE_SCOPE: 'error',
   EVALUATION_EVIDENCE_LIMIT: 'error', EVALUATION_EVIDENCE_CORRUPT: 'error', EVALUATION_EVIDENCE_UNAVAILABLE: 'error',
 }), {
+  RUN_RESTART_NOT_LAUNCHED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.RUN_RESTART_NOT_LAUNCHED', p, l) }) },
   EXECUTION_NOT_CONFIGURED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.EXECUTION_NOT_CONFIGURED', p, l) }) },
   EXECUTION_HOST_UNSUPPORTED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.EXECUTION_HOST_UNSUPPORTED', p, l) }) },
 }, plainErrors('error.', {

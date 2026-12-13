@@ -15,9 +15,13 @@ export class SqliteRunDispatch {
     if (!binding || !sameAttemptIdentity(binding.identity, identity)) throw new DispatchError('DISPATCH_NOT_ADMITTED');
     return { run, binding, policy: row.policy };
   }
-  admit(identity: AttemptIdentity, now: number): void {
-    const { run, policy } = this.read(identity);
+  admit(identity: AttemptIdentity, now: number, restart?: () => void): void {
+    const { run, binding, policy } = this.read(identity);
     if (run.cancelRequested || run.progress.find(task => task.taskId === identity.taskId)?.phase !== 'active') throw new DispatchError('DISPATCH_NOT_ADMITTED');
+    if (binding.restartReceipt) {
+      if (!restart) throw new DispatchError('DISPATCH_NOT_ADMITTED');
+      restart();
+    }
     if (quotaHeldTasks(this.db, run, now).includes(identity.taskId)) throw new RunStoreError('RUN_POOL_HELD');
     try {
       const parsed = runExecutionPolicySchema.parse(JSON.parse(String(policy)));

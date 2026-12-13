@@ -252,6 +252,9 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     // An unconfirmed launcher can still be using the sign-in. Keep its kernel slot until host exit.
     if (this.started && confirmed) await this.releaseLogin?.();
     if (this.started && !confirmed) await this.releaseLogin?.markTerminationUnconfirmed?.().catch(() => { /* Keep custody and report the original failure. */ });
+    const expiry = this.tools?.workerApprovalExpiry?.();
+    if (expiry && !diagnostic && primaryFailure === 'APPROVAL_EXPIRED' && outcome.result.kind === 'exited'
+      && outcome.result.exitCode === 1 && !outcome.interrupted && !combined.aborted) return { ...outcome, workerApprovalExpiry: expiry };
     if (!diagnostic) return outcome;
     // The first call can settle its approval after the stream refuses the second request.
     return { ...outcome, stderr: diagnostic, stdout: this.tools?.terminalFailure?.() === 'approval-expired' ? 'APPROVAL_EXPIRED' : outcome.stdout };

@@ -40,10 +40,15 @@ const inputSchema = z.strictObject({ command: persistedString(z.string().min(1).
 export class HostShellTarget implements EffectTarget {
   readonly kind = HOST_SHELL_TARGET_KIND;
   constructor(private readonly cwd: string, private readonly run: { readonly measure?: HostShellRequest['measure']; readonly timeoutMs: number; readonly extraEnv: readonly string[];
-    readonly realm?: ShellRealmResolution; readonly fixedEnv?: Readonly<Record<string, string>>; readonly signal: AbortSignal; readonly writeFloorReadOnly?: boolean; readonly projectReadOnly?: boolean;
+    readonly worker?: true; readonly realm?: ShellRealmResolution; readonly fixedEnv?: Readonly<Record<string, string>>; readonly signal: AbortSignal; readonly writeFloorReadOnly?: boolean; readonly projectReadOnly?: boolean;
     readonly writeSet?: { readonly upper: string; readonly work: string }; readonly open?: boolean;
     readonly onOutput: (stream: 'stdout' | 'stderr', text: string) => void; readonly onResult: (result: HostShellResult) => void }) {}
-  identity() { return `host-shell:${this.cwd}`; }
+  identity() {
+    // A cwd alone proves no containment. Only bind the closed worker view as local.
+    const { worker, realm, open } = this.run;
+    return worker && realm?.ok && realm.containment === 'sandbox' && realm.realm.kind !== 'host' && !open
+      ? `worker-sandbox:${this.cwd}` : `host-shell:${this.cwd}`;
+  }
   async observe() { return { version: null }; }
   async apply(request: EffectApplyRequest) {
     const parsed = inputSchema.safeParse(request.input);
