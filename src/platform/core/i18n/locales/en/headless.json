@@ -281,6 +281,7 @@
   "headless.agent.worker.NATIVE_WORKER_STOP_UNCONFIRMED": "The stop request has not been confirmed. Cancellation does not prove termination; inspect process custody before releasing capacity or starting another attempt.",
   "headless.agent.worker.NATIVE_WORKER_DEADLINE_REACHED": "The native worker reached its time limit.",
   "headless.agent.worker.NATIVE_WORKER_EFFECTS_UNKNOWN": "The native worker’s tool effects are unresolved. Inspect this Attempt and reconcile pending effects; do not repeat the work blindly.",
+  "headless.agent.worker.NATIVE_WORKER_ITEM_ERROR": "The worker reported an execution error. Inspect the redacted error in the attempt record.",
   "headless.agent.worker.NATIVE_WORKER_NOT_STARTED": "The native worker did not start. Inspect this Attempt’s admission and stop records before choosing the next action.",
   "headless.agent.worker.NATIVE_WORKER_CUSTODY_UNKNOWN": "The native worker’s process custody is unknown. Missing files or a process id do not prove it ended; keep capacity reserved until custody is reconciled.",
   "headless.agent.resource.waiting": "Waiting for the shared subscription resource. No new worker has started; wait for confirmed release or cancel this task.",

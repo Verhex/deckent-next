@@ -457,5 +457,7 @@
   "setup.work.workerReason.WORKER_ASSIGNMENT_EXPANSION_LIMIT": "Çalışan aday listesi izin verilen sınırı aşıyor. Listeyi inceleyin.",
   "setup.work.workerReason.TASK_KIND_NOT_REGISTERED": "İlk işin türü kayıtlarda yok.",
   "setup.work.workerReason.RUN_ADMISSION_NOT_CONFIGURED": "İş kabulü yapılandırılmamış. Kurulumu tamamlayın.",
+  "setup.work.workerReason.NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED": "Araçlar doğrulanamadığı için bu bağlantının işçi mührü reddedildi. Gösterilen komutta <profile-id> yerine aynı sağlayıcının farklı bir girişe bağlı profilini yazarak değişikliği önizleyin.",
+  "setup.work.workerReason.NATIVE_WORKER_PLUGIN_UNEXPECTED": "Beklenmeyen bir eklenti nedeniyle bu bağlantının işçi mührü reddedildi. Gösterilen komutta <profile-id> yerine aynı sağlayıcının farklı bir girişe bağlı profilini yazarak değişikliği önizleyin.",
   "setup.work.workerReason.unknown": "Hazırlık denetimi tanınan bir neden vermedi. Ayrıntılar için doctor komutunu çalıştırın."
 }

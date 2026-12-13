@@ -218,6 +218,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         const turnOnly = result.refusal === 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' && result.text === CODEX_TOOL_ITEM_RESERVATION;
         if (!this.verification && !turnOnly) { outcome = this.unknown(result.refusal); break work; }
         const reason = turnOnly ? CODEX_TOOL_ITEM_RESERVATION : nativeWorkerGuardRefusal(result.refusal);
+        if (!reason) { outcome = this.unknown(result.refusal); break work; }
         // A turn-only failure abandons the verification claim when the Attempt releases.
         if (reason === CODEX_TOOL_ITEM_RESERVATION) diagnostic = reason;
         else this.verdict = { state: 'refused', reason };
@@ -230,7 +231,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       const stdout = report ? `${JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', ...report })}\n` : text;
       if (Buffer.byteLength(stdout) > this.resolved.options.outputBytes) { outcome = this.unknown('NATIVE_WORKER_OUTPUT_LIMIT'); break work; }
       outcome = { handle: this.handle, result: { kind: 'exited', exitCode: result.status === 'completed' && !combined.aborted ? 0 : 1 },
-        stdout, stderr: '', outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
+        stdout, stderr: primaryFailure === 'NATIVE_WORKER_ITEM_ERROR' ? primaryFailure : '', outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
     } } catch (error) {
       settledFailure = error instanceof DeckentError ? headlessDiagnosticIdentifier(error.code, error.params ?? {}) : undefined;
       outcome = this.unknown(settledFailure ?? (combined.aborted ? 'NATIVE_WORKER_STOP_UNCONFIRMED' : 'NATIVE_CLI_WORKER_UNAVAILABLE'));

@@ -214,9 +214,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
   kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
   adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
-- **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül
-  olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her
-  beklenmeyen öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir. Bir çağrı beklemedeyse başlatılmış denemenin sonucu
+- **Codex işçisinin yürütme hatası (beta.2.3).** Olağan bir `error` öğesi denemeyi durdurur. Maskelenmiş hata metni en fazla 200 karakterdir.
+  Bu hata paylaşılan işçi mührünü değiştirmez. Araç veya eklenti doğrulamasında alınan ret aynı bağlantı ve sürüm için geçerliliğini korur.
+  Eski bir ret kaydı, hatanın kaynağını ayırt etmez. `deckent doctor` ve ilk kurulum, ilk işçi için aynı programa ait gözlem bulunduğunda
+  reddi gösterir. Aynı sağlayıcıda farklı bir girişe bağlı profiliniz varsa `deckent coding template --kind coding --connection <profile-id> --preview`
+  ile değişikliği önizleyin. Uygulama ayrıca onay gerektirir.
+  Bir çağrı beklemedeyse başlatılmış denemenin sonucu
   bilinmez ve o projenin defterinde havuz yerini tutar; diğer projelerin havuzları etkilenmez. `run inspect`, `deckent doctor`, durum satırı
   ve konuşma sonucun bilinmediğini ve yerin tutulduğunu söyler. *Çözüm (246a):* kişinin `deckent run cancel --scope <kapsam> --id <iş>`
   komutu, deckent işçinin bittiğini kanıtladığında yeri boşaltır: işçinin ortamı kendi PID ad alanında çalışır ve başlatıcısı (başlarken

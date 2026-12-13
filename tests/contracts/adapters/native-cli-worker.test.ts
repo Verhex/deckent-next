@@ -759,7 +759,7 @@ it('K22: first Attempt verifies once, retains F08 only after terminal custody, t
     reference: { providerId: 'fixture', providerVersion: 1, modelId: 'fixture', modelVersion: 1 }, execution };
   const file = nativeWorkerEvidenceFile(state, process.getuid!(), 8192, nativeWorkerEvidenceKey(target));
   f.ports.f08 = () => readNativeWorkerEvidence(file, target);
-  const verification = nativeWorkerVerificationPorts(async () => ({ value: target, file, pollMs: nativeWorkerPolicy.pollMs })).verification;
+  const verification = nativeWorkerVerificationPorts(async () => ({ value: target, file, shared: { waitMs: 500, pollMs: 10 }, pollMs: nativeWorkerPolicy.pollMs })).verification;
   f.ports.verification = verification;
   const busy = () => verification.busy(target.scopeId, binding, execution);
   const scoped = { ...request, workspace: join(root, 'workspace') }, options = { profile: profile(), request: scoped, ports: f.ports, fence: f.fence, custody: nativeWorkerCustodyFile(scoped) };
@@ -790,10 +790,39 @@ it('K22: first Attempt verifies once, retains F08 only after terminal custody, t
     expect(await busy()).toBe(false);
     expect(await file.read()).toMatchObject({ attemptId: scoped.identity.attemptId, verdict: { state: 'verified' } });
     expect(await inspectNativeCliWorker(binding, f.ports)).toEqual({ state: 'ready', execution });
+    const sealed = await file.read();
+    const failed = await transportFixture('codex-jsonl', state);
+    const events: WorkerEvent[] = [];
+    failed.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, _signal, line) => {
+      line(JSON.stringify({ type: 'thread.started', thread_id: 'fixture' }));
+      line(JSON.stringify({ type: 'turn.started' }));
+      expect(line(JSON.stringify({ type: 'item.completed', item: { id: 'err', type: 'error', message: 'tool timeout' } }))).toBe('stop');
+      return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: 'stopped', exitCode: 1, signal: null, stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false,
+        durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+    });
+    const driver = createNativeCliWorkerDriver({ ...failed.input, onEvents: batch => events.push(...batch) }, failed.transport, new AbortController().signal);
+    const failure = await driver.run(failed.bridge, new AbortController().signal);
+    await driver.close();
+    expect(failure).toMatchObject({ status: 'failed', failureCode: 'NATIVE_WORKER_ITEM_ERROR' });
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'cli.error', reason: 'tool timeout' }));
+    f.run.mockResolvedValueOnce(failure);
+    const attempt = { ...scoped, identity: { ...scoped.identity, attemptId: 'timeout' } };
+    const interrupted = await prepareNativeCliWorker({ ...options, request: attempt });
+    if (interrupted.state !== 'ready') throw Error('not-ready');
+    expect(await interrupted.supervisor.execute(attempt)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, stderr: 'NATIVE_WORKER_ITEM_ERROR' });
+    await interrupted.supervisor.release(attempt);
+    expect(await file.read()).toEqual(sealed);
     const secondRequest = { ...scoped, identity: { ...scoped.identity, attemptId: 'second' } };
     const second = await prepareNativeCliWorker({ ...options, request: secondRequest }); if (second.state !== 'ready') throw Error('not-ready');
     expect(await second.supervisor.execute(secondRequest)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } }); await second.supervisor.release(secondRequest);
-    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(f.run).toHaveBeenCalledTimes(3);
+    const refused = { ...scoped, identity: { ...scoped.identity, attemptId: 'init' } };
+    f.run.mockResolvedValueOnce(nativeWorkerProcessResult({ reason: 'stopped', limit: null, stdoutTruncated: false, stderrTruncated: false },
+      false, false, { kind: 'refused', reason: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', field: 'init' }));
+    const bad = await prepareNativeCliWorker({ ...options, request: refused });
+    if (bad.state !== 'ready') throw Error('not-ready');
+    await bad.supervisor.execute(refused); await bad.supervisor.release(refused);
+    expect(await file.read()).toMatchObject({ verdict: { state: 'refused', reason: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' } });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

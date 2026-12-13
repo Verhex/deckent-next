@@ -64,7 +64,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         const host = gate.lookup(id);
         if (!host || host.result.outcome.status === 'ok') return host;
         return { ...host, result: JSON.parse(bridge.project(JSON.stringify(host.result))) as typeof host.result };
-      }, undefined, undefined, AbortSignal.any([combined, gate.signal]));
+      }, undefined, undefined, AbortSignal.any([combined, gate.signal]), undefined, 'worker');
       gate.bind(claude ?? { async propose(call, correlation, callSignal) {
         if (!turn?.accepts(call)) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
         return input.tools.propose(call, correlation, callSignal);
@@ -101,6 +101,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         const refusal = turn?.line(raw);
         if (refusal?.body.refusal === 'login-required') stopLogin(loginGuardPath(input.binding.definition.configDir, input.binding.definition.stateDir));
         const stop = claude ? claude.line(raw) === 'stop' : !!refusal;
+        if (refusal?.body.refusal === 'guard' && refusal.body.field === 'NATIVE_WORKER_ITEM_ERROR') observer.observe(Buffer.from(raw + '\n'));
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));

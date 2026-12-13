@@ -23,9 +23,9 @@ export function nativeAgentInitReason(agent: NativeCliAgent, bridge: NativeAgent
   return null;
 }
 /** K3 still owns stream ordering/counts and full call/result correlation. Unknown/native item types never reach it as accepted tools. */
-export function nativeAgentItemReason(agent: NativeCliAgent, value: unknown): NativeAgentReadinessReason | null {
+export function nativeAgentItemReason(agent: NativeCliAgent, value: unknown): NativeAgentReadinessReason | 'NATIVE_WORKER_ITEM_ERROR' | null {
   if (agent.transport.kind !== 'codex-mcp' || !value || typeof value !== 'object' || Array.isArray(value)) return 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED';
   const item = value as Record<string, unknown>, { guards } = agent.transport;
-  return typeof item['type'] === 'string' && (guards.allowedItems.some(type => type === item['type'])
-    || item['type'] === 'error' && item['message'] === guards.codeModeError) ? null : 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED';
+  if (item['type'] === 'error') return item['message'] === guards.codeModeError ? null : 'NATIVE_WORKER_ITEM_ERROR';
+  return guards.allowedItems.some(type => type === item['type']) ? null : 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED';
 }

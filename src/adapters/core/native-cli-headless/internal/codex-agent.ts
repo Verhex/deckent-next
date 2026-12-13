@@ -25,15 +25,14 @@ function toolResult(value: unknown): NativeAgentToolResult | null { const result
   let decoded: unknown; try { decoded = JSON.parse(block['text']); } catch { return null; }
   const parsed = nativeAgentToolResultSchema.safeParse(decoded); if (!parsed.success || result?.['structured_content'] != null && !isDeepStrictEqual(result['structured_content'], parsed.data)) return null; return parsed.data; }
 /** Observes K4 results, never executes: item.id is stream lifecycle; deckentCallId is facade custody. Caller owns bounds and stop-on-refusal. */
-export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight, session: ToolSession, lookup: CodexAgentResultLookup, onDelta?: ModelInvocationDeltaSink, knownSecrets: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, signal?: AbortSignal, wire?: Parameters<typeof createClaudeAgentDriver>[0]['planning']) {
+export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight, session: ToolSession, lookup: CodexAgentResultLookup, onDelta?: ModelInvocationDeltaSink, knownSecrets: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, signal?: AbortSignal, wire?: Parameters<typeof createClaudeAgentDriver>[0]['planning'], surface: 'chat' | 'worker' = 'chat') {
   const entry = prepared.entry.headless.protocolFamily ? nativeCliAgent(prepared.entry.headless.protocolFamily) : null;
   if (!entry || entry.agent.transport.kind !== 'codex-mcp' || !toolSessionSchema.safeParse(session).success || !('maxNotices' in entry.headless.guards)) refuse('HEADLESS_REQUEST_INVALID', { reason: 'definition' });
-  const beforeDelivery = new Set<string>(), loginPatterns = entry.headless.guards.loginPatterns;
-  const base = codexTurn(prepared, preflight, '', undefined, knownSecrets, answer => wire?.active ? wire.response() : answer), active = new Map<string, Record<string, unknown>>(), seen = new Set<string>(), calls = new Set<string>(), pendingText = new Map<string, string>(), maxNotices = entry.headless.guards.maxNotices;
+  const beforeDelivery = new Set<string>(), loginPatterns = entry.headless.guards.loginPatterns, base = codexTurn(prepared, preflight, '', undefined, knownSecrets, answer => wire?.active ? wire.response() : answer), active = new Map<string, Record<string, unknown>>(), seen = new Set<string>(), calls = new Set<string>(), pendingText = new Map<string, string>(), maxNotices = entry.headless.guards.maxNotices;
   let threadId: string | undefined, turnId: string | undefined, conflictingIdentity = false, proseEndsWithWhitespace = true, toolBetweenProse = false;
   // Reserve synchronously before either driver can delegate to its tool session.
   const reserved = new WeakMap<object, string>();
-  let thread = false, started = false, completed = false, notices = 0, turnNotices = 0, refusal: Refusal | null = null;
+  let started = false, completed = false, notices = 0, turnNotices = 0, refusal: Refusal | null = null;
   let held: Readonly<{ id: string; text: string }> | null = null; const settle = () => { if (held) { const last = held; held = null; wire!.terminal(last.id, last.text); } }; // B6: the plan is the turn's last message past the result, read at turn end; one capped line held
   const fail = (field: string) => refusal ??= reject('invalid-response', { refusal: 'guard', field });
   return { refusal: () => refusal, accepts(call: Parameters<ToolSessionPort['propose']>[0]): boolean | null { // null: its proposal is not read yet
@@ -60,14 +59,15 @@ export function codexAgentTurn(prepared: Prepared, preflight: HeadlessPreflight,
         if (typeof data.turn_id === 'string' && data.turn_id) turnId ??= data.turn_id;
       }
       if (type === 'thread.started') {
-        if (thread || typeof data.thread_id !== 'string' || !data.thread_id) return fail('thread');
-        thread = true; threadId = data.thread_id; wire?.session(threadId);
-      } else if (type === 'turn.started') { if (!thread || started) return fail('turn'); started = true; }
+        if (threadId || typeof data.thread_id !== 'string' || !data.thread_id) return fail('thread');
+        threadId = data.thread_id; wire?.session(threadId);
+      } else if (type === 'turn.started') { if (!threadId || started) return fail('turn'); started = true; }
       else if (type.startsWith('item.')) {
         if (item?.type === 'error' && line.errorText && loginPatterns.some(pattern => new RegExp(pattern, 'iu').test(line.errorText!))) return refusal = base.line(raw);
-        if (started && type === 'item.completed' && item?.type === 'error') return ++turnNotices > maxNotices ? fail('notice') : null; // B3: a non-fatal mid-turn notice (fatal: turn.failed), apart from start-up, same bound
-        if (nativeAgentItemReason(entry.agent, item)) return fail('item');
-        if (item?.type === 'error') { if (!thread || started || type !== 'item.completed' || ++notices > maxNotices) return fail('notice'); return null; }
+        const reason = nativeAgentItemReason(entry.agent, item); if (surface === 'worker' && reason === 'NATIVE_WORKER_ITEM_ERROR') return fail(reason);
+        if (started && type === 'item.completed' && item?.type === 'error') return ++turnNotices > maxNotices ? fail('notice') : null;
+        if (reason) return fail('item');
+        if (item?.type === 'error') { if (!threadId || started || type !== 'item.completed' || ++notices > maxNotices) return fail('notice'); return null; }
         if (!started || !item || typeof item.id !== 'string' || !item.id || !['item.started', 'item.updated', 'item.completed'].includes(type)) return fail('item-order');
         if (type === 'item.completed' && item.type === 'agent_message' && typeof item.text !== 'string') return fail('item-text'); if (seen.has(item.id)) return fail('item-replay'); if (active.has(item.id) && item.type !== 'mcp_tool_call') return fail('item-order'); if (pendingText.has(item.id) && pendingText.get(item.id) !== item.type) return fail('item-order');
         if (item.type === 'mcp_tool_call') {

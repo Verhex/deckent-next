@@ -216,9 +216,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
   line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed read-only shell for the chat
   is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
-- **A second mid-turn Codex notice in one turn still parks the Run (beta.2.2).** Precondition: a Codex worker's turn sends two non-fatal
-  `error` items after the turn started. The first is accepted (the call it interrupts stays pending; it is counted as `unmapped
-  item:error`); the second is refused like any unexpected item. *Impact:* the Run parks as `progression-failed`. If a call was pending, the
+- **Codex worker execution errors (beta.2.3).** An ordinary `error` item stops the attempt. The redacted error text is limited to 200 characters.
+  This leaves the shared worker seal unchanged. Tool or plugin verification refusals remain in force for the same binding and version.
+  Older refusals do not distinguish the cause. When an observation for the same executable is available, `deckent doctor` and onboarding
+  show a refusal for the first worker. With a profile on a different login for the same provider, preview the change with
+  `deckent coding template --kind coding --connection <profile-id> --preview`. Applying it requires separate confirmation.
+  If a call was pending, the
   launched attempt's outcome is unknown and it keeps its pool slot in that project's ledger; other projects' pools are unaffected. `run
   inspect`, `deckent doctor`, the status line and the conversation say the outcome is unknown and the slot is kept. *Workaround (246a):* the
   person's `deckent run cancel --scope <scope> --id <run>` frees the slot once deckent proves the worker has ended: the worker's realm runs

@@ -281,6 +281,7 @@
   "headless.agent.worker.NATIVE_WORKER_STOP_UNCONFIRMED": "Durdurma isteği doğrulanmadı. İptal isteği sonlanma kanıtı değildir; kapasiteyi bırakmadan veya yeni deneme başlatmadan önce süreç sahipliğini inceleyin.",
   "headless.agent.worker.NATIVE_WORKER_DEADLINE_REACHED": "Native işçi süre sınırına ulaştı.",
   "headless.agent.worker.NATIVE_WORKER_EFFECTS_UNKNOWN": "Native işçinin araç etkileri uzlaştırılmadı. Bu deneme kaydını inceleyip bekleyen etkileri uzlaştırın; işi körlemesine yinelemeyin.",
+  "headless.agent.worker.NATIVE_WORKER_ITEM_ERROR": "İşçi yürütme sırasında hata bildirdi. Deneme kaydındaki maskelenmiş hatayı inceleyin.",
   "headless.agent.worker.NATIVE_WORKER_NOT_STARTED": "Native işçi başlamadı. Sonraki adımı seçmeden önce bu deneme kaydının iş kabulü ve durdurma kayıtlarını inceleyin.",
   "headless.agent.worker.NATIVE_WORKER_CUSTODY_UNKNOWN": "Native işçinin süreç sahipliği bilinmiyor. Eksik dosya veya süreç kimliği sonlanma kanıtı değildir; sahiplik uzlaştırılana kadar kapasiteyi ayrılmış tutun.",
   "headless.agent.resource.waiting": "Paylaşılan abonelik kaynağı bekleniyor. Yeni işçi başlamadı; doğrulanmış serbest bırakmayı bekleyin veya bu görevi iptal edin.",

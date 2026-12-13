@@ -467,6 +467,22 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const stages = planSetup(coding.observation, { schemaVersion: 2, values: {} }, coding.registry, { phase: 'onboarding' }).stages;
     expect(stages.find(row => row.id === 'work:kind')?.state).toBe('done');
     expect(stages.find(row => row.id === 'work:pool')?.reason.code).not.toBe('setup.work.workerMissing');
+    const observedSeal = vi.spyOn(adapters, 'readWorkerExecutionForDisplay').mockImplementation(async active => ({
+      schemaVersion: 1, capability: 'NativeAgentExecution', executable, ownerUid: process.getuid!(), cliVersion: '1.2.3',
+      profileDigest: modelInvocationProfileDigest(active), flagSetDigest: adapters.nativeAgentFlagSetDigest(adapters.nativeCliAgent(CODEX_FAMILY)!) }));
+    const evidence = vi.spyOn(adapters, 'nativeWorkerEvidenceFile').mockImplementation(() => ({
+      read: async () => ({ schemaVersion: 1, target: { scopeId: 'scope', reference: profile.reference,
+        connectionId: (first.profile.parameters['worker'] as { connectionId: string }).connectionId, execution: await observedSeal.mock.results.at(-1)!.value },
+      attemptId: 'refused-attempt', checkedAtMs: 1, verdict: { state: 'refused', reason: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' } }),
+      claim: vi.fn(), write: vi.fn(),
+    }));
+    try {
+      const refused = await inspectConfiguredWorkerReadiness(h.f.project, 'scope', options, 'coding');
+      expect(refused).toMatchObject({ ready: false, code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', cli: ['deckent', 'coding', 'template', '--kind', 'coding', '--connection', '<profile-id>', '--preview'] });
+      const setup = await wired.observeSetup(h.f.project, { ...options, person: true });
+      expect(planSetup(setup.observation, { schemaVersion: 2, values: {} }, setup.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind'))
+        .toMatchObject({ state: 'blocked', reason: { code: 'setup.work.workerMissing', params: { code: refused!.code } }, cli: refused!.cli });
+    } finally { observedSeal.mockRestore(); evidence.mockRestore(); }
     // A registry explicitly binding coding to small still needs that candidate. Keep the negative role and consent cases on this policy.
     bound.admission.registry.workClasses = { schemaVersion: 2, revision: 'small-coding',
       classes: [{ id: 'local', defaultEffort: 'high', acceptanceProfile: workClasses.classes[0]!.acceptanceProfile }],

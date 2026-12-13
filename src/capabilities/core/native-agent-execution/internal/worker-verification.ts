@@ -50,8 +50,8 @@ export async function claimNativeWorkerVerification(file: NativeWorkerEvidenceFi
     async abandon() { if (!settled) { await claim.release(); settled = true; } },
   };
 }
-export const nativeWorkerGuardRefusal = (reason: string): NativeWorkerRefusal => reason === 'NATIVE_AGENT_PLUGIN_UNEXPECTED'
-  ? 'NATIVE_WORKER_PLUGIN_UNEXPECTED' : 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED';
+export const nativeWorkerGuardRefusal = (reason: string): NativeWorkerRefusal | null => reason === 'NATIVE_AGENT_PLUGIN_UNEXPECTED'
+  ? 'NATIVE_WORKER_PLUGIN_UNEXPECTED' : reason === 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' ? 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' : null;
 
 /** Share the evidence lifecycle through a fresh, authorized target/file port. */
 export function nativeWorkerVerificationPorts(target: (scopeId: string, binding: NativeCliWorkerBinding, execution: NativeAgentExecution) =>

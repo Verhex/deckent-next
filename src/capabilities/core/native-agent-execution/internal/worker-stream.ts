@@ -41,7 +41,7 @@ export function nativeWorkerToolGate(port: ToolSessionPort, signal: AbortSignal)
   };
 }
 const workerResultCode = (reason: string) => headlessDiagnosticIdentifier('HEADLESS_WORKER_RESULT', { reason });
-const codexEventChecks = new Set(['thread', 'turn', 'item', 'notice', 'item-order', 'item-replay', 'pending-tools', 'pending-items', 'event', 'after-turn']);
+const codexEventChecks = new Set(['thread', 'turn', 'item', 'item-order', 'item-replay', 'pending-tools', 'pending-items', 'event', 'after-turn']);
 const claudeEventChecks = new Set(['init', 'event', 'before-init', 'after-result', 'subagent', 'correlation', 'correlation-incomplete',
   'tool-use', 'tool-result', 'tool-progress', 'proposal', 'proposal-order', 'facade-result']);
 function structuredFailureCode(body: HeadlessRejectionBody | ReturnType<typeof nativeModelRefusal>): string | undefined {
@@ -70,6 +70,8 @@ export function nativeWorkerProcessResult(evidence: { reason: string; limit: str
     : finished?.kind !== 'completed' ? finished?.rejection : undefined;
   const body = claudeRejection ?? result?.refusal?.body;
   if (body && (result?.lineStopped || finished?.kind === 'refused')) {
+    if (body.refusal === 'guard' && body.field === 'NATIVE_WORKER_ITEM_ERROR')
+      return { ...(unresolved ?? { ...base, status: 'failed' as const }), failureCode: body.field };
     if (body.refusal === 'guard' && body.field && result?.lineStopped && (codexEventChecks.has(body.field) || body.field.startsWith('mcp-')))
       return { ...(unresolved ?? { ...base, status: 'failed' as const }), refusal: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' as const };
     return { ...(unresolved ?? { ...base, status: 'failed' as const }), stopped: true as const,

@@ -1014,7 +1014,12 @@ it('recommends plain deckent doctor in both unmeasured worker rows for a configu
   // Law 5: a full pool names the Run that holds the slot and the cancel step, never only "waiting for a pool slot" (a held Run that is running).
   const held = facts({ workerReadiness: null, poolHeld: false, poolStatus: 'ready', poolHasRoom: false, scopeId: 's', slotHolders: ['4935eefb9324204a9ebb'] });
   expect(doctorReadinessChecks(held, doctorChecks(report, held, 'en'), 'en').find(row => row.id === 'work.firstWorker')).toMatchObject({ state: 'warning',
-    text: expect.stringContaining('waiting for a pool slot held by Run 4935eefb; free it by cancelling that Run'), next: 'deckent run cancel --scope s --id 4935eefb' });
+    text: expect.stringContaining('waiting for a pool slot held by Run 4935eefb9324204a9ebb; free it by cancelling that Run'), next: 'deckent run cancel --scope s --id 4935eefb9324204a9ebb' });
+  for (const locale of ['en', 'tr'] as const) {
+    const blocked = facts({ ...held, poolHasRoom: true, slotHolders: [], workerReadiness: { ready: false, code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', cli: ['deckent', 'coding'] } });
+    const first = doctorReadinessChecks(blocked, doctorChecks(report, blocked, locale), locale).find(row => row.id === 'work.firstWorker');
+    expect(first).toMatchObject({ state: 'warning', text: expect.stringContaining(locale === 'en' ? 'worker seal' : 'işçi mührü'), next: 'deckent coding' });
+  }
   // F-R1: the chat tool surface is its own row; doctor never says all is well while the chat cannot verify its tools.
   const chatRow = (chatTools: 'available' | 'none' | 'unverified') => doctorChecks(report, facts({ scopeId: 's', chatTools }), 'en').find(row => row.id === 'tools.chat');
   expect(chatRow('available')).toMatchObject({ state: 'ok', text: 'Chat tools: verified for this CLI version.' });

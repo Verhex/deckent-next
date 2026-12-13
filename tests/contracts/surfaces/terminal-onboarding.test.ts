@@ -191,8 +191,13 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   // Owner 139 / REVISE 4003: a written kind (and a pool, new or existing) that waits only for its subscription models is repaired from /provider, not a
   // pending write: the real work-family evaluators decide the stages; the pool is created when new, skipped when present, and a refused pool write stops.
   const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
-  const real = (pool: boolean) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
-    workerReadiness: { ready: false, code: 'WORKER_CHANNEL_NOT_ACTIVE', cli: gapCli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  const real = (pool: boolean, code = 'WORKER_CHANNEL_NOT_ACTIVE', cli = gapCli) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
+    workerReadiness: { ready: false, code, cli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  const preview = ['deckent', 'coding', 'template', '--kind', 'coding', '--connection', '<profile-id>', '--preview'];
+  for (const code of ['NATIVE_WORKER_PLUGIN_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED']) {
+    const steps = onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), ...real(true, code, preview)] } });
+    expect(steps.filter(row => row.kind === 'ready' || row.id === 'work:kind')).toMatchObject([{ kind: 'stage', stages: [{ cli: preview, state: 'blocked' }] }]);
+  }
   let pooled = false, poolWrite: 'applied' | 'refused' = 'applied'; const writes: string[] = [];
   const realRefresh = async () => ({ schemaVersion: 1 as const, steps: [], completed: 0, total: 0,
     snapshot: { ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker-settings', true), ...real(pooled)] } } });
@@ -201,6 +206,8 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   // The card shows the reason in words (the walk showed the bare `{reason}` template).
   const { onboardingMessage } = await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js');
   for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, locale)).toMatch(locale === 'en' ? /^The worker is not ready\. The subscription's models .*\/provider/u : /\/provider/u);
+  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' }, locale))
+    .toContain(locale === 'en' ? 'worker seal' : 'işçi mührü');
   expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, 'en')).not.toContain('{reason}');
   expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true);
   expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: true });
