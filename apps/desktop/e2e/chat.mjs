@@ -1,0 +1,134 @@
+// Synthetic person on a disposable installation only. Run from apps/desktop under xvfb-run.
+import { remote } from 'webdriverio';
+import { headlessEnvironment } from '../scripts/headless.mjs';
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { registerHooks } from 'node:module';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { mkdtempSync, mkdirSync, renameSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const tests = pathToFileURL(resolve('../../tests') + '/').href;
+const hook = registerHooks({resolve(spec, ctx, next) {
+  if (ctx.parentURL?.startsWith(tests) && spec.startsWith('.') && spec.endsWith('.js')) return next(spec.slice(0,-3)+'.ts',ctx);
+  return next(spec,ctx);
+}});
+const {openPtySession} = await import(tests+'contracts/support/pty-session.ts');
+const root = mkdtempSync(join(tmpdir(),'walk-'));
+const bin = join(root,'bin');
+mkdirSync(bin);
+const env = {PATH:bin+':/usr/bin:/bin', HOME:root, TERM:'xterm-256color'};
+const pty = openPtySession(['/usr/bin/tty'],root,env);
+assert.equal(await pty.closed,0);
+assert.match(pty.text(),/\/dev\/pts\/\d+/);
+console.log('PTY verified');
+const {writeFakeAgentCli,nativeAgentRealmAvailable} = await import(tests+'fixtures/native-headless/agent.ts');
+const {personEnv} = await import(tests+'contracts/support/person-env.ts');
+hook.deregister();
+for (const [family,name] of [['claude-code-stream-json','claude'],['codex-jsonl','codex']]) {
+  renameSync(await writeFakeAgentCli(root,family,{calls:[{name:'read_file',arguments:{path:'notes.txt'}}],answer:'The file contains **first line**.'}),join(bin,name));
+}
+assert.deepEqual(personEnv(env),env);
+console.log('Fixture tools and person environment ready');
+assert.equal(await nativeAgentRealmAvailable('chat.mjs','D4'),true,'STOP: isolation unavailable');
+console.log('Isolation verified');
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { realpathSync, existsSync, symlinkSync, writeFileSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+const project=join(root,'C'), global=join(root,'global'), home=join(root,'home');
+for(const dir of [home,global,project]) mkdirSync(dir,{mode:0o700});
+const cli=resolve('../../dist/composition/core/cli/internal/entry.js');
+symlinkSync(cli,join(bin,'deckent'));
+symlinkSync(process.execPath,join(bin,'node'));
+Object.assign(env,{HOME:home,DECKENT_GLOBAL_HOME:global,NO_COLOR:'1',DECKENT_LANGUAGE:'en',LANG:'C.UTF-8'});
+const opts={cwd:project,env:personEnv(env),encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']};
+const git=(...args)=>execFileSync('/usr/bin/git',args,opts);
+git('init','-q');
+writeFileSync(join(project,'notes.txt'),'first line\n');
+git('add','notes.txt');
+git('-c','user.email=person@example.invalid','-c','user.name=Person','commit','-qm','init');
+const open=(...args)=>openPtySession([process.execPath,cli,...args],project,opts.env);
+const init=open('init','--here','--yes','--scope','c');
+assert.equal(await init.closed,0,'init');
+const paths=()=>JSON.parse(execFileSync(process.execPath,[cli,'paths','--json'],opts));
+const resource=paths().resources.runtimeSocket;
+assert.ok(realpathSync(join(resource,'..')).startsWith(realpathSync(root)+'/'),'STOP: installation path');
+const endpoint=join('/tmp','dk-'+process.getuid()+'-'+createHash('sha256').update(resource).digest('hex'),'s');
+const guard=()=>assert.ok(paths().runtimeEndpoint===endpoint && paths().resources.runtimeSocket===resource,'STOP: endpoint mismatch');
+guard();
+assert.ok(!existsSync(endpoint));
+console.log('Installation and endpoint verified');
+const esc='\x1b',enter='\r',card=(title,key=enter)=>[[title,''],[1200,key]];
+async function walk(steps){
+ guard();
+ const t=open();
+ try {
+ let mark=0;
+ for(const [needle,key] of steps){
+ if(typeof needle==='number') await wait(needle);
+ else {
+ console.log('Waiting for',needle);
+ try {await t.waitFor(needle,mark,45000);}catch{throw Error('STOP: missing step, exit '+t.exited());}
+ }
+ mark=t.mark();await t.type(key);
+ }
+ await Promise.race([t.closed,wait(15000,null,{ref:false})]);
+ assert.equal(t.exited(),0);
+ }finally{await t.close();}
+}
+try{
+await walk([['Choose a profile to preview','\x0f'],[800,enter],...card('Confirm to complete'),...card('Give me these rights'),
+ ...card('No chat model is selected yet'),...card('Sign in with Claude · no extra charge ›'),...card('Sign in with its CLI (new sign-in), then connect'),...card("deckent's own login directory"),
+ ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...card('Use my claude subscription'),...card('Project instructions',esc),[3000,'/exit\r']]);
+await walk([['Ready','/model'],[1500,enter],['Claude Sonnet 5.5 (Claude subscription',''],[800,'sonnet'],[1000,enter],['Use as Brain model (this project)',''],[800,enter],['make it my default',''],[800,enter],[3000,'/exit\r']]);
+console.log('Model selected');
+await windowWalk();
+}finally{
+ guard();
+ if(existsSync(endpoint))execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 test end'],opts);
+}
+async function windowWalk() {
+  guard();
+  const display = headlessEnvironment({ ...env, DISPLAY:process.env.DISPLAY, XAUTHORITY:process.env.XAUTHORITY,
+    XDG_CONFIG_HOME:join(home,'.config'), XDG_CACHE_HOME:join(home,'.cache'), XDG_DATA_HOME:join(home,'.local/share') });
+  const binary = join(process.env.CARGO_TARGET_DIR ?? resolve('src-tauri/target'),'debug/deckent-desktop');
+  const child = spawn(binary,[],{env:display,cwd:project,stdio:'inherit'});
+  let session;
+  try {
+    const deadline=Date.now()+60000;
+    while (!session && Date.now()<deadline && child.exitCode===null) {
+      await wait(250);
+      session=await remote({hostname:'127.0.0.1',port:4445,logLevel:'silent',capabilities:{},connectionRetryCount:0,connectionRetryTimeout:60000}).catch(()=>null);
+    }
+    assert.ok(session);
+    const environ=readFileSync('/proc/'+child.pid+'/environ','utf8').split('\0');
+    assert.ok(environ.includes('GDK_BACKEND=x11') && !environ.some(key=>key.startsWith('WAYLAND_DISPLAY=')));
+    const shot=async name=>{
+      const page=await session.execute(()=>globalThis.document.documentElement.outerHTML);
+      assert.ok(!page.includes(endpoint) && !page.includes('decisionCapability') && !page.includes(resource));
+      await session.saveScreenshot(join(process.env.DECKENT_SHOTS ?? root,name+'.png'));
+    };
+    try {
+      await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('button[type=submit]')?.disabled===false),{timeout:60000});
+      await shot('ready');
+      const editor=await session.$('textarea');
+      await editor.setValue('What is in notes.txt?');
+      await (await session.$('button[type=submit]')).click();
+      await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('button[type=submit], [role=alert]')),{timeout:60000});
+      await shot('chat');
+      assert.ok(await session.execute(()=>[...globalThis.document.querySelectorAll('.reply')].some(row=>row.textContent.includes('The file contains first line.')) && !!globalThis.document.querySelector('.tool')));
+      await (await session.$('#details')).click();
+      await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('dialog[open] details')),{timeout:10000});
+      await shot('details');
+      await session.keys('Escape');
+      await session.waitUntil(()=>session.execute(()=>globalThis.document.activeElement?.id==='details'),{timeout:5000});
+      console.log('Chat and focus verified');
+    } catch (e) { await shot('failure'); throw e; }
+  } finally {
+    await session?.deleteSession().catch(()=>{});
+    child.kill('SIGTERM');
+    if (child.exitCode===null && child.signalCode===null) await new Promise(resolve=>child.once('exit',resolve));
+  }
+}

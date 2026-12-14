@@ -29,6 +29,7 @@ impl Limits {
 /// Typed failures; the renderer maps each code to a catalog line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ServiceError {
+    TurnUnknown,
     /// No `deckent` command on PATH: nothing can name this person's service.
     DeckentMissing,
     /// The `deckent` on PATH could not start because its interpreter (`node`) is not on PATH (the command exited 127).
@@ -53,6 +54,7 @@ pub enum ServiceError {
 impl ServiceError {
     pub fn code(&self) -> &'static str {
         match self {
+            ServiceError::TurnUnknown => "DESKTOP_TURN_UNKNOWN",
             ServiceError::DeckentMissing => "DESKTOP_DECKENT_NOT_FOUND",
             ServiceError::NodeMissing => "DESKTOP_NODE_NOT_FOUND",
             ServiceError::InstallationMissing => "DESKTOP_INSTALLATION_MISSING",
@@ -85,17 +87,21 @@ pub fn endpoint_from(value: &str) -> Result<String, ServiceError> {
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
-fn request_id() -> String {
+pub(crate) fn request_id() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or(0);
     format!("desktop-{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// The envelope of one allow-listed operation; `input` is already JSON. Bounded results are not sent from here yet (no caller).
-pub fn envelope(operation: &str, input: &str, request_id: &str) -> Result<String, ServiceError> {
-    if !DESKTOP_OPERATIONS.contains(&operation) || operation == "followSurfaceEvents" || operation == "chatTurn" {
-        return Err(ServiceError::OperationRefused);
-    }
-    Ok(format!(r#"{{"schemaVersion":{PROTOCOL_VERSION},"requestId":"{request_id}","operation":"{operation}","channel":"desktop","input":{input}}}"#))
+/// Only the intersection of the bounded operations and the desktop allow list.
+const BOUNDED: [&str; 12] = ["listProjects", "inspectWorkers", "followSurfaceEvents", "chatTurn", "cancelChatTurn",
+    "steerChatTurn", "listApprovals", "inspectApproval", "inspectTargetQueue", "listTargetQueue", "findWorkspaceFiles", "attachWorkspaceFile"];
+
+pub fn envelope(operation: &str, input: &str, request_id: &str, max: u32) -> Result<String, ServiceError> {
+    if !DESKTOP_OPERATIONS.contains(&operation) { return Err(ServiceError::OperationRefused); }
+    let input: Value = serde_json::from_str(input).map_err(|_| ServiceError::OperationRefused)?;
+    let mut frame = serde_json::json!({"schemaVersion":PROTOCOL_VERSION,"requestId":request_id,"operation":operation,"channel":"desktop","input":input});
+    if BOUNDED.contains(&operation) { frame["delivery"] = serde_json::json!({"maxResultBytes":max}); }
+    Ok(frame.to_string())
 }
 
 /// A checked answer: the result of a successful request, or the service's typed refusal code.
@@ -103,7 +109,7 @@ pub fn envelope(operation: &str, input: &str, request_id: &str) -> Result<String
 pub enum Answer { Done(Value), Refused(String) }
 
 /// A non-negative JSON integer that a JavaScript number carries exactly.
-fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value| *value <= 9_007_199_254_740_991) }
+pub(crate) fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value| *value <= 9_007_199_254_740_991) }
 
 /// The answer frame must be one v33 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
 pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
@@ -144,7 +150,7 @@ fn js_space(c: char) -> bool {
         | '\u{3000}' | '\u{feff}')
 }
 /// The domain `identitySchema` exactly: 1 to 256 UTF-16 units, `value.trim() === value`, no code below 32 and no 127.
-fn identity(value: &Value) -> Option<&str> {
+pub(crate) fn identity(value: &Value) -> Option<&str> {
     let text = value.as_str()?;
     let units = text.encode_utf16().count();
     let trimmed = text.trim_matches(js_space) == text;
@@ -156,7 +162,7 @@ fn hex(value: &Value, min: usize, max: usize) -> Option<&str> {
     (text.len() >= min && text.len() <= max && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).then_some(text)
 }
 /// Exactly the named members, nothing else.
-fn strict<'a>(value: &'a Value, names: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
+pub(crate) fn strict<'a>(value: &'a Value, names: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
     let members = value.as_object()?;
     (members.keys().all(|key| names.contains(&key.as_str())) && names.iter().all(|name| members.contains_key(*name))).then_some(members)
 }
@@ -239,7 +245,7 @@ fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
 
 /// One request per connection (the service's rule): one length-prefixed frame out, half-close, one frame back, then EOF. `None` when the
 /// service closed the connection without a byte of answer (how a service of an older protocol treats this window's envelope).
-fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>, ServiceError> {
+pub(crate) fn send(endpoint: &str, body: &str, limits: Limits) -> Result<UnixStream, ServiceError> {
     let transport = |_| ServiceError::Transport;
     let mut stream = connect(endpoint)?;
     stream.set_read_timeout(Some(limits.response_timeout)).map_err(transport)?;
@@ -247,6 +253,12 @@ fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>
     let length = u32::try_from(body.len()).map_err(|_| ServiceError::Transport)?;
     stream.write_all(&length.to_be_bytes()).and_then(|()| stream.write_all(body.as_bytes())).map_err(transport)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(transport)?;
+    Ok(stream)
+}
+
+fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>, ServiceError> {
+    let transport = |_| ServiceError::Transport;
+    let mut stream = send(endpoint, body, limits)?;
     let mut prefix = [0u8; 4];
     let mut got = 0;
     while got < prefix.len() {
@@ -269,7 +281,8 @@ fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>
 
 pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> Result<Answer, ServiceError> {
     let id = request_id();
-    let body = envelope(operation, input, &id)?;
+    if matches!(operation, "chatTurn" | "followSurfaceEvents") { return Err(ServiceError::OperationRefused); }
+    let body = envelope(operation, input, &id, limits.response_max_bytes)?;
     answer(&exchange(endpoint, &body, limits)?.ok_or(ServiceError::Unanswered)?, &id)
 }
 
@@ -307,14 +320,24 @@ mod tests {
         let list = &source[start..start + source[start..].find("]);").unwrap()];
         let names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
         assert_eq!(names, DESKTOP_OPERATIONS.to_vec());
+        let body = |function: &str| source.split_once(function).unwrap().1.split_once('\n').unwrap().1.split_once(';').unwrap().0;
+        let bounded = body("const isRuntimeServiceBoundedResultOperation =");
+        let queue = body("function isRuntimeServiceQueueOperation(");
+        let files = body("function isRuntimeServiceWorkspaceFileOperation(");
+        for operation in names {
+            let quoted = format!("'{operation}'");
+            let expected = bounded.contains(&quoted) || queue.contains(&quoted) || files.contains(&quoted);
+            let frame: Value = serde_json::from_str(&envelope(operation, "{}", "r", 12345).unwrap()).unwrap();
+            assert_eq!(frame.get("delivery").cloned(), expected.then(|| serde_json::json!({"maxResultBytes": 12345})), "{operation}");
+        }
     }
 
     #[test]
     fn refuses_what_the_desktop_may_not_send_endpoints_of_another_shape_and_unchecked_answers() {
-        assert_eq!(envelope("setSecret", "{}", "r"), Err(ServiceError::OperationRefused));
-        assert_eq!(envelope("decideApproval", "{}", "r"), Err(ServiceError::OperationRefused));
-        assert_eq!(envelope("describeService", "{}", "r").unwrap(),
-            r#"{"schemaVersion":33,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}"#);
+        assert_eq!(envelope("setSecret", "{}", "r", 12345), Err(ServiceError::OperationRefused));
+        assert_eq!(envelope("decideApproval", "{}", "r", 12345), Err(ServiceError::OperationRefused));
+        assert_eq!(serde_json::from_str::<Value>(&envelope("describeService", "{}", "r", 12345).unwrap()).unwrap(),
+            serde_json::json!({"schemaVersion":33,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}));
         for path in ["", "/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
             assert_eq!(endpoint_from(path), Err(ServiceError::UnsafeEndpoint));
         }

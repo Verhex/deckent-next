@@ -1,0 +1,632 @@
+//! v33 framing. Keep provider continuations and tool arguments in the native history.
+use crate::service::{self, count, identity, strict, Answer, Limits, ServiceError, PROTOCOL_VERSION};
+use serde_json::{json, Value};
+use std::{
+    io::{ErrorKind, Read},
+    os::unix::net::UnixStream,
+    time::Duration,
+};
+use ServiceError::{InvalidAnswer, Transport};
+const HEARTBEAT_MS: u64 = 60_000;
+
+fn message(value: &Value) -> Option<Value> {
+    let role = value["role"].as_str()?;
+    let content = value["content"].as_str()?;
+    match role {
+        "system" | "user" if !content.is_empty() => {
+            strict(value, &["role", "content"])?;
+        }
+        "tool" => {
+            strict(value, &["role", "content", "toolCallId", "name"])?;
+            identity(&value["toolCallId"])?;
+            identity(&value["name"])?;
+        }
+        "assistant" => {
+            let mut keys = vec!["role", "content", "toolCalls"];
+            if let Some(extra) = value.get("continuation") {
+                extra.as_object()?;
+                keys.push("continuation");
+            }
+            strict(value, &keys)?;
+            for call in value["toolCalls"].as_array()? {
+                strict(call, &["id", "name", "argumentsJson"])?;
+                identity(&call["id"])?;
+                identity(&call["name"])?;
+                call["argumentsJson"].as_str()?;
+            }
+        }
+        _ => return None,
+    }
+    Some(json!({"role":role,"content":content}))
+}
+
+fn chat_event(value: &Value) -> Option<Value> {
+    let kind = value["kind"].as_str()?;
+    let mut out = json!({"kind":kind});
+    let fields = match kind {
+        "text" | "reasoning" => "text",
+        "tool.started" => "callId name target",
+        "tool.finished" => "callId name status ms bytes cleanup?",
+        "tool.output" => "callId stream text",
+        "usage" => "round promptTokens completionTokens",
+        "context" => "round promptTokens windowTokens quality",
+        "approval.requested" => "callId approvalId revision summary preview expiresAt",
+        "approval.settled" => "callId approvalId outcome",
+        "work" => match value["phase"].as_str()? {
+            "planning" => "callId phase attempt",
+            "quota-wait" => "callId phase attempt maxAttempts untilMs",
+            "admitted" => "callId phase runId",
+            _ => return None,
+        },
+        "message" => {
+            out["message"] = message(&value["message"])?;
+            "steerId?"
+        }
+        "compacted" => {
+            let messages = value["messages"].as_array()?;
+            if messages.is_empty() {
+                return None;
+            }
+            out["messages"] = Value::Array(messages.iter().map(message).collect::<Option<_>>()?);
+            "replacedMessages"
+        }
+        _ => return None,
+    };
+    for field in fields.split_whitespace() {
+        let key = field.trim_end_matches('?');
+        if field.ends_with('?') && value.get(key).is_none() {
+            continue;
+        }
+        let v = value.get(key)?;
+        let valid = match key {
+            "ms" | "bytes" | "promptTokens" | "completionTokens" | "revision" | "expiresAt" | "untilMs"
+            | "replacedMessages" => count(v).is_some(),
+            "attempt" | "round" | "maxAttempts" => count(v)? > 0,
+            "windowTokens" => v.is_null() || count(v)? > 0,
+            "target" => v.is_null() || v.is_string(),
+            "preview" => v.is_string(),
+            "quality" => matches!(v.as_str()?, "provider-count" | "upper-bound"),
+            "stream" => matches!(v.as_str()?, "stdout" | "stderr"),
+            "outcome" => matches!(v.as_str()?, "allow" | "deny" | "expired" | "cancelled" | "unsettled"),
+            "cleanup" => matches!(v.as_str()?, "clean" | "group-ended" | "unverified"),
+            "status" => matches!(
+                v.as_str()?,
+                "ok" | "error"
+                    | "denied"
+                    | "approval-required"
+                    | "approval-expired"
+                    | "invalid-arguments"
+                    | "duplicate"
+                    | "cancelled"
+            ),
+            _ => !v.as_str()?.is_empty(),
+        };
+        if !valid {
+            return None;
+        }
+        out[key] = v.clone();
+    }
+    Some(out)
+}
+
+const KINDS: [&str; 5] = ["run", "worker", "approval", "delivery", "operation"];
+fn surface_event(value: &Value) -> Option<Value> {
+    let position = value["position"].as_str()?;
+    let mut parts = position.split('.');
+    let (epoch, index, tag) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some()
+        || epoch.len() != 32
+        || tag.len() != 16
+        || !(1..=15).contains(&index.len())
+        || !index.bytes().all(|c| c.is_ascii_digit())
+        || !epoch
+            .bytes()
+            .chain(tag.bytes())
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return None;
+    }
+    match value["type"].as_str()? {
+        "heartbeat" | "resumed" => {
+            strict(value, &["type", "position"])?;
+        }
+        "change" => {
+            strict(value, &["type", "position", "kind", "id"])?;
+            if !KINDS.contains(&value["kind"].as_str()?) {
+                return None;
+            }
+            identity(&value["id"])?;
+        }
+        "snapshot" => {
+            strict(value, &["type", "position", "items", "reason", "truncated"])?;
+            value["truncated"].as_bool()?;
+            if !matches!(value["reason"].as_str()?, "start" | "gap" | "overflow") {
+                return None;
+            }
+            for ids in strict(&value["items"], &KINDS)?.values() {
+                for id in ids.as_array()? {
+                    identity(id)?;
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(value.clone())
+}
+
+/// A quiet turn can be waiting for a person. A timer only schedules a separate health check.
+fn read_stream(
+    socket: &mut UnixStream,
+    id: &str,
+    follow: bool,
+    limits: Limits,
+    mut probe: impl FnMut() -> bool,
+    mut deliver: impl FnMut(Vec<Value>) -> Result<(), ServiceError>,
+) -> Result<Answer, ServiceError> {
+    let timeout = idle_limit(follow, limits);
+    socket.set_read_timeout(Some(timeout)).map_err(|_| Transport)?;
+    let mut failures = 0;
+    let mut read = |mut bytes: &mut [u8]| {
+        while !bytes.is_empty() {
+            match socket.read(bytes) {
+                Ok(0) => return Err(InvalidAnswer),
+                Ok(n) => {
+                    bytes = &mut bytes[n..];
+                    failures = 0;
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if !follow && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                    if probe() {
+                        failures = 0;
+                    } else {
+                        failures += 1;
+                    }
+                    if failures >= 2 {
+                        return Err(ServiceError::TurnUnknown);
+                    }
+                }
+                Err(_) => return Err(Transport),
+            }
+        }
+        Ok(())
+    };
+    for sequence in 0u64.. {
+        let mut header = [0; 4];
+        read(&mut header)?;
+        let size = u32::from_be_bytes(header);
+        if size == 0 || size > limits.response_max_bytes {
+            return Err(InvalidAnswer);
+        }
+        let mut bytes = vec![0; size as usize];
+        read(&mut bytes)?;
+        let frame: Value = serde_json::from_slice(&bytes).map_err(|_| InvalidAnswer)?;
+        if frame.get("ok").is_some() {
+            let key = if frame["ok"] == true { "result" } else { "error" };
+            strict(&frame, &["schemaVersion", "requestId", "ok", key]).ok_or(InvalidAnswer)?;
+            let answer = service::answer(std::str::from_utf8(&bytes).map_err(|_| InvalidAnswer)?, id)?;
+            socket
+                .set_read_timeout(Some(limits.response_timeout))
+                .map_err(|_| Transport)?;
+            return match socket.read(&mut header) {
+                Ok(0) => Ok(answer),
+                _ => Err(InvalidAnswer),
+            };
+        }
+        strict(&frame, &["schemaVersion", "requestId", "kind", "sequence", "events"]).ok_or(InvalidAnswer)?;
+        let events = frame["events"].as_array().ok_or(InvalidAnswer)?;
+        if frame["schemaVersion"] != PROTOCOL_VERSION
+            || frame["requestId"] != id
+            || frame["sequence"] != sequence
+            || frame["kind"] != if follow { "surface" } else { "event" }
+            || !(1..=256).contains(&events.len())
+        {
+            return Err(InvalidAnswer);
+        }
+        for event in events {
+            if (if follow {
+                surface_event(event)
+            } else {
+                chat_event(event)
+            })
+            .is_none()
+            {
+                return Err(InvalidAnswer);
+            }
+        }
+        deliver(events.clone())?;
+    }
+    unreachable!()
+}
+use crate::{code, Cache, Installation};
+use std::sync::{mpsc, Arc, Mutex};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
+
+#[derive(Default)]
+struct Conversation {
+    origin: Option<(std::path::PathBuf, String, String)>,
+    messages: Vec<Value>,
+}
+#[derive(Default)]
+pub(crate) struct Streams {
+    conversation: Mutex<Conversation>,
+    current: Mutex<Option<(Arc<Installation>, Value)>>,
+    following: Mutex<()>,
+    receipts: Mutex<std::collections::HashMap<String, mpsc::Sender<()>>>,
+}
+
+#[tauri::command]
+pub(crate) fn acknowledge(streams: State<'_, Streams>, receipt: String) {
+    if let Ok(mut pending) = streams.receipts.lock() {
+        if let Some(tx) = pending.remove(&receipt) {
+            let _ = tx.send(());
+        }
+    }
+}
+
+// One unacknowledged batch per stream, including the webview queue.
+impl Streams {
+    fn push(&self, channel: &Channel<Value>, events: Vec<Value>, limit: Option<Duration>) -> Result<(), ServiceError> {
+        static RECEIPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let receipt = RECEIPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
+        let (tx, rx) = mpsc::channel();
+        self.receipts.lock().map_err(|_| Transport)?.insert(receipt.clone(), tx);
+        let result = channel
+            .send(json!({"receipt":receipt,"events":events}))
+            .map_err(|_| Transport)
+            .and_then(|_| {
+                if let Some(timeout) = limit {
+                    rx.recv_timeout(timeout).map_err(|_| Transport)
+                } else {
+                    rx.recv().map_err(|_| Transport)
+                }
+            });
+        self.receipts.lock().map_err(|_| Transport)?.remove(&receipt);
+        result
+    }
+}
+
+fn exchange(
+    location: &Installation,
+    input: &Value,
+    follow: bool,
+    deliver: impl FnMut(Vec<Value>) -> Result<(), ServiceError>,
+) -> Result<Answer, ServiceError> {
+    let id = service::request_id();
+    let limits = location.limits;
+    let operation = if follow { "followSurfaceEvents" } else { "chatTurn" };
+    let body = service::envelope(operation, &input.to_string(), &id, limits.response_max_bytes)?;
+    let mut socket = service::send(&service::endpoint_from(&location.endpoint)?, &body, limits)?;
+    read_stream(
+        &mut socket,
+        &id,
+        follow,
+        limits,
+        || matches!(location.ask("describeService",json!({})),Ok(Answer::Done(ref result)) if service::describe(result).is_ok_and(|d| d.instance_id==location.status["instanceId"])),
+        deliver,
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn chat_turn(
+    app: AppHandle,
+    scope_id: String,
+    text: String,
+    channel: Channel<Value>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = app.state::<Cache>();
+        let streams = app.state::<Streams>();
+        run_chat_turn(&app, &cache, &streams, scope_id, text, channel)
+    })
+    .await
+    .map_err(|_| code(Transport))?
+}
+
+fn run_chat_turn(
+    app: &AppHandle,
+    cache: &Cache,
+    streams: &Streams,
+    scope_id: String,
+    text: String,
+    channel: Channel<Value>,
+) -> Result<Value, String> {
+    let mut chat = streams
+        .conversation
+        .try_lock()
+        .map_err(|_| code(ServiceError::OperationRefused))?;
+    let location = cache.get(&app, false)?;
+    let origin = (location.folder.clone(), location.endpoint.clone(), scope_id.clone());
+    if chat.origin.as_ref().is_some_and(|previous| previous != &origin) {
+        return Err(code(ServiceError::OperationRefused));
+    }
+    chat.origin = Some(origin);
+    let turn = service::request_id();
+    let cancel = json!({"schemaVersion":1,"scopeId":scope_id,"turnId":turn});
+    let mut input = cancel.clone();
+    let mut history = chat.messages.clone();
+    history.push(json!({"role":"user","content":text}));
+    input["messages"] = json!(history);
+    if let Some(lang) = &location.language {
+        input["language"] = json!(lang);
+    }
+    *streams.current.lock().map_err(|_| code(Transport))? = Some((location.clone(), cancel));
+    let answer = exchange(&location, &input, false, |batch| {
+        let mut output = Vec::new();
+        for event in batch {
+            output.push(chat_event(&event).ok_or(InvalidAnswer)?);
+            match event["kind"].as_str() {
+                Some("compacted") => history = event["messages"].as_array().ok_or(InvalidAnswer)?.clone(),
+                Some("message") => history.push(event["message"].clone()),
+                _ => {}
+            }
+        }
+        streams.push(&channel, output, None)
+    });
+    *streams.current.lock().map_err(|_| code(Transport))? = None;
+    match cache.check(&app, &location, answer)? {
+        Answer::Refused(reason) => Err(reason),
+        Answer::Done(result) => {
+            if result["schemaVersion"] != 1
+                || result["turnId"] != turn
+                || !matches!(
+                    result["finish"].as_str(),
+                    Some("stop" | "length" | "cancelled" | "error")
+                )
+                || !result.get("note").is_some_and(|v| v.is_null() || v.is_string())
+            {
+                return Err(code(InvalidAnswer));
+            }
+            chat.messages = history;
+            Ok(json!({"kind":"done","finish":result["finish"],"note":result["note"]}))
+        }
+    }
+}
+
+#[tauri::command(async)]
+pub(crate) fn cancel_turn(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    streams: State<'_, Streams>,
+) -> Result<String, String> {
+    let Some((location, input)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
+        return Ok("not-running".into());
+    };
+    match cache.check(&app, &location, location.ask("cancelChatTurn", input.clone()))? {
+        Answer::Refused(reason) => Err(reason),
+        Answer::Done(value)
+            if value["turnId"] == input["turnId"]
+                && matches!(value["state"].as_str(), Some("cancelling" | "not-running")) =>
+        {
+            Ok(value["state"].as_str().unwrap().into())
+        }
+        _ => Err(code(InvalidAnswer)),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn follow(
+    app: AppHandle,
+    scope_id: String,
+    position: Option<String>,
+    channel: Channel<Value>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = app.state::<Cache>();
+        let streams = app.state::<Streams>();
+        run_follow(&app, &cache, &streams, scope_id, position, channel)
+    })
+    .await
+    .map_err(|_| code(Transport))?
+}
+
+struct Subscription {
+    input: Value,
+    can_resume: bool,
+}
+impl Subscription {
+    fn new(scope: String, position: Option<String>) -> Self {
+        Self {
+            input: json!({"schemaVersion":1,"scopeId":scope,"position":position}),
+            can_resume: true,
+        }
+    }
+
+    fn delivered(&mut self, position: &Value) {
+        self.input["position"] = position.clone();
+        self.can_resume = true;
+    }
+
+    fn reconnect(&mut self, error: &ServiceError) -> bool {
+        *error == Transport && std::mem::take(&mut self.can_resume)
+    }
+}
+
+fn idle_limit(follow: bool, limits: Limits) -> Duration {
+    limits.response_timeout + Duration::from_millis(if follow { HEARTBEAT_MS } else { 0 })
+}
+
+fn run_follow(
+    app: &AppHandle,
+    cache: &Cache,
+    streams: &Streams,
+    scope_id: String,
+    position: Option<String>,
+    channel: Channel<Value>,
+) -> Result<String, String> {
+    let _active = streams
+        .following
+        .try_lock()
+        .map_err(|_| code(ServiceError::OperationRefused))?;
+    let mut cursor = Subscription::new(scope_id, position);
+    let initial = cache.get(&app, false)?;
+    loop {
+        let location = cache.get(&app, false)?;
+        if location.folder != initial.folder || location.endpoint != initial.endpoint {
+            return Err(code(Transport));
+        }
+        let timeout = location.limits.response_timeout;
+
+        let result = exchange(&location, &cursor.input.clone(), true, |batch| {
+            let last = batch.last().ok_or(InvalidAnswer)?["position"].clone();
+            streams.push(&channel, batch, Some(timeout))?;
+            cursor.delivered(&last);
+            Ok(())
+        });
+        match result {
+            Err(ref e) if cursor.reconnect(e) => {
+                cache.invalidate(&location);
+                streams
+                    .push(&channel, vec![json!({"type":"disconnected"})], Some(timeout))
+                    .map_err(code)?;
+            }
+            other => {
+                return match cache.check(&app, &location, other)? {
+                    Answer::Refused(reason) => Err(reason),
+                    Answer::Done(result) => match result["end"].as_str() {
+                        Some(end @ ("denied" | "stopping")) => Ok(end.into()),
+                        _ => Err(code(InvalidAnswer)),
+                    },
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn receive(frames: Vec<Value>, close: bool) -> Result<Answer, ServiceError> {
+        let (mut writer, mut reader) = UnixStream::pair().unwrap();
+        for frame in frames {
+            let bytes = frame.to_string();
+            writer.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
+            writer.write_all(bytes.as_bytes()).unwrap();
+        }
+        if close {
+            writer.shutdown(std::net::Shutdown::Write).unwrap();
+        }
+        read_stream(
+            &mut reader,
+            "r",
+            false,
+            Limits {
+                response_timeout: Duration::from_millis(10),
+                response_max_bytes: 512,
+                ..Limits::BOOTSTRAP
+            },
+            || false,
+            |_| Ok(()),
+        )
+    }
+
+    #[test]
+    fn correlation_bounds_and_single_final_answer() {
+        let event = json!({"schemaVersion":33,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
+        let end = json!({"schemaVersion":33,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
+        assert_eq!(
+            receive(vec![event.clone(), end.clone()], true),
+            Ok(Answer::Refused("TEST".into()))
+        );
+        for (field, value) in [
+            ("sequence", json!(1)),
+            ("requestId", json!("wrong")),
+            ("events", json!([])),
+            ("events", json!([{"kind":"unknown"}])),
+            ("extra", json!("unexpected")),
+            ("events", json!([{"kind":"text","text":"a".repeat(512)}])),
+        ] {
+            let mut invalid = event.clone();
+            invalid[field] = value;
+            assert_eq!(
+                receive(vec![invalid, end.clone()], true),
+                Err(ServiceError::InvalidAnswer)
+            );
+        }
+        assert!(receive(vec![event], true).is_err());
+        assert!(receive(vec![end.clone(), end.clone()], true).is_err());
+        assert!(receive(vec![end], false).is_err());
+    }
+
+    #[test]
+    fn strips_decision_authority_and_probes_before_breaking_silence() {
+        let approval = json!({"kind":"approval.requested","callId":"c","approvalId":"a","revision":1,"summary":"check","preview":"","expiresAt":2,
+            "decisionCapability":"X".repeat(43)});
+        let checked = chat_event(&approval).unwrap();
+        assert_eq!(checked["approvalId"], "a");
+        assert!(checked.get("decisionCapability").is_none());
+        let (_peer, mut reader) = UnixStream::pair().unwrap();
+        let mut probes = 0;
+        let result = read_stream(
+            &mut reader,
+            "r",
+            false,
+            Limits {
+                response_timeout: Duration::from_millis(5),
+                ..Limits::BOOTSTRAP
+            },
+            || {
+                probes += 1;
+                probes == 2
+            },
+            |_| Ok(()),
+        );
+        assert_eq!(probes, 4);
+        assert_eq!(result, Err(ServiceError::TurnUnknown));
+        let fields = include_str!("../../../../src/platform/core/config-fields/internal/fields.ts");
+        assert!(fields.contains(&format!("heartbeatMs: persistedInteger().min(100).max({HEARTBEAT_MS})")));
+    }
+
+    #[test]
+    fn slow_renderer_stalls_chat_without_loss_and_releases_a_subscription() {
+        let streams = Streams::default();
+        let (tx, rx) = mpsc::channel();
+        let channel = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(text) = body {
+                tx.send(serde_json::from_str::<Value>(&text).unwrap()).unwrap();
+            }
+            Ok(())
+        });
+        std::thread::scope(|scope| {
+            let producer = scope.spawn(|| {
+                for n in 0..2 {
+                    streams.push(&channel, vec![json!({"n":n})], None).unwrap();
+                }
+            });
+            for n in 0..2 {
+                let frame = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert_eq!(frame["events"][0]["n"], n);
+                assert!(rx.try_recv().is_err());
+                streams
+                    .receipts
+                    .lock()
+                    .unwrap()
+                    .remove(frame["receipt"].as_str().unwrap())
+                    .unwrap()
+                    .send(())
+                    .unwrap();
+            }
+            producer.join().unwrap();
+        });
+        assert_eq!(
+            streams.push(&channel, vec![], Some(Duration::from_millis(5))),
+            Err(Transport)
+        );
+        assert!(streams.receipts.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn follow_resumes_only_after_acknowledgement_and_bounds_failed_reconnects() {
+        let mut cursor = Subscription::new("scope".into(), None);
+        let position = format!("{}.1.{}", "a".repeat(32), "f".repeat(16));
+        let event = json!({"type":"heartbeat","position":position});
+        assert!(surface_event(&event).is_some());
+        cursor.delivered(&event["position"]);
+        assert!(cursor.reconnect(&Transport));
+        assert_eq!(cursor.input["position"], position);
+        assert!(!cursor.reconnect(&Transport));
+        cursor.delivered(&event["position"]);
+        assert!(!cursor.reconnect(&InvalidAnswer));
+        assert!(cursor.reconnect(&Transport));
+        assert_eq!(idle_limit(true, Limits::BOOTSTRAP), Duration::from_secs(70));
+    }
+}
