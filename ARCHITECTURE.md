@@ -682,7 +682,15 @@ refresh, usage and dogfood closure remain open.
     per-attempt delivery, terminal evidence and reservation occupancy. Silence uses the frozen task threshold and the later of
     launch grant and host-received activity. Worker stop reasons use typed failure and interrupt evidence only.
   - `chatTurn` reports a closed error reason separately from notes and MCP notices. Replay without retained classification
-    reports unknown. These projections leave cancellation responses and stored Run and turn receipts unchanged.
+    reports unknown. Show that fallback only without a note. A classified reason precedes the note. Cancellation responses keep their shape.
+    The stored-receipt byte comparison covers only `run_receipts` and `agent_turns`.
+  - **Version limit (ledger v79).** `dispatches.record.terminal` can carry `failureCode`. The v78 → v79 migration advances the version without rewriting rows.
+    Older binaries refuse with `ATTEMPT_STORE_VERSION`. Rollback needs the pre-switch ledger backup. Later records are lost and external effects need reconciliation.
+  - Masked reads use the service's persistent read-only SQLite anchor, independent of writers. Each ledger gets a read transaction and a final check of the selected evidence.
+    Only SQLite reader marks and locks at SHM offsets 100–127 may change. Detached WAL-mode ledgers without sidecars use the immutable path. Missing or incomplete files fail closed.
+    Both inspections reject command or scope mismatches with `EFFECT_CORRUPT` internally. Desktop receives only a typed refusal. Ledger inspection limits bound evidence and delivery bytes.
+  - Invalid observations or more than `inspection.workers.maxEntries` bindings omit the attachment. Invalid or over-limit delivery stays unknown.
+    Worker and attempt stop reasons share dispatch evidence. Only a parked Run currently evidences seal refusal.
 - **v33 (the Desktop channel, owner Desktop S1 card v5).** Lifecycle window [33, 32]. Additions, one writer (`engine/core/runtime/internal/service-protocol.ts`
   and the composition dispatch):
   - *Version refusal.* A well-formed envelope of another version is answered, never dispatched, with `RUNTIME_SERVICE_VERSION_UNSUPPORTED {service, client}`

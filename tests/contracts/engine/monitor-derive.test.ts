@@ -87,6 +87,16 @@ describe('monitor run blocker and state derivation (pure)', () => {
   it('worker-running only with a fresh heartbeat; since = launch grant; detail = live worker phase', () => {
     const value = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'fresh')) });
     expect(blocker(value)).toEqual({ code: 'worker-running', taskId: 'a', sinceMs: 200, detail: 'editing' }); expect(state(value)).toBe('progressing');
+    const fresh = worker('a', 'fresh');
+    for (const receivedAt of [NOW, NOW + 1]) {
+      const racing = { ...fresh, files: { ...fresh.files!, activity: { ...fresh.files!.activity!, receivedAt } } };
+      expect(blocker({ ...value, workers: workers(racing) })?.code).toBe('worker-running');
+    }
+    const corrupt = attempt('a', { reservedAtMs: -1 });
+    const projected = projectMonitorRun({ ...value, run: { ...value.run, attempts: [corrupt] } });
+    expect(projected.observation).toBeUndefined();
+    expect(projected.tasks).toHaveLength(1);
+    expect(projectMonitorRun({ ...value, run: { ...value.run, observationUnavailable: true } }).observation).toBeUndefined();
     // Without worker events the phase is unknown (null), never the heartbeat's process state.
     const quiet = worker('a', 'fresh'); const silent = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers({ ...quiet, files: { ...quiet.files!, activity: null } }) });
     expect(blocker(silent)?.detail).toBeNull(); expect(projectMonitorRun(silent).tasks[0]!.lastAttempt?.workerPhase).toBeNull();

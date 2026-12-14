@@ -215,7 +215,7 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
   if (requestCancellation) definitions.push({ readOnly: false, destructive: true, idempotent: true, name: 'request_run_cancellation', description: t('mcp.tool.requestRunCancellation', {}, locale),
     schema: runCommandSchema, invoke: (input: unknown) => requestCancellation.call(applications, runCommandSchema.parse(input)) });
   const deliverCancellation = applications.deliverRunCancellation;
-  // Per-attempt delivery re-dispatches while queued and nextEligibleAt<=now (engine/core/runs/internal/delivery-transition.ts:14-19): an identical call can still reach dispatch.cancel again.
+  // Per-attempt delivery re-dispatches while queued and nextEligibleAt<=now (engine/core/cancellation-delivery/internal/delivery-transition.ts): an identical call can still reach dispatch.cancel again.
   if (deliverCancellation) definitions.push({ readOnly: false, destructive: true, idempotent: false, name: 'deliver_run_cancellation', description: t('mcp.tool.deliverRunCancellation', {}, locale),
     schema: runCommandSchema, invoke: (input: unknown) => deliverCancellation.call(applications, runCommandSchema.parse(input)) });
   const reconcile = applications.reconcileAttempt;

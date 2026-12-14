@@ -1,5 +1,5 @@
-import { persistedInteger } from '#platform/index.js';
-import { ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { CONFIG_FIELDS, getConfigFieldDefault, persistedInteger } from '#platform/index.js';
+import { CANCELLATION_DELIVERY_LEDGER_VERSION, LEDGER_INSPECTION_LIMITS, ledgerTransaction, openLedgerDatabase, readQuotaHolds, readRunAcceptanceMetrics, readRunAcceptanceEvaluations, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, RUN_LEDGER_VERSION, sqliteFailure, WORKER_EVENT_LOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, runSnapshotSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
@@ -23,9 +23,10 @@ const idsSchema = z.array(z.string()).max(100_000).readonly();
 /** M-VIS (PB-POOL-VIS): `scope` limits what is read. Runs, their receipts and approvals only of `scopeIds`; pool rows and pool occupancy only of
  * `poolIds` (occupancy still counts every Run in an admitted pool, since a pool is installation-wide). Absent: the whole ledger (single-Run reads). */
 const optionsSchema = z.strictObject({ busyTimeoutMs: persistedInteger().nonnegative().max(2_147_483_647), maxRuns: persistedInteger().positive().max(100_000), run: z.strictObject({ scopeId: z.string(), runId: z.string() }).optional(),
+  maxObservationAttempts: persistedInteger().positive().optional(),
+  maxDeliveries: persistedInteger().positive().optional(),
   scope: z.strictObject({ scopeIds: idsSchema, poolIds: idsSchema }).optional() });
-export type MonitorLedgerOptions = z.infer<typeof optionsSchema>;
-type Scope = MonitorLedgerOptions['scope'];
+export type MonitorLedgerOptions = z.input<typeof optionsSchema>;
 /** SQL fragment + bound JSON array: `column IN (ids)` without building placeholders from data; '' when the read is not scoped. */
 const scopedTo = (column: string, ids: readonly string[] | undefined, glue = 'AND') => ids ? { sql: ` ${glue} ${column} IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(ids)] } : { sql: '', args: [] };
 const num = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -54,11 +55,13 @@ export function scanMonitorLedger(path: string, input: MonitorLedgerOptions, ret
       return { reading: Object.freeze({ ledgerVersion: version, scopeIds: [], runs: [], approvals: [], pools: [], diagnostics: ['ledger-version-unsupported:' + version] }), files: [] };
     }
     const files: MonitorAttemptFiles[] = [];
-    return { reading: read(db, version, options.data.maxRuns, files, options.data.run, pinned, options.data.scope), files };
+    return { reading: read(db, version, options.data, files, pinned), files };
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
-function read(db: DatabaseSync, version: number, maxRuns: number, files: MonitorAttemptFiles[], selected?: { scopeId: string; runId: string }, pinned?: RunSnapshot, scope?: Scope): MonitorLedgerReading {
+function read(db: DatabaseSync, version: number, options: z.output<typeof optionsSchema>, files: MonitorAttemptFiles[], pinned?: RunSnapshot): MonitorLedgerReading {
+  const { maxRuns, run: selected, scope, maxObservationAttempts = getConfigFieldDefault('inspection').workers.maxEntries,
+    maxDeliveries = CONFIG_FIELDS.cancellation.schema.unwrap().unwrap().shape.maxAttempts.parse(undefined) } = options;
   const inScope = (glue = 'AND') => scopedTo('scope_id', scope?.scopeIds, glue);
   const diagnostics: string[] = version < CURRENT_LEDGER_VERSION ? ['info:ledger-version-older:' + version] : [];
   // One pass over run receipts (command text only; snapshots are not loaded): creation time per Run and reservation time per attempt.
@@ -109,20 +112,26 @@ function read(db: DatabaseSync, version: number, maxRuns: number, files: Monitor
       const receipts = snapshot.revision === current.revision ? deliveries.get(key) ?? [] : [];
       const intent = version >= INTENT_LEDGER_VERSION ? db.prepare('SELECT admitted_at FROM run_execution_intents WHERE scope_id=? AND run_id=?').get(row.scope_id, row.run_id) : undefined;
       const found: MonitorAttemptFiles[] = [];
+      const tooMany = snapshot.bindings.length + (selected && !pinned ? snapshot.previousBindings?.length ?? 0 : 0) > maxObservationAttempts;
+      const deliveryLimit = tooMany ? 0 : maxDeliveries;
       const attempts = snapshot.bindings.map(binding => {
         const attemptKey = MonitorApplication.attemptKey(binding.identity);
         return attempt(db, version, binding, reserved.get(attemptKey) ?? null, models.get(attemptKey) ?? null,
-          snapshot.execution.tasks.find(task => task.taskId === binding.identity.taskId)?.profile.parameters, found);
+          snapshot.execution.tasks.find(task => task.taskId === binding.identity.taskId)?.profile.parameters, found, deliveryLimit);
       });
-      const previousAttempts = selected && !pinned ? snapshot.previousBindings?.map(binding =>
-        pastAttempt(db, version, binding, reserved.get(MonitorApplication.attemptKey(binding.identity)) ?? null)) : undefined;
+      let previousAttempts: MonitorLedgerRun['previousAttempts'];
+      let observationUnavailable = tooMany;
+      if (!tooMany && selected && !pinned) try {
+        previousAttempts = snapshot.previousBindings?.map(binding =>
+          pastAttempt(db, version, binding, reserved.get(MonitorApplication.attemptKey(binding.identity)) ?? null, deliveryLimit));
+      } catch (error) { recordOnly(error); observationUnavailable = true; }
       const policy = row.policy ? runExecutionPolicySchema.safeParse(json(row.policy)) : null;
       // Supplemental cost projection cannot invalidate the canonical Run or its producer acceptance receipt.
       let costMetrics: MonitorLedgerRun['costMetrics'];
       try { costMetrics = readRunAcceptanceMetrics(db, snapshot); }
       catch (error) { recordOnly(error); diagnostics.push(`run-cost-unavailable:${row.scope_id}/${row.run_id}`); }
       runs.push(Object.freeze({ snapshot, quotaHolds: readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
-        ...(previousAttempts ? { previousAttempts } : {}), createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
+        ...(observationUnavailable ? { observationUnavailable: true as const } : {}), ...(previousAttempts ? { previousAttempts } : {}), createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
         deliveryReceipts: Object.freeze(receipts), delivery: aggregateDelivery(receipts) }));
       files.push(...found);
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
@@ -183,31 +192,31 @@ export function readPastFailureLogs(path: string, busyTimeoutMs: number, identit
 }
 
 // Past bindings need only their own dispatch and delivery. Never load worker content or evaluation records for this summary.
-function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity) {
+function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity, deliveryLimit: number) {
   const { scopeId, attemptId } = identity;
   const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
   const record = row ? dispatchRecordSchema.parse(json(row.record)) : null;
   if (record && !sameAttemptIdentity(record.request.identity, identity)) throw new Error();
   let delivery: MonitorLedgerAttempt['delivery'] = null;
-  if (record?.cancellation && version >= 7) {
-    const saved = db.prepare('SELECT record FROM cancellation_deliveries WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
-    if (saved) try { delivery = projectRunDelivery(identity, json(saved.record)); } catch { delivery = null; }
+  if (deliveryLimit && record?.cancellation && version >= CANCELLATION_DELIVERY_LEDGER_VERSION) {
+    const saved = db.prepare('SELECT record FROM cancellation_deliveries WHERE scope_id=? AND attempt_id=? AND octet_length(record)<=?').get(scopeId, attemptId, LEDGER_INSPECTION_LIMITS.maxDeliveryRecordBytes);
+    if (saved) try { delivery = projectRunDelivery(identity, json(saved.record), deliveryLimit); } catch { delivery = null; }
   }
   const terminal = record?.terminal ?? null;
   return { record, terminal, delivery,
     dispatch: record ? Object.freeze({ launch: record.launch, grantedAtMs: record.grant?.grantedAt ?? null, outputRecorded: !!record.output, patchRecorded: !!record.patch,
       terminal: terminal ? Object.freeze({ ...(terminal.container ? { container: terminal.container } : {}), exitCode: terminal.exitCode, signal: terminal.signal ?? null, interrupted: terminal.interrupted, ...(terminal.failureCode ? { failureCode: terminal.failureCode } : {}), interruptCause: terminal.interruptCause ?? null }) : null }) : null };
 }
-function pastAttempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null): MonitorLedgerAttempt {
-  const { dispatch, delivery } = dispatchEvidence(db, version, binding.identity);
+function pastAttempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null, deliveryLimit: number): MonitorLedgerAttempt {
+  const { dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit);
   const { attemptId, generation } = binding.identity;
   return { attemptId, generation, dispatch, delivery, reservedAtMs, observedKind: binding.observedKind, observedRevision: binding.observedRevision,
     evaluationObserved: false, sealedAtMs: null };
 }
 function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null,
-  evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[]): MonitorLedgerAttempt {
+  evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[], deliveryLimit: number): MonitorLedgerAttempt {
   const { scopeId, runId, attemptId, generation } = binding.identity;
-  const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity);
+  const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit);
   const evaluationObserved = version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
     WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
   const log = version >= WORKER_EVENT_LOG_LEDGER_VERSION ? db.prepare('SELECT record FROM worker_event_logs WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId) : undefined;

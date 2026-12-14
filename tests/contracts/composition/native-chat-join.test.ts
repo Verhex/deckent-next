@@ -379,7 +379,7 @@ it.each(['admission', 'send'] as const)('renders a path-free typed refusal at th
       let drawn = '';
       const line = await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: text => { drawn += text; } }, err: { write: () => {} },
         cancel: () => {}, project: text => text, toolLine: () => '', approvalLine: () => '' });
-      const closure = `The cause is unknown.\n${note}`;
+      const closure = note;
       expect.soft(drawn).toBe(`${closure}\n`);
       expect.soft(line).toMatchObject({ finish: 'error', answer: closure, appended: [] });
     } finally { view.instance.unmount(); }

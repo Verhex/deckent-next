@@ -82,10 +82,11 @@ it('never requeues a terminal delivery', async () => {
     await f.one.claimCancellationDelivery(claim('first', 1));
     const finished = await f.one.finishCancellationDelivery({ ...claim('first', 2), outcome: 'terminal' });
     expect(finished).toMatchObject({ state: 'terminal' });
-    expect(projectRunDelivery(identity, finished)).toEqual({ state: 'terminal', attempts: 1, lastOutcome: 'terminal', nextEligibleAt: null, claimUntil: null });
-    expect(projectRunDelivery(identity, { ...finished, lastOutcome: 'denied' })).toBeNull();
-    expect(projectRunDelivery(identity, { ...finished, state: 'queued' })).toBeNull();
-    expect(projectRunDelivery({ ...identity, layoutRevision: 'other' }, finished)).toBeNull();
+    expect(projectRunDelivery(identity, { ...finished, attempts: limits.maxAttempts + 1 }, limits.maxAttempts)).toBeNull();
+    expect(projectRunDelivery(identity, finished, limits.maxAttempts)).toEqual({ state: 'terminal', attempts: 1, lastOutcome: 'terminal', nextEligibleAt: null, claimUntil: null });
+    expect(projectRunDelivery(identity, { ...finished, lastOutcome: 'denied' }, limits.maxAttempts)).toBeNull();
+    expect(projectRunDelivery(identity, { ...finished, state: 'queued' }, limits.maxAttempts)).toBeNull();
+    expect(projectRunDelivery({ ...identity, layoutRevision: 'other' }, finished, limits.maxAttempts)).toBeNull();
     expect(await f.two.claimCancellationDelivery(claim('second', 100))).toMatchObject({ acquired: false, record: { state: 'terminal', token: 'first' } });
   } finally { close(f.one, f.two); }
 });

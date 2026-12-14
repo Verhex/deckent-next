@@ -3,7 +3,7 @@ import { timedAsync } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
-import { inspectInstallationSourceFiles, openSqliteInventoryReader, type SqliteInventoryReader, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
+import { inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
 import { AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
   resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
@@ -237,7 +237,7 @@ async function admitTerminalContext(root: string, scopeId: string, options: Conf
 
 const timedScopeContext = timedAsync('scope-context', loadScopeContext);
 
-type InventoryLookup = (config: ResolvedConfig) => Promise<SqliteInventoryReader>;
+type InventoryLookup = (config: ResolvedConfig) => Promise<OperationInventory>;
 function inventoryMembership(config: ResolvedConfig, document: unknown, actor: { issuer: string; subject: string }, scope: string, inventory: InventoryLookup) {
   return resolvePolicyScopeMembership(document, actor, [scope], config.company.id, {
     async pinnedCompanies(scopes) { return (await inventory(config)).pinnedCompanies(scopes); },
@@ -245,34 +245,27 @@ function inventoryMembership(config: ResolvedConfig, document: unknown, actor: {
   }, 'read');
 }
 
-/** A peer inspection owns all its read images, including an attached project's installation source.
+/** A peer inspection owns all its read transactions, including an attached project's installation source.
  * Membership runs before any effect lookup. No write admission or source repair is exposed to the consumer. */
 export async function withPeerInventory<T>(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity,
   use: (context: Pick<Awaited<ReturnType<typeof loadScopeContext>>, 'config' | 'layout' | 'principal'>,
-    reader: Pick<SqliteInventoryReader, 'loadEffect' | 'loadOperationApproval' | 'loadBoundDispatch'>) => Promise<T>) {
-  const readers = new Map<string, SqliteInventoryReader>();
-  const inventory = async (config: ResolvedConfig) => {
-    const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
-    const cached = readers.get(path);
-    if (cached) return cached;
-    const reader = await openSqliteInventoryReader(path, { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }, config.installation.packageMeasurement.maxTotalBytes);
-    readers.set(path, reader);
-    return reader;
-  };
+    reader: Pick<OperationInventory, 'loadEffect' | 'loadOperationApproval' | 'loadBoundDispatch'>) => Promise<T>) {
   try {
-    const identity = verifyLocalPeerIdentity(peer);
-    const context = () => loadScopeContext(root, scopeId, { ...options, force: true }, () => identity, 'read', undefined, undefined, undefined, 'require', inventory);
-    const first = await context();
-    const reader = await inventory(first.config);
-    if (!first.installationId || !first.projectId || first.identity.installation.status !== 'available' || first.identity.installation.pendingWrite
-      || reader.pinnedCompanies([scopeId]).get(scopeId) !== first.config.company.id) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    const result = await use({ config: first.config, layout: first.layout, principal: first.principal }, reader);
-    const last = await context();
-    if (first.runControlBinding() !== last.runControlBinding() || last.identity.installation.status !== 'available' || last.identity.installation.pendingWrite
-      || JSON.stringify(first.document) !== JSON.stringify(last.document)) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    if (peer.connection?.aborted || !peer.isConnectionActive?.()) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    for (const image of readers.values()) image.checkSnapshot();
-    return result;
+    return await withOperationInventory(async open => {
+      const inventory = async (config: ResolvedConfig) => open(
+        await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']), config.storage.sqlite.busyTimeoutMs);
+      const identity = verifyLocalPeerIdentity(peer);
+      const context = () => loadScopeContext(root, scopeId, { ...options, force: true }, () => identity, 'read', undefined, undefined, undefined, 'require', inventory);
+      const first = await context();
+      const reader = await inventory(first.config);
+      if (!first.installationId || !first.projectId || first.identity.installation.status !== 'available' || first.identity.installation.pendingWrite
+        || reader.pinnedCompanies([scopeId]).get(scopeId) !== first.config.company.id) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+      const result = await use({ config: first.config, layout: first.layout, principal: first.principal }, reader);
+      const last = await context();
+      if (first.runControlBinding() !== last.runControlBinding() || last.identity.installation.status !== 'available' || last.identity.installation.pendingWrite
+        || JSON.stringify(first.document) !== JSON.stringify(last.document)) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+      if (peer.connection?.aborted || !peer.isConnectionActive?.()) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+      return result;
+    });
   } catch { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); }
-  finally { for (const reader of readers.values()) reader.close(); }
 }

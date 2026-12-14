@@ -1,5 +1,5 @@
 import { agentToolResult } from '#engine/index.js';
-import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
+import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
 export { chatTurnRoundFailureState } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADAPTER_ID, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnSteerSchema, mcpStartNoticeSchema, CHAT_TURN_RESULT_NOTICES, CHAT_TURN_STEER_LINES,
@@ -454,9 +454,11 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             && (!evidence || evidence.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID && evidence.adapter.version === result.receipt.profile.adapter.version
               && evidence.reason === 'interrupted'))
             return { status: 'failed', state: 'unknown', diagnosis: t('agent.turn.failure.causeUndetermined', {}, language) };
-          if (evidence?.adapter.id === 'openai-chat-http' && (evidence.httpStatus === 400 || evidence.httpStatus === 429)) {
+          const rejection = evidence && classifyProviderRejection(evidence);
+          const limited = rejection === 'rate-limit' || rejection === 'spend-limit' || rejection === 'limit-reached';
+          if (evidence?.adapter.id === 'openai-chat-http' && (evidence.httpStatus === 400 || rejection === 'limit-reached')) {
             const diagnosis = providerRequestDiagnosis(profile);
-            if (evidence.httpStatus === 429) {
+            if (rejection === 'limit-reached') {
               // Retained vendor content is read through the inspect-content policy only to classify the limit (a typed kind); its text is never shown.
               const inspected = await inspectPeerConfiguredModelInvocation(projectRoot, { schemaVersion: 2, scopeId: command.scopeId,
                 invocationId: result.receipt.claim.invocationId, reference, includeResponseContent: true }, peer, options).catch(() => null);
@@ -470,9 +472,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
             return { status: 'failed', reason: 'provider-error', state: [t('tui.provider.badRequestUnknown', { provider }, language), diagnosis.migration
               ? t('tui.provider.badRequestMigration', {}, language) : t('tui.provider.badRequestProfile', {}, language)].join(' ') };
           }
-          const status = evidence?.reason === 'http-status' ? evidence.httpStatus : null;
-          return failedRound(chatTurnRoundFailureState(outcome), null, status === 401 ? 'login-required'
-            : status === 429 || status === 402 ? 'provider-quota' : status !== null ? 'provider-error' : undefined);
+          // A refused API key alone says nothing about an interactive sign-in.
+          return failedRound(chatTurnRoundFailureState(outcome), null, limited ? 'provider-quota'
+            : evidence?.reason === 'http-status' && evidence.httpStatus !== null ? 'provider-error' : undefined);
         }
         const refusal = sameTurn?.planning.active ? null : openAiProviderRefusal(result.response);
         if (refusal) return { status: 'failed', state: t('tui.openai.refusal', { message: refusal.message }, language) };

@@ -13,7 +13,7 @@
   "monitor.observation.deadline": "süre doldu",
   "monitor.observation.cancelled": "iptal edildi",
   "monitor.observation.seal-refused": "İşçi mührü reddedildi. Güncelleme komutu için deckent doctor çalıştırın.",
-  "monitor.observation.activity": "Başlatma izni {grant} · son sinyal {signal} · gözlem {at} ({freshness}) · eşik {ms} ms · {warning}",
+  "monitor.observation.activity": "Başlatma izni {grant} · son sinyal {signal} · gözlem {at} ({freshness}) · eşik {duration} · {warning}",
   "monitor.observation.fresh": "güncel sinyal",
   "monitor.observation.stale": "eski sinyal",
   "monitor.observation.future": "ileri tarihli sinyal",

@@ -7,11 +7,15 @@ import { dispatchRecordSchema, RunStoreError } from '#engine/index.js';
 export function readRunBoundDispatch(db: DatabaseSync, identityInput: unknown) {
   const identity = attemptIdentitySchema.parse(identityInput);
   const row = db.prepare('SELECT revision,snapshot FROM runs WHERE scope_id=? AND run_id=?').get(identity.scopeId, identity.runId);
+  return decodeRunBoundDispatch(identity, row, () => db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId));
+}
+export function decodeRunBoundDispatch(identity: ReturnType<typeof attemptIdentitySchema.parse>, row: Record<string, unknown> | undefined,
+  readDispatch: () => Record<string, unknown> | undefined) {
   if (!row) throw new RunStoreError('RUN_STORE_CONFLICT');
   const run = decodeLedgerRunSnapshot(row.snapshot, identity.scopeId, identity.runId);
   if (run.revision !== row.revision) throw new RunStoreError('RUN_STORE_CORRUPT');
   if (![...run.bindings, ...run.previousBindings ?? []].some(binding => sameAttemptIdentity(binding.identity, identity))) throw new RunStoreError('RUN_STORE_CONFLICT');
-  const recordRow = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId);
+  const recordRow = readDispatch();
   if (!recordRow) return Object.freeze({ run, dispatch: null });
   const record = decodeStored(dispatchRecordSchema, recordRow.record, () => new RunStoreError('RUN_STORE_CORRUPT'), value => sameAttemptIdentity(value.request.identity, identity));
   return Object.freeze({ run, dispatch: record });

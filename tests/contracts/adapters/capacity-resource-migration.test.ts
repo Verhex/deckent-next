@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteAttemptStore } from '#adapters/index.js';
-import { bindCapacityResource, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, revertCapacityResources, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { bindCapacityResource, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, revertCapacityResources, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V74_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 const roots: string[] = [];
@@ -32,7 +32,7 @@ async function fixture() {
   try { db.exec('BEGIN IMMEDIATE'); db.exec(DOWNGRADE_TO_V74_LEDGER_SQL); revertCapacityResources(db); db.exec('PRAGMA user_version=73; COMMIT'); return { path, backups, previous: data(db) }; } finally { db.close(); }
 }
 it('migrates a populated v73 Run/Attempt/receipt shape without rewriting rows, fences old writers, and restores the backup exactly', async () => {
-  const f = await fixture(); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
+  const f = await fixture(); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-03T00:00:00Z'))!;
   expect(upgrade).toMatchObject({ from: 73, to: CURRENT_LEDGER_VERSION });

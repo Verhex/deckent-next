@@ -19,10 +19,11 @@ export async function verifyInstallationLedger(path: string, ownership: unknown,
   return implementation.verifyInstallationLedger(path, ownership, pool);
 }
 export type { SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+export { openServiceLedgerAnchor, withOperationInventory, type OperationInventory } from './internal/operation-inventory.js';
 export type { SqliteInventoryReader, SqliteInventoryOptions } from './internal/inventory-reader.js';
-export async function openSqliteInventoryReader(path: string, options: import('./internal/inventory-reader.js').SqliteInventoryOptions, snapshotBytes?: number) {
+export async function openSqliteInventoryReader(path: string, options: import('./internal/inventory-reader.js').SqliteInventoryOptions) {
   const { SqliteInventoryReader } = await import('./internal/inventory-reader.js');
-  return snapshotBytes === undefined ? new SqliteInventoryReader(path, options) : SqliteInventoryReader.snapshot(path, options, snapshotBytes);
+  return new SqliteInventoryReader(path, options);
 }
 /** Read-only Run and sealed worker log reads that each open and close their own connection (observation paths, WORKER-CURRENCY-2). */
 export function inventoryReadsPerCall(path: () => Promise<string>, options: import('./internal/inventory-reader.js').SqliteInventoryOptions) {

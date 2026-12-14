@@ -1,4 +1,5 @@
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
+import { formatClock, formatDuration } from '#surfaces/core/cli-human/index.js';
 import type { RunObservation } from '#engine/index.js';
 
 /** The same detail for the terminal Run window, monitor and CLI. A stale attachment cannot describe a newer revision. */
@@ -38,7 +39,7 @@ export function renderRunObservation(run: Pick<RunObservation, 'scopeId' | 'runI
     }
   };
   const time = (value: number | null) => value === null || !Number.isFinite(new Date(value).getTime()) ? label('unknown')
-    : new Date(value).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'long' });
+    : formatClock(value, locale);
   const lines = observation.stopReason === 'unknown' ? [] : [label(observation.stopReason)];
   for (const row of observation.attempts) {
     const { identity, delivery } = row;
@@ -53,7 +54,7 @@ export function renderRunObservation(run: Pick<RunObservation, 'scopeId' | 'runI
     }
     if (row.current && row.warnAfterMs !== null && !row.terminalRecorded && !row.prevented) {
       lines.push(t('monitor.observation.activity', { grant: time(row.grantedAtMs), signal: time(row.receivedAt), at: time(observation.observedAt),
-        ms: row.warnAfterMs, freshness: label(row.freshness), warning: label(row.silent === null ? 'unknown' : row.silent ? 'warning' : 'quiet') }, locale));
+        duration: formatDuration(row.warnAfterMs, locale), freshness: label(row.freshness), warning: label(row.silent === null ? 'unknown' : row.silent ? 'warning' : 'quiet') }, locale));
     }
     if (delivery) {
       lines.push(t('monitor.observation.delivery', { state: label('delivery.' + delivery.state), count: delivery.attempts,

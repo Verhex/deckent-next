@@ -13,7 +13,7 @@
   "monitor.observation.deadline": "deadline reached",
   "monitor.observation.cancelled": "cancelled",
   "monitor.observation.seal-refused": "Worker seal refused. Run deckent doctor for the update command.",
-  "monitor.observation.activity": "Launch grant {grant} · last signal {signal} · observed {at} ({freshness}) · threshold {ms} ms · {warning}",
+  "monitor.observation.activity": "Launch grant {grant} · last signal {signal} · observed {at} ({freshness}) · threshold {duration} · {warning}",
   "monitor.observation.fresh": "fresh",
   "monitor.observation.stale": "stale",
   "monitor.observation.future": "future timestamp",

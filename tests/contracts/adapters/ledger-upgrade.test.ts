@@ -30,6 +30,7 @@ it('backs up an older ledger with its version in the name, then migrates it to t
     backupPath: join(backups, `ledger-v${PREVIOUS_LEDGER_VERSION}-2026-09-24T00-00-00-000Z.db`) });
   expect(version(path)).toBe(CURRENT_LEDGER_VERSION);
   expect(version(upgrade!.backupPath)).toBe(PREVIOUS_LEDGER_VERSION);
+  expect(CURRENT_LEDGER_VERSION).toBe(79);
   // Current and missing ledgers are left untouched: no second backup, no file created.
   expect(await upgradeExistingProductLedger(path, options, backups, new Date())).toBeNull();
   expect(await upgradeExistingProductLedger(join(root, 'absent.db'), options, backups, new Date())).toBeNull();

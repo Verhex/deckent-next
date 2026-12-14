@@ -46,6 +46,8 @@ export interface MonitorLedgerAttempt {
 }
 export interface MonitorEvent { readonly atMs: number | null; readonly kind: string; readonly summary: string }
 export interface MonitorLedgerRun {
+  /** Omit the entire optional observation if the bound set cannot be inspected in full. */
+  readonly observationUnavailable?: true;
   readonly previousAttempts?: readonly MonitorLedgerAttempt[];
   readonly workerWaits?: readonly { taskId: string; stopped: boolean; loginCommand?: string | undefined }[];
   readonly quotaHolds?: readonly import('#engine/core/runs/index.js').TaskQuotaHold[];

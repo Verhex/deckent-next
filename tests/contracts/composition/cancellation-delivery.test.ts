@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, expect, it } from 'vitest';
-import { inspectRun, deliverRunCancellation } from '../../../src/index.js';
+import { inspectConfiguredWorkers, inspectRun, deliverRunCancellation } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { clearConfigCache, prepareProductDirectory, productResourcePath } from '#platform/index.js';
 import { DockerSupervisor, FileArtifactStore, type SqliteAttemptStore } from '#adapters/index.js';
@@ -35,6 +35,7 @@ async function fixture(configured: boolean) {
     const principals = [owner, mcpPrincipalRef(owner)];
     await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'p', restrictions: [], grants: [
       ...(run ? [{ id: 'run', effect: 'allow', actions: inspect ? ['cancel', 'inspect'] : ['cancel'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
+      ...(inspect ? [{ id: 'inspect-workers', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } }] : []),
       ...(attempt ? [{ id: 'attempt', effect: 'allow', actions: ['cancel'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: [identity.attemptId] } }] : []),
     ] }), { mode: 0o600 });
   }
@@ -107,6 +108,12 @@ it.skipIf(!imageId || process.platform !== 'linux').each(['sdk', 'mcp', 'cli'])(
     const after = await inspectRun(f.project, query, f.options);
     expect(after.observation?.attempts).toMatchObject([{ identity: f.identity, current: true, slot: 'released', terminalRecorded: true,
       delivery: { state: 'terminal', lastOutcome: 'terminal', attempts: 1, claimUntil: null, nextEligibleAt: null } }]);
+    for (const open of [true, false]) {
+      const report = await inspectConfiguredWorkers(f.project, { schemaVersion: 1, scopeId: 's', open }, f.options);
+      const row = report.sources.flatMap(source => source.workers).find(worker => worker.identity?.attemptId === f.identity.attemptId);
+      expect(row?.identity).toEqual(f.identity);
+      expect(row?.stopReason).toBe(after.observation!.attempts[0]!.stopReason);
+    }
     expect(after.observation!.attempts[0]!.delivery).not.toHaveProperty('token');
     expect(delivered).not.toHaveProperty('observation');
   } finally { await supervisor.cancel(request).catch(() => {}); await outcome; await supervisor.release(request).catch(() => {}); await client?.close(); await transport?.close(); }

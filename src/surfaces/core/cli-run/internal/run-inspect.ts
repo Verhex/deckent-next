@@ -122,6 +122,11 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
   const run = data.run;
   if (!run) return '';
   const observation = renderRunObservation(run, data.observation, locale);
+  const current = data.observation?.attempts.filter(row => row.current);
+  const ended = observation.length && current?.some(row => row.terminalRecorded)
+    && current.every(row => (row.terminalRecorded || row.prevented) && run.tasks.some(task =>
+      task.id === row.identity.taskId && task.resultBrief?.attemptId === row.identity.attemptId))
+    && run.tasks.every(task => !task.resultBrief?.attemptId || current.some(row => row.identity.attemptId === task.resultBrief?.attemptId));
   const runShown = verbose ? run.runId : shownId(run.runId), resume = workerCheckGuidance(run, runShown, locale)?.resume;
   return terminalSafeText([...notice,
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
@@ -158,7 +163,7 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale)
       // 246a: the person's cancel freed the slot on a machine proof; the outcome stays unknown (the task line says so).
       : run.tasks.some(task => task.custodyDisposition === 'released') ? t('cli.run.inspect.cancelReleased', {}, locale)
-        : observation.length && data.observation?.attempts.some(row => row.terminalRecorded)
+        : ended
           ? t('monitor.detail.cancelRequested', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),
     ...observation,

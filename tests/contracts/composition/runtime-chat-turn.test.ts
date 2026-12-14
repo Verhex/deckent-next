@@ -47,7 +47,7 @@ const sqlite = { busyTimeoutMs: 1_000, journalMode: 'delete' as const, durabilit
 const principal = { id: `os:${userInfo().uid}`, issuer: hostname(), subject: String(userInfo().uid), assurance: 'os-user' as const, scopeIds: ['scope'] };
 const me = [{ issuer: principal.issuer, subject: principal.subject }];
 
-type Script = { toolCall?: { name: string; arguments: string }; content?: string; hold?: boolean; summary?: string };
+type Script = { refusalStatus?: number; toolCall?: { name: string; arguments: string }; content?: string; hold?: boolean; summary?: string };
 async function runtime(options: { toolGrant?: boolean | 'approval'; tokenize?: boolean; windowTokens?: number; countedTokens?: number; responseMaxBytes?: number;
   count?: (body: { messages: unknown[] }) => number; approvalTtlMs?: number; extraGrants?: Record<string, unknown>[];
   /** TL-C: the catalog declares the thinking switch; the data root lies inside the project (like the live `.deckent/live-data`). */
@@ -76,6 +76,7 @@ async function runtime(options: { toolGrant?: boolean | 'approval'; tokenize?: b
       }
       state.requests.push(JSON.parse(Buffer.concat(body).toString('utf8')) as Record<string, unknown>);
       const step = state.script[state.requests.length - 1] ?? { content: 'no script' };
+      if (step.refusalStatus) { res.writeHead(step.refusalStatus); res.end('private-provider-body'); return; }
       if (step.summary !== undefined) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ id: 'chatcmpl-sum', object: 'chat.completion', created: 1, model: 'native-chat',
@@ -213,6 +214,12 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     expect(again).toEqual([{ kind: 'text', text: 'It exports a.' }]); expect(f.state.requests).toHaveLength(2);
     await expect(f.client().chatTurn(ask('turn-1', 'something else'), () => undefined)).rejects.toMatchObject({ code: 'AGENT_TURN_CONFLICT' });
     expect(f.state.requests).toHaveLength(2);
+    for (const [status, reason] of [[401, 'provider-error'], [402, 'provider-quota'], [429, 'provider-quota']] as const) {
+      f.state.script.push({ refusalStatus: status });
+      const refused = await f.client().chatTurn(ask('refused-' + status), () => undefined);
+      expect.soft(refused).toMatchObject({ finish: 'error', reason });
+      expect(JSON.stringify(refused)).not.toContain('private-provider-body');
+    }
   }, 30_000);
 
   it('reaches the terminal renderer: a tool line, the answer and one footer, from the real service through the surface stream', async () => {

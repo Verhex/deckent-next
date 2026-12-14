@@ -59,11 +59,12 @@ function sample(e: MonitorRunEvidence, taskId: string, attempt: MonitorLedgerAtt
   return { grantedAtMs, warnAfterMs, receivedAt, freshness, silent };
 }
 function observeRun(e: MonitorRunEvidence) {
+  if (e.run.observationUnavailable) return undefined;
   const { snapshot, attempts, previousAttempts } = e.run, { state } = snapshot;
   const rows = (current: boolean, entries: readonly MonitorLedgerAttempt[]) => {
     const bindings = current ? snapshot.bindings : snapshot.previousBindings ?? [];
     const byId = new Map(entries.map(entry => [entry.attemptId, entry]));
-    return bindings.map(({ identity, observedKind, stallCause }) => {
+    return bindings.map(({ identity, observedKind }) => {
       const found = byId.get(identity.attemptId);
       const attempt = found?.generation === identity.generation ? found : null;
       const terminal = attempt?.dispatch?.terminal, prevented = attempt?.dispatch?.launch === 'prevented-before-launch'
@@ -74,13 +75,14 @@ function observeRun(e: MonitorRunEvidence) {
       const reservedAtMs = attempt?.reservedAtMs ?? null;
       return { identity, current, reservedAtMs, slot: runExecutionSlot(snapshot, identity, reservedAtMs),
         delivery: snapshot.cancelRequested ? attempt?.delivery ?? null : null, terminalRecorded: !!terminal, prevented,
-        stopReason: deriveWorkerStopReason(terminal?.failureCode, terminal?.interruptCause ?? stallCause, prevented || observedKind === 'cancelled'),
+        stopReason: deriveWorkerStopReason(terminal?.failureCode, terminal?.interruptCause, prevented),
         ...sample(e, identity.taskId, attempt, matched) };
     });
   };
-  return runObservationSchema.parse({ schemaVersion: 1, scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId,
+  const result = runObservationSchema.safeParse({ schemaVersion: 1, scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId,
     revision: snapshot.revision, observedAt: e.observedAt, stopReason: deriveWorkerStopReason(state.kind === 'parked' ? state.failureCode : null),
     attempts: [...rows(true, attempts), ...(previousAttempts ? rows(false, previousAttempts) : [])] });
+  return result.success ? result.data : undefined;
 }
 function channelBlocker(taskId: string, e: MonitorRunEvidence): MonitorBlocker | null {
   const wait = e.run.quotaHolds?.find(row => row.taskId === taskId && row.deadline > e.observedAt);
@@ -109,7 +111,9 @@ function boundBlocker(taskId: string, phase: string, attempt: MonitorLedgerAttem
   if (!worker) return blocker('unknown', taskId, null, 'worker-unobserved');
   // Observed without sidecars (output denied by policy, observation unavailable): no heartbeat was read, so neither running nor stale.
   if (!worker.files) return blocker('unknown', taskId, null, worker.diagnostics[0] ?? 'sidecars-missing');
-  const { freshness, silent, receivedAt } = sample(e, taskId, attempt, worker);
+  // The heartbeat is sampled by its reader, possibly just after the monitor took its start time.
+  const { freshness } = worker.files.heartbeat;
+  const { silent, receivedAt } = sample(e, taskId, attempt, worker);
   if (freshness === 'fresh' && !['exited', 'missing'].includes(worker.process)) {
     // R3 warn: a running worker whose last host-received event (or its start) is older than the Run's frozen warn bound. Model traffic is
     // not visible here, so this can warn while the watchdog still counts the worker active; only the watchdog stops it.
@@ -268,8 +272,9 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
   });
   const costReport = [...e.workers.values()].some(worker => worker.resources) ? summarizeWorkCosts({ scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId,
     runRevision: snapshot.revision, observedAtMs: e.observedAt, attempts: costAttempts, withheld: snapshot.bindings.length - costAttempts.length }) : undefined;
+  const observation = observeRun(e);
   return Object.freeze({ scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId, revision: snapshot.revision, state,
-    observation: observeRun(e),
+    ...(observation ? { observation } : {}),
     ...(costReport ? { costReport: e.run.costComparison ? recommendRunWorkCosts(costReport, e.run.costComparison.registry, e.run.costComparison.policy) : costReport } : {}),
     ...(snapshot.authority ? { authority: snapshot.authority } : {}),
     phaseCounts: Object.freeze(phaseCounts), graphSummary: summarizeTaskGraph(snapshot.graph, snapshot.progress), tasks: Object.freeze(tasks), blocker: current, cancellationRequested: snapshot.cancelRequested,

@@ -1,5 +1,5 @@
 {
-  "agent.turn.reason.offline": "Ağ bağlantısı kesildi.",
+  "agent.turn.reason.offline": "Sağlayıcı ağ hatası bildirdi.",
   "agent.turn.reason.provider-quota": "Sağlayıcı sınırına ulaşıldı.",
   "agent.turn.reason.provider-error": "Sağlayıcı hatası.",
   "agent.turn.reason.login-required": "Oturum açmanız gerekiyor.",

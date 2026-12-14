@@ -1,5 +1,5 @@
 {
-  "agent.turn.reason.offline": "Network connection lost.",
+  "agent.turn.reason.offline": "The provider reported a network error.",
   "agent.turn.reason.provider-quota": "Provider limit reached.",
   "agent.turn.reason.provider-error": "Provider error.",
   "agent.turn.reason.login-required": "Sign-in required.",

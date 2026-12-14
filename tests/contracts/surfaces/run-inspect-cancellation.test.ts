@@ -37,11 +37,16 @@ it('negative: a worker in flight or one that ran under the cancellation keeps th
   for (const locale of ['en', 'tr'] as const) {
     const cli = renderRunInspect({ run, observation }, locale, false);
     const window = runDetailLines({ ...run, observation }, workSurfaceLabels(locale)).map(row => row.spans.map(part => part.text).join('')).join('\n');
-    for (const value of locale === 'tr' ? ['İşçi yeri tutuluyor', 'İptal iletimi sırada', 'sonuç belirsiz', 'Sessizlik uyarısı', 'a1'] :
-      ['Worker slot held', 'Cancellation queued', 'outcome unresolved', 'Silence warning', 'a1']) {
+    for (const value of locale === 'tr' ? ['İşçi yeri tutuluyor', 'İptal iletimi sırada', 'sonuç belirsiz', 'Sessizlik uyarısı', 'eşik 0,1 sn', 'a1'] :
+      ['Worker slot held', 'Cancellation queued', 'outcome unresolved', 'Silence warning', 'threshold 0.1 s', 'a1']) {
       expect(cli).toContain(value); expect(window).toContain(value);
     }
     expect(renderRunInspect({ run, observation: { ...observation, revision: 0 } }, locale, false)).not.toContain(locale === 'tr' ? 'İşçi yeri tutuluyor' : 'Worker slot held');
+  }
+  const live = observation.attempts[0]!;
+  for (const current of [false, true]) {
+    const other = { ...live, identity: { ...attemptIdentity, taskId: 'other', attemptId: 'old' }, current, terminalRecorded: true };
+    expect(renderRunInspect({ run, observation: { ...observation, attempts: [other, live] } }, 'en', false)).toContain(NOT_CONFIRMED);
   }
   // A worker that exited and was settled under the cancellation.
   const attempt = applyAttemptObservation(requestAttemptCancellation(createAttempt(attemptIdentity), 0), { protocolVersion: 1, identity: attemptIdentity, sequence: 1, eventId: 'x', result: { kind: 'exited', exitCode: 137 } }, 1);

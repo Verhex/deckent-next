@@ -179,6 +179,15 @@ describe('terminal agent turn stream', () => {
         result({ turnId: command.turnId, finish: 'error', reason: 'login-required', answer: null, note: 'NOTE' })).value));
       expect(deltas).toMatchObject([{ kind: 'done', note: language === 'en' ? 'Sign-in required.\nNOTE' : 'Oturum açmanız gerekiyor.\nNOTE' }]);
     }
+    for (const [language, reason, note, expected] of [
+      ['en', 'unknown', 'Missing tool', 'Missing tool'], ['tr', 'unknown', 'Araç eksik', 'Araç eksik'],
+      ['en', 'unknown', null, 'The cause is unknown.'], ['tr', 'unknown', '', 'Neden bilinmiyor.'],
+      ['en', 'offline', null, 'The provider reported a network error.'], ['tr', 'offline', null, 'Sağlayıcı ağ hatası bildirdi.'],
+    ] as const) {
+      const deltas = await collect(streamTerminalAgentTurn({ ...input, language }, ports(async command =>
+        result({ turnId: command.turnId, finish: 'error', reason, answer: null, note })).value));
+      expect.soft(deltas).toMatchObject([{ kind: 'done', note: expected }]);
+    }
     const closing = await failed(), partial = await failed('Part');
     expect.soft(closing).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
     expect.soft(await failed(undefined, true)).toEqual([{ kind: 'done', finish: 'error', note: warned }]);

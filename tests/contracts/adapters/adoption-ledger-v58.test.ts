@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { ADOPTION_REPOSITORY_LEDGER_VERSION, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { ADOPTION_REPOSITORY_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteAttemptStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { integrationAdoptionIntentSchema, type IntegrationAdoptionIntent } from '#engine/index.js';
 import { DOWNGRADE_TO_V57_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -44,7 +44,7 @@ async function v57Ledger() {
 }
 
 it('upgrades a populated v57 journal to v58: every row kept byte for byte, stamped pre-v58, and the old uniqueness still holds', async () => {
-  expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(ADOPTION_REPOSITORY_LEDGER_VERSION).toBe(58);
+  expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION); expect(ADOPTION_REPOSITORY_LEDGER_VERSION).toBe(58);
   const { path, backups } = await v57Ledger();
   const before = rows(path, 'SELECT scope_id,command_id,target_ref,sequence,kind,intent,settled FROM workspace_adoptions ORDER BY target_ref,sequence');
   expect(before).toHaveLength(22);

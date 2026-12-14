@@ -22,9 +22,9 @@ export const runObservationSchema = z.strictObject({
 export type RunObservation = z.infer<typeof runObservationSchema>;
 
 /** Read the journal through its versioned contract, never treat absence as a completed delivery. */
-export function projectRunDelivery(identity: AttemptIdentity, input: unknown) {
+export function projectRunDelivery(identity: AttemptIdentity, input: unknown, maximum: number) {
   const parsed = cancellationDeliverySchema.safeParse(input);
-  if (!parsed.success || !sameAttemptIdentity(identity, parsed.data.identity)) return null;
+  if (!parsed.success || !Number.isSafeInteger(maximum) || parsed.data.attempts > maximum || !sameAttemptIdentity(identity, parsed.data.identity)) return null;
   const { state, attempts, lastOutcome, claimUntil, nextEligibleAt } = parsed.data;
   if ((state === 'terminal') !== (lastOutcome === 'terminal') || (state === 'prevented') !== (lastOutcome === 'prevented')) return null;
   return delivery.parse({ state, attempts, lastOutcome, claimUntil: state === 'claimed' ? claimUntil : null,

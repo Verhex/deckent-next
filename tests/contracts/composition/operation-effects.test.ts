@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation, configuredApproval } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
+import { openServiceLedgerAnchor, openSqliteLedgerAnchor, HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
 import { SystemTrustedClock, loadConfig, clearConfigCache, productResourcePath } from '#platform/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 
@@ -65,13 +65,16 @@ async function unchanged<T>(root: string, work: () => Promise<T>) {
     entries.sort((a, b) => join(a.parentPath, a.name).localeCompare(join(b.parentPath, b.name)));
     return Promise.all(entries.map(async item => {
       const file = join(item.parentPath, item.name), stat = await lstat(file, { bigint: true });
-      return [file, stat.ino, stat.mtimeNs, stat.ctimeNs, item.isFile() ? createHash('sha256').update(await readFile(file)).digest('hex') : null];
+      const bytes = item.isFile() ? await readFile(file) : null;
+      // SQLite reader marks and lock slots are transient. Nothing else in the index may change.
+      if (file.endsWith('-shm') && bytes && bytes.length >= 128) bytes.fill(0, 100, 128);
+      return [file, stat.ino, stat.mtimeNs, stat.ctimeNs, bytes ? createHash('sha256').update(bytes).digest('hex') : null];
     }));
   };
   const before = await files();
   try { return await work(); } finally { expect(await files()).toEqual(before); }
 }
-async function checkInspection(f: Awaited<ReturnType<typeof fixture>>) {
+async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario: string) {
   const marker = 'private-operation-input';
   const command = f.command('inspect-only', { input: { nested: [{ private: marker }] } });
   await f.execute(command);
@@ -86,89 +89,137 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>) {
     expect(JSON.stringify(error)).not.toContain(marker);
     expect(String(error)).not.toContain(marker);
   };
-  await unchanged(f.root, async () => {
-    expect(await read()).toStrictEqual(view);
-    expect(await read()).toStrictEqual(view);
-  });
-  await expect(unchanged(f.root, () => inspect(f, 'inspect-only', { raw: true, input: marker }))).rejects.toMatchObject({ code: 'INVENTORY_QUERY_INVALID' });
-  await refused(() => inspect(f, 'inspect-only', { scopeId: 'foreign' }));
-  await refused(() => inspect(f, 'inspect-only', {}, { ...peer(), uid: userInfo().uid + 1 }));
-  await refused(() => inspect(f, 'inspect-only', {}, { ...peer(), isConnectionActive: () => false }));
-  await f.policy('allow', ['execute']);
-  await refused(read);
-  await refused(() => inspect(f, 'absent'));
-  await f.policy('allow', ['inspect']);
-  await refused(() => inspect(f, 'absent'));
-  expect(await unchanged(f.root, read)).toStrictEqual(view);
-  const db = new DatabaseSync(path);
-  let wal: Buffer, index: Buffer;
-  try {
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  if (scenario === 'mask and authority') {
+    await unchanged(f.root, async () => {
+      expect(await read()).toStrictEqual(view);
+      expect(await read()).toStrictEqual(view);
+    });
+    const invalid = await unchanged(f.root, () => inspect(f, 'inspect-only', { raw: true, input: marker })).catch((error: unknown) => error);
+    expect(invalid).toMatchObject({ code: 'INVENTORY_QUERY_INVALID' });
+    expect(JSON.stringify(invalid) + String(invalid)).not.toContain(marker);
+    await refused(() => inspect(f, 'inspect-only', { scopeId: 'foreign' }));
+    await refused(() => inspect(f, 'inspect-only', {}, { ...peer(), uid: userInfo().uid + 1 }));
+    await refused(() => inspect(f, 'inspect-only', {}, { ...peer(), isConnectionActive: () => false }));
+    await f.policy('allow', ['execute']);
+    await refused(read);
+    await refused(() => inspect(f, 'absent'));
+    await f.policy('allow', ['inspect']);
+    await refused(() => inspect(f, 'absent'));
     expect(await unchanged(f.root, read)).toStrictEqual(view);
-    const row = db.prepare("SELECT record FROM effect_intents WHERE command_id='inspect-only'").get()!;
-    const original = JSON.parse(String(row.record));
-    const update = (record: unknown) => db.prepare("UPDATE effect_intents SET record=? WHERE command_id='inspect-only'").run(JSON.stringify(record));
-    const changed = { ...original, evidence: { ...original.evidence, observedAt: original.evidence.observedAt + 1 } };
-    db.exec('PRAGMA wal_autocheckpoint=0');
-    update(changed);
-    const state = () => db.prepare('SELECT total_changes() AS n, (SELECT count(*) FROM approvals) AS approvals, (SELECT count(*) FROM effect_intents) AS effects').get();
-    const before = state();
-    expect(await unchanged(f.root, read)).toStrictEqual({ ...view, record: { ...view.record, evidence: { kind: 'idempotency-record', observedAt: changed.evidence.observedAt } } });
-    expect(state()).toEqual(before);
-    wal = await readFile(path + '-wal');
-    index = await readFile(path + '-shm');
-    for (const intent of [
-      { ...original.intent, command: { ...command, input: { altered: marker } } },
-      { ...original.intent, command: { ...command, commandId: 'other' } },
-      { ...original.intent, producer: undefined },
-      { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
-      { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 'foreign', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
-      { ...original.intent, descriptor: { ...original.intent.descriptor, operation: ref('other') } },
-    ]) { update({ ...original, intent }); await refused(read); }
-    update(original);
-    db.exec("INSERT INTO companies(company_id) VALUES('foreign'); UPDATE scope_registry SET company_id='foreign' WHERE scope_id='s'");
+    const response = await read();
+    for (const part of [response, response.record, response.record.operation, response.record.evidence]) expect(Object.isFrozen(part)).toBe(true);
+  } else if (scenario === 'key and custody') {
+    await rename(key, key + '.saved');
     await refused(read);
-    db.prepare("UPDATE scope_registry SET company_id=? WHERE scope_id='s'").run(config.company.id);
-    const live = peer();
-    let checks = 0;
-    await expect(inspect(f, 'inspect-only', {}, { ...live, isConnectionActive() {
-      if (++checks === 2) update(changed);
-      return true;
-    } })).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
-    expect(checks).toBeGreaterThan(1);
-  } finally { db.close(); }
-  // Even with both files present, a truncated frame or a damaged checksum must never expose the older main file.
-  await writeFile(path + '-shm', index, { mode: 0o600 });
-  await writeFile(path + '-wal', wal.subarray(0, -1), { mode: 0o600 });
-  await refused(read);
-  wal[wal.length - 1] = wal[wal.length - 1]! ^ 1;
-  await writeFile(path + '-wal', wal);
-  await refused(read);
-  await unlink(path + '-wal');
-  await unlink(path + '-shm');
-  await rename(key, key + '.saved');
-  await refused(read);
-  await writeFile(key, 'invalid', { mode: 0o600 });
-  await refused(read);
-  await rename(key + '.saved', key);
-  for (const suffix of ['-journal', '-wal', '-shm']) {
-    await writeFile(path + suffix, 'incomplete', { mode: 0o600 });
+    await writeFile(key, 'invalid', { mode: 0o600 });
     await refused(read);
-    await unlink(path + suffix);
+    await rename(key + '.saved', key);
+    for (const suffix of ['-journal', '-wal', '-shm']) {
+      await writeFile(path + suffix, 'incomplete', { mode: 0o600 });
+      await refused(read);
+      await unlink(path + suffix);
+    }
+    const old = new DatabaseSync(path);
+    old.exec('PRAGMA user_version=1'); old.close();
+    await refused(read);
+    await rename(path, path + '.saved');
+    await refused(read);
+    await writeFile(path, '', { mode: 0o600 });
+    await refused(read);
+  } else {
+    const db = new DatabaseSync(path);
+    let wal: Buffer, index: Buffer;
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      expect(await unchanged(f.root, read)).toStrictEqual(view);
+      if (scenario !== 'record and WAL integrity') {
+        db.exec('PRAGMA wal_autocheckpoint=0; CREATE TABLE noise(x); INSERT INTO noise VALUES(1)');
+        const anchor = openServiceLedgerAnchor(path, config.storage.sqlite);
+        cleanup.push(() => anchor.close());
+        if (scenario === 'writer isolation') {
+          db.exec("BEGIN; DELETE FROM effect_intents");
+          try {
+            expect(await unchanged(f.root, () => Promise.all([read(), read()]))).toStrictEqual([view, view]);
+            expect(db.prepare('SELECT count(*) AS n FROM effect_intents').get()?.n).toBe(0);
+          } finally { db.exec('ROLLBACK'); }
+          const independent = openSqliteLedgerAnchor(path, config.storage.sqlite);
+          try { expect(() => independent.exec('DELETE FROM effect_intents')).toThrow(); } finally { independent.close(); }
+        } else if (scenario === 'unrelated commit') {
+          let checks = 0;
+          expect(await inspect(f, 'inspect-only', {}, { ...peer(), isConnectionActive() {
+            if (++checks === 2) db.exec('INSERT INTO noise VALUES(2)');
+            return true;
+          } })).toStrictEqual(view);
+          expect(checks).toBeGreaterThan(1);
+        } else {
+          const sql = 'PRAGMA cache_size=10; BEGIN; WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000) INSERT INTO noise SELECT randomblob(1000) FROM n';
+          if (scenario === 'spilled rollback') db.exec(sql + '; ROLLBACK');
+          else await expect(exec(process.execPath, ['-e', `const db=new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+            db.exec(process.argv[2]); process.kill(process.pid,'SIGKILL')`, path, sql])).rejects.toMatchObject({ signal: 'SIGKILL' });
+          expect((await lstat(path + '-wal')).size).toBeGreaterThan(1_000_000);
+          expect(await unchanged(f.root, read)).toStrictEqual(view);
+          expect(db.prepare('SELECT count(*) AS n FROM noise').get()?.n).toBe(1);
+          db.exec('INSERT INTO noise VALUES(2)');
+          expect(await unchanged(f.root, read)).toStrictEqual(view);
+        }
+        expect(f.server.operations).toHaveLength(1);
+        return;
+      }
+      const row = db.prepare("SELECT record FROM effect_intents WHERE command_id='inspect-only'").get()!;
+      const original = JSON.parse(String(row.record));
+      const update = (record: unknown) => db.prepare("UPDATE effect_intents SET record=? WHERE command_id='inspect-only'").run(JSON.stringify(record));
+      const changed = { ...original, evidence: { ...original.evidence, observedAt: original.evidence.observedAt + 1 } };
+      db.exec('PRAGMA wal_autocheckpoint=0; BEGIN; CREATE TABLE extra(x); INSERT INTO extra VALUES(zeroblob(50000))');
+      update(changed);
+      db.exec('COMMIT');
+      const state = () => db.prepare('SELECT total_changes() AS n, (SELECT count(*) FROM approvals) AS approvals, (SELECT count(*) FROM effect_intents) AS effects').get();
+      const before = state();
+      expect(await unchanged(f.root, read)).toStrictEqual({ ...view, record: { ...view.record, evidence: { kind: 'idempotency-record', observedAt: changed.evidence.observedAt } } });
+      expect(state()).toEqual(before);
+      wal = await readFile(path + '-wal');
+      index = await readFile(path + '-shm');
+      for (const intent of [
+        { ...original.intent, command: { ...command, input: { altered: marker } } },
+        { ...original.intent, command: { ...command, commandId: 'other' } },
+        { ...original.intent, producer: undefined },
+        { ...original.intent, targetBinding: undefined },
+        { ...original.intent, wireKey: undefined },
+        { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
+        { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 'foreign', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
+        { ...original.intent, descriptor: { ...original.intent.descriptor, operation: ref('other') } },
+      ]) { update({ ...original, intent }); await refused(read); }
+      update(original);
+      db.exec("INSERT INTO companies(company_id) VALUES('foreign'); UPDATE scope_registry SET company_id='foreign' WHERE scope_id='s'");
+      await refused(read);
+      db.prepare("UPDATE scope_registry SET company_id=? WHERE scope_id='s'").run(config.company.id);
+      const live = peer();
+      let checks = 0;
+      await expect(inspect(f, 'inspect-only', {}, { ...live, isConnectionActive() {
+        if (++checks === 2) update(changed);
+        return true;
+      } })).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+      expect(checks).toBeGreaterThan(1);
+    } finally { db.close(); }
+    // Even with both files present, a truncated frame or a damaged checksum must never expose the older main file.
+    await writeFile(path + '-shm', index, { mode: 0o600 });
+    await writeFile(path + '-wal', wal.subarray(0, -1), { mode: 0o600 });
+    await refused(read);
+    // A zero database-size field also occurs in an interior frame of a committed transaction.
+    expect(wal.readUInt32BE(32 + 4)).toBe(0);
+    const damaged = Buffer.from(wal);
+    damaged[32 + 24] = damaged[32 + 24]! ^ 1;
+    await writeFile(path + '-wal', damaged);
+    await refused(read);
+    wal[wal.length - 1] = wal[wal.length - 1]! ^ 1;
+    await writeFile(path + '-wal', wal);
+    await refused(read);
+    await unlink(path + '-wal');
+    await unlink(path + '-shm');
   }
-  const old = new DatabaseSync(path);
-  old.exec('PRAGMA user_version=1'); old.close();
-  await refused(read);
-  await rename(path, path + '.saved');
-  await refused(read);
-  await writeFile(path, '', { mode: 0o600 });
-  await refused(read);
   expect(f.server.operations).toHaveLength(1);
 }
 
-it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] settles a conditional write once, replays it, refuses stale and raced preconditions, and stops approval-gated operations before any effect', async () => {
-  const f = await fixture();
-  await checkInspection(await fixture());
+async function conditionalWrite(f: Awaited<ReturnType<typeof fixture>>) {
   const first = await f.execute(f.command('post'));
   expect(first).toMatchObject({ status: 'settled', sequence: 1, version: '"v2"', evidence: 'idempotency-record', compensates: null });
   expect(f.server.operations).toHaveLength(1);
@@ -196,6 +247,15 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await expect(f.execute(f.command('denied'))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   // No grant is refused before any ledger access: a recorded command id with another body is not a conflict probe for the unauthorized.
   await expect(f.execute(f.command('post', { input: { amount: 11 } }))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+}
+
+it.skipIf(process.platform !== 'linux').each([
+  'settles a conditional write once, replays it, refuses stale and raced preconditions, and stops approval-gated operations before any effect',
+  'mask and authority', 'key and custody', 'record and WAL integrity', 'unrelated commit', 'spilled rollback', 'crashed writer', 'writer isolation',
+] as const)('[requires Linux live OS session /proc identity] %s', async scenario => {
+  const f = await fixture();
+  if (scenario.startsWith('settles')) await conditionalWrite(f);
+  else await checkInspection(f, scenario);
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] brokers a required operation approval: pending, decided allow, the same command settles once, the approval is consumed and bound to its command and input (C12 G1/G2)', async () => {
