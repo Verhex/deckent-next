@@ -1917,3 +1917,11 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 - **288: budgets are measured before the S1 code starts (2026-12-14)**
 
   The test count and two core units are full (`engine/core/runs` and `engine/core/agent-turn`). Before the S1 code starts the lead measures the real need and brings one proposal: a named increase with its reason, or a split of a unit along a responsibility seam. Code starts after the owner's approval.
+
+- **289: the two full core units are split along responsibility seams (2026-12-14)**
+
+  The cancellation delivery contract (its port and pure transitions) moves from `engine/core/runs` into its own unit, and the inline reasoning parser moves from `engine/core/agent-turn` into its own unit. Behaviour does not change; the unit line limit stays 2,200 and the test count stays 9,600, so S1 adds example rows to existing tests and no new test declarations. A split was chosen over raising the shared limit to keep every unit small; the remaining room in both units is narrow, so an overrun comes back to the owner.
+
+- **290: the operation result summary card follows the first S1 part (2026-12-14)**
+
+  The separate card for a generic result summary starts after the first S1 part closes, and the S1 part that shows business results closes with it. The visible Desktop work (design system, shell, chat and lists) starts at once on today's protocol, while the protocol v34 work runs in parallel after the split.
