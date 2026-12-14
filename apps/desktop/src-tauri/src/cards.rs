@@ -1,0 +1,196 @@
+use super::{code, service, Answer, Cache, Installation, ServiceError};
+use serde_json::{json, Value};
+use tauri::{AppHandle, State};
+
+fn invalid() -> String {
+    code(ServiceError::InvalidAnswer)
+}
+
+impl Cache {
+    pub(crate) fn read(
+        &self,
+        app: &AppHandle,
+        location: &std::sync::Arc<Installation>,
+        op: &str,
+        input: Value,
+    ) -> Result<Value, String> {
+        match self.check(app, location, location.ask(op, input))? {
+            Answer::Done(result) => Ok(result),
+            Answer::Refused(reason) => Err(reason),
+        }
+    }
+}
+
+fn plan(result: &Value, scope: &str, subject: &Value, approval: &str) -> Option<Value> {
+    let record = &result["proposal"];
+    let proposal = &record["proposal"];
+    if result["schemaVersion"] != 1
+        || record["status"] != "pending"
+        || service::count(&record["revision"])? == 0
+        || service::identity(&record["approval"]["decisionRecordId"])?
+            != subject["decisionRecordId"].as_str()?
+        || proposal["scopeId"] != scope
+        || proposal["runId"] != subject["runId"]
+        || proposal["commandId"] != subject["commandId"]
+        || record["approval"]["approvalId"] != approval
+    {
+        return None;
+    }
+    let agents = record["binding"]["admission"]["agents"].as_array();
+    let tasks = proposal["graph"]["tasks"]
+        .as_array()?
+        .iter()
+        .map(|task| {
+            let id = service::identity(&task["id"])?;
+            let worker = agents
+                .and_then(|rows| rows.iter().find(|a| a["taskId"] == id))
+                .and_then(|a| service::identity(&a["agentId"]));
+            let criteria = task["acceptanceCriteria"]
+                .as_array()?
+                .iter()
+                .map(service::identity)
+                .collect::<Option<Vec<_>>>()?;
+            Some(
+                json!({"id":id,"title":task["workInput"]["title"].as_str().unwrap_or(id),
+            "acceptance":task["workInput"]["acceptance"].as_str(),"criteria":criteria,
+            "worker":worker,"kind":service::identity(&task["kind"])?}),
+            )
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if tasks.is_empty() {
+        return None;
+    }
+    Some(json!(tasks))
+}
+
+#[tauri::command(async)]
+pub(crate) fn approval_card(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    scope_id: String,
+    approval_id: String,
+    revision: Option<u64>,
+) -> Result<Value, String> {
+    let location = cache.get(&app, false)?;
+    let read = |op, input| cache.read(&app, &location, op, input);
+    let card = read(
+        "inspectApproval",
+        json!({"schemaVersion":1,"scopeId":scope_id,"approvalId":approval_id}),
+    )?;
+    let mut view = project_card(&card, &scope_id).ok_or_else(invalid)?;
+    if view["id"] != approval_id || revision.is_some_and(|v| view["revision"] != v) {
+        return Err(invalid());
+    }
+    let subject = &card["request"]["subject"];
+    if revision.is_some() && subject["kind"] == "run-create" {
+        let query = json!({"schemaVersion":1,"scopeId":scope_id,"runId":service::identity(&subject["runId"]).ok_or_else(invalid)?,
+            "commandId":service::identity(&subject["commandId"]).ok_or_else(invalid)?});
+        let result = read("inspectRunProposal", query)?;
+        if result["proposal"]["approval"]["expiresAt"] != view["expiresAt"] {
+            return Err(invalid());
+        }
+        view["tasks"] = plan(&result, &scope_id, subject, &approval_id).ok_or_else(invalid)?;
+        view["proposalRevision"] = result["proposal"]["revision"].clone();
+        let current = read(
+            "inspectApproval",
+            json!({"schemaVersion":1,"scopeId":scope_id,"approvalId":approval_id}),
+        )?;
+        if current != card {
+            return Err(invalid());
+        }
+    }
+    Ok(view)
+}
+
+// The service owns expiry and decision state. Never forward subjects, proofs or capability material.
+fn project_card(card: &Value, scope: &str) -> Option<Value> {
+    let req = &card["request"];
+    if req["scopeId"] != scope {
+        return None;
+    }
+    let revision = service::count(&card["revision"])?;
+    let pending = match (card["status"].as_str()?, revision) {
+        ("pending", 0) => true,
+        ("decided" | "expired", 1) => false,
+        _ => return None,
+    };
+    let assurance = match req["facts"].get("requiredAssurance") {
+        Some(v) => Some(service::identity(v)?),
+        None => None,
+    };
+    Some(
+        json!({"id":service::identity(&req["approvalId"])?,"revision":revision,"pending":pending,
+        "summary":req["summary"].as_str()?,"expiresAt":service::count(&req["expiresAt"])?,"assurance":assurance}),
+    )
+}
+
+fn pending(result: &Value, scope: &str, after: Option<&str>, limit: usize) -> Option<Value> {
+    let rows = result.as_array()?;
+    if rows.len() > limit || limit == 0 {
+        return None;
+    }
+    let mut cursor = after;
+    let mut cards = vec![];
+    for row in rows {
+        let id = service::identity(&row["request"]["approvalId"])?;
+        if cursor.is_some_and(|prev| prev >= id) {
+            return None;
+        }
+        cursor = Some(id);
+        let view = project_card(row, scope)?;
+        if view["pending"] == true {
+            cards.push(view);
+        }
+    }
+    Some(json!({"rows":cards,"after":if rows.len()==limit{cursor}else{None}}))
+}
+
+#[tauri::command(async)]
+pub(crate) fn approvals(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    scope_id: String,
+    after: Option<String>,
+    limit: u32,
+) -> Result<Value, String> {
+    let location = cache.get(&app, false)?;
+    let result = cache.read(
+        &app,
+        &location,
+        "listApprovals",
+        json!({"schemaVersion":1,"scopeId":scope_id,"afterId":after,"limit":limit}),
+    )?;
+    pending(&result, &scope_id, after.as_deref(), limit as usize).ok_or_else(invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_matching_plans_and_complete_counts_are_shown() {
+        let subject = json!({"commandId":"c","runId":"r","decisionRecordId":"d"});
+        let result = json!({"schemaVersion":1,"proposal":{"status":"pending","revision":1,"approval":{"approvalId":"a","decisionRecordId":"d"},
+            "proposal":{"commandId":"c","runId":"r","scopeId":"s","graph":{"tasks":[
+                {"id":"t","kind":"review","acceptanceCriteria":["check"]}]}}}});
+        assert!(plan(&result, "s", &subject, "a").is_some());
+        assert!(plan(&result, "other", &subject, "a").is_none());
+        assert!(plan(&result, "s", &subject, "old").is_none());
+        let mut stale = result.clone();
+        stale["proposal"]["revision"] = json!(0);
+        assert!(plan(&stale, "s", &subject, "a").is_none());
+        let card = json!({"request":{"scopeId":"s","approvalId":"a","expiresAt":0,"summary":"read"},"status":"pending","revision":0,"decisionCapability":"private"});
+        let rows = json!([card]);
+        let view = pending(&rows, "s", None, 2).unwrap();
+        assert_eq!(view["rows"].as_array().unwrap().len(), 1);
+        assert!(!view.to_string().contains("private"));
+        assert!(view["after"].is_null());
+        assert_eq!(pending(&rows, "s", None, 1).unwrap()["after"], "a");
+        assert!(pending(&rows, "s", Some("a"), 1).is_none());
+        assert!(pending(&json!([card, card]), "s", None, 2).is_none());
+        assert!(pending(&rows, "other", None, 2).is_none());
+        let mut stale = card;
+        stale["revision"] = json!(1);
+        assert!(project_card(&stale, "s").is_none());
+    }
+}

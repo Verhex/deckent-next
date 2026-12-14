@@ -113,6 +113,9 @@ pub(crate) fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value
 
 /// The answer frame must be one v33 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
 pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
+    operation_answer(text, request_id, false)
+}
+fn operation_answer(text: &str, request_id: &str, array: bool) -> Result<Answer, ServiceError> {
     let invalid = ServiceError::InvalidAnswer;
     // serde_json reads exactly one value (trailing content is an error), with its default nesting limit.
     let frame: Value = serde_json::from_str(text).map_err(|_| ServiceError::InvalidAnswer)?;
@@ -121,7 +124,7 @@ pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
         return Err(invalid);
     }
     match frame.get("ok") {
-        Some(Value::Bool(true)) => match frame.get("result") { Some(result @ Value::Object(_)) => Ok(Answer::Done(result.clone())), _ => Err(invalid) },
+        Some(Value::Bool(true)) => match frame.get("result") { Some(result) if (array && result.is_array()) || (!array && result.is_object()) => Ok(Answer::Done(result.clone())), _ => Err(invalid) },
         Some(Value::Bool(false)) => {
             let code = frame.get("error").and_then(|error| error.get("code")).and_then(Value::as_str).ok_or(ServiceError::InvalidAnswer)?;
             let typed = !code.is_empty() && code.len() <= 128 && code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
@@ -283,7 +286,7 @@ pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> 
     let id = request_id();
     if matches!(operation, "chatTurn" | "followSurfaceEvents") { return Err(ServiceError::OperationRefused); }
     let body = envelope(operation, input, &id, limits.response_max_bytes)?;
-    answer(&exchange(endpoint, &body, limits)?.ok_or(ServiceError::Unanswered)?, &id)
+    operation_answer(&exchange(endpoint, &body, limits)?.ok_or(ServiceError::Unanswered)?, &id, operation == "listApprovals")
 }
 
 /// `describeService` at `endpoint`. A connection closed before any byte of answer is a version mismatch when the service answers the
@@ -368,6 +371,8 @@ mod tests {
         assert_eq!(describe(&parse(&largest)).unwrap().limits.header_timeout, Duration::from_millis(2_147_483_647));
         assert_eq!(answer(&format!(" {ok}\n"), "r1"), Ok(Answer::Done(result)));
         assert_eq!(answer(r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
+        assert_eq!(operation_answer(&frame("[]"), "r1", true), Ok(Answer::Done(serde_json::json!([]))));
+        assert_eq!(operation_answer(&frame("{}"), "r1", true), Err(ServiceError::InvalidAnswer));
         for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":33,", ":32,"), ok.replace(":33,", ":33.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
             r#"{"schemaVersion":33,"requestId":"r1","ok":true}"#.into(), frame("[]"), frame("null"),
             r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":33,"requestId":"r1","ok":false}"#.into(),

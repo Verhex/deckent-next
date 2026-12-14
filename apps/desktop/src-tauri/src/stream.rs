@@ -50,7 +50,7 @@ fn chat_event(value: &Value) -> Option<Value> {
         "tool.output" => "callId stream text",
         "usage" => "round promptTokens completionTokens",
         "context" => "round promptTokens windowTokens quality",
-        "approval.requested" => "callId approvalId revision summary preview expiresAt",
+        "approval.requested" => "callId approvalId revision summary preview expiresAt requiredAssurance?",
         "approval.settled" => "callId approvalId outcome",
         "work" => match value["phase"].as_str()? {
             "planning" => "callId phase attempt",
@@ -85,6 +85,11 @@ fn chat_event(value: &Value) -> Option<Value> {
             "windowTokens" => v.is_null() || count(v)? > 0,
             "target" => v.is_null() || v.is_string(),
             "preview" => v.is_string(),
+            "requiredAssurance" => {
+                let name = v.as_str()?;
+                (2..=64).contains(&name.len()) && name.as_bytes()[0].is_ascii_lowercase()
+                    && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            }
             "quality" => matches!(v.as_str()?, "provider-count" | "upper-bound"),
             "stream" => matches!(v.as_str()?, "stdout" | "stderr"),
             "outcome" => matches!(v.as_str()?, "allow" | "deny" | "expired" | "cancelled" | "unsettled"),
@@ -551,9 +556,10 @@ mod tests {
     #[test]
     fn strips_decision_authority_and_probes_before_breaking_silence() {
         let approval = json!({"kind":"approval.requested","callId":"c","approvalId":"a","revision":1,"summary":"check","preview":"","expiresAt":2,
-            "decisionCapability":"X".repeat(43)});
+            "requiredAssurance":"turn-bound","decisionCapability":"X".repeat(43)});
         let checked = chat_event(&approval).unwrap();
         assert_eq!(checked["approvalId"], "a");
+        assert_eq!(checked["requiredAssurance"], "turn-bound");
         assert!(checked.get("decisionCapability").is_none());
         let (_peer, mut reader) = UnixStream::pair().unwrap();
         let mut probes = 0;

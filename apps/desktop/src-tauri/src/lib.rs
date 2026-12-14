@@ -1,6 +1,8 @@
 pub mod discover;
 pub mod service;
 mod stream;
+mod cards;
+mod work;
 use serde_json::{json, Value};
 use service::{Answer, Limits, ServiceError};
 use std::path::PathBuf;
@@ -115,7 +117,7 @@ fn describe_service(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Re
     Ok(cache.get(&app, true)?.status.to_string())
 }
 
-/// Use the service's current scope. Project roots stay in Rust.
+/// Readable roots are for display only. The renderer cannot select the endpoint.
 #[tauri::command(async)]
 fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Result<Value, String> {
     let location = cache.get(&app, false)?;
@@ -130,15 +132,27 @@ fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Result<Val
     let mut rows = vec![];
     for row in result["projects"].as_array().ok_or_else(invalid)? {
         let name = row["name"].as_str().ok_or_else(invalid)?;
+        let root = row["root"].as_str().filter(|s| s.starts_with('/') && !s.chars().any(char::is_control)).ok_or_else(invalid)?;
+        if !name.is_empty() && std::path::Path::new(root).file_name().and_then(|n| n.to_str()) != Some(name) {
+            return Err(invalid());
+        }
+        let project = match row.get("projectId") {
+            Some(Value::Null) => None,
+            Some(value) => Some(service::identity(value).ok_or_else(invalid)?),
+            None => return Err(invalid()),
+        };
         let current = row["current"].as_bool().ok_or_else(invalid)?;
         let scope = match row.get("scopeId") {
             Some(Value::Null) => None,
             Some(value) => Some(service::identity(value).ok_or_else(invalid)?),
             None => return Err(invalid()),
         };
-        rows.push(json!({"name":name,"current":current,"scopeId":scope}));
+        if !current && (scope.is_none() || project.is_none()) { return Err(invalid()); }
+        rows.push(json!({"name":if name.is_empty() {root} else {name},"current":current,
+            "scopeId":scope,"root":root,"projectId":project}));
     }
-    Ok(Value::Array(rows))
+    if rows.iter().filter(|row| row["current"] == true).count() != 1 { return Err(invalid()); }
+    Ok(json!({"projects":rows,"hidden":service::count(&result["hidden"]).ok_or_else(invalid)?}))
 }
 
 #[cfg(test)]
@@ -191,6 +205,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             describe_service,
             projects,
+            cards::approval_card,
+            cards::approvals,
+            work::inventory,
+            work::run_view,
+            work::workers,
             stream::chat_turn,
             stream::cancel_turn,
             stream::follow,

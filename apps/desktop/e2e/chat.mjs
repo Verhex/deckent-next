@@ -1,4 +1,5 @@
 // Synthetic person on a disposable installation only. Run from apps/desktop under xvfb-run.
+import { checkWindow } from './accessibility.mjs';
 import { remote } from 'webdriverio';
 import { headlessEnvironment } from '../scripts/headless.mjs';
 import { spawn } from 'node:child_process';
@@ -26,8 +27,19 @@ console.log('PTY verified');
 const {writeFakeAgentCli,nativeAgentRealmAvailable} = await import(tests+'fixtures/native-headless/agent.ts');
 const {personEnv} = await import(tests+'contracts/support/person-env.ts');
 hook.deregister();
+const plan = process.argv[2] === 'plan';
+const request = 'Append another line to notes.txt';
+const planFrom = `const d = JSON.parse(prompt), kind = d.context.context.kinds[0].kind;
+  return JSON.stringify({ graph: { schemaVersion: 4, revision: 1, tasks: [{ id: 'edit', kind, workClass: 'small', dependencies: [], acceptanceCriteria: ['exit'],
+    workInput: { schemaVersion: 2, title: 'Append a line to notes.txt', task: d.intent + ' WORKER-NOTES', scope: { paths: ['notes.txt'] }, acceptance: 'notes.txt ends with the requested line.', workClass: 'small' } }],
+    criterionDefinitions: [{ id: 'exit', version: 1, description: 'The worker finished', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] },
+    budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [] });`;
+const tool = process.argv[2] === 'tool';
 for (const [family,name] of [['claude-code-stream-json','claude'],['codex-jsonl','codex']]) {
-  renameSync(await writeFakeAgentCli(root,family,{calls:[{name:'read_file',arguments:{path:'notes.txt'}}],answer:'The file contains **first line**.'}),join(bin,name));
+  renameSync(await writeFakeAgentCli(root,family,plan ? {turns:[
+    {when:'WORKER-NOTES',delayMs:10000,answer:JSON.stringify({schemaVersion:1,summary:'Read notes',changedFiles:[],checks:[],openIssues:['No edit made']}),
+      calls:[{name:'read_file',arguments:{path:'notes.txt'}}]},
+    {when:request,calls:[{name:'propose_work',arguments:{request}}],planFrom}]} : tool ? {calls:[{name:'run_shell',arguments:{command:"python3 -c 'print(2+2)'"}}],answer:'Calculation ended.'} : {calls:[{name:'read_file',arguments:{path:'notes.txt'}}],answer:'The file contains **first line**.'}),join(bin,name));
 }
 assert.deepEqual(personEnv(env),env);
 console.log('Fixture tools and person environment ready');
@@ -81,7 +93,7 @@ async function walk(steps){
 try{
 await walk([['Choose a profile to preview','\x0f'],[800,enter],...card('Confirm to complete'),...card('Give me these rights'),
  ...card('No chat model is selected yet'),...card('Sign in with Claude · no extra charge ›'),...card('Sign in with its CLI (new sign-in), then connect'),...card("deckent's own login directory"),
- ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...card('Use my claude subscription'),...card('Project instructions',esc),[3000,'/exit\r']]);
+ ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...card('Use my claude subscription',tool ? esc : enter),...card('Project instructions',esc),[3000,'/exit\r']]);
 await walk([['Ready','/model'],[1500,enter],['Claude Sonnet 5.5 (Claude subscription',''],[800,'sonnet'],[1000,enter],['Use as Brain model (this project)',''],[800,enter],['make it my default',''],[800,enter],[3000,'/exit\r']]);
 console.log('Model selected');
 await windowWalk();
@@ -112,11 +124,99 @@ async function windowWalk() {
     };
     try {
       await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('button[type=submit]')?.disabled===false),{timeout:60000});
+      if (tool || plan) {
+      const terminal=open();
+      try {
+        const expectStep=async (needle,mark=0)=>{
+          try { await terminal.waitFor(needle,mark,30000); }
+          catch { console.log(JSON.stringify({none:terminal.flat(mark).includes('No pending approvals'),ready:terminal.flat(mark).includes('Ready'),turnBound:terminal.flat(mark).includes('Only the terminal that started')})); throw Error('Terminal step missing: '+needle); }
+        };
+        await expectStep('Ready');
+        const mark=terminal.mark();
+        await terminal.type('/mode');await wait(1500);await terminal.type(enter);
+        await expectStep('careful',mark);
+        await wait(1500);await terminal.type('careful');await wait(1000);await terminal.type(enter);await wait(3000);
+        const editor=await session.$('textarea');
+        await editor.setValue(plan ? request : 'Calculate 2 plus 2 using Python');
+        await (await session.$('button[type=submit]')).click();
+        await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.approval,button[type=submit],[role=alert]:not(:empty)')),{timeout:60000});
+        if (plan) {
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval .pending-count')?.textContent.includes('· 1') && !!globalThis.document.querySelector('.approval .steps')),{timeout:30000});
+          await shot('plan-request');
+          const cardText=await (await session.$('.approval')).getText();
+          assert.match(cardText,/Append a line to notes.txt/);
+          assert.match(cardText,/notes.txt ends with the requested line/);
+          assert.match(cardText,/Worker · .+/);
+          assert.match(cardText,/Pending cards loaded at lookup · 1/);
+        } else {
+          await shot('tool-bound');
+          assert.match(await (await session.$('.approval')).getText(),/Only the place that started the turn can approve this step/);
+        }
+        assert.ok(await session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('/approvals') &&
+          !globalThis.document.querySelector('.approval button:not(.icon)')));
+        console.log('Desktop approval requested');
+        const at=terminal.mark();
+        await terminal.type('/approvals');await wait(1500);await terminal.type(enter);
+        await expectStep(plan ? /Plan · tasks|Append a line to notes/ : 'requested by',at);
+        console.log('Separate PTY lists pending card');
+        await wait(1800);
+        const selected=terminal.mark();
+        await terminal.type(enter);
+        await expectStep(plan ? /Yes, once|Yes unavailable|Only the terminal that started/ : /Only the terminal that started|Interactive terminal|stronger proof/,selected);
+        await wait(1800);
+        const text=terminal.flat(selected);
+        const blocked=text.includes('Only the terminal that started') && text.includes('only deny');
+        console.log(JSON.stringify({blocked,turnBound:text.includes('Only the terminal that started'),canOnlyDeny:text.includes('only deny'),tool:text.includes('run_shell'),target:text.includes('python3')}));
+        if(plan && !blocked) {
+          assert.ok(text.includes('Yes, once') && !text.includes('Yes unavailable'));
+          await terminal.type('y');
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('Approval recorded') && globalThis.document.querySelector('.run.work')?.textContent.includes('Work admitted')),{timeout:60000});
+          await shot('plan-approved');
+          console.log('Plan approved and work admitted');
+          const hasRun=()=>session.execute(()=>!!globalThis.document.querySelector('.run'));
+          await session.waitUntil(hasRun,{timeout:60000});
+          await (await session.$('.run')).click();
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('dialog[open]')?.textContent.includes('Workers')),{timeout:5000});
+          await shot('pending-work');
+          const diagnostic=await session.execute(()=>globalThis.document.querySelector('.progression')?.textContent.match(/[A-Z_]{5,}/u)?.[0]);
+          console.log('Progression observation',diagnostic ?? 'absent');
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('dialog[open]')?.textContent.includes('Heartbeat age at observation')),{timeout:90000});
+          await shot('workers');
+          console.log('Worker observation received');
+          await session.keys('Escape');
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.activeElement?.classList.contains('run')),{timeout:5000});
+          await terminal.close();
+          guard();
+          execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 restart'],opts);
+          await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.offline')),{timeout:30000});
+          await shot('offline');
+          guard();
+          const restart=spawn(process.execPath,[cli,'runtime','serve'],{cwd:project,env:opts.env,stdio:'ignore'});
+          try {
+            await session.waitUntil(()=>existsSync(endpoint),{timeout:30000});
+            guard();
+            await (await session.$('.offline button')).click();
+            await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.gap') && !!globalThis.document.querySelector('.run')),{timeout:60000});
+            await shot('gap');
+          } finally { restart.kill('SIGTERM'); if (restart.exitCode===null && restart.signalCode===null) await new Promise(resolve=>restart.once('exit',resolve)); }
+          return;
+        }
+        if(blocked && tool) {
+          assert.ok(text.includes('run_shell') && text.includes('python3'));
+          await terminal.type('n');
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('Declined')),{timeout:30000});
+          await shot('tool-denied');
+          console.log('Verified denial-only terminal and observed the denial');
+          return;
+        }
+        throw Error('Unknown assurance');
+      } finally { await terminal.close(); }
+      }
       await shot('ready');
       const editor=await session.$('textarea');
       await editor.setValue('What is in notes.txt?');
       await (await session.$('button[type=submit]')).click();
-      await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('button[type=submit], [role=alert]')),{timeout:60000});
+      await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('button[type=submit], [role=alert]:not(:empty)')),{timeout:60000});
       await shot('chat');
       assert.ok(await session.execute(()=>[...globalThis.document.querySelectorAll('.reply')].some(row=>row.textContent.includes('The file contains first line.')) && !!globalThis.document.querySelector('.tool')));
       await (await session.$('#details')).click();
@@ -124,6 +224,7 @@ async function windowWalk() {
       await shot('details');
       await session.keys('Escape');
       await session.waitUntil(()=>session.execute(()=>globalThis.document.activeElement?.id==='details'),{timeout:5000});
+      await checkWindow(session,shot);
       console.log('Chat and focus verified');
     } catch (e) { await shot('failure'); throw e; }
   } finally {

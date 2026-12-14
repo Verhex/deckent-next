@@ -1,22 +1,46 @@
 export const escapeAction = (drawer, busy) => drawer ? 'close' : busy ? 'cancel' : null;
 
-export function append(rows, event) {
-  const { kind } = event;
-  const last = rows.at(-1);
-  if (['text', 'reasoning'].includes(kind) && last?.kind === kind) {
-    return [...rows.slice(0,-1), { ...last, text: last.text + event.text }];
+// Only an open slot in this turn can receive a delta. A reused call id cannot reopen history.
+export function append(rows,event){
+  const {kind}=event;
+  const last=rows.at(-1);
+  const open=match=>{
+    for(let i=rows.length-1;i>=0;i--){
+      if(['user','done'].includes(rows[i].kind)) break;
+      if(match(rows[i])) return i;
+    }
+    return -1;
+  };
+  if(['text','reasoning'].includes(kind) && last?.kind===kind)
+    return rows.with(-1,{...last,text:last.text+event.text});
+  if(kind==='approval.settled' || kind==='tool.output' || kind==='tool.finished'){
+    const at=open(row=>kind==='approval.settled'
+      ? row.kind==='approval.requested' && !row.outcome && row.approvalId===event.approvalId && row.callId===event.callId
+      : row.kind==='tool.started' && !row.status && row.callId===event.callId);
+    if(at<0) return rows;
+    const row=rows[at];
+    return rows.with(at,kind==='tool.output'?{...row,output:(row.output??'')+event.text}
+      :{...row,...event,kind:row.kind,id:row.id});
   }
-  if (kind === 'approval.settled' || kind === 'tool.output' || kind === 'tool.finished') {
-    const approval = kind === 'approval.settled';
-    const at = rows.findLastIndex(row => approval ? row.kind === 'approval.requested' && row.approvalId === event.approvalId
-      : row.kind === 'tool.started' && row.callId === event.callId);
-    if (at >= 0) {
-      const row = rows[at];
-      return rows.with(at, kind === 'tool.output' ? { ...row, output: (row.output ?? '') + event.text }
-        : { ...row, ...event, kind: row.kind });
+  if(kind==='work' && event.phase!=='admitted'){
+    const at=open(row=>row.kind==='work' && row.phase!=='admitted' && row.callId===event.callId && !row.closed);
+    if(at>=0) return rows.with(at,{...event,id:rows[at].id});
+  }
+  if(kind==='approval.requested' || kind==='done' || (kind==='work' && event.phase==='admitted')){
+    for(let i=rows.length-1;i>=0;i--){
+      const row=rows[i];
+      if(row.kind==='done' || row.kind==='user') break;
+      if(row.kind==='work' && !row.closed && row.phase!=='admitted' && (kind==='done'||row.callId===event.callId))
+        rows=rows.with(i,{...row,closed:true});
+      if(kind!=='done') continue;
+      if(row.kind==='tool.started' && !row.status) rows=rows.with(i,{...row,status:'toolUnknown'});
+      if(row.kind==='approval.requested' && !row.outcome) rows=rows.with(i,{...row,outcome:'unsettled'});
     }
   }
-  return [...rows, { ...event, detail: ['message','usage','context','compacted','done'].includes(kind) }];
+  // Native continuations, tool arguments and compacted message bodies are never a detail view.
+  if(kind==='message') return rows;
+  const data=kind==='compacted'?{kind,replacedMessages:event.replacedMessages}:event;
+  return [...rows,{...data,detail:['usage','context','compacted','done'].includes(kind)}];
 }
 
 // A small block grammar. Text is always a React text child, including HTML and link targets.
@@ -36,4 +60,11 @@ export function blocks(text) {
   }
   if (code) output.push({ type:'code', text:code.join('\n') });
   return output;
+}
+
+export function guidance(assurance,t){
+  if(!assurance) return t('desktop.chat.inspect');
+  if(assurance==='turn-bound') return t('desktop.chat.turnBound');
+  if(assurance==='peer-session') return t('desktop.chat.waiting');
+  return t('desktop.chat.assuranceOther',{level:assurance});
 }
