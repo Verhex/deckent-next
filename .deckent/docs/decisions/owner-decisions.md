@@ -1925,3 +1925,11 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 - **290: the operation result summary card follows the first S1 part (2026-12-14)**
 
   The separate card for a generic result summary starts after the first S1 part closes, and the S1 part that shows business results closes with it. The visible Desktop work (design system, shell, chat and lists) starts at once on today's protocol, while the protocol v34 work runs in parallel after the split.
+
+- **291: "write-free" in the operation result read means durable ledger content never changes (2026-12-14)**
+
+  The masked operation result read (285) runs over a separate, persistent read-only SQLite connection inside the service, independent of the writer, so the engine itself refuses a write. The ledger, its WAL frames, keys and directories never change; only SQLite's transient reader marks and lock slots in the `-shm` index may change, as every WAL reader's do. The earlier byte-level reading, which required an image copy and a child process per read, made reads fail under a busy writer and grew memory with ledger size. Reading through the writer's own connection is ruled out because an open transaction could expose uncommitted data. A ledger the service does not hold open is read read-only without creating side files.
+
+- **292: v34 raises the ledger version for the new worker failure code (2026-12-14)**
+
+  v34 adds the worker failure code to the dispatch record, which an older binary cannot parse. The ledger version is raised so an older binary refuses the ledger with a typed version error instead of showing sound runs as corrupt. Rollback stays a restore of the pre-switch ledger backup, which loses records written after the switch and leaves external effects for reconciliation; today only development installations from main are affected.
