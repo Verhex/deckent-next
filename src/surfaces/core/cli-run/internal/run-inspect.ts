@@ -4,7 +4,7 @@ import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
-import { acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
+import { renderRunObservation, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
 import { workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
@@ -14,7 +14,7 @@ import REGISTRY from './run.json' with { type: 'json' };
 const localTime = (ms: number, locale: Locale) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'long' }).format(ms);
 
 type TaskView = RunView['tasks'][number];
-type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression'>;
+type InspectData = Pick<Awaited<ReturnType<NonNullable<RunCommandContext['inspectRun']>>>, 'run' | 'models' | 'progression' | 'observation'>;
 type ApprovalLeft = Readonly<{ taskId: string; approvalId: string; expired: boolean; expiresAt?: number; tool?: string; denied?: true; resource?: string }>;
 
 function phaseText(phase: TaskView['phase'], locale: Locale): string {
@@ -121,6 +121,7 @@ function cancelledBeforeLaunch(run: RunView): boolean {
 export function renderRunInspect(data: InspectData, locale: Locale, verbose: boolean, notice: readonly string[] = [], approvals: readonly ApprovalLeft[] = []): string {
   const run = data.run;
   if (!run) return '';
+  const observation = renderRunObservation(run, data.observation, locale);
   const runShown = verbose ? run.runId : shownId(run.runId), resume = workerCheckGuidance(run, runShown, locale)?.resume;
   return terminalSafeText([...notice,
     t('cli.run.inspect.heading', { run: runShown, revision: run.revision }, locale),
@@ -156,8 +157,11 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(run.pool ? [...run.pool.drift.map(drift => poolDriftLine(drift, locale)), ...run.pool.waiting.map(wait => poolWaitLine(wait.taskId, wait.reason, locale))] : []),
     !run.cancellationRequested ? t('cli.run.inspect.cancelAbsent', {}, locale) : cancelledBeforeLaunch(run) ? t('cli.run.inspect.cancelNoWorker', {}, locale)
       // 246a: the person's cancel freed the slot on a machine proof; the outcome stays unknown (the task line says so).
-      : run.tasks.some(task => task.custodyDisposition === 'released') ? t('cli.run.inspect.cancelReleased', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
+      : run.tasks.some(task => task.custodyDisposition === 'released') ? t('cli.run.inspect.cancelReleased', {}, locale)
+        : observation.length && data.observation?.attempts.some(row => row.terminalRecorded)
+          ? t('monitor.detail.cancelRequested', {}, locale) : t('cli.run.inspect.cancelRequested', {}, locale),
     ...(run.graphSummary ? renderGraphSummaryLines(run.graphSummary, locale).map(line => `  ${line}`) : []),
+    ...observation,
     ...run.tasks.flatMap(task => taskLines(run, task, data.models, locale, verbose, approvals)),
     ...(verbose ? [
       ...(run.authority ? [t('cli.run.inspect.authority', { record: run.authority.decision.eventId, sequence: run.authority.decision.sequence, approval: run.authority.approval?.approvalId ?? '-' }, locale)] : []),

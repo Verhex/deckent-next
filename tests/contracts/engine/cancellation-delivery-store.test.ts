@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteAttemptStore } from '#adapters/index.js';
-import { CancellationDeliveryError, type CancellationDeliveryLimits } from '#engine/index.js';
+import { readMonitorLedger, openSqliteAttemptStore } from '#adapters/index.js';
+import { projectRunDelivery, CancellationDeliveryError, type CancellationDeliveryLimits } from '#engine/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { custodyProfiles, dispatchAdmission } from '../support/custody.js';
 
@@ -59,8 +59,19 @@ it('persists exhaustion at the retry cap and never requeues terminal delivery', 
   try {
     await f.one.claimCancellationDelivery(claim('first', 1));
     expect(await f.one.finishCancellationDelivery({ ...claim('first', 2), outcome: 'unresolved' })).toMatchObject({ state: 'queued' });
+    const read = async () => (await readMonitorLedger(f.path, { busyTimeoutMs: 100, maxRuns: 1 })).runs[0]!.attempts[0]!.delivery;
+    expect(await read()).toEqual({ state: 'queued', attempts: 1, lastOutcome: 'unresolved', nextEligibleAt: 6, claimUntil: null });
     await f.one.claimCancellationDelivery(claim('second', 5006));
+    expect(await read()).toEqual({ state: 'claimed', attempts: 2, lastOutcome: 'unresolved', claimUntil: 5016, nextEligibleAt: null });
     expect(await f.one.finishCancellationDelivery({ ...claim('second', 5007), outcome: 'unresolved' })).toMatchObject({ state: 'exhausted', attempts: 2 });
+    expect(await read()).toEqual({ state: 'exhausted', attempts: 2, lastOutcome: 'unresolved', claimUntil: null, nextEligibleAt: null });
+    const db = new DatabaseSync(f.path);
+    try { db.exec("UPDATE cancellation_deliveries SET record=json_set(record,'$.identity.generation',2)"); }
+    finally { db.close(); }
+    expect(await read()).toBeNull();
+    const restored = new DatabaseSync(f.path);
+    try { restored.exec("UPDATE cancellation_deliveries SET record=json_set(record,'$.identity.generation',1)"); }
+    finally { restored.close(); }
     expect(await f.two.claimCancellationDelivery(claim('third', 100))).toMatchObject({ acquired: false, record: { state: 'exhausted' } });
   } finally { close(f.one, f.two); }
 });
@@ -69,7 +80,12 @@ it('never requeues a terminal delivery', async () => {
   const f = await fixture();
   try {
     await f.one.claimCancellationDelivery(claim('first', 1));
-    expect(await f.one.finishCancellationDelivery({ ...claim('first', 2), outcome: 'terminal' })).toMatchObject({ state: 'terminal' });
+    const finished = await f.one.finishCancellationDelivery({ ...claim('first', 2), outcome: 'terminal' });
+    expect(finished).toMatchObject({ state: 'terminal' });
+    expect(projectRunDelivery(identity, finished)).toEqual({ state: 'terminal', attempts: 1, lastOutcome: 'terminal', nextEligibleAt: null, claimUntil: null });
+    expect(projectRunDelivery(identity, { ...finished, lastOutcome: 'denied' })).toBeNull();
+    expect(projectRunDelivery(identity, { ...finished, state: 'queued' })).toBeNull();
+    expect(projectRunDelivery({ ...identity, layoutRevision: 'other' }, finished)).toBeNull();
     expect(await f.two.claimCancellationDelivery(claim('second', 100))).toMatchObject({ acquired: false, record: { state: 'terminal', token: 'first' } });
   } finally { close(f.one, f.two); }
 });

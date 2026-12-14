@@ -1,6 +1,6 @@
 import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 import { createServer, type Server, type Socket } from 'node:net';
-import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, runtimeServiceLifecycleResult, runtimeServiceRequestSchema, runtimeServiceResponseSchema,
+import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceResponseSchema,
   runtimeServiceVersionRefusal, type RuntimeServiceRequest, type RuntimeServiceResponse } from '#engine/index.js';
 import { createServerStreamChannel, type RuntimeServiceStreamChannel } from './stream-channel.js';
 import { createServerTurnChannel, type RuntimeServiceSurfaceChannel, type RuntimeServiceTurnChannel } from './event-channel.js';
@@ -77,7 +77,7 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
     try {
       raw = decoder.finish();
       if (!inputWithinValidationLimit(raw, raw && typeof raw === 'object' && 'operation' in raw && (raw.operation === 'proposeRun' || raw.operation === 'createRun')
-        ? { maxNodes: graphMaxNodes } : INPUT_VALIDATION_LIMITS.ipc)) throw new LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT');
+        ? { maxNodes: graphMaxNodes } : INPUT_VALIDATION_LIMITS.ipc)) { socket.destroy(); return; }
       const current = runtimeServiceRequestSchema.safeParse(raw);
       if (current.success) request = current.data;
       else {
@@ -92,9 +92,9 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
       try { if (refusal) { socket.end(encodeServiceFrame(refusal, options.responseMaxBytes)); return; } } catch { /* closed below */ }
       socket.destroy(); return;
     }
-    // An older lifecycle version gets its own envelope version (v13 has the same envelope, error params included) and the result it knows.
+    // v33 and v34 share the full descriptor. Only the lifecycle envelope version changes.
     const versioned = (response: RuntimeServiceResponse): RuntimeServiceResponse => replyVersion === RUNTIME_SERVICE_SCHEMA_VERSION ? response
-      : { ...runtimeServiceLifecycleResult(request.operation, replyVersion, response), schemaVersion: replyVersion } as unknown as RuntimeServiceResponse;
+      : { ...response, schemaVersion: replyVersion } as unknown as RuntimeServiceResponse;
     // Prove a correlated error can be delivered before admitting any effect. Tiny limits must not fail after dispatch.
     let limitFrame: Buffer;
     try { limitFrame = encodeServiceFrame(versioned(transportFailure(request.requestId, 'RUNTIME_SERVICE_RESPONSE_LIMIT')), options.responseMaxBytes); }

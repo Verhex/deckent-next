@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { approvalRecordSchema, approvalSubject, attemptIdentitySchema, sameAttemptIdentity, parseModelCatalogModelRecord, parseModelCatalogChannelRecord, readWorkerModelPin, RUN_OPEN_PHASES, runSnapshotSchema, taskEvaluationModelSchema, type AttemptIdentity, type WorkerModelView, type RunSnapshot } from '#domain/index.js';
 import type { ArtifactReceipt } from '#capabilities/index.js';
-import { poolCapacityReceiptSchema, runExecutionPolicySchema, AttemptStoreError, handoffEventCommandId, handoffStartRecordSchema, workerTreeExclusionCommandId, workerTreeExclusionRecordSchema, dispatchRecordSchema, executionPoolSchema, measureTaskOccupancy, poolHoldRecordSchema, workerEventLogSchema, sealedWorkerEventLog, MonitorApplication,
+import { projectRunDelivery, poolCapacityReceiptSchema, runExecutionPolicySchema, AttemptStoreError, handoffEventCommandId, handoffStartRecordSchema, workerTreeExclusionCommandId, workerTreeExclusionRecordSchema, dispatchRecordSchema, executionPoolSchema, measureTaskOccupancy, poolHoldRecordSchema, workerEventLogSchema, sealedWorkerEventLog, MonitorApplication,
   type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerIndex, type MonitorLedgerPool, type MonitorLedgerReading, type MonitorLedgerRun, type MonitorMap } from '#engine/index.js';
 import { aggregateDelivery, monitorRunKey, readDeliveryReceipts } from './receipt-observation.js';
 
@@ -85,7 +85,8 @@ function read(db: DatabaseSync, version: number, maxRuns: number, files: Monitor
     }
     else if (Array.isArray(command.identities)) for (const value of command.identities) {
       const identity = attemptIdentitySchema.safeParse(value);
-      if (identity.success && identity.data.scopeId === row.scope_id) reserved.set(MonitorApplication.attemptKey(identity.data), now);
+      if (identity.success && identity.data.scopeId === row.scope_id && 'scopeId' in command && command.scopeId === row.scope_id
+        && 'runId' in command && command.runId === identity.data.runId) reserved.set(MonitorApplication.attemptKey(identity.data), now);
     }
   }
   const total = Number(db.prepare(`SELECT count(*) AS n FROM runs${inScope('WHERE').sql}`).get(...inScope().args)?.n);
@@ -113,13 +114,15 @@ function read(db: DatabaseSync, version: number, maxRuns: number, files: Monitor
         return attempt(db, version, binding, reserved.get(attemptKey) ?? null, models.get(attemptKey) ?? null,
           snapshot.execution.tasks.find(task => task.taskId === binding.identity.taskId)?.profile.parameters, found);
       });
+      const previousAttempts = selected && !pinned ? snapshot.previousBindings?.map(binding =>
+        pastAttempt(db, version, binding, reserved.get(MonitorApplication.attemptKey(binding.identity)) ?? null)) : undefined;
       const policy = row.policy ? runExecutionPolicySchema.safeParse(json(row.policy)) : null;
       // Supplemental cost projection cannot invalidate the canonical Run or its producer acceptance receipt.
       let costMetrics: MonitorLedgerRun['costMetrics'];
       try { costMetrics = readRunAcceptanceMetrics(db, snapshot); }
       catch (error) { recordOnly(error); diagnostics.push(`run-cost-unavailable:${row.scope_id}/${row.run_id}`); }
       runs.push(Object.freeze({ snapshot, quotaHolds: readQuotaHolds(db, snapshot, 0), ...(costMetrics ? { costMetrics } : {}), evaluations: readRunAcceptanceEvaluations(db, snapshot, evaluationRows.get(key) ?? []), ...(policy?.success ? { capacity: policy.data.capacity } : {}), poolId: typeof row.pool_id === 'string' ? row.pool_id : null, admitted: version >= INTENT_LEDGER_VERSION ? !!intent : null,
-        createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
+        ...(previousAttempts ? { previousAttempts } : {}), createdAtMs: created.get(key) ?? num(intent?.admitted_at), attempts: Object.freeze(attempts),
         deliveryReceipts: Object.freeze(receipts), delivery: aggregateDelivery(receipts) }));
       files.push(...found);
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
@@ -179,12 +182,32 @@ export function readPastFailureLogs(path: string, busyTimeoutMs: number, identit
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
+// Past bindings need only their own dispatch and delivery. Never load worker content or evaluation records for this summary.
+function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity) {
+  const { scopeId, attemptId } = identity;
+  const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
+  const record = row ? dispatchRecordSchema.parse(json(row.record)) : null;
+  if (record && !sameAttemptIdentity(record.request.identity, identity)) throw new Error();
+  let delivery: MonitorLedgerAttempt['delivery'] = null;
+  if (record?.cancellation && version >= 7) {
+    const saved = db.prepare('SELECT record FROM cancellation_deliveries WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
+    if (saved) try { delivery = projectRunDelivery(identity, json(saved.record)); } catch { delivery = null; }
+  }
+  const terminal = record?.terminal ?? null;
+  return { record, terminal, delivery,
+    dispatch: record ? Object.freeze({ launch: record.launch, grantedAtMs: record.grant?.grantedAt ?? null, outputRecorded: !!record.output, patchRecorded: !!record.patch,
+      terminal: terminal ? Object.freeze({ ...(terminal.container ? { container: terminal.container } : {}), exitCode: terminal.exitCode, signal: terminal.signal ?? null, interrupted: terminal.interrupted, ...(terminal.failureCode ? { failureCode: terminal.failureCode } : {}), interruptCause: terminal.interruptCause ?? null }) : null }) : null };
+}
+function pastAttempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null): MonitorLedgerAttempt {
+  const { dispatch, delivery } = dispatchEvidence(db, version, binding.identity);
+  const { attemptId, generation } = binding.identity;
+  return { attemptId, generation, dispatch, delivery, reservedAtMs, observedKind: binding.observedKind, observedRevision: binding.observedRevision,
+    evaluationObserved: false, sealedAtMs: null };
+}
 function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null,
   evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[]): MonitorLedgerAttempt {
   const { scopeId, runId, attemptId, generation } = binding.identity;
-  const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
-  const record = row ? dispatchRecordSchema.parse(json(row.record)) : null;
-  if (record && !sameAttemptIdentity(record.request.identity, binding.identity)) throw new Error();
+  const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity);
   const evaluationObserved = version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
     WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
   const log = version >= WORKER_EVENT_LOG_LEDGER_VERSION ? db.prepare('SELECT record FROM worker_event_logs WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId) : undefined;
@@ -196,18 +219,17 @@ function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['s
   const excludedRow = db.prepare('SELECT command FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, workerTreeExclusionCommandId(binding.identity));
   const treeExclusions = excludedRow ? workerTreeExclusionRecordSchema.parse(json(excludedRow.command)) : null;
   if (treeExclusions && !sameAttemptIdentity(treeExclusions.identity, binding.identity)) throw new Error();
-  const terminal = record?.terminal ?? null, pin = readWorkerModelPin(parameters);
+  const pin = readWorkerModelPin(parameters);
   const failed = !!terminal && (terminal.exitCode !== 0 || terminal.signal !== undefined || terminal.interrupted === true);
   files.push(Object.freeze({ identity: binding.identity, patch: record?.patch ?? null, output: record?.output ?? null, events: sealed?.identity.attemptId === attemptId ? sealed.events : null,
     workspace: record?.request.workspace ?? null, failed, open: record?.launch === 'granted' && !terminal, finished: !!terminal, sealed: !!sealed, unverified: !!stored && !sealed }));
   const evidenceModel = evaluated ?? (pin ? Object.freeze({ provider: pin.provider, evidenceCapability: pin.evidenceCapability, requested: pin.pin, init: null, usage: null, verdict: 'pending' as const, unexpected: [], evidence: 'none' as const }) : null);
   // Selection belongs to the frozen profile, independently of evaluation/usage evidence. Legacy pins remain absent.
   const model = evidenceModel && pin?.reasoningEffort ? Object.freeze({ ...evidenceModel, reasoningEffort: pin.reasoningEffort }) : evidenceModel;
-  return Object.freeze({ attemptId, generation, ...(handoffStart ? { handoffStart } : {}), ...(treeExclusions ? { treeExclusions } : {}), observedKind: binding.observedKind, observedRevision: binding.observedRevision, evaluationObserved, reservedAtMs,
+  return Object.freeze({ attemptId, generation, delivery, ...(handoffStart ? { handoffStart } : {}), ...(treeExclusions ? { treeExclusions } : {}), observedKind: binding.observedKind, observedRevision: binding.observedRevision, evaluationObserved, reservedAtMs,
     provider: evaluated?.provider ?? pin?.provider ?? record?.profile.adapterId ?? null, model,
     sealedAtMs: sealed && sealed.identity.attemptId === attemptId ? sealed.sealedAt : null,
-    dispatch: record ? Object.freeze({ launch: record.launch, grantedAtMs: record.grant?.grantedAt ?? null, outputRecorded: !!record.output, patchRecorded: !!record.patch,
-      terminal: record.terminal ? Object.freeze({ ...(record.terminal.container ? { container: record.terminal.container } : {}), exitCode: record.terminal.exitCode, signal: record.terminal.signal ?? null, interrupted: record.terminal.interrupted, interruptCause: record.terminal.interruptCause ?? null }) : null }) : null });
+    dispatch });
 }
 
 /** Current approvals retain decided/expired history. Pending requests and newest expiry lead the bounded page;

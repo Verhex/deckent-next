@@ -1,7 +1,7 @@
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunQuery } from '#engine/index.js';
+import { verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -48,10 +48,11 @@ async function readConfiguredRun(projectRoot: string, input: RunQuery, options: 
     // BeUser M-33: the tasks of this Run a person set aside (the same records /deliver and the monitor read).
     const dismissed = (limit: number) => inspectConfiguredDismissedDeliveries(projectRoot, query.scopeId, limit, options)
       .then(rows => new Set(rows.filter(row => row.runId === query.runId).map(row => row.taskId)));
-    let run = await observeConfiguredRunResults(config, options.env, inspected.run, principal, authorization, undefined, dismissed);
+    let observation: RunObservation | undefined;
+    let run = await observeConfiguredRunResults(config, options.env, inspected.run, principal, authorization, undefined, dismissed, value => { observation = value; });
     const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization);
     if (targetQueue.records.length || targetQueue.truncated) run = { ...run, targetQueue };
     const progression = await inspectConfiguredRunProgression(projectRoot, query, run.revision, options, principal);
-    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, run, ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };
+    return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, run, ...(observation ? { observation } : {}), ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };
   } catch (error) { throw queryFailure(error); }
 }

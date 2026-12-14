@@ -1,11 +1,11 @@
 import { sameAttemptIdentity } from '#domain/index.js';
 import { workerBillingAxis } from '#engine/core/provider-spend/index.js';
-import { derivePoolWait, hasRunReservationRoom } from '#engine/core/runs/index.js';
+import { runObservationSchema, runExecutionSlot, derivePoolWait, hasRunReservationRoom } from '#engine/core/runs/index.js';
 import { RUN_OPEN_PHASES, acceptedUnverified, summarizeWorkCosts } from '#domain/index.js';
 import { projectAttemptWorkCost, recommendRunWorkCosts } from '#engine/core/resource-observation/index.js';
 import { projectTaskHandoffs } from '#engine/core/handoff-observation/index.js';
 import { deriveAcceptanceView, inspectTaskReadiness, summarizeTaskGraph, taskDependencyIds, dependencyTaskId, excludeConflicting, isConflictEdge, type TaskReadiness, type WorkerModelView } from '#domain/index.js';
-import { resolveWorkerUsage, type WorkerObservation } from '#engine/core/worker-observation/index.js';
+import { deriveWorkerStopReason, resolveWorkerUsage, type WorkerObservation } from '#engine/core/worker-observation/index.js';
 import type { MonitorBlocker, MonitorBlockerCode, MonitorCloseReason, MonitorDeliveryOutlook, MonitorRun, MonitorRunState, MonitorTask } from './contract.js';
 import type { MonitorLedgerApproval, MonitorLedgerAttempt, MonitorLedgerPool, MonitorLedgerRun } from './evidence.js';
 /** BeUser M-33: how many dismissal records one scope's read looks at (newest first). */
@@ -37,7 +37,7 @@ const readiness = (run: MonitorLedgerRun, now: number) => new Map(inspectTaskRea
   { graphRevision: run.snapshot.graph.revision, now, progress: run.snapshot.progress }).map(entry => [entry.taskId, entry]));
 const attemptOf = (run: MonitorLedgerRun, taskId: string) => {
   const binding = run.snapshot.bindings.find(value => value.identity.taskId === taskId);
-  return binding ? run.attempts.find(value => value.attemptId === binding.identity.attemptId) ?? null : null;
+  return binding ? run.attempts.find(value => value.attemptId === binding.identity.attemptId && value.generation === binding.identity.generation) ?? null : null;
 };
 /** The proven end of an attempt: its sealed worker log, else the host-observed exit; never the launch grant. */
 const endOf = (attempt: MonitorLedgerAttempt | null | undefined) => attempt?.sealedAtMs ?? attempt?.observedEndAtMs ?? null;
@@ -46,6 +46,42 @@ const heartbeatAt = (worker: WorkerObservation | undefined, observedAt: number) 
   const age = worker?.files?.heartbeat.ageMs; return typeof age === 'number' ? observedAt - age : null;
 };
 
+function sample(e: MonitorRunEvidence, taskId: string, attempt: MonitorLedgerAttempt | null, worker?: WorkerObservation) {
+  const grantedAtMs = attempt?.dispatch?.grantedAtMs ?? null;
+  const warnAfterMs = e.run.snapshot.execution.tasks.find(row => row.taskId === taskId)?.stall?.warnAfterMs ?? null;
+  const files = worker?.files;
+  const receivedAt = files?.activity?.receivedAt ?? attempt?.signal?.receivedAt ?? null;
+  const freshness = (receivedAt !== null && receivedAt > e.observedAt) || (grantedAtMs !== null && grantedAtMs > e.observedAt)
+    ? 'future' as const : files?.heartbeat.freshness ?? attempt?.signal?.freshness ?? 'unknown' as const;
+  const heard = grantedAtMs === null ? null : Math.max(grantedAtMs, receivedAt ?? grantedAtMs);
+  const silent = freshness === 'fresh' && heard !== null && warnAfterMs !== null && !attempt?.dispatch?.terminal
+    && worker?.process !== 'exited' && worker?.process !== 'missing' ? e.observedAt - heard >= warnAfterMs : null;
+  return { grantedAtMs, warnAfterMs, receivedAt, freshness, silent };
+}
+function observeRun(e: MonitorRunEvidence) {
+  const { snapshot, attempts, previousAttempts } = e.run, { state } = snapshot;
+  const rows = (current: boolean, entries: readonly MonitorLedgerAttempt[]) => {
+    const bindings = current ? snapshot.bindings : snapshot.previousBindings ?? [];
+    const byId = new Map(entries.map(entry => [entry.attemptId, entry]));
+    return bindings.map(({ identity, observedKind, stallCause }) => {
+      const found = byId.get(identity.attemptId);
+      const attempt = found?.generation === identity.generation ? found : null;
+      const terminal = attempt?.dispatch?.terminal, prevented = attempt?.dispatch?.launch === 'prevented-before-launch'
+        || (current && !attempt?.dispatch && !!attempt && observedKind === null
+          && snapshot.progress.some(row => row.taskId === identity.taskId && row.phase === 'cancelled'));
+      const worker = current ? e.workers.get(identity.attemptId) : undefined;
+      const matched = worker?.identity && sameAttemptIdentity(worker.identity, identity) ? worker : undefined;
+      const reservedAtMs = attempt?.reservedAtMs ?? null;
+      return { identity, current, reservedAtMs, slot: runExecutionSlot(snapshot, identity, reservedAtMs),
+        delivery: snapshot.cancelRequested ? attempt?.delivery ?? null : null, terminalRecorded: !!terminal, prevented,
+        stopReason: deriveWorkerStopReason(terminal?.failureCode, terminal?.interruptCause ?? stallCause, prevented || observedKind === 'cancelled'),
+        ...sample(e, identity.taskId, attempt, matched) };
+    });
+  };
+  return runObservationSchema.parse({ schemaVersion: 1, scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId,
+    revision: snapshot.revision, observedAt: e.observedAt, stopReason: deriveWorkerStopReason(state.kind === 'parked' ? state.failureCode : null),
+    attempts: [...rows(true, attempts), ...(previousAttempts ? rows(false, previousAttempts) : [])] });
+}
 function channelBlocker(taskId: string, e: MonitorRunEvidence): MonitorBlocker | null {
   const wait = e.run.quotaHolds?.find(row => row.taskId === taskId && row.deadline > e.observedAt);
   return wait ? { ...blocker('pool-held', taskId, wait.since, wait.resetsAtMs === null ? 'quota-reset-unknown' : 'quota-exhausted'), deadlineMs: wait.deadline } : null;
@@ -56,7 +92,7 @@ function boundBlocker(taskId: string, phase: string, attempt: MonitorLedgerAttem
     if (attempt?.evaluationObserved) return blocker('evaluation-unknown', taskId);
     if (!terminal) return blocker('evaluation-not-ready', taskId, null, 'terminal-missing');
     if (terminal.interrupted === true) return blocker('evaluation-not-ready', taskId, endOf(attempt), terminal.interruptCause === 'inactivity'
-      ? attempt?.firstFailure === 'NATIVE_WORKER_READ_CALL_UNANSWERED' ? attempt.firstFailure : 'WORKER_INACTIVITY_STOPPED' : 'interrupted');
+      ? deriveWorkerStopReason(terminal.failureCode, terminal.interruptCause) === 'read-call-unanswered' ? 'NATIVE_WORKER_READ_CALL_UNANSWERED' : 'WORKER_INACTIVITY_STOPPED' : 'interrupted');
     if (!dispatch?.outputRecorded) return blocker('evaluation-not-ready', taskId, endOf(attempt), 'output-missing');
     // A work task whose dispatch holds no retained patch yet: the evaluation's patch preparation has not run or failed (its failure is reported to its caller, not recorded in the ledger).
     const work = e.run.snapshot.graph.tasks.find(value => value.id === taskId)?.workInput !== undefined;
@@ -73,12 +109,11 @@ function boundBlocker(taskId: string, phase: string, attempt: MonitorLedgerAttem
   if (!worker) return blocker('unknown', taskId, null, 'worker-unobserved');
   // Observed without sidecars (output denied by policy, observation unavailable): no heartbeat was read, so neither running nor stale.
   if (!worker.files) return blocker('unknown', taskId, null, worker.diagnostics[0] ?? 'sidecars-missing');
-  const freshness = worker.files.heartbeat.freshness;
+  const { freshness, silent, receivedAt } = sample(e, taskId, attempt, worker);
   if (freshness === 'fresh' && !['exited', 'missing'].includes(worker.process)) {
     // R3 warn: a running worker whose last host-received event (or its start) is older than the Run's frozen warn bound. Model traffic is
     // not visible here, so this can warn while the watchdog still counts the worker active; only the watchdog stops it.
-    const stall = e.run.snapshot.execution.tasks.find(row => row.taskId === taskId)?.stall, heard = Math.max(dispatch.grantedAtMs ?? 0, worker.files.activity?.receivedAt ?? 0);
-    if (stall && dispatch.grantedAtMs !== null && e.observedAt - heard >= stall.warnAfterMs) return blocker('worker-silent', taskId, heard, 'no-worker-events');
+    if (silent) return blocker('worker-silent', taskId, Math.max(dispatch.grantedAtMs!, receivedAt ?? 0), 'no-worker-events');
     return blocker('worker-running', taskId, dispatch.grantedAtMs, worker.files.activity?.phase ?? null);
   }
   return blocker('worker-stale-heartbeat', taskId, heartbeatAt(worker, e.observedAt), freshness === 'fresh' ? 'process-' + worker.process : freshness);
@@ -234,6 +269,7 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
   const costReport = [...e.workers.values()].some(worker => worker.resources) ? summarizeWorkCosts({ scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId,
     runRevision: snapshot.revision, observedAtMs: e.observedAt, attempts: costAttempts, withheld: snapshot.bindings.length - costAttempts.length }) : undefined;
   return Object.freeze({ scopeId: snapshot.identity.scopeId, runId: snapshot.identity.runId, revision: snapshot.revision, state,
+    observation: observeRun(e),
     ...(costReport ? { costReport: e.run.costComparison ? recommendRunWorkCosts(costReport, e.run.costComparison.registry, e.run.costComparison.policy) : costReport } : {}),
     ...(snapshot.authority ? { authority: snapshot.authority } : {}),
     phaseCounts: Object.freeze(phaseCounts), graphSummary: summarizeTaskGraph(snapshot.graph, snapshot.progress), tasks: Object.freeze(tasks), blocker: current, cancellationRequested: snapshot.cancelRequested,

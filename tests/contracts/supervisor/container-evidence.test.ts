@@ -85,6 +85,12 @@ it('terminal container evidence cannot be overwritten or carry secrets; missing 
   const terminal = { handle: 'h', exitCode: 0, interrupted: false, container };
   expect(mergeDispatchTerminal(terminal, { handle: 'h', exitCode: 0, interrupted: null })).toEqual(terminal);
   expect(() => mergeDispatchTerminal(terminal, { ...terminal, container: { ...container, containerId: 'd'.repeat(64) } })).toThrow('DISPATCH_CONFLICT');
+  const partial = { handle: 'h', exitCode: 1, interrupted: true };
+  const classified = { ...partial, failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED' as const, interruptCause: 'inactivity' as const };
+  expect(mergeDispatchTerminal(partial, classified)).toEqual({ ...partial, failureCode: classified.failureCode });
+  expect(mergeDispatchTerminal(classified, partial)).toEqual(classified);
+  expect(() => mergeDispatchTerminal(classified, { ...classified, failureCode: 'NATIVE_WORKER_ITEM_ERROR' })).toThrow('DISPATCH_CONFLICT');
+  expect(mergeDispatchTerminal(classified, { ...classified, interruptCause: 'deadline' })).toEqual(classified);
   expect(containerEvidenceSchema.safeParse({ ...container, env: ['SECRET=private'] }).success).toBe(false);
   expect(containerEvidenceSchema.safeParse({ ...container, containerId: 'short' }).success).toBe(false);
   expect(containerEvidenceSchema.safeParse({ ...container, startedAt: '2026-10-03T11:49:16.000000001Z' }).success).toBe(false);

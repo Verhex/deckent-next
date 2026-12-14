@@ -43,6 +43,9 @@ describe.skipIf(process.platform === 'win32')('compiled Run CLI and SDK', () => 
       "const {inspectRun}=await import(process.argv[1]); console.log(JSON.stringify(await inspectRun(process.cwd(),{schemaVersion:1,scopeId:'s',runId:'r'})))", sdk], options);
     const sdkEnded = Date.now(), cliView = JSON.parse(cliResult.stdout), sdkView = JSON.parse(sdkResult.stdout);
     for (const [view, started, ended] of [[cliView, cliStarted, cliEnded], [sdkView, sdkStarted, sdkEnded]] as const) {
+      expect(view.observation.observedAt).toBeGreaterThanOrEqual(started);
+      expect(view.observation.observedAt).toBeLessThanOrEqual(ended);
+      expect(view.observation.attempts).toMatchObject([{ slot: 'held', stopReason: 'unknown', delivery: null }]);
       const { observedAtMs, validUntilMs, ...diagnostic } = view.progression;
       expect(diagnostic).toEqual({ schemaVersion: 1, scopeId: 's', runId: 'r', revision: 1, state: 'unknown', actorClass: 'ai', reason: 'POLICY_DENIED',
         session: 'unknown', suspended: false, parkUnavailable: false, missing: [] });

@@ -1,4 +1,9 @@
 {
+  "agent.turn.reason.offline": "Ağ bağlantısı kesildi.",
+  "agent.turn.reason.provider-quota": "Sağlayıcı sınırına ulaşıldı.",
+  "agent.turn.reason.provider-error": "Sağlayıcı hatası.",
+  "agent.turn.reason.login-required": "Oturum açmanız gerekiyor.",
+  "agent.turn.reason.unknown": "Neden bilinmiyor.",
   "agent.turn.failure.toolSettlementUnknown": "Araç işlemlerinin sonucu belirsiz.",
   "agent.turn.failure.processExit": "Başlatılan yalıtım komutu {code} koduyla sonlandı.",
   "agent.turn.failure.processSignal": "Başlatılan yalıtım komutunda bir sinyal gözlendi. Çağrının sonucu belirsiz.",

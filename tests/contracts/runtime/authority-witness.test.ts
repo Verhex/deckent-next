@@ -21,7 +21,10 @@ describe('authority witness contract (SEC-1)', () => {
     }
     // v33 `desktop`: no witness-requiring write is on its closed allow list (refused by channel before any witness), and the witness itself is
     // never produced under the label: a process holding a real controlling terminal is evidence outside it, and not inside it, nested contexts included.
-    for (const operation of [...RUNTIME_SERVICE_AUTHORITY_WRITE_OPERATIONS, ...RUNTIME_SERVICE_PERSON_WRITE_OPERATIONS, 'decideApproval', 'clearSessionStanding'])
+    expect(RUNTIME_SERVICE_DESKTOP_OPERATIONS).toEqual(['describeService', 'listProjects', 'chatTurn', 'cancelChatTurn', 'steerChatTurn',
+      'listApprovals', 'inspectApproval', 'inspectRun', 'inspectInventory', 'inspectRunProposal', 'inspectWorkers', 'followSurfaceEvents',
+      'inspectTargetQueue', 'listTargetQueue', 'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation', 'inspectOperation']);
+    for (const operation of ['executeOperation', 'compensateOperation', 'shutdownService', ...RUNTIME_SERVICE_AUTHORITY_WRITE_OPERATIONS, ...RUNTIME_SERVICE_PERSON_WRITE_OPERATIONS, 'decideApproval', 'clearSessionStanding'])
       expect(RUNTIME_SERVICE_DESKTOP_OPERATIONS).not.toContain(operation);
     if (process.platform !== 'linux') return;
     const shell = spawn('script', ['-qfc', 'echo $$; exec sleep 30', '/dev/null'], { stdio: ['pipe', 'pipe', 'ignore'] });

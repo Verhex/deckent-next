@@ -6,6 +6,7 @@ export { renderTaskAgentLines, renderWorkerModelLine } from './internal/worker-m
 export { phaseLabel, renderWorkerTranscript, seconds, type WorkerTranscriptHandler } from './internal/transcript.js';
 export { renderResourceDetail } from './internal/resources.js';
 
+export { renderRunObservation } from './internal/observation.js';
 export { briefQualifiesAcceptance, renderBriefLines } from './internal/brief.js';
 export { renderGraphSummaryLines } from './internal/graph-summary.js';
 export { quotaWaitText, quotaAskLines, clockText, processExitText, processLabel, notAcceptedLabel, notAcceptedNextStep, blockerDetailText, acceptedLabel, verdictLabel } from './internal/labels.js';

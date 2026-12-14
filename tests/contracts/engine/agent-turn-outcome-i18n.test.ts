@@ -50,6 +50,7 @@ describe('terminal turn-outcome catalog guard', () => {
           usage: { promptTokens: 10, completionTokens: 2 } }; }, authorize: async () => 'allow', describe: () => null,
         execute: async () => { executions++; return { status: 'ok', text: '' }; }, now: () => 1,
       });
+      expect(result.reason).toBe(providerStop === 'network-error' ? 'offline' : 'provider-error');
       expect(result.finish).toBe('error'); expect(sends).toBe(1); expect(executions).toBe(0);
       expect(events.filter(event => event.kind === 'usage')).toHaveLength(1); expect(events.filter(event => event.kind === 'message')).toHaveLength(0);
       expect(events.at(-1)).toMatchObject({ kind: 'done', note: result.note });

@@ -1,4 +1,4 @@
-export { workerIncarnationSchema, sandboxRequestSchema, sandboxResultSchema, sandboxObservationSchema, sandboxOutputSchema, sameSandboxRequest, sandboxInterruptCause, SupervisorError } from './internal/port.js';
+export { workerFailureCodeSchema, workerIncarnationSchema, sandboxRequestSchema, sandboxResultSchema, sandboxObservationSchema, sandboxOutputSchema, sameSandboxRequest, sandboxInterruptCause, SupervisorError } from './internal/port.js';
 export type { SupervisorTermination, SupervisorLaunchHooks, SandboxRequest, SandboxResult, ExecutionSupervisor } from './internal/port.js';
 export { supervisorCommandSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ supervisorReplySchema, validateSupervisorReply } from './internal/protocol.js';
 export type { SupervisorCommand, SupervisorReply } from './internal/protocol.js';

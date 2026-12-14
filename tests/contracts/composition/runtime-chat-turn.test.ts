@@ -570,6 +570,9 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     // waited: it never answered the card (the record below is the person's decision); it joined after the tool result.
     expect(allowed.result).toMatchObject({ finish: 'stop', toolCalls: 1, notices: [], answer: null, answerBytes: Buffer.byteLength(heavy), steer: { joined: ids, returned: [] } });
     const capacity = engine.runtimeServiceResultCapacity(randomUUID(), 4096), fitted = engine.fitChatTurnResult({ ...allowed.result, answer: heavy, note: '"\\\u0001ş'.repeat(1024) }, capacity);
+    const errored = engine.fitChatTurnResult({ ...allowed.result, finish: 'error', reason: 'login-required', answer: heavy, note: heavy }, capacity);
+    expect(Buffer.byteLength(JSON.stringify(errored))).toBeLessThanOrEqual(capacity);
+    expect(errored).toMatchObject({ reason: 'login-required', answer: null, steer: { joined: ids, returned: [] } });
     expect(Buffer.byteLength(JSON.stringify(fitted))).toBeLessThanOrEqual(capacity); expect(fitted).toMatchObject({ answer: null, notices: [], steer: { joined: ids, returned: [] } }); expect(fitted.note?.startsWith('"\\\u0001ş') && fitted.note.endsWith('…')).toBe(true);
     expect(steered.map(answer => answer.state)).toEqual(ids.map(() => 'queued')); expect(allowed.events.flatMap(event => event.kind === 'text' ? [event.text] : []).join('')).toBe(heavy);
     const sent = (f.state.requests[1]!['messages'] as { role: string; content: string }[]).slice(-17); expect(sent.map(message => message.role)).toEqual(['tool', ...ids.map(() => 'user')]); expect(allowed.events.filter(event => event.kind === 'message' && event.steerId)).toHaveLength(16);

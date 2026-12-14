@@ -8,9 +8,9 @@ import { projectModelIngressField, type ModelIngressProjection } from './model-i
 import { checkModelIngressArguments, projectModelIngressSchema } from './model-ingress-json.js';
 import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-note.js';
 import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
-import { optionalField, LOCALES, t, ErrorRegistry, type Locale } from '#platform/index.js';
+import { optionalField, resolveLocale, LOCALES, t, ErrorRegistry, type Locale } from '#platform/index.js';
 import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
-  type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnSteerOutcome } from '#domain/index.js';
+  type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 const providerStopWords = (language: Locale | undefined) => ({ 'content-filter': t('agent.turn.outcome.contentFilter', {}, language), 'context-window': t('agent.turn.outcome.providerContext', {}, language),
   'network-error': t('agent.turn.outcome.providerNetwork', {}, language), 'resource-exhausted': t('agent.turn.outcome.providerResource', {}, language), 'aborted': t('agent.turn.outcome.providerAborted', {}, language) });
@@ -20,8 +20,8 @@ type PersonDenial = { approvalId: string; actionDigest: string; subject: Approva
 /** One governed model round as the loop sees it: the provider-neutral answer, or why there is none. */
 export type AgentRoundOutcome =
   | { readonly status: 'responded'; readonly content: string; readonly reasoning: string; readonly toolCalls: readonly AgentToolCall[];
-    readonly finish: string; readonly continuation?: AgentMessageContinuation; readonly providerStop?: AgentProviderStop; readonly usage: { readonly promptTokens: number; readonly completionTokens: number } | null }
-  | { readonly status: 'failed'; readonly state: string; readonly reason?: 'provider-quota'; readonly diagnosis?: string };
+    readonly finish: string; readonly continuation?: AgentMessageContinuation; readonly providerStop?: AgentProviderStop; readonly reason?: TurnReason; readonly usage: { readonly promptTokens: number; readonly completionTokens: number } | null }
+  | { readonly status: 'failed'; readonly state: string; readonly reason?: TurnReason; readonly diagnosis?: string };
 
 /**
  * The loop's only ways to act. Rounds are governed invocations (policy, activation, allocation, spending, receipts) whose command
@@ -187,7 +187,20 @@ export interface AgentTurnInput {
   readonly approverNoteMaxChars?: number;
 }
 
+type TurnReason = NonNullable<ChatTurnResult['reason']>;
+/** Render only the governed final reason. A replay has no stored provider classification. */
+export function turnReasonText(reason: TurnReason, language?: string) {
+  const locale = resolveLocale(language);
+  switch (reason) {
+    case 'offline': return t('agent.turn.reason.offline', {}, locale);
+    case 'provider-error': return t('agent.turn.reason.provider-error', {}, locale);
+    case 'provider-quota': return t('agent.turn.reason.provider-quota', {}, locale);
+    case 'login-required': return t('agent.turn.reason.login-required', {}, locale);
+    case 'unknown': return t('agent.turn.reason.unknown', {}, locale);
+  }
+}
 export interface AgentTurnResult {
+  readonly reason?: TurnReason;
   readonly finish: AgentTurnFinish;
   /**
    * The appended messages are streamed as `message` events (the caller's history); the result keeps only their count, the digest of
@@ -488,7 +501,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
   const session = input.nativeSession ? toolSessionSchema.parse(input.nativeSession) : null;
   if (session && canonical(session.tools) !== canonical(input.tools)) throw new Error('TOOL_SESSION_TOOLS_CONFLICT');
   const native = session ? createNativeToolSession(Object.freeze({ ...session, tools: Object.freeze(tools) }), input, coordinator, push, () => agentHistoryBytes(messages)) : null;
-  const finish = (value: AgentTurnFinish, closure: string | null, diagnosis?: string): AgentTurnResult => {
+  const finish = (value: AgentTurnFinish, closure: string | null, diagnosis?: string, reason?: TurnReason): AgentTurnResult => {
     const cancelledEnding = value === 'cancelled';
     if (value === 'cancelled' && ports.serviceStopping?.()) { value = 'error'; closure = t('agent.turn.outcome.serviceStopped', { summary: summary() }, input.language); }
     const deliveryFailure = ports.contextFailure?.();
@@ -508,7 +521,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     emit({ kind: 'done', finish: value, note });
     const final = last as AgentTurnMessage | null;
     const answer = final?.role === 'assistant' && final.toolCalls.length === 0 && final.content ? final.content : null;
-    return Object.freeze({ finish: value, answer, appendedCount, appendedDigest: appendedCount ? appendedHash.update(']').digest('hex') : null,
+    return Object.freeze({ finish: value, ...(value === 'error' && !deliveryFailure && reason ? { reason } : {}), answer, appendedCount, appendedDigest: appendedCount ? appendedHash.update(']').digest('hex') : null,
       rounds, toolCalls: coordinator.toolCalls, note });
   };
   const summary = () => coordinator.toolCalls === 0 ? t('agent.turn.outcome.noTools', {}, input.language) : t('agent.turn.outcome.tools', { calls: coordinator.toolCalls, rounds }, input.language);
@@ -648,6 +661,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
       else if (outcome.status !== 'failed' || outcome.reason !== 'provider-quota') return finish('error', t('agent.turn.outcome.toolCallLimit', {}, input.language));
     }
     if (outcome.status === 'responded') {
+      if (outcome.providerStop) outcome = { ...outcome, reason: outcome.providerStop === 'network-error' ? 'offline' : 'provider-error' };
       for (const part of routed.finish()) show(part);
       const split = splitInlineReasoning(outcome.content);
       if (split.reasoning) outcome = { ...outcome, content: split.content, reasoning: `${outcome.reasoning}${split.reasoning}` };
@@ -663,12 +677,13 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
         if (streamed) push({ role: 'assistant', content: `${streamed}\n${ports.serviceStopping?.() ? `[deckent] ${t('agent.turn.outcome.serviceStoppedMidAnswer', {}, input.language)}` : cancelledMidAnswer(input.language)}`, toolCalls: [] });
         return finish('cancelled', cancelled(), diagnosis);
       }
-      return finish('error', failedRoundNote(outcome, summary(), input.language), diagnosis);
+      return finish('error', failedRoundNote(outcome, summary(), input.language), diagnosis, outcome.reason);
     }
     if (outcome.usage) emit({ kind: 'usage', round: rounds, ...outcome.usage });
     if (outcome.content.trim() || outcome.toolCalls.length) push({ role: 'assistant', content: outcome.content, toolCalls: outcome.toolCalls,
       ...(outcome.continuation ? { continuation: outcome.continuation } : {}) });
-    if (outcome.providerStop) return finish('error', t('agent.turn.outcome.providerStop', { reason: providerStopWords(input.language)[outcome.providerStop], summary: summary() }, input.language));
+    if (outcome.providerStop) return finish('error', t('agent.turn.outcome.providerStop', {
+      reason: providerStopWords(input.language)[outcome.providerStop], summary: summary() }, input.language), undefined, outcome.reason);
     if (outcome.toolCalls.length === 0) {
       if (outcome.content.trim()) return finish(outcome.finish === 'length' ? 'length' : 'stop', null);
       // Legacy RC1: reasoning spent the whole completion budget and left no answer. Close deterministically, no extra round.

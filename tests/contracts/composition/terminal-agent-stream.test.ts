@@ -174,6 +174,11 @@ describe('terminal agent turn stream', () => {
     const warned = 'The turn’s policy audit record could not be saved (policy-turn). Decisions and completed effects are unchanged; inspect the service audit store with deckent doctor. The model round ended without an answer. Temporary files from the agent turn could not be cleared. No tool call ran.';
     const failed = (text?: string, replayed = false) => collect(streamTerminalAgentTurn(input, ports(async (command, onEvent) => { if (text) onEvent({ kind: 'text', text });
       return result({ turnId: command.turnId, finish: 'error', note: warned, answer: null, toolCalls: 0, replayed }); }).value));
+    for (const language of ['en', 'tr'] as const) {
+      const deltas = await collect(streamTerminalAgentTurn({ ...input, language }, ports(async command =>
+        result({ turnId: command.turnId, finish: 'error', reason: 'login-required', answer: null, note: 'NOTE' })).value));
+      expect(deltas).toMatchObject([{ kind: 'done', note: language === 'en' ? 'Sign-in required.\nNOTE' : 'Oturum açmanız gerekiyor.\nNOTE' }]);
+    }
     const closing = await failed(), partial = await failed('Part');
     expect.soft(closing).toEqual([{ kind: 'done', finish: 'error', note: warned }]);
     expect.soft(await failed(undefined, true)).toEqual([{ kind: 'done', finish: 'error', note: warned }]);

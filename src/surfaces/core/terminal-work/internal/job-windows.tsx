@@ -2,7 +2,7 @@ import { workerCheckGuidance, runProgressionLines, type ObservedRun } from '#sur
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
-import { renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
+import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
@@ -96,6 +96,7 @@ export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summar
     ...runProgressionLines(run, run.progression, labels.locale).map(text => ({ spans: [span(text)] })),
     section(labels.tasks), ...run.tasks.map((task, index) => ({ label: [span(taskLabel(index), { bold: true })], spans: [span(`[${fillTemplate(work.workerLine.card?.runPhases[task.phase] ?? task.phase, { count: 1 })}]`, { role: 'accent' }), span(` · ${displayId(task.id)}`, { role: 'muted' })] })),
     section(labels.attempts), ...run.tasks.map((task, index) => field(taskLabel(index), task.resultBrief?.attemptId ? displayId(task.resultBrief.attemptId) : labels.unknown, true)),
+    ...renderRunObservation(run, run.observation, labels.locale).map(text => ({ spans: [span(text)] })),
     section(labels.delivery), ...run.tasks.map((task, index) => ({ label: [span(taskLabel(index), { bold: true })], spans: task.resultBrief?.runDelivery
       ? [span(labels.runStates[task.resultBrief.runDelivery.state] ?? task.resultBrief.runDelivery.state), ...(task.resultBrief.runDelivery.commit ? [span(` · ${displayId(task.resultBrief.runDelivery.commit)}`, { role: 'muted' })] : [])] : [span(labels.unknown, { role: 'muted' })] })),
     ...(run.targetQueue?.records ?? []).flatMap((view, index) => [...renderQueueStatus(view, labels.locale).split('\n'),

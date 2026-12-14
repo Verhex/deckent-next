@@ -14,12 +14,14 @@ export interface MonitorLedgerDispatch {
   readonly launch: 'pending' | 'granted' | 'prevented-before-launch';
   /** `dispatches.record.grant.grantedAt`: the launch grant (linearization point), not proof that the process started. */
   readonly grantedAtMs: number | null;
-  readonly terminal: { readonly container?: ContainerEvidence; readonly exitCode: number | null; readonly signal: string | null; readonly interrupted: boolean | null; readonly interruptCause?: string | null } | null;
+  readonly terminal: { readonly container?: ContainerEvidence; readonly exitCode: number | null; readonly signal: string | null; readonly interrupted: boolean | null; readonly failureCode?: string; readonly interruptCause?: string | null } | null;
   readonly outputRecorded: boolean;
   /** `dispatches.record.patch` exists: the patch was prepared and retained (metadata only, no content read). Absent on older readers. */
   readonly patchRecorded?: boolean;
 }
 export interface MonitorLedgerAttempt {
+  readonly delivery?: import('#engine/core/runs/index.js').RunObservation['attempts'][number]['delivery'];
+  readonly signal?: { readonly receivedAt: number | null; readonly freshness: 'fresh' | 'stale' | 'future' | 'unknown' };
   readonly content?: MonitorWorkerContent;
   readonly attemptId: string; readonly generation: number; readonly handoffStart?: HandoffStartRecord | null;
   /** S6: the attempt's config exclusions (`execution.secretGate` lifted hits), journalled before its launch. */
@@ -44,6 +46,7 @@ export interface MonitorLedgerAttempt {
 }
 export interface MonitorEvent { readonly atMs: number | null; readonly kind: string; readonly summary: string }
 export interface MonitorLedgerRun {
+  readonly previousAttempts?: readonly MonitorLedgerAttempt[];
   readonly workerWaits?: readonly { taskId: string; stopped: boolean; loginCommand?: string | undefined }[];
   readonly quotaHolds?: readonly import('#engine/core/runs/index.js').TaskQuotaHold[];
   readonly costComparison?: { readonly registry: unknown; readonly policy: import('#domain/index.js').CostRecommendationPolicy };

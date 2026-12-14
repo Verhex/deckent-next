@@ -72,6 +72,16 @@ describe('monitor run blocker and state derivation (pure)', () => {
     const interrupted = evidence(snapshot([{ id: 'a', phase: 'evaluating' }]), [exited('a', {
       dispatch: { launch: 'granted', grantedAtMs: 200, terminal: { exitCode: null, signal: 'SIGKILL', interrupted: true }, outputRecorded: true } })]);
     expect(blocker(interrupted)?.detail).toBe('interrupted');
+    for (const [failureCode, interruptCause, stopReason] of [
+      [undefined, 'inactivity', 'inactivity'], ['NATIVE_WORKER_READ_CALL_UNANSWERED', 'inactivity', 'read-call-unanswered'],
+      ['NATIVE_WORKER_ITEM_ERROR', undefined, 'item-error'], [undefined, 'deadline', 'deadline'], [undefined, 'cancel', 'cancelled'],
+      [undefined, undefined, 'unknown'],
+    ] as const) {
+      const view = evidence(interrupted.run.snapshot, [exited('a', { firstFailure: 'NATIVE_WORKER_READ_CALL_UNANSWERED',
+        dispatch: { launch: 'granted', grantedAtMs: 200, terminal: { exitCode: 1, signal: null, interrupted: !!interruptCause, interruptCause, failureCode }, outputRecorded: true } })]);
+      expect(projectMonitorRun(view).observation?.attempts[0]).toMatchObject({ stopReason, slot: 'released', grantedAtMs: 200 });
+      if (stopReason === 'inactivity') expect(blocker(view)?.detail).toBe('WORKER_INACTIVITY_STOPPED');
+    }
     expect(blocker(evidence(snapshot([{ id: 'a', phase: 'evaluating' }]), [exited('a', { dispatch: null })]))?.detail).toBe('terminal-missing');
   });
   it('worker-running only with a fresh heartbeat; since = launch grant; detail = live worker phase', () => {

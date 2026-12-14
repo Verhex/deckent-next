@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { SystemTrustedClock, inspectProductDirectory, inspectProductFile, mapBounded, HOST_LIMITS_REGISTRY, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
 import { workerLoginNotices, workerLoginWaits, openSqliteInventoryReader, inspectRecordedTaskActivity, FileArtifactStore, readWorkerSidecars, inspectLegacyWorkers, isNativeCliWorkerSupervisorProfile, nativeWorkerReservationDiagnostics } from '#adapters/index.js';
-import { verifiedPrincipal, workerObservationQuerySchema, WorkerObservationError, DispatchInventoryApplication, DispatchInventoryPolicyAuthorization, assertRequestCompany, observeAttemptWorkerModels, parseRetainedOutputEnvelope, readThrough,
+import { deriveWorkerStopReason, verifiedPrincipal, workerObservationQuerySchema, WorkerObservationError, DispatchInventoryApplication, DispatchInventoryPolicyAuthorization, assertRequestCompany, observeAttemptWorkerModels, parseRetainedOutputEnvelope, readThrough,
   type DispatchInventoryEntry, type MonitorRecall, type WorkerObservation, type WorkerObservationQuery, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
@@ -51,6 +51,7 @@ export async function inspectConfiguredWorkers(root: string, input: WorkerObserv
         const workers = await mapBounded(entries, HOST_LIMITS_REGISTRY.observationConcurrency, async ({ entry, refused, record, receipt }, index): Promise<WorkerObservation> => {
           const basic: WorkerObservation = { taskId: entry.identity.taskId, identity: entry.identity, authority: 'next-ledger',
             provider: 'unknown', workspace: null, process: 'unknown', handle: entry.terminal?.handle ?? null,
+            stopReason: deriveWorkerStopReason(entry.terminal?.failureCode, entry.terminal?.interruptCause, entry.launch === 'prevented-before-launch'),
             terminal: entry.terminal, outputRecorded: entry.outputRecorded, patchRecorded: false, files: null, diagnostics: [] };
           if (refused) return { ...basic, diagnostics: [...(query.open && entry.terminal ? ['info:ledger-only'] : []), refused] };
           const view = views[index]!;

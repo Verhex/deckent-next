@@ -670,6 +670,19 @@ refresh, usage and dogfood closure remain open.
   FA-TRACKED-WARN adds no
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
+- **v34 (Desktop inspection).** Lifecycle window [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized
+  `shutdownService` admit v33. Ordinary requests never downgrade. Valid incompatible envelopes receive the version refusal in the
+  caller's version. Malformed envelopes close without dispatch. Desktop has no shutdown or terminal witness.
+  - The complete Desktop allow list is `describeService`, `listProjects`, `chatTurn`, `cancelChatTurn`, `steerChatTurn`, `listApprovals`,
+    `inspectApproval`, `inspectRun`, `inspectInventory`, `inspectRunProposal`, `inspectWorkers`, `followSurfaceEvents`, `inspectTargetQueue`,
+    `listTargetQueue`, `findWorkspaceFiles`, `attachWorkspaceFile`, `requestRunCancellation` and the sole addition `inspectOperation`.
+    Desktop inspection uses the authorized read-only masked projection under `delivery.maxResultBytes`. It cannot request a raw
+    effect record, execute or compensate an operation, decide approval or deliver cancellation to a worker.
+  - `inspectRun.observation` is a read-time attachment matched by scope, Run and revision. It separates a cancellation request,
+    per-attempt delivery, terminal evidence and reservation occupancy. Silence uses the frozen task threshold and the later of
+    launch grant and host-received activity. Worker stop reasons use typed failure and interrupt evidence only.
+  - `chatTurn` reports a closed error reason separately from notes and MCP notices. Replay without retained classification
+    reports unknown. These projections leave cancellation responses and stored Run and turn receipts unchanged.
 - **v33 (the Desktop channel, owner Desktop S1 card v5).** Lifecycle window [33, 32]. Additions, one writer (`engine/core/runtime/internal/service-protocol.ts`
   and the composition dispatch):
   - *Version refusal.* A well-formed envelope of another version is answered, never dispatched, with `RUNTIME_SERVICE_VERSION_UNSUPPORTED {service, client}`
@@ -1247,7 +1260,7 @@ CI-SPEED (owner-approved CI stability, 2026-10-06; landed in alpha.8): local int
 
 **W3-AUTHORITY (owner 2026-10-09; released in alpha.22):** `deckent-mcp` uses the same verified OS UID with a distinct actor
 (`issuer = <host>/mcp`, actor id suffixed `/mcp`). All handlers, including direct model-connect/activation writes, enter that code-only context;
-service-bound calls carry `channel: mcp` (current local protocol v32 since beta.2.2; lifecycle-only v31 compatibility; historical alpha.64 v31 `[31,30]`, alpha.60 v30 `[30,29]`, earlier v29 `[29,28]`), current-only mutations. This metadata delegates no
+service-bound calls carry `channel: mcp` (current local protocol v34 with lifecycle-only v33 compatibility, beta.2.2 v32 [32,31], historical alpha.64 v31 `[31,30]`, alpha.60 v30 `[30,29]`, earlier v29 `[29,28]`), current-only mutations. This metadata delegates no
 other OS identity and only narrows the actor. **SEC-1 (owner A48-D5, 2026-10-19):** the socket admits a same-UID peer only in the service's own PID, mount and user namespaces (a sandboxed peer is refused at accept, before any frame); the full-access bubblewrap view hides every bound runtime socket directory; `setPermissionMode`, `setSecret`, `deleteSecret` and `switchSecretStore` need the service-attested terminal witness of the peer on every surface (an engine `AuthorityWitness` port; the MCP actor is always refused; `AUTHORITY_WITNESS_REQUIRED`, nothing decided, audited or written); protocol v29 bytes are unchanged. A same-account process outside a sandbox remains an OS trust boundary. Owner grants and `principals: all` allow rules cannot grant
 MCP authority; an explicit rule or role binding must name the MCP actor. Denies/restrictions still apply. Template v9 added named observation rules only; v19 (R4a, owner 2026-11-05 option 3) adds the person's first-run tool rules for the MCP actor in the installed scope (`model-invocation` invoke only, never another principal's content or cancel; read and scratch tools allow, edit/shell tools require-approval `modeEligible`,
 `workspace.file.write`/`host.shell.run`/`workspace.scratch.write` execute). The native agent and external MCP clients share that actor, so an external client may invoke models within budget, quota and `ai` consent; native chat and worker calls follow the mode of the person who owns the AI actor (`AgentToolCallRequest.person`); without that person an AI actor gets no mode relaxation. R9 (owner 2026-11-05): a Run worker's mode is the lower of the plan-card ceiling (`execution.workerMode`, never above full-auto) and the person's current mode, and its read-only shell commands are lowered under the eligible rule (audit cell `shell-read`); terminal turns are unchanged ([permission-modes](.deckent/docs/architecture/modules/permission-modes.md) R9). Config, secret, policy, approval-decide, backup and uninstall authority stay absent. Budget creation/revision/unfreeze/reconciliation, activation and invocation require an explicit MCP-specific grant;
