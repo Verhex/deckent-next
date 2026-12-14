@@ -9,9 +9,9 @@ export type { RunCancellationSettlement, RunCancellationSettlementStore } from '
 export type { RunCancellationDispatchStore, RunCancellationOutcome } from './internal/cancellation.js';
 export { RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, systemOrderedGraph } from './internal/admission.js';
 export type { RunAdmission, RunAdmissionContext, RunDeliveryAdmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunWorkspacePin } from './internal/admission.js';
-export { cancellationDeliverySchema, cancellationDeliveryLimitsSchema, CancellationDeliveryError } from './internal/delivery-port.js';
-export type { CancellationDelivery, CancellationDeliveryLimits, CancellationDeliveryOutcome, CancellationDeliveryClaim, CancellationDeliveryClaimResult, CancellationDeliveryStore } from './internal/delivery-port.js';
-export { decideCancellationDeliveryClaim, decideCancellationDeliveryFinish } from './internal/delivery-transition.js';
+export { cancellationDeliverySchema, cancellationDeliveryLimitsSchema, CancellationDeliveryError } from '#engine/core/cancellation-delivery/index.js';
+export type { CancellationDelivery, CancellationDeliveryLimits, CancellationDeliveryOutcome, CancellationDeliveryClaim, CancellationDeliveryClaimResult, CancellationDeliveryStore } from '#engine/core/cancellation-delivery/index.js';
+export { decideCancellationDeliveryClaim, decideCancellationDeliveryFinish } from '#engine/core/cancellation-delivery/index.js';
 export { resolveExecutionRegistry, assertRunExecution, ExecutionRegistryError } from './internal/registry.js';
 export type { ExecutionRegistryValidation } from './internal/registry.js';
 export { selectReservedTaskProfile } from './internal/execution.js';

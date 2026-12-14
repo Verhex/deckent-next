@@ -7,7 +7,7 @@ import { agentSpendFailureNote, agentContextFailureNote, agentHistoryBytes, crea
 import { projectModelIngressField, type ModelIngressProjection } from './model-ingress-project.js';
 import { checkModelIngressArguments, projectModelIngressSchema } from './model-ingress-json.js';
 import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-note.js';
-import { createInlineReasoningRouter, splitInlineReasoning } from './inline-reasoning.js';
+import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
 import { optionalField, LOCALES, t, ErrorRegistry, type Locale } from '#platform/index.js';
 import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
   type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnSteerOutcome } from '#domain/index.js';

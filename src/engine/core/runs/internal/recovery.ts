@@ -6,7 +6,7 @@ import { PolicyAuthorizationError } from '#engine/core/policy/index.js';
 import type { DispatchApplication, DispatchInventoryAuthorization } from '#engine/core/dispatch/index.js';
 import type { RunAuthorization } from './application.js';
 import { CancellationDeliveryWorker } from './delivery-worker.js';
-import { CancellationDeliveryError, type CancellationDeliveryLimits, type CancellationDeliveryStore } from './delivery-port.js';
+import { CancellationDeliveryError, type CancellationDeliveryLimits, type CancellationDeliveryStore } from '#engine/core/cancellation-delivery/index.js';
 import type { RunCancellationDispatchStore, RunCancellationOutcome } from './cancellation.js';
 import type { RunCancellationSettlementStore } from './settlement.js';
 import { cancellationRecoveryPageSchema, type CancellationRecoveryQueryStore } from './recovery-query.js';

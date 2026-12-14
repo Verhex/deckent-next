@@ -1,5 +1,5 @@
 import { CancellationDeliveryWorker } from './delivery-worker.js';
-import { type CancellationDeliveryStore, type CancellationDeliveryLimits, type CancellationDelivery } from './delivery-port.js';
+import { type CancellationDeliveryStore, type CancellationDeliveryLimits, type CancellationDelivery } from '#engine/core/cancellation-delivery/index.js';
 import { counterSchema, type AttemptIdentity } from '#domain/index.js';
 import type { DispatchRecord, DispatchApplication } from '#engine/core/dispatch/index.js';
 import type { RunApplication } from './application.js';
