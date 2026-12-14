@@ -1933,3 +1933,7 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 - **292: v34 raises the ledger version for the new worker failure code (2026-12-14)**
 
   v34 adds the worker failure code to the dispatch record, which an older binary cannot parse. The ledger version is raised so an older binary refuses the ledger with a typed version error instead of showing sound runs as corrupt. Rollback stays a restore of the pre-switch ledger backup, which loses records written after the switch and leaves external effects for reconciliation; today only development installations from main are affected.
+
+- **293: the monitor's attention read becomes one scoped, paged service read in v34 (2026-12-14)**
+
+  Desktop receives only the newest runs in its subscription snapshot and has no cursor for older run identities, so an older blocked or uncertain run never reaches Attention; `deckent run list` and `/runs` also read runs one by one. The monitor reader already classifies run states and orders open runs first. Its derivation is exposed as one scoped, paged runtime-service read added to v34, raising the Desktop allow list from 18 to 19 operations; Desktop uses it for Attention and Runs, and the terminal can move to it, so no further classifier is written. Totals are for the caller's own readable scope; aggregation across scopes is not Core. A ledger index needed for terminal attention states joins the ledger version raise of 292. The cost is an estimate and is reported back if a budget is exceeded.
