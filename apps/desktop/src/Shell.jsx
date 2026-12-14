@@ -6,7 +6,7 @@ import { WorkDetails, Notices, useActivity } from './Work.jsx';
 import { Lists } from './Lists.jsx';
 import {escapeAction} from './chat.js';
 import { activity, records, runAnnouncement } from './activity.js';
-import {indicator,disconnectKey} from './status.js';
+import {indicator,disconnectKey,versionMismatch} from './status.js';
 
 const doc=globalThis.document;
 const titleKey={details:'chat.details',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
@@ -75,7 +75,7 @@ export function Shell(props){
     if(message) announce(message);
   },[state,t]);
   const denied=state.error==='denied';
-  const enabled=scope && !service.checking && !denied && !service.changed;
+  const enabled=scope && !service.checking && !denied && !versionMismatch(state.error) && !service.changed;
   const chat=useChat(enabled?scope:null,announce,t);
   const rows=denied||!scope?[]:chat.rows;
   const lists=records(state,rows,t);

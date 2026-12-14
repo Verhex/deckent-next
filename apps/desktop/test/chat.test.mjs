@@ -1,9 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { append, escapeAction, blocks, guidance } from '../src/chat.js';
+import { turnError, append, escapeAction, blocks, guidance } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
+  const t=key=>key;
+  for(const reason of ['offline','provider-error','provider-quota','login-required']){
+    assert.equal(turnError({reason,note:'401'},t),'desktop.turn.'+reason+' 401');
+    assert.equal(turnError({reason,note:null},t),'desktop.turn.'+reason);
+  }
+  for(const reason of [undefined,'unknown']){
+    assert.equal(turnError({reason,note:'401'},t),'401');
+    for(const note of ['  ',null]) assert.equal(turnError({reason,note},t),'desktop.turn.unknown');
+  }
   const chat = [{kind:'text', text:'a'}, {kind:'text',text:'b'}, {kind:'tool.started',callId:'c',name:'read'},
     {kind:'approval.requested',approvalId:'a'}, {kind:'tool.output',callId:'c',text:'output'}, {kind:'approval.settled',approvalId:'a',outcome:'deny'},
     {kind:'tool.finished',callId:'c',status:'denied'}, {kind:'usage',promptTokens:0}].reduce(append, []);
@@ -51,7 +60,18 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(guidance(null,key),'desktop.chat.inspect');
 });
 test('activity ties run guidance, announcements and counts to current, authorized observations', async () => {
-  const { advance, initial, activity, records } = await import('../src/activity.js');
+  const { advance, initial, activity, records,attemptsFor,awaitingDelivery } = await import('../src/activity.js');
+  const observed={run:'a',task:'work',id:'id',generation:2,layout:'l',current:true,ended:false,delivery:{state:'queued'}};
+  const binding={id:'a',cancelling:true,observation:{rows:[observed]}};
+  assert.equal(awaitingDelivery(binding),true);
+  assert.equal(awaitingDelivery({...binding,observation:{rows:[{...observed,current:false}]}}),false);
+  assert.equal(attemptsFor(binding,[{...observed,ended:true}])[0].ended,false);
+  for(const [field,value] of Object.entries({task:'stale',id:'previous',generation:1,layout:'other'})){
+    const entries=attemptsFor(binding,[{...observed,[field]:value,launch:'pending'}]);
+    assert.equal(entries.length,2);
+    assert.equal(entries[0].launch,undefined);
+  }
+  assert.deepEqual(attemptsFor(binding,[{...observed,run:'other'}]).map(row=>row.run),['a']);
   let state=advance(initial,{type:'snapshot',items:{run:['a']},reason:'start',position:'old',at:1});
   state=advance(state,{type:'read',generation:state.generation,runs:[{id:'a'}],workers:[]});
   assert.equal(activity(state,'a'),0);
@@ -93,6 +113,14 @@ test('activity ties run guidance, announcements and counts to current, authorize
   };
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
+    for(const [family,values] of Object.entries({
+      turn:'offline provider-error provider-quota login-required unknown',
+      stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
+      delivery:'claimed queued terminal prevented exhausted unknown count last until next',
+      outcome:'terminal prevented unresolved unavailable denied',
+      signal:'fresh stale future unknown',slot:'held released unknown',
+      operation:'claimed settled unknown refused idempotency-record fence refusedRead',
+    })) for(const value of values.split(' ')) assert.ok(catalog['desktop.'+family+'.'+value],locale+' '+family+' '+value);
     for(const [code,suffix] of Object.entries(reasons)){
       const key='desktop.reason.'+suffix;
       assert.equal(reasonKey(code),key,code);

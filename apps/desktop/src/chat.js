@@ -70,3 +70,10 @@ export function guidance(assurance,t){
   if(assurance==='peer-session') return t('desktop.chat.waiting');
   return t('desktop.chat.assuranceOther',{level:assurance});
 }
+
+// A typed diagnosis stands on its own. Free text can add context but never supplies a classification.
+export function turnError({reason,note},t){
+  const text=note?.trim();
+  if(!reason || reason==='unknown') return text || t('desktop.turn.unknown');
+  return [t('desktop.turn.'+reason),text].filter(Boolean).join(' ');
+}

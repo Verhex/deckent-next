@@ -34,13 +34,17 @@ export function languageOf(outcome) {
   try { const { language } = JSON.parse(outcome.answer) ?? {}; return typeof language === 'string' && /^[a-z]{2}$/u.test(language) ? language : undefined; } catch { return undefined; }
 }
 
+export const versionMismatch=error=>FAILURES[error]==='desktop.service.version';
 export function disconnectKey({error}) {
+  if(versionMismatch(error)) return 'desktop.service.version';
   return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
 }
 
 // Describe is a startup observation. A dropped subscription supersedes it
 // until the stream reconnects, without discarding the last known project.
 export function indicator(status,stream,t) {
+  if(versionMismatch(status.code) || status.state==='running' && !stream.live && versionMismatch(stream.error))
+    return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t('desktop.service.version')};
   if(status.state==='running' && !stream.live && (stream.position || stream.error))
     return {state:'disconnected',label:t('desktop.service.disconnected'),text:t(disconnectKey(stream))};
   const key=status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.service.unreachableLabel';

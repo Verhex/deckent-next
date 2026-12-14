@@ -215,8 +215,9 @@ async function windowWalk() {
           await (await session.$('.run')).click();
           await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('dialog[open]')?.textContent.includes('Workers')),{timeout:5000});
           await shot('pending-work');
-          await session.waitUntil(()=>session.execute(()=>[...globalThis.document.querySelectorAll('dialog[open] p')]
-            .some(row=>row.textContent.startsWith('edit ·\u00a0') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
+          await session.waitUntil(()=>session.execute(()=>[...globalThis.document.querySelectorAll('dialog[open] .evidence')]
+            .some(row=>row.querySelector('strong')?.textContent==='edit' && row.querySelector('code')?.textContent.length===8
+              && !!row.querySelector('button[aria-label^="Copy full attempt ID"]') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
           await shot('workers');
           console.log('Worker observation received');
           await session.keys('Escape');

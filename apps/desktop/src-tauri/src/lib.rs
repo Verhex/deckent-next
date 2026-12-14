@@ -3,6 +3,8 @@ pub mod service;
 mod stream;
 mod cards;
 mod work;
+mod observation;
+mod operation;
 use serde_json::{json, Value};
 use service::{Answer, Limits, ServiceError};
 use std::path::PathBuf;
@@ -12,6 +14,7 @@ use tauri::Manager;
 struct Installation {
     folder: PathBuf,
     endpoint: String,
+    socket: service::SocketId,
     limits: Limits,
     language: Option<String>,
     status: Value,
@@ -49,10 +52,12 @@ impl Cache {
             let program = std::ffi::OsStr::new("deckent");
             let ask = |path: &str| {
                 let endpoint = service::endpoint_from(path)?;
+                let socket = service::socket_id(&endpoint)?;
                 let response = service::describe_at(&endpoint, Limits::BOOTSTRAP)?;
-                Ok((endpoint, response))
+                if socket != service::socket_id(&endpoint)? { return Err(ServiceError::Transport); }
+                Ok((endpoint, socket, response))
             };
-            let ((endpoint, response), folder) =
+            let ((endpoint, socket, response), folder) =
                 discover::find(program, &folders, discover::PATHS_TIMEOUT, ask).map_err(code)?;
             let checked = match response {
                 Answer::Refused(reason) => return Err(reason),
@@ -68,6 +73,7 @@ impl Cache {
             Ok(Installation {
                 folder,
                 endpoint,
+                socket,
                 language,
                 status,
                 limits: checked.limits,
@@ -108,7 +114,7 @@ impl Cache {
 impl Installation {
     fn ask(&self, operation: &str, input: Value) -> Result<Answer, ServiceError> {
         let endpoint = service::endpoint_from(&self.endpoint)?;
-        service::request(&endpoint, operation, &input.to_string(), self.limits)
+        service::request(&endpoint, operation, &input.to_string(), self.limits, Some(self.socket))
     }
 }
 
@@ -164,6 +170,7 @@ mod tests {
         let load = || {
             Ok(Installation {
                 endpoint: String::new(),
+                socket: (0,0,0,0),
                 folder: PathBuf::new(),
                 language: None,
                 status: Value::Null,
@@ -208,6 +215,7 @@ pub fn run() {
             cards::approval_card,
             cards::approvals,
             work::inventory,
+            operation::operation_detail,
             work::run_view,
             work::workers,
             stream::chat_turn,

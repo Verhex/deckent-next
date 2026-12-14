@@ -118,8 +118,12 @@ fn project_card(card: &Value, scope: &str) -> Option<Value> {
         Some(v) => Some(service::identity(v)?),
         None => None,
     };
+    let subject = &req["subject"];
+    let command = if subject["kind"] == "operation" {
+        Some(service::identity(&subject["commandId"])?)
+    } else { None };
     Some(
-        json!({"id":service::identity(&req["approvalId"])?,"revision":revision,"pending":pending,
+        json!({"command":command,"id":service::identity(&req["approvalId"])?,"revision":revision,"pending":pending,
         "summary":req["summary"].as_str()?,"expiresAt":service::count(&req["expiresAt"])?,"assurance":assurance}),
     )
 }
@@ -189,6 +193,13 @@ mod tests {
         assert!(pending(&rows, "s", Some("a"), 1).is_none());
         assert!(pending(&json!([card, card]), "s", None, 2).is_none());
         assert!(pending(&rows, "other", None, 2).is_none());
+        let mut operation = card.clone();
+        operation["request"]["subject"] = json!({"kind":"operation","commandId":"c","target":"private"});
+        let projected = project_card(&operation, "s").unwrap();
+        assert_eq!(projected["command"], "c");
+        assert!(!projected.to_string().contains("private"));
+        operation["request"]["subject"]["kind"] = json!("run-create");
+        assert!(project_card(&operation, "s").unwrap()["command"].is_null());
         let mut stale = card;
         stale["revision"] = json!(1);
         assert!(project_card(&stale, "s").is_none());

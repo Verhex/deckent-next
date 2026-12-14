@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {reasonKey,reasonCommand} from './activity.js';
-import { append, guidance } from './chat.js';
+import { append, guidance, turnError } from './chat.js';
+import {versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
@@ -70,6 +71,8 @@ export function useChat(scope,announce,t){
 }
 
 function finishText(row,t){
+  if(row.finish==='error') return turnError(row,t);
+  if(versionMismatch(row.failure)) return t('desktop.service.version');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));
@@ -136,7 +139,7 @@ function TurnRow({row,t,state,locale,go,pending,observe}){
       until:row.untilMs && new Date(row.untilMs).toLocaleTimeString(locale)})}</Notice>;
   }
   if(row.kind==='done') return <Notice tone={row.finish==='unknown'?'u':row.finish==='error'?'e':'n'}>
-    {finishText(row,t)}{workerCommand(row,t)}{row.note && <p>{row.note}</p>}</Notice>;
+    {finishText(row,t)}{workerCommand(row,t)}{row.finish!=='error' && row.note && <p>{row.note}</p>}</Notice>;
   return null;
 }
 
@@ -207,9 +210,9 @@ export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,p
       </form>
       <div className="meta">
         {(workers!==0 || pending!==0 || state.ids.length>0) && <>
-          <Button onClick={e=>go('runs',null,e.currentTarget)}>{t('desktop.run.count',{count:workers??t('desktop.run.unknown')})}</Button>
-          <span aria-hidden="true">·</span>
-          <Button onClick={e=>go('attention',null,e.currentTarget)}>{t('desktop.list.mine')}</Button>
+          {workers>0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{t('desktop.run.count',{count:workers})}</Button>
+          <span aria-hidden="true">·</span></>}
+          <Button onClick={e=>go('attention',null,e.currentTarget)}>{pending==null?t('desktop.list.mine'):t('desktop.plan.open',{count:pending})}</Button>
         </>}
         <span className="memoryNote">{t('desktop.chat.memory')}</span>
       </div>

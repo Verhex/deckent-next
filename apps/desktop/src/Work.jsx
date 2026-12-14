@@ -1,16 +1,17 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
-import {advance,initial,activity,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
-import {disconnectKey} from './status.js';
+import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
+import {disconnectKey,versionMismatch} from './status.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
 const merge=(previous,rows)=>[...new Map([...previous,...rows].map(row=>[row.id,row])).values()];
 
 // Coalesce invalidations while a read is in flight. A heartbeat never rereads all run details.
-function follow(scopeId,seed,publish,visible){
+function follow(scopeId,seed,publish,visible,selected){
   const channel=new Channel();
   let current=seed,closed=false,reading=false;
   const dirty=new Set(),runIds=new Set(),cardIds=new Set();
@@ -21,7 +22,7 @@ function follow(scopeId,seed,publish,visible){
     emit(advance(current,{type:'disconnected',error:denied(error)?'denied':String(error)}));
   }
   const needsView=()=>[...visible].some(id=>!loaded.has(id));
-  let loaded=new Set(seed.runs.map(r=>r.id));
+  let loaded=new Map(seed.runs.map(r=>[r.id,r]));
   async function read(){
     if(reading || closed || !current.live) return;
     reading=true;
@@ -36,6 +37,7 @@ function follow(scopeId,seed,publish,visible){
           try{return await invoke(name,{scopeId,...args});}
           catch(error){
             if(!valid()) return null;
+            if(versionMismatch(error)){lost(error);return null;}
             if(denied(error)){
               next.refused=true;
               if(name==='approval_card') next.cards=null;
@@ -64,7 +66,7 @@ function follow(scopeId,seed,publish,visible){
         await readRuns(runs,visible,runIds,runId=>query('run_view',{runId}),valid);
         if(!valid()) continue;
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
-        loaded=new Set(runs.keys());
+        loaded=runs;
         next.changedRuns=new Set(runIds);
         dirty.clear();runIds.clear();cardIds.clear();
         emit(advance(current,{...next,position:current.position,last:current.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
@@ -86,6 +88,10 @@ function follow(scopeId,seed,publish,visible){
           loaded.clear();
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
+        } else if(event.type==='heartbeat' && !reading && selected.current){
+          // A journal update need not advance the run revision. Refresh only the open pending detail.
+          const run=loaded.get(selected.current);
+          if(awaitingDelivery(run)) runIds.add(run.id);
         } else if(event.type==='change'){
           if(event.kind==='run') runIds.add(event.id);
           if(event.kind==='approval') cardIds.add(event.id);
@@ -113,7 +119,9 @@ export function useActivity(scopeId){
   const [state,setState]=useState(initial);
   const connection=useRef(null);
   const sources=useRef(new Map()),visible=useRef(new Set());
-  const observe=useCallback(ids=>{
+  const selected=useRef(null);
+  const observe=useCallback((ids,detail=false)=>{
+    if(detail) selected.current=ids[0];
     const key=Symbol();
     function update(){
       visible.current.clear();
@@ -122,7 +130,7 @@ export function useActivity(scopeId){
     }
     sources.current.set(key,ids);
     update();
-    return ()=>{sources.current.delete(key);update();};
+    return ()=>{if(detail && selected.current===ids[0]) selected.current=null;sources.current.delete(key);update();};
   },[]);
   const [retry,restart]=useState(0);
   const last=useRef(initial);
@@ -138,13 +146,13 @@ export function useActivity(scopeId){
     if(!scopeId || last.current.scopeId && last.current.scopeId!==scopeId) return;
     let live=true;
     // Defer opening until after StrictMode's disposable mount.
-    queueMicrotask(()=>{
+    globalThis.queueMicrotask(()=>{
       if(!live) return;
       connection.current=follow(scopeId,last.current,value=>{
         if(!live) return;
         last.current={...value,scopeId};
         setState(last.current);
-      },visible.current);
+      },visible.current,selected);
     });
     return ()=>{live=false;connection.current?.dispose();};
   },[scopeId,retry]);
@@ -172,9 +180,10 @@ export function RunRow({state,id,t,go,observe}){
     return ()=>{observer.disconnect();release?.();};
   },[id,observe]);
   const run=state.runs.find(r=>r.id===id);
+  const count=activity(state,id);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
     <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?phase(run):'unknown'))}</span>
-    <small> ·&nbsp;{t('desktop.run.count',{count:activity(state,id)??t('desktop.run.unknown')})}
+    <small>{count>0?' · '+t('desktop.run.count',{count}):null}
       {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
   </Row>;
 }
@@ -188,14 +197,16 @@ function Reason({code,run,t}){
       <p>{t('desktop.reason.closeNext')}</p>}</>;
 }
 
-export function WorkDetails({kind,id,state,t,locale,rows,observe}){
-  useEffect(()=>kind==='run'?observe?.([id]):undefined,[kind,id,observe]);
+export function WorkDetails({kind,id,state,t,locale,rows,observe,scope}){
+  useEffect(()=>kind==='run'?observe?.([id],true):undefined,[kind,id,observe]);
   if(kind==='card'){
     const record=state.cards?.find(c=>c.id===id);
     const local=rows.find(r=>r.approvalId===id);
     if(!record && (!local||local.outcome)) return <p>{t('desktop.plan.stale')}</p>;
     return <>{!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
       <strong>{record?.summary??local.summary}</strong><code>{id}</code>
+      {state.live && record?.command && <Operation key={JSON.stringify([scope,record.command,record.revision])}
+        command={record.command} {...{scope,t,locale}}/>}
       <Notice tone="a">{guidance(record?.assurance??local?.requiredAssurance,t)}</Notice><Command t={t}>/approvals</Command></>;
   }
   const run=state.runs.find(r=>r.id===id);
@@ -203,29 +214,32 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe}){
     <Notice tone="u">{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</Notice>
     <Command t={t}>{'/run '+id}</Command></>;
   const workers=state.workers?.filter(w=>w.run===id);
-  const attempts=state.inventory?.filter(w=>w.run===id);
+  const attempts=attemptsFor(run,state.inventory);
   return <>
     {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
-    <strong>{runName(run,t)} ·&nbsp;{t(statusKey(phase(run)))}</strong>
+    <strong>{runName(run,t)} ·&nbsp;{t(statusKey(run.phase))}</strong>
+    {phase(run)!==run.phase && !['effect','cancelling'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}
     <small>{t('desktop.run.revision',{revision:run.revision})}</small>
-    {run.cancelling && phase(run)!=='cancelling' && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
+    {run.cancelling && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
-    <Reason code={run.failureCode??run.reason} t={t} run={run}/>
+    {run.observation?.stopReason && run.observation.stopReason!=='unknown'
+      ?<Stop reason={run.observation.stopReason} t={t}/>:<Reason code={run.failureCode??run.reason} t={t} run={run}/>}
     {run.progression && <div className="progression">
       {run.progression.reason!==(run.failureCode??run.reason) && <Reason code={run.progression.reason} t={t} run={run}/>}
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
+    {state.live && run.commands?.map(command=><Operation key={JSON.stringify([scope,id,run.revision,command])} {...{scope,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><p key={task.id}>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}</p>)}
     <h3>{t('desktop.list.attempts')}</h3>
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
-    {!attempts?.length && <p>{t(!attempts?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
-    {attempts?.map(w=><p key={w.id}>{w.task} ·&nbsp;{w.id} ·&nbsp;{t('desktop.run.'+(w.ended?'finished':w.launch==='pending'?'pending':'unknown'))}</p>)}
+    {run.observation && <small>{t('desktop.attempt.at',{time:new Date(run.observation.at).toLocaleString(locale)})}</small>}
+    {!attempts.length && <p>{t(!state.inventory || state.cursors.inventory?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
+    {run.cancelling && !attempts.length && <p>{t('desktop.delivery.unknown')}</p>}
+    {attempts.map(row=><Attempt key={attemptKey(row)} {...{row,run,t,locale}}/>)}
     <h3>{t('desktop.run.workers')}</h3>
     {state.partial && <p>{t('desktop.run.partial')}</p>}
     {!workers?.length && <p>{t(workers && !state.partial?'desktop.run.none':'desktop.run.unavailable')}</p>}
-    {workers?.map(w=><p key={w.id}>{w.task} ·&nbsp;{w.id} ·&nbsp;{t('desktop.run.'+w.process)} ·&nbsp;{t('desktop.run.age',{seconds:w.age==null?t('desktop.run.unknown'):Math.floor(w.age/1000)})}</p>)}
-    <h3>{t('desktop.run.review')}</h3>
-    <p>{t('desktop.run.result')}</p><p>{t('desktop.run.delivery')}</p>
+    {workers?.map(row=><Worker key={attemptKey(row)} {...{row,t}}/>)}
   </>;
 }

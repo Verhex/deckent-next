@@ -1,5 +1,5 @@
 use super::{
-    code,
+    code, observation::{attempt, observation, stop}, operation,
     service::{count, identity},
     Cache, ServiceError,
 };
@@ -42,7 +42,7 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
     }).collect::<Option<Vec<_>>>()?;
     Some(
         json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
-        "cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str(),"failureCode":failure}),
+        "commands":operation::commands(run)?,"cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str(),"failureCode":failure}),
     )
 }
 
@@ -60,7 +60,10 @@ pub(crate) fn run_view(
         "inspectRun",
         json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id}),
     )?;
+    if result["schemaVersion"] != 1 { return Err(invalid()); }
     let mut view = project(&result["run"], &scope_id, &run_id).ok_or_else(invalid)?;
+    // An absent or uncorrelated annex never destroys the independently verified run.
+    view["observation"] = json!(observation(&result["observation"], &result["run"]));
     if let Some(d) = result.get("progression") {
         if d["scopeId"] != scope_id || d["runId"] != run_id || d["revision"] != view["revision"] {
             return Err(invalid());
@@ -123,9 +126,14 @@ pub(crate) fn workers(
                     _ => "unknown",
                 }
             };
-        rows.push(json!({"run":identity(&key["runId"]).ok_or_else(invalid)?,
-            "task":identity(&key["taskId"]).ok_or_else(invalid)?,"id":identity(&key["attemptId"]).ok_or_else(invalid)?,
-            "process":process,"age":count(&w["files"]["heartbeat"]["ageMs"])}));
+        let mut row = attempt(key, &scope_id).ok_or_else(invalid)?;
+        row["process"] = json!(process);
+        row["age"] = json!(count(&w["files"]["heartbeat"]["ageMs"]));
+        row["stopReason"] = match w.get("stopReason") {
+            None => Value::Null,
+            Some(value) => json!(stop(value).ok_or_else(invalid)?),
+        };
+        rows.push(row);
     }
     let next = cursor(source, previous, rows.is_empty())?;
     if source["truncated"] != next.is_some() {
@@ -182,15 +190,45 @@ pub(crate) fn inventory(
             Some(Value::Object(_)) => true,
             _ => return Err(invalid()),
         };
-        rows.push(json!({"run":identity(&key["runId"]).ok_or_else(invalid)?,"task":identity(&key["taskId"]).ok_or_else(invalid)?,
-            "id":id,"generation":count(&key["generation"]).filter(|v|*v>0).ok_or_else(invalid)?,
-            "layout":identity(&key["layoutRevision"]).ok_or_else(invalid)?,"ended":ended,"launch":row["launch"]}));
+        let mut item = attempt(key, &scope_id).ok_or_else(invalid)?;
+        item["ended"] = json!(ended);
+        item["launch"] = row["launch"].clone();
+        rows.push(item);
     }
     Ok(json!({"rows":rows,"after":cursor(page,previous,rows.is_empty())?}))
 }
 
 #[test]
 fn check_run_projection() {
+    operation::check_projection();
+    let bound = json!({"scopeId":"s","runId":"r","revision":0,"layoutRevision":"l","cancellationRequested":true,
+        "tasks":[{"id":"t","resultBrief":{"attemptId":"new"}}]});
+    let row = json!({"identity":{"scopeId":"s","runId":"r","layoutRevision":"l","taskId":"t","attemptId":"new","generation":2},
+        "current":true,"reservedAtMs":0,"slot":"held","terminalRecorded":false,"prevented":false,"stopReason":"unknown",
+        "grantedAtMs":1,"warnAfterMs":100,"receivedAt":null,"freshness":"fresh","silent":true,
+        "delivery":{"state":"queued","attempts":1,"claimUntil":null,"nextEligibleAt":102,"lastOutcome":"unresolved"}});
+    let mut old = row.clone();
+    old["identity"]["attemptId"] = json!("old");
+    old["identity"]["generation"] = json!(1);
+    old["current"] = json!(false);
+    old["stopReason"] = json!("deadline");
+    old["terminalRecorded"] = json!(true);
+    old["delivery"] = Value::Null;
+    let annex = json!({"schemaVersion":1,"scopeId":"s","runId":"r","revision":0,"observedAt":101,
+        "stopReason":"seal-refused","attempts":[row,old]});
+    let observed = observation(&annex, &bound).unwrap();
+    assert_eq!(observed["rows"][0]["delivery"]["state"], "queued");
+    assert_eq!(observed["rows"][0]["ended"], false);
+    assert_eq!(observed["rows"][1]["stopReason"], "deadline");
+    assert!(observed["rows"][1]["delivery"].is_null());
+    for (path,value) in [("/revision",json!(1)),("/scopeId",json!("x")),("/attempts/0/identity/runId",json!("x")),
+        ("/attempts/0/identity/taskId",json!("x")),("/attempts/0/identity/attemptId",json!("old")),
+        ("/attempts/0/identity/layoutRevision",json!("x")),("/attempts/0/identity/generation",json!(0)),
+        ("/attempts/0/delivery/claimUntil",json!(3)),("/attempts/0/stopReason",json!("private"))] {
+        let mut bad = annex.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(observation(&bad,&bound).is_none(), "{path}");
+    }
     let mut run = json!({"schemaVersion":3,"scopeId":"s","runId":"r","revision":0,
         "state":{"kind":"parked","reason":"progression-failed","failureCode":"WORKER_MODEL_NOT_ACTIVE","note":"private"},
         "cancellationRequested":false,"tasks":[]});

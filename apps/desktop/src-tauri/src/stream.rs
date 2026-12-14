@@ -1,4 +1,4 @@
-//! v33 framing. Keep provider continuations and tool arguments in the native history.
+//! v34 framing. Keep provider continuations and tool arguments in the native history.
 use crate::service::{self, count, identity, strict, Answer, Limits, ServiceError, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 use std::{
@@ -300,7 +300,7 @@ fn exchange(
     let limits = location.limits;
     let operation = if follow { "followSurfaceEvents" } else { "chatTurn" };
     let body = service::envelope(operation, &input.to_string(), &id, limits.response_max_bytes)?;
-    let mut socket = service::send(&service::endpoint_from(&location.endpoint)?, &body, limits)?;
+    let mut socket = service::send(&service::endpoint_from(&location.endpoint)?, &body, limits, Some(location.socket))?;
     read_stream(
         &mut socket,
         &id,
@@ -371,20 +371,52 @@ fn run_chat_turn(
     match cache.check(&app, &location, answer)? {
         Answer::Refused(reason) => Err(reason),
         Answer::Done(result) => {
-            if result["schemaVersion"] != 1
-                || result["turnId"] != turn
-                || !matches!(
-                    result["finish"].as_str(),
-                    Some("stop" | "length" | "cancelled" | "error")
-                )
-                || !result.get("note").is_some_and(|v| v.is_null() || v.is_string())
-            {
-                return Err(code(InvalidAnswer));
-            }
+            let done = turn_result(&result, &turn).ok_or_else(|| code(InvalidAnswer))?;
             chat.messages = history;
-            Ok(json!({"kind":"done","finish":result["finish"],"note":result["note"]}))
+            Ok(done)
         }
     }
+}
+
+// Neither MCP notice diagnoses nor the provider's free text classify a turn.
+fn turn_result(result: &Value, turn: &str) -> Option<Value> {
+    let mut fields = vec!["schemaVersion","turnId","finish","note","rounds","toolCalls","answer","answerBytes",
+        "replayed","recorded","notices","steer"];
+    if result.get("reason").is_some() { fields.push("reason"); }
+    strict(result, &fields)?;
+    count(&result["rounds"])?;
+    count(&result["toolCalls"])?;
+    count(&result["answerBytes"])?;
+    result["replayed"].as_bool()?;
+    result["recorded"].as_bool()?;
+    let finish = result["finish"].as_str()?;
+    if result["schemaVersion"] != 1 || result["turnId"] != turn
+        || !matches!(finish, "stop" | "length" | "cancelled" | "error") { return None; }
+    let reason = match result.get("reason") {
+        None => None,
+        Some(v) if finish == "error" => match v.as_str()? {
+            "unknown" => Some("unknown"),
+            r @ ("offline" | "provider-quota" | "provider-error" | "login-required") if result["replayed"] == false => Some(r),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let note = result.get("note")?;
+    let answer = result.get("answer")?;
+    if !note.is_null() && note.as_str()?.encode_utf16().count() > 4096
+        || !answer.is_null() && answer.as_str()?.len() > 262_144
+        || result["notices"].as_array()?.len() > 32 { return None; }
+    let steer = &result["steer"];
+    strict(steer, &["joined","returned"])?;
+    for key in ["joined","returned"] {
+        let ids = steer[key].as_array()?;
+        if ids.len() > 16 { return None; }
+        for id in ids {
+            let text = id.as_str()?;
+            if !(1..=64).contains(&text.len()) || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')) { return None; }
+        }
+    }
+    Some(json!({"kind":"done","finish":finish,"note":note,"reason":reason,"steer":steer}))
 }
 
 #[tauri::command(async)]
@@ -527,8 +559,8 @@ mod tests {
 
     #[test]
     fn correlation_bounds_and_single_final_answer() {
-        let event = json!({"schemaVersion":33,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
-        let end = json!({"schemaVersion":33,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
+        let event = json!({"schemaVersion":34,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
+        let end = json!({"schemaVersion":34,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
         assert_eq!(
             receive(vec![event.clone(), end.clone()], true),
             Ok(Answer::Refused("TEST".into()))
@@ -548,6 +580,13 @@ mod tests {
                 Err(ServiceError::InvalidAnswer)
             );
         }
+        for bytes in [&[0u8,0,0,0][..], &[0,0,0,1,255], &[0,0,0,3,123,125], &[0,0], &[0,0,2,1]] {
+            let (mut writer,mut reader) = UnixStream::pair().unwrap();
+            std::io::Write::write_all(&mut writer,bytes).unwrap();
+            writer.shutdown(std::net::Shutdown::Write).unwrap();
+            let limits = Limits { response_max_bytes:512, ..Limits::BOOTSTRAP };
+            assert!(read_stream(&mut reader,"r",false,limits,||false,|_|Ok(())).is_err());
+        }
         assert!(receive(vec![event], true).is_err());
         assert!(receive(vec![end.clone(), end.clone()], true).is_err());
         assert!(receive(vec![end], false).is_err());
@@ -555,6 +594,24 @@ mod tests {
 
     #[test]
     fn strips_decision_authority_and_probes_before_breaking_silence() {
+        let mut result = json!({"schemaVersion":1,"turnId":"t","finish":"error","note":"401","answer":null,
+            "rounds":1,"toolCalls":0,"answerBytes":0,"recorded":false,"replayed":false,"notices":[{"diagnosis":"private"}],"steer":{"joined":["s"],"returned":[]}});
+        for reason in ["offline","provider-error","provider-quota","login-required","unknown"] {
+            result["reason"] = json!(reason);
+            let checked = turn_result(&result,"t").unwrap();
+            assert_eq!(checked["reason"], reason);
+            assert!(!checked.to_string().contains("private"));
+            assert_eq!(checked["steer"]["joined"][0],"s");
+        }
+        for (field,value) in [("reason",json!("bad")),("finish",json!("stop")),("note",json!("🔷".repeat(2049))),
+            ("steer",json!({"joined":["bad id"],"returned":[]})),("answer",json!("x".repeat(262145)))] {
+            let mut bad = result.clone();
+            bad[field] = value;
+            assert!(turn_result(&bad,"t").is_none());
+        }
+        result["replayed"] = json!(true);
+        result["reason"] = json!("offline");
+        assert!(turn_result(&result,"t").is_none());
         let approval = json!({"kind":"approval.requested","callId":"c","approvalId":"a","revision":1,"summary":"check","preview":"","expiresAt":2,
             "requiredAssurance":"turn-bound","decisionCapability":"X".repeat(43)});
         let checked = chat_event(&approval).unwrap();

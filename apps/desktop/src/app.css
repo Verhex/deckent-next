@@ -181,3 +181,6 @@ input[type=range]{min-height:32px;accent-color:var(--accent)}
  button,.write{border:1px solid ButtonText}
  :focus-visible,.write:focus-within{outline-color:Highlight}
 }
+.evidence,.operation{padding-block:10px;border-top:1px solid var(--line)}
+.evidence .command{padding-block:0}
+.delivery{border-inline-start:2px solid var(--control);padding-inline-start:12px}

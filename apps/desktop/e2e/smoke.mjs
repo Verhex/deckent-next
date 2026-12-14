@@ -4,6 +4,8 @@
 // Usage: node e2e/smoke.mjs   (after `npm run build:e2e` and the repository's `npm run build`; needs a display, e.g. xvfb-run)
 //   DECKENT_SMOKE_SCRATCH  folder for the disposable HOME and project (default: a new folder under the OS temp directory)
 import { execFileSync, spawn } from 'node:child_process';
+import { Socket } from 'node:net';
+import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,10 +75,37 @@ async function walk(name, { cwd = project, path = windowPath, lang = 'en_US.UTF-
   }
 }
 
+// On the new service a previous-version describe succeeds, but the first ordinary desktop read must refuse.
+async function previousClient(operation) {
+  const requestId='smoke-'+operation;
+  const frame=Buffer.from(JSON.stringify({schemaVersion:33, requestId, channel:'desktop', operation, input:{},
+    ...(operation==='listProjects'?{delivery:{maxResultBytes:4096}}:{})}));
+  const prefix=Buffer.alloc(4);
+  prefix.writeUInt32BE(frame.length);
+  const socket=new Socket({allowHalfOpen:true}), chunks=[];
+  socket.setTimeout(LIMIT_MS,()=>socket.destroy(new Error('previous client timed out')));
+  socket.on('data',chunk=>chunks.push(chunk));
+  socket.connect(endpoint);
+  const closed=once(socket,'close');
+  socket.end(Buffer.concat([prefix,frame]));
+  await closed;
+  const bytes=Buffer.concat(chunks);
+  if(bytes.length!==4+bytes.readUInt32BE()) throw new Error('incorrect response size');
+  const answer=JSON.parse(bytes.subarray(4).toString('utf8'));
+  if(answer.schemaVersion!==33 || answer.requestId!==requestId) throw new Error('uncorrelated answer');
+  return answer;
+}
+
 const service = spawn(process.execPath, [cli, 'runtime', 'serve'], { cwd: project, env, stdio: ['ignore', 'pipe', 'inherit'] });
 const results = {};
 try {
   const instance = await until('the disposable service', () => existsSync(endpoint) && JSON.parse(deckent('runtime', 'describe', '--json')).instanceId);
+  const described=await previousClient('describeService');
+  results.previousDescribe=described.ok===true && described.result.instanceId===instance
+    && Number.isSafeInteger(described.result.startedAt) && described.result.limits.responseMaxBytes>0;
+  const refused=await previousClient('listProjects');
+  results.previousRead=refused.ok===false && refused.error.code==='RUNTIME_SERVICE_VERSION_UNSUPPORTED'
+    && refused.error.params.service===34 && refused.error.params.client===33;
   const running = await walk('running-en', { state: 'running' });
   results.running = { headless: running.headless, insideTauri: running.page.tauri === 'object', instanceShown: running.text.includes(instance.slice(0, 8)),
     socketNeverReachesRenderer: !running.page.body.includes(endpoint),
@@ -111,13 +140,12 @@ try {
 await until('the service to stop', () => !existsSync(endpoint));
 const down = await walk('band-service-down', { state: 'unavailable' });
 results.serviceDown = down.text === catalogs.en['desktop.service.unreachable'] && down.page.body.includes(catalogs.en['desktop.service.unreachableLabel']);
-// The version band, against a build of the previous protocol (DECKENT_SMOKE_V32: its CLI entry): its CLI on PATH, then its service.
-const older = process.env.DECKENT_SMOKE_V32, skipped = [];
-if (!older) skipped.push('version band: DECKENT_SMOKE_V32 (a previous-protocol build) is not set');
+// The version band, against a build of the previous protocol (DECKENT_SMOKE_V33: its CLI entry): its CLI on PATH, then its service.
+const older = process.env.DECKENT_SMOKE_V33, skipped = [];
+if (!older) skipped.push('version band: DECKENT_SMOKE_V33 (a previous-protocol build) is not set');
 else {
-  const olderBin = join(scratch, 'bin-v32'), olderProject = join(scratch, 'project-v32'); mkdirSync(olderBin); mkdirSync(olderProject);
+  const olderBin = join(scratch, 'bin-v33'), olderProject = join(scratch, 'project-v33'); mkdirSync(olderBin); mkdirSync(olderProject);
   writeFileSync(join(olderBin, 'deckent'), `#!/bin/sh\nexec '${process.execPath}' '${older}' "$@"\n`, { mode: 0o700 });
-  results.olderCli = (await walk('band-version-cli', { path: `${olderBin}:/usr/bin:/bin`, state: 'unavailable' })).text === catalogs.en['desktop.service.version'];
   const run = (...args) => execFileSync(process.execPath, [older, ...args], { cwd: olderProject, env, encoding: 'utf8' });
   run('init', '--yes', '--scope', 'v');
   // The endpoint this checkout's CLI names for the older installation; the window asks the same CLI.
@@ -126,6 +154,8 @@ else {
   const olderService = spawn(process.execPath, [older, 'runtime', 'serve'], { cwd: olderProject, env, stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     await until('the older service', () => existsSync(olderEndpoint) && JSON.parse(run('runtime', 'describe', '--json')).instanceId);
+    // v33 paths already names an endpoint. Both CLIs must reach the actual older service for this check.
+    results.olderCli = (await walk('band-version-cli', { cwd: olderProject, path: `${olderBin}:/usr/bin:/bin`, state: 'unavailable' })).text === catalogs.en['desktop.service.version'];
     results.olderService = (await walk('band-version-service', { cwd: olderProject, state: 'unavailable' })).text === catalogs.en['desktop.service.version'];
   } finally {
     try { run('runtime', 'shutdown', '--reason', 'desktop smoke done'); } catch { olderService.kill('SIGTERM'); }

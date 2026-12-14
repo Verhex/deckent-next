@@ -95,22 +95,24 @@ export function Dialog({title, close, t, children, docked=false, className='', e
 
 export const modifier=/Mac/u.test(globalThis.navigator?.platform)?'⌘':'Ctrl+';
 
-export function Command({children,t}) {
+export function Command({children,t,short=false}) {
   const code=useRef(null);
   const [feedback,setFeedback]=useState('');
+  const [manual,reveal]=useState(false);
   async function copy(){
     try {
-      await globalThis.navigator.clipboard.writeText(code.current.textContent);
+      await globalThis.navigator.clipboard.writeText(children);
       setFeedback(t('desktop.nav.copied'));
     } catch {
       if(!code.current) return;
-      globalThis.getSelection().selectAllChildren(code.current);
+      if(short) reveal(true);
+      globalThis.requestAnimationFrame(()=>{if(code.current) globalThis.getSelection().selectAllChildren(code.current);});
       setFeedback(t('desktop.nav.manual',{key:modifier+'C'}));
     }
   }
   return <div>
-    <div className="command"><code ref={code}>{children}</code>
-      <Button className="icon" label={t('desktop.nav.copy')} symbol="copy" onClick={copy} /></div>
-    {feedback && <small>{feedback}</small>}
+    <div className="command"><code ref={code}>{short&&!manual?[...children].slice(0,8).join(''):children}</code>
+      <Button className="icon" label={short?t('desktop.attempt.copy',{id:[...children].slice(0,8).join('')}):t('desktop.nav.copy')} symbol="copy" onClick={copy} /></div>
+    {feedback && <small role="status">{feedback}</small>}
   </div>;
 }

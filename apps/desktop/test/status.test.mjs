@@ -21,6 +21,9 @@ test('every typed failure names a line that exists in both catalogs, and each ba
 test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', async () => {
   const {indicator}=await import('../src/status.js');
   for(const state of ['refused','unavailable']) assert.equal(indicator({state},{},t).label,'desktop.service.unreachableLabel');
+  for(const error of ['RUNTIME_SERVICE_VERSION_UNSUPPORTED','DESKTOP_VERSION_MISMATCH'])
+    assert.equal(indicator({state:'running'},{live:false,error},t).text,'desktop.service.version');
+  assert.equal(indicator(statusFrom({error:'DESKTOP_VERSION_MISMATCH'},t,'en'),{},t).label,'desktop.service.versionLabel');
   const online={state:'running',text:'online',detail:'build'};
   assert.deepEqual(indicator(online,{live:false,error:'stopping'},t),
     {state:'disconnected',label:'desktop.service.disconnected',text:'desktop.run.stopping'});

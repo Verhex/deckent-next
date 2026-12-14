@@ -121,6 +121,7 @@ function tally(size,partial){
   return partial?(size?size+'+':null):size;
 }
 
+// Replace the snapshot-based list source here when the scoped, paged attention read lands.
 export function records(state,rows,t=key=>key){
   const known=new Map(state.runs.map(run=>[run.id,run]));
   const ids=new Set([...state.ids,...known.keys()]);
@@ -153,4 +154,23 @@ export function records(state,rows,t=key=>key){
   const pending=readable?tally(cards.size,partial):null;
   const count=readable && !state.readError?tally(attention.length,partial || unread.length || state.truncated || Object.values(state.cursors).some(Boolean)):null;
   return {runs,attention,chats,local,count,pending,unread};
+}
+
+// The subscription already binds the scope. Match every remaining identity field before joining the two reads.
+export const attemptKey=row=>JSON.stringify([row.run,row.task,row.id,row.layout,row.generation]);
+export function attemptsFor(run,inventory){
+  const rows=new Map();
+  for(const row of inventory??[]) if(row.run===run.id) rows.set(attemptKey(row),row);
+  const observed=run.observation?.rows??[];
+  const attempts=observed.map(row=>{
+    const key=attemptKey(row),entry=rows.get(key);
+    rows.delete(key);
+    return {...row,launch:entry?.launch};
+  });
+  return [...attempts,...rows.values()];
+}
+
+export function awaitingDelivery(run){
+  return run?.cancelling && (!run.observation || run.observation.rows.some(row=>row.current &&
+    (!row.delivery && !row.ended && !row.prevented || ['queued','claimed'].includes(row.delivery?.state))));
 }
