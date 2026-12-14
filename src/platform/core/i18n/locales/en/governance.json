@@ -1173,7 +1173,7 @@
   "error.DELIVERY_REATTEMPT_EFFECTS": "This task is not re-attempted automatically because its effects are not proven to stay in its workspace, or an effect is still unresolved. Resolve it and create a new attempt yourself.",
   "error.DELIVERY_REATTEMPT_FAILED": "The automatic re-attempt Run did not produce an accepted result. Nothing was written to the target; inspect that Run and create a new attempt.",
   "queue.next.approve-run": "Approve the re-attempt Run",
-  "error.WORKER_INACTIVITY_STOPPED": "The worker was stopped because the host saw no worker event and no model traffic for the task's silence limit. A workspace-only task is retried once on a new Attempt; any other task waits for a human decision.",
+  "error.WORKER_INACTIVITY_STOPPED": "The worker stopped because the host saw no events or model traffic within the silence limit. Check the transcript and pending effects before intervening. Only eligible tasks can retry automatically.",
   "error.TASK_STALL_RETRY_EXHAUSTED": "The task failed: its worker stalled again (silence or a missing/invalid report) after the automatic retry was used up. Check the worker log and start a new Run.",
   "error.WORKER_INACTIVITY_POLICY_INVALID": "The work class's silence policy is invalid: it must warn before it stops and stop before the task's deadline. Fix the work class registry or raise the profile deadline.",
   "error.DELIVERY_INTENT_NOT_ADMITTED": "No delivery intent was admitted for this Run: only a person signed in on this computer can grant one, its Run must have been approved on its card, and the ticket must name that Run and target. Nothing was queued; enqueue the accepted work yourself.",

@@ -335,7 +335,7 @@ export interface QuotaPolicy { readonly claudeRejectedStatuses: readonly string[
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). `bridgeTools` (F2-7): the class of each Deckent tool the worker reaches through the tool bridge, keyed by its Claude wire name
  * (`mcp__<server>__<tool>`); without it every MCP tool reads as `network` (a fetch with no target). */
 export interface NormalizerState { readonly quotaPolicy?: QuotaPolicy; sequence: number; readonly startMs: number; cwd: string; readonly usageIds: Set<string>; readonly unmapped: Map<string, number>; readonly secrets: readonly string[];
-  readonly bridgeTools?: ReadonlyMap<string, string> }
+  projectError?: (value: string) => string; readonly bridgeTools?: ReadonlyMap<string, string> }
 export function createNormalizerState(secrets: readonly string[], startMs = Date.now(), quotaPolicy?: QuotaPolicy, bridgeTools?: ReadonlyMap<string, string>): NormalizerState {
   return { ...(quotaPolicy ? { quotaPolicy } : {}), ...(bridgeTools ? { bridgeTools } : {}), sequence: 0, startMs, cwd: '/workspace', usageIds: new Set(), unmapped: new Map(), secrets };
 }
@@ -473,10 +473,32 @@ const CODEX_CHANGE_KINDS: Readonly<Record<string, 'write' | 'edit'>> = { add: 'w
 /** Changes attributed per file_change item; the rest are counted as unmapped, never silently dropped (Astra 2066 R3). */
 const CODEX_MAX_CHANGES = 512;
 /** Codex state beyond the shared normalizer state: seen tool items (by native id) and running token totals for the summary. */
-interface CodexNormalizerState { readonly calls: Set<string>; turns: number; measured: boolean; readonly tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; thinking: number | null };
+// Codex error items need not identify the call they describe. Keep a bounded turn-local set and
+// suppress free text on overflow rather than forgetting values that may be echoed later.
+function errorArguments() {
+  const values = new Set<string>();
+  let remaining = 16_384;
+  return {
+    add(input: unknown) {
+      if (remaining < 0) return;
+      try {
+        for (const value of secretValues(input)) {
+          if (value.length < 6 || values.has(value)) continue;
+          remaining -= value.length;
+          if (remaining < 0) break;
+          values.add(value);
+        }
+      } catch { remaining = -1; }
+    },
+    mask(text: string) {
+      return remaining < 0 ? '[REDACTED]' : redactForRecord(text, snapshotKnownSecrets([...values].map(value => ({ name: null, value }))));
+    },
+  };
+}
+interface CodexNormalizerState { readonly arguments: ReturnType<typeof errorArguments>; readonly calls: Set<string>; turns: number; measured: boolean; readonly tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; thinking: number | null };
   /** The first `thread.started.thread_id`, untrusted: the client-model reader validates it before it names a file. */
   threadId: string | null }
-export function createCodexState(): CodexNormalizerState { return { calls: new Set(), turns: 0, measured: false, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: null }, threadId: null }; }
+export function createCodexState(): CodexNormalizerState { return { arguments: errorArguments(), calls: new Set(), turns: 0, measured: false, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: null }, threadId: null }; }
 /**
  * Maps one line of `codex exec --json` onto contract events (B09-3). Shapes follow the pinned Codex 0.155.1 SDK item types
  * (openai/codex rust-v0.155.1 sdk/typescript/src/items.ts): command_execution, file_change, mcp_tool_call, web_search,
@@ -562,6 +584,7 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
       if (changes.length > CODEX_MAX_CHANGES) miss('file_change.changes-over-cap', changes.length - CODEX_MAX_CHANGES);
     } else if (item.type === 'mcp_tool_call') {
       const bridged = state.bridgeTools?.get(`mcp__${String(item.server ?? '')}__${String(item.tool ?? '')}`), input = record(item.arguments) ?? {};
+      codex.arguments.add(input);
       const path = bridged ? relative(input.path, state.cwd) : null;
       call(rawId, id, red(`mcp:${String(item.server ?? '')}/${String(item.tool ?? '')}`, 64) || 'mcp', bridged ?? 'network', path === null ? null : red(path, 256) || null, bridged === 'shell' ? red(input.command, 240) : null);
       if (!done) return;
@@ -572,7 +595,12 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
     } else if (item.type === 'web_search') {
       call(rawId, id, 'web_search', 'network', null, red(item.query, 240));
       if (done) emit('tool.result', { toolId: id, status: 'ok', bytes: 0 });
-    } else if (item.type === 'error') { if (done) miss('item:error'); }
+    } else if (item.type === 'error') {
+      if (done) {
+        const masked = errorText && codex.arguments.mask(errorText);
+        const reason = red(masked && state.projectError ? state.projectError(masked) : masked, 200).replace(/[\p{Cc}]+/gu, ' ').trim();
+        if (reason) emit('cli.error', { reason }); else miss('item:error');
+      } }
     else if (item.type !== 'todo_list') miss(`item:${item.type}`);
   } else if (type === 'turn.completed' || type === 'turn.failed') {
     codex.turns++;

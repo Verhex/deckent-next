@@ -24,7 +24,7 @@ export function activeModelNames(models: readonly string[] = []): string {
 }
 const workerMissing = (worker: z.infer<typeof workerReadinessSchema>): SetupDecision => ({ state: 'blocked',
   reason: worker.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION'
-    ? reason('governedUseBlocked', { connection: worker.cli.at(-1) ?? '<connection>' }) : reason('workerMissing', { code: worker.code }),
+    ? reason('governedUseBlocked', { connection: worker.cli.at(-1) ?? '<connection>' }) : reason('workerMissing', { code: worker.code, cli: worker.cli[0] ?? '' }),
   cli: [...worker.cli] });
 const registryCli = (scopeId: string, provider: string, connection?: string) => ['deckent', 'init', 'registry', '--scope', scopeId, '--provider', provider, '--kind', WORK_DEFAULTS.kind,
   '--pool', WORK_DEFAULTS.poolId, '--execution-slots', String(WORK_DEFAULTS.executionSlots), '--in-flight-slots', String(WORK_DEFAULTS.inFlightSlots), ...(connection ? ['--connection', connection] : []), '--preview'];

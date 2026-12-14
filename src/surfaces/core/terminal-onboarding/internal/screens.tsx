@@ -126,6 +126,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
     const stage = step.stages[0], pending = step.pending;
     const title = pending ? t('onboarding.parked.title', {}, locale) : stage ? onboardingMessage(stage.title, {}, locale) : '';
     const body = stage ? [onboardingMessage(stage.reason.code, stage.reason.params, locale)] : pending ? [pending.status === 'starting' ? t('onboarding.parked.unknown', {}, locale) : pending.status === 'released' ? t('onboarding.parked.released', {}, locale) : ErrorRegistry.createError(pending.fact.reason, { locale, params: pending.fact.params }).message] : [];
+    if (stage?.reason.code === 'setup.work.workerMissing' && stage.cli) body.push(shellCommand(stage.cli));
     const externalConnections = model.snapshot.observation.model.externalConnections;
     if (stage?.id === 'core:model' && externalConnections?.length) {
       for (const id of externalConnections) {

@@ -19,19 +19,22 @@ export async function nativeWorkerPreflight<T>(run: () => Promise<T>, signal: Ab
   }
 }
 export function nativeWorkerToolGate(port: ToolSessionPort, signal: AbortSignal) {
+  const timedOut = new Map<string, { call: Call; result: Result; active(): boolean; selectedText(): string | undefined; readTimeout: true }>();
   const deliveries = new WeakMap<Result, () => string | undefined>();
   const calls = new Map<string, { call: Call; result: Result; active(): boolean; selectedText(): string | undefined; recordedError(): ReturnType<NonNullable<ToolSessionPort['recordedError']>> }>(), controller = new AbortController();
   let refused = false;
   let guard: { propose: ToolSessionPort['propose'] } | undefined;
   return {
     bind(value: { propose: ToolSessionPort['propose'] }) { guard = value; },
-    lookup: (id: string) => calls.get(id),
+    lookup: (id: string) => timedOut.get(id) ?? calls.get(id),
     get signal(): AbortSignal { return controller.signal; },
     refused: () => refused,
     terminalFailure: () => port.terminalFailure?.() ?? null,
     stop() { controller.abort(); },
-    clear() { calls.clear(); },
-    tools: { session: port.session, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
+    clear() { timedOut.clear(); calls.clear(); },
+    tools: { session: port.session, ...(port.observeReadDecision ? { observeReadDecision: port.observeReadDecision.bind(port) } : {}), selectedReadTimeout(call, result, text, live) {
+      timedOut.set(call.id, { call, result, readTimeout: true, active: live, selectedText: () => live() ? text : undefined });
+    }, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
       if (!guard || signal.aborted || controller.signal.aborted || callSignal.aborted) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
       try { const result = await guard.propose(call, correlation, callSignal); const frozen = Object.freeze({ ...call });
         calls.set(call.id, { call: frozen, result, active: () => !callSignal.aborted && !signal.aborted && !controller.signal.aborted, selectedText: () => deliveries.get(result)?.(), recordedError: () => port.recordedError?.(frozen, result) }); if (port.terminalFailure?.()) controller.abort(); return result; }
@@ -41,7 +44,7 @@ export function nativeWorkerToolGate(port: ToolSessionPort, signal: AbortSignal)
   };
 }
 const workerResultCode = (reason: string) => headlessDiagnosticIdentifier('HEADLESS_WORKER_RESULT', { reason });
-const codexEventChecks = new Set(['thread', 'turn', 'item', 'notice', 'item-order', 'item-replay', 'pending-tools', 'pending-items', 'event', 'after-turn']);
+const codexEventChecks = new Set(['thread', 'turn', 'item', 'item-order', 'item-replay', 'pending-tools', 'pending-items', 'event', 'after-turn']);
 const claudeEventChecks = new Set(['init', 'event', 'before-init', 'after-result', 'subagent', 'correlation', 'correlation-incomplete',
   'tool-use', 'tool-result', 'tool-progress', 'proposal', 'proposal-order', 'facade-result']);
 function structuredFailureCode(body: HeadlessRejectionBody | ReturnType<typeof nativeModelRefusal>): string | undefined {
@@ -70,6 +73,8 @@ export function nativeWorkerProcessResult(evidence: { reason: string; limit: str
     : finished?.kind !== 'completed' ? finished?.rejection : undefined;
   const body = claudeRejection ?? result?.refusal?.body;
   if (body && (result?.lineStopped || finished?.kind === 'refused')) {
+    if (body.refusal === 'guard' && body.field === 'NATIVE_WORKER_ITEM_ERROR')
+      return { ...(unresolved ?? { ...base, status: 'failed' as const }), failureCode: body.field };
     if (body.refusal === 'guard' && body.field && result?.lineStopped && (codexEventChecks.has(body.field) || body.field.startsWith('mcp-')))
       return { ...(unresolved ?? { ...base, status: 'failed' as const }), refusal: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' as const };
     return { ...(unresolved ?? { ...base, status: 'failed' as const }), stopped: true as const,

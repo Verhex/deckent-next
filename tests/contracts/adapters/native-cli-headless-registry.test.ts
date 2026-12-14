@@ -388,8 +388,8 @@ describe('A63-K0 separate NativeAgentExecution v1 contract', () => {
     for (const type of ['command_execution', 'file_change', 'web_search', 'unknown']) expect(nativeAgentItemReason(agent, { type })).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED');
     const message = 'Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.';
     expect(nativeAgentItemReason(agent, { type: 'error', message })).toBeNull();
-    expect(nativeAgentItemReason(agent, { type: 'error', message: message + '\nforeign' })).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED');
-    expect(nativeAgentItemReason(agent, { type: 'error' })).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED');
+    expect(nativeAgentItemReason(agent, { type: 'error', message: message + '\nforeign' })).toBe('NATIVE_WORKER_ITEM_ERROR');
+    expect(nativeAgentItemReason(agent, { type: 'error' })).toBe('NATIVE_WORKER_ITEM_ERROR');
     const invalid = structuredClone(registry);
     invalid.adapters.codex.agent.transport.guards.allowedItems.push('command_execution');
     expect(() => parseNativeCliRegistry(invalid)).toThrow('NATIVE_CLI_REGISTRY_INVALID');

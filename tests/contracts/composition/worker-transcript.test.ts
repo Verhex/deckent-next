@@ -32,7 +32,12 @@ async function fixture() {
     observation: { schemaVersion: 1, cliVersion: 'fixture-cli-version', builtinPlugins: { names: ['fixture-private-plugin'], omitted: 2 },
       paidExtraUsage: { kind: 'overage', status: 'rejected', window: 'five_hour', resetsAtMs: null } } });
   // beta.2.1 retained body and a host-paid suffix after the loss marker; never a beta.2 producer.
-  const events = [{ ...observation, atMs: 0 }, ...original, workerEventSchema.parse({ schemaVersion: 1, sequence: original.length + 2, atMs: 100000, kind: 'dropped', reason: 'byte-cap', count: 1 }),
+  const events = [{ ...observation, atMs: 0 }, ...original,
+    { schemaVersion: 1, kind: 'bridge.call', atMs: 99000, name: 'read_file', callId: 'call-1', phase: 'settled', outcome: 'timeout', durationMs: 1200 },
+    { schemaVersion: 1, kind: 'bridge.gateway', atMs: 99001, requests: 3, refused: 1 },
+    { schemaVersion: 1, kind: 'cli.error', atMs: 99002, reason: 'fixture timeout' },
+    { schemaVersion: 1, kind: 'cli.error', atMs: 99003, reason: 'NATIVE_WORKER_READ_CALL_UNANSWERED received=false item_1' },
+    workerEventSchema.parse({ schemaVersion: 1, sequence: original.length + 2, atMs: 100000, kind: 'dropped', reason: 'byte-cap', count: 1 }),
     { ...observation, sequence: original.length + 3 }].map((event, index) => workerEventSchema.parse({ ...event, sequence: index + 1 }));
   expect(summarizeWorkerEvents(events)).toEqual({ ...summarizeWorkerEvents(original), events: events.length, dropped: 1 });
   expect(workerActivityPhase(events)).toEqual(workerActivityPhase(original));
@@ -58,6 +63,10 @@ it.skipIf(process.platform === 'win32')('requires POSIX managed storage; MANAGED
   const text = out.join('');
   expect(text).toContain('İşçi claude · claude-haiku-4-5-20251001 · 4 tur');
   expect(text).toContain('önbellek okuma 65832');
+  expect(text).toContain('read_file · call-1 · sonuçlandı · zaman aşımı · 1200 ms');
+  expect(text).toContain('MCP istekleri 3 · ret 1');
+  expect(text).toContain('Okuma sonucu zamanında gelmediği için işçi durdu. Deneme dökümündeki köprü olaylarını inceleyin. Köprüye ulaşmadı · item_1');
+  expect(text).toContain('Komut satırı hatası · fixture timeout');
   expect(text).toMatch(/düzenliyor\s+hello\.txt/); expect(text).toMatch(/okuyor\s+hello\.txt/); expect(text).toContain('çalıştırıyor');
   expect(text).toContain('Sonuç ve kabul için otorite süreç çıkışı');
   expect(text).toContain('Bildirilen yerleşik eklenti sayısı: 3');

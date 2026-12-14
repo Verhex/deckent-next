@@ -277,7 +277,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
   const seenReads = new Map<string, { readonly callId: string; readonly message: AgentTurnMessage }>();
   let toolCalls = 0, cut = 0, effectsUnknown = false;
   const limitTokens = input.admission?.completionLimitTokens ?? null;
-  const run = async (call: AgentToolCall, { round, index }: AgentToolExecution, signal: AbortSignal, truncated = false) => {
+  const run = async (call: AgentToolCall, { round, index }: AgentToolExecution, signal: AbortSignal, truncated = false, readDecision?: (decision: 'allow' | 'require-approval') => void) => {
     const tool = byName.get(call.name), started = ports.now();
     let progressed = false;
     let digestOf: string | null = null, targetOf: string | null = null, invoked = false, pauseArgs: Record<string, unknown> = {}, noteOf: string | null = null;
@@ -341,6 +341,7 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
       if (!prepared.ok) { return result('error', prepared.text, undefined, undefined, toolErrorClass(prepared)); }
       if (prepared.requireApproval && decision === 'allow') decision = 'require-approval';
     }
+    if (tool.toolClass === 'read') readDecision?.(decision);
     if (decision === 'require-approval') {
       // No bypass: without an approval port the call stays blocked; with one it runs only on an explicit, call-exact allow.
       if (!ports.requestApproval) { observe('AGENT_TOOL_APPROVAL_UNAVAILABLE'); return result('approval-required', `[deckent] ${call.name}: error=approval-required (tool approvals are not available here)`, undefined, undefined, 'ordinary'); }
@@ -403,7 +404,12 @@ function createNativeToolSession(session: ToolSession, input: AgentTurnInput, co
       return false;
     }
   };
+  const observers = new Map<string, (decision: 'allow' | 'require-approval') => void>();
   const port: SameTurnToolSessionPort = { session, ...(coordinator.planning ? { planning: coordinator.planning, checkResultDelivery: checkPlanning } : {}),
+    observeReadDecision(id, notify) {
+      observers.set(id, notify);
+      return () => { observers.delete(id); };
+    },
     recordedError(call, result) {
       const entry = records.get(call.id), proof = entry?.evidence;
       return !closed && !input.signal.aborted && proof && !proof.signal.aborted && proof.result === result
@@ -436,7 +442,7 @@ function createNativeToolSession(session: ToolSession, input: AgentTurnInput, co
           // A request queued before preparation must pass the same fence before any history, event or target publication.
           if (!checkPlanning(call)) return refusal(call.id, 'BRAIN_SAME_TURN_REFUSED', 'session');
           push({ role: 'assistant', content: '', toolCalls: [call] });
-          const completed = await coordinator.run(call, { round: 1, index }, combined), value = envelope(call.id, completed.outcome);
+          const completed = await coordinator.run(call, { round: 1, index }, combined, false, decision => observers.get(call.id)?.(decision)), value = envelope(call.id, completed.outcome);
           if (completed.proof && completed.proof.receipt.turnId === session.turnId && value.outcome.status === 'error')
             records.get(call.id)!.evidence = { result: value, proof: completed.proof, signal: combined };
           return value;
@@ -454,14 +460,8 @@ function createNativeToolSession(session: ToolSession, input: AgentTurnInput, co
     get planningRefused() { return planningRefused; }, get failedSettlement() { return failedSettlement; }, drain: async () => { await queue; } };
 }
 
-/**
- * One agent turn (T-L3, engine-owned): model round → declared tool calls authorized and executed one by one → results back to the
- * model → next round, until the model answers without tools, the user cancels, or a round has no answer. There is no round, call
- * or time budget (owner 2026-09-24); what bounds a turn is cancellation, policy and the resources of each call. Every tool call is
- * visible as started/finished events; a turn that ends without a model answer gets a deterministic closure note instead of silence.
- * Read-class calls repeated with identical arguments in the same turn are answered with a reference to the earlier result, not
- * re-executed blindly; other classes are never deduplicated here.
- */
+/** One turn runs authorized calls serially until answer, cancellation or failure, bounded by policy and call resources.
+ * Only identical reads can reuse results. Every call emits events and a missing answer gets a closure note. */
 export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts): Promise<AgentTurnResult> {
   const { signal, emit } = input;
   const messages: AgentTurnMessage[] = [];

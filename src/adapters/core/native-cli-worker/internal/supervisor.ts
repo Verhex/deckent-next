@@ -33,7 +33,7 @@ export function validateNativeCliWorkerSupervisorProfile(input: unknown): undefi
 }
 export async function prepareNativeCliWorker(input: Readonly<{ profile: ExecutionProfileDefinition; request: SandboxRequest; ports: NativeCliWorkerPorts;
   fence(): Promise<boolean>; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
-  custody?: JsonRecordFile; onEvents?: (events: readonly WorkerEvent[]) => void; resourceObservation?: ProcessMeasurementOptions }>, signal: AbortSignal = new AbortController().signal) {
+  stallRecovery?: boolean; custody?: JsonRecordFile; onEvents?: (events: readonly WorkerEvent[]) => void; resourceObservation?: ProcessMeasurementOptions }>, signal: AbortSignal = new AbortController().signal) {
   const frozen = Object.freeze({ ...input, request: sandboxRequestSchema.parse(input.request), profile: executionProfileDefinitionSchema.parse(input.profile) });
   const resolved = resolveNativeCliWorkerProfile(frozen.profile), ready = await inspectNativeCliWorker(resolved.binding, frozen.ports);
   if (frozen.request.argv.length !== resolved.argv.length || frozen.request.argv.some((arg, index) => arg !== resolved.argv[index])) throw new SupervisorError('SUPERVISOR_IDENTITY_CONFLICT');
@@ -163,7 +163,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     });
     this.tools = tools;
     const binding = this.resolved.nativeSubscription!, delivery = binding.promptDelivery!;
-    this.driver = await this.input.ports.driver({ binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
+    this.driver = await this.input.ports.driver({ onInactivity: () => { if (this.input.stallRecovery) this.lifetime.abort('inactivity'); }, binding: this.resolved.binding, tools: guarded, model: binding.model!.modelId,
       system: delivery.core, user: delivery.task + (this.input.dependencyContext ? `\n\n${this.input.dependencyContext}` : '') + (binding.finalReport ? `\n\n${finalReportTextInstruction(this.input.language)}` : ''),
       deadlineMs: this.resolved.options.deadlineMs, outputBytes: this.resolved.options.outputBytes, execution,
       ...(binding.reasoningEffort ? { effort: binding.reasoningEffort } : {}),
@@ -191,7 +191,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   private async run(signal?: AbortSignal): Promise<SandboxResult> {
     const deadline = AbortSignal.timeout(this.resolved.options.deadlineMs), combined = AbortSignal.any([this.lifetime.signal, deadline, ...(signal ? [signal] : [])]);
     let interruptCause: SandboxResult['interruptCause'];
-    const stop = () => { interruptCause ??= sandboxInterruptCause(deadline.aborted ? 'deadline' : 'signal', signal?.reason); };
+    const stop = () => { interruptCause ??= sandboxInterruptCause(deadline.aborted ? 'deadline' : 'signal', combined.reason); };
     combined.addEventListener('abort', stop, { once: true }); if (combined.aborted) stop();
     let confirmed = false, outcome: SandboxResult, diagnostic: typeof CODEX_TOOL_ITEM_RESERVATION | undefined, settledFailure: string | undefined, primaryFailure: string | undefined;
     try { work: {
@@ -216,12 +216,21 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       if (result.stopped && !this.verification) { outcome = this.unknown(primaryFailure ?? 'NATIVE_WORKER_TERMINATION_UNKNOWN'); break work; }
       if (result.refusal) {
         const turnOnly = result.refusal === 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' && result.text === CODEX_TOOL_ITEM_RESERVATION;
-        if (!this.verification && !turnOnly) { outcome = this.unknown(result.refusal); break work; }
         const reason = turnOnly ? CODEX_TOOL_ITEM_RESERVATION : nativeWorkerGuardRefusal(result.refusal);
+        if (reason && !this.verification && !turnOnly) { outcome = this.unknown(result.refusal); break work; }
         // A turn-only failure abandons the verification claim when the Attempt releases.
         if (reason === CODEX_TOOL_ITEM_RESERVATION) diagnostic = reason;
-        else this.verdict = { state: 'refused', reason };
-        outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: reason, outputCompleteness: 'complete', interrupted: false }; break work;
+        else if (reason) this.verdict = { state: 'refused', reason };
+        outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: reason ?? result.refusal, outputCompleteness: 'complete', interrupted: false }; break work;
+      }
+      if (primaryFailure === 'NATIVE_WORKER_READ_CALL_UNANSWERED') {
+        if (!this.input.stallRecovery) {
+          outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure,
+            outputCompleteness: 'partial', interrupted: combined.aborted }; break work;
+        }
+        interruptCause ??= 'inactivity';
+        outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure,
+          outputCompleteness: 'partial', interrupted: true, interruptCause }; break work;
       }
       if (result.status === 'completed' && !combined.aborted) this.verdict = { state: 'verified' };
       const text = this.bridge!.project(result.text);
@@ -230,7 +239,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       const stdout = report ? `${JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', ...report })}\n` : text;
       if (Buffer.byteLength(stdout) > this.resolved.options.outputBytes) { outcome = this.unknown('NATIVE_WORKER_OUTPUT_LIMIT'); break work; }
       outcome = { handle: this.handle, result: { kind: 'exited', exitCode: result.status === 'completed' && !combined.aborted ? 0 : 1 },
-        stdout, stderr: '', outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
+        stdout, stderr: primaryFailure === 'NATIVE_WORKER_ITEM_ERROR' ? primaryFailure : '', outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
     } } catch (error) {
       settledFailure = error instanceof DeckentError ? headlessDiagnosticIdentifier(error.code, error.params ?? {}) : undefined;
       outcome = this.unknown(settledFailure ?? (combined.aborted ? 'NATIVE_WORKER_STOP_UNCONFIRMED' : 'NATIVE_CLI_WORKER_UNAVAILABLE'));

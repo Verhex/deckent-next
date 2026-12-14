@@ -457,5 +457,7 @@
   "setup.work.workerReason.WORKER_ASSIGNMENT_EXPANSION_LIMIT": "Çalışan aday listesi izin verilen sınırı aşıyor. Listeyi inceleyin.",
   "setup.work.workerReason.TASK_KIND_NOT_REGISTERED": "İlk işin türü kayıtlarda yok.",
   "setup.work.workerReason.RUN_ADMISSION_NOT_CONFIGURED": "İş kabulü yapılandırılmamış. Kurulumu tamamlayın.",
+  "setup.work.workerReason.NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED": "Kurulu {cli} CLI beklenmeyen araçlar sunduğu için işçi mührü reddedildi. CLI’yi güncelleyin. Sürüm değişince ilk işçi doğrulamayı yeniden yapar.",
+  "setup.work.workerReason.NATIVE_WORKER_PLUGIN_UNEXPECTED": "Kurulu {cli} CLI beklenmeyen bir eklenti sunduğu için işçi mührü reddedildi. CLI’yi güncelleyin. Sürüm değişince ilk işçi doğrulamayı yeniden yapar.",
   "setup.work.workerReason.unknown": "Hazırlık denetimi tanınan bir neden vermedi. Ayrıntılar için doctor komutunu çalıştırın."
 }

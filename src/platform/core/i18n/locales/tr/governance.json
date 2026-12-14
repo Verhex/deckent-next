@@ -1173,7 +1173,7 @@
   "error.DELIVERY_REATTEMPT_EFFECTS": "Bu görev otomatik yeniden denenmez: etkilerinin çalışma alanında kaldığı kanıtlanmadı ya da çözülmemiş bir etki var. Çözüp yeni denemeyi kendiniz oluşturun.",
   "error.DELIVERY_REATTEMPT_FAILED": "Otomatik yeniden deneme işi kabul edilen bir sonuç üretmedi. Hedefe hiçbir şey yazılmadı; o işi inceleyip yeni bir deneme oluşturun.",
   "queue.next.approve-run": "Yeniden deneme işini onaylayın",
-  "error.WORKER_INACTIVITY_STOPPED": "İşçi durduruldu: görevin sessizlik sınırı boyunca host ne bir işçi olayı ne de model trafiği gördü. Yalnız çalışma alanını etkileyen bir görev yeni bir deneme ile bir kez yeniden denenir; diğer görevler insan kararını bekler.",
+  "error.WORKER_INACTIVITY_STOPPED": "Sessizlik sınırı boyunca olay veya model trafiği görülmediği için işçi durduruldu. Müdahale etmeden önce olay kaydını ve bekleyen etkileri inceleyin. Yalnız uygun görevler otomatik olarak yeniden denenebilir.",
   "error.TASK_STALL_RETRY_EXHAUSTED": "Görev başarısız oldu: otomatik yeniden deneme hakkı bittikten sonra işçi yine takıldı (sessizlik ya da eksik/geçersiz rapor). İşçi günlüğüne bakıp yeni bir iş başlatın.",
   "error.WORKER_INACTIVITY_POLICY_INVALID": "İş sınıfının sessizlik politikası geçersiz: durdurmadan önce uyarmalı ve görevin süre sınırından (deadline) önce durdurmalı. İş sınıfı kaydını düzeltin ya da profilin süre sınırını artırın.",
   "error.DELIVERY_INTENT_NOT_ADMITTED": "Bu iş için teslim niyeti kabul edilmedi: niyeti yalnız bu bilgisayarda oturum açmış bir kişi verebilir, iş kartında onaylanmış olmalı ve bilet o iş ile hedefi göstermeli. Hiçbir şey kuyruğa alınmadı; kabul edilen işi kendiniz kuyruğa alın.",

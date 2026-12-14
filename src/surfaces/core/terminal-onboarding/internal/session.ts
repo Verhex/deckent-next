@@ -14,8 +14,11 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
   // /setup offers the AI execution permission (E12); first open does not ask again what the init window asked moments before.
   // Walk A4: an attached project's first open had no init window, so it offers the card too.
   if ((revisit || snapshot.attached) && snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
+  const refusal = snapshot.plan.stages.find(stage => stage.id === 'work:kind' && stage.reason.code === 'setup.work.workerMissing'
+    && ['NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_PLUGIN_UNEXPECTED'].includes(String(stage.reason.params['code'])));
   let workAt = -1;
   for (const stage of snapshot.plan.stages) {
+    if (stage === refusal) { add({ id: stage.id, stages: [stage], kind: 'stage' }); continue; }
     if (stage.id === 'work:kind') workAt = steps.length;
     if (stage.id === 'work:kind' && snapshot.folderFacts.kind !== 'coding' && !snapshot.answers['work:kind'] && stage.state !== 'done') continue;
     if (stage.phase !== 'onboarding' || readyIds.has(stage.id) || stage.state === 'skipped'
@@ -28,7 +31,7 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
     if (stage.id !== presentation.workerReady.after || stage.state !== 'done') add({ id: stage.id, stages: [stage], kind: stage.id === 'work:kind' ? 'work' : 'stage' });
     if (stage.id === presentation.workerReady.after && stage.state === 'done') {
       const group = workerReadyStages(snapshot.plan.stages);
-      if (group.some(row => row.state !== 'done' && row.state !== 'skipped')) add({ id: presentation.workerReady.id, stages: group, kind: 'ready' });
+      if (!refusal && group.some(row => row.state !== 'done' && row.state !== 'skipped')) add({ id: presentation.workerReady.id, stages: group, kind: 'ready' });
     }
     if (stage.id === 'core:model') {
       if (snapshot.budget.needed) add({ id: 'onboarding:budget', stages: [], kind: 'budget' });
