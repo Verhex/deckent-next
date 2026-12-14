@@ -97,6 +97,17 @@ export const effectRecordSchema = z.strictObject({ intent: effectIntentSchema, g
   .refine(record => (record.state === 'settled') === (record.evidence !== null) && (record.state === 'refused') === (record.refusal !== null));
 export type EffectRecord = z.infer<typeof effectRecordSchema>;
 
+export type OperationInspection = Readonly<{
+  schemaVersion: 1;
+  record: Readonly<{
+    scopeId: string;
+    commandId: string;
+    operation: OperationRef;
+    state: EffectRecord['state'];
+    evidence: Readonly<Pick<EffectEvidence, 'kind' | 'observedAt'>> | null;
+  }>;
+}>;
+
 export class EffectError extends CodedError {
   constructor(override readonly code: 'EFFECT_INVALID' | 'EFFECT_OPERATION_UNKNOWN' | 'EFFECT_APPROVAL_REQUIRED' | 'EFFECT_PRECONDITION_CHANGED'
     | 'EFFECT_TARGET_BUSY' | 'EFFECT_CONFLICT' | 'EFFECT_OUTCOME_UNKNOWN' | 'EFFECT_NOT_COMPENSABLE' | 'EFFECT_REJECTED' | 'EFFECT_CORRUPT' | 'EFFECT_TARGET_UNAVAILABLE'

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentToolClass, AgentTurnMessage, AgentTurnStreamEvent, ChatTurnCancellation, ChatTurnCommand, ChatTurnNotice, ChatTurnResult, ChatTurnSteer, ChatTurnSteerResult, ModelReference } from '#domain/index.js';
-import { createAgentCompactionGuard, type AgentTurnAdmission } from '#engine/index.js';
+import { turnReasonText, createAgentCompactionGuard, type AgentTurnAdmission } from '#engine/index.js';
 import { optionalField, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { PanelTurnBinding, TurnDelta, TurnSteer } from '#surfaces/core/terminal-kit/index.js';
 import { terminalCompactionExpected } from './turn-phase.js';
@@ -115,7 +115,9 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
       yield { kind: 'text', text: result.answer.slice(roundText.length) };
     }
     const { notices, steer: lines } = result;
-    yield { kind: 'done', finish: result.finish, note: result.note, ...(lines.joined.length || lines.returned.length ? { steer: lines } : {}),
+    const reason = result.reason === 'unknown' && result.note?.trim() ? undefined : result.reason;
+    const note = reason ? [turnReasonText(reason, input.language), result.note?.trim() ? result.note : null].filter(Boolean).join('\n') : result.note;
+    yield { kind: 'done', finish: result.finish, note, ...(lines.joined.length || lines.returned.length ? { steer: lines } : {}),
       ...(notices.length ? { notices: notices.map(notice => ({ key: noticeKey(notice), text: ports.describeNotice?.(notice) ?? `${notice.name}: ${notice.kind}` })) } : {}) };
   } finally {
     signal.removeEventListener('abort', onAbort);

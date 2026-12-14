@@ -1,8 +1,8 @@
 import { runProgressionDiagnosticSchema, type RunProgressionDiagnostic } from '#domain/index.js';
-import type { RunView } from '#engine/index.js';
+import type { RunObservation, RunView } from '#engine/index.js';
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
-export type ObservedRun = RunView & { readonly progression?: RunProgressionDiagnostic | undefined };
+export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined };
 export function readRunProgressionDiagnostic(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'>, input: unknown, now = Date.now()): RunProgressionDiagnostic | undefined {
   const parsed = runProgressionDiagnosticSchema.safeParse(input);
   if (!parsed.success) return undefined;

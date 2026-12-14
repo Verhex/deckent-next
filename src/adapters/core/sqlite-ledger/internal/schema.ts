@@ -5,6 +5,7 @@ import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/inde
 import { getConfigFieldDefault } from '#platform/index.js';
 import { effectStateSchema, isEffectOpen } from '#domain/index.js';
 // Persisted Next schema history. Versions are protocol invariants, not customer configuration.
+export const CANCELLATION_DELIVERY_LEDGER_VERSION = 7;
 export const DISPATCH_LEDGER_VERSION = 8;
 // Minimum readable Run shape; earlier ledgers need the explicit writer migration.
 export const RUN_LEDGER_VERSION = 12;
@@ -23,7 +24,9 @@ export const LOOKUP_INDEX_LEDGER_VERSION = 75;
 export const WORKER_CHECK_DECISION_LEDGER_VERSION = 76;
 export const ATTEMPT_RESOURCE_LEDGER_VERSION = 77;
 export const WORKER_RESTART_LEDGER_VERSION = 78;
-export const CURRENT_LEDGER_VERSION = WORKER_RESTART_LEDGER_VERSION;
+// Protocol v34 adds an optional failureCode to the strict dispatch terminal. No old row needs rewriting.
+export const DISPATCH_FAILURE_LEDGER_VERSION = 79;
+export const CURRENT_LEDGER_VERSION = DISPATCH_FAILURE_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -223,6 +226,7 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
     CREATE INDEX acceptance_metrics_attempt ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind);
     CREATE UNIQUE INDEX acceptance_metrics_current ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind) WHERE superseded_by IS NULL;
     PRAGMA user_version=60;`,
+  [DISPATCH_FAILURE_LEDGER_VERSION]: 'PRAGMA user_version=79;',
   76: 'PRAGMA user_version=76;',
   [ATTEMPT_RESOURCE_LEDGER_VERSION]: `CREATE TABLE attempt_resource_receipts(
     scope_id TEXT NOT NULL, attempt_id TEXT NOT NULL, identity TEXT NOT NULL CHECK(json_valid(identity)),
@@ -385,7 +389,7 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
   3: `CREATE TABLE runs(scope_id TEXT NOT NULL, run_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot TEXT NOT NULL, policy TEXT NOT NULL, PRIMARY KEY(scope_id,run_id));
     CREATE TABLE run_receipts(scope_id TEXT NOT NULL, command_id TEXT NOT NULL, command TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(scope_id,command_id)); PRAGMA user_version=3;`,
   4: 'CREATE TABLE execution_pools(pool_id TEXT PRIMARY KEY NOT NULL, policy TEXT NOT NULL); PRAGMA user_version=4;',
-  7: 'CREATE TABLE cancellation_deliveries(scope_id TEXT NOT NULL,attempt_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,attempt_id)); PRAGMA user_version=7;',
+  [CANCELLATION_DELIVERY_LEDGER_VERSION]: 'CREATE TABLE cancellation_deliveries(scope_id TEXT NOT NULL,attempt_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,attempt_id)); PRAGMA user_version=7;',
   9: 'CREATE TABLE run_workspace_custody(scope_id TEXT NOT NULL,run_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,run_id)); PRAGMA user_version=9;',
   10: `CREATE TABLE service_shutdown_commands(scope_id TEXT NOT NULL,service_id TEXT NOT NULL,command_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,service_id,command_id));
     CREATE TABLE service_shutdown_outcomes(scope_id TEXT NOT NULL,service_id TEXT NOT NULL,command_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,service_id,command_id)); PRAGMA user_version=10;`,

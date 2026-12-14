@@ -160,7 +160,9 @@ export type ChatTurnSteerOutcome = z.infer<typeof chatTurnSteerOutcomeSchema>;
 export const chatTurnResultSchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, turnId: identitySchema, finish: finishSchema,
   get note() { return persistedString(z.string().max(4096)).nullable(); }, rounds: count, toolCalls: count, get answer() { return z.string().nullable(); }, answerBytes: count,
   get replayed() { return z.boolean(); }, get recorded() { return z.boolean(); }, get notices() { return z.array(mcpStartNoticeSchema).max(CHAT_TURN_RESULT_NOTICES).readonly(); },
-  steer: chatTurnSteerOutcomeSchema }).readonly();
+  reason: z.enum(['offline', 'provider-quota', 'provider-error', 'login-required', 'unknown']).optional(),
+  steer: chatTurnSteerOutcomeSchema }).refine(value => value.reason === undefined || (value.finish === 'error'
+    && (!value.replayed || value.reason === 'unknown')), { path: ['reason'] }).readonly();
 export type ChatTurnResult = z.infer<typeof chatTurnResultSchema>;
 
 /**

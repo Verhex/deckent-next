@@ -9,9 +9,9 @@ export class SqliteEffectJournal {
   read(scopeId: string, commandId: string): EffectRecord | null {
     const row = this.db.prepare('SELECT target_kind,target_id,sequence,state,idempotency_key_hash,record FROM effect_intents WHERE scope_id=? AND command_id=?').get(scopeId, commandId);
     if (!row) return null;
-    return this.decode(row, scopeId, commandId);
+    return SqliteEffectJournal.decode(row, scopeId, commandId);
   }
-  private decode(row: Record<string, unknown>, scopeId: string, commandId: string) {
+  static decode(row: Record<string, unknown>, scopeId: string, commandId: string) {
     let record: EffectRecord;
     try { record = effectRecordSchema.parse(JSON.parse(String(row.record))); } catch { throw new EffectError('EFFECT_CORRUPT'); }
     const { command } = record.intent;
@@ -22,7 +22,7 @@ export class SqliteEffectJournal {
   /** Only a validated endpoint binding proves confinement. Unclassifiable rows remain external. */
   workspaceWriter(row: Record<string, unknown>, scopeId: string, workspace: string) {
     let record: EffectRecord;
-    try { record = this.decode(row, scopeId, String(row.command_id)); }
+    try { record = SqliteEffectJournal.decode(row, scopeId, String(row.command_id)); }
     catch (error) { if (error instanceof EffectError && error.code === 'EFFECT_CORRUPT') return null; throw error; }
     const { command, descriptor, producer, targetBinding } = record.intent;
     const { target, operation } = command;

@@ -9,7 +9,7 @@ export { RUNTIME_SERVICE_SCHEMA_VERSION, RuntimeServiceProtocolError, classifyRu
   RUNTIME_SERVICE_LIFECYCLE_VERSIONS, runtimeServiceLifecycleRequestSchema, parseRuntimeServiceLifecycleResponse, runtimeServiceErrorParams,
   isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeOperationQuerySchema, runtimeOperationOutcomeSchema, runtimeOperationInspectionSchema,
   isRuntimeServiceBoundedResultOperation, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_DESKTOP_OPERATIONS, isRuntimeServiceDesktopOperation,
-  runtimeServiceSurfaceFrameSchema, runtimeServiceVersionRefusal, runtimeServiceLifecycleResult } from './internal/service-protocol.js';
+  runtimeServiceSurfaceFrameSchema, runtimeServiceVersionRefusal } from './internal/service-protocol.js';
 export { SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, followSurfaceEventsInputSchema, followSurfaceEventsResultSchema, surfaceSubscriptionEventSchema } from './internal/surface-subscription.js';
 export type { SurfaceSubscriptionKind, SurfaceSubscriptionEvent, FollowSurfaceEventsResult } from './internal/surface-subscription.js';
 export type { RuntimeServiceDelivery, RuntimeServiceOperation, RuntimeServiceRequest, RuntimeServiceResponse, RuntimeServiceStreamFrame, RuntimeServiceEventFrame,

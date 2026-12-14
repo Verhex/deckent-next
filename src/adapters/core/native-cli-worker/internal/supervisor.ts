@@ -225,11 +225,11 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       }
       if (primaryFailure === 'NATIVE_WORKER_READ_CALL_UNANSWERED') {
         if (!this.input.stallRecovery) {
-          outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure,
+          outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure, failureCode: primaryFailure,
             outputCompleteness: 'partial', interrupted: combined.aborted }; break work;
         }
         interruptCause ??= 'inactivity';
-        outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure,
+        outcome = { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: primaryFailure, failureCode: primaryFailure,
           outputCompleteness: 'partial', interrupted: true, interruptCause }; break work;
       }
       if (result.status === 'completed' && !combined.aborted) this.verdict = { state: 'verified' };
@@ -239,7 +239,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
       const stdout = report ? `${JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', ...report })}\n` : text;
       if (Buffer.byteLength(stdout) > this.resolved.options.outputBytes) { outcome = this.unknown('NATIVE_WORKER_OUTPUT_LIMIT'); break work; }
       outcome = { handle: this.handle, result: { kind: 'exited', exitCode: result.status === 'completed' && !combined.aborted ? 0 : 1 },
-        stdout, stderr: primaryFailure === 'NATIVE_WORKER_ITEM_ERROR' ? primaryFailure : '', outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
+        stdout, ...(primaryFailure === 'NATIVE_WORKER_ITEM_ERROR' ? { stderr: primaryFailure, failureCode: primaryFailure } : { stderr: '' }), outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
     } } catch (error) {
       settledFailure = error instanceof DeckentError ? headlessDiagnosticIdentifier(error.code, error.params ?? {}) : undefined;
       outcome = this.unknown(settledFailure ?? (combined.aborted ? 'NATIVE_WORKER_STOP_UNCONFIRMED' : 'NATIVE_CLI_WORKER_UNAVAILABLE'));

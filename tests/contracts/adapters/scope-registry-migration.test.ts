@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger, readScopeCompanies, registerLedgerScopes } from '#adapters/core/sqlite-ledger/index.js';
+import { DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger, readScopeCompanies, registerLedgerScopes } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V38_LEDGER_SQL, PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { createRun } from '#domain/index.js';
@@ -24,7 +24,7 @@ const version = (path: string) => rows(path, 'PRAGMA user_version')[0]?.user_ver
 
 it('upgrades a real v38 ledger through v39 (scope registry) to the current version: versioned backup first, every row kept, every present scope pinned to the configured company', async () => {
   const { path, backups } = await ledger();
-  expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
+  expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
   const db = new DatabaseSync(path);
   db.exec(DOWNGRADE_TO_V38_LEDGER_SQL);
   db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run('alpha', 'a1', 1, '{"attempt":1}');

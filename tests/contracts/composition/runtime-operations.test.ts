@@ -93,6 +93,22 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] e
     expect(f.rows('effect_intents', 'gated')).toEqual([{ state: 'settled', sequence: 1 }]); expect(f.server.operations).toHaveLength(1);
     expect(await f.client.executeOperation(f.command('gated', { expectedVersion: '"v1"' }))).toEqual(settled);
     expect(f.server.operations).toHaveLength(1);
+    const desktop = async (operation: string, input: unknown, maxResultBytes = 4096, schemaVersion = 34) => {
+      const socket = new Socket({ allowHalfOpen: true }), chunks: Buffer[] = [];
+      socket.connect(f.service.endpoint); await once(socket, 'connect'); socket.on('data', chunk => chunks.push(chunk));
+      socket.end(encodeServiceFrame({ schemaVersion, requestId: 'masked', channel: 'desktop', operation, input,
+        ...(operation === 'shutdownService' ? {} : { delivery: { maxResultBytes } }) }, 65536));
+      await once(socket, 'close'); return JSON.parse(Buffer.concat(chunks).subarray(4).toString('utf8'));
+    };
+    const query = { schemaVersion: 1, scopeId: 's', commandId: 'gated' };
+    expect(await desktop('inspectOperation', query)).toEqual({ schemaVersion: 34, requestId: 'masked', ok: true, result: { schemaVersion: 1,
+      record: { scopeId: 's', commandId: 'gated', operation: ref('post-order'), state: 'settled', evidence: { kind: 'idempotency-record', observedAt: expect.any(Number) } } } });
+    expect(await desktop('inspectOperation', query, 10)).toMatchObject({ error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+    for (const version of [33, 34]) expect(await desktop('shutdownService', {}, 0, version)).toMatchObject({ error: { code: 'RUNTIME_SERVICE_CHANNEL_REFUSED' } });
+    for (const operation of ['executeOperation', 'compensateOperation'])
+      expect(await desktop(operation, operation === 'executeOperation' ? f.command('never') : { ...f.command('undo'), operation: ref('cancel-order'), compensates: 'gated' }))
+        .toMatchObject({ error: { code: 'RUNTIME_SERVICE_CHANNEL_REFUSED' } });
+    expect(f.server.operations).toHaveLength(1);
     const inspected = await f.client.inspectOperation({ schemaVersion: 1, scopeId: 's', commandId: 'gated' });
     expect(inspected).toMatchObject({ schemaVersion: 1, record: { state: 'settled', intent: { approval: { approvalId: pending.approval.approvalId } } } });
     expect(await f.client.inspectOperation({ schemaVersion: 1, scopeId: 's', commandId: 'absent' })).toEqual({ schemaVersion: 1, record: null });

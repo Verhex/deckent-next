@@ -31,7 +31,8 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
   const layout = config.productLayout, locale = resolveLocale(undefined, env, config.language);
   const ledger = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
   const scan = scanMonitorLedger(ledger,
-    { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize, ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
+    { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize,
+      maxObservationAttempts: config.inspection.workers.maxEntries, maxDeliveries: config.cancellation?.maxAttempts, ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
   // Reject stale/future result views before any output decision or read, including receipt observations.
   const scoped = expected ? { ...scan.reading, runs: scan.reading.runs.filter(value => value.snapshot.revision === expected.revision
     && value.snapshot.identity.layoutRevision === expected.layoutRevision) } : scan.reading;
@@ -44,7 +45,7 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
   return { reading, async readShown(identities: readonly AttemptIdentity[], failures: readonly AttemptIdentity[] = []): Promise<MonitorLedgerReading> {
     const among = (list: readonly AttemptIdentity[], files: MonitorAttemptFiles) => list.some(identity => sameAttemptIdentity(identity, files.identity));
     const selected = scan.files.filter(files => among(identities, files) || (files.failed && among(failures, files)));
-    type SelectedContent = { content?: MonitorWorkerContent; firstFailure?: string | null; failedTests?: MonitorFailedTests; recentEvents?: readonly MonitorEvent[]; diagnostics?: readonly string[]; observedEndAtMs?: number | null };
+    type SelectedContent = { signal?: { receivedAt: number | null; freshness: WorkerSidecars['heartbeat']['freshness'] }; content?: MonitorWorkerContent; firstFailure?: string | null; failedTests?: MonitorFailedTests; recentEvents?: readonly MonitorEvent[]; diagnostics?: readonly string[]; observedEndAtMs?: number | null };
     // Each call reports into its own list: the shared one stays the capture's, and a frozen result list is never pushed to again.
     const extra = new Map<string, SelectedContent>(), notes = [...diagnostics];
     for (const files of selected) {
@@ -62,8 +63,10 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
         }
         else if (files.open && files.workspace) found.recentEvents = recent((await readWorkerEventTail(dirname(files.workspace), 'worker', MONITOR_EVENT_TAIL_BYTES))
           .map(line => ({ atMs: line.receivedAt, event: line.event })), locale);
-        const sidecars = files.workspace && (!run || needsEnd)
+        const sidecars = files.workspace && (!run || needsEnd || files.open)
           ? await readWorkerSidecars(dirname(files.workspace), 'worker', config.inspection.workers, undefined, files.identity, !run).catch(() => null) : null;
+        if (run && files.open && sidecars?.heartbeat.state === 'available')
+          found.signal = { receivedAt: sidecars.activity?.receivedAt ?? null, freshness: sidecars.heartbeat.freshness };
         if (sidecars?.refusalAuditLoss) found.diagnostics = [sidecars.refusalAuditLoss];
         if (needsEnd) found.observedEndAtMs = observedEnd(files, sidecars);
         if (Object.keys(found).length) extra.set(key, found);

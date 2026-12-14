@@ -1,5 +1,5 @@
 import { agentToolResult } from '#engine/index.js';
-import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
+import { aiProposalRequester, textOnlyModelInvocationRequest, canonicalTurnRequest as canonical, classifyProviderRejection, chatTurnRoundFailureState, fitChatTurnResult, freshModelInvocationCancelled, freshModelInvocationDiagnostic, modelInvocationProfileDigest, isolatesAsSubscription } from '#engine/index.js';
 export { chatTurnRoundFailureState } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADAPTER_ID, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnSteerSchema, mcpStartNoticeSchema, CHAT_TURN_RESULT_NOTICES, CHAT_TURN_STEER_LINES,
@@ -332,7 +332,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // v30 (tema L6): MCP notices as data, at the protocol's bound; `note` keeps only the turn's own note (and a failed policy record).
     const notices = mcpNotices.flatMap(notice => { const parsed = mcpStartNoticeSchema.safeParse(notice); return parsed.success ? [parsed.data] : []; }).slice(0, CHAT_TURN_RESULT_NOTICES);
     // The largest result before any steer id, answer or note (every count at its bound): what steer admission leaves room for.
-    const floor = resultBytes({ schemaVersion: 1, turnId: command.turnId, finish: 'cancelled', note: null, rounds: Number.MAX_SAFE_INTEGER, toolCalls: Number.MAX_SAFE_INTEGER,
+    const floor = resultBytes({ schemaVersion: 1, turnId: command.turnId, finish: 'error', reason: 'provider-error', note: null, rounds: Number.MAX_SAFE_INTEGER, toolCalls: Number.MAX_SAFE_INTEGER,
       answer: null, answerBytes: Number.MAX_SAFE_INTEGER, replayed: false, recorded: false, notices, steer: { joined: [], returned: [] } });
     const deliveredPaidNotices = new Set<string>();
     const onPaidUsage = (limit: ClaudeRateLimit, lineSignal?: AbortSignal) => notifyNativePaidUsage(limit, language, host.model, `${peer.uid}:${peer.pid}`, command.scopeId, async text => {
@@ -361,8 +361,17 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       return toolRan && failure.code === 'TERMINAL_CHAT_REJECTED' && failure.params?.['refusal'] === 'quota'
         ? `${t('headless.chat.quotaAfterTools', {}, language)} ${message}` : message;
     };
+    const diagnosticReason = (failure: DeckentError | string | null): ChatTurnResult['reason'] => {
+      if (!failure || typeof failure === 'string') return undefined;
+      if (failure.code === 'HEADLESS_LOGIN_REQUIRED' || failure.code === 'NATIVE_AGENT_LOGIN_REQUIRED') return 'login-required';
+      if (failure.code === 'SIWC_SERVICE_UNAVAILABLE') return 'provider-error';
+      if (failure.code !== 'TERMINAL_CHAT_REJECTED') return undefined;
+      const refusal = failure.params?.['refusal'];
+      if (refusal === 'quota' || refusal === 'siwc-quota') return 'provider-quota';
+      return refusal === 'login-required' || refusal === 'provider-error' ? refusal : undefined;
+    };
     // The native loop can still be joining an earlier tool call when the provider result returns.
-    const failedRound = (state: string, failure: DeckentError | string | null, reason?: 'provider-quota'): AgentRoundOutcome =>
+    const failedRound = (state: string, failure: DeckentError | string | null, reason?: ChatTurnResult['reason']): AgentRoundOutcome =>
       failure ? { status: 'failed', state, ...(reason ? { reason } : {}), get diagnosis() { return diagnosisText(failure); } }
         : { status: 'failed', state, ...(reason ? { reason } : {}) };
     const invokeRound = async ({ round, messages, tools: declared }: Parameters<AgentTurnPorts['invokeRound']>[0],
@@ -373,7 +382,6 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         let shownText = '', shownReasoning = '';
         const reasonText = (reason?: Parameters<typeof nativeChatReasonText>[0] | null, check?: string | null) =>
           reason ? nativeChatReasonText(reason, language, false, true, check) : null;
-        const nativeRefusal = () => reasonText(agent?.refusal(), agent?.refusalCheck());
         const returnedDiagnosis = () => {
           const returned = agent?.returnedRefusal();
           return !returned ? null : 'body' in returned
@@ -397,15 +405,17 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
               async text => { channel.emit({ kind: 'text', text }); if (!await channel.drained()) throw new Error('notice-not-delivered'); }); // Host notice bypasses the provider-prefix accumulator and model history.
         } catch (error) {
           const failure = queryFailure(error), returned = returnedDiagnosis();
-          const refusal = nativeRefusal() ?? (returned && await mayReadReturnedRefusal(invocation) ? returned : null);
+          const nativeCode = agent?.refusal();
+          const refusal = reasonText(nativeCode, agent?.refusalCheck()) ?? (returned && await mayReadReturnedRefusal(invocation) ? returned : null);
           const diagnosis = refusal ?? (isHeadlessDiagnosticCode(failure.code)
             ? ErrorRegistry.get(failure.code, language, failure.params ?? { check: 'diagnostic-unverified' })?.message : null);
           const state = failure.code === 'SIWC_STORE_NOT_PERSONAL' && failure.params?.['reason'] === 'binding-changed'
             ? failure.localize?.(language).message ?? failure.message : failure.code;
-          return failedRound(roundSignal.aborted ? 'cancelled' : refusal ? diagnosisText(refusal) : state, diagnosis ?? null);
+          return failedRound(roundSignal.aborted ? 'cancelled' : refusal ? diagnosisText(refusal) : state, diagnosis ?? null,
+            nativeCode === 'NATIVE_AGENT_LOGIN_REQUIRED' ? 'login-required' : diagnosticReason(failure) ?? diagnosticReason(refusal));
         }
         for (const name of agent?.notices() ?? []) cliNotices.add(name); // owner 2026-11-05: the turn's note, never a pause
-        const refusalReason = nativeRefusal();
+        const nativeCode = agent?.refusal(), refusalReason = reasonText(nativeCode, agent?.refusalCheck());
         const outcome = result.receipt.outcome;
         const subscriptionDiagnosis = async () => {
           const returned = result.replayed ? null : returnedDiagnosis();
@@ -426,9 +436,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           const diagnosis = refusalReason ?? (outcome?.state === 'unknown' && returnedDiagnosis() ? await subscriptionDiagnosis() : null);
           return failedRound('cancelled', diagnosis);
         }
-        if (refusalReason) return { status: 'failed', state: refusalReason };
+        if (refusalReason) return failedRound(refusalReason, null, nativeCode === 'NATIVE_AGENT_LOGIN_REQUIRED' ? 'login-required' : undefined);
         const fresh = freshModelInvocationDiagnostic(result);
-        if (fresh?.localize) return { status: 'failed', state: 'unknown', diagnosis: fresh.localize(language).message };
+        if (fresh?.localize) return failedRound('unknown', fresh.localize(language).message, diagnosticReason(fresh));
         if (!outcome) return { status: 'failed', state: 'pending' };
         if (outcome.state !== 'responded') {
           if (sameTurn?.planning.active) {
@@ -439,29 +449,32 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           const evidence = outcome.state === 'rejected' || outcome.state === 'unknown' ? outcome.evidence : null;
           const retainedDiagnosis = await subscriptionDiagnosis();
           // A provider quota rejection of the CLI subscription keeps its typed reason (the tool-call limit does not replace it).
-          if (retainedDiagnosis) return failedRound(outcome.state, retainedDiagnosis, outcome.state === 'rejected' && typeof retainedDiagnosis !== 'string'
-            && retainedDiagnosis.code === 'TERMINAL_CHAT_REJECTED' && retainedDiagnosis.params?.['refusal'] === 'quota' ? 'provider-quota' : undefined);
+          if (retainedDiagnosis) return failedRound(outcome.state, retainedDiagnosis, outcome.state === 'rejected' ? diagnosticReason(retainedDiagnosis) : undefined);
           if (outcome.state === 'unknown' && result.receipt.profile.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID
             && (!evidence || evidence.adapter.id === NATIVE_CLI_HEADLESS_ADAPTER_ID && evidence.adapter.version === result.receipt.profile.adapter.version
               && evidence.reason === 'interrupted'))
             return { status: 'failed', state: 'unknown', diagnosis: t('agent.turn.failure.causeUndetermined', {}, language) };
-          if (evidence?.adapter.id === 'openai-chat-http' && (evidence.httpStatus === 400 || evidence.httpStatus === 429)) {
+          const rejection = evidence && classifyProviderRejection(evidence);
+          const limited = rejection === 'rate-limit' || rejection === 'spend-limit' || rejection === 'limit-reached';
+          if (evidence?.adapter.id === 'openai-chat-http' && (evidence.httpStatus === 400 || rejection === 'limit-reached')) {
             const diagnosis = providerRequestDiagnosis(profile);
-            if (evidence.httpStatus === 429) {
+            if (rejection === 'limit-reached') {
               // Retained vendor content is read through the inspect-content policy only to classify the limit (a typed kind); its text is never shown.
               const inspected = await inspectPeerConfiguredModelInvocation(projectRoot, { schemaVersion: 2, scopeId: command.scopeId,
                 invocationId: result.receipt.claim.invocationId, reference, includeResponseContent: true }, peer, options).catch(() => null);
               const body = inspected?.responseContent?.kind === 'response-body' ? inspected.responseContent.data : null;
-              return { status: 'failed', state: chatTurnRoundFailureState({ ...outcome,
+              return { status: 'failed', reason: 'provider-quota', state: chatTurnRoundFailureState({ ...outcome,
                 evidence: { ...evidence, body: { ...evidence.body, ...(body ? { data: body } : {}) } } } as typeof outcome, diagnosis.rejectionCodes) };
             }
             // Lead 2026-10-10 (E2, P1): a provider's rejection body never reaches the person or the turn; only the provider and HTTP status are named. The body stays in the governed retained-content record (inspect-content policy, redacted inspection).
             const provider = diagnosis.labelKey ? messageText(diagnosis.labelKey, language) ?? t('tui.provider.unknown', {}, language)
               : t('tui.provider.unknown', {}, language);
-            return { status: 'failed', state: [t('tui.provider.badRequestUnknown', { provider }, language), diagnosis.migration
+            return { status: 'failed', reason: 'provider-error', state: [t('tui.provider.badRequestUnknown', { provider }, language), diagnosis.migration
               ? t('tui.provider.badRequestMigration', {}, language) : t('tui.provider.badRequestProfile', {}, language)].join(' ') };
           }
-          return { status: 'failed', state: chatTurnRoundFailureState(outcome) };
+          // A refused API key alone says nothing about an interactive sign-in.
+          return failedRound(chatTurnRoundFailureState(outcome), null, limited ? 'provider-quota'
+            : evidence?.reason === 'http-status' && evidence.httpStatus !== null ? 'provider-error' : undefined);
         }
         const refusal = sameTurn?.planning.active ? null : openAiProviderRefusal(result.response);
         if (refusal) return { status: 'failed', state: t('tui.openai.refusal', { message: refusal.message }, language) };
@@ -640,7 +653,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const said = policyRecorded === false ? [t('agent.policyTurn.auditFailed', {}, language), result.note].filter(Boolean).join(' ') : result.note;
     const note = nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
     // The answer came as text events; the result repeats it only while the whole serialized result (JSON escaping included) fits the delivery.
-    const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, note, rounds: result.rounds, toolCalls: result.toolCalls,
+    const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, ...(result.finish === 'error' ? { reason: result.reason ?? 'unknown' as const } : {}), note, rounds: result.rounds, toolCalls: result.toolCalls,
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),
     delivery.maxResultBytes);
     return await flushRefusals?.() === 'refusal-audit-loss'

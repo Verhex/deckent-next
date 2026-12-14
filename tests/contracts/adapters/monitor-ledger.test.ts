@@ -97,6 +97,19 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
     const scanned = scanMonitorLedger(f.path, { busyTimeoutMs: 100, maxRuns: 10 }).files;
     expect(scanned.find(row => row.identity.attemptId === 'r1-a')).toMatchObject({ events: null, sealed: false, unverified: true });
     expect(scanned.find(row => row.identity.attemptId === 'r3-x')).toMatchObject({ sealed: true, unverified: false });
+    // Omit an over-limit observation in full without truncating the Run's primary evidence.
+    const capacity = { executionSlots: 2, inFlightSlots: 2 }, ids = ['left', 'right'];
+    await f.store.createExecutionPool({ schemaVersion: 1, poolId: 'other', capacity });
+    await f.store.createRun({ commandId: 'create-wide', actor, identity: { scopeId: 's', runId: 'wide', layoutRevision: 'layout' },
+      graph: graph(ids), execution: fixtureExecution(graph(ids)), now: 8000,
+      policy: { schemaVersion: 2, poolId: 'other', capacity, ordering: ids } });
+    await f.store.reserveRunTasks({ commandId: 'reserve-wide', actor, scopeId: 's', runId: 'wide', expectedRevision: 0,
+      now: 9000, identities: ids.map(id => identity('s', 'wide', id)) });
+    for (const maxObservationAttempts of [1, 2]) {
+      const { runs: [wide] } = await readMonitorLedger(f.path, { busyTimeoutMs: 100, maxRuns: 1, maxObservationAttempts, run: { scopeId: 's', runId: 'wide' } });
+      expect(wide?.attempts).toHaveLength(2);
+      expect(wide?.observationUnavailable).toBe(maxObservationAttempts === 1 ? true : undefined);
+    }
   });
   it('orders open Runs first, bounds the set with a typed diagnostic and reports corrupt records without failing the read', async () => {
     const f = await fixture(); f.store.close();

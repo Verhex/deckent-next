@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, expect, it } from 'vitest';
-import { deliverRunCancellation } from '../../../src/index.js';
+import { inspectConfiguredWorkers, inspectRun, deliverRunCancellation } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { clearConfigCache, prepareProductDirectory, productResourcePath } from '#platform/index.js';
 import { DockerSupervisor, FileArtifactStore, type SqliteAttemptStore } from '#adapters/index.js';
@@ -30,11 +30,12 @@ async function fixture(configured: boolean) {
   const options = { env: { HOME: join(root, 'home') } }; const { store, layout } = await openConfiguredAttemptStore(project, options); stores.push(store);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: randomUUID(), generation: 1, layoutRevision: layout.revision };
   await admitRunAttempts(store, [identity]);
-  async function policy(run: boolean, attempt: boolean) {
+  async function policy(run: boolean, attempt: boolean, inspect = false) {
     const owner = { issuer: hostname(), subject: String(userInfo().uid) };
     const principals = [owner, mcpPrincipalRef(owner)];
     await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'p', restrictions: [], grants: [
-      ...(run ? [{ id: 'run', effect: 'allow', actions: ['cancel'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
+      ...(run ? [{ id: 'run', effect: 'allow', actions: inspect ? ['cancel', 'inspect'] : ['cancel'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
+      ...(inspect ? [{ id: 'inspect-workers', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } }] : []),
       ...(attempt ? [{ id: 'attempt', effect: 'allow', actions: ['cancel'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: [identity.attemptId] } }] : []),
     ] }), { mode: 0o600 });
   }
@@ -93,11 +94,28 @@ it.skipIf(!imageId || process.platform !== 'linux').each(['sdk', 'mcp', 'cli'])(
     await f.policy(true, false); const denied = await deliver();
     expect(denied.delivery.outcomes).toEqual([{ attemptId: f.identity.attemptId, taskId: 't', status: 'denied' }]);
     expect((await f.store.loadRun('s', 'r'))!.cancelRequested).toBe(true); expect(await running()).toBe('true');
+    const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+    await f.policy(true, false, true);
+    const before = await inspectRun(f.project, query, f.options);
+    expect(before.observation?.attempts).toMatchObject([{ identity: f.identity, current: true, slot: 'held', terminalRecorded: false, delivery: null }]);
+    expect(await running()).toBe('true');
     await f.policy(true, true); const delivered = await deliver();
     expect(delivered.delivery.outcomes).toMatchObject([{ attemptId: f.identity.attemptId, taskId: 't', status: 'terminal', delivery: { state: 'terminal', attempts: 1 } }]);
     expect((await outcome).error).toBe(null); expect(await running()).toBe('false');
     const record = (await f.store.readDispatch(request))!; expect(record.terminal!.exitCode).not.toBe(0); expect(record.output).toBeDefined();
     expect((await f.store.load('s', f.identity.attemptId))!.lastObservation!.result.kind).toBe('exited');
+    await f.policy(true, false, true);
+    const after = await inspectRun(f.project, query, f.options);
+    expect(after.observation?.attempts).toMatchObject([{ identity: f.identity, current: true, slot: 'released', terminalRecorded: true,
+      delivery: { state: 'terminal', lastOutcome: 'terminal', attempts: 1, claimUntil: null, nextEligibleAt: null } }]);
+    for (const open of [true, false]) {
+      const report = await inspectConfiguredWorkers(f.project, { schemaVersion: 1, scopeId: 's', open }, f.options);
+      const row = report.sources.flatMap(source => source.workers).find(worker => worker.identity?.attemptId === f.identity.attemptId);
+      expect(row?.identity).toEqual(f.identity);
+      expect(row?.stopReason).toBe(after.observation!.attempts[0]!.stopReason);
+    }
+    expect(after.observation!.attempts[0]!.delivery).not.toHaveProperty('token');
+    expect(delivered).not.toHaveProperty('observation');
   } finally { await supervisor.cancel(request).catch(() => {}); await outcome; await supervisor.release(request).catch(() => {}); await client?.close(); await transport?.close(); }
 }, 30000);
 it.skipIf(process.platform === 'win32').each(['both', 'cancellation', 'execution'])('requires cancellation limits when %s configuration is missing', async missing => {
@@ -131,6 +149,11 @@ it.skipIf(process.platform === 'win32')('records cancellation for an undispatche
   expect(result.delivery.outcomes).toEqual([{ attemptId: f.identity.attemptId, taskId: 't', status: 'not-dispatched', settlement: { status: 'already-cancelled', phase: 'cancelled' } }]);
   expect((await f.store.loadRun('s', 'r'))!.cancelRequested).toBe(true);
   expect((await deliverRunCancellation(f.project, f.command, f.options)).delivery).toEqual(result.delivery);
+  await f.policy(true, false, true);
+  const inspected = await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options);
+  expect(inspected.observation).toMatchObject({ schemaVersion: 1, attempts: [{ identity: f.identity, slot: 'released', delivery: null, prevented: true, stopReason: 'cancelled' }] });
+  expect(result).not.toHaveProperty('observation');
+  expect(inspected.run).not.toHaveProperty('observation');
   await expect(lstat(productResourcePath(f.layout, 'workspaces'))).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(lstat(productResourcePath(f.layout, 'artifacts'))).rejects.toMatchObject({ code: 'ENOENT' });
 });

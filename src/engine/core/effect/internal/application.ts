@@ -2,9 +2,10 @@ import { CodedError } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
   evaluatePolicy, policyResources, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
-  type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
+  type OperationInspection, type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
+import type { RunBoundDispatchStore } from '#engine/core/dispatch/index.js';
 import { PolicyAuthorizationError, type PolicySource } from '#engine/core/policy/index.js';
 
 /** Versioned operation catalog (registry/config data). */
@@ -89,6 +90,7 @@ export type EffectApprovalPending = Readonly<{ schemaVersion: 2; status: 'approv
   target: EffectTargetRef; approval: EffectApprovalPendingRequest }>;
 export type EffectOutcome = EffectResult | EffectApprovalPending;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const scopedKeyHash = (command: EffectCommand) => digest(`${command.scopeId}\0${command.idempotencyKey}`);
 /** The digest an effect intent pins for its canonical input (`submit` below): a reader can match an audited change to the input that made it. */
 export const effectInputDigest = (input: unknown) => digest(encodeCommandProjection('effect-input', input ?? null));
 export const effectWireKey = (command: EffectCommand) => digest(['effect-key:1', command.scopeId, command.target.kind, command.target.id,
@@ -102,6 +104,41 @@ export const taskScopedIdempotencyKey = (taskId: string, operation: OperationRef
   digest(['effect-task-key:1', taskId, target.kind, target.id, `${operation.id}@${operation.version}`].join('\0'));
 /** Unwinds `run` at the gate with the pending outcome (an outcome, never surfaced as an error). */
 class PendingSignal { constructor(readonly outcome: EffectApprovalPending) {} }
+
+interface InspectionPorts {
+  readonly store: Pick<EffectStore, 'loadEffect'>;
+  readonly sessions: SessionVerifier & SessionAuthority;
+  readonly authorization: OperationPolicyAuthorization;
+  readonly clock: TrustedClock;
+}
+
+async function authorizedRecord(ports: InspectionPorts, scopeId: string, commandId: string, credential?: unknown) {
+  const verified = await authenticateSession(ports.sessions, ports.sessions, ports.clock, credential, scopeId);
+  const record = await ports.store.loadEffect(scopeId, commandId);
+  if (!record) return null;
+  const command = record.intent.command;
+  if (command.scopeId !== scopeId || command.commandId !== commandId) throw new EffectError('EFFECT_CORRUPT');
+  await ports.authorization.authorize('inspect', scopeId, command.operation, verified.principal);
+  return { record, session: verified.session };
+}
+
+/** Inspection only. An absent command and an unreadable one share the same external refusal. */
+export async function inspectMaskedOperation(ports: InspectionPorts & { readonly store: RunBoundDispatchStore }, scopeId: string, commandId: string,
+  verifyReference: (intent: EffectRecord['intent']) => void): Promise<OperationInspection> {
+  const found = await authorizedRecord(ports, scopeId, commandId);
+  if (!found) throw new EffectError('EFFECT_INVALID');
+  const { intent, state, evidence } = found.record;
+  const { command, descriptor, producer } = intent, { id, version } = command.operation;
+  if (!producer || (producer.kind === 'attempt' && producer.identity.scopeId !== scopeId)
+    || descriptor.operation.id !== id || descriptor.operation.version !== version || descriptor.targetKind !== command.target.kind
+    || intent.inputDigest !== effectInputDigest(command.input) || intent.wireKey !== effectWireKey(command)
+    || intent.idempotencyKeyHash !== scopedKeyHash(command)) throw new EffectError('EFFECT_CORRUPT');
+  if (producer.kind === 'attempt' && !await ports.store.loadBoundDispatch(producer.identity)) throw new EffectError('EFFECT_CORRUPT');
+  verifyReference(intent);
+  await assertSessionActive(found.session, ports.sessions, ports.clock);
+  return Object.freeze({ schemaVersion: 1, record: Object.freeze({ scopeId, commandId, operation: Object.freeze({ id, version }), state,
+    evidence: evidence && Object.freeze({ kind: evidence.kind, observedAt: evidence.observedAt }) }) });
+}
 
 /** Executes catalog operations against external targets through one contract: approval before intent, intent before effect, conditional
  * write, idempotency, re-authorization and live session right before the effect, evidence-based settlement, typed unknown without blind
@@ -129,11 +166,8 @@ export class EffectApplication {
     catch (error) { if (error instanceof PendingSignal) return error.outcome; throw error; }
   }
   async inspect(scopeId: string, commandId: string, credential?: unknown) {
-    const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, scopeId);
-    const record = await this.store.loadEffect(scopeId, commandId);
-    if (!record) return null;
-    await this.authorization.authorize('inspect', scopeId, record.intent.command.operation, verified.principal);
-    return record;
+    return (await authorizedRecord({ store: this.store, sessions: this.sessions, authorization: this.authorization, clock: this.clock },
+      scopeId, commandId, credential))?.record ?? null;
   }
   private settledOnly(outcome: EffectOutcome): EffectResult {
     if (outcome.status !== 'settled') throw new EffectError('EFFECT_APPROVAL_REQUIRED');
@@ -194,7 +228,7 @@ export class EffectApplication {
     // claim carries the approval it consumed; every later pass of this command verifies that record, not a window.
     const approval = await gate(await policy(), null);
     const intent = effectIntentSchema.parse({ schemaVersion: 1, command, descriptor, actor: verified.session.principalRef,
-      idempotencyKeyHash: digest(`${command.scopeId}\0${command.idempotencyKey}`), inputDigest, wireKey: effectWireKey(command), targetBinding: current,
+      idempotencyKeyHash: scopedKeyHash(command), inputDigest, wireKey: effectWireKey(command), targetBinding: current,
       ...(approval ? { approval } : {}), producer: this.producer });
     return this.apply(await this.store.claimEffect(intent), target, settle);
   }

@@ -12,7 +12,7 @@ import { sqliteLedgerOptionsSchema, sqliteFailure, assertSqliteEngineSupported, 
  * `write`: the existing product ledger for normal writes. `read`: never migrates or takes the write lock; the runtime service remains the writer.
  * `anchor` (R6): the runtime service's lifetime connection. While any connection is open no client's close is SQLite's last one, so concurrent
  * client opens never meet -wal/-shm being checkpointed, unlinked and recreated. Read-only; one read maps the WAL index; no transaction is
- * ever held, so it blocks no writer and no checkpoint. Installer and inventory readers retain their distinct precheck/transaction protocols. */
+ * held while idle. Masked inspections take a short read transaction on this connection. Installer and inventory readers retain their distinct precheck/transaction protocols. */
 export function openLedgerStore(path: string, options: SqliteLedgerOptions, mode: 'write' | 'read' | 'anchor',
   migration: 'allow' | 'forbid' = 'allow', profiles?: SupervisorProfileValidator, companyId?: string): DatabaseSync {
   const parsed = sqliteLedgerOptionsSchema.safeParse(options);

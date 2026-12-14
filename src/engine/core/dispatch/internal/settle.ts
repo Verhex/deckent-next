@@ -23,11 +23,15 @@ export function projectDispatchTerminal(current: AttemptSnapshot, claim: Dispatc
 export function mergeDispatchTerminal(existing: DispatchTerminal, incoming: DispatchTerminal): DispatchTerminal {
   if (existing.handle !== incoming.handle || existing.exitCode !== incoming.exitCode || existing.signal !== incoming.signal ||
     (existing.interrupted !== null && incoming.interrupted !== null && existing.interrupted !== incoming.interrupted) ||
+    (existing.failureCode && incoming.failureCode && existing.failureCode !== incoming.failureCode) ||
     (existing.container && incoming.container && JSON.stringify(existing.container) !== JSON.stringify(incoming.container))) {
     throw new DispatchError('DISPATCH_CONFLICT');
   }
   const interrupted = existing.interrupted ?? incoming.interrupted, container = existing.container ?? incoming.container;
-  return interrupted !== existing.interrupted || container !== existing.container ? { ...existing, interrupted, ...(container ? { container } : {}) } : existing;
+  // Late inspection metadata must not replace the original interruption decision or make a task retryable.
+  const failureCode = existing.failureCode ?? incoming.failureCode;
+  return interrupted !== existing.interrupted || container !== existing.container || failureCode !== existing.failureCode
+    ? { ...existing, interrupted, ...(failureCode ? { failureCode } : {}), ...(container ? { container } : {}) } : existing;
 }
 
 export function projectDispatchCancellation(current: AttemptSnapshot, claim: DispatchClaim): AttemptSnapshot {

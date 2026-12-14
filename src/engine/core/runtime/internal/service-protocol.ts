@@ -6,7 +6,7 @@ import { clearSessionStandingSchema } from '#engine/core/approval/index.js';
 import { secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCommandSchema } from '#engine/core/secret-store/index.js';
 import { followSurfaceEventsInputSchema, surfaceSubscriptionEventSchema } from './surface-subscription.js';
 
-export const RUNTIME_SERVICE_SCHEMA_VERSION = 33 as const;
+export const RUNTIME_SERVICE_SCHEMA_VERSION = 34 as const;
 const RUNTIME_SERVICE_ERROR_PARAMS = 8;
 const RUNTIME_SERVICE_ERROR_PARAM_CHARS = 512;
 /** Bounded, serializable message parameters for a typed error response (strings truncated, other values dropped). */
@@ -28,7 +28,7 @@ export const runtimeServiceOperationSchema = z.enum(['renewApproval', 'listAppro
  * person witness); every operation outside this list, and every one added later, is refused on that channel before dispatch. */
 export const RUNTIME_SERVICE_DESKTOP_OPERATIONS: readonly RuntimeServiceOperation[] = Object.freeze(['describeService', 'listProjects', 'chatTurn', 'cancelChatTurn', 'steerChatTurn',
   'listApprovals', 'inspectApproval', 'inspectRun', 'inspectInventory', 'inspectRunProposal', 'inspectWorkers', 'followSurfaceEvents', 'inspectTargetQueue', 'listTargetQueue',
-  'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation']);
+  'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation', 'inspectOperation']);
 export const isRuntimeServiceDesktopOperation = (operation: RuntimeServiceOperation): boolean => RUNTIME_SERVICE_DESKTOP_OPERATIONS.includes(operation);
 /** v29: source-free queue commands; batch consent is a separately witnessed terminal operation. */
 export function isRuntimeServiceQueueOperation(operation: RuntimeServiceOperation): boolean {
@@ -189,16 +189,16 @@ export type RuntimeServiceSurfaceFrame = z.infer<typeof runtimeServiceSurfaceFra
 /** v33: a well-formed envelope of another protocol version is answered, never closed: the typed refusal in the request's own envelope version
  * (the failure shape is the same in every version), so an older or newer client reads it. Anything else stays closed unanswered. */
 export function runtimeServiceVersionRefusal(raw: unknown): Record<string, unknown> | null {
-  const envelope = z.looseObject({ schemaVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), requestId: identitySchema }).safeParse(raw);
+  const envelope = z.strictObject({ schemaVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), requestId: identitySchema,
+    channel: runtimeServiceChannelSchema.optional(), operation: identitySchema, input: z.unknown(), delivery: runtimeServiceDeliverySchema.optional() })
+    .refine(value => Object.hasOwn(value, 'input')).safeParse(raw);
   if (!envelope.success || envelope.data.schemaVersion === RUNTIME_SERVICE_SCHEMA_VERSION) return null;
+  if (envelope.data.schemaVersion === RUNTIME_SERVICE_LIFECYCLE_VERSIONS[1]) {
+    const operation = runtimeServiceOperationSchema.safeParse(envelope.data.operation);
+    if (!operation.success || isRuntimeServiceBoundedResultOperation(operation.data) !== !!envelope.data.delivery) return null;
+  }
   return { schemaVersion: envelope.data.schemaVersion, requestId: envelope.data.requestId, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error',
     params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: envelope.data.schemaVersion } } };
-}
-/** An older lifecycle version reads the describe result it knows (v33 added `startedAt` and `limits` to the strict descriptor). */
-export function runtimeServiceLifecycleResult(operation: RuntimeServiceOperation, version: number, response: RuntimeServiceResponse): RuntimeServiceResponse {
-  if (operation !== 'describeService' || version >= RUNTIME_SERVICE_SCHEMA_VERSION || !response.ok || !response.result || typeof response.result !== 'object') return response;
-  const { startedAt: ignored, limits: added, ...result } = response.result as Record<string, unknown>; void ignored; void added;
-  return { ...response, result };
 }
 export class RuntimeServiceProtocolError extends CodedError {
   constructor(override readonly code: 'RUNTIME_SERVICE_CORRELATION' | 'RUNTIME_SERVICE_RESPONSE_LIMIT' | 'RUNTIME_SERVICE_DELIVERY_INVALID') {
@@ -216,12 +216,12 @@ export class RuntimeServiceProtocolError extends CodedError {
  * kept [24, 23]; v25 (SPEND-SETTLEMENT: `manageProviderSpend`) kept [25, 24]; v26 (MCP actor) kept [26, 25];
  * v27 (Run-create approval subject) kept [27, 26]; v28 (RunProposal) kept [28, 27]; v29 (target queue) kept [29, 28]; v30 (typed notices, steer)
  * kept [30, 29]; v31 (alpha.64 B: the `work` turn event of `propose_work`) kept [31, 30]; v32 (beta.2.2: `chatTurn.language`, `approval.requested.rule`) kept [32, 31]; v33 (the Desktop channel: `listProjects`, `inspectWorkers`, `followSurfaceEvents`,
- * the `desktop` channel label, `describeService.startedAt` and `limits`) keeps [33, 32]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
+ * the `desktop` channel label, `describeService.startedAt` and `limits`) kept [33, 32]; v34 (inspection and turn reasons) keeps [34, 33]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
  * in its own envelope instead of a closed connection (`runtimeServiceVersionRefusal`); a v32 client does not know that code and shows its generic transport text.
  */
-export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 32] as const);
+export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 33] as const);
 export type RuntimeServiceLifecycleVersion = typeof RUNTIME_SERVICE_LIFECYCLE_VERSIONS[number];
-const lifecycleVersionSchema = z.union([z.literal(RUNTIME_SERVICE_SCHEMA_VERSION), z.literal(32)]);
+const lifecycleVersionSchema = z.union([z.literal(RUNTIME_SERVICE_SCHEMA_VERSION), z.literal(33)]);
 export const runtimeServiceLifecycleRequestSchema = z.strictObject({ schemaVersion: lifecycleVersionSchema, requestId: identitySchema, get channel() { return runtimeServiceChannelSchema.optional(); },
   get operation() { return z.enum(['describeService', 'shutdownService']); }, get input() { return z.unknown().optional(); } })
   .refine(value => Object.hasOwn(value, 'input'), { path: ['input'], message: 'RUNTIME_SERVICE_INPUT_REQUIRED' }).readonly();

@@ -133,6 +133,12 @@ describe('monitor text snapshot', () => {
     expect(detail).toContain(t('monitor.blocker.evaluationNotReady', {}, locale));
     expect(detail).toContain(t('monitor.time.expiresIn', { duration: t('monitor.duration.minutesOnly', { m: 10 }, locale) }, locale));
     expect(detail).toContain(t('monitor.duration.running', { duration: t('monitor.duration.hours', { h: 1, m: 0 }, locale) }, locale));
+    const refused = { ...run, observation: { schemaVersion: 1 as const, scopeId: run.scopeId, runId: run.runId, revision: run.revision,
+      observedAt: OBSERVED_AT, stopReason: 'seal-refused' as const, attempts: [] } };
+    const refusedText = surface.buildMonitorView({ ...snapshot, installs: [{ ...snapshot.installs[0]!, runs: [refused] }] }, locale, true)
+      .tabs.runs.flatMap(block => block.kind === 'table' ? block.rows : [])[0]!.detail().flat().map(cell => cell.text).join(' ');
+    expect(refusedText).toContain('deckent doctor');
+    expect(refusedText).not.toContain('codex update');
     const parallel = { ...run, state: 'waiting' as const, blocker: { ...run.blocker, code: 'awaiting-decision' as const, taskId: 'build', detail: 'evaluation-not-ready' } };
     const parallelText = surface.renderMonitorText({ ...snapshot, installs: [{ ...snapshot.installs[0]!, runs: [parallel] }] }, { locale, width: 200, ascii: true });
     expect(parallelText).toContain('run-human-wait'); expect(parallelText).toContain(t('monitor.blocker.awaitingDecision', {}, locale));

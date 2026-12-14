@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, EFFECT_PRODUCER_LEDGER_VERSION, migrateEffectProducerIndex, revertEffectProducerIndex } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, EFFECT_PRODUCER_LEDGER_VERSION, migrateEffectProducerIndex, revertEffectProducerIndex } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteAttemptStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { effectRecordSchema } from '#domain/index.js';
 import { DOWNGRADE_TO_V62_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -38,7 +38,7 @@ async function v62() {
 }
 
 it('pins the step: v63 is the effect-producer index (S7 v64 is current)', () => {
-  expect(EFFECT_PRODUCER_LEDGER_VERSION).toBe(63); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
+  expect(EFFECT_PRODUCER_LEDGER_VERSION).toBe(63); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
 });
 it('backs up v62 and adds only the index; the older intent stays byte for byte and reads without producer', async () => {
   const f = await v62();

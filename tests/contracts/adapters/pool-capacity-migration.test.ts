@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, POOL_CAPACITY_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V46_LEDGER_SQL, PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 const roots: string[] = [];
@@ -15,7 +15,7 @@ async function fixture() {
   db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run('p', 'original-policy'); return { path, backups, db };
 }
 it('upgrades v46 through v47 with a backup, preserving all original pool bytes; readers never migrate and newer schemas refuse', async () => {
-  expect(PREVIOUS_LEDGER_VERSION).toBe(50); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(POOL_CAPACITY_LEDGER_VERSION).toBe(47);
+  expect(PREVIOUS_LEDGER_VERSION).toBe(50); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION); expect(POOL_CAPACITY_LEDGER_VERSION).toBe(47);
   const f = await fixture(); f.db.close(); expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgraded = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-03T09:00:00Z')); expect(upgraded).toMatchObject({ from: 46, to: CURRENT_LEDGER_VERSION });
   expect((await stat(upgraded!.backupPath)).isFile()).toBe(true);
