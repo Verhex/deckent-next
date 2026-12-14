@@ -233,7 +233,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
             await preparation.enter('dispatch');
             const dependencyContext = [start.dependencyContext?.text, packageContext].filter(value => value !== undefined).join('\n\n');
             const prepared = await prepareNativeCliWorker({
-              profile: selected, request, ports: nativePorts!, custody: nativeWorkerCustodyFile(request),
+              profile: selected, request, ports: nativePorts!, stallRecovery: !!run!.execution.tasks.find(row => row.taskId === identity.taskId)?.stall, custody: nativeWorkerCustodyFile(request),
               onEvents: batch => nativeEvents!.accept(batch),
               ...(config.resourceObservation.enabled ? { resourceObservation: { intervalMs: config.resourceObservation.attemptSampleIntervalMs, timeoutMs: config.resourceObservation.timeoutMs,
                 toolFirstSampleMs: config.resourceObservation.toolFirstSampleMs, maxReadBytes: config.resourceObservation.maxReadBytes, maxConcurrentReads: config.resourceObservation.maxConcurrentReads,

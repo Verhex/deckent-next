@@ -1,6 +1,8 @@
 import { withRecordedToolError, errorCallArgs } from '../../fixtures/native-headless/recorded-error.js';
 import { expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, rmdir, writeFile, readdir, readFile, lstat, unlink } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { createNativeToolBridge } from '#adapters/core/native-tool-bridge/index.js';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -13,7 +15,7 @@ import { ErrorRegistry, processStartedAtMs, snapshotKnownSecrets } from '#platfo
 import { validateDockerTaskProfile } from '#adapters/core/docker-supervisor/index.js';
 import { nativeCliAgent, nativeWorkerPolicy, workerLogin, stopLogin, reopenLogin } from '#adapters/core/native-cli-registry/index.js';
 import { nativeAgentFlagSetDigest } from '#adapters/core/native-cli-headless/index.js';
-import { finalReportTextInstruction, nativeProjectionDispatch, reportLanguageInstruction } from '#adapters/core/native-connection/index.js';
+import { openNativeEgressGateway, finalReportTextInstruction, nativeProjectionDispatch, reportLanguageInstruction } from '#adapters/core/native-connection/index.js';
 import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNativeCliWorker, prepareNativeCliWorker,
   validateNativeCliWorkerSupervisorProfile, nativeCliWorkerFence, recordedNativeCliWorkerSupervisor, nativeWorkerCustodyFile, createNativeWorkerEvents,
   createNativeCliWorkerDriver, executionTask, executionTaskSilenceDeadline, executionTaskHiddenPaths, type NativeCliWorkerTransport,
@@ -337,6 +339,15 @@ it('K17: K1 effects-settled closure and separate confirmed CLI termination can f
   const f = fixture(); f.tools.cancel = async () => ({ ...closure, kind: 'cancelled', termination: 'unverified' });
   const p = await prepared(f); expect(await p.supervisor.execute(request)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } });
   expect(sandboxObservationSchema.parse(await p.supervisor.observe(request)).result.kind).toBe('exited'); await p.supervisor.release(request);
+  for (const effects of ['settled', 'unknown'] as const) {
+    const runtime = fixture();
+    runtime.run.mockResolvedValue({ termination: 'confirmed', status: 'failed', text: '', refusal: 'NATIVE_AGENT_LOGIN_REQUIRED' });
+    runtime.tools.cancel = async () => ({ ...closure, kind: 'cancelled', effects });
+    const owner = await prepared(runtime);
+    expect((await owner.supervisor.execute(request)).result.kind).toBe(effects === 'settled' ? 'exited' : 'unknown');
+    if (effects === 'settled') { await owner.supervisor.release(request); expect(runtime.release).toHaveBeenCalledOnce(); }
+    else await expect(owner.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL');
+  }
   const refused = fixture(); refused.run.mockResolvedValue({ termination: 'confirmed', status: 'failed', text: '', refusal: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' });
   const q = await prepared(refused);
   expect(await q.supervisor.execute(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_AGENT_PLUGIN_UNEXPECTED' } });
@@ -466,7 +477,134 @@ it('K17: Claude worker transport preserves task limits and private files through
     await expect(driver.run(f.bridge, new AbortController().signal)).rejects.toThrow('NATIVE_CLI_WORKER_UNAVAILABLE');
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });
+async function checkReadWatch(scenario: 'race' | 'lost' | 'parallel' | 'write' | 'approval' | 'answered' | 'timeout' | 'received') {
+  const f = await transportFixture('codex-jsonl'), events: WorkerEvent[] = [];
+  const started = Promise.withResolvers<void>(), allow = Promise.withResolvers<void>();
+  const cards: string[] = [], done = Promise.withResolvers<void>(), ready = Promise.withResolvers<ToolSessionPort>();
+  const offered = { ...session, approvalTtlMs: 600_000, readToolTimeoutMs: 120_000,
+    tools: [...session.tools, { ...session.tools[0]!, name: 'write_file', toolClass: 'edit' as const }] };
+  const serial = scenario === 'approval' || scenario === 'timeout';
+  const turn = serial && runAgentTurn({ messages: [], tools: offered.tools, nativeSession: offered, signal: new AbortController().signal, emit() {} }, {
+    async invokeRound() { throw Error('unexpected round'); }, now: Date.now, describe: () => null,
+    async invokeAgent({ session: port }, _delta, signal) {
+      const first = scenario === 'approval' && port.propose({ id: 'write', name: 'write_file', argumentsJson: '{}' },
+        { kind: 'codex-mcp', deckentCallId: 'write', itemId: 'write', callId: 'write' }, signal);
+      ready.resolve(port); await done.promise; await first;
+      return { status: 'responded', content: 'done', reasoning: '', toolCalls: [], finish: 'stop', usage: null };
+    },
+    async authorize() { return scenario === 'approval' ? 'require-approval' : 'allow'; },
+    async requestApproval({ tool }) { cards.push(tool.name); if (tool.name === 'write_file') await allow.promise; return 'allow'; },
+    async execute(_tool, _args, signal) {
+      if (scenario === 'timeout') {
+        started.resolve();
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+        allow.resolve();
+      }
+      return { status: 'ok', text: 'workspace result' };
+    },
+  });
+  const port = serial ? await ready.promise : f.input.tools;
+  const tools: ToolSessionPort = { ...port, session: offered, async propose(...args) {
+    if (scenario !== 'timeout') started.resolve();
+    if (scenario === 'answered') await allow.promise;
+    return port.propose(...args);
+  } };
+  const driver = createNativeCliWorkerDriver({ ...f.input, tools, deadlineMs: 1_200_000, onEvents: batch => events.push(...batch) }, f.transport, new AbortController().signal);
+  const stops = scenario === 'race' || scenario === 'lost' || scenario === 'received' || scenario === 'parallel';
+  const completes = scenario === 'answered' || scenario === 'approval' || scenario === 'timeout';
+  const name = scenario === 'write' ? 'write_file' : 'read_file';
+  const entry = nativeCliAgent('codex-jsonl')!;
+  const bridge = await createNativeToolBridge({ port: driver.tools, bridge: entry.bridge, limits: f.host.ports.bridgeLimits, correlationKind: 'codex-mcp' });
+  const gateway = await openNativeEgressGateway({ provider: entry.id, directory: f.stateDir, mcp: bridge });
+  const post = (id: number, method: string, params: unknown, sessionId?: string) => new Promise<{ sessionId?: string; text: string }>((resolve, reject) => {
+    const req = httpRequest({ socketPath: gateway.socketPath, path: bridge.url, method: 'POST', agent: false,
+      headers: { host: bridge.sentinelHost, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+        [entry.bridge.tokenHeaderName]: bridge.tokenHeader, ...(sessionId ? { 'mcp-session-id': sessionId } : {}) } }, response => {
+      let text = ''; response.on('data', chunk => { text += String(chunk); }); response.on('error', reject);
+      response.on('end', () => resolve({ sessionId: String(response.headers['mcp-session-id']), text }));
+    });
+    req.on('error', reject); req.end(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+  });
+  f.isolated.mockImplementationOnce(async (cli, _spawn, _bounds, signal, line) => {
+    const init = await post(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    try {
+      const send = (value: unknown) => expect(line(JSON.stringify(value))).not.toBe('stop');
+      send({ type: 'thread.started', thread_id: 'fixture' }); send({ type: 'turn.started' });
+      const item = { type: 'mcp_tool_call', id: 'item_1', tool: name, server: cli.bridge.serverName, arguments: {} };
+      send({ type: 'item.started', item: { ...item, status: 'in_progress' } });
+      if (completes || scenario === 'received') {
+        if (scenario === 'answered') vi.advanceTimersByTime(6_000);
+        const pending = post(2, 'tools/call', { name, arguments: {}, _meta: { callId: 'wire', itemId: 'fc' } }, init.sessionId);
+        if (scenario === 'answered') {
+          await started.promise; vi.advanceTimersByTime(119_000);
+          expect.soft(signal.aborted, 'Y4').toBe(false); allow.resolve();
+        }
+        if (scenario === 'approval') {
+          await started.promise;
+          expect(cards).toEqual(['write_file']);
+          vi.advanceTimersByTime(150_000);
+          expect(signal.aborted).toBe(false);
+          expect(events.some(event => event.kind === 'bridge.call' && event.phase === 'settled')).toBe(false);
+          allow.resolve();
+        }
+        if (scenario === 'timeout') {
+          await started.promise;
+          vi.advanceTimersByTime(119_999);
+          expect(events.some(event => event.kind === 'bridge.call' && event.phase === 'settled')).toBe(false);
+          vi.advanceTimersByTime(1);
+        }
+        const data = (await pending).text.split('\n').find(row => row.startsWith('data: ') && row.includes('"result"'))!;
+        const result = JSON.parse(data.slice(6)).result;
+        if (scenario === 'approval') expect(cards).toEqual(['write_file', 'read_file']);
+        if (scenario === 'timeout') await allow.promise;
+        if (scenario === 'timeout') expect(result.content[0].text).toContain('NATIVE_BRIDGE_READ_TIMEOUT');
+        if (scenario !== 'received')
+          send({ type: 'item.completed', item: { ...item, status: scenario === 'timeout' ? 'failed' : 'completed', error: null, result } });
+      }
+      if (scenario === 'parallel') {
+        send({ type: 'item.started', item: { ...item, id: 'item_2', arguments: { path: 'other' }, status: 'in_progress' } });
+        await post(3, 'tools/call', { name, arguments: { path: 'other' }, _meta: { callId: 'other', itemId: 'other' } }, init.sessionId);
+      }
+      vi.advanceTimersByTime(124_999);
+      expect(signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.aborted).toBe(stops);
+      if (scenario === 'race') expect(line(JSON.stringify({ type: 'item.completed', item: { ...item, server: 'foreign', status: 'failed', error: {}, result: null } }))).toBe('stop');
+      expect(events.some(event => event.kind === 'tool.call' && event.toolId === 'item_1')).toBe(true);
+      if (completes) {
+        send({ type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'after read' } });
+        send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 } });
+      }
+      return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: completes ? 'exit' : 'cancelled', exitCode: completes ? 0 : null, signal: completes ? null : 'SIGTERM',
+        stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false, durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+    } finally { vi.useRealTimers(); }
+  });
+  try {
+    const result = await driver.run(bridge, new AbortController().signal);
+    if (scenario === 'race') expect(result).toMatchObject({ refusal: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' });
+    else if (stops) {
+      expect(result).toMatchObject({ status: 'cancelled', failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED' });
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'cli.error', reason: 'NATIVE_WORKER_READ_CALL_UNANSWERED received=' + (scenario === 'received') + ' item_1' }));
+      const host = fixture(); host.run.mockResolvedValueOnce(result);
+      const plain = fixture(); plain.run.mockResolvedValueOnce(result);
+      const normal = await prepared(plain);
+      expect(await normal.supervisor.execute(request)).toMatchObject({ interrupted: false, result: { kind: 'exited', exitCode: 1 }, stderr: result.failureCode });
+      await normal.supervisor.release(request);
+      const { supervisor } = await prepared(host, undefined, { stallRecovery: true });
+      expect(await supervisor.execute(request)).toMatchObject({ interrupted: true, interruptCause: 'inactivity', stderr: result.failureCode });
+      await supervisor.release(request);
+      const uncertain = fixture(); uncertain.run.mockResolvedValueOnce(result);
+      vi.mocked(uncertain.tools.cancel).mockResolvedValueOnce({ ...closure, kind: 'cancelled', effects: 'unknown' });
+      const held = await prepared(uncertain);
+      expect((await held.supervisor.execute(request)).result.kind).toBe('unknown');
+      await expect(held.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL');
+    } else if (completes) expect(result).toMatchObject({ status: 'completed', text: 'after read' });
+    else expect(result.failureCode).not.toBe('NATIVE_WORKER_READ_CALL_UNANSWERED');
+  } finally { allow.resolve(); done.resolve(); await turn; await gateway.close(); await driver.close(); await rm(f.stateDir, { recursive: true, force: true }); }
+}
 it('K17: Codex worker uses the real K3 stream guard, token env and no invented turn limit', async () => {
+  for (const scenario of ['race', 'lost', 'parallel', 'write', 'approval', 'answered', 'timeout', 'received'] as const) await checkReadWatch(scenario);
   const f = await transportFixture('codex-jsonl');
   try {
     const driver = createNativeCliWorkerDriver(f.input, f.transport, new AbortController().signal);
@@ -759,7 +897,7 @@ it('K22: first Attempt verifies once, retains F08 only after terminal custody, t
     reference: { providerId: 'fixture', providerVersion: 1, modelId: 'fixture', modelVersion: 1 }, execution };
   const file = nativeWorkerEvidenceFile(state, process.getuid!(), 8192, nativeWorkerEvidenceKey(target));
   f.ports.f08 = () => readNativeWorkerEvidence(file, target);
-  const verification = nativeWorkerVerificationPorts(async () => ({ value: target, file, pollMs: nativeWorkerPolicy.pollMs })).verification;
+  const verification = nativeWorkerVerificationPorts(async () => ({ value: target, file, shared: { waitMs: 500, pollMs: 10 }, pollMs: nativeWorkerPolicy.pollMs })).verification;
   f.ports.verification = verification;
   const busy = () => verification.busy(target.scopeId, binding, execution);
   const scoped = { ...request, workspace: join(root, 'workspace') }, options = { profile: profile(), request: scoped, ports: f.ports, fence: f.fence, custody: nativeWorkerCustodyFile(scoped) };
@@ -790,10 +928,54 @@ it('K22: first Attempt verifies once, retains F08 only after terminal custody, t
     expect(await busy()).toBe(false);
     expect(await file.read()).toMatchObject({ attemptId: scoped.identity.attemptId, verdict: { state: 'verified' } });
     expect(await inspectNativeCliWorker(binding, f.ports)).toEqual({ state: 'ready', execution });
+    const sealed = await file.read();
+    for (const variant of ['timeout', 'early', 'overflow'] as const) {
+      const failed = await transportFixture('codex-jsonl', state);
+      const events: WorkerEvent[] = [];
+      failed.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, _signal, line) => {
+        line(JSON.stringify({ type: 'thread.started', thread_id: 'fixture' }));
+        if (variant !== 'early') line(JSON.stringify({ type: 'turn.started' }));
+        if (variant === 'timeout') {
+          const rows = (await readFile('tests/fixtures/native-agent-a0/codex-timeout/stdout.jsonl', 'utf8')).trim().split('\n');
+          for (const index of [4, 5]) {
+            const row = JSON.parse(rows[index]!);
+            row.item.tool = 'read_file';
+            expect(line(JSON.stringify(row))).toBe(index === 5 ? 'stop' : undefined);
+          }
+        } else {
+          const error = JSON.stringify({ type: 'item.completed', item: { id: 'err', type: 'error', message: 'tool timeout' } });
+          const guards = _entry.headless.guards;
+          if (variant === 'overflow' && 'maxNotices' in guards)
+            for (let i = 0; i < guards.maxNotices; i++) expect(line(error)).not.toBe('stop');
+          expect(line(error)).toBe('stop');
+        }
+        return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: 'stopped', exitCode: 1, signal: null, stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false,
+          durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+      });
+      const driver = createNativeCliWorkerDriver({ ...failed.input, onEvents: batch => events.push(...batch) }, failed.transport, new AbortController().signal);
+      const failure = await driver.run(failed.bridge, new AbortController().signal);
+      await driver.close();
+      expect(failure).toMatchObject({ status: 'failed', failureCode: 'NATIVE_WORKER_ITEM_ERROR' });
+      if (variant !== 'timeout') expect(events).toContainEqual(expect.objectContaining({ kind: 'cli.error', reason: 'tool timeout' }));
+      f.run.mockResolvedValueOnce(failure);
+      const attempt = { ...scoped, identity: { ...scoped.identity, attemptId: variant } };
+      const interrupted = await prepareNativeCliWorker({ ...options, request: attempt });
+      if (interrupted.state !== 'ready') throw Error('not-ready');
+      expect(await interrupted.supervisor.execute(attempt)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, stderr: 'NATIVE_WORKER_ITEM_ERROR' });
+      await interrupted.supervisor.release(attempt);
+      expect(await file.read()).toEqual(sealed);
+    }
     const secondRequest = { ...scoped, identity: { ...scoped.identity, attemptId: 'second' } };
     const second = await prepareNativeCliWorker({ ...options, request: secondRequest }); if (second.state !== 'ready') throw Error('not-ready');
     expect(await second.supervisor.execute(secondRequest)).toMatchObject({ result: { kind: 'exited', exitCode: 0 } }); await second.supervisor.release(secondRequest);
-    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(f.run).toHaveBeenCalledTimes(5);
+    const refused = { ...scoped, identity: { ...scoped.identity, attemptId: 'init' } };
+    f.run.mockResolvedValueOnce(nativeWorkerProcessResult({ reason: 'stopped', limit: null, stdoutTruncated: false, stderrTruncated: false },
+      false, false, { kind: 'refused', reason: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', field: 'init' }));
+    const bad = await prepareNativeCliWorker({ ...options, request: refused });
+    if (bad.state !== 'ready') throw Error('not-ready');
+    await bad.supervisor.execute(refused); await bad.supervisor.release(refused);
+    expect(await file.read()).toMatchObject({ verdict: { state: 'refused', reason: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' } });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

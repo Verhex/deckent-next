@@ -1,9 +1,10 @@
 import { executionRegistrySchema } from '#domain/index.js';
-import { inspectWorkerReadiness, composeModelRolePolicy, connectedModelProfile, nativeWorkerModels } from '#engine/index.js';
-import { compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
+import { nativeWorkerEvidenceKey, NativeWorkerVerificationError, readNativeWorkerEvidence } from '#capabilities/index.js';
+import { inspectWorkerReadiness, configuredInvocationProfiles, modelInvocationProfileDigest, composeModelRolePolicy, connectedModelProfile, nativeWorkerModels } from '#engine/index.js';
+import { nativeCliAgent, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
+import { nativeCliUpdateCommand, isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
 
 /** Observation only: no model activation, worker, reservation or provider call. */
 export async function inspectConfiguredWorkerReadiness(root: string, scopeId: string, options: ConfigLoadOptions, targetKind: string) {
@@ -29,8 +30,26 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
             cli: ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', examined.channelId, '--model', examined.modelId, '--executable', found.definition.executable,
               '--config-dir', found.definition.configDir, '--delegate', ['ai', 'system'].filter(value => value === 'ai' || classes.includes(value)).join(',')] };
         }
-        return await inspectNativeStateCustody(connection.definition, options.env) === 'outside-installation'
-          ? { ready: false, code: 'HEADLESS_STATE_OUTSIDE_INSTALLATION', cli: ['deckent', 'models', 'login', '--connection', model.channelId] } : true;
+        const custody = await inspectNativeStateCustody(connection.definition, options.env);
+        if (custody === 'outside-installation')
+          return { ready: false, code: 'HEADLESS_STATE_OUTSIDE_INSTALLATION', cli: ['deckent', 'models', 'login', '--connection', model.channelId] };
+        if (custody !== 'inside-installation') return true;
+        // Display may read an aged observation of the same executable. Admission still requires fresh preflight.
+        const profile = configuredInvocationProfiles(config).find(row => row.scopeId === scopeId && modelInvocationProfileDigest(row) === connection.profileDigest);
+        const entry = nativeCliAgent(binding.data.protocolFamily);
+        if (!profile || !entry) return false;
+        const execution = await readWorkerExecutionForDisplay(profile);
+        if (!execution) return true;
+        const target = { scopeId, reference: profile.reference, connectionId: binding.data.connectionId, execution };
+        const file = nativeWorkerEvidenceFile(connection.definition.stateDir, connection.definition.ownerUid, entry.headless.limits.preflightOutputBytes, nativeWorkerEvidenceKey(target));
+        try { await readNativeWorkerEvidence(file, target); }
+        catch (error) {
+          if (!(error instanceof NativeWorkerVerificationError) || error.code === 'NATIVE_WORKER_F08_INVALID') throw error;
+          const cli = nativeCliUpdateCommand(entry.id);
+          if (!cli) throw error;
+          return { ready: false, code: error.code, cli };
+        }
+        return true;
       }, targetKind);
   } finally { reader.close(); }
 }

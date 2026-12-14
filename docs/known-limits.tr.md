@@ -214,9 +214,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
   kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
   adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
-- **Aynı turda ikinci bir Codex bildirimi işi yine bekletir (beta.2.2).** Önkoşul: bir Codex işçisinin turu başladıktan sonra iki ölümcül
-  olmayan `error` öğesi gelir. İlki kabul edilir (kestiği çağrı beklemede kalır; `unmapped item:error` olarak sayılır); ikincisi her
-  beklenmeyen öğe gibi reddedilir. *Etki:* iş `progression-failed` ile bekletilir. Bir çağrı beklemedeyse başlatılmış denemenin sonucu
+- **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
+  Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
+  aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.
+  Araç veya eklenti doğrulamasında ret aynı bağlantı ve CLI sürümü için geçerlidir. Eski kayıtlar nedeni ayırt etmez.
+  Aynı programa ait gözlem varsa `deckent doctor` ve ilk kurulum bu reddi gösterir. `codex update` komutunu çalıştırın.
+  Yeni sürümde ilk işçi araçları yeniden doğrular. Aynı sürümü yeniden kurmak reddi kaldırmaz.
+  Bir etki belirsiz kaldıysa başlatılmış denemenin sonucu
   bilinmez ve o projenin defterinde havuz yerini tutar; diğer projelerin havuzları etkilenmez. `run inspect`, `deckent doctor`, durum satırı
   ve konuşma sonucun bilinmediğini ve yerin tutulduğunu söyler. *Çözüm (246a):* kişinin `deckent run cancel --scope <kapsam> --id <iş>`
   komutu, deckent işçinin bittiğini kanıtladığında yeri boşaltır: işçinin ortamı kendi PID ad alanında çalışır ve başlatıcısı (başlarken
@@ -1000,20 +1004,28 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   bağımlılık bağlaması olan şablonda); mevcut görev türü şablonunu korur (komutu o tür için yeniden çalıştırmak
   `CODING_TEMPLATE_KIND_CONFLICT` ile reddedilir), bu yüzden ona bugün gereksinim eklemek `deckent config set` ile `admission.registry`
   düzenlemek demektir. doctor ortam yüzünden park edilen çalışmaları henüz listelemez; `monitor` ve `run inspect` gösterir.
-- **Sessiz bir işçi durdurulur ve bir kez yeniden denenir, ama yalnız bazı görevler izlenir.** 1.0.0-alpha.47'den beri sessizlik sınırı
-  boyunca (varsayılan 1 saat, `runRuntime.stallRecovery.stopAfterMs`; 3 dakikada uyarı) hiçbir olay ve model trafiği göndermeyen bir
-  native abonelik işçisi durdurulur. Etkileri yalnız kendi çalışma alanında kalan bir görev yeni bir deneme ile bir kez yeniden
-  denenir; diğer görevler eskisi gibi insan kararını bekler. Sınır yalnız profilin süre sınırından (deadline) önce durdurabiliyorsa
-  uygulanır: profil süre sınırı bu sınırdan kısa olan bir görev (1 saatlik varsayılanla bir saatin altındaki her süre sınırı)
-  izlenmez, sessizlik uyarısı almaz ve yalnız süre sınırıyla sınırlanır. alpha.47'den önce oluşturulan çalışmalar ve native gateway'i
-  olmayan işçiler de yalnız süre sınırıyla sınırlanır. Sessiz bir işçi durdurulana kadar yürütme yuvasını tutar; takılmış bir işçi bir
-  yuvayı sınır süresi boyunca tutabilir. İzlemedeki `worker-silent` uyarısı işçi olaylarını görür, model trafiğini görmez; bu yüzden
-  işçi hâlâ çalışırken uyarabilir. İşçinin içindeki tek bir uzun araç çağrısı (build, test koşusu ya da kilit beklemesi) sürdüğü
-  boyunca olay ve model trafiği göndermez, bu yüzden sessizlik sayılır: sınırdan uzun bir çağrı durdurulur, tekrarı görevi
-  `worker-stalled` ile başarısız kılar. Durdurulan denemenin çalışma alanı kopyası tutulur. *Geçici çözüm:*
-  `runRuntime.stallRecovery.stopAfterMs` değerini (ya da iş sınıfının `inactivity` değerini) en uzun araç çağrınızın üstünde tutun;
-  süre sınırı önce geliyorsa ve sessiz işçilerin daha erken durdurulmasını istiyorsanız bu değeri düşürün ya da profilin süre
-  sınırını artırın.
+- **Sessiz işçiler ve bekleyen okumalar.** Yeni çalışmalarda işçi etkinliği izlenebiliyorsa izleme ekranı varsayılan
+  olarak üç dakika olay gelmediğinde uyarır. Bu ekran model trafiğini göremez. Bekçi her yaşam sinyalinde etkinliği
+  denetler. Kurulumun durdurma eşiği (`runRuntime.stallRecovery.stopAfterMs`, varsayılan bir saat) profilin son tarihine
+  ulaşır veya onu aşarsa en fazla bir uyarı aralığı kadar pay bırakılır. Süresi 20 dakika olan profilde 17 dakikalık
+  sessizlik durdurma eşiğidir. İşçi yeniden etkinleşse de son tarih geçerlidir. İki eşiğe yer kalmayan kısa görevlerde
+  ve etkinliği izlenemeyen işçilerde yalnız son tarih uygulanır. İş sınıfında açıkça belirtilen eşikler süreye sığmalıdır.
+  Uzun komutlar ve onay beklemeleri sessiz görünebilir. Olay kaydını ve bekleyen onayları inceleyin. Mevcut kurtarma
+  kuralları yalnız etkileri güvenle tekrarlanabilen görevlerde varsayılan olarak bir yeniden denemeye izin verir.
+  Başarısız bir görevi yeniden başlatmadan önce belirsiz etkileri kontrol edin. Durdurulan denemenin çalışma alanı korunur.
+- **Yerel işçinin araç çağrıları.** Köprü, onaysız `read_file`, `list_dir`, `grep` ve `glob` çağrılarını en fazla
+  `runRuntime.readToolTimeoutMs` kadar bekler (varsayılan 120000 ms). Onay istendiğinde onay süresi korunur.
+  Kısa süre, kuyruk sırası geldikten ve politika ile hazırlık denetimleri onay gerekmediğini belirledikten sonra başlar.
+  Codex salt okunur oturumlarda da MCP sunucusu başına tek süre kullanır (onay süresi, varsayılan 600 saniye).
+  Bu süre köprü isteği almadan önce başlar ve uzun kuyruklarda veya onay beklerken dolabilir.
+  İşçi kısa süreye iletim için beş saniye ekler. Köprüye hiç ulaşmayan istek için bu toplam süre akıştaki başlangıçtan
+  sayılır. Sonuç gelmezse mevcut sessizlik kurtarma yolu işçiyi durdurur. Görevde dondurulmuş takılma politikası
+  yoksa deneme olağan biçimde başarısız olur. Deneme dökümünde `NATIVE_WORKER_READ_CALL_UNANSWERED` ile birlikte akış öğesinin kimliği
+  ve köprüde eşleşen bir alım görülüp görülmediği (`received=true` veya `received=false`) yer alır. Boyutu sınırlı işçi
+  günlüğü, kabul edilen çağrının kimliğiyle alınma (`received`), işleyiciye verilme (`started`) ve sonuçlanma
+  (`settled`) aşamalarını, MCP istek ve ret sayılarını ve hassas değerleri maskelenmiş komut satırı hatalarını kaydeder.
+  Zaman aşımı yalnız köprünün beklemesini sonlandırır. Çağrının hiç ulaşmadığı sonucuna varmadan önce kayıptaki
+  olayları kontrol edin. Bu kayıtlar teslimi veya iş işleminin sonucunu kanıtlamaz.
 - **Hedef kuyruğu kullanılabilir, beta kabulü açık.** Kuyruk 1.0.0-alpha.43 ile yayımlandı. Kayıtlı Git hedefi, özel birleşik aday doğrulaması, ayrı
   yayın/benimseme parti kartları ve ayrı onaylı geri alma bağlandı. Servis protocol v31 ve güncel defter (v75; kuyruk
   defter v57–v59 ve protocol v29 ile geldi) yeniden build edilmiş binary ve switch öncesi doğrulanmış defter yedeği gerektirir. Gerçek

@@ -35,7 +35,7 @@ function setupAuthority(plan: SetupPlan) {
 export function setupMessage(key: string, params: Readonly<Record<string, string | number>>, locale: Locale): string {
   if (key === 'headless.governedUse.blocked' || key === 'setup.work.governedUseBlocked') { const { text, next } = headlessGovernedUseText(locale, String(params['connection'])); return `${text} ${next}`; }
   if (key === 'setup.work.firstWorkerPool') return t('doctor.firstWorker.pool', {}, locale);
-  return key === 'setup.work.workerMissing' ? workerReadinessText(String(params['code']), locale) : messageText(key, locale, params) ?? key;
+  return key === 'setup.work.workerMissing' ? workerReadinessText(String(params['code']), locale, String(params['cli'] ?? '')) : messageText(key, locale, params) ?? key;
 }
 const STATE_LABELS: Readonly<Record<SetupStageState, (locale: Locale) => string>> = Object.freeze({ done: l => t('setup.state.done', {}, l),
   ready: l => t('setup.state.ready', {}, l), 'needs-answer': l => t('setup.state.needsAnswer', {}, l), blocked: l => t('setup.state.blocked', {}, l),

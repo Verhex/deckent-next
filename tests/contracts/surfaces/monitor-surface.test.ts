@@ -69,7 +69,7 @@ describe('monitor text snapshot', () => {
     const labels: Record<MonitorBlockerCode, string> = { parked: 'Run parked; human decision or timeout', 'awaiting-decision': 'awaiting human decision',
       'waiting-resource-slot': 'waiting for a resource slot',
       'waiting-execution-slot': 'waiting for an execution slot', 'waiting-scope-conflict': 'waiting: another task is changing the same resource',
-      'worker-silent': 'worker silent (no events)', none: 'progressing normally', 'waiting-pool-slot': 'waiting for a pool slot', 'pool-held': 'pool on hold',
+      'worker-silent': 'No worker events. Check pending approvals.', none: 'progressing normally', 'waiting-pool-slot': 'waiting for a pool slot', 'pool-held': 'pool on hold',
       'waiting-dependency': 'waiting for a dependency', 'awaiting-approval': 'awaiting approval', 'worker-running': 'worker running',
       'worker-stale-heartbeat': 'worker silent (stale heartbeat)', 'worker-exited-unevaluated': 'worker exited, not evaluated',
       'evaluation-not-ready': 'evaluation not ready', 'evaluation-unknown': 'evaluation result unknown', 'unresolved-effect': 'effect outcome uncertain',

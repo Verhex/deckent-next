@@ -25,9 +25,9 @@ export const firstJobTitle = (step: FirstJobStep, locale: Locale) => messageText
 export const onboardingNext = (step: string, locale: Locale) => t('doctor.firstJob.next', { step }, locale);
 
 /** Setup and doctor share the same catalog diagnosis; the typed code remains secondary. */
-export function workerReadinessText(code: string, locale: Locale): string {
+export function workerReadinessText(code: string, locale: Locale, cli = ''): string {
   if (code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION') return headlessGovernedUseText(locale).text;
-  const reason = messageText(`setup.work.workerReason.${code}`, locale, {}) ?? t('setup.work.workerReason.unknown', {}, locale);
+  const reason = messageText(`setup.work.workerReason.${code}`, locale, { cli }) ?? t('setup.work.workerReason.unknown', {}, locale);
   return t('setup.work.workerMissing', { code, reason }, locale);
 }
 

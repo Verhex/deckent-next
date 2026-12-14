@@ -49,7 +49,7 @@ describe('A63-K10 A0 wire through K0 public seams', () => {
     expect(items.some(item => item['type'] === 'error')).toBe(true);
     for (const item of items) expect(nativeAgentItemReason(agent, item)).toBeNull();
     const notice = items.find(item => item['type'] === 'error')!;
-    expect(nativeAgentItemReason(agent, { ...notice, message: notice['message'] + ' foreign' })).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED');
+    expect(nativeAgentItemReason(agent, { ...notice, message: notice['message'] + ' foreign' })).toBe('NATIVE_WORKER_ITEM_ERROR');
     expect(nativeAgentItemReason(agent, { type: 'command_execution', command: 'fixture-native-escape' })).toBe('NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED');
   });
 

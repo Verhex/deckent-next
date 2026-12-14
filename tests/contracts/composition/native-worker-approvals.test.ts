@@ -27,7 +27,7 @@ it('K23 measures real worker cards in disposable customer and self-source Attemp
     const owner = adapters.readLocalOsIdentity(), { firstRunPolicyTemplate } = await import('#domain/index.js'), { FIRST_RUN_TOOL_NAMES } = await import('#engine/index.js');
     const template = firstRunPolicyTemplate({ scopeId: 's', principal: { issuer: owner.issuer, subject: owner.subject }, ...FIRST_RUN_TOOL_NAMES });
     await writeFile(join(f.data, 'policy.json'), JSON.stringify(template.policy), { mode: 0o600 }); await writeFile(join(f.data, 'bindings.json'), JSON.stringify(template.bindings), { mode: 0o600 }); clearConfigCache();
-    vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile: c.profile } as never);
+    const recheck = vi.spyOn(runs, 'recheckNativeWorkerUse').mockResolvedValue({ profile: c.profile } as never);
     const source = vi.spyOn(adapters, 'isSelfSourceProject');
     const sqlite = (await loadComposedConfig(f.project, projectOptions)).storage.sqlite;
     const rows: unknown[] = [];
@@ -40,6 +40,8 @@ it('K23 measures real worker cards in disposable customer and self-source Attemp
       port = await adapters.withMcpPrincipal(() => createConfiguredNativeCliWorkerRuntime(f.project, projectOptions)!.openTools({ protocolVersion: 1,
         identity: { scopeId: 's', runId: 'r', taskId: selfSource ? 'self' : 'customer', attemptId: 'a', generation: 1, layoutRevision: 'l' }, workspace: attempt, argv: [] },
       {} as adapters.NativeCliWorkerBinding, new AbortController().signal, {}));
+      expect(port.session.readToolTimeoutMs).toBe(120_000);
+      expect(port.session.tools.filter(t => t.toolClass === 'read').map(t => t.name).sort()).toEqual(['glob', 'grep', 'list_dir', 'read_file']);
       for (const [group, name, args] of [
         ['read', 'read_file', { path: 'note.txt' }],
         ['write', 'write_file', { path: 'src/result.ts', content: 'worker-result' }],
@@ -65,6 +67,16 @@ it('K23 measures real worker cards in disposable customer and self-source Attemp
         if (group === 'floor') expect(settled.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('denied-by-policy') });
         if (group === 'write' && selfSource) expect(facts?.risk).toEqual({ source: 'cell', cell: 'edit-self-source' });
       }
+      const blocked = Promise.withResolvers<Awaited<ReturnType<typeof runs.recheckNativeWorkerUse>>>(), entered = Promise.withResolvers<void>();
+      recheck.mockImplementationOnce(() => { entered.resolve(); return blocked.promise; });
+      const stopRead = new AbortController(), id = 'blocked-read';
+      const pending = adapters.withMcpPrincipal(() => port!.propose({ id, name: 'read_file', argumentsJson: '{"path":"other.txt"}' },
+        { kind: 'claude-tool-use', toolUseId: id, deckentCallId: id }, stopRead.signal));
+      await entered.promise;
+      stopRead.abort();
+      try {
+        expect(await Promise.race([pending.then(value => value.outcome.status), new Promise(resolve => setTimeout(() => resolve('blocked'), 500))])).toBe('error');
+      } finally { blocked.resolve({ profile: c.profile } as never); }
       await adapters.withMcpPrincipal(() => port!.cancel()); port = undefined;
     }
     console.log('K23-MEASUREMENT ' + JSON.stringify(rows)); expect(f.posts).toBe(0);

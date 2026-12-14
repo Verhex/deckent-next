@@ -219,7 +219,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   if (f.budgetPeriodText) rows.push(row('work', 'work.budgetPeriod', f.providerSpending?.checkpoint ? 'ok' : 'warning', f.budgetPeriodText, f.providerSpending?.checkpoint ? undefined : scoped('deckent models create-budget --usd <amount>', f)));
   const first = firstJobSteps(firstJobStages({ execution: f.firstJob?.execution ?? true, registry: f.firstJob?.registry ?? f.poolStatus !== 'unconfigured', pool: false }, f.scopeId))[0];
   rows.push(f.poolStatus === 'unconfigured' && f.codingRepository && f.codingRepository.state !== 'done' ? row('work', 'work.pool', f.codingRepository.state === 'skipped' ? 'ok' : 'untested', messageText(f.codingRepository.reason.code, l, f.codingRepository.reason.params) ?? f.codingRepository.reason.code)
-    : f.poolStatus === 'ready' && f.workerReadiness?.ready === false ? { ...row('work', 'work.pool', 'warning', workerReadinessText(f.workerReadiness.code, l), workerReadinessNext(f.workerReadiness, l)), needsAttention: true }
+    : f.poolStatus === 'ready' && f.workerReadiness?.ready === false ? { ...row('work', 'work.pool', 'warning', workerReadinessText(f.workerReadiness.code, l, f.workerReadiness.cli[0]), workerReadinessNext(f.workerReadiness, l)), needsAttention: true }
     : f.poolStatus === 'ready' && f.workerReadiness === null ? { ...row('work', 'work.pool', 'untested', t('setup.work.workerUnknown', {}, l), 'deckent doctor'), needsAttention: true }
     : f.poolStatus === 'ready' ? row('work', 'work.pool', 'ok', t('doctor.check.pool.ok', {}, l))
     : (f.poolStatus === 'unconfigured' || f.poolStatus === 'missing') && first ? row('work', 'work.pool', 'warning',
@@ -228,7 +228,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   // BeUser D-05: a Run the crash-loop breaker or the bounded failure path parked waits for the person; DISPATCH_PREPARATION_ABORTED means the
   // runtime service stopped repeatedly while starting its work. Each names the inspect step; resume follows once the cause is fixed.
   for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {
-    const run = runId.slice(0, 12), diagnosis = readFailureReasonText(code, l);
+    const run = runId, diagnosis = readFailureReasonText(code, l);
     // 246a: an attempt whose outcome is unknown keeps the pool slot until the person's cancel proves its worker ended; the row names that step.
     if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), `${scoped('deckent run cancel', f)} --id ${run}`)); continue; }
     const text = code === 'DISPATCH_PREPARATION_ABORTED' ? t('doctor.check.run.crashLoop', { run, code }, l)
@@ -240,7 +240,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   else if (f.chatTools === 'unverified' && f.chatToolsVerifiedAtMs !== undefined) rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.earlier', { time: clockText(f.chatToolsVerifiedAtMs) }, l)));
   else if (f.chatTools === 'unverified') rows.push(row('tools', 'tools.chat', 'untested', t('doctor.check.chatTools.unverified', {}, l), 'deckent'));
   else if (f.chatTools === 'none') rows.push(row('tools', 'tools.chat', 'warning', t('doctor.check.chatTools.none', {}, l), '/do in deckent'));
-  for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId.slice(0, 12) }, l), `${scoped('deckent run inspect', f)} --id ${runId.slice(0, 12)}`));
+  for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${runId}`));
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);
@@ -411,7 +411,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
   const docker = f.firstWorkerImage ? checks.find(check => check.id === 'work.docker') : undefined;
   const image = f.firstWorkerImage === 'configured' ? checks.find(check => check.id === 'work.workerImage') : undefined;
   const firstRow = (state: DoctorCheckState, text: string, next?: string) => row('work', 'work.firstWorker', state, text, next);
-  const workerRow = worker?.ready === false ? firstRow('warning', workerReadinessText(worker.code, locale), workerReadinessNext(worker, locale)) : null;
+  const workerRow = worker?.ready === false ? firstRow('warning', workerReadinessText(worker.code, locale, worker.cli[0]), workerReadinessNext(worker, locale)) : null;
   const blocked = (reason: string, next?: string) => firstRow('warning', t('doctor.firstWorker.blocked', { reason }, locale), next);
   const unknown = (next?: string) => firstRow('untested', t('doctor.firstWorker.unmeasured', {}, locale), next ?? 'deckent doctor');
   const poolStatus = scoped('deckent pool status', f);
@@ -424,8 +424,8 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     : f.poolHeld ? blocked(t('monitor.blocker.poolHeld', {}, locale), poolStatus)
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
     : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(f.approvalsWaiting === 1 ? t('doctor.firstWorker.approvalWaitingOne', {}, locale) : t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
-    : f.poolHasRoom === false && f.slotHolders?.length ? blocked(t('doctor.firstWorker.slotHeldBy', { runs: f.slotHolders.map(run => run.slice(0, 8)).join(', ') }, locale),
-      `${scoped('deckent run cancel', f)} --id ${f.slotHolders[0]!.slice(0, 8)}`)
+    : f.poolHasRoom === false && f.slotHolders?.length ? blocked(t('doctor.firstWorker.slotHeldBy', { runs: f.slotHolders.join(', ') }, locale),
+      `${scoped('deckent run cancel', f)} --id ${f.slotHolders[0]!}`)
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
     : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)

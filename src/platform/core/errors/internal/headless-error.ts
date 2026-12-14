@@ -8,7 +8,7 @@ import { ErrorRegistry } from './registry.js';
  * request), NATIVE_WORKER_OUTPUT_LIMIT (the parser bound also counts call arguments). HEADLESS_CREDITS_REQUIRED is written only from a
  * provider's credits-required refusal (worker result, Brain planning), and its sentence names the recorded request. */
 const FAILURE_REASON_SENTENCES: ReadonlySet<string> = new Set(['NATIVE_CLI_WORKER_UNAVAILABLE', 'NATIVE_WORKER_DEADLINE_REACHED',
-  'NATIVE_WORKER_EFFECTS_UNKNOWN', 'NATIVE_WORKER_NOT_STARTED', 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED',
+  'NATIVE_WORKER_EFFECTS_UNKNOWN', 'NATIVE_WORKER_READ_CALL_UNANSWERED', 'NATIVE_WORKER_ITEM_ERROR', 'NATIVE_WORKER_NOT_STARTED', 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED',
   'NATIVE_AGENT_CAPABILITY_UNSEALED', 'NATIVE_WORKER_PREPARATION_BUSY', 'NATIVE_WORKER_VERIFICATION_WAIT', 'NATIVE_WORKER_RESERVATION_EXPIRED', 'HEADLESS_CREDITS_REQUIRED']);
 /** A recorded failure identifier in words: an encoded diagnostic; an allowlisted code's sentence; any other registered code as the recorded code
  * whose cause was not determined; undefined for an unregistered value. */
@@ -16,6 +16,30 @@ export function readFailureReasonText(value: string, locale: Locale): string | u
   const encoded = readHeadlessDiagnosticIdentifier(value, locale);
   if (encoded || !ErrorRegistry.has(value)) return encoded;
   return ErrorRegistry.get(FAILURE_REASON_SENTENCES.has(value) ? value : 'TERMINAL_CHAT_RECORDED_FAILURE', locale, { code: value })!.message;
+}
+
+export function workerDiagnosticText(event: { kind: 'bridge.gateway'; requests: number; refused: number }
+  | { kind: 'bridge.call'; name: string; callId: string; phase: string; outcome?: string | undefined; durationMs?: number | undefined }
+  | { kind: 'cli.error'; reason: string }, locale: Locale): string {
+  const label = (key: string) => {
+    switch (key) {
+      case 'received': return t('cli.task.transcript.bridge.received', {}, locale);
+      case 'started': return t('cli.task.transcript.bridge.started', {}, locale);
+      case 'settled': return t('cli.task.transcript.bridge.settled', {}, locale);
+      case 'ok': return t('cli.task.transcript.bridge.ok', {}, locale);
+      case 'error': return t('cli.task.transcript.bridge.error', {}, locale);
+      case 'timeout': return t('cli.task.transcript.bridge.timeout', {}, locale);
+      case 'cancelled': return t('cli.task.transcript.bridge.cancelled', {}, locale);
+      case 'reached': return t('cli.task.transcript.bridge.reached', {}, locale);
+      case 'missing': return t('cli.task.transcript.bridge.missing', {}, locale);
+      default: return key;
+    }
+  };
+  if (event.kind === 'bridge.gateway') return t('cli.task.transcript.gateway', { requests: event.requests, refused: event.refused }, locale);
+  if (event.kind === 'bridge.call') return [event.name, event.callId, label(event.phase), event.outcome && label(event.outcome),
+    event.durationMs === undefined ? undefined : `${event.durationMs} ms`].filter(Boolean).join(' · ');
+  const match = /^(NATIVE_WORKER_READ_CALL_UNANSWERED) received=(true|false) (.+)$/u.exec(event.reason);
+  return match ? `${readFailureReasonText(match[1]!, locale)} ${label(match[2] === 'true' ? 'reached' : 'missing')} · ${match[3]}` : event.reason;
 }
 
 /** A provider-program refusal carries only the checked diagnostic fields. */

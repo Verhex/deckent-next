@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { type ToolErrorClass } from '#capabilities/core/agent-tool-result/index.js';
 import { agentToolSpecSchema, agentToolOutcomeSchema, identitySchema, persistedString, type AgentToolCall } from '#domain/index.js';
@@ -9,8 +10,23 @@ export const toolSessionSchema = z.strictObject({ schemaVersion: z.literal(1), t
   tools: z.array(agentToolSpecSchema).readonly().refine(tools => new Set(tools.map(tool => tool.name)).size === tools.length
     && !tools.some(tool => tool.name === 'decide_approval')),
   approvalTtlMs: positive,
+  readToolTimeoutMs: positive.optional(),
 }).readonly();
 export type ToolSession = z.infer<typeof toolSessionSchema>;
+export const nativeReadTimeoutMs = (session: ToolSession, name: string) =>
+  session.tools.some(tool => tool.name === name && tool.toolClass === 'read') ? session.readToolTimeoutMs : undefined;
+// The Codex stream and MCP transport have distinct IDs. Only a unique, exact match may reserve a stream item.
+export function reserveCodexItem(active: ReadonlyMap<string, Record<string, unknown>>, reserved: WeakMap<object, string>,
+  call: AgentToolCall, conflict: () => void): boolean | null {
+  let args: unknown;
+  try { args = JSON.parse(call.argumentsJson); } catch { return false; }
+  const [item, ...others] = [...active.values()].filter(item => item['tool'] === call.name && isDeepStrictEqual(item['arguments'], args));
+  if (!item) return null;
+  const previous = reserved.get(item);
+  if (others.length || previous !== undefined && previous !== call.id) { conflict(); return false; }
+  reserved.set(item, call.id);
+  return true;
+}
 /** Claude _meta["claudecode/toolUseId"] matches tool_use.id. Codex _meta ids do NOT match JSONL item.id (A0-4). */
 export const nativeAgentCorrelationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('claude-tool-use'), toolUseId: callId, deckentCallId: callId }).readonly(),
@@ -33,6 +49,8 @@ export type ToolSessionClosure = Readonly<{ turnId: string; generation: number; 
 /** K1 owns call authorization/execution/settlement. K2/K3 and K4 only transport proposals and these results. */
 export interface ToolSessionPort {
   readonly session: ToolSession;
+  /** Local only. A queued read has no short deadline until the coordinator has decided after preparation. */
+  observeReadDecision?(callId: string, notify: (decision: 'allow' | 'require-approval') => void): () => void;
   /** Consult the session's current planning fence immediately before releasing a tool result. */
   checkResultDelivery?(call: AgentToolCall): boolean;
   /** Producer-owned terminal cause, independent of the model's final answer. Not accepted from wire input. */
@@ -41,6 +59,7 @@ export interface ToolSessionPort {
   /** Generation-local proof from the call recorder. Never inferred from a returned envelope. */
   recordedError?(call: AgentToolCall, result: NativeAgentToolResult): ToolErrorClass | undefined;
   /** The bridge selected this host result after the final response-size and abort checks. */
+  selectedReadTimeout?(call: AgentToolCall, host: NativeAgentToolResult, text: string, live: () => boolean): void;
   selected?(host: NativeAgentToolResult, text: string, live: () => boolean): void;
   propose(call: AgentToolCall, correlation: NativeAgentCorrelation, signal: AbortSignal): Promise<NativeAgentToolResult>;
   cancel(): Promise<ToolSessionCancellation>;

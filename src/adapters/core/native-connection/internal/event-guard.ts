@@ -10,6 +10,7 @@ export function scrubWorkerEvent(event: WorkerEvent, known: KnownSecretSnapshot)
   const red = (value: string, max: number) => redactBounded(value, known, max);
   const nullable = (value: string | null, max: number) => value === null ? null : red(value, max);
   switch (event.kind) {
+    case 'cli.error': return { ...event, reason: red(event.reason, 200) };
     case 'cli.observation': {
       const observation = event.observation, plugins = observation.builtinPlugins, paid = observation.paidExtraUsage;
       const names = plugins ? [...new Set(plugins.names.map(name => red(name, 256)))] : [];
