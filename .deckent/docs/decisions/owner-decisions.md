@@ -1881,12 +1881,12 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 
 - **280: Desktop is designed in full before more screens are built (2026-12-14)**
 
-  Desktop serves one person, teams and the largest companies with the same product, so its design is planned up front instead of fixed later. The order is: information architecture and states, design system and a clickable prototype for S1–S2 with the skeleton of S3–S6, independent design and accessibility review, owner test, then the S1 card is rewritten from the approved prototype. Desktop design and code are written by Codex `gpt-6.3-astra` with reasoning effort medium or higher; reviews stay independent.
+  Desktop serves one person, teams and the largest companies with the same product, so its design is planned up front instead of fixed later. The order is: information architecture and states, design system and a clickable prototype for S1–S2 with the skeleton of S3–S6, independent design and accessibility review, owner test, then the S1 card is rewritten from the approved prototype. Reviews of the design stay independent of its author.
 
 - **281: Desktop navigation and scope (2026-12-14)**
 
   - The sidebar keeps two permanent entries next to chat: Attention (what waits for the person, with a count) and Runs (background work).
-  - The scope picker can show an optional level between company and project, named "unit" (factory, branch, department); it stays hidden until used and is not the paid Team package.
+  - The scope picker can show an optional level between company and project, named "unit" (for example a factory, branch or department); it stays hidden until used and is not the paid Team package.
   - A large table, policy editor or multi-step admin screen opens as a full page that replaces the main view, with a breadcrumb and Back.
   - Paid Team and Enterprise features that are not installed appear only under Settings › Packages and in the command palette, never as locked rows on daily screens.
 
@@ -1896,7 +1896,7 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 
 - **283: S2 direction — Desktop approves its own turn (2026-12-14)**
 
-  When Desktop started a turn, a turn-bound card that needs a strong approval is decided in Desktop. The one-use authority stays in the app's trusted side and never reaches the page, and the record states the decision's real verification level. This is a direction only: the security review must first show that neither the page nor another program under the same OS user can trigger the decision, after decision 254 and its prerequisites. Until then such cards are decided in the terminal.
+  When Desktop started a turn, a turn-bound card that needs a strong approval is decided in Desktop. The one-use authority stays in the app's trusted side and never reaches the page, and the record states the decision's real verification level. This is a direction only: the security review must first show that neither the page nor another program under the same OS user can trigger the decision, after decision 254 and its prerequisites, a walk that proves the decision stays in the same Desktop process, and a versioned change of the architecture rule that a Desktop label produces no witness. Until then such cards are decided in the terminal.
 
 - **284: one window in S1–S2; OS notifications and the embedded terminal in S3 (2026-12-14)**
 
@@ -1904,7 +1904,7 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 
 - **285: Desktop reads an operation's result, read-only, through a new masked path (2026-12-14)**
 
-  Desktop shows an operation's result detail (for example in an ERP) read-only, under the same authority checks as the terminal. Today's read path returns the raw command input and can create a key on first use, so a new read path is built that writes nothing and masks inputs; if masking or the write-free read cannot be shown, the item stops and returns to the owner. The generic effect contract records only the outcome today, not a business result such as how many invoices matched; a separate card adds a typed, masked, versioned result summary to the generic operation contract, with no ERP-specific field in Core, and the S1 part that shows business results closes on that card.
+  Desktop shows an operation's result detail (for example in an ERP) read-only, under the same authority checks as the terminal. Today's read path returns the raw command input and can create a key on first use, so a new read path is built that writes nothing and masks inputs; if masking or the write-free read cannot be shown, the item stops and returns to the owner. The generic effect contract records only the outcome today, not a business result such as how many invoices matched; a separate card adds a typed, masked, versioned result summary to the generic operation contract, with no ERP-specific field in Core, and the S1 part that shows business results closes on that card. That card's cost is measured and brought to the owner before it starts.
 
 - **286: protocol v34 keeps the existing version window rule (2026-12-14)**
 
