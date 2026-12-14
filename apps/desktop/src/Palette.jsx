@@ -20,7 +20,7 @@ export function Palette({t,locale,kind,go,rows,scope,runs}) {
   if(find || (kind==='palette' && query.trim())){
     for(const row of rows) if(['user','text'].includes(row.kind) && matches(row.text,query,locale))
       items.push(['',row.text,'message',row.id]);
-    if(!find) for(const run of runs) if(matches('run '+run.id,query,locale)) items.push(['',run.id,'run',run.id]);
+    if(!find) for(const run of runs) if(matches('run '+run.id+' '+run.name,query,locale)) items.push(['',run.name,'run',run.id]);
   }
   function navigate(e){
     if(e.nativeEvent.isComposing || e.altKey || !['ArrowDown','ArrowUp','Enter'].includes(e.key)) return;

@@ -50,7 +50,7 @@ small,.meta{font-size:var(--sm);color:var(--secondary);line-height:1.45}
 .side .scope{border-color:var(--control);margin:3px 0 15px;background:var(--canvas);font-weight:620!important}
 .side .navBtn svg,.side .recent svg{color:var(--secondary)}
 .side #newNav{font-weight:650;color:var(--accent)}
-.count{font-size:.85rem;color:var(--attention);padding-inline:5px;font-weight:700}
+.count{font-size:.85rem;padding-inline:5px;font-weight:700}
 .recents{margin-top:15px;flex:1;overflow:auto;min-height:128px;padding:6px;scroll-padding:6px}
 .recents .navBtn{margin-top:16px;font-size:var(--sm);color:var(--secondary);font-weight:650!important}
 .recents .navBtn:first-child{margin-top:0}
@@ -115,7 +115,8 @@ small,.meta{font-size:var(--sm);color:var(--secondary);line-height:1.45}
 .side kbd,.count,.bar>.icon:first-of-type:not(:first-child){margin-left:auto}
 .sideBottom small{padding-inline:11px}
 .side button{flex-wrap:wrap}
-.side .recent{flex-wrap:nowrap}
+.side .recent,.side .service{flex-wrap:nowrap}
+.side .service span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .side .scope{align-items:center;flex-wrap:nowrap}
 .scope span{overflow-wrap:anywhere}
 dialog{color:var(--ink);padding:0;max-width:100%;border:0}

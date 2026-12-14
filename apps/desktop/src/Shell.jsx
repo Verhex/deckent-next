@@ -4,12 +4,13 @@ import { Palette, Projects, Settings, shortcuts } from './Palette.jsx';
 import { Chat, TurnDetails, useChat } from './Chat.jsx';
 import { WorkDetails, Notices, useActivity } from './Work.jsx';
 import { Lists } from './Lists.jsx';
-import { activity, records } from './activity.js';
+import {escapeAction} from './chat.js';
+import { activity, records, phase, runName, statusKey } from './activity.js';
 
 const doc=globalThis.document;
-const titleKey={projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
+const titleKey={details:'chat.details',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
 const label=(t,key)=>t('desktop.'+(titleKey[key]??'nav.'+key));
-function Sidebar({go,t,project,status,route,rows,count,toggle,refresh,checking,busy}){
+function Sidebar({go,t,project,status,route,rows,count,toggle}){
   const name=rows[0]?.text??t('desktop.chat.title');
   return <nav className="side" aria-label={t('desktop.nav.list')}>
     <div className="brand"><Icon name="brand"/>deckent
@@ -20,8 +21,11 @@ function Sidebar({go,t,project,status,route,rows,count,toggle,refresh,checking,b
     {['attention','runs'].map(key=><Button key={key} className={'navBtn '+(route===key?'active':'')}
       aria-current={route===key?'page':undefined} symbol={key==='runs'?'runs':'bell'} onClick={e=>go(key,null,e.currentTarget)}>
       {label(t,key)}
-      {key==='attention' && <span className="count" title={t(count==null?'desktop.list.unknown':'desktop.list.count',{count})}>
-        {count??'?'}<span className="sr">{t(count==null?'desktop.list.unknown':'desktop.list.count',{count})}</span></span>}
+      {key==='attention' && count!==0 && <>
+        <span className={'count '+(count==null?'n':'a')} aria-hidden="true">{count??'?'}</span>
+        <span className="sr">{count==null?t('desktop.list.unknown'):typeof count==='string'
+          ?t('desktop.list.atLeast',{count:count.slice(0,-1)}):t('desktop.list.count',{count})}</span>
+      </>}
     </Button>)}
     <div className="recents">
       <Row className="navBtn" onClick={e=>go('chats',null,e.currentTarget)}>{label(t,'chats')}</Row>
@@ -31,11 +35,10 @@ function Sidebar({go,t,project,status,route,rows,count,toggle,refresh,checking,b
       {project && <Button className="recent" title={project.name} symbol="folder" onClick={e=>go('projects',null,e.currentTarget)}><span>{project.name}</span></Button>}
     </div>
     <div className="sideBottom">
-      <Button className="service" symbol={status.state==='running'?'s':'a'} onClick={e=>go('service',null,e.currentTarget)}>{t('desktop.service.title')}</Button>
-      {status.state==='running' && <>
-        <small id="service-status" data-state={status.state}>{status.text}</small>
-        <Button className="service" id="service-retry" disabled={busy||checking} onClick={refresh}>{t('desktop.service.retry')}</Button>
-      </>}
+      <Button className="service" data-state={status.state} symbol={status.state==='running'?'s':'a'} title={status.text}
+        onClick={e=>go('service',null,e.currentTarget)}>
+        <span>{t('desktop.service.title')} · {t(status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.run.unknown')}</span>
+      </Button>
       <Button className="profile" symbol="user" onClick={e=>go('menu',null,e.currentTarget)}>{label(t,'menu')}<Icon name="down"/></Button>
     </div>
   </nav>;
@@ -60,28 +63,31 @@ export function Shell(props){
   const input=useRef(null),returnTo=useRef(null);
   const page=pages.at(-1),route=page?.kind??'chat';
   const project=service.current, scope=project?.scopeId;
-  const [state,reconnect,more]=useActivity(scope);
+  const [state,reconnect,more,observe]=useActivity(scope);
   const previous=useRef(state);
   useEffect(()=>{
     const last=previous.current;
     previous.current=state;
     if(last.error && state.live) announce({status:t('desktop.run.restored')});
     if(!state.live || state.readAt===last.readAt) return;
-    const old=new Map(last.runs.map(run=>[run.id,run.phase]));
-    const changed=state.runs.filter(run=>old.has(run.id) && old.get(run.id)!==run.phase);
-    const urgent=changed.find(run=>run.tasks.some(task=>task.unknown || task.phase==='awaiting-decision'));
-    if(urgent) announce({alert:urgent.id+' · '+t(urgent.tasks.some(task=>task.unknown)?'desktop.list.effect':'desktop.run.awaiting-decision')});
-    else if(changed.length) announce({status:changed.map(run=>run.id+' · '+t('desktop.run.'+run.phase)).join(', ')});
+    const old=new Map(last.runs.map(run=>[run.id,phase(run)]));
+    const changed=state.runs.filter(run=>old.has(run.id) && old.get(run.id)!==phase(run));
+    const urgent=changed.find(run=>['effect','awaiting-decision','blocked'].includes(phase(run)));
+    const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
+    if(urgent) announce({alert:describe(urgent)});
+    else if(changed.length) announce({status:changed.map(describe).join(', ')});
   },[state,t]);
   const denied=state.error==='denied';
   const enabled=scope && !service.checking && !denied && !service.changed;
   const chat=useChat(enabled?scope:null,announce,t);
   const rows=denied||!scope?[]:chat.rows;
-  const lists=records(state,rows);
+  const lists=records(state,rows,t);
   const count=lists.count;
-  const focus=selector=>globalThis.requestAnimationFrame(()=>doc.querySelector(selector)?.focus());
+  const pendingFocus=useRef(null);
+  const focus=selector=>{pendingFocus.current=selector;};
   function close(){setModal(null);}
   function back(){
+    pendingFocus.current=null;
     returnTo.current=page.origin;
     setPages(old=>old.slice(0,-1));
   }
@@ -102,7 +108,8 @@ export function Shell(props){
         const previous=old.findIndex(p=>p.kind===kind);
         return previous<0?[...old,{kind,origin}]:old.slice(0,previous+1);
       });
-      focus('main h1');
+      if(kind===route && !modal && !detail) doc.querySelector('main h1')?.focus();
+      else focus('main h1');
     } else if(['details','run','card','service'].includes(kind)){
       inspect({kind,id,origin});
     } else setModal({kind,id,origin});
@@ -113,6 +120,11 @@ export function Shell(props){
     return ()=>globalThis.removeEventListener('resize',resize);
   },[]);
   useLayoutEffect(()=>{
+    if(pendingFocus.current){
+      doc.querySelector(pendingFocus.current)?.focus();
+      pendingFocus.current=null;
+      return;
+    }
     if(returnTo.current){
       const origin=returnTo.current;
       returnTo.current=null;
@@ -121,14 +133,17 @@ export function Shell(props){
       return;
     }
     if(enabled && !page && !detail && !modal && doc.activeElement===doc.body) input.current?.focus();
-  },[enabled,page,detail,modal]);
+  },[enabled,pages,detail,modal]);
   useEffect(()=>{
     function key(e){
       if(e.defaultPrevented || e.isComposing || e.keyCode===229 || e.altKey || e.getModifierState('AltGraph')) return;
       const mod=e.ctrlKey||e.metaKey;
       if(e.key==='Escape'){
         e.preventDefault();
-        if(modal) close(); else if(detail) inspect(null); else if(chat.busy) void chat.stop();
+        const action=escapeAction(modal||detail,chat.busy,page,e.repeat);
+        if(action==='close'){if(modal) close();else inspect(null);}
+        if(action==='back') back();
+        if(action==='cancel') void chat.stop();
         return;
       }
       if(modal || (detail && width<1200)) return;
@@ -140,11 +155,11 @@ export function Shell(props){
     globalThis.addEventListener('keydown',key);
     return ()=>globalThis.removeEventListener('keydown',key);
   });
-  const sidebar=<Sidebar {...{go,t,project,status,route,rows,count,refresh}} busy={chat.busy} checking={service.checking}
+  const sidebar=<Sidebar {...{go,t,project,status,route,rows,count}}
     toggle={()=>narrow?close():go('sidebar')}/>;
-  const serviceInfo=<><p>{status.text}</p><small>{status.detail}</small>
-    <Button disabled={chat.busy||service.checking} onClick={refresh}>{t('desktop.service.retry')}</Button></>;
-  function content({kind,id}){
+  const serviceInfo=<><p id={status.state==='running'?'service-status':undefined} data-state={status.state}>{status.text}</p><small>{status.detail}</small>
+    {status.state!=='running' && status.state!=='checking' && <Button disabled={chat.busy||service.checking} onClick={refresh}>{t('desktop.service.retry')}</Button>}</>;
+  function content({kind,id},active=true,expanded=false){
     switch(kind){
       case 'sidebar':return sidebar;
       case 'menu':return ['settings','help','shortcuts'].map(k=><Row key={k} onClick={e=>go(k,null,e.currentTarget)}>{label(t,k)}</Row>);
@@ -155,10 +170,10 @@ export function Shell(props){
       case 'settings':return <Settings {...props} {...{widths,setWidths}}/>;
       case 'help':return <><p>{t('desktop.chat.readOnly')}</p><p>{t('desktop.chat.inspect')}</p>
         <Command t={t}>deckent doctor</Command><Row onClick={e=>go('shortcuts',null,e.currentTarget)}>{label(t,'shortcuts')}</Row></>;
-      case 'details':return <TurnDetails {...{rows,t}}/>;
-      case 'run':case 'card':return <WorkDetails {...{kind,id,state,rows,t,locale,scope}}/>;
-      case 'palette':case 'find':case 'shortcuts':return <Palette {...{t,locale,kind,scope,rows,go}} runs={state.runs}/>;
-      default:return <Lists {...{kind,state,lists,rows,locale,t,go,scope,more,announce}}/>;
+      case 'details':return <TurnDetails {...{rows,t,expanded}}/>;
+      case 'run':case 'card':return <WorkDetails {...{kind,id,state,rows,t,locale,scope}} observe={active?observe:undefined}/>;
+      case 'palette':case 'find':case 'shortcuts':return <Palette {...{t,locale,kind,scope,rows,go}} runs={lists.runs}/>;
+      default:return <Lists {...{kind,state,lists,rows,locale,t,go,scope,more,announce,observe,active}}/>;
     }
   }
   const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':null;
@@ -180,12 +195,12 @@ export function Shell(props){
       {(!running||problem) && <div className="band">
         <Notice tone={status.state==='checking'?'n':'a'}><span id="service-status" data-code={status.code} data-state={status.state}>
           {problem?t('desktop.'+problem):status.text}</span></Notice>
-        <Button onClick={refresh}>{t('desktop.service.retry')}</Button></div>}
+        {status.state!=='checking' && <Button onClick={refresh} disabled={service.checking||chat.busy}>{t('desktop.service.retry')}</Button>}</div>}
       <Notices {...{state,reconnect,t}}/>
       <Chat {...{chat,t,go,rows,state,input,locale}} enabled={!!enabled} hidden={!!page||denied||!scope}
-        workers={activity(state)} />
+        workers={activity(state)} pending={lists.pending} observe={observe} />
       {pages.map((p,i)=><section className="page" hidden={p!==page} key={i+'-'+p.kind}>
-        <div className="pageColumn stack">{content(p)}</div></section>)}
+        <div className="pageColumn stack">{content(p,p===page,true)}</div></section>)}
     </main>
     {detail && <Dialog className="detail" docked={width>=1200} key={detail.kind+detail.id} origin={detail.origin}
       title={label(t,detail.kind)} t={t} close={()=>inspect(null)}

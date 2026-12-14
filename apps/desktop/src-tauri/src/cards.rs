@@ -169,6 +169,7 @@ mod tests {
 
     #[test]
     fn only_matching_plans_and_complete_counts_are_shown() {
+        crate::work::check_run_projection();
         let subject = json!({"commandId":"c","runId":"r","decisionRecordId":"d"});
         let result = json!({"schemaVersion":1,"proposal":{"status":"pending","revision":1,"approval":{"approvalId":"a","decisionRecordId":"d"},
             "proposal":{"commandId":"c","runId":"r","scopeId":"s","graph":{"tasks":[

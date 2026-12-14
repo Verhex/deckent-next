@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
+import {reasonKey} from './activity.js';
 import { append, guidance } from './chat.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
@@ -69,10 +70,11 @@ export function useChat(scope,announce,t){
 }
 
 function finishText(row,t){
+  if(reasonKey(row.failure)==='desktop.reason.worker') return t('desktop.reason.worker');
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));
 }
 
-function Approval({row,t,locale,state}){
+function Approval({row,t,locale,pending}){
   const [view,setView]=useState();
   const {scopeId,approvalId,revision,outcome}=row;
   useEffect(()=>{
@@ -82,9 +84,11 @@ function Approval({row,t,locale,state}){
     },()=>{if(live) setView(null);});
     return ()=>{live=false;};
   },[scopeId,approvalId,revision]);
-  const pending=state.cards?.length;
+
+  const plan=row.plan||view?.tasks;
   return <section className="approval sheet">
-    <div className="planTop"><Icon name="plan"/><strong>{view?.tasks?t('desktop.plan.title'):row.summary}</strong></div>
+    <div className="planTop"><Icon name={plan?'plan':'tool'}/><strong>{t(plan?'desktop.plan.title':'desktop.chat.tool')}</strong></div>
+    {!view?.tasks && <p>{row.summary}</p>}
     {view?.tasks && <ol className="steps">{view.tasks.map((task,i)=><li key={task.id}>
       <span aria-hidden="true" className="number">{i+1}</span>
       <div><strong>{task.title}</strong>
@@ -92,7 +96,7 @@ function Approval({row,t,locale,state}){
         <small>{t('desktop.plan.worker',{worker:task.worker??t('desktop.run.unknown')})}</small></div>
     </li>)}</ol>}
     <details><summary>{t('desktop.plan.details')}</summary>
-      <p>{row.summary}</p><pre>{row.preview}</pre>
+      {view?.tasks && <p>{row.summary}</p>}<pre>{row.preview}</pre>
       <p>{approvalId} · {t('desktop.run.revision',{revision})}</p>
       <p>{t('desktop.plan.deadline',{time:new Date(row.expiresAt).toLocaleString(locale)})}</p>
     </details>
@@ -103,15 +107,15 @@ function Approval({row,t,locale,state}){
       </Notice>
     </div>
     {outcome==='expired' && <small>{t('desktop.plan.expired')}</small>}
-    {!outcome && <><small className="pending-count">{state.live && state.cards?.some(c=>c.id===approvalId)
+    {!outcome && <><small className="pending-count">{pending!=null
       ?t('desktop.plan.open',{count:pending}):t('desktop.plan.unavailable')}</small><Command t={t}>/approvals</Command></>}
   </section>;
 }
 
-function TurnRow({row,t,state,locale,go}){
+function TurnRow({row,t,state,locale,go,pending,observe}){
   if(row.kind==='user') return <article className="userLine" aria-label={t('desktop.chat.you')}>{row.text}</article>;
   if(row.kind==='text') return <article className="reply" aria-label={t('desktop.chat.assistant')}>
-    <div className="signature"><Icon name="brand"/>deckent</div><Reply text={row.text}/></article>;
+    {row.signature && <div className="signature"><Icon name="brand"/>deckent</div>}<Reply text={row.text}/></article>;
   if(row.kind==='reasoning') return <details><summary>{t('desktop.chat.reasoning')}</summary><pre>{row.text}</pre></details>;
   if(row.kind==='tool.started') return <details className="tool">
     <summary><Icon name={!row.status?'r':row.status==='ok'?'s':row.status==='toolUnknown'?'u':'e'}/> {row.name} · {t('desktop.chat.'+(row.status??'active'))}</summary>
@@ -119,20 +123,20 @@ function TurnRow({row,t,state,locale,go}){
     {row.ms!=null && <small>{t('desktop.chat.duration',row)} · {t('desktop.chat.bytes',{count:row.bytes})}</small>}
     {row.cleanup && <p>{t('desktop.chat.'+row.cleanup)}</p>}
   </details>;
-  if(row.kind==='approval.requested') return <Approval {...{row,t,locale,state}}/>;
+  if(row.kind==='approval.requested') return <Approval {...{row,t,locale,pending}}/>;
   if(row.kind==='work'){
-    if(row.phase==='admitted') return <RunRow {...{state,t,go}} id={row.runId}/>;
+    if(row.phase==='admitted') return <RunRow {...{state,t,go,observe}} id={row.runId}/>;
     return <Notice tone={row.closed?'b':'r'}>{row.closed && t('desktop.run.last')+' · '}{t('desktop.plan.'+row.phase,{attempt:row.attempt,max:row.maxAttempts,
       until:row.untilMs && new Date(row.untilMs).toLocaleTimeString(locale)})}</Notice>;
   }
   if(row.kind==='done') return <Notice tone={row.finish==='unknown'?'u':row.finish==='error'?'e':'n'}>
-    {finishText(row,t)}{row.note && <p>{row.note}</p>}</Notice>;
+    {finishText(row,t)}{reasonKey(row.failure)==='desktop.reason.worker' && <Command t={t}>/setup</Command>}{row.note && <p>{row.note}</p>}</Notice>;
   return null;
 }
 
-export function TurnDetails({rows,t}){
+export function TurnDetails({rows,t,expanded}){
   const details=rows.filter(r=>r.detail);
-  return details.length?details.map(row=><details key={row.id}><summary>{t('desktop.chat.'+row.kind)}</summary>
+  return details.length?details.map(row=><details key={row.id} open={expanded}><summary>{t('desktop.chat.'+row.kind)}</summary>
     {row.kind==='done' && <p>{finishText(row,t)}</p>}
     {row.kind==='compacted' && <p>{t('desktop.chat.replaced',{count:row.replacedMessages})}</p>}
     {row.promptTokens!=null && <p>{t('desktop.chat.input',{count:row.promptTokens})}</p>}
@@ -146,7 +150,7 @@ function Steer({onSteer,draft,t}){
   return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>:null;
 }
 
-export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers}){
+export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,pending,observe}){
   const flow=useRef(null),stick=useRef(true);
   const [latest,setLatest]=useState(false);
   const {busy,stopping,draft,setDraft}=chat;
@@ -178,7 +182,7 @@ export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers})
       <div className="column">
         {!rows.length && enabled && <div className="welcome"><Icon name="brand"/><h2>{t('desktop.chat.ask')}</h2></div>}
         {rows.map(row=>(!row.detail||row.kind==='done') && <div data-row={row.id} tabIndex={-1} key={row.id}
-          className={row.kind==='user'?'userWrap':''}><TurnRow {...{row,t,locale,state,go}}/></div>)}
+          className={row.kind==='user'?'userWrap':''}><TurnRow {...{row,t,locale,state,go,pending,observe}}/></div>)}
         {busy && <Notice tone="r">{t(stopping?'desktop.chat.stopping':'desktop.chat.busy')}</Notice>}
         {chat.stopError && <Notice tone="u">{t('desktop.chat.stopFailed')}</Notice>}
       </div>
@@ -196,8 +200,11 @@ export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers})
         </div>
       </form>
       <div className="meta">
-        <Button onClick={e=>go('runs',null,e.currentTarget)}>{t('desktop.run.count',{count:workers??t('desktop.run.unknown')})}</Button>
-        <Button onClick={e=>go('attention',null,e.currentTarget)}>{t('desktop.list.mine')}</Button>
+        {(workers!==0 || pending!==0 || state.ids.length>0) && <>
+          <Button onClick={e=>go('runs',null,e.currentTarget)}>{t('desktop.run.count',{count:workers??t('desktop.run.unknown')})}</Button>
+          <span aria-hidden="true">·</span>
+          <Button onClick={e=>go('attention',null,e.currentTarget)}>{t('desktop.list.mine')}</Button>
+        </>}
         <span className="memoryNote">{t('desktop.chat.memory')}</span>
       </div>
     </footer>

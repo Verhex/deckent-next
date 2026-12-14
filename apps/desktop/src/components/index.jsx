@@ -18,6 +18,7 @@ r:'M3 12h4l3-8 4 16 3-8h4',b:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
 e:'M8 3h8l5 5v8l-5 5H8l-5-5V8z M9 9l6 6m0-6-6 6',
 u:'M12 2 2 12l10 10 10-10z M10 10a2 2 0 1 1 3 2l-1 1m0 3v.1',
 lock:'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3',
+tool:'M4 5h16v14H4z M7 9l3 3-3 3 M13 15h4',
 plan:'M4 4h16v16H4z M8 9h1m3 0h4m-8 6h1m3 0h4',
 expand:'M14 4h6v6m0-6-8 8M10 4H4v16h16v-6',
 cmd:'M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
@@ -45,7 +46,7 @@ export function Field({label, value, change, ...props}) {
         if(e.key==='Escape' && value && !e.nativeEvent.isComposing) {
           e.stopPropagation();
           e.preventDefault();
-          change('');
+          if(!e.repeat) change('');
         }
       }} {...props} />
   </label>;

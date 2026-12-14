@@ -1,4 +1,4 @@
-export const escapeAction = (drawer, busy) => drawer ? 'close' : busy ? 'cancel' : null;
+export const escapeAction = (drawer,busy,page,repeat) => repeat?null:drawer?'close':page?'back':busy?'cancel':null;
 
 // Only an open slot in this turn can receive a delta. A reused call id cannot reopen history.
 export function append(rows,event){
@@ -39,6 +39,8 @@ export function append(rows,event){
   }
   // Native continuations, tool arguments and compacted message bodies are never a detail view.
   if(kind==='message') return rows;
+  if(kind==='approval.requested') return [...rows,{...event,plan:open(row=>row.kind==='work' && row.callId===event.callId)>=0}];
+  if(kind==='text') return [...rows,{...event,signature:open(row=>row.kind==='text')<0}];
   const data=kind==='compacted'?{kind,replacedMessages:event.replacedMessages}:event;
   return [...rows,{...data,detail:['usage','context','compacted','done'].includes(kind)}];
 }

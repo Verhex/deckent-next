@@ -9,6 +9,7 @@ test('deltas join, tools follow their call, decisions replace a single waiting r
   assert.equal(chat[0].text,'ab');
   assert.equal(chat[1].output,'output');
   assert.equal(chat[1].status,'denied');
+  assert.equal(chat[2].plan,false);
   assert.equal(chat[2].outcome,'deny');
   assert.equal(chat[3].detail,true);
   assert.equal(chat.length,4);
@@ -21,6 +22,11 @@ test('deltas join, tools follow their call, decisions replace a single waiting r
   assert.equal(escapeAction(true,true),'close');
   assert.equal(escapeAction(false,true),'cancel');
   assert.equal(escapeAction(false,false),null);
+  assert.equal(escapeAction(false,true,true),'back');
+  assert.equal(escapeAction(true,true,true,true),null);
+  const signed=[{kind:'user'},{kind:'text',text:'a'},{kind:'usage'},{kind:'text',text:'b'},
+    {kind:'done'},{kind:'user'},{kind:'text',text:'c'}].reduce(append,[]);
+  assert.deepEqual(signed.filter(r=>r.kind==='text').map(r=>r.signature),[true,false,true]);
 });
 test('markup stays text, incomplete fences are safe and headings and lists keep their roles', () => {
   const parsed=blocks('# Hi\n- One\n- Two\n\n```html\n<script>alert(1)</script>');
@@ -35,6 +41,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(rows[0].phase,'quota-wait');
   assert.equal(rows[0].closed,true);
   assert.equal(rows[2].runId,'r');
+  assert.equal(rows[1].plan,true);
   assert.equal(rows[1].outcome,'allow');
   const key=k=>k;
   assert.equal(guidance('turn-bound',key),'desktop.chat.turnBound');
@@ -56,12 +63,52 @@ test('a gap rebuilds by id, disconnect freezes late reads and a missing worker s
   assert.deepEqual(state.gap,[1,2]);
   assert.equal(activity(state,'b'),null);
   assert.equal(state.runs.length,0);
-  const sample={...state,cards:[{id:'a',summary:'check'}],workers:[{id:'w',process:'running'},{id:'w',process:'running'}],
+  const sample={...state,ids:['a'],cards:[{id:'a',summary:'check'}],workers:[{id:'w',process:'running'},{id:'w',process:'running'}],
     runs:[{id:'a',tasks:[{unknown:true}],phase:'running'}]};
   const approval={kind:'approval.requested',approvalId:'a',summary:'check'};
   assert.equal(records(sample,[approval]).count,2);
   assert.equal(records(sample,[{...approval,outcome:'deny'}]).count,1);
-  assert.equal(records({...sample,cursors:{cards:'a'}},[]).count,null);
+  assert.equal(records({...sample,cursors:{cards:'a'}},[]).count,'2+');
+  assert.equal(records({...sample,truncated:true},[]).count,'2+');
+  assert.equal(records({...sample,loading:true,cards:[],runs:[]},[approval]).pending,'1+');
+  assert.equal(records(sample,[approval]).pending,1);
+  assert.equal(records({...sample,live:false},[approval]).pending,null);
+  assert.equal(records({...sample,cards:null},[approval]).pending,null);
+  const {runName,phase,reasonKey}=await import('../src/activity.js');
+  const run={id:'b'.repeat(64),phase:'running',tasks:[{title:'Update'},{}],progression:{state:'blocked',reason:'POLICY_DENIED'}};
+  assert.equal(runName(run,(_,p)=>'+'+p.count+' tasks'),'Update +1 tasks · bbbbbbbb');
+  assert.equal(phase(run),'blocked');
+  assert.equal(phase({...run,tasks:[{unknown:true,phase:'awaiting-decision'}]}),'effect');
+  assert.equal(reasonKey(run.progression.reason),'desktop.reason.policy');
+  assert.equal(reasonKey('WORKER_MODEL_NOT_ACTIVE'),'desktop.reason.worker');
+  assert.equal(reasonKey('something WORKER_MODEL_NOT_ACTIVE'),null);
+  assert.equal(reasonKey('constructor'),null);
+  const lazy=records({...initial,live:true,ids:[run.id,'other'],runs:[run],cards:[]},[]);
+  assert.equal(lazy.runs.length,2);
+  assert.equal(lazy.count,'1+');
+  assert.equal(lazy.attention.length,1);
+  const {readRuns,limit}=await import('../src/run-reads.js');
+  const ids=Array.from({length:4600},(_,i)=>String(i));
+  const cached=new Map([[ids[0],{}]]),visible=new Set(ids.slice(0,20));
+  let peak=0,active=0;
+  const calls=[];
+  const read=async id=>{
+    calls.push(id); peak=Math.max(peak,++active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--; return {id};
+  };
+  const refresh=changed=>readRuns(cached,visible,changed,read,()=>true);
+  await refresh(new Set());
+  assert.deepEqual(calls,ids.slice(1,20));
+  assert.equal(peak,Math.min(limit,visible.size-1));
+  calls.length=0;
+  await refresh(new Set());
+  assert.deepEqual(calls,[]);
+  await refresh(new Set(['1','4000']));
+  assert.deepEqual(calls,['1','4000']);
+  const late=new Map();
+  await readRuns(late,new Set(ids),new Set(),read,()=>false);
+  assert.equal(late.size,0);
   assert.equal(records({...sample,readError:true},[]).count,null);
   assert.equal(activity(sample),1);
   assert.equal(activity({...sample,partial:true}),null);

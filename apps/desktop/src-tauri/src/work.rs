@@ -23,6 +23,21 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
         v @ ("running" | "parked") => v,
         _ => return None,
     };
+    // Only a parked run carries this typed reason. Never project free-form notes.
+    let failure = match state.get("failureCode") {
+        None => None,
+        Some(value) if phase == "parked" && state["reason"] == "progression-failed" => {
+            Some(identity(value)?)
+        }
+        // An environment requirement id is not a diagnostic code.
+        Some(_) if phase == "parked" && state["reason"] == "environment-not-ready" => None,
+        Some(_) => return None,
+    };
+    if failure.is_some_and(|code| {
+        !code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+    }) {
+        return None;
+    }
     let tasks=run["tasks"].as_array()?.iter().map(|task|{
         let phase=match task["phase"].as_str()? {
             v @ ("pending"|"active"|"evaluating"|"accepted"|"failed"|"cancelled"|"reconciling"|"skipped"|"awaiting-decision")=>v,
@@ -33,7 +48,7 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
     }).collect::<Option<Vec<_>>>()?;
     Some(
         json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
-        "cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str()}),
+        "cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str(),"failureCode":failure}),
     )
 }
 
@@ -178,4 +193,20 @@ pub(crate) fn inventory(
             "layout":identity(&key["layoutRevision"]).ok_or_else(invalid)?,"ended":ended,"launch":row["launch"]}));
     }
     Ok(json!({"rows":rows,"after":cursor(page,previous,rows.is_empty())?}))
+}
+
+#[cfg(test)]
+pub(super) fn check_run_projection() {
+    let mut run = json!({"schemaVersion":3,"scopeId":"s","runId":"r","revision":0,
+        "state":{"kind":"parked","reason":"progression-failed","failureCode":"WORKER_MODEL_NOT_ACTIVE","note":"private"},
+        "cancellationRequested":false,"tasks":[]});
+    let view = project(&run, "s", "r").unwrap();
+    assert_eq!(view["failureCode"], "WORKER_MODEL_NOT_ACTIVE");
+    assert!(!view.to_string().contains("private"));
+    assert!(project(&run, "other", "r").is_none());
+    run["state"]["reason"] = json!("environment-not-ready");
+    assert!(project(&run, "s", "r").unwrap()["failureCode"].is_null());
+    run["state"]["reason"] = json!("progression-failed");
+    run["state"]["failureCode"] = json!("not a code");
+    assert!(project(&run, "s", "r").is_none());
 }

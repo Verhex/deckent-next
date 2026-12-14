@@ -1,14 +1,15 @@
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
-import {advance,initial,activity,phase} from './activity.js';
+import {advance,initial,activity,phase,reasonKey,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
+import {readRuns} from './run-reads.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
 const merge=(previous,rows)=>[...new Map([...previous,...rows].map(row=>[row.id,row])).values()];
 
 // Coalesce invalidations while a read is in flight. A heartbeat never rereads all run details.
-function follow(scopeId,seed,publish){
+function follow(scopeId,seed,publish,visible){
   const channel=new Channel();
   let current=seed,closed=false,reading=false;
   const dirty=new Set(),runIds=new Set(),cardIds=new Set();
@@ -18,11 +19,13 @@ function follow(scopeId,seed,publish){
     closed=true;
     emit(advance(current,{type:'disconnected',error:denied(error)?'denied':String(error)}));
   }
+  const needsView=()=>[...visible].some(id=>!loaded.has(id));
+  let loaded=new Set(seed.runs.map(r=>r.id));
   async function read(){
     if(reading || closed || !current.live) return;
     reading=true;
     try{
-      while(current.live && !closed && (dirty.size || runIds.size || cardIds.size)){
+      while(current.live && !closed && (dirty.size || runIds.size || cardIds.size || needsView())){
         const {generation}=current;
         const valid=()=>current.live && generation===current.generation && !closed;
         const next={...current,cursors:{...current.cursors},loading:false,refused:false,readError:false};
@@ -47,7 +50,7 @@ function follow(scopeId,seed,publish){
           next[name]=page?merge(after?next[name]??[]:[],page.rows):null;
           next.cursors[name]=page?.after;
           if(name==='workers') next.partial=page?.partial;
-          if(name==='inventory' && page) for(const {run} of page.rows) if(!runs.has(run)) runIds.add(run);
+          if(name==='inventory' && page) next.ids=[...new Set([...next.ids,...page.rows.map(row=>row.run)])];
         }
         const cards=new Map(next.cards?.map(c=>[c.id,c]));
         for(const approvalId of cardIds){
@@ -57,13 +60,10 @@ function follow(scopeId,seed,publish){
           else cards.delete(approvalId);
         }
         if(next.cards) next.cards=[...cards.values()];
-        for(const runId of runIds){
-          if(!valid()) break;
-          const run=await query('run_view',{runId});
-          runs.set(runId,run??{id:runId,phase:'unknown',tasks:[]});
-        }
+        await readRuns(runs,visible,runIds,runId=>query('run_view',{runId}),valid);
         if(!valid()) continue;
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
+        loaded=new Set(runs.keys());
         dirty.clear();runIds.clear();cardIds.clear();
         emit(advance(current,{...next,position:current.position,last:current.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
       }
@@ -75,8 +75,13 @@ function follow(scopeId,seed,publish){
         current=advance(current,{...event,at:Date.now()});
         if(event.type==='snapshot' || event.type==='resumed'){
           if(event.type==='resumed') current={...current,runs:[],cards:null,workers:null,inventory:null};
+          else {
+            // The prior list is still mounted until React commits this snapshot.
+            const present=new Set(current.ids);
+            for(const id of visible) if(!present.has(id)) visible.delete(id);
+          }
           runIds.clear();cardIds.clear();
-          for(const id of current.ids) runIds.add(id);
+          loaded.clear();
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
         } else if(event.type==='change'){
@@ -95,6 +100,7 @@ function follow(scopeId,seed,publish){
   };
   void invoke('follow',{scopeId,position:seed.position,channel}).then(lost,lost);
   return {
+    read,
     more(){if(!reading && current.live){for(const [key,v] of Object.entries(current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
     ended:()=>closed,
@@ -104,6 +110,18 @@ function follow(scopeId,seed,publish){
 export function useActivity(scopeId){
   const [state,setState]=useState(initial);
   const connection=useRef(null);
+  const sources=useRef(new Map()),visible=useRef(new Set());
+  const observe=useCallback(ids=>{
+    const key=Symbol();
+    function update(){
+      visible.current.clear();
+      for(const group of sources.current.values()) for(const id of group) visible.current.add(id);
+      void connection.current?.read();
+    }
+    sources.current.set(key,ids);
+    update();
+    return ()=>{sources.current.delete(key);update();};
+  },[]);
   const [retry,restart]=useState(0);
   const last=useRef(initial);
   useEffect(()=>{
@@ -124,11 +142,11 @@ export function useActivity(scopeId){
         if(!live) return;
         last.current={...value,scopeId};
         setState(last.current);
-      });
+      },visible.current);
     });
     return ()=>{live=false;connection.current?.dispose();};
   },[scopeId,retry]);
-  return [scopeId===state.scopeId?state:initial,()=>{if(connection.current?.ended()) restart(n=>n+1);},()=>connection.current?.more()];
+  return [scopeId===state.scopeId?state:initial,()=>{if(connection.current?.ended()) restart(n=>n+1);},()=>connection.current?.more(),observe];
 }
 
 export function Notices({state,t,reconnect}){
@@ -140,16 +158,34 @@ export function Notices({state,t,reconnect}){
   return null;
 }
 
-export function RunRow({state,id,t,go}){
+export function RunRow({state,id,t,go,observe}){
+  const marker=useRef(null);
+  useEffect(()=>{
+    let release;
+    const observer=new globalThis.IntersectionObserver(([entry])=>{
+      release?.();
+      release=entry.isIntersecting?observe([id]):null;
+    });
+    observer.observe(marker.current);
+    return ()=>{observer.disconnect();release?.();};
+  },[id,observe]);
   const run=state.runs.find(r=>r.id===id);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
-    {!state.live && t('desktop.run.last')} {t('desktop.plan.admitted',{run:id})} · {t('desktop.run.'+(run?phase(run):'unknown'))}
+    <span ref={marker}>{!state.live && t('desktop.run.last')+' · '}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} · {t(statusKey(run?phase(run):'unknown'))}</span>
     <small> · {t('desktop.run.count',{count:activity(state,id)??t('desktop.run.unknown')})}
-      {run?.change?' · '+t('desktop.run.latest',{change:t('desktop.run.'+run.change)}):null}</small>
+      {run?.change?' · '+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
   </Row>;
 }
 
-export function WorkDetails({kind,id,state,t,locale,rows}){
+function Reason({code,t,blocked}){
+  if(!code || ['completed','cancelled','RUN_PROGRESSION_ELIGIBLE'].includes(code)) return null;
+  const key=reasonKey(code);
+  return <><p>{key?t(key):t(blocked?'desktop.run.blockCode':'desktop.run.otherCode',{code})}</p>
+    {key==='desktop.reason.worker' && <Command t={t}>/setup</Command>}</>;
+}
+
+export function WorkDetails({kind,id,state,t,locale,rows,observe}){
+  useEffect(()=>kind==='run'?observe?.([id]):undefined,[kind,id,observe]);
   if(kind==='card'){
     const record=state.cards?.find(c=>c.id===id);
     const local=rows.find(r=>r.approvalId===id);
@@ -159,20 +195,27 @@ export function WorkDetails({kind,id,state,t,locale,rows}){
       <Notice tone="a">{guidance(record?.assurance??local?.requiredAssurance,t)}</Notice><Command t={t}>/approvals</Command></>;
   }
   const run=state.runs.find(r=>r.id===id);
-  if(!run || run.phase==='unknown') return <Notice tone="u">{id} · {t('desktop.run.unavailable')} {t('desktop.run.check')}</Notice>;
+  if(!run || run.phase==='unknown') return <>
+    <Notice tone="u">{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</Notice>
+    <Command t={t}>{'/run '+id}</Command></>;
   const workers=state.workers?.filter(w=>w.run===id);
   const attempts=state.inventory?.filter(w=>w.run===id);
   return <>
     {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
-    <strong>{run.id} · {t('desktop.run.'+run.phase)}</strong>
-    <small>{t('desktop.run.revision',{revision:run.revision})} · {run.reason}</small>
-    {run.cancelling && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
+    <strong>{runName(run,t)} · {t(statusKey(phase(run)))}</strong>
+    <small>{t('desktop.run.revision',{revision:run.revision})}</small>
+    {run.cancelling && phase(run)!=='cancelling' && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
-    {run.progression && <p className="progression">{t('desktop.run.'+phase(run))} · {t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})} · {run.progression.reason}</p>}
+    <Reason code={run.failureCode??run.reason} t={t} blocked={run.phase==='parked'}/>
+    {run.progression && <div className="progression">
+      {run.progression.reason!==run.failureCode && <Reason code={run.progression.reason} t={t} blocked={run.progression.state==='blocked'}/>}
+      <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
+    <Command t={t}>{'/run '+id}</Command>
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><p key={task.id}>{task.title??task.id} · {t('desktop.run.'+task.phase)}</p>)}
     <h3>{t('desktop.list.attempts')}</h3>
-    {!attempts?.length && <p>{t('desktop.run.unknown')}</p>}
+    {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
+    {!attempts?.length && <p>{t(!attempts?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
     {attempts?.map(w=><p key={w.id}>{w.task} · {w.id} · {t('desktop.run.'+(w.ended?'finished':w.launch==='pending'?'pending':'unknown'))}</p>)}
     <h3>{t('desktop.run.workers')}</h3>
     {state.partial && <p>{t('desktop.run.partial')}</p>}
@@ -180,6 +223,5 @@ export function WorkDetails({kind,id,state,t,locale,rows}){
     {workers?.map(w=><p key={w.id}>{w.task} · {w.id} · {t('desktop.run.'+w.process)} · {t('desktop.run.age',{seconds:w.age==null?t('desktop.run.unknown'):Math.floor(w.age/1000)})}</p>)}
     <h3>{t('desktop.run.review')}</h3>
     <p>{t('desktop.run.result')}</p><p>{t('desktop.run.delivery')}</p>
-    <Command t={t}>{'/run '+id}</Command>
   </>;
 }

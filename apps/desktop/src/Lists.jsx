@@ -1,12 +1,13 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {statusKey,attentionStates,runStates} from './activity.js';
 import {Button,Command,Empty,Field,Filter,Notice,Row} from './components/index.jsx';
 
 const keyOf=item=>item.kind+':'+item.id;
 const title=(kind,t)=>t(kind==='card'?'desktop.plan.card':kind==='chat'?'desktop.chat.title':'desktop.list.run');
-const stateLabel=(item,t)=>item.effect?t('desktop.list.effect'):item.status?t('desktop.run.'+item.status):'';
+const stateLabel=(item,t)=>item.status?t(statusKey(item.status)):'';
 
 // Estimate only unseen rows. Measurements are keyed by record and invalidated on reflow.
-export function WindowedRows({items,t,go}){
+export function WindowedRows({items,t,go,observe}){
   const port=useRef(null),heights=useRef(new Map()),target=useRef(null);
   const [view,setView]=useState({top:0,height:0,width:0});
   const [active,setActive]=useState(0);
@@ -25,6 +26,23 @@ export function WindowedRows({items,t,go}){
   }
   const first=Math.max(0,indexAt(view.top)-2);
   const end=Math.min(items.length,indexAt(view.top+view.height)+4);
+  // Actual intersections exclude overscan, hidden routes and a scrolled-off list.
+  const mounted=JSON.stringify(items.slice(first,end).map(keyOf));
+  useEffect(()=>{
+    if(!observe) return;
+    const seen=new Set();
+    let release;
+    const observer=new globalThis.IntersectionObserver(entries=>{
+      for(const {target,isIntersecting} of entries){
+        const id=target.dataset.key.slice('run:'.length);
+        if(isIntersecting) seen.add(id);else seen.delete(id);
+      }
+      release?.();
+      release=observe(seen);
+    });
+    port.current.querySelectorAll('[data-key^="run:"]').forEach(el=>observer.observe(el));
+    return ()=>{observer.disconnect();release?.();};
+  },[mounted,observe]);
   useLayoutEffect(()=>{
     const node=port.current;
     const observer=new globalThis.ResizeObserver(entries=>{
@@ -72,7 +90,7 @@ export function WindowedRows({items,t,go}){
           onFocus={()=>setActive(index)} onClick={e=>go(item.kind,item.id,e.currentTarget)}>
           <span><small>{t('desktop.list.type')}</small>{title(item.kind,t)}</span>
           <span><small>{t('desktop.list.name')}</small>{item.name}</span>
-          {item.status && <span><small>{t('desktop.list.state')}</small>{stateLabel(item,t)}</span>}
+          {item.kind!=='chat' && <span><small>{t('desktop.list.state')}</small>{stateLabel(item,t)||t('desktop.list.unchecked')}</span>}
         </Row>
       </div>;
     })}
@@ -80,15 +98,27 @@ export function WindowedRows({items,t,go}){
   </div>;
 }
 
-export function Lists({kind,state,lists,locale,t,go,scope,more,announce}){
+export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,active}){
   const [query,change]=useState('');
   const [filter,setFilter]=useState('');
   const [type,setType]=useState('');
   const [local,setLocal]=useState('');
   const chats=kind==='chats';
   const all=lists[kind];
-  const items=all.filter(item=>(!local||lists.local.has(keyOf(item)))&&(!type||type===item.kind)&&(!filter||filter===item.status)&&
-    [item.name,item.id,title(item.kind,t),stateLabel(item,t)].some(text=>text.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale))));
+  const filtered=!!(query.trim()||filter||type||local);
+  // A snapshot gives ids only. Keep unclassified candidates out of the
+  // attention count and inspect them only as their rows enter the viewport.
+  const [offset,setOffset]=useState(0);
+  const checking=kind==='attention' && type!=='card';
+  const matches=item=>(!local||lists.local.has(keyOf(item)))&&(!type||type===item.kind)&&
+    [item.name,item.id,title(item.kind,t),stateLabel(item,t)].some(text=>text.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale)));
+  const candidates=checking?lists.runs.filter(matches):[];
+  const size=Math.max(1,Math.ceil(globalThis.innerHeight/50));
+  const unchecked=candidates.slice(offset,offset+size).filter(item=>!item.status);
+  const next=candidates.findIndex((item,i)=>!item.status && (i<offset || i>=offset+size));
+  useEffect(()=>setOffset(0),[query,local,type]);
+  const items=all.filter(item=>matches(item)&&(!filter||filter===item.status));
+  const displayed=items.concat(unchecked);
   const count=t('desktop.list.loaded',{matches:items.length,count:all.length});
   useEffect(()=>{
     const timer=setTimeout(()=>announce({status:count}),350);
@@ -105,22 +135,24 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce}){
         {kind==='attention' && <Filter label={t('desktop.list.type')} value={type} change={setType}
           options={[any,['card',title('card',t)],['run',title('run',t)]]}/>}
         <Filter label={t('desktop.list.state')} value={filter} change={setFilter}
-          options={[any,...[...new Set([...all.map(item=>item.status),filter].filter(Boolean))].map(v=>[v,t('desktop.run.'+v)])]}/>
+          options={[any,...(kind==='attention'?attentionStates:runStates).map(v=>[v,t(statusKey(v))])]}/>
       </>}
       <Button onClick={()=>{change('');setFilter('');setType('');setLocal('');}}>{t('desktop.list.reset')}</Button>
     </div>
     {chats?<small>{t('desktop.chat.readOnly')}</small>:<>
       <small>{t('desktop.list.limit')} {t('desktop.list.mine')}</small>
       {state.readAt && <small>{t('desktop.list.observed',{time:new Date(state.readAt).toLocaleString(locale)})}</small>}
-      {state.truncated||partial?<Notice tone="n">{t('desktop.run.partial')}</Notice>:null}
+      {state.truncated||partial||lists.unread.length?<Notice tone="n">{t('desktop.run.partial')}</Notice>:null}
       {(state.refused || state.error==='denied')?<Notice tone="e">{t('desktop.list.denied')}</Notice>:
         state.readError && <Notice tone="u">{t('desktop.list.readError')}</Notice>}
       {!state.live && state.readAt && <strong>{t('desktop.run.last')}</strong>}
     </>}
     {waiting||state.loading && !chats?<p>{t('desktop.list.pending')}</p>:
       <strong>{!chats && (state.readError||!state.readAt)?t('desktop.list.unknown'):count}</strong>}
-    {!!items.length && <WindowedRows key={JSON.stringify([locale,filter,query,type,local])} {...{items,t,go}}/>}
-    {!items.length && (chats||state.readAt && !state.readError && !state.loading) && <Empty>{t('desktop.list.empty')}</Empty>}
+    {!!displayed.length && <WindowedRows key={JSON.stringify([locale,filter,query,type,local])} items={displayed} {...{t,go}} observe={active?observe:null}/>}
+    {!displayed.length && (chats||state.readAt && !state.readError && !state.loading) && <Empty>{t(filtered?'desktop.list.empty':kind==='attention'?'desktop.list.noAttention':'desktop.list.noRecords')}</Empty>}
+    {next>=0 && !unchecked.length && <Button disabled={!state.live||state.loading}
+      onClick={()=>setOffset(next)}>{t('desktop.list.moreRuns')}</Button>}
     {!chats && partial && <Button disabled={!state.live||state.loading} onClick={more}>{t('desktop.list.more')}</Button>}
     {!chats && scope && <Command t={t}>{kind==='attention'?'/approvals':"deckent run list --scope '"+scope.replaceAll("'","'\\''")+"'"}</Command>}
   </>;
