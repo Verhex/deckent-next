@@ -37,7 +37,7 @@ it('K3: argv carries only registry HTTP MCP data, exact tools, fractional policy
   expect(config).toContain('tool_timeout_sec = 125.001'); expect(config).toContain('enabled_tools = ["read_file"]');
   const timed = { ...session, approvalTtlMs: 600_000, readToolTimeoutMs: 120_000 };
   const argv = (tools: typeof session.tools) => codexAgentArgv(entry, { ...timed, tools }, '/tmp/fixture-run', prepared.model, [], `http://${entry.bridge.sentinelHost}${entry.bridge.path}`).at(-1);
-  expect(argv(session.tools)).toContain('tool_timeout_sec = 120 }');
+  expect(argv(session.tools)).toContain('tool_timeout_sec = 600 }');
   expect(argv([...session.tools, { ...session.tools[0]!, toolClass: 'edit', name: 'write_file' }])).toContain('tool_timeout_sec = 600');
   expect(config).toContain('omit_tools_from = ["deferred","code_mode"]'); expect(config).toContain('default_tools_approval_mode = "approve"');
   expect(config).not.toMatch(/command|args|Bearer|\{bridgeUrl\}|\{approvalTtl/u);
@@ -135,6 +135,14 @@ it('K3: replay, foreign tools, orphan results, unfinished calls and conflicting 
   expect(duplicate.line(JSON.stringify(finish('item_11')))).toMatchObject({ body: { field: 'mcp-result' } });
   const foreign = create(); feed(foreign, [thread, turn]);
   expect(foreign.line(JSON.stringify({ ...start(), item: { ...start().item, server: 'other' } }))).toMatchObject({ body: { field: 'mcp-tool' } });
+  const cancellation = new AbortController();
+  const call = { id: envelope().deckentCallId, name: 'read_file', argumentsJson: JSON.stringify(start().item.arguments) };
+  const cancelled = codexAgentTurn(prepared, preflight, session, () => ({ call, result: envelope(), active: () => false }),
+    undefined, undefined, cancellation.signal, undefined, 'worker');
+  feed(cancelled, [thread, turn, start()]);
+  expect(cancelled.accepts(call)).toBe(true);
+  cancellation.abort();
+  expect(cancelled.line(JSON.stringify(finish()))).toMatchObject({ body: { field: 'NATIVE_WORKER_ITEM_ERROR' } });
   const orphan = create(); feed(orphan, [thread, turn]); expect(orphan.line(JSON.stringify(finish()))).toMatchObject({ body: { field: 'mcp-order' } });
   const pending = create(); feed(pending, [thread, turn, start()]); expect(pending.end({ exited: true, exitCode: 0 }, egress)).toBeNull();
   expect(pending.line(JSON.stringify(done))).toMatchObject({ body: { field: 'pending-tools' } });
@@ -146,6 +154,8 @@ it('K3: only one exact startup code-mode notice; one mid-turn Codex error notice
   // B3 (seq 12): Codex sends a non-fatal `error` item mid-turn, any message, while a call is pending; the call stays pending and the turn completes.
   // A second one in the same turn is refused (the same registry bound, counted apart from the start-up notice).
   const midTurn = { type: 'item.completed', item: { id: 'item_err', type: 'error', message: 'a tool call failed' } };
+  const worker = codexAgentTurn(prepared, preflight, session, lookup, undefined, undefined, undefined, undefined, 'worker');
+  expect(feed(worker, [thread, turn, start(), midTurn, finish(), answer, done])).toEqual(Array(7).fill(null));
   const late = create(); feed(late, [thread, notice, turn, start()]); expect(late.line(JSON.stringify(midTurn))).toBeNull();
   expect(late.line(JSON.stringify(finish()))).toBeNull(); expect(late.line(JSON.stringify(answer))).toBeNull(); expect(late.line(JSON.stringify(done))).toBeNull();
   const again = create(); feed(again, [thread, turn, midTurn]); expect(again.line(JSON.stringify({ ...midTurn, item: { ...midTurn.item, id: 'item_err2' } }))).toMatchObject({ body: { field: 'notice' } });

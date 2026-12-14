@@ -63,9 +63,9 @@ it.skipIf(process.platform === 'win32')('requires POSIX managed storage; MANAGED
   const text = out.join('');
   expect(text).toContain('İşçi claude · claude-haiku-4-5-20251001 · 4 tur');
   expect(text).toContain('önbellek okuma 65832');
-  expect(text).toContain('read_file · call-1 · settled · timeout · 1200 ms');
+  expect(text).toContain('read_file · call-1 · sonuçlandı · zaman aşımı · 1200 ms');
   expect(text).toContain('MCP istekleri 3 · ret 1');
-  expect(text).toContain('Okuma sonucu zamanında gelmediği için işçi durdu. Deneme dökümündeki köprü olaylarını inceleyin. received=false item_1');
+  expect(text).toContain('Okuma sonucu zamanında gelmediği için işçi durdu. Deneme dökümündeki köprü olaylarını inceleyin. Köprüye ulaşmadı · item_1');
   expect(text).toContain('Komut satırı hatası · fixture timeout');
   expect(text).toMatch(/düzenliyor\s+hello\.txt/); expect(text).toMatch(/okuyor\s+hello\.txt/); expect(text).toContain('çalıştırıyor');
   expect(text).toContain('Sonuç ve kabul için otorite süreç çıkışı');

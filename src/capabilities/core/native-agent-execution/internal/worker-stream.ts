@@ -32,7 +32,7 @@ export function nativeWorkerToolGate(port: ToolSessionPort, signal: AbortSignal)
     terminalFailure: () => port.terminalFailure?.() ?? null,
     stop() { controller.abort(); },
     clear() { timedOut.clear(); calls.clear(); },
-    tools: { session: port.session, readApprovalStarted: id => port.readApprovalStarted?.(id) ?? false, selectedReadTimeout(call, result, text, live) {
+    tools: { session: port.session, ...(port.observeReadDecision ? { observeReadDecision: port.observeReadDecision.bind(port) } : {}), selectedReadTimeout(call, result, text, live) {
       timedOut.set(call.id, { call, result, readTimeout: true, active: live, selectedText: () => live() ? text : undefined });
     }, selected(host, text, live) { deliveries.set(host, () => live() ? text : undefined); }, async propose(call, correlation, callSignal) {
       if (!guard || signal.aborted || controller.signal.aborted || callSignal.aborted) throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');

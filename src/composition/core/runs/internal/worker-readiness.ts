@@ -4,7 +4,7 @@ import { inspectWorkerReadiness, configuredInvocationProfiles, modelInvocationPr
 import { nativeCliAgent, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
+import { nativeCliUpdateCommand, isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
 
 /** Observation only: no model activation, worker, reservation or provider call. */
 export async function inspectConfiguredWorkerReadiness(root: string, scopeId: string, options: ConfigLoadOptions, targetKind: string) {
@@ -33,7 +33,7 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
         const custody = await inspectNativeStateCustody(connection.definition, options.env);
         if (custody === 'outside-installation')
           return { ready: false, code: 'HEADLESS_STATE_OUTSIDE_INSTALLATION', cli: ['deckent', 'models', 'login', '--connection', model.channelId] };
-        if (custody !== 'inside-installation') throw new NativeWorkerVerificationError('NATIVE_WORKER_F08_INVALID');
+        if (custody !== 'inside-installation') return true;
         // Display may read an aged observation of the same executable. Admission still requires fresh preflight.
         const profile = configuredInvocationProfiles(config).find(row => row.scopeId === scopeId && modelInvocationProfileDigest(row) === connection.profileDigest);
         const entry = nativeCliAgent(binding.data.protocolFamily);
@@ -45,7 +45,9 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
         try { await readNativeWorkerEvidence(file, target); }
         catch (error) {
           if (!(error instanceof NativeWorkerVerificationError) || error.code === 'NATIVE_WORKER_F08_INVALID') throw error;
-          return { ready: false, code: error.code, cli: ['deckent', 'coding', 'template', '--kind', targetKind, '--connection', '<profile-id>', '--preview'] };
+          const cli = nativeCliUpdateCommand(entry.id);
+          if (!cli) throw error;
+          return { ready: false, code: error.code, cli };
         }
         return true;
       }, targetKind);

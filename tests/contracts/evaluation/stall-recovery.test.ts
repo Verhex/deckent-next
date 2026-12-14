@@ -321,6 +321,9 @@ describe('monitor: worker-silent warns, the fresh-heartbeat running derivation i
   });
   it('typed details: a watchdog stop awaiting evaluation and a Run parked by an exhausted stall', () => {
     const stopped = evaluated();
+    expect(deriveRunBlocker({ run: { snapshot: stopped.run, poolId: 'p', admitted: true, createdAtMs: 50, attempts: [{ ...attempt, firstFailure: 'NATIVE_WORKER_READ_CALL_UNANSWERED', observedKind: 'exited', observedRevision: 1,
+      dispatch: { ...attempt.dispatch, terminal: { exitCode: 1, signal: null, interrupted: true, interruptCause: 'inactivity' }, outputRecorded: true } }] },
+    approvals: [], pool: null, workers: new Map(), observedAt: NOW })).toMatchObject({ code: 'evaluation-not-ready', detail: 'NATIVE_WORKER_READ_CALL_UNANSWERED' });
     expect(deriveRunBlocker({ run: { snapshot: stopped.run, poolId: 'p', admitted: true, createdAtMs: 50, attempts: [{ ...attempt, observedKind: 'exited', observedRevision: 1,
       dispatch: { ...attempt.dispatch, terminal: { exitCode: 137, signal: null, interrupted: true, interruptCause: 'inactivity' }, outputRecorded: true } }] },
     approvals: [], pool: null, workers: new Map(), observedAt: NOW })).toMatchObject({ code: 'evaluation-not-ready', detail: 'WORKER_INACTIVITY_STOPPED' });

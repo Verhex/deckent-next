@@ -214,12 +214,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
   kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
   adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
-- **Codex işçisinin yürütme hatası (beta.2.3).** Olağan bir `error` öğesi denemeyi durdurur. Maskelenmiş hata metni en fazla 200 karakterdir.
-  Bu hata paylaşılan işçi mührünü değiştirmez. Araç veya eklenti doğrulamasında alınan ret aynı bağlantı ve sürüm için geçerliliğini korur.
-  Eski bir ret kaydı, hatanın kaynağını ayırt etmez. `deckent doctor` ve ilk kurulum, ilk işçi için aynı programa ait gözlem bulunduğunda
-  reddi gösterir. Aynı sağlayıcıda farklı bir girişe bağlı profiliniz varsa `deckent coding template --kind coding --connection <profile-id> --preview`
-  ile değişikliği önizleyin. Uygulama ayrıca onay gerektirir.
-  Bir çağrı beklemedeyse başlatılmış denemenin sonucu
+- **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
+  Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
+  aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.
+  Araç veya eklenti doğrulamasında ret aynı bağlantı ve CLI sürümü için geçerlidir. Eski kayıtlar nedeni ayırt etmez.
+  Aynı programa ait gözlem varsa `deckent doctor` ve ilk kurulum bu reddi gösterir. `codex update` komutunu çalıştırın.
+  Yeni sürümde ilk işçi araçları yeniden doğrular. Aynı sürümü yeniden kurmak reddi kaldırmaz.
+  Bir etki belirsiz kaldıysa başlatılmış denemenin sonucu
   bilinmez ve o projenin defterinde havuz yerini tutar; diğer projelerin havuzları etkilenmez. `run inspect`, `deckent doctor`, durum satırı
   ve konuşma sonucun bilinmediğini ve yerin tutulduğunu söyler. *Çözüm (246a):* kişinin `deckent run cancel --scope <kapsam> --id <iş>`
   komutu, deckent işçinin bittiğini kanıtladığında yeri boşaltır: işçinin ortamı kendi PID ad alanında çalışır ve başlatıcısı (başlarken
@@ -1014,11 +1015,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Başarısız bir görevi yeniden başlatmadan önce belirsiz etkileri kontrol edin. Durdurulan denemenin çalışma alanı korunur.
 - **Yerel işçinin araç çağrıları.** Köprü, onaysız `read_file`, `list_dir`, `grep` ve `glob` çağrılarını en fazla
   `runRuntime.readToolTimeoutMs` kadar bekler (varsayılan 120000 ms). Onay istendiğinde onay süresi korunur.
-  Codex her MCP sunucusu için tek süre kullanır. Yalnız okuma sunan oturumda okuma sınırı geçerlidir. Karma oturumda
-  onay süresi korunur (varsayılan 600 saniye). Codex işçisi okumayı başlattığında deckent, eşleşen sonucu okuma
-  süresine yerel iletim için beş saniye ekleyerek bekler (varsayılan toplam 125 saniye). İstek köprüye ulaşmasa bile
-  sonuç gelmezse sessizlik bekçisinin kurtarma yolu işçiyi durdurur. Yazma işlemleri ve onay bekleyen okumalar bu
-  sınırın dışındadır. Deneme dökümünde `NATIVE_WORKER_READ_CALL_UNANSWERED` ile birlikte akış öğesinin kimliği
+  Kısa süre, kuyruk sırası geldikten ve politika ile hazırlık denetimleri onay gerekmediğini belirledikten sonra başlar.
+  Codex salt okunur oturumlarda da MCP sunucusu başına tek süre kullanır (onay süresi, varsayılan 600 saniye).
+  Bu süre köprü isteği almadan önce başlar ve uzun kuyruklarda veya onay beklerken dolabilir.
+  İşçi kısa süreye iletim için beş saniye ekler. Köprüye hiç ulaşmayan istek için bu toplam süre akıştaki başlangıçtan
+  sayılır. Sonuç gelmezse mevcut sessizlik kurtarma yolu işçiyi durdurur. Görevde dondurulmuş takılma politikası
+  yoksa deneme olağan biçimde başarısız olur. Deneme dökümünde `NATIVE_WORKER_READ_CALL_UNANSWERED` ile birlikte akış öğesinin kimliği
   ve köprüde eşleşen bir alım görülüp görülmediği (`received=true` veya `received=false`) yer alır. Boyutu sınırlı işçi
   günlüğü, kabul edilen çağrının kimliğiyle alınma (`received`), işleyiciye verilme (`started`) ve sonuçlanma
   (`settled`) aşamalarını, MCP istek ve ret sayılarını ve hassas değerleri maskelenmiş komut satırı hatalarını kaydeder.

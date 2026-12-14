@@ -70,6 +70,8 @@ it('run inspect, the terminal /runs detail and the monitor blocker show the hold
     'SIWC_USAGE_UNAVAILABLE', 'SIWC_SERVICE_UNAVAILABLE', 'HEADLESS_PLAN_UNAVAILABLE']) {
     expect(blockerDetailText(code, 'en')).toBe(`The record contains the error code ${code}. The specific cause could not be determined.`);
   }
+  for (const locale of ['en', 'tr'] as const)
+    expect(blockerDetailText('NATIVE_WORKER_READ_CALL_UNANSWERED', locale)).toContain(locale === 'en' ? 'a read returned no result' : 'Okuma sonucu');
   expect(blockerDetailText('NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', 'en')).toBe(
     "The CLI's tool surface or tool protocol could not be verified as expected. (NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED)");
   // An operator's hold keeps its typed reason as the monitor detail and its own words in inspect (no system next step).

@@ -193,7 +193,7 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
   const real = (pool: boolean, code = 'WORKER_CHANNEL_NOT_ACTIVE', cli = gapCli) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
     workerReadiness: { ready: false, code, cli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
-  const preview = ['deckent', 'coding', 'template', '--kind', 'coding', '--connection', '<profile-id>', '--preview'];
+  const preview = ['codex', 'update'];
   for (const code of ['NATIVE_WORKER_PLUGIN_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED']) {
     const steps = onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), ...real(true, code, preview)] } });
     expect(steps.filter(row => row.kind === 'ready' || row.id === 'work:kind')).toMatchObject([{ kind: 'stage', stages: [{ cli: preview, state: 'blocked' }] }]);
@@ -206,8 +206,8 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   // The card shows the reason in words (the walk showed the bare `{reason}` template).
   const { onboardingMessage } = await import('../../../src/surfaces/core/terminal-onboarding/internal/message.js');
   for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, locale)).toMatch(locale === 'en' ? /^The worker is not ready\. The subscription's models .*\/provider/u : /\/provider/u);
-  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' }, locale))
-    .toContain(locale === 'en' ? 'worker seal' : 'işçi mührü');
+  for (const locale of ['en', 'tr'] as const) expect(onboardingMessage('setup.work.workerMissing', { code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', cli: 'codex' }, locale))
+    .toContain(locale === 'en' ? 'first worker' : 'ilk işçi');
   expect(onboardingMessage('setup.work.workerMissing', { code: 'WORKER_CHANNEL_NOT_ACTIVE' }, 'en')).not.toContain('{reason}');
   expect(await settleOnboardingReady(poolPort, ui, realRefresh, async () => true, true)).toBe(true);
   expect({ writes, pooled }).toEqual({ writes: ['work:pool'], pooled: true });

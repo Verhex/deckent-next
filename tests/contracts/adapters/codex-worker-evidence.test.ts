@@ -22,6 +22,11 @@ describe('Codex token evidence reaches the sealed attempt log (alpha.54 CX step 
     expect(String(error!.reason).length).toBeLessThanOrEqual(200);
     expect(workerEventSchema.parse(error)).toEqual(error);
     state.projectError = message => message.replace('configured-secret', '[REDACTED]');
+    const stream = createCodexState();
+    normalizeCodexLine(JSON.stringify({ type: 'item.started', item: { type: 'mcp_tool_call', id: 'c', arguments: { nested: ['invoice-reference-123'] } } }), state, stream);
+    const [echo] = normalizeCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'error', id: 'err', message: 'timeout invoice-reference-123 configured-secret' } }), state, stream);
+    expect(echo).toMatchObject({ kind: 'cli.error', reason: expect.stringMatching(/^timeout /u) });
+    expect(String(echo!.reason)).not.toMatch(/invoice-reference|configured-secret/u);
     const [cut] = normalizeCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'error', id: 'e2', message: 'x'.repeat(190) + 'configured-secret' } }), state, createCodexState());
     expect(String(cut!.reason)).toContain('[REDACTED]');
     expect(String(cut!.reason)).not.toContain('configured');

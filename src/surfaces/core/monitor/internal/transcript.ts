@@ -1,4 +1,4 @@
-import { readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { workerDiagnosticText, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { AttemptIdentity, WorkerEvent, WorkerEventSummary, WorkerPhase, WorkerFinalReportResult, WorkerModelView, WorkerToolClass } from '#domain/index.js';
 import { quotaWaitText } from './labels.js';
 import { reportClaimLines } from './brief.js';
@@ -62,13 +62,9 @@ export function renderWorkerTranscript(data: Awaited<ReturnType<WorkerTranscript
     else if (event.kind === 'limit') lines.push(`${at}  ${t('cli.task.transcript.limit', { limit: event.limit }, locale)}`);
     else if (event.kind === 'quota-exhausted') lines.push(`${at}  ${event.resetsAtMs === null ? t('run.quota.unknown', {}, locale) : quotaWaitText(event.resetsAtMs, true, locale)}`);
     else if (event.kind === 'cli.error') {
-      const code = 'NATIVE_WORKER_READ_CALL_UNANSWERED';
-      const reason = event.reason.startsWith(code + ' received=') ? readFailureReasonText(code, locale) + event.reason.slice(code.length) : event.reason;
-      lines.push(`${at}  ${t('cli.task.transcript.cliError', { reason }, locale)}`);
+      lines.push(`${at}  ${t('cli.task.transcript.cliError', { reason: workerDiagnosticText(event, locale) }, locale)}`);
     }
-    else if (event.kind === 'bridge.gateway') lines.push(`${at}  ${t('cli.task.transcript.gateway', { requests: event.requests, refused: event.refused }, locale)}`);
-    else if (event.kind === 'bridge.call') lines.push(`${at}  ${[event.name, event.callId, event.phase, event.outcome,
-      event.durationMs === undefined ? undefined : `${event.durationMs} ms`].filter(Boolean).join(' · ')}`);
+    else if (event.kind === 'bridge.gateway' || event.kind === 'bridge.call') lines.push(`${at}  ${workerDiagnosticText(event, locale)}`);
     else if (event.kind === 'cli.observation') {
       const observation = event.observation, plugins = observation.builtinPlugins;
       const facts = [

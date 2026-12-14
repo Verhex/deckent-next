@@ -216,12 +216,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
   line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed read-only shell for the chat
   is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
-- **Codex worker execution errors (beta.2.3).** An ordinary `error` item stops the attempt. The redacted error text is limited to 200 characters.
-  This leaves the shared worker seal unchanged. Tool or plugin verification refusals remain in force for the same binding and version.
-  Older refusals do not distinguish the cause. When an observation for the same executable is available, `deckent doctor` and onboarding
-  show a refusal for the first worker. With a profile on a different login for the same provider, preview the change with
-  `deckent coding template --kind coding --connection <profile-id> --preview`. Applying it requires separate confirmation.
-  If a call was pending, the
+- **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
+  A failed tool call with matching identity and no result, an early execution error or too many notices fails the attempt
+  without changing the shared worker seal. CLI error text is redacted and limited to 200 characters.
+  A tool or plugin verification refusal persists for the same connection and CLI version. Older records do not distinguish
+  the cause. With an observation for that executable, `deckent doctor` and onboarding show the refusal. Run `codex update`.
+  The first worker on the new version verifies the tools again. Reinstalling the same version leaves the refusal in force.
+  If an effect remains unresolved, the
   launched attempt's outcome is unknown and it keeps its pool slot in that project's ledger; other projects' pools are unaffected. `run
   inspect`, `deckent doctor`, the status line and the conversation say the outcome is unknown and the slot is kept. *Workaround (246a):* the
   person's `deckent run cancel --scope <scope> --id <run>` frees the slot once deckent proves the worker has ended: the worker's realm runs
@@ -1017,11 +1018,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   before restarting a failed task. The stopped attempt's workspace stays held.
 - **Native worker tool calls.** The bridge waits up to `runRuntime.readToolTimeoutMs` (default 120000 ms) for
   `read_file`, `list_dir`, `grep` and `glob` without approval. An approval request keeps its approval window.
-  Codex sets one timeout per MCP server. A read-only session uses the read limit. A mixed session keeps the approval
-  timeout (default 600 seconds). From each Codex worker read start, deckent also watches for a matching result
-  within the read limit plus five seconds for local delivery (125 seconds by default). A missing result stops the
-  worker through inactivity recovery, even if the request never reached the bridge. Writes and reads awaiting
-  approval are exempt. In the attempt transcript, `NATIVE_WORKER_READ_CALL_UNANSWERED` includes the stream item ID
+  The short timer starts after the queue, policy check and preparation confirm that no approval is needed.
+  Codex has one timeout per MCP server, including read-only sessions (the approval timeout, normally 600 seconds).
+  It starts before the bridge receives the request and may expire during a long queue or approval wait.
+  The worker allows five extra seconds for delivery after the short limit. A request that never reaches the bridge
+  has the same limit plus delivery time from the stream start. A missing result stops the worker through existing
+  inactivity recovery where configured. Without a frozen stall policy the attempt fails normally. In the attempt transcript, `NATIVE_WORKER_READ_CALL_UNANSWERED` includes the stream item ID
   and whether a matching bridge receipt was observed (`received=true` or `received=false`). The bounded worker log
   records admitted calls as `received`, `started` and `settled` with a bridge call ID, plus MCP request and refusal
   counts and redacted CLI errors. A timeout settles the bridge wait only. Check dropped events before inferring that

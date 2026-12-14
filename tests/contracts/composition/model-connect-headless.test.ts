@@ -467,6 +467,11 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const stages = planSetup(coding.observation, { schemaVersion: 2, values: {} }, coding.registry, { phase: 'onboarding' }).stages;
     expect(stages.find(row => row.id === 'work:kind')?.state).toBe('done');
     expect(stages.find(row => row.id === 'work:pool')?.reason.code).not.toBe('setup.work.workerMissing');
+    for (const state of ['outside-run-state', 'unverified'] as const) {
+      const custody = vi.spyOn(platform, 'inspectNativeStateCustody').mockResolvedValue(state);
+      try { await expect.soft(inspectConfiguredWorkerReadiness(h.f.project, 'scope', options, 'coding')).resolves.toMatchObject({ ready: true }); }
+      finally { custody.mockRestore(); }
+    }
     const observedSeal = vi.spyOn(adapters, 'readWorkerExecutionForDisplay').mockImplementation(async active => ({
       schemaVersion: 1, capability: 'NativeAgentExecution', executable, ownerUid: process.getuid!(), cliVersion: '1.2.3',
       profileDigest: modelInvocationProfileDigest(active), flagSetDigest: adapters.nativeAgentFlagSetDigest(adapters.nativeCliAgent(CODEX_FAMILY)!) }));
@@ -478,7 +483,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     }));
     try {
       const refused = await inspectConfiguredWorkerReadiness(h.f.project, 'scope', options, 'coding');
-      expect(refused).toMatchObject({ ready: false, code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', cli: ['deckent', 'coding', 'template', '--kind', 'coding', '--connection', '<profile-id>', '--preview'] });
+      expect(refused).toMatchObject({ ready: false, code: 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', cli: ['codex', 'update'] });
       const setup = await wired.observeSetup(h.f.project, { ...options, person: true });
       expect(planSetup(setup.observation, { schemaVersion: 2, values: {} }, setup.registry, { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind'))
         .toMatchObject({ state: 'blocked', reason: { code: 'setup.work.workerMissing', params: { code: refused!.code } }, cli: refused!.cli });

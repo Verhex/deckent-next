@@ -83,6 +83,7 @@ describe('failed test extraction with TAP (pure)', () => {
 describe('worker event summaries (untrusted, bounded)', () => {
   const base = { schemaVersion: 1 as const, sequence: 1, atMs: 5 };
   it('names what the worker did without raw content beyond the redacted excerpt', () => {
+    expect(summarizeMonitorEvent({ ...base, kind: 'bridge.gateway', requests: 3, refused: 1 }, 'tr').summary).toBe('MCP istekleri 3 · ret 1');
     const cases: [WorkerEvent, string, string][] = [
       [{ ...base, kind: 'tool.call', toolId: 't1', name: 'Edit', toolClass: 'edit', target: 'src/a.ts', detail: null } as WorkerEvent, 'tool.call', 'edit Edit src/a.ts'],
       [{ ...base, kind: 'tool.result', toolId: 't1', status: 'error', bytes: 10 }, 'tool.result', 'error'],

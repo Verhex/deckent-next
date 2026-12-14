@@ -44,7 +44,12 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
     || input.maxTurns !== undefined && !entry.command.capabilities.maxTurns
     || Buffer.byteLength(input.user) > entry.headless.limits.stdinMaxBytes || Buffer.byteLength(input.system) > entry.headless.limits.stdinMaxBytes)
     throw new NativeCliWorkerError('NATIVE_CLI_WORKER_UNAVAILABLE');
-  const gate = nativeWorkerToolGate(input.tools, signal), tools = gate.tools;
+  const gate = nativeWorkerToolGate(input.tools, signal);
+  let reads: ReturnType<typeof watchCodexReads> | undefined;
+  const observe = gate.tools.observeReadDecision;
+  const tools: ToolSessionPort = { ...gate.tools, ...(observe ? {
+    observeReadDecision: (id, notify) => observe(id, decision => { notify(decision); reads?.decided(id, decision); }),
+  } : {}) };
   let claude: ClaudeDriver | undefined, runDir: string | undefined, dispose: (() => Promise<void>) | undefined, used = false, ended = false;
   let probe: ReturnType<NativeCliWorkerTransport['preflight']> | undefined;
   const check = (current: AbortSignal) => probe ??= transport.preflight(current);
@@ -62,7 +67,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       claude = entry.agent.transport.kind === 'claude-mcp' ? transport.claudeDriver({ entry, port: input.tools, model: input.model,
         cliVersion: checked.preflight.version, runDir, outputMaxBytes: input.outputBytes, quotaPolicy: nativeQuotaPolicy() }) : undefined;
       let unanswered = false;
-      const reads = watchCodexReads(tools, input.deadlineMs, (id, received) => {
+      reads = watchCodexReads(tools, input.deadlineMs, (id, received) => {
         if (combined.aborted || gate.signal.aborted || lineStopped) return;
         unanswered = true;
         input.onInactivity?.(); gate.stop();
@@ -96,7 +101,8 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         sampled = true;
       };
       bridge.observeCalls?.(event => {
-        if (event.phase === 'received') reads.received(event.callId);
+        if (event.phase === 'received') reads?.received(event.callId);
+        if (event.phase === 'settled') reads?.settled(event.callId);
         input.onEvents?.([{ ...event, schemaVersion: 1, kind: 'bridge.call', sequence: ++sequence, atMs: Math.max(0, event.atMs - state.startMs) }]);
       });
       let lineStopped = false, observed = false;
@@ -117,10 +123,10 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
-      }, input.onSpawn ? { spawned: input.onSpawn } : {})).finally(() => { reads.close(); observe(); });
+      }, input.onSpawn ? { spawned: input.onSpawn } : {})).finally(() => { reads?.close(); observe(); });
       ended = true; gate.stop(); observer.flush(); gateway(); input.onEvents?.(flushUnmapped(state).map(event => ({ ...event, sequence: ++sequence })) as import('#domain/index.js').WorkerEvent[]);
       const finished = claude?.finish(evidence), result = turn?.end({ exited: evidence.reason === 'exit', exitCode: evidence.exitCode }, evidence.egress);
-      if (unanswered) return { termination: evidence.cleanupError ? 'unverified' : 'confirmed', status: 'cancelled', text: '',
+      if (unanswered && !gate.refused() && !lineStopped) return { termination: evidence.cleanupError ? 'unverified' : 'confirmed', status: 'cancelled', text: '',
         failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED', ...(evidence.cleanupError ? { cleanupError: evidence.cleanupError } : {}) };
       // A clean-up failure keeps the established classification below; the turn-only refusal applies to a settled run.
       if (!evidence.cleanupError && result && 'refusal' in result && 'field' in result.refusal.body && result.refusal.body.field === CODEX_TOOL_ITEM_RESERVATION)

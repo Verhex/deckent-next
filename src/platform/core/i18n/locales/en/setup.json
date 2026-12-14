@@ -457,7 +457,7 @@
   "setup.work.workerReason.WORKER_ASSIGNMENT_EXPANSION_LIMIT": "The worker candidate list exceeds its allowed bound. Review the list.",
   "setup.work.workerReason.TASK_KIND_NOT_REGISTERED": "The first-job kind is missing from the registry.",
   "setup.work.workerReason.RUN_ADMISSION_NOT_CONFIGURED": "Work admission is not configured. Complete setup.",
-  "setup.work.workerReason.NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED": "Tool verification failed and the worker seal for this connection was refused. Replace <profile-id> in the command with a profile on a different login for the same provider to preview the change.",
-  "setup.work.workerReason.NATIVE_WORKER_PLUGIN_UNEXPECTED": "An unexpected plugin caused the worker seal for this connection to be refused. Replace <profile-id> in the command with a profile on a different login for the same provider to preview the change.",
+  "setup.work.workerReason.NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED": "The installed {cli} CLI exposed an unexpected set of tools. The worker seal was refused. Update the CLI. The first worker after a version change verifies it again.",
+  "setup.work.workerReason.NATIVE_WORKER_PLUGIN_UNEXPECTED": "The installed {cli} CLI exposed an unexpected plugin. The worker seal was refused. Update the CLI. The first worker after a version change verifies it again.",
   "setup.work.workerReason.unknown": "The readiness check did not provide a recognized reason. Run doctor for details."
 }

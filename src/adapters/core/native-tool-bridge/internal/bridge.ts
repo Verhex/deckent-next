@@ -33,7 +33,7 @@ const object = (value: unknown): Record<string, unknown> => value !== null && ty
 // Node timers use a signed 32-bit delay. Refuse overflow rather than silently turning a long approval wait into 1 ms.
 const nodeDelaySchema = z.number().int().positive().max(2_147_483_647);
 
-// A policy can require approval even for a read. Only the host approval path can select the longer wait.
+// Queue and policy waits retain the outer bound. Only the coordinator can start the short read timer.
 async function timedProposal(session: ToolSessionPort['session'], port: ToolSessionPort, call: AgentToolCall, lifetime: AbortSignal, signal: AbortSignal,
   received: number, record: RecordCall,
   cancelled: (code: string) => CallToolResult, run: (signal: AbortSignal) => Promise<CallToolResult>, unknown: () => CallToolResult) {
@@ -44,11 +44,14 @@ async function timedProposal(session: ToolSessionPort['session'], port: ToolSess
   let readTimeout = false;
   const abort = () => settle(cancelled(readTimeout ? 'NATIVE_BRIDGE_READ_TIMEOUT' : 'NATIVE_BRIDGE_CANCELLED'));
   const expire = () => deadline.abort(new DOMException('Timeout', 'TimeoutError'));
-  const approval = setTimeout(() => { if (!readMs || port.readApprovalStarted?.(call.id)) expire(); }, approvalTtlMs);
-  const read = readMs && setTimeout(() => {
-    if (!port.readApprovalStarted?.(call.id)) { readTimeout = true; expire(); }
-    else if (readMs >= approvalTtlMs) expire();
-  }, readMs);
+  let timer = setTimeout(expire, approvalTtlMs);
+  const decide = (decision: 'allow' | 'require-approval') => {
+    if (!readMs || combined.aborted) return;
+    clearTimeout(timer);
+    timer = decision === 'allow' ? setTimeout(() => { readTimeout = true; expire(); }, readMs) : setTimeout(expire, approvalTtlMs);
+  };
+  const unsubscribe = readMs && port.observeReadDecision ? port.observeReadDecision(call.id, decide) : undefined;
+  if (readMs && !port.observeReadDecision) decide('allow');
   combined.addEventListener('abort', abort, { once: true });
   try {
     if (combined.aborted) abort();
@@ -57,7 +60,7 @@ async function timedProposal(session: ToolSessionPort['session'], port: ToolSess
     record(call, 'settled', { durationMs: Math.max(0, Date.now() - received),
       outcome: deadline.signal.aborted ? 'timeout' : combined.aborted ? 'cancelled' : answer.isError ? 'error' : 'ok' });
     return answer;
-  } finally { clearTimeout(approval); if (read) clearTimeout(read); combined.removeEventListener('abort', abort); }
+  } finally { unsubscribe?.(); clearTimeout(timer); combined.removeEventListener('abort', abort); }
 }
 
 type Candidate = { host: Awaited<ReturnType<ToolSessionPort['propose']>>; signal: AbortSignal; suppressed: boolean; readTimeout?: true };

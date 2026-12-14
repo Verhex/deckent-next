@@ -18,6 +18,30 @@ export function readFailureReasonText(value: string, locale: Locale): string | u
   return ErrorRegistry.get(FAILURE_REASON_SENTENCES.has(value) ? value : 'TERMINAL_CHAT_RECORDED_FAILURE', locale, { code: value })!.message;
 }
 
+export function workerDiagnosticText(event: { kind: 'bridge.gateway'; requests: number; refused: number }
+  | { kind: 'bridge.call'; name: string; callId: string; phase: string; outcome?: string | undefined; durationMs?: number | undefined }
+  | { kind: 'cli.error'; reason: string }, locale: Locale): string {
+  const label = (key: string) => {
+    switch (key) {
+      case 'received': return t('cli.task.transcript.bridge.received', {}, locale);
+      case 'started': return t('cli.task.transcript.bridge.started', {}, locale);
+      case 'settled': return t('cli.task.transcript.bridge.settled', {}, locale);
+      case 'ok': return t('cli.task.transcript.bridge.ok', {}, locale);
+      case 'error': return t('cli.task.transcript.bridge.error', {}, locale);
+      case 'timeout': return t('cli.task.transcript.bridge.timeout', {}, locale);
+      case 'cancelled': return t('cli.task.transcript.bridge.cancelled', {}, locale);
+      case 'reached': return t('cli.task.transcript.bridge.reached', {}, locale);
+      case 'missing': return t('cli.task.transcript.bridge.missing', {}, locale);
+      default: return key;
+    }
+  };
+  if (event.kind === 'bridge.gateway') return t('cli.task.transcript.gateway', { requests: event.requests, refused: event.refused }, locale);
+  if (event.kind === 'bridge.call') return [event.name, event.callId, label(event.phase), event.outcome && label(event.outcome),
+    event.durationMs === undefined ? undefined : `${event.durationMs} ms`].filter(Boolean).join(' · ');
+  const match = /^(NATIVE_WORKER_READ_CALL_UNANSWERED) received=(true|false) (.+)$/u.exec(event.reason);
+  return match ? `${readFailureReasonText(match[1]!, locale)} ${label(match[2] === 'true' ? 'reached' : 'missing')} · ${match[3]}` : event.reason;
+}
+
 /** A provider-program refusal carries only the checked diagnostic fields. */
 export function headlessDiagnostic(...[code, params]: HeadlessDiagnosticArgs) {
   return ErrorRegistry.createError(code, { params: params ?? {} });

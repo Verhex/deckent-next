@@ -51,7 +51,6 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   const lifetime = nativeWorkerToolLifetime();
   let failure: 'approval-expired' | null = null;
   let expiry: WorkerApprovalExpiry | undefined;
-  const approvalsStarted = new Set<string>();
   const ports: AgentTurnPorts = {
     async invokeRound() { throw ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE'); },
     async invokeAgent(input) { lifetime.ready(input.session); await lifetime.finished;
@@ -61,7 +60,6 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     prepare: async (tool, args) => tool.toolClass === 'shell' || tool.toolClass === 'edit' ? decisions.prepare(tool, args) : Promise.resolve({ ok: true }), describe,
     async requestApproval(input, callSignal) {
       if (callSignal.aborted) return 'cancelled';
-      if (input.tool.toolClass === 'read') approvalsStarted.add(input.call.id);
       const journal = openSqliteApprovalStore(await context.path(), context.config.storage.sqlite);
       let kept: string | null = null;
       try {
@@ -128,6 +126,6 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
   // Cancellation before K1 reaches invokeAgent must not leave an unresolved openTools promise.
   void turn.then(() => lifetime.failed(ErrorRegistry.createError('NATIVE_AGENT_BRIDGE_UNAVAILABLE')), lifetime.failed);
   const session = await lifetime.opened;
-  return { ...session, readApprovalStarted: id => approvalsStarted.has(id), workerApprovalExpiry: () => expiry, terminalFailure: () => failure, propose: async (...args) => {
+  return { ...session, workerApprovalExpiry: () => expiry, terminalFailure: () => failure, propose: async (...args) => {
     if (failure) throw ErrorRegistry.createError('APPROVAL_EXPIRED'); return session.propose(...args); }, cancel: () => lifetime.close(() => session.cancel(), turn), revoke: () => lifetime.close(() => session.revoke(), turn) };
 }

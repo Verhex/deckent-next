@@ -357,7 +357,7 @@ it('returns after waiting longer than the configured idle bound with SSE keepali
     schemaVersion: 1, turnId: 'fixture-turn', generation: 1, deckentCallId: call.id, outcome: { status: 'ok', text: 'approved-later' } }; });
   const headers = await f.initialize(), answer = await f.send(rpc(2), { headers });
   expect(answer.body).toMatch(/:/u); expect(resultEnvelope(answer).outcome.text).toBe('approved-later');
-  const guarded = await fixture({ port: { ...f.port, readApprovalStarted: () => true, session: { ...f.port.session, readToolTimeoutMs: 30 } } });
+  const guarded = await fixture({ port: { ...f.port, observeReadDecision: (_id, notify) => { notify('require-approval'); return () => {}; }, session: { ...f.port.session, readToolTimeoutMs: 30 } } });
   expect(resultEnvelope(await guarded.send(rpc(3), { headers: await guarded.initialize() })).outcome.text).toBe('approved-later');
 });
 

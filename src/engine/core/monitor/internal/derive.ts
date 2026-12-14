@@ -55,7 +55,8 @@ function boundBlocker(taskId: string, phase: string, attempt: MonitorLedgerAttem
   if (phase === 'evaluating') {
     if (attempt?.evaluationObserved) return blocker('evaluation-unknown', taskId);
     if (!terminal) return blocker('evaluation-not-ready', taskId, null, 'terminal-missing');
-    if (terminal.interrupted === true) return blocker('evaluation-not-ready', taskId, endOf(attempt), terminal.interruptCause === 'inactivity' ? 'WORKER_INACTIVITY_STOPPED' : 'interrupted');
+    if (terminal.interrupted === true) return blocker('evaluation-not-ready', taskId, endOf(attempt), terminal.interruptCause === 'inactivity'
+      ? attempt?.firstFailure === 'NATIVE_WORKER_READ_CALL_UNANSWERED' ? attempt.firstFailure : 'WORKER_INACTIVITY_STOPPED' : 'interrupted');
     if (!dispatch?.outputRecorded) return blocker('evaluation-not-ready', taskId, endOf(attempt), 'output-missing');
     // A work task whose dispatch holds no retained patch yet: the evaluation's patch preparation has not run or failed (its failure is reported to its caller, not recorded in the ledger).
     const work = e.run.snapshot.graph.tasks.find(value => value.id === taskId)?.workInput !== undefined;

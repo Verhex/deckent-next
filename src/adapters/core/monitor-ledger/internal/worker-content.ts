@@ -35,7 +35,7 @@ export const emptyWorkerContent = (state: 'missing' | 'denied' | 'unavailable'):
 });
 /** The same count-only observation words on sealed excerpts and live/failed recent events. */
 export function summarizeMonitorWorkerEvent(event: WorkerEvent, locale: Locale) {
-  if (event.kind !== 'cli.observation') return summarizeMonitorEvent(event);
+  if (event.kind !== 'cli.observation') return summarizeMonitorEvent(event, locale);
   const plugins = event.observation.builtinPlugins;
   return { kind: event.kind, summary: t('cli.task.transcript.observation', { facts: [
     ...(plugins ? [t('cli.task.transcript.pluginCount', { count: plugins.names.length + plugins.omitted }, locale)] : []),

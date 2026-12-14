@@ -1,5 +1,5 @@
 import type { WorkerEvent } from '#domain/index.js';
-import { redactSensitive, terminalSafeText } from '#platform/index.js';
+import { workerDiagnosticText, redactSensitive, terminalSafeText } from '#platform/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). MONITOR v1.1 bound for one surfaced line (first failure). */
 export const MONITOR_FAILURE_MAX_CHARS = 200;
@@ -72,12 +72,12 @@ export function extractFailedTests(stdout: string, limit: number, complete = tru
 }
 const SUMMARY_CHARS = 120;
 /** A worker-reported event (untrusted) as a short kind + summary for the monitor; no content beyond the redacted fields. */
-export function summarizeMonitorEvent(event: WorkerEvent): { readonly kind: string; readonly summary: string } {
+export function summarizeMonitorEvent(event: WorkerEvent, locale: Parameters<typeof workerDiagnosticText>[1] = 'en'): { readonly kind: string; readonly summary: string } {
   const text = (() => {
     switch (event.kind) {
-      case 'cli.error': return event.reason;
-      case 'bridge.call': return [event.name, event.phase, event.outcome, event.durationMs, event.callId].filter(value => value !== undefined).join(' ');
-      case 'bridge.gateway': return `MCP requests=${event.requests} refused=${event.refused}`;
+      case 'cli.error':
+      case 'bridge.call':
+      case 'bridge.gateway': return workerDiagnosticText(event, locale);
       case 'tool.call': return [event.toolClass, event.name, event.target].filter(Boolean).join(' ');
       case 'tool.result': return event.status;
       case 'session.started': return [event.provider, event.model].filter(Boolean).join(' ');
