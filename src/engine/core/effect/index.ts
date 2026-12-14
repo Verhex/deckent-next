@@ -1,4 +1,4 @@
-export { EffectApplication, operationInputDescriber, effectInputDigest, effectWireKey, taskScopedIdempotencyKey, EffectTargetError, OperationPolicyAuthorization, refuseRequiredApproval } from './internal/application.js';
+export { inspectMaskedOperation, EffectApplication, operationInputDescriber, effectInputDigest, effectWireKey, taskScopedIdempotencyKey, EffectTargetError, OperationPolicyAuthorization, refuseRequiredApproval } from './internal/application.js';
 export type { OperationCatalog, EffectApplyRequest, EffectTarget, EffectTargets, EffectStore, EffectApprovalGate, EffectApprovalContext, EffectAdmission,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EffectApprovalPendingRequest, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EffectApprovalPending, EffectOutcome, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EffectResult } from './internal/application.js';
 export { applySandboxWriteSet, describeSandboxWriteSet, sandboxWriteClockVerdict } from './internal/sandbox-writes.js';

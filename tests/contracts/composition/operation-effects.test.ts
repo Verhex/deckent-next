@@ -1,7 +1,9 @@
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { inspectMaskedPeerOperation } from '#composition/core/operations/index.js';
+import { mkdtemp, mkdir, rm, writeFile, lstat, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,7 +11,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation, configuredApproval } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
-import { SystemTrustedClock, clearConfigCache, productResourcePath } from '#platform/index.js';
+import { SystemTrustedClock, loadConfig, clearConfigCache, productResourcePath } from '#platform/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 
 const exec = promisify(execFile);
@@ -48,11 +50,125 @@ async function fixture() {
     try { return db.prepare('SELECT state,sequence FROM effect_intents WHERE command_id=?').get(commandId); } finally { db.close(); }
   };
   server.records.set('PO-1', 1);
-  return { server, project, options, policy, command, execute, state, root, target };
+  return { path: opened.path, server, project, options, policy, command, execute, state, root, target };
+}
+
+const peer = () => ({ assurance: 'linux-so-peercred' as const, pid: process.pid, uid: userInfo().uid, gid: userInfo().gid,
+  connection: new AbortController().signal, isConnectionActive: () => true });
+const inspect = (f: Awaited<ReturnType<typeof fixture>>, commandId: string, extra = {}, actor = peer()) =>
+  inspectMaskedPeerOperation(f.project, { schemaVersion: 1, scopeId: 's', commandId, ...extra }, actor, f.options);
+
+// Include the membership read and sidecars. Watch the directory too: a created-then-removed journal must fail this check.
+async function unchanged<T>(root: string, work: () => Promise<T>) {
+  const files = async () => {
+    const entries = await readdir(root, { recursive: true, withFileTypes: true });
+    entries.sort((a, b) => join(a.parentPath, a.name).localeCompare(join(b.parentPath, b.name)));
+    return Promise.all(entries.map(async item => {
+      const file = join(item.parentPath, item.name), stat = await lstat(file, { bigint: true });
+      return [file, stat.ino, stat.mtimeNs, stat.ctimeNs, item.isFile() ? createHash('sha256').update(await readFile(file)).digest('hex') : null];
+    }));
+  };
+  const before = await files();
+  try { return await work(); } finally { expect(await files()).toEqual(before); }
+}
+async function checkInspection(f: Awaited<ReturnType<typeof fixture>>) {
+  const marker = 'private-operation-input';
+  const command = f.command('inspect-only', { input: { nested: [{ private: marker }] } });
+  await f.execute(command);
+  const path = f.path, config = await loadConfig(f.project, { ...f.options, heal: false });
+  const key = join(productResourcePath(config.productLayout, 'approvals'), config.approvals.keyFile);
+  const read = () => inspect(f, 'inspect-only');
+  const view = { schemaVersion: 1, record: { scopeId: 's', commandId: 'inspect-only', operation: ref('post-order'),
+    state: 'settled', evidence: { kind: 'idempotency-record', observedAt: expect.any(Number) } } };
+  const refused = async (work: () => Promise<unknown>) => {
+    const error = await unchanged(f.root, work).then(() => null, (cause: unknown) => cause);
+    expect(error).toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+    expect(JSON.stringify(error)).not.toContain(marker);
+    expect(String(error)).not.toContain(marker);
+  };
+  await unchanged(f.root, async () => {
+    expect(await read()).toStrictEqual(view);
+    expect(await read()).toStrictEqual(view);
+  });
+  await expect(unchanged(f.root, () => inspect(f, 'inspect-only', { raw: true, input: marker }))).rejects.toMatchObject({ code: 'INVENTORY_QUERY_INVALID' });
+  await refused(() => inspect(f, 'inspect-only', { scopeId: 'foreign' }));
+  await refused(() => inspect(f, 'inspect-only', {}, { ...peer(), uid: userInfo().uid + 1 }));
+  await refused(() => inspect(f, 'inspect-only', {}, { ...peer(), isConnectionActive: () => false }));
+  await f.policy('allow', ['execute']);
+  await refused(read);
+  await refused(() => inspect(f, 'absent'));
+  await f.policy('allow', ['inspect']);
+  await refused(() => inspect(f, 'absent'));
+  expect(await unchanged(f.root, read)).toStrictEqual(view);
+  const db = new DatabaseSync(path);
+  let wal: Buffer, index: Buffer;
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    expect(await unchanged(f.root, read)).toStrictEqual(view);
+    const row = db.prepare("SELECT record FROM effect_intents WHERE command_id='inspect-only'").get()!;
+    const original = JSON.parse(String(row.record));
+    const update = (record: unknown) => db.prepare("UPDATE effect_intents SET record=? WHERE command_id='inspect-only'").run(JSON.stringify(record));
+    const changed = { ...original, evidence: { ...original.evidence, observedAt: original.evidence.observedAt + 1 } };
+    db.exec('PRAGMA wal_autocheckpoint=0');
+    update(changed);
+    const state = () => db.prepare('SELECT total_changes() AS n, (SELECT count(*) FROM approvals) AS approvals, (SELECT count(*) FROM effect_intents) AS effects').get();
+    const before = state();
+    expect(await unchanged(f.root, read)).toStrictEqual({ ...view, record: { ...view.record, evidence: { kind: 'idempotency-record', observedAt: changed.evidence.observedAt } } });
+    expect(state()).toEqual(before);
+    wal = await readFile(path + '-wal');
+    index = await readFile(path + '-shm');
+    for (const intent of [
+      { ...original.intent, command: { ...command, input: { altered: marker } } },
+      { ...original.intent, command: { ...command, commandId: 'other' } },
+      { ...original.intent, producer: undefined },
+      { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
+      { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 'foreign', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
+      { ...original.intent, descriptor: { ...original.intent.descriptor, operation: ref('other') } },
+    ]) { update({ ...original, intent }); await refused(read); }
+    update(original);
+    db.exec("INSERT INTO companies(company_id) VALUES('foreign'); UPDATE scope_registry SET company_id='foreign' WHERE scope_id='s'");
+    await refused(read);
+    db.prepare("UPDATE scope_registry SET company_id=? WHERE scope_id='s'").run(config.company.id);
+    const live = peer();
+    let checks = 0;
+    await expect(inspect(f, 'inspect-only', {}, { ...live, isConnectionActive() {
+      if (++checks === 2) update(changed);
+      return true;
+    } })).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+    expect(checks).toBeGreaterThan(1);
+  } finally { db.close(); }
+  // Even with both files present, a truncated frame or a damaged checksum must never expose the older main file.
+  await writeFile(path + '-shm', index, { mode: 0o600 });
+  await writeFile(path + '-wal', wal.subarray(0, -1), { mode: 0o600 });
+  await refused(read);
+  wal[wal.length - 1] = wal[wal.length - 1]! ^ 1;
+  await writeFile(path + '-wal', wal);
+  await refused(read);
+  await unlink(path + '-wal');
+  await unlink(path + '-shm');
+  await rename(key, key + '.saved');
+  await refused(read);
+  await writeFile(key, 'invalid', { mode: 0o600 });
+  await refused(read);
+  await rename(key + '.saved', key);
+  for (const suffix of ['-journal', '-wal', '-shm']) {
+    await writeFile(path + suffix, 'incomplete', { mode: 0o600 });
+    await refused(read);
+    await unlink(path + suffix);
+  }
+  const old = new DatabaseSync(path);
+  old.exec('PRAGMA user_version=1'); old.close();
+  await refused(read);
+  await rename(path, path + '.saved');
+  await refused(read);
+  await writeFile(path, '', { mode: 0o600 });
+  await refused(read);
+  expect(f.server.operations).toHaveLength(1);
 }
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] settles a conditional write once, replays it, refuses stale and raced preconditions, and stops approval-gated operations before any effect', async () => {
   const f = await fixture();
+  await checkInspection(await fixture());
   const first = await f.execute(f.command('post'));
   expect(first).toMatchObject({ status: 'settled', sequence: 1, version: '"v2"', evidence: 'idempotency-record', compensates: null });
   expect(f.server.operations).toHaveLength(1);
@@ -109,6 +225,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(await f.execute(f.command('gated', { expectedVersion: '"v1"' }))).toEqual(settled);
   const approvals = await configuredApproval(f.project, 'list', { schemaVersion: 1, scopeId: 's', afterId: null, limit: 10 }, f.options) as unknown[];
   expect(approvals).toHaveLength(2);
+  expect(await unchanged(f.root, () => inspect(f, 'gated'))).toMatchObject({ record: { commandId: 'gated', state: 'settled' } });
   // Consumed: a new command with the same input and target is not admitted by the earlier allow; it opens its own request.
   const again = await f.execute(f.command('gated-2', { expectedVersion: '"v2"' }));
   expect(again).toMatchObject({ status: 'approval-pending', commandId: 'gated-2' });
@@ -128,6 +245,12 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   wall.mockReturnValue(decidedAt + 50);
   await expect(f.execute(f.command('late', { operation: ref('approve-payment'), expectedVersion: null }))).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
   expect(f.state('late')).toBeUndefined(); expect(f.server.operations).toHaveLength(1);
+  wall.mockRestore();
+  const db = new DatabaseSync(f.path);
+  try {
+    db.prepare("UPDATE approvals SET snapshot=json_set(snapshot,'$.mac',?) WHERE approval_id=?").run('0'.repeat(64), pending.approval.approvalId);
+    await expect(unchanged(f.root, () => inspect(f, 'gated'))).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+  } finally { db.close(); }
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] runs the approval flow end to end on the product CLI and through the SDK wait wrapper: pending, decided, the same command settles (C12 G2)', async () => {
@@ -187,6 +310,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   f.server.faults.dropAfterWrite = 1; f.server.faults.lookupDown = 1;
   await expect(f.execute(f.command('uncertain'))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   expect(f.state('uncertain')).toEqual({ state: 'unknown', sequence: 3 });
+  expect(await unchanged(f.root, () => inspect(f, 'uncertain'))).toMatchObject({ record: { state: 'unknown', evidence: null } });
   await expect(f.execute(f.command('blocked', { expectedVersion: '"v4"' }))).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
   expect(await f.execute(f.command('uncertain', { expectedVersion: '"v3"' }))).toMatchObject({ status: 'settled', sequence: 3, version: '"v4"' });
   expect(f.server.operations).toHaveLength(3);

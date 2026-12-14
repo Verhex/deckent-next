@@ -3,10 +3,10 @@ import { timedAsync } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
-import { attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
+import { inspectInstallationSourceFiles, openSqliteInventoryReader, type SqliteInventoryReader, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
 import { AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
-  sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
+  resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { configuredInstallationProjectContext, inspectConfiguredInstallationSource } from './installation-context.js';
 import { resolveConfiguredScopeMembership } from './registry.js';
@@ -37,18 +37,20 @@ export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId:
   const verified = peer && verifyLocalPeerIdentity(peer);
   return scopeAuthority(projectRoot, scopeId, options, () => verified || readLocalOsIdentity(), undefined, undefined, true);
 };
-async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: ScopeReadInputs, checkLocation?: CheckRunControlLocation, sidecarFree = false) {
+async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: ScopeReadInputs, checkLocation?: CheckRunControlLocation, sidecarFree = false, inventory?: InventoryLookup) {
   const config = reading?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false }); const layout = config.productLayout, ownerUid = userInfo().uid;
   checkLocation?.(controlLocation(config));
   const loadPolicy = async () => { try { return await contextPolicySource({ layout, config, ownerUid }).load(); } catch { throw new PolicyAuthorizationError('POLICY_UNAVAILABLE'); } };
   const document = reading?.document ?? await loadPolicy(), identity = readIdentity();
-  const principal = Object.freeze({ ...identity, scopeIds: await resolveConfiguredScopeMembership(config, document, identity, [scopeId], 'read', sidecarFree) });
+  const scopeIds = inventory ? await inventoryMembership(config, document, identity, scopeId, inventory)
+    : await resolveConfiguredScopeMembership(config, document, identity, [scopeId], 'read', sidecarFree);
+  const principal = Object.freeze({ ...identity, scopeIds });
   return { config, layout, ownerUid, loadPolicy, document, identity, principal, path: () => inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']), async location() { return approvalLocation(config, principal, await this.path()); } };
 }
 async function loadScopeContext(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>,
-  access: ScopeAccess, inspected?: ScopeReadInputs, onSourceRepair?: (kind: SourceRepairKind) => void, checkLocation?: CheckRunControlLocation, firstUse: FirstUse = 'create') {
+  access: ScopeAccess, inspected?: ScopeReadInputs, onSourceRepair?: (kind: SourceRepairKind) => void, checkLocation?: CheckRunControlLocation, firstUse: FirstUse = 'create', inventory?: InventoryLookup) {
   const reading = access === 'read' ? inspected : undefined;
-  const { config, layout, ownerUid, loadPolicy, document, identity, principal } = await scopeAuthority(projectRoot, scopeId, options, readIdentity, reading, checkLocation);
+  const { config, layout, ownerUid, loadPolicy, document, identity, principal } = await scopeAuthority(projectRoot, scopeId, options, readIdentity, reading, checkLocation, false, inventory);
   let writeAdmitted = false;
   const admitWrite = async (checkpoint?: 'target-publication') => {
     if (writeAdmitted && !checkpoint) return;
@@ -56,8 +58,15 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
     await resolveConfiguredScopeMembership(config, current, identity, [scopeId], 'write');
     writeAdmitted = true;
   };
+  const inspectSource: ScopeReadInputs['inspectSource'] | undefined = inventory ? async (root, scope, actor, opts, locked) => {
+    const source = await loadComposedConfig(root, { ...opts, heal: false, force: true });
+    return inspectInstallationSourceFiles(source, scope, actor, async () => {
+      const policy = await contextPolicySource({ layout: source.productLayout, config: source }).load();
+      await inventoryMembership(source, policy, actor, scope, inventory);
+    }, locked);
+  } : reading?.inspectSource;
   const installationContext = await readBootstrapIdentity(() => configuredInstallationProjectContext(config, options, scopeId,
-    { issuer: identity.issuer, subject: identity.subject }, reading?.inspectSource, access === 'write' && firstUse === 'create' ? admitWrite : undefined, onSourceRepair));
+    { issuer: identity.issuer, subject: identity.subject }, inspectSource, access === 'write' && firstUse === 'create' ? admitWrite : undefined, onSourceRepair));
   const sourceRepaired = writeAdmitted;
   const installationStore = installationContext.kind === 'legacy'
     ? new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation) : null;
@@ -227,3 +236,43 @@ async function admitTerminalContext(root: string, scopeId: string, options: Conf
 }
 
 const timedScopeContext = timedAsync('scope-context', loadScopeContext);
+
+type InventoryLookup = (config: ResolvedConfig) => Promise<SqliteInventoryReader>;
+function inventoryMembership(config: ResolvedConfig, document: unknown, actor: { issuer: string; subject: string }, scope: string, inventory: InventoryLookup) {
+  return resolvePolicyScopeMembership(document, actor, [scope], config.company.id, {
+    async pinnedCompanies(scopes) { return (await inventory(config)).pinnedCompanies(scopes); },
+    async pinDeclared() { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); },
+  }, 'read');
+}
+
+/** A peer inspection owns all its read images, including an attached project's installation source.
+ * Membership runs before any effect lookup. No write admission or source repair is exposed to the consumer. */
+export async function withPeerInventory<T>(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity,
+  use: (context: Pick<Awaited<ReturnType<typeof loadScopeContext>>, 'config' | 'layout' | 'principal'>,
+    reader: Pick<SqliteInventoryReader, 'loadEffect' | 'loadOperationApproval' | 'loadBoundDispatch'>) => Promise<T>) {
+  const readers = new Map<string, SqliteInventoryReader>();
+  const inventory = async (config: ResolvedConfig) => {
+    const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
+    const cached = readers.get(path);
+    if (cached) return cached;
+    const reader = await openSqliteInventoryReader(path, { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }, config.installation.packageMeasurement.maxTotalBytes);
+    readers.set(path, reader);
+    return reader;
+  };
+  try {
+    const identity = verifyLocalPeerIdentity(peer);
+    const context = () => loadScopeContext(root, scopeId, { ...options, force: true }, () => identity, 'read', undefined, undefined, undefined, 'require', inventory);
+    const first = await context();
+    const reader = await inventory(first.config);
+    if (!first.installationId || !first.projectId || first.identity.installation.status !== 'available' || first.identity.installation.pendingWrite
+      || reader.pinnedCompanies([scopeId]).get(scopeId) !== first.config.company.id) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    const result = await use({ config: first.config, layout: first.layout, principal: first.principal }, reader);
+    const last = await context();
+    if (first.runControlBinding() !== last.runControlBinding() || last.identity.installation.status !== 'available' || last.identity.installation.pendingWrite
+      || JSON.stringify(first.document) !== JSON.stringify(last.document)) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    if (peer.connection?.aborted || !peer.isConnectionActive?.()) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    for (const image of readers.values()) image.checkSnapshot();
+    return result;
+  } catch { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); }
+  finally { for (const reader of readers.values()) reader.close(); }
+}
