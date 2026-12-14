@@ -117,6 +117,11 @@ await windowWalk();
  guard();
  if(existsSync(endpoint))execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 test end'],opts);
 }
+async function checkService(session,state,label) {
+  const service=await session.$('.side .service');
+  assert.equal(await service.getAttribute('data-state'),state);
+  assert.match(await service.getText(),label);
+}
 async function windowWalk() {
   guard();
   const port=Number(process.env.TAURI_WEBDRIVER_PORT ?? 4445);
@@ -211,7 +216,7 @@ async function windowWalk() {
           await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('dialog[open]')?.textContent.includes('Workers')),{timeout:5000});
           await shot('pending-work');
           await session.waitUntil(()=>session.execute(()=>[...globalThis.document.querySelectorAll('dialog[open] p')]
-            .some(row=>row.textContent.startsWith('edit · ') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
+            .some(row=>row.textContent.startsWith('edit ·\u00a0') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
           await shot('workers');
           console.log('Worker observation received');
           await session.keys('Escape');
@@ -220,6 +225,7 @@ async function windowWalk() {
           guard();
           execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 restart'],opts);
           await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.offline button')),{timeout:30000});
+          await checkService(session,'disconnected',/Disconnected/u);
           await shot('offline');
           guard();
           const restart=spawn(process.execPath,[cli,'runtime','serve'],{cwd:project,env:opts.env,stdio:'ignore'});
@@ -228,6 +234,7 @@ async function windowWalk() {
             guard();
             await (await session.$('.offline button')).click();
             await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.gap') && !!globalThis.document.querySelector('.run')),{timeout:60000});
+            await checkService(session,'running',/Running/u);
             await shot('gap');
             console.log('Verified disconnect, manual reconnect and gap');
           } finally { restart.kill('SIGTERM'); if (restart.exitCode===null && restart.signalCode===null) await new Promise(resolve=>restart.once('exit',resolve)); }

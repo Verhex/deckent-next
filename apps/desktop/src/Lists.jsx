@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {statusKey,attentionStates,runStates} from './activity.js';
+import {listCount,statusKey,attentionStates,runStates} from './activity.js';
 import {Button,Command,Empty,Field,Filter,Notice,Row} from './components/index.jsx';
 
 const keyOf=item=>item.kind+':'+item.id;
@@ -89,7 +89,8 @@ export function WindowedRows({items,t,go,observe}){
           tabIndex={index===(active>=first && active<end?active:first)?0:-1}
           onFocus={()=>setActive(index)} onClick={e=>go(item.kind,item.id,e.currentTarget)}>
           <span><small>{t('desktop.list.type')}</small>{title(item.kind,t)}</span>
-          <span><small>{t('desktop.list.name')}</small>{item.name}</span>
+          <span><small>{t('desktop.list.name')}</small><bdi className="entryTitle">{item.title??item.name}</bdi>
+            {item.suffix && <small>{item.suffix}</small>}</span>
           {item.kind!=='chat' && <span><small>{t('desktop.list.state')}</small>{stateLabel(item,t)||t('desktop.list.unchecked')}</span>}
         </Row>
       </div>;
@@ -119,11 +120,18 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,
   useEffect(()=>setOffset(0),[query,local,type]);
   const items=all.filter(item=>matches(item)&&(!filter||filter===item.status));
   const displayed=items.concat(unchecked);
-  const count=t('desktop.list.loaded',{matches:items.length,count:all.length});
+  const count=listCount(items.length,all.length,kind==='attention'?lists.unread.length:0,t);
+  // Announce user filtering once, never a page arriving in the background.
+  const latestCount=useRef(count);
+  useLayoutEffect(()=>{latestCount.current=count;},[count]);
+  const lastFilters=useRef([query,filter,type,local]);
   useEffect(()=>{
-    const timer=setTimeout(()=>announce({status:count}),350);
+    const values=[query,filter,type,local];
+    if(values.every((value,i)=>value===lastFilters.current[i])) return;
+    lastFilters.current=values;
+    const timer=setTimeout(()=>announce({status:latestCount.current}),350);
     return ()=>clearTimeout(timer);
-  },[count,announce,query,filter,type,local]);
+  },[announce,query,filter,type,local]);
   const any=['',t('desktop.list.all')];
   const partial=Object.values(state.cursors).some(Boolean);
   const waiting=!chats && !state.readAt && !state.error;

@@ -18,7 +18,14 @@ test('every typed failure names a line that exists in both catalogs, and each ba
   assert.equal(FAILURES.RUNTIME_SERVICE_VERSION_UNSUPPORTED, FAILURES.DESKTOP_VERSION_MISMATCH);
 });
 
-test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', () => {
+test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', async () => {
+  const {indicator}=await import('../src/status.js');
+  for(const state of ['refused','unavailable']) assert.equal(indicator({state},{},t).label,'desktop.service.unreachableLabel');
+  const online={state:'running',text:'online',detail:'build'};
+  assert.deepEqual(indicator(online,{live:false,error:'stopping'},t),
+    {state:'disconnected',label:'desktop.service.disconnected',text:'desktop.run.stopping'});
+  assert.equal(indicator(online,{live:false,position:'p'},t).label,'desktop.service.disconnected');
+  assert.equal(indicator(online,{live:true},t).label,'desktop.run.running');
   assert.deepEqual(statusFrom({ error: 'RUNTIME_SERVICE_BUSY' }, t, 'en'), { state: 'refused', code: 'RUNTIME_SERVICE_BUSY', text: 'desktop.service.refused {"code":"RUNTIME_SERVICE_BUSY"}' });
   const invalid = { state: 'unavailable', text: 'desktop.service.invalid' };
   for (const outcome of [{ error: 'not a code' }, { error: '' }, { answer: 'not json' }, answer(null), answer({ ...real, instanceId: '' }), answer({ ...real, startedAt: -1 }),

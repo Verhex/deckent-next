@@ -116,7 +116,7 @@ small,.meta{font-size:var(--sm);color:var(--secondary);line-height:1.45}
 .sideBottom small{padding-inline:11px}
 .side button{flex-wrap:wrap}
 .side .recent,.side .service{flex-wrap:nowrap}
-.side .service span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.side .service span{white-space:normal}
 .side .scope{align-items:center;flex-wrap:nowrap}
 .scope span{overflow-wrap:anywhere}
 dialog{color:var(--ink);padding:0;max-width:100%;border:0}
@@ -147,6 +147,7 @@ input[type=range]{min-height:32px;accent-color:var(--accent)}
 .listBtn span{flex:1}
 .entry>span{flex:1;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
 .entry{align-items:center}
+.entryTitle{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .port{flex:none;height:clamp(190px,48vh,700px);scroll-padding:6px;overflow:auto;padding-inline:6px;overflow-anchor:none}
 .port .entry{border-bottom:1px solid var(--line);border-radius:0;min-height:50px}
 .port .entry:focus-visible{outline-offset:-2px}

@@ -33,3 +33,16 @@ export function languageOf(outcome) {
   if (!('answer' in outcome)) return undefined;
   try { const { language } = JSON.parse(outcome.answer) ?? {}; return typeof language === 'string' && /^[a-z]{2}$/u.test(language) ? language : undefined; } catch { return undefined; }
 }
+
+export function disconnectKey({error}) {
+  return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
+}
+
+// Describe is a startup observation. A dropped subscription supersedes it
+// until the stream reconnects, without discarding the last known project.
+export function indicator(status,stream,t) {
+  if(status.state==='running' && !stream.live && (stream.position || stream.error))
+    return {state:'disconnected',label:t('desktop.service.disconnected'),text:t(disconnectKey(stream))};
+  const key=status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.service.unreachableLabel';
+  return {...status,label:t(key)};
+}

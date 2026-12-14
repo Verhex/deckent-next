@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
-import {reasonKey} from './activity.js';
+import {reasonKey,reasonCommand} from './activity.js';
 import { append, guidance } from './chat.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
@@ -70,8 +70,14 @@ export function useChat(scope,announce,t){
 }
 
 function finishText(row,t){
-  if(reasonKey(row.failure)==='desktop.reason.worker') return t('desktop.reason.worker');
+  const key=reasonKey(row.failure);
+  if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));
+}
+
+function workerCommand(row,t){
+  const command=row.failure?.startsWith('WORKER_MODEL_') && reasonCommand(row.failure);
+  return command && <Command t={t}>{command}</Command>;
 }
 
 function Approval({row,t,locale,pending}){
@@ -130,14 +136,14 @@ function TurnRow({row,t,state,locale,go,pending,observe}){
       until:row.untilMs && new Date(row.untilMs).toLocaleTimeString(locale)})}</Notice>;
   }
   if(row.kind==='done') return <Notice tone={row.finish==='unknown'?'u':row.finish==='error'?'e':'n'}>
-    {finishText(row,t)}{reasonKey(row.failure)==='desktop.reason.worker' && <Command t={t}>/setup</Command>}{row.note && <p>{row.note}</p>}</Notice>;
+    {finishText(row,t)}{workerCommand(row,t)}{row.note && <p>{row.note}</p>}</Notice>;
   return null;
 }
 
 export function TurnDetails({rows,t,expanded}){
   const details=rows.filter(r=>r.detail);
   return details.length?details.map(row=><details key={row.id} open={expanded}><summary>{t('desktop.chat.'+row.kind)}</summary>
-    {row.kind==='done' && <p>{finishText(row,t)}</p>}
+    {row.kind==='done' && <><p>{finishText(row,t)}</p>{workerCommand(row,t)}</>}
     {row.kind==='compacted' && <p>{t('desktop.chat.replaced',{count:row.replacedMessages})}</p>}
     {row.promptTokens!=null && <p>{t('desktop.chat.input',{count:row.promptTokens})}</p>}
     {row.kind==='usage' && <p>{t('desktop.chat.output',{count:row.completionTokens})}</p>}

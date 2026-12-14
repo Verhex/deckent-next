@@ -109,7 +109,8 @@ try {
   try { deckent('runtime', 'shutdown', '--reason', 'desktop smoke done'); } catch { service.kill('SIGTERM'); }
 }
 await until('the service to stop', () => !existsSync(endpoint));
-results.serviceDown = (await walk('band-service-down', { state: 'unavailable' })).text === catalogs.en['desktop.service.unreachable'];
+const down = await walk('band-service-down', { state: 'unavailable' });
+results.serviceDown = down.text === catalogs.en['desktop.service.unreachable'] && down.page.body.includes(catalogs.en['desktop.service.unreachableLabel']);
 // The version band, against a build of the previous protocol (DECKENT_SMOKE_V32: its CLI entry): its CLI on PATH, then its service.
 const older = process.env.DECKENT_SMOKE_V32, skipped = [];
 if (!older) skipped.push('version band: DECKENT_SMOKE_V32 (a previous-protocol build) is not set');

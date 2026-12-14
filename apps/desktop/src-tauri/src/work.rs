@@ -23,21 +23,15 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
         v @ ("running" | "parked") => v,
         _ => return None,
     };
-    // Only a parked run carries this typed reason. Never project free-form notes.
-    let failure = match state.get("failureCode") {
-        None => None,
-        Some(value) if phase == "parked" && state["reason"] == "progression-failed" => {
-            Some(identity(value)?)
-        }
-        // An environment requirement id is not a diagnostic code.
-        Some(_) if phase == "parked" && state["reason"] == "environment-not-ready" => None,
-        Some(_) => return None,
+    // A malformed optional diagnostic must not hide a validated run. Environment
+    // parks carry a requirement id here, never a diagnostic for the renderer.
+    let failure = if phase == "parked" && state["reason"] == "progression-failed" {
+        identity(&state["failureCode"]).filter(|code| {
+            code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        })
+    } else {
+        None
     };
-    if failure.is_some_and(|code| {
-        !code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
-    }) {
-        return None;
-    }
     let tasks=run["tasks"].as_array()?.iter().map(|task|{
         let phase=match task["phase"].as_str()? {
             v @ ("pending"|"active"|"evaluating"|"accepted"|"failed"|"cancelled"|"reconciling"|"skipped"|"awaiting-decision")=>v,
@@ -195,8 +189,8 @@ pub(crate) fn inventory(
     Ok(json!({"rows":rows,"after":cursor(page,previous,rows.is_empty())?}))
 }
 
-#[cfg(test)]
-pub(super) fn check_run_projection() {
+#[test]
+fn check_run_projection() {
     let mut run = json!({"schemaVersion":3,"scopeId":"s","runId":"r","revision":0,
         "state":{"kind":"parked","reason":"progression-failed","failureCode":"WORKER_MODEL_NOT_ACTIVE","note":"private"},
         "cancellationRequested":false,"tasks":[]});
@@ -207,6 +201,16 @@ pub(super) fn check_run_projection() {
     run["state"]["reason"] = json!("environment-not-ready");
     assert!(project(&run, "s", "r").unwrap()["failureCode"].is_null());
     run["state"]["reason"] = json!("progression-failed");
-    run["state"]["failureCode"] = json!("not a code");
+    for invalid in [json!("not a code"), json!(""), json!("A".repeat(257)), json!(42), Value::Null] {
+        run["state"]["failureCode"] = invalid;
+        let view = project(&run, "s", "r").unwrap();
+        assert!(view["failureCode"].is_null());
+        assert_eq!(view["reason"], "progression-failed");
+        assert_eq!(view["phase"], "parked");
+    }
+    assert!(project(&run, "s", "other").is_none());
+    run["state"] = json!({"kind":"running","failureCode":"POLICY_DENIED"});
+    assert!(project(&run, "s", "r").unwrap()["failureCode"].is_null());
+    run["state"]["kind"] = json!("invalid");
     assert!(project(&run, "s", "r").is_none());
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { append, escapeAction, blocks, guidance } from '../src/chat.js';
@@ -49,7 +50,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(guidance('organization',key),'desktop.chat.assuranceOther');
   assert.equal(guidance(null,key),'desktop.chat.inspect');
 });
-test('a gap rebuilds by id, disconnect freezes late reads and a missing worker sample stays unknown', async () => {
+test('activity ties run guidance, announcements and counts to current, authorized observations', async () => {
   const { advance, initial, activity, records } = await import('../src/activity.js');
   let state=advance(initial,{type:'snapshot',items:{run:['a']},reason:'start',position:'old',at:1});
   state=advance(state,{type:'read',generation:state.generation,runs:[{id:'a'}],workers:[]});
@@ -74,13 +75,57 @@ test('a gap rebuilds by id, disconnect freezes late reads and a missing worker s
   assert.equal(records(sample,[approval]).pending,1);
   assert.equal(records({...sample,live:false},[approval]).pending,null);
   assert.equal(records({...sample,cards:null},[approval]).pending,null);
-  const {runName,phase,reasonKey}=await import('../src/activity.js');
+  const {runName,phase,reasonKey,reasonCommand,reasonText,runAnnouncement,listCount}=await import('../src/activity.js');
   const run={id:'b'.repeat(64),phase:'running',tasks:[{title:'Update'},{}],progression:{state:'blocked',reason:'POLICY_DENIED'}};
-  assert.equal(runName(run,(_,p)=>'+'+p.count+' tasks'),'Update +1 tasks · bbbbbbbb');
+  assert.equal(runName(run,(_,p)=>'+'+p.count+' tasks'),'Update +1 tasks ·\u00a0bbbbbbbb');
   assert.equal(phase(run),'blocked');
   assert.equal(phase({...run,tasks:[{unknown:true,phase:'awaiting-decision'}]}),'effect');
-  assert.equal(reasonKey(run.progression.reason),'desktop.reason.policy');
-  assert.equal(reasonKey('WORKER_MODEL_NOT_ACTIVE'),'desktop.reason.worker');
+  const reasons={
+    POLICY_DENIED:'policy',POLICY_APPROVAL_UNSUPPORTED:'approval','dependency-failed':'dependency-failed',
+    WORKER_MODEL_NOT_ACTIVE:'workerInactive',WORKER_MODEL_UNPINNED:'workerUnpinned',WORKER_MODEL_UNASSIGNED:'workerUnassigned',
+    WORKER_MODEL_ALIAS_REFUSED:'workerAlias',WORKER_MODEL_BINDING_MISMATCH:'workerMismatch',WORKER_MODEL_UNKNOWN:'workerUnknown',
+    WORKER_MODEL_RETIRED:'workerRetired',WORKER_MODEL_NOT_CURRENT:'workerNotCurrent',WORKER_MODEL_ROLE_REFUSED:'workerRole',
+    WORKER_MODEL_CLI_TOO_OLD:'workerCli',RUN_PROGRESSION_AUTHORITY_REQUIRED:'authority',
+    RUN_PROGRESSION_COVERAGE_UNVERIFIED:'coverage',RUN_PROGRESSION_EVALUATION_UNVERIFIED:'evaluation',
+    RUN_PROGRESSION_SESSION_UNVERIFIED:'session',RUN_PROGRESSION_REPROPOSE_REQUIRED:'repropose',
+    RUN_PROGRESSION_MAINTENANCE_ONLY:'maintenance',RUN_PROGRESSION_PARKED:'parked',
+    RUN_PROGRESSION_PARK_UNAVAILABLE:'parkUnavailable',RUN_STORE_CONFLICT:'conflict',
+  };
+  for(const locale of ['en','tr']){
+    const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
+    for(const [code,suffix] of Object.entries(reasons)){
+      const key='desktop.reason.'+suffix;
+      assert.equal(reasonKey(code),key,code);
+      assert.ok(catalog[key],locale+':'+key);
+    }
+    assert.match(catalog['desktop.reason.policy'],/\/setup/u);
+    assert.doesNotMatch(catalog['desktop.reason.approval'],/pending|bekliyor/iu);
+    assert.match(catalog['desktop.list.moreTasks'],/\}\u00a0/u);
+  }
+  assert.equal(reasonCommand('WORKER_MODEL_NOT_ACTIVE'),'/provider');
+  assert.equal(reasonCommand('WORKER_MODEL_UNPINNED'),'deckent coding prepare');
+  assert.equal(reasonCommand('WORKER_MODEL_UNASSIGNED'),undefined);
+  assert.equal(reasonCommand('POLICY_APPROVAL_UNSUPPORTED'),undefined);
+  assert.equal(reasonCommand('POLICY_DENIED'),'deckent policy status');
+  const show=(key,params)=>[key,params];
+  assert.deepEqual(reasonText('dependency-failed',{tasks:[{phase:'failed',title:'Check A'},{phase:'skipped',title:'Other'},
+    {phase:'failed',title:'Check B'},{phase:'failed',id:'c'}]},show),['desktop.reason.dependency-failed',{tasks:'Check A, Check B, c'}]);
+  assert.equal(reasonText('dependency-failed',{tasks:[]},show)[0],'desktop.reason.failedTaskUnknown');
+  assert.equal(reasonText('X',{phase:'parked'},show)[0],'desktop.run.otherCode');
+  assert.equal(reasonText('X',{phase:'running',progression:{state:'blocked'}},show)[0],'desktop.run.blockCode');
+  const urgent=[run,{id:'b',phase:'running',tasks:[{unknown:true}]}];
+  const t=key=>key;
+  assert.equal(runAnnouncement([],urgent,new Set(),t),null);
+  assert.equal(runAnnouncement([],urgent,new Set(['b']),t).alert.includes('desktop.list.effectState'),true);
+  assert.match(runAnnouncement([],urgent,new Set([run.id]),t).alert,/desktop.run.blocked/u);
+  const parked={id:'p',phase:'parked',reason:'dependency-failed',tasks:[{phase:'failed',title:'Check'}]};
+  assert.equal(runAnnouncement([],[parked],new Set(),t),null);
+  assert.match(runAnnouncement([],[parked],new Set(['p']),t).alert,/desktop.run.parked/u);
+  assert.equal(runAnnouncement(urgent,urgent,new Set([run.id]),t),null);
+  assert.equal(runAnnouncement([],[{id:'c',phase:'running'}],new Set(['c']),t),null);
+  assert.match(runAnnouncement([run],[{...run,phase:'completed'}],new Set([run.id]),t).status,/desktop.run.completed/u);
+  assert.deepEqual(listCount(0,0,280,show),['desktop.list.uncheckedRuns',{count:280}]);
+  assert.deepEqual(listCount(0,0,0,show),['desktop.list.loaded',{matches:0,count:0}]);
   assert.equal(reasonKey('something WORKER_MODEL_NOT_ACTIVE'),null);
   assert.equal(reasonKey('constructor'),null);
   const lazy=records({...initial,live:true,ids:[run.id,'other'],runs:[run],cards:[]},[]);

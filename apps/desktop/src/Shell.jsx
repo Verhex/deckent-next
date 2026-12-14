@@ -5,7 +5,8 @@ import { Chat, TurnDetails, useChat } from './Chat.jsx';
 import { WorkDetails, Notices, useActivity } from './Work.jsx';
 import { Lists } from './Lists.jsx';
 import {escapeAction} from './chat.js';
-import { activity, records, phase, runName, statusKey } from './activity.js';
+import { activity, records, runAnnouncement } from './activity.js';
+import {indicator,disconnectKey} from './status.js';
 
 const doc=globalThis.document;
 const titleKey={details:'chat.details',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
@@ -37,7 +38,7 @@ function Sidebar({go,t,project,status,route,rows,count,toggle}){
     <div className="sideBottom">
       <Button className="service" data-state={status.state} symbol={status.state==='running'?'s':'a'} title={status.text}
         onClick={e=>go('service',null,e.currentTarget)}>
-        <span>{t('desktop.service.title')} · {t(status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.run.unknown')}</span>
+        <span>{t('desktop.service.title')} ·&nbsp;{status.label}</span>
       </Button>
       <Button className="profile" symbol="user" onClick={e=>go('menu',null,e.currentTarget)}>{label(t,'menu')}<Icon name="down"/></Button>
     </div>
@@ -69,13 +70,9 @@ export function Shell(props){
     const last=previous.current;
     previous.current=state;
     if(last.error && state.live) announce({status:t('desktop.run.restored')});
-    if(!state.live || state.readAt===last.readAt) return;
-    const old=new Map(last.runs.map(run=>[run.id,phase(run)]));
-    const changed=state.runs.filter(run=>old.has(run.id) && old.get(run.id)!==phase(run));
-    const urgent=changed.find(run=>['effect','awaiting-decision','blocked'].includes(phase(run)));
-    const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
-    if(urgent) announce({alert:describe(urgent)});
-    else if(changed.length) announce({status:changed.map(describe).join(', ')});
+    if(!state.live || state.runs===last.runs) return;
+    const message=runAnnouncement(last.runs,state.runs,state.changedRuns,t);
+    if(message) announce(message);
   },[state,t]);
   const denied=state.error==='denied';
   const enabled=scope && !service.checking && !denied && !service.changed;
@@ -155,9 +152,10 @@ export function Shell(props){
     globalThis.addEventListener('keydown',key);
     return ()=>globalThis.removeEventListener('keydown',key);
   });
-  const sidebar=<Sidebar {...{go,t,project,status,route,rows,count}}
+  const serviceStatus=indicator(status,state,t);
+  const sidebar=<Sidebar status={serviceStatus} {...{go,t,project,route,rows,count}}
     toggle={()=>narrow?close():go('sidebar')}/>;
-  const serviceInfo=<><p id={status.state==='running'?'service-status':undefined} data-state={status.state}>{status.text}</p><small>{status.detail}</small>
+  const serviceInfo=<><p id={status.state==='running'?'service-status':undefined} data-state={serviceStatus.state}>{serviceStatus.text}</p><small>{serviceStatus.detail}</small>
     {status.state!=='running' && status.state!=='checking' && <Button disabled={chat.busy||service.checking} onClick={refresh}>{t('desktop.service.retry')}</Button>}</>;
   function content({kind,id},active=true,expanded=false){
     switch(kind){
@@ -178,7 +176,7 @@ export function Shell(props){
   }
   const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':null;
   const running=status.state==='running';
-  const alert=!running && status.state!=='checking'?status.text:problem?t('desktop.'+problem):state.error?t('desktop.run.'+(denied?'denied':'offline')):announcement.alert;
+  const alert=!running && status.state!=='checking'?status.text:problem?t('desktop.'+problem):state.error?t(disconnectKey(state)):announcement.alert;
   return <div className="shell" style={{'--nav':widths.side+'px','--inspector':widths.drawer+'px'}}>
     <div className="sr" role="status" aria-atomic="true">{announcement.status}</div>
     <div className="sr" role="alert" aria-atomic="true">{alert}</div>

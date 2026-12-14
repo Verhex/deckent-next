@@ -35,15 +35,25 @@ export function change(previous,run) {
   return run.tasks?.find(task=>before.get(task.id)!==task.phase)?.phase ?? previous.change;
 }
 
-export function runName(run,t){
+function runLabel(run,t){
   const extra=(run.tasks?.length??0)-1;
-  const name=run.tasks?.[0]?.title?.trim() || t('desktop.list.run');
-  return name+(extra>0?' '+t('desktop.list.moreTasks',{count:extra}):'')+' · '+[...run.id].slice(0,8).join('');
+  const title=run.tasks?.[0]?.title?.trim() || t('desktop.list.run');
+  const shortId=[...run.id].slice(0,8).join('');
+  const more=extra>0?t(extra===1?'desktop.list.oneMoreTask':'desktop.list.moreTasks',{count:extra}):'';
+  const suffix=more?more+' ·\u00a0'+shortId:shortId;
+  return {title,suffix,name:title+(more?' ':' ·\u00a0')+suffix};
+}
+
+export function runName(run,t){
+  return runLabel(run,t).name;
 }
 
 const reasons=new Map(Object.entries({
   POLICY_DENIED:'policy',POLICY_APPROVAL_UNSUPPORTED:'approval',
-  WORKER_MODEL_NOT_ACTIVE:'worker',WORKER_MODEL_UNPINNED:'worker',WORKER_MODEL_UNASSIGNED:'worker',
+  WORKER_MODEL_NOT_ACTIVE:'workerInactive',WORKER_MODEL_UNPINNED:'workerUnpinned',WORKER_MODEL_UNASSIGNED:'workerUnassigned',
+  WORKER_MODEL_ALIAS_REFUSED:'workerAlias',WORKER_MODEL_BINDING_MISMATCH:'workerMismatch',WORKER_MODEL_UNKNOWN:'workerUnknown',
+  WORKER_MODEL_RETIRED:'workerRetired',WORKER_MODEL_NOT_CURRENT:'workerNotCurrent',WORKER_MODEL_ROLE_REFUSED:'workerRole',
+  WORKER_MODEL_CLI_TOO_OLD:'workerCli',RUN_PROGRESSION_AUTHORITY_REQUIRED:'authority',
   RUN_PROGRESSION_MAINTENANCE_ONLY:'maintenance',RUN_PROGRESSION_SESSION_UNVERIFIED:'session',
   RUN_PROGRESSION_COVERAGE_UNVERIFIED:'coverage',RUN_PROGRESSION_EVALUATION_UNVERIFIED:'evaluation',
   RUN_PROGRESSION_REPROPOSE_REQUIRED:'repropose',RUN_PROGRESSION_PARKED:'parked',
@@ -53,6 +63,22 @@ for(const key of ['dependency-failed','dependency-cancelled','awaiting-decision'
   'progression-failed','quota-exhausted','quota-ask','environment-not-ready','worker-approval-expired','operator-close','park-timeout'])
   reasons.set(key,key);
 export const reasonKey=code=>reasons.has(code)?'desktop.reason.'+reasons.get(code):null;
+const commands=new Map([
+  ['POLICY_DENIED','deckent policy status'],
+  ['WORKER_MODEL_NOT_ACTIVE','/provider'],
+  ['WORKER_MODEL_UNPINNED','deckent coding prepare'],
+  ['WORKER_MODEL_BINDING_MISMATCH','deckent coding prepare'],
+]);
+export const reasonCommand=code=>commands.get(code);
+
+export function reasonText(code,run,t){
+  const key=reasonKey(code);
+  if(!key) return t(run.phase==='running' && run.progression?.state==='blocked'?'desktop.run.blockCode':'desktop.run.otherCode',{code});
+  if(code!=='dependency-failed') return t(key);
+  const tasks=run.tasks.filter(task=>task.phase==='failed').map(task=>task.title?.trim()||task.id);
+  return tasks.length?t(key,{tasks:tasks.join(', ')}):t('desktop.reason.failedTaskUnknown');
+}
+
 export const statusKey=status=>status==='effect'?'desktop.list.effectState':'desktop.run.'+status;
 export const attentionStates=['awaiting-decision','effect','blocked','parked','failed','incomplete','unknown'];
 export const runStates=[...attentionStates,'running','maintenance-only','cancelling','completed','cancelled'];
@@ -63,6 +89,31 @@ export function phase(run){
   if(run.cancelling && ['running','parked'].includes(run.phase)) return 'cancelling';
   if(run.phase==='running' && run.progression && run.progression.state!=='eligible') return run.progression.state;
   return run.phase;
+}
+
+const urgentParks=new Set(['needs-input','awaiting-decision','evaluation-not-ready','quota-ask','quota-exhausted',
+  'worker-approval-expired','dependency-failed','dependency-cancelled','progression-failed','environment-not-ready']);
+
+// A first observation is news only for an urgent run named by a change event.
+export function runAnnouncement(previous,runs,changed,t){
+  const old=new Map(previous.map(run=>[run.id,phase(run)]));
+  const urgent=[],updates=[];
+  for(const run of runs){
+    const status=phase(run);
+    if(old.get(run.id)===status) continue;
+    if(!old.has(run.id) && !changed?.has(run.id)) continue;
+    if(['effect','awaiting-decision','blocked'].includes(status) || (status==='parked' && urgentParks.has(run.reason))) urgent.push(run);
+    else if(old.has(run.id)) updates.push(run);
+  }
+  const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
+  if(urgent.length) return {alert:urgent.map(describe).join(', ')};
+  return updates.length?{status:updates.map(describe).join(', ')}:null;
+}
+
+export function listCount(matches,count,unchecked,t){
+  if(!unchecked) return t('desktop.list.loaded',{matches,count});
+  if(!count) return t('desktop.list.uncheckedRuns',{count:unchecked});
+  return t('desktop.list.loadedWithUnchecked',{matches,count,unchecked});
 }
 
 // Only a positive, evidenced lower bound may be marked with a plus.
@@ -92,7 +143,7 @@ export function records(state,rows,t=key=>key){
   const runs=Array.from(ids,id=>{
     const run=known.get(id);
     if(!run) unread.push(id);
-    return {id,kind:'run',name:runName(run??{id},t),status:run?phase(run):null};
+    return {id,kind:'run',...runLabel(run??{id},t),status:run?phase(run):null};
   });
   const attention=[...cards.values()].map(card=>({id:card.id,kind:'card',name:card.summary,status:'awaiting-decision'}));
   attention.push(...runs.filter(r=>attentionStates.includes(r.status)));

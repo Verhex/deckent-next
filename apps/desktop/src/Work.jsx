@@ -1,8 +1,9 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
-import {advance,initial,activity,phase,reasonKey,runName,statusKey} from './activity.js';
+import {advance,initial,activity,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
+import {disconnectKey} from './status.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
@@ -64,6 +65,7 @@ function follow(scopeId,seed,publish,visible){
         if(!valid()) continue;
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
         loaded=new Set(runs.keys());
+        next.changedRuns=new Set(runIds);
         dirty.clear();runIds.clear();cardIds.clear();
         emit(advance(current,{...next,position:current.position,last:current.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
       }
@@ -151,7 +153,7 @@ export function useActivity(scopeId){
 
 export function Notices({state,t,reconnect}){
   if(!state.live && (state.position||state.error)) return <div className="band offline">
-    <Notice tone="b">{t('desktop.run.'+(['denied','stopping'].includes(state.error)?state.error:state.error?'offline':'reconnecting'))}</Notice>
+    <Notice tone="b">{t(disconnectKey(state))}</Notice>
     {state.error && <Button onClick={reconnect}>{t('desktop.service.retry')}</Button>}</div>;
   if(state.gap) return <div className="band gap"><Notice tone="b">{t('desktop.run.gap',{
     from:new Date(state.gap[0]).toLocaleString(),to:new Date(state.gap[1]).toLocaleString()})}</Notice></div>;
@@ -171,17 +173,19 @@ export function RunRow({state,id,t,go,observe}){
   },[id,observe]);
   const run=state.runs.find(r=>r.id===id);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
-    <span ref={marker}>{!state.live && t('desktop.run.last')+' · '}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} · {t(statusKey(run?phase(run):'unknown'))}</span>
-    <small> · {t('desktop.run.count',{count:activity(state,id)??t('desktop.run.unknown')})}
-      {run?.change?' · '+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
+    <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?phase(run):'unknown'))}</span>
+    <small> ·&nbsp;{t('desktop.run.count',{count:activity(state,id)??t('desktop.run.unknown')})}
+      {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
   </Row>;
 }
 
-function Reason({code,t,blocked}){
+function Reason({code,run,t}){
   if(!code || ['completed','cancelled','RUN_PROGRESSION_ELIGIBLE'].includes(code)) return null;
-  const key=reasonKey(code);
-  return <><p>{key?t(key):t(blocked?'desktop.run.blockCode':'desktop.run.otherCode',{code})}</p>
-    {key==='desktop.reason.worker' && <Command t={t}>/setup</Command>}</>;
+  const command=reasonCommand(code);
+  return <><p>{reasonText(code,run,t)}</p>
+    {command && <Command t={t}>{command}</Command>}
+    {code==='dependency-failed' && !run.cancelling && !run.tasks.some(task=>task.unknown) &&
+      <p>{t('desktop.reason.closeNext')}</p>}</>;
 }
 
 export function WorkDetails({kind,id,state,t,locale,rows,observe}){
@@ -202,25 +206,25 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe}){
   const attempts=state.inventory?.filter(w=>w.run===id);
   return <>
     {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
-    <strong>{runName(run,t)} · {t(statusKey(phase(run)))}</strong>
+    <strong>{runName(run,t)} ·&nbsp;{t(statusKey(phase(run)))}</strong>
     <small>{t('desktop.run.revision',{revision:run.revision})}</small>
     {run.cancelling && phase(run)!=='cancelling' && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
-    <Reason code={run.failureCode??run.reason} t={t} blocked={run.phase==='parked'}/>
+    <Reason code={run.failureCode??run.reason} t={t} run={run}/>
     {run.progression && <div className="progression">
-      {run.progression.reason!==run.failureCode && <Reason code={run.progression.reason} t={t} blocked={run.progression.state==='blocked'}/>}
+      {run.progression.reason!==(run.failureCode??run.reason) && <Reason code={run.progression.reason} t={t} run={run}/>}
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
     <h3>{t('desktop.plan.title')}</h3>
-    {run.tasks.map(task=><p key={task.id}>{task.title??task.id} · {t('desktop.run.'+task.phase)}</p>)}
+    {run.tasks.map(task=><p key={task.id}>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}</p>)}
     <h3>{t('desktop.list.attempts')}</h3>
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
     {!attempts?.length && <p>{t(!attempts?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
-    {attempts?.map(w=><p key={w.id}>{w.task} · {w.id} · {t('desktop.run.'+(w.ended?'finished':w.launch==='pending'?'pending':'unknown'))}</p>)}
+    {attempts?.map(w=><p key={w.id}>{w.task} ·&nbsp;{w.id} ·&nbsp;{t('desktop.run.'+(w.ended?'finished':w.launch==='pending'?'pending':'unknown'))}</p>)}
     <h3>{t('desktop.run.workers')}</h3>
     {state.partial && <p>{t('desktop.run.partial')}</p>}
     {!workers?.length && <p>{t(workers && !state.partial?'desktop.run.none':'desktop.run.unavailable')}</p>}
-    {workers?.map(w=><p key={w.id}>{w.task} · {w.id} · {t('desktop.run.'+w.process)} · {t('desktop.run.age',{seconds:w.age==null?t('desktop.run.unknown'):Math.floor(w.age/1000)})}</p>)}
+    {workers?.map(w=><p key={w.id}>{w.task} ·&nbsp;{w.id} ·&nbsp;{t('desktop.run.'+w.process)} ·&nbsp;{t('desktop.run.age',{seconds:w.age==null?t('desktop.run.unknown'):Math.floor(w.age/1000)})}</p>)}
     <h3>{t('desktop.run.review')}</h3>
     <p>{t('desktop.run.result')}</p><p>{t('desktop.run.delivery')}</p>
   </>;
