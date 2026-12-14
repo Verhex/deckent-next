@@ -256,6 +256,7 @@ jobs:
           DECKENT_SMOKE_V32="$GITHUB_WORKSPACE/.pack/previous-protocol/dist/composition/core/cli/internal/entry.js" xvfb-run -a npm run e2e
           xvfb-run -a node e2e/chat.mjs
           xvfb-run -a node e2e/chat.mjs tool
+          xvfb-run -a node e2e/chat.mjs plan
   weights:
     # Main push, nightly and manual runs only (owner 2026-11-02): report drift as a warning, then refresh the weights from this
     # run's receipts into the cache every later run's prepare restores. Never commits; not a required check.

@@ -53,6 +53,10 @@ async function walk(name, { cwd = project, path = windowPath, lang = 'en_US.UTF-
   try {
     session = await until(`the embedded WebDriver server (${name})`, () => remote({ hostname: '127.0.0.1', port: PORT, logLevel: 'error', capabilities: {},
       connectionRetryCount: 0, connectionRetryTimeout: LIMIT_MS }).catch(() => null));
+    if (state === 'running') {
+      await session.waitUntil(() => session.execute(() => !!globalThis.document.querySelector('.side .service[data-state="running"]')), { timeout: LIMIT_MS });
+      await (await session.$('.side .service')).click();
+    }
     const status = await session.$('#service-status');
     await status.waitUntil(async () => (await status.getAttribute('data-state')) === state, { timeout: LIMIT_MS, interval: POLL_MS });
     const text = await status.getText(), page = await session.execute(() => ({ tauri: typeof window.__TAURI_INTERNALS__, body: globalThis.document.body.innerText,
@@ -82,7 +86,7 @@ try {
   try {
     const turkish = await walk('running-tr', { state: 'running' });
     results.turkish = { lang: turkish.page.lang === 'tr', title: turkish.page.body.includes(catalogs.tr['desktop.service.title']),
-      running: turkish.text.startsWith(catalogs.tr['desktop.service.running'].split(' ')[0]), retry: turkish.page.body.includes(catalogs.tr['desktop.service.retry']) };
+      running: turkish.text.startsWith(catalogs.tr['desktop.service.running'].split(' ')[0]), retryHidden: !turkish.page.body.includes(catalogs.tr['desktop.service.retry']) };
   } finally { deckent('config', 'set', '--global', 'language', '"en"'); }
   // Started outside any project, with an empty HOME: the last project remembered above is found instead.
   const elsewhere = join(scratch, 'elsewhere'); mkdirSync(elsewhere);

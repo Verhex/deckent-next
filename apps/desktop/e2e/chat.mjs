@@ -2,7 +2,7 @@
 import { checkWindow } from './accessibility.mjs';
 import { remote } from 'webdriverio';
 import { headlessEnvironment } from '../scripts/headless.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { registerHooks } from 'node:module';
@@ -93,9 +93,25 @@ async function walk(steps){
 try{
 await walk([['Choose a profile to preview','\x0f'],[800,enter],...card('Confirm to complete'),...card('Give me these rights'),
  ...card('No chat model is selected yet'),...card('Sign in with Claude · no extra charge ›'),...card('Sign in with its CLI (new sign-in), then connect'),...card("deckent's own login directory"),
- ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...card('Use my claude subscription',tool ? esc : enter),...card('Project instructions',esc),[3000,'/exit\r']]);
+ ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...card('Use my claude subscription',tool || plan ? esc : enter),...card('Project instructions',esc),[3000,'/exit\r']]);
+if(plan){
+  // synthetic-person: init --yes leaves AI execution undecided. Only the person's
+  // /setup card can grant it here. Both local CLI fixtures stay on the isolated PATH.
+  await walk([['Ready','/setup'],[1500,enter],...card('Grant permission and continue'),
+    ...card('Model connection',esc),...card('Use my claude subscription'),...card(/First Git commit|Project instructions/u,'\x03'),[3000,'/exit\r']]);
+}
 await walk([['Ready','/model'],[1500,enter],['Claude Sonnet 5.5 (Claude subscription',''],[800,'sonnet'],[1000,enter],['Use as Brain model (this project)',''],[800,enter],['make it my default',''],[800,enter],[3000,'/exit\r']]);
 console.log('Model selected');
+if(plan){
+  guard();
+  const doctor=spawnSync(process.execPath,[cli,'doctor','--json'],opts);
+  const checks=JSON.parse(doctor.stdout).summary.checks;
+  for(const id of ['work.firstWorker','work.workerModels','work.aiExecution']){
+    const state=checks.find(check=>check.id===id)?.state;
+    console.log('synthetic-person',id,state);
+    assert.equal(state,'ok',id);
+  }
+}
 await windowWalk();
 }finally{
  guard();
@@ -103,7 +119,8 @@ await windowWalk();
 }
 async function windowWalk() {
   guard();
-  const display = headlessEnvironment({ ...env, DISPLAY:process.env.DISPLAY, XAUTHORITY:process.env.XAUTHORITY,
+  const port=Number(process.env.TAURI_WEBDRIVER_PORT ?? 4445);
+  const display = headlessEnvironment({ ...env, TAURI_WEBDRIVER_PORT:String(port), DISPLAY:process.env.DISPLAY, XAUTHORITY:process.env.XAUTHORITY,
     XDG_CONFIG_HOME:join(home,'.config'), XDG_CACHE_HOME:join(home,'.cache'), XDG_DATA_HOME:join(home,'.local/share') });
   const binary = join(process.env.CARGO_TARGET_DIR ?? resolve('src-tauri/target'),'debug/deckent-desktop');
   const child = spawn(binary,[],{env:display,cwd:project,stdio:'inherit'});
@@ -112,7 +129,7 @@ async function windowWalk() {
     const deadline=Date.now()+60000;
     while (!session && Date.now()<deadline && child.exitCode===null) {
       await wait(250);
-      session=await remote({hostname:'127.0.0.1',port:4445,logLevel:'silent',capabilities:{},connectionRetryCount:0,connectionRetryTimeout:60000}).catch(()=>null);
+      session=await remote({hostname:'127.0.0.1',port,logLevel:'silent',capabilities:{},connectionRetryCount:0,connectionRetryTimeout:60000}).catch(()=>null);
     }
     assert.ok(session);
     const environ=readFileSync('/proc/'+child.pid+'/environ','utf8').split('\0');
@@ -141,7 +158,7 @@ async function windowWalk() {
         await (await session.$('button[type=submit]')).click();
         await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.approval,button[type=submit],[role=alert]:not(:empty)')),{timeout:60000});
         if (plan) {
-          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval .pending-count')?.textContent.includes('· 1') && !!globalThis.document.querySelector('.approval .steps')),{timeout:30000});
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval .pending-count')?.textContent.endsWith('· 1') && !!globalThis.document.querySelector('.approval .steps')),{timeout:30000});
           await shot('plan-request');
           const cardText=await (await session.$('.approval')).getText();
           assert.match(cardText,/Append a line to notes.txt/);
@@ -149,8 +166,23 @@ async function windowWalk() {
           assert.match(cardText,/Worker · .+/);
           assert.match(cardText,/Pending cards loaded at lookup · 1/);
         } else {
+          assert.ok(await session.execute(()=>{
+            const d=globalThis.document;
+            return /^1[+]?$/u.test(d.querySelector('.side .count')?.textContent) &&
+              /· 1[+]?$/.test(d.querySelector('.approval .pending-count')?.textContent);
+          }));
+          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval .pending-count')?.textContent.endsWith('· 1')),
+            {timeout:30000});
           await shot('tool-bound');
-          assert.match(await (await session.$('.approval')).getText(),/Only the place that started the turn can approve this step/);
+          const text=await (await session.$('.approval')).getText();
+          assert.match(text,/Tool call/);
+          assert.match(text,/This turn started in this window/);
+          assert.match(text,/In a separate terminal you can only decline/);
+          await session.execute(()=>globalThis.dispatchEvent(new globalThis.KeyboardEvent('keydown',{key:'2',ctrlKey:true,cancelable:true})));
+          await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('#back')),{timeout:5000});
+          await session.keys('Escape');
+          await session.waitUntil(()=>session.execute(()=>!globalThis.document.querySelector('#back') &&
+            !!globalThis.document.querySelector('.approval .pending-count')),{timeout:5000});
         }
         assert.ok(await session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('/approvals') &&
           !globalThis.document.querySelector('.approval button:not(.icon)')));
@@ -178,9 +210,8 @@ async function windowWalk() {
           await (await session.$('.run')).click();
           await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('dialog[open]')?.textContent.includes('Workers')),{timeout:5000});
           await shot('pending-work');
-          const diagnostic=await session.execute(()=>globalThis.document.querySelector('.progression')?.textContent.match(/[A-Z_]{5,}/u)?.[0]);
-          console.log('Progression observation',diagnostic ?? 'absent');
-          await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('dialog[open]')?.textContent.includes('Heartbeat age at observation')),{timeout:90000});
+          await session.waitUntil(()=>session.execute(()=>[...globalThis.document.querySelectorAll('dialog[open] p')]
+            .some(row=>row.textContent.startsWith('edit · ') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
           await shot('workers');
           console.log('Worker observation received');
           await session.keys('Escape');
@@ -188,7 +219,7 @@ async function windowWalk() {
           await terminal.close();
           guard();
           execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 restart'],opts);
-          await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.offline')),{timeout:30000});
+          await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.offline button')),{timeout:30000});
           await shot('offline');
           guard();
           const restart=spawn(process.execPath,[cli,'runtime','serve'],{cwd:project,env:opts.env,stdio:'ignore'});
@@ -198,6 +229,7 @@ async function windowWalk() {
             await (await session.$('.offline button')).click();
             await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.gap') && !!globalThis.document.querySelector('.run')),{timeout:60000});
             await shot('gap');
+            console.log('Verified disconnect, manual reconnect and gap');
           } finally { restart.kill('SIGTERM'); if (restart.exitCode===null && restart.signalCode===null) await new Promise(resolve=>restart.once('exit',resolve)); }
           return;
         }

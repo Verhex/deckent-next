@@ -43,6 +43,8 @@ export async function checkWindow(session,shot){
   };
   const until=fn=>session.waitUntil(()=>session.execute(fn),{timeout:5000});
   const click=async selector=>(await session.$(selector)).click();
+  assert.equal(await session.execute(()=>globalThis.document.querySelectorAll('.signature').length),1);
+  assert.ok(await session.execute(()=>!globalThis.document.querySelector('.side .count,.meta button')));
   await shortcut('k');
   await until(()=>globalThis.document.activeElement?.matches('dialog[open] input'));
   await session.keys('Escape');
@@ -81,16 +83,25 @@ export async function checkWindow(session,shot){
   await shot('attention');
   const search=await session.$('.page:not([hidden]) input[type=search]');
   await search.setValue('filter');
+  const repeat=()=>session.execute(()=>globalThis.document.activeElement.dispatchEvent(
+    new globalThis.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,repeat:true})));
+  await repeat();
+  assert.equal(await search.getValue(),'filter');
   await session.keys('Escape');
   assert.equal(await search.getValue(),'');
-  await click('#back');
+  await repeat();
+  assert.equal(await session.execute(()=>globalThis.document.querySelectorAll('.page:not([hidden]) .filters select').length),3);
+  await session.keys('Escape');
   await until(()=>globalThis.document.querySelectorAll('.page:not([hidden]) .filters select').length===2);
   await click('#back');
   await until(()=>!globalThis.document.querySelector('.chat').hidden);
   await click('#details');
   await until(()=>!!globalThis.document.querySelector('section.detail h2'));
+  assert.ok(await session.execute(()=>globalThis.document.querySelector('section.detail h2').textContent===
+    globalThis.document.getElementById('details').getAttribute('aria-label')));
   await click('.detail button[aria-label="Tam sayfada aç"]');
   await until(()=>!!globalThis.document.querySelector('.page:not([hidden]) details'));
+  assert.ok(await session.execute(()=>[...globalThis.document.querySelectorAll('.page:not([hidden]) details')].every(el=>el.open)));
   await shot('detail-page');
   await click('#back');
   await until(()=>globalThis.document.activeElement?.id==='details');
