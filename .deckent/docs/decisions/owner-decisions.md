@@ -1873,3 +1873,47 @@ Source: the Core / Team / Enterprise layering analysis (v5), which passed a clea
   No new Team- or Enterprise-shaped code (paid profile rows, paid features) enters `src/`. The 255 shared installation design and the 247 per-login worker count, which is designed with it, start after these records land. Desktop S1 and the other beta.2.3 work (266, 248, 252, 267) continue.
   - Planned mechanism: an F1 card adds a `lint-arch` rule. Acceptance: a new team or enterprise profile row or paid feature code under `src/` is refused; today's leftovers sit in an allow list that can only shrink; the allowed schema values (such as the manifest tier names) stay accepted. Until that card lands, the hold is a review rule and no machine check enforces it.
   - Not in this decision: the private repository's name, prices and the paid package release schedule.
+
+<a id="owner-kararlari-2026-12-14-masaustu-tasarim"></a>
+## Owner kararları — 2026-12-14: Masaüstü tasarımı ve S1 kararları
+
+Source: the Desktop design phase (information architecture, 170 screen states, design system and clickable prototype), which passed a clean-context law audit and two independent reviews (design and accessibility), and the S1 implementation card draft, whose questions were corrected by a second law audit. The owner chose every recommended option. Planned, not built: everything below except the prototype, which lives in the lead's external proof folder.
+
+- **280: Desktop is designed in full before more screens are built (2026-12-14)**
+
+  Desktop serves one person, teams and the largest companies with the same product, so its design is planned up front instead of fixed later. The order is: information architecture and states, design system and a clickable prototype for S1–S2 with the skeleton of S3–S6, independent design and accessibility review, owner test, then the S1 card is rewritten from the approved prototype. Desktop design and code are written by Codex `gpt-6.3-astra` with reasoning effort medium or higher; reviews stay independent.
+
+- **281: Desktop navigation and scope (2026-12-14)**
+
+  - The sidebar keeps two permanent entries next to chat: Attention (what waits for the person, with a count) and Runs (background work).
+  - The scope picker can show an optional level between company and project, named "unit" (factory, branch, department); it stays hidden until used and is not the paid Team package.
+  - A large table, policy editor or multi-step admin screen opens as a full page that replaces the main view, with a breadcrumb and Back.
+  - Paid Team and Enterprise features that are not installed appear only under Settings › Packages and in the command palette, never as locked rows on daily screens.
+
+- **282: real causes reach Desktop and Terminal in S1 through protocol v34 (2026-12-14)**
+
+  One protocol v34 package carries a typed, closed worker stop reason, the stall warning threshold frozen with the Run, a provider-independent closed turn diagnosis and the cancellation delivery and pool place summary, each from one producer over the existing typed sources. Unknown values show as unknown. In S1 Desktop also sends a message into a running turn (steer, which the service already supports), shows a broken worker seal with its cause and `deckent doctor`, and shows one `/do` line when the model proposes no work plan. Cost: S1 grows by about two to three days.
+
+- **283: S2 direction — Desktop approves its own turn (2026-12-14)**
+
+  When Desktop started a turn, a turn-bound card that needs a strong approval is decided in Desktop. The one-use authority stays in the app's trusted side and never reaches the page, and the record states the decision's real verification level. This is a direction only: the security review must first show that neither the page nor another program under the same OS user can trigger the decision, after decision 254 and its prerequisites. Until then such cards are decided in the terminal.
+
+- **284: one window in S1–S2; OS notifications and the embedded terminal in S3 (2026-12-14)**
+
+  S1 and S2 run in one window with in-app notifications. OS notifications and opening the app from a link come in S3 with an owner-approved dependency. An embedded terminal panel comes in S3 after a security review of whether it counts as the person's own terminal.
+
+- **285: Desktop reads an operation's result, read-only, through a new masked path (2026-12-14)**
+
+  Desktop shows an operation's result detail (for example in an ERP) read-only, under the same authority checks as the terminal. Today's read path returns the raw command input and can create a key on first use, so a new read path is built that writes nothing and masks inputs; if masking or the write-free read cannot be shown, the item stops and returns to the owner. The generic effect contract records only the outcome today, not a business result such as how many invoices matched; a separate card adds a typed, masked, versioned result summary to the generic operation contract, with no ERP-specific field in Core, and the S1 part that shows business results closes on that card.
+
+- **286: protocol v34 keeps the existing version window rule (2026-12-14)**
+
+  As with every bump, the older version in the [34,33] window is lifecycle-only: an older client sees and stops the newer service and is asked to upgrade for everything else. No compatibility layer is built. No published release carries v33; only development installations from main are affected.
+
+- **287: code changes in S1 Desktop show the worker's claim and the terminal command (2026-12-14)**
+
+  The changed files list is labelled as the worker's claim, next to the fact that the patch was retained and a copyable `deckent task patch-preview` command. The line-by-line diff is read in the terminal in S1.
+
+- **288: budgets are measured before the S1 code starts (2026-12-14)**
+
+  The test count and two core units are full (`engine/core/runs` and `engine/core/agent-turn`). Before the S1 code starts the lead measures the real need and brings one proposal: a named increase with its reason, or a split of a unit along a responsibility seam. Code starts after the owner's approval.
