@@ -2453,7 +2453,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/decision-step.ts`: `14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42`
 - `src/domain/core/policy/internal/delegations.ts`: `6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0`
 - `src/domain/core/policy/internal/describe.ts`: `c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568`
-- `src/domain/core/policy/internal/evaluate.ts`: `5f3b5582348f23ebc744d6e84d7a52bc31de8c2d8a5ed9db429ee1fee902b2d9`
+- `src/domain/core/policy/internal/evaluate.ts`: `da0fd5a456979a8b21c34bd301d7bcf0c51a0502a9048ee9b986f5cd72094995`
 - `src/domain/core/policy/internal/mcp-capabilities.ts`: `786b00828728799abfa6543043ab9dcdded8866f5c1b17a097a9ee63d5b3b20c`
 - `src/domain/core/policy/internal/mcp-grant.ts`: `a05b34671f9dd88b6c0b6ebbb9d7b05d81b9fc0a6c49675ff25946fdc29f6d23`
 - `src/domain/core/policy/internal/mode.ts`: `c3e88a117c928df28ba8305b7f766f59c91f158cd01d2e051ad491967048d9dc`

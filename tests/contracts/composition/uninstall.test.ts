@@ -424,7 +424,7 @@ async function checkRemovalRestore(root: string) {
       for (const suffix of missing) await rename(set + suffix, set + suffix + '.away');
       const target = variant === 'other-root' || variant === 'moved' ? join(root, 'B') : project, interrupted = variant === 'interrupted';
       const before = await tree(project), other = await tree(target);
-      const restore = () => executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set, target, confirmTarget: target }, phrase, options);
+      const restore = (source = set) => executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set: source, target, confirmTarget: target }, phrase, options);
       const fault = interrupted ? vi.spyOn(platform, 'restorePinnedFile').mockRejectedValueOnce(new Error('interrupted')) : null;
       const code = await restore().then(() => null, error => error.code).finally(() => fault?.mockRestore());
       const observed = { variant, code, phases: await outcomes(), hold: existsSync(hold), intent: existsSync(intent), ledger: existsSync(ledger), extra: existsSync(extra),
@@ -448,11 +448,37 @@ async function checkRemovalRestore(root: string) {
         expect(await readFile(extra, 'utf8')).toBe('NEW');
         expect(existsSync(hold) && existsSync(platform.restoreHoldPath(project))).toBe(true);
         await rename(extra, extra + '.kept');
-        const restored = await restore();
-        expect(await outcomes()).toEqual(['intent', 'succeeded']);
-        expect(restored.relocation?.required).toBe(true);
+        // Interrupt the unlink itself, after the signed intent moved and both publications finished.
+        const archived = join(dirname(intent), `${plan.planDigest}.restored.json`), signed = await readFile(intent);
+        tail.at = hold;
+        await expect(restore()).rejects.toMatchObject({ code: 'BACKUP_RESTORE_INCOMPLETE' });
+        expect(tail.at).toBeNull();
+        expect(await outcomes()).toEqual(['intent', 'uncertain']);
+        expect(existsSync(intent)).toBe(false);
+        expect(await readFile(archived)).toEqual(signed);
         expect(await readFile(extra, 'utf8')).toBe('HISTORY');
-        expect(existsSync(hold) || existsSync(platform.restoreHoldPath(project))).toBe(false);
+        expect(existsSync(hold) && existsSync(platform.restoreHoldPath(project))).toBe(true);
+        clearConfigCache();
+        const tampered = JSON.parse(signed.toString());
+        tampered.signature = '';
+        await writeFile(archived, JSON.stringify(tampered));
+        await expect(restore()).rejects.toMatchObject({ code: 'BACKUP_COVERAGE_INCOMPLETE' });
+        expect(await outcomes()).toEqual(['failed', 'intent']);
+        expect(existsSync(hold) && existsSync(platform.restoreHoldPath(project))).toBe(true);
+        await writeFile(archived, signed);
+        // The same bytes at a different set path cannot release this operation.
+        const moved = set + '.moved';
+        for (const suffix of ['', '.archive', '.archive.json']) await rename(set + suffix, moved + suffix);
+        await expect(restore(moved)).rejects.toMatchObject({ code: 'BACKUP_COVERAGE_INCOMPLETE' });
+        expect(await outcomes()).toEqual(['failed', 'intent']);
+        expect(existsSync(hold) && existsSync(platform.restoreHoldPath(project))).toBe(true);
+        for (const suffix of ['', '.archive', '.archive.json']) await rename(moved + suffix, set + suffix);
+        clearConfigCache();
+        const retry = await restore().then(result => result.relocation?.required, error => error.code);
+        expect({ retry, phases: await outcomes(), removal: existsSync(hold), restore: existsSync(platform.restoreHoldPath(project)) })
+          .toEqual({ retry: true, phases: ['intent', 'succeeded'], removal: false, restore: false });
+        expect(await readFile(archived)).toEqual(signed);
+        expect(await readFile(extra, 'utf8')).toBe('HISTORY');
         clearConfigCache(); expect((await loadConfig(project, options)).projectRoot).toBe(project);
       }
     }
@@ -515,6 +541,20 @@ it.skipIf(process.platform !== 'linux')('keep-work archives conversation data an
     await executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set: result.backup.destination!, target: project, confirmTarget: project }, phrase, options);
     expect(await lstat(ledger)).toBeTruthy(); expect(await readFile(lease, 'utf8')).toBe('LEASE'); expect(await readFile(earlier, 'utf8')).toBe('EARLIER LEDGER');
     expect((await lstat(hook)).mode & 0o777).toBe(0o755); expect(await readFile(join(unproven, 'tree/file.txt'), 'utf8')).toBe('WORK');
+    const set = result.backup.destination!, verify = () => executeConfiguredBackup(project, { schemaVersion: 1, action: 'verify', scopeId: 's', set }, phrase, options);
+    await rename(earlier, earlier + '.kept');
+    await expect(verify()).resolves.toMatchObject({ action: 'verify' });
+    expect(existsSync(earlier)).toBe(false);
+    for (const missing of [['.archive'], ['.archive.json'], ['.archive', '.archive.json']]) {
+      for (const suffix of missing) await rename(set + suffix, set + suffix + '.away');
+      const code = await verify().then(() => null, error => error.code);
+      expect.soft({ missing, code }).toEqual({ missing, code: 'BACKUP_COVERAGE_INCOMPLETE' });
+      for (const suffix of missing) await rename(set + suffix + '.away', set + suffix);
+    }
+    const companion = await readFile(set + '.archive');
+    await writeFile(set + '.archive', companion.subarray(0, companion.length / 2));
+    expect.soft(await verify().then(() => null, error => error.code)).toBe('BACKUP_COVERAGE_INCOMPLETE');
+    await writeFile(set + '.archive', companion);
     await checkRemovalRestore(root);
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
 });

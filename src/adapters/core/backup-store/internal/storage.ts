@@ -37,6 +37,7 @@ export async function restoreLeftovers(projectRoot: string, approvals: string, k
 
 interface BackupSource { readonly layout: ProductLayout; readonly projectRoot: string; readonly installationId: string; readonly keyFile: string;
   readonly coverageRequired?: boolean;
+  readonly verifyCoverage?: (base: VerifiedBackup) => Promise<void>;
   readonly prepareRestore?: (base: VerifiedBackup, target: string) => Promise<{ publish(): Promise<void>; close(): void }>;
   readonly configDocument?: () => Promise<BackupConfigLayers>;
   /** The per-user global config file of the restoring environment (S1 D1); absent: the global layer is not restored. */
@@ -53,7 +54,13 @@ export class FileBackupStorage implements BackupStoragePort {
       return createBackupSet(this.source.layout, this.source.projectRoot, this.source.installationId, this.source.keyFile, command.set, passphrase, this.limits, await this.source.configDocument?.(), this.source.coverageRequired); }
     const verified = await this.open(command.set, passphrase);
     try {
-      if (command.action === 'verify') return verified.result('verify');
+      if (command.action === 'verify') {
+        if (verified.state.coverage) {
+          if (!this.source.verifyCoverage) return refuse('BACKUP_COVERAGE_INCOMPLETE');
+          await this.source.verifyCoverage(verified);
+        }
+        return verified.result('verify');
+      }
       if (verified.state.coverage && !this.source.prepareRestore) return refuse('BACKUP_COVERAGE_INCOMPLETE');
       const prepared = await this.source.prepareRestore?.(verified, resolve(command.target));
       try { return await this.restore(command, verified, prepared?.publish); }

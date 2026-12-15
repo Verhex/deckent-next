@@ -68,12 +68,15 @@ export async function writeUninstallIntent(directory: string, root: string, acto
 }
 type Intent = { schemaVersion: number; root: string; actor: unknown; scopes?: readonly string[]; plan: UninstallPlan; snapshot: DataRemovalSnapshot; result: UninstallResult;
   authority?: Readonly<Record<'policy' | 'bindings', string | null>> };
-async function heldIntent(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number): Promise<Intent | null | undefined> {
+async function heldIntent(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number, purpose: 'removal' | 'restore') {
   const hold = uninstallHoldPath(root), holdBytes = await readFile(hold, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   if (holdBytes === null) return undefined;
   let held: unknown; try { held = (JSON.parse(holdBytes) as { body?: { planDigest?: unknown } }).body?.planDigest; } catch { return null; }
-  const intent = await unseal<Intent>(directory, root, actor, 'final-tail.json', INTENT, maxBytes);
-  return intent && held === intent.plan.planDigest && intent.result.planDigest === intent.plan.planDigest ? intent : null;
+  if (typeof held !== 'string' || !/^[a-f0-9]{64}$/u.test(held)) return null;
+  const active = await unseal<Intent>(directory, root, actor, 'final-tail.json', INTENT, maxBytes);
+  // Only restore may finish a release interrupted after the rename. The receipt never admits more deletions.
+  const intent = active ?? (purpose === 'restore' ? await unseal<Intent>(directory, root, actor, `${held}.restored.json`, INTENT, maxBytes) : null);
+  return intent && held === intent.plan.planDigest && intent.result.planDigest === held ? { intent, archived: !active } : null;
 }
 const tailUnknown = (directory: string, intent: Intent) => ErrorRegistry.createError('UNINSTALL_FINAL_TAIL_UNKNOWN', { params: { path: directory, backup: intent.snapshot.set } });
 /**
@@ -84,8 +87,9 @@ const tailUnknown = (directory: string, intent: Intent) => ErrorRegistry.createE
  */
 type Settle = (plan: UninstallPlan, release: () => Promise<void>) => Promise<void>;
 async function reconcileFinalTail(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number, settle?: Settle) {
-  const intent = await heldIntent(directory, root, actor, maxBytes);
-  if (!intent) return intent;
+  const held = await heldIntent(directory, root, actor, maxBytes, 'removal');
+  if (!held) return held;
+  const { intent } = held;
   const states = await Promise.all(intent.snapshot.members.map(boundState));
   if (states.every(state => state === 'bound')) return null;
   if (states.includes('changed')) throw tailUnknown(directory, intent);
@@ -167,15 +171,18 @@ export async function resumeUninstallFinalTail(config: ResolvedConfig, directory
 /** A managed restore of exactly the final set a held purge's intent names ends that purge once the restore succeeded: the intent is kept
  * as sealed evidence under another name (never an admission again) and the hold is released. Any other set or actor leaves the hold. */
 export async function uninstallRestoreRelease(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number, base: VerifiedBackup, target: string) {
-  const read = () => heldIntent(directory, root, actor, maxBytes);
-  const intent = await read().catch(() => null);
-  if (intent === undefined) return null;
+  const read = () => heldIntent(directory, root, actor, maxBytes, 'restore');
+  const held = await read().catch(() => null);
+  if (held === undefined) return null;
   const invalid = (): never => { throw ErrorRegistry.createError('BACKUP_COVERAGE_INCOMPLETE'); };
-  if (!intent || resolve(intent.snapshot.set) !== base.set || target !== base.state.projectRoot || root !== base.state.layoutRoot
+  if (!held) return invalid();
+  const { intent, archived } = held;
+  if (resolve(intent.snapshot.set) !== base.set || target !== base.state.projectRoot || root !== base.state.layoutRoot
     || intent.plan.installation.id !== base.state.installationId || intent.snapshot.manifestDigest !== base.manifestDigest) return invalid();
   return { archiveDigest: intent.snapshot.archive?.digest, async release() {
-    if (JSON.stringify(await read()) !== JSON.stringify(intent) || await currentSetDigest(base.set) !== base.manifestDigest) return invalid();
-    await rename(join(directory, 'final-tail.json'), join(directory, `${intent.plan.planDigest}.restored.json`)); await syncDirectory(directory);
+    if (JSON.stringify(await read()) !== JSON.stringify(held) || await currentSetDigest(base.set) !== base.manifestDigest) return invalid();
+    if (!archived) await rename(join(directory, 'final-tail.json'), join(directory, `${intent.plan.planDigest}.restored.json`));
+    await syncDirectory(directory);
     await unlink(uninstallHoldPath(root)); await syncDirectory(root);
   } };
 }

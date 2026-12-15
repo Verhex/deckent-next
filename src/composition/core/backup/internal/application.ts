@@ -83,17 +83,22 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
     const auditDirectory = auditNextToSet ? join(dirname(resolve(command.set)), BACKUP_AUDIT_LOCATIONS.recovery) : join(productResourcePath(layout, 'audit'), BACKUP_AUDIT_LOCATIONS.installation);
     const globalConfigPath = await resolveGlobalConfigReadPath(options.env, options.platform);
     const configDocument = command.action === 'create' ? async () => readBackupConfig(layout.bootstrapConfigPath, globalConfigPath, limits) : undefined;
+    const prepareArchive = (base: VerifiedBackup, target: string, digest?: string) =>
+      prepareUninstallArchive(base, uninstallArchiveRoots(target, dirname(globalConfigPath), options.env), passphrase, limits, digest);
+    const verifyCoverage = async (base: VerifiedBackup) => {
+      (await prepareArchive(base, base.state.projectRoot))?.close();
+    };
     const prepareRestore = async (base: VerifiedBackup, target: string) => {
       const held = await uninstallRestoreRelease(uninstallRecoveryDirectory(config, options.env ?? process.env), layout.root,
         { ...identity, scopeIds: [] }, config.installation.profileMaxBytes, base, target);
-      const archive = await prepareUninstallArchive(base, uninstallArchiveRoots(target, dirname(globalConfigPath), options.env), passphrase, limits, held?.archiveDigest);
+      const archive = await prepareArchive(base, target, held?.archiveDigest);
       return { close: () => archive?.close(), publish: async () => {
         await archive?.restore();
         if (sharedRestore) await relocateConfiguredProjectAttachment(target, command.scopeId, { ...options, restoreHold: 'admit' }, true);
         await held?.release();
       } };
     };
-    const source = { prepareRestore, layout, projectRoot: resolve(projectRoot), installationId: authority.installationId, keyFile: config.approvals.keyFile, globalConfigPath, ...(configDocument ? { configDocument } : {}) };
+    const source = { verifyCoverage, prepareRestore, layout, projectRoot: resolve(projectRoot), installationId: authority.installationId, keyFile: config.approvals.keyFile, globalConfigPath, ...(configDocument ? { configDocument } : {}) };
     const rawStorage = new FileBackupStorage(source, limits), storage = sharedRestore ? rawStorage : attachmentGuardedBackupStorage(rawStorage, config, options);
     // C-PRIO J1: a recovery audit lives next to the set, so a set that does not exist is refused before that audit is written (no stray
     // audit folder, never AUDIT_UNAVAILABLE for a mistyped path). Any other refusal of an existing set (unsafe, modified) is audited as before.

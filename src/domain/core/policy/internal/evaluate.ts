@@ -43,9 +43,14 @@ export function evaluatePolicy(input: Policy, requestInput: unknown, coverage: '
   if (denied) return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'DENIED', ruleId: denied.id });
   const required = grants.find(rule => rule.effect === 'require-approval' && blocks(rule));
   if (required) return Object.freeze({ decision: 'require-approval', revision: policy.revision, reason: 'APPROVAL_REQUIRED', ruleId: required.id });
-  const allowed = grants.find(rule => rule.effect === 'allow' && matches(rule, request));
-  return allowed ? Object.freeze({ decision: 'allow', revision: policy.revision, reason: 'GRANTED', ruleId: allowed.id })
-    : Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'NO_GRANT' });
+  let scopedRuleId: string | undefined;
+  for (const rule of grants) {
+    if (rule.effect !== 'allow' || !matches(rule, request)) continue;
+    // Keep the first insufficient grant for a refusal receipt, but never let it mask a full grant.
+    if (coverage === 'installation' && rule.scopes !== 'all') { scopedRuleId ??= rule.id; continue; }
+    return Object.freeze({ decision: 'allow', revision: policy.revision, reason: 'GRANTED', ruleId: rule.id });
+  }
+  return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'NO_GRANT', ...(scopedRuleId ? { ruleId: scopedRuleId } : {}) });
 }
 
 /** PRE-9: the ids of every rule of this effect that matches the request (direct and role rules, evaluation order), so a caller can name each rule

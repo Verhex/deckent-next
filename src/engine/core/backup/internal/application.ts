@@ -1,6 +1,6 @@
 import { BeuserTransferError, assertUnsealedInstallation } from '#engine/core/beuser-realm/index.js';
 import { randomUUID } from 'node:crypto';
-import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, evaluatePolicy, principalGrants, resolvePolicyBindings, type AuditEvent } from '#domain/index.js';
+import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, evaluatePolicy, resolvePolicyBindings, type AuditEvent } from '#domain/index.js';
 import { ErrorRegistry, DeckentError, sha256 } from '#platform/index.js';
 import { policyVerdictRefusal } from '#engine/core/policy/index.js';
 import { backupCommandSchema, type BackupAuthority, type BackupAudit, type BackupAuthorization, type BackupStoragePort } from './contract.js';
@@ -52,9 +52,7 @@ export function policyBackupAuthorization(input: unknown): import('./contract.js
   return async (request, authority) => {
     const decision = evaluatePolicy(document, { principal: authority.principal, scopeId: request.scopeId, action: request.action,
       resource: { kind: 'backup', id: authority.installationId } }, 'installation');
-    const grant = principalGrants(document, authority.principal).find(rule => rule.id === decision.ruleId);
-    return { policyRevision: decision.revision, effect: decision.decision === 'allow' && grant?.scopes !== 'all' ? 'deny' : decision.decision,
-      ruleId: decision.ruleId ?? null };
+    return { policyRevision: decision.revision, effect: decision.decision, ruleId: decision.ruleId ?? null };
   };
 }
 
