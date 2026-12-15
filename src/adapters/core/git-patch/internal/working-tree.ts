@@ -231,12 +231,13 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
       if (pending.some(({ file }) => file && file.permissions & 0o7000)) throw new WorkspacePatchError('PATCH_UNSAFE'); // B2-6 (owner 2026-11-09): never a setuid, setgid or sticky file
       const done: string[] = [];
       for (const [index, { change, file }] of pending.entries()) {
-        const saved = original?.[index], already = holds(file, saved ? saved.before : change.after);
+        const saved = original?.[index];
+        // Matching bytes and Git mode cannot prove the original permissions, even when rollback would write nothing.
+        if (saved?.before && saved.before.permissions === undefined && saved.before.mode !== saved.after?.mode)
+          throw unsupported(this.journal(plan.ref));
+        const already = holds(file, saved ? saved.before : change.after);
         if (already) done.push(change.path);
         const before = observed(change.before, saved?.after?.permissions ?? (already ? undefined : file?.permissions));
-        // A legacy record or an already-applied patch may have no original bits. Never guess them for a deleted file or mode change.
-        if (saved && change.after && saved.before?.permissions === undefined && !already && change.before?.mode !== change.after.mode)
-          throw unsupported(this.journal(plan.ref));
         const after = observed(change.after, saved?.before?.permissions ?? (change.after && !already ? deliveryPermissions(file, change.after.mode) : file?.permissions));
         journaled.push({ path: change.path, token: randomUUID(), before, after });
       }

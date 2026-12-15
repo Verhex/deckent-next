@@ -457,6 +457,15 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery (owner 2026
     mode.changes[0] = { ...mode.changes[0]!, after: patchFile(Buffer.from('a before\n'), '100755') };
     const toggle = await toggleFixture.deliver(mode);
     expect((await lstat(script)).mode & 0o777).toBe(0o755);
+    // An apparently reversed mode is no more evidence of the original permission bits than a recreated file.
+    const togglePath = join(toggleFixture.workspaceRoot, format.deliveries, toggle.plan.ref.split('/').pop()!, format.journal);
+    const current = await readFile(togglePath, 'utf8'), legacy = JSON.parse(current);
+    legacy.schemaVersion = format.legacyJournalVersion;
+    delete legacy.changes[0].before.permissions; delete legacy.changes[0].after.permissions;
+    await writeFile(togglePath, JSON.stringify(legacy)); await chmod(script, 0o600);
+    await expect(toggleFixture.files.rollback(toggle.plan, mode)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
+    expect((await lstat(script)).mode & 0o777).toBe(0o600);
+    await writeFile(togglePath, current); await chmod(script, 0o755);
     await toggleFixture.files.rollback(toggle.plan, mode);
     expect((await lstat(script)).mode & 0o777).toBe(0o644);
   });

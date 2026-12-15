@@ -1,4 +1,4 @@
-import { chmod, lstat, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostname, userInfo } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -168,7 +168,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.policy(['execute', 'recover-output']);
     await expect(f.create('v')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   });
-  it.each([0o600, 0o700])('L1c: a set-aside working-tree result keeps its Run base for the M-33 return window and, brought back, still delivers; then the base goes at once (removed mode %i)', async removedMode => {
+  it.each([{ removedMode: 0o600, version: 3 }, { removedMode: 0o700, version: 3 }, { removedMode: 0o600, version: 2 }])(
+    'L1c: a set-aside working-tree result keeps its Run base until delivery and requires permission evidence on rollback (v$version, removed mode $removedMode)', async ({ removedMode, version }) => {
     // The start sweep's rule (positive evidence only): within the window a set-aside result keeps its base, after it the base goes; unknown keeps it.
     const now = Date.now(), since = now - 14 * 86_400_000, view = (brief: object, state: object = { kind: 'terminal', outcome: 'completed' }) => ({ state, tasks: [{ id: 't', phase: 'accepted', resultBrief: brief }] });
     const awaiting = { deliveryOutlook: 'awaiting-delivery', setAside: true };
@@ -203,15 +204,35 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await expect(lstat(join(f.project, 'removed.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
     const edited = await state('note.txt');
     const deliveryId = JSON.parse(delivered.stdout).plan.ref.split('/').pop();
-    const journal = async (suffix: string) => JSON.parse(await readFile(join(productResourcePath(f.runtime.layout, 'workspaces'), 'working-tree-deliveries', deliveryId + suffix, 'journal.json'), 'utf8'));
-    expect(await journal('')).toMatchObject({ state: 'written', changes: [
+    const journal = (suffix: string) => join(productResourcePath(f.runtime.layout, 'workspaces'), 'working-tree-deliveries', deliveryId + suffix, 'journal.json');
+    const saved = JSON.parse(await readFile(journal(''), 'utf8'));
+    expect(saved).toMatchObject({ schemaVersion: 3, state: 'written', changes: [
       { path: 'added.txt', before: null }, { path: 'note.txt', before: { permissions: 0o700 }, after: { permissions: 0o700 } },
       { path: 'removed.txt', before: { permissions: removedMode }, after: null }] });
+    if (version === 2) {
+      // Restore every path by hand. Git sees the original bytes and modes, but the private file is now readable by others.
+      saved.schemaVersion = version;
+      for (const change of saved.changes) { delete change.before?.permissions; delete change.after?.permissions; }
+      await writeFile(journal(''), JSON.stringify(saved));
+      await unlink(join(f.project, 'added.txt')); await writeFile(join(f.project, 'note.txt'), 'owner-wip\n');
+      await writeFile(join(f.project, 'removed.txt'), 'remove\n'); await chmod(join(f.project, 'removed.txt'), 0o644);
+    }
     const undo = await deliveryTerminalCli(f.project, f.options.env, ['task', 'integration-rollback', ...identity, '--command-id', 'undo', '--delivery-command-id', 'delivery', '--json'], 'y');
+    const events = await withScopeAudit(c, audit => audit.listRecentKind('s', 'delivery-rolled-back', 0, 2).map(row => row.event.subject), false, 'read');
+    if (version === 2) {
+      expect(undo.output).toContain('y/N: ');
+      expect.soft(undo, undo.stdout).toMatchObject({ exit: 1, code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
+      expect.soft(events).toEqual([]);
+      expect.soft(await readFile(journal('.rollback'), 'utf8').catch((error: NodeJS.ErrnoException) => error.code)).toBe('ENOENT');
+      expect(await readFile(journal(''), 'utf8')).toBe(JSON.stringify(saved));
+      expect(await state('removed.txt')).toEqual([0o644, 'remove\n']);
+      return;
+    }
     expect(undo.exit, undo.output).toBe(0); expect(undo.output).toContain('y/N: ');
     expect(JSON.parse(undo.stdout)).toMatchObject({ status: 'working-tree-rolled-back' });
     const restored = [await state('removed.txt'), await state('note.txt')];
-    expect(await journal('.rollback')).toMatchObject({ state: 'written', changes: [
+    expect(events).toMatchObject([{ commandId: 'undo', deliveryCommandId: 'delivery' }]);
+    expect(JSON.parse(await readFile(journal('.rollback'), 'utf8'))).toMatchObject({ state: 'written', changes: [
       { path: 'added.txt', after: null }, { path: 'note.txt', after: { permissions: 0o700 } },
       { path: 'removed.txt', before: null, after: { permissions: removedMode } }] });
     expect.soft(edited).toEqual([0o700, 'after\n']);

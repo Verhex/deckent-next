@@ -1072,8 +1072,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   left out only when the Run has one delivered task); it writes only while
   every file still holds the delivered content.
   New deliveries also check for permission changes. Content edits preserve the file's permissions. Rollback restores
-  the original permissions even after deletion. If an older journal lacks those bits, rollback refuses to recreate
-  a file or reverse an executable-mode change. Check the original permissions in a trusted backup before restoring it manually.
+  the original permissions even after deletion. A v2 journal lacks those permissions. With that journal, deckent
+  refuses to roll back a deletion or a change to the executable flag even if you already restored the original
+  contents and Git mode. Keep the journal and check the original permissions in a trusted backup before restoring them manually.
 - **A delivery window keeps an unknown outcome only for its terminal session.** In the `/deliver` window a delivery or adoption
   is held when its call ends with an error after you answered yes to its card, or when a repeat of a held one ends with an
   error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `r` after a moved-base

@@ -1069,8 +1069,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `--task` yalnız çalışmada tek teslim edilmiş görev varsa atlanabilir); yalnız her dosya
   hâlâ teslim edilen içeriği taşıyorsa yazar.
   Yeni teslimlerde dosya izinlerinin değişip değişmediğini de denetler. Yalnız içerik değiştiğinde izinler korunur.
-  Geri alma, silinen dosyaların da özgün izinlerini geri getirir. Eski günlükte bu izinler yoksa dosyayı yeniden
-  oluşturmaz ve çalıştırma kipi değişikliğini geri almaz. Elle geri yüklemeden önce güvenilir bir yedekten izinleri doğrulayın.
+  Geri alma, silinen dosyaların da özgün izinlerini geri getirir. v2 günlüğünde bu izinler kayıtlı değildir.
+  Bu günlükle deckent, özgün içeriği ve Git kipini elle geri getirmiş olsanız bile dosya silme veya çalıştırma
+  izni değişikliğini geri almayı reddeder. Günlüğü saklayın. İzinleri elle geri yüklemeden önce güvenilir bir yedekten doğrulayın.
 - **Teslim penceresi bilinmeyen bir sonucu yalnız terminal oturumu boyunca tutar.** `/deliver` penceresinde bir teslim ya da
   dala alma, kartına evet dedikten sonra çağrısı hatayla biterse ya da tutulan bir komutun yinelemesi hatayla biterse tutulur.
   Bir kuyruk hazırlığı, çalışma hedefi ayarlıysa hazır adımında `y` ile ya da taban ilerledi reddinden sonra, o sonucun hiçbir

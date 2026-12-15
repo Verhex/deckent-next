@@ -1216,8 +1216,8 @@ PATCH_WORKING_TREE_PARTIAL with both lists, and the entry goes only once its jou
 leaves the operation for the next one (Astra 3017 R2), and custody that cannot be read (anything but absent) stops the work (Astra 3019).
 A journal is read private (no group or other bits) and bounded, and every path in it must be a patch path and every token a UUID before any
 of them is walked (A6-5). An unsupported journal version or form (reads v2 and v3, writes v3 for new deliveries and rollbacks) and an earlier version's lock directory
-at the lock's name are the typed refusal PATCH_WORKING_TREE_RECORD_UNSUPPORTED naming the record to check and remove, nothing settled or
-written. Delivery writes nothing to the person's repository: no
+at the lock's name cause the typed refusal PATCH_WORKING_TREE_RECORD_UNSUPPORTED. The message identifies the affected path and asks
+the person to keep the journal as evidence. Delivery writes nothing to the person's repository: no
 reference, no object, index and HEAD untouched. All touched paths are read first: all `before` = write, all `after` = already written,
 anything else = PATCH_CONFLICT with nothing written; a `before`/`after` mix is an interrupted delivery and is refused as
 PATCH_WORKING_TREE_PARTIAL naming written and unwritten paths, never completed blindly. The replaced bytes are kept in deckent's
@@ -1248,7 +1248,9 @@ attempt and delivery are found as for the light adoption) puts a written deliver
 `deliver-working-tree` lever), session and terminal card as the delivery; the card's `changes` show every path going from `after` back to
 `before`. Rollback matches the journal to the delivery reference, commit, paths, digests and Git modes. It restores the recorded
 original permissions, including for deleted files. Without that evidence (including v2), a content-only rollback keeps
-the current bits, and recreating a file or reversing a mode change stops with `PATCH_WORKING_TREE_RECORD_UNSUPPORTED`.
+the current bits. A deletion or mode change stops rollback with `PATCH_WORKING_TREE_RECORD_UNSUPPORTED` even if the person
+has already restored the original content and Git mode. The refusal leaves the delivery journal intact and creates
+neither a rollback journal nor a `delivery-rolled-back` event.
 It writes only while every path still holds the delivery's `after`, including recorded bits. A changed path refuses typed
 (PATCH_WORKING_TREE_CHANGED) and nothing is written. Its journal is `working-tree-deliveries/<id>.rollback/`; a repeat is a no-op; the
 ledger delivery stays delivered and the rollback is sealed as the `delivery-rolled-back` audit event. The terminal's delivered row names the

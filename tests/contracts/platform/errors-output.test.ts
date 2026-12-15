@@ -35,6 +35,15 @@ describe('errors, output and locale public contracts', () => {
     expect(ErrorRegistry.get('constructor')).toBeUndefined();
     expect(Object.isFrozen(ErrorRegistry.get('CONFIG_FILE_INVALID')?.howToFix)).toBe(true);
     expect(formatHumanError(ErrorRegistry.createError('CONFIG_FILE_INVALID'), { noColor: true, locale: 'tr' })).toContain('eksik veya hatalı alanlar');
+    for (const [locale, explanation, keep, remove] of [
+      ['en', 'did not record the original file permissions', 'Keep the journal', /remove|delete/i],
+      ['tr', 'özgün dosya izinlerini kaydetmedi', 'Günlüğü saklayın', /kaldır|silin/u],
+    ] as const) {
+      const error = ErrorRegistry.createError('PATCH_WORKING_TREE_RECORD_UNSUPPORTED', { locale, params: { path: 'delivery/record' } });
+      const text = formatHumanError(error, { noColor: true, locale });
+      expect(text).toContain('delivery/record');
+      expect.soft(text).toContain(explanation); expect.soft(text).toContain(keep); expect.soft(text).not.toMatch(remove);
+    }
     // KG14 F-H2c: a plain code renders its own catalog sentence (any family prefix) with the caller's params and keeps its exit category.
     for (const locale of ['en', 'tr'] as const) expect([ErrorRegistry.get('AGENT_CATALOG_UNAVAILABLE', locale, { id: 'a' })?.message, ErrorRegistry.get('NATIVE_WORKER_F08_INVALID', locale)?.message,
       ErrorRegistry.createError('AUDIT_RECORD_NOT_FOUND').category]).toEqual([t('error.AGENT_CATALOG_UNAVAILABLE', { id: 'a' }, locale), t('headless.agent.worker.NATIVE_WORKER_F08_INVALID', {}, locale), 'usage']);
