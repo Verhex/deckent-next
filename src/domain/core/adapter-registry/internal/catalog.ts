@@ -26,7 +26,7 @@ const withinNamespace = (id: string, namespace: string) => id === namespace || i
  *  3. the same `id@version` from two sources (config vs module, or twice in config);
  *  4. a config id lives inside a registered module's namespace — the module's territory even for an id it never declared itself
  *     (owner 2026-09-27 decision 7; checked after 3 so an exact `id@version` collision still reports the more specific conflict);
- *  5. an entry's compensation is not in the unified catalog.
+ *  5. an entry's compensation is not in the unified catalog for the same target kind.
  * A module cannot reach 2 or 3 against Core: admission already keeps its ids inside its own namespace (owner Q5, adds-only).
  */
 export function unifyOperationCatalog(registered: readonly CatalogOperation[], configCatalog: readonly OperationDescriptor[],
@@ -50,7 +50,8 @@ export function unifyOperationCatalog(registered: readonly CatalogOperation[], c
     }
   }
   for (const [key, entry] of catalog) {
-    if (entry.descriptor.compensation && !catalog.has(operationKey(entry.descriptor.compensation))) throw new OperationCatalogError('OPERATION_COMPENSATION_UNKNOWN', key);
+    const { compensation, targetKind } = entry.descriptor;
+    if (compensation && catalog.get(operationKey(compensation))?.descriptor.targetKind !== targetKind) throw new OperationCatalogError('OPERATION_COMPENSATION_UNKNOWN', key);
   }
   return catalog;
 }

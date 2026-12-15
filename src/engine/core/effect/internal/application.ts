@@ -1,7 +1,7 @@
 import { CodedError } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
-  evaluatePolicy, policyResources, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
+  evaluatePolicy, policyResources, isEffectOpen, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
   type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
@@ -148,7 +148,8 @@ export class EffectApplication {
     if (descriptor?.surface === 'authority' && this.options.surface !== 'authority') throw new EffectError('OPERATION_SURFACE_RESTRICTED');
     const target = descriptor ? this.targets.resolve(descriptor.targetKind) : null;
     if (!descriptor || !target || descriptor.targetKind !== command.target.kind || target.kind !== descriptor.targetKind) throw new EffectError('EFFECT_OPERATION_UNKNOWN');
-    const current = digest(encodeEffectBinding(descriptor, target.identity()));
+    const identity = target.identity();
+    const current = digest(encodeEffectBinding(descriptor, identity));
     // Policy before any ledger access (no grant → POLICY_DENIED, never a conflict probe); the gate follows once the record is known.
     const policy = () => this.authorization.authorize(action, command.scopeId, command.operation, verified.principal);
     const decision = await policy();
@@ -176,12 +177,15 @@ export class EffectApplication {
     };
     await gate(decision, previous);
     const settle = async (record: EffectRecord) => { await gate(await policy(), record); await assertSessionActive(verified.session, this.sessions, this.clock); };
-    if (previous) return this.resume(previous, target, settle, current);
-    if (action === 'compensate') {
+    if (action === 'compensate' && (!previous || isEffectOpen(previous.state))) {
       const original = await this.store.loadEffect(command.scopeId, command.compensates!);
       if (!original) throw new EffectError('EFFECT_NOT_COMPENSABLE');
       assertCompensation(original, command);
+      // The reverse operation has its own descriptor. Rebind the original's stored descriptor to this endpoint
+      // before observing, looking up or writing, including for open compensations claimed by older versions.
+      if (original.intent.targetBinding !== digest(encodeEffectBinding(original.intent.descriptor, identity))) throw new EffectError('EFFECT_TARGET_CHANGED');
     }
+    if (previous) return this.resume(previous, target, settle, current);
     if (descriptor.precondition === 'record-version') {
       if (command.expectedVersion === null) throw new EffectError('EFFECT_INVALID');
       // A stale decision is refused before any intent: the target changed since the caller read it.

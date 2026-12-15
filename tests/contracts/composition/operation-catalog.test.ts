@@ -152,6 +152,11 @@ it('unifies with provenance from the registry\'s own admission record: root modu
   // A module operation whose compensation is nowhere in the unified catalog is refused (config compensations were checked by config already).
   const dangling = AdapterRegistry.create([core('core.x', 'cx', [descriptor('cx.do', 'k', { compensation: { id: 'cx.undo', version: 1 } })])]);
   expect(() => unifyOperationCatalog(dangling.operations(), [], [], [])).toThrow(expect.objectContaining({ code: 'OPERATION_COMPENSATION_UNKNOWN', subject: 'cx.do@1' }));
+  // A compensation must be reachable on the original target kind, even when both kinds are configured.
+  const original = descriptor('send', 'memo', { compensation: { id: 'undo', version: 1 } });
+  expect(issues({ catalog: [original, descriptor('undo', 'other')], targets: [target, { ...target, options: { kind: 'other' } }] }))
+    .toEqual(['OPERATION_COMPENSATION_UNKNOWN']);
+  expect(issues({ catalog: [original, descriptor('undo', 'memo')], targets: [target] })).toEqual([]);
   // The unified catalog resolves every source through one port; unknown refs are null.
   const catalog = registry.catalog([descriptor('mine', 'memo')], ['memo']);
   expect(catalog.entries().map(entry => `${entry.provenance.source}:${entry.descriptor.operation.id}`)).toEqual(['core:host.shell.run', 'core:corens.op', 'module:test.post', 'module:test.cancel', 'config:mine']);

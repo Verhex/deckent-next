@@ -1206,6 +1206,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   işlemin önce sonuçlanması gerektiğini söyler ama o önceki komutu adlandıramaz: komut kimliğini sizin bilmeniz gerekir. *Etki:* bir
   kişi çözümsüz kaydı henüz kapatamaz.
   İnsan beyanıyla (kanıt eki zorunlu, kabul sayılmaz) kapatma planlı.
+- **HTTP 202 sonrasında hizmet uygulamayı doğrulayana kadar işlem açık kalır.** İşin ETag başlığı kayıt değişikliğini
+  kanıtlamaz. Anahtar sorgusunda 404 yeniden gönderime izin verdiği için hizmet bekleyen anahtarları görünür tutmalıdır.
+  Bu protokolde sonradan reddi kesinleştiren bir sorgu sonucu yoktur. Aynı anahtara ait `applied` kaydı olmadan
+  sonuç `unknown` kalır ve aynı kayda başka yazılar engellenir.
+- **Telafi özgün hizmeti gerektirir.** Katalog aynı hedef türünü şart koşar. Hizmet adresi değişirse veya ilk kayıtta
+  hizmet bağı yoksa `EFFECT_TARGET_CHANGED` yeni ya da yarım kalmış telafiyi durdurur. Yeniden göndermeden önce
+  özgün hizmeti doğrulayın. Kayıt kimliği ve sürüm eşleşmesi tek başına hizmeti tanımlamaya yetmez.
 - **Bir operasyonun onay kartı girdi alanlarını gönderildiği gibi listeler, hedef kaydın sonucunu değil.** Her üst düzey alan
   bir satırdır (katalogdaki isteğe bağlı `inputLabels` ile adlandırılır, kimlik bilgileri gizlenir, uzun girdiler sayılır); girdi
   özeti ilk satırda kalır. *Etki:* gönderileni görürsünüz, ERP kaydının hesaplanmış önce/sonrasını değil.
