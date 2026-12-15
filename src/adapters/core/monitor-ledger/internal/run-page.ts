@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { setImmediate as yieldRead, setTimeout as pause } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { ErrorRegistry, getConfigFieldDefault } from '#platform/index.js';
-import { approvalRecordSchema, approvalSubject, loadedRunSchema, readWorkerModelPin, type RunSnapshot } from '#domain/index.js';
+import { approvalRecordSchema, approvalSubject, loadedRunSchema, readWorkerModelPin, runIdentitySchema, type RunSnapshot } from '#domain/index.js';
 import { MonitorApplication, runExecutionPolicySchema, summarizeMonitorRun,
   type MonitorLedgerApproval, type MonitorLedgerRun, type WorkerObservation } from '#engine/index.js';
 import { CURRENT_LEDGER_VERSION, decodeStored, ledgerTransaction, openSqliteLedgerReadOnly, readQuotaHolds,
@@ -29,27 +29,42 @@ const corrupt = () => new CorruptRun();
 type Unreadable = { runs: number; approvals: number; dispatches: number };
 const invalid = () => ErrorRegistry.createError('RUN_LIST_CURSOR_INVALID');
 
-// Only immutable decodes, never decisions, worker evidence or attention. A revision alone cannot
-// witness a valid row. Compare both stored strings on every hit, after the current access check.
-type Decoded = { raw: string; policy: string; snapshot: RunSnapshot; capacity: MonitorLedgerRun['capacity']; pinned?: boolean };
+// The v4 writer puts the Run id first in identity. Only a canonical, unbound snapshot can
+// share its body: bindings and answers would require checking embedded Run identities.
+const prefix = '{"schemaVersion":4,"identity":{"runId":';
+const runIdSchema = runIdentitySchema.unwrap().shape.runId;
+type Decoded = { raw: string; policy: string; snapshot: RunSnapshot; capacity: MonitorLedgerRun['capacity']; pinned?: boolean; shared?: boolean };
+type Body = { start: number; entry: Decoded };
 let recent: ReturnType<typeof rowReader> | undefined;
 function rowReader(context: string, scopeId: string) {
-  const decoded = new Map<string, Decoded>();
+  const decoded = new Map<string, Decoded>(), bodies: Body[] = [];
   let retained = 0;
   return { context, decode(runId: string, revision: unknown, raw: unknown, policy: unknown): Decoded {
     if (typeof raw !== 'string' || typeof policy !== 'string') throw corrupt();
     const prior = decoded.get(runId);
     if (prior && prior.snapshot.revision === revision && prior.raw === raw && prior.policy === policy) return prior;
+    const encoded = JSON.stringify(runId), offset = prefix.length + encoded.length;
+    const canonicalId = raw.startsWith(prefix) && raw.startsWith(encoded, prefix.length);
+    if (canonicalId) for (const { entry, start } of bodies) {
+      if (entry.snapshot.revision !== revision || entry.policy !== policy || raw.length - offset !== entry.raw.length - start
+        || raw.slice(offset) !== entry.raw.slice(start)) continue;
+      if (!runIdSchema.safeParse(runId).success) throw corrupt();
+      return entry;
+    }
     const snapshot = decodeStored(loadedRunSchema, raw, corrupt, value => value.revision === revision
       && value.identity.scopeId === scopeId && value.identity.runId === runId);
     const capacity = snapshot.state.kind === 'terminal' ? undefined : decodeStored(runExecutionPolicySchema, policy, corrupt).capacity;
-    const entry = { raw, policy, snapshot, capacity };
-    // A scope larger than the budget reads through beyond the retained prefix. Avoid eviction churn.
+    const entry: Decoded = { raw, policy, snapshot, capacity };
     if (prior) { retained -= prior.raw.length + prior.policy.length; decoded.delete(runId); }
     const units = raw.length + policy.length;
-    if (decoded.size < limits.maxCachedRows && retained + units <= limits.maxStoredCodeUnits) {
+    if (decoded.size + bodies.length < limits.maxCachedRows && retained + units <= limits.maxStoredCodeUnits) {
       retained += units;
-      decoded.set(runId, entry);
+      // Round-trip equality rules out duplicate JSON keys shadowing the verified identity.
+      if (canonicalId && bodies.length < limits.maxSharedBodies && !snapshot.bindings.length && !snapshot.previousBindings?.length
+        && !snapshot.progress.some(task => task.inputAnswer) && raw === JSON.stringify(snapshot)) {
+        entry.shared = true;
+        bodies.push({ entry, start: offset });
+      } else decoded.set(runId, entry);
     }
     return entry;
   } };
@@ -96,9 +111,9 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
   const any = pending && db.prepare('SELECT 1 FROM approvals WHERE scope_id=? LIMIT 1');
   const intents = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? LIMIT 1');
   const empty = new Map<string, WorkerObservation>();
-  return { any, intents, evidence(entry: Decoded, hasApprovals: boolean, hasIntents: boolean) {
-    const { snapshot, capacity } = entry;
-    const runId = snapshot.identity.runId;
+  return { any, intents, evidence(entry: Decoded, runId: string, hasApprovals: boolean, hasIntents: boolean) {
+    const { snapshot: base, capacity } = entry;
+    const snapshot = base.identity.runId === runId ? base : { ...base, identity: { ...base.identity, runId } };
     const open = snapshot.state.kind !== 'terminal';
     const approvals: MonitorLedgerApproval[] = [];
     if (open && hasApprovals && pending) for (const item of pending.iterate(scopeId, runId)) try {
@@ -158,13 +173,16 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
     if (visible('') && db.prepare("SELECT 1 FROM runs WHERE scope_id=? AND run_id='' AND rowid<=?").get(scopeId, frontier)) unreadable.runs++;
     const { evidence, any, intents } = summaries(db, page, unreadable);
     const entries: Entry[] = [];
+    // Within one observation, identical unbound bodies with no live inputs have the
+    // same classification. Never carry a decision across requests or a new input.
+    const repeated = new Map<Decoded, { admitted: MonitorLedgerRun['admitted']; summary: ReturnType<typeof summarize> }>();
     // Never fetch a denied snapshot. A fully readable scope can fetch the batch in one statement.
     const load = (!access.allowByDefault || exceptions.size) && db.prepare('SELECT revision,snapshot,policy FROM runs WHERE scope_id=? AND run_id=?');
     const columns = load ? 'rowid,run_id' : 'rowid,run_id,revision,snapshot,policy';
     const current = db.prepare(`SELECT ${columns} FROM runs WHERE scope_id=? AND run_id>? AND rowid<=? ORDER BY run_id LIMIT ?`);
     current.setReturnArrays(true);
     let total = 0, remaining = 0, key: string | Uint8Array = '';
-    let slice = performance.now();
+    let slice = performance.now(), slowYield = false, busy = false;
     for (;;) {
       page.checkBudget();
       const contested = page.giveWay?.(), quota = contested ? 1 : batchSize;
@@ -191,10 +209,17 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
               continue;
             }
             if (filter === 'attention' && snapshot.state.kind === 'terminal' && !['failed', 'incomplete'].includes(snapshot.state.outcome)) continue;
-            const input = evidence(decodedRow, hasApprovals, hasIntents);
+            const input = evidence(decodedRow, id, hasApprovals, hasIntents);
             let summary;
             if (filter === 'attention') {
-              summary = summarize(input);
+              const { admitted, quotaHolds, workerWaits } = input.run;
+              const share = decodedRow.shared && !input.approvals.length && !quotaHolds?.length && !workerWaits?.length;
+              const prior = share ? repeated.get(decodedRow) : undefined;
+              if (prior && prior.admitted === admitted) summary = { ...prior.summary, runId: id };
+              else {
+                summary = summarize(input);
+                if (share) repeated.set(decodedRow, { admitted, summary });
+              }
               if (!summary.attention) continue;
             }
             total++;
@@ -211,11 +236,17 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
       entries.sort(order);
       if (entries.length > limit) entries.length = limit;
       if (count < quota) break;
-      // Give filesystem and socket callbacks time before the next expensive decode. Cheap
-      // batches can hand back control without paying a timer delay on every page of keys.
-      if (contested || performance.now() - slice >= limits.busySliceMs) await pause();
-      else await yieldRead();
+      // Yield every batch for prompt socket admission. Amortize costly background
+      // callbacks over a short slice, yielding between single rows for an admitted peer.
+      const now = performance.now();
+      if (contested) await pause();
+      else if (!busy || now - slice >= limits.busySliceMs) await yieldRead();
+      else continue;
       slice = performance.now();
+      // Direct readers have no contention signal, so always yield between batches.
+      const slow = !!page.giveWay && !contested && slice - now >= limits.busyYieldMs;
+      busy = slow && slowYield;
+      slowYield = slow;
     }
     page.checkBudget();
     const runs = entries.map(entry => entry.summary ?? summarize(entry.evidence)), truncated = remaining > runs.length, last = entries.at(-1);

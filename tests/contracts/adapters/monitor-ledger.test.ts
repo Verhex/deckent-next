@@ -52,7 +52,7 @@ async function fixture() {
     grants: [{ id: 'pool', effect: 'allow', actions: ['hold', 'resume', 'inspect'], scopes: 'all', principals: [{ issuer: 'test', subject: 'operator' }], resource: { kind: 'pool', ids: ['p'] } }] }; } }),
   store, audit => new AuditApplication(audit, createHmacIntegrity('audit-key', randomBytes(32))), () => 5000, 'p');
   await hold.apply({ schemaVersion: 1, scopeId: 's', commandId: 'hold-1', action: 'hold', reason: 'monitor fixture' });
-  return { root, path, store };
+  return { root, path, store, create };
 }
 const files = async (path: string) => Promise.all(['', '-wal'].map(async suffix => {
   try { const info = await stat(path + suffix); return { suffix, mtimeMs: info.mtimeMs, size: info.size, bytes: (await readFile(path + suffix)).toString('base64') }; }
@@ -124,6 +124,29 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
     expect(bounded.runs[0]!.snapshot.progress.some(task => task.phase !== 'accepted')).toBe(true);
     const all = await read(f.path);
     expect(all.runs.map(run => run.snapshot.identity.runId).sort()).toEqual(['r1', 'r3']); expect(all.diagnostics).toEqual(['run-corrupt:s2/r2', 'pool-occupancy-corrupt:p']);
+
+    // Identical unbound bodies may have different admission evidence, even between batches.
+    const repeated = await fixture();
+    for (const id of ['r5', 'r6', 'r7"λ']) await repeated.create('s2', id, ['only'], 4000);
+    repeated.store.close();
+    const db = new DatabaseSync(repeated.path);
+    const page = (filter: 'all' | 'attention', exceptions: string[] = []) => readMonitorRunPage(repeated.path, options, {
+      filter, scopeId: 's2', limit: 4, after: null, batchSize: 1, checkBudget() {}, access: { allowByDefault: true, exceptions },
+      approvals: true, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [],
+    });
+    try {
+      db.exec(`DELETE FROM run_execution_intents WHERE run_id IN ('r2','r5','r7"λ')`);
+      expect((await page('attention')).runs.map(row => row.runId)).toEqual(['r7"λ', 'r5', 'r2']);
+      expect((await page('all')).runs.map(row => row.runId)).toEqual(['r7"λ', 'r6', 'r5', 'r2']);
+      db.exec("DELETE FROM run_execution_intents WHERE run_id='r6'");
+      expect(await page('attention')).toMatchObject({ total: 4, unreadable: { runs: 0 } });
+      // Matching body and revision cannot validate a malformed key, a hidden id or a changed policy.
+      db.exec(`UPDATE runs SET run_id=' r5',snapshot=replace(snapshot,'"r5"','" r5"') WHERE run_id='r5';
+        UPDATE runs SET policy='{}' WHERE run_id='r6';
+        UPDATE runs SET snapshot=replace(snapshot,'"runId":"r2"','"runId":"r2","runId":"other"') WHERE run_id='r2'`);
+      expect(await page('all')).toMatchObject({ total: 1, unreadable: { runs: 3 }, runs: [{ runId: 'r7"λ' }] });
+      expect(await page('attention', ['r6'])).toMatchObject({ total: 1, unreadable: { runs: 2 } });
+    } finally { db.close(); }
   });
   it('is version-aware: an older ledger reads without newer tables, an unknown version is a diagnostic, a missing file is never created', async () => {
     const f = await fixture(); f.store.close();
