@@ -2,7 +2,7 @@
 
 - **Expired worker approval (beta.2.3).** When the worker has stopped and the host confirms the call did not run, use `run resume` on the same run to request a new attempt. A person approves only that attempt. Permission can expire while waiting for capacity. Writes confined to the earlier attempt’s workspace do not block a restart, even if their outcome is uncertain. The new attempt starts in its own workspace from the Run base. Partial edits from the previous attempt do not carry over. Completed or uncertain external effects visible to the gate block a restart. Reconcile uncertain outcomes first. For a completed effect, review the result, close the run and request only the remaining work. The old command is never replayed. The worker may choose a different tool. Changes in the new attempt require separate tool approval. The installed journey awaits an authorized start-state producer.
 
-- **Worker exit evidence.** If the observer reports an exit first, the matching supervisor result can still supply the stop reason or expired approval. An observation alone cannot prove either. Conflicting details stop reconciliation.
+- **Worker exit evidence.** If the observer reports an exit first, the matching supervisor result can still supply the stop reason or expired approval. Until that result arrives, evaluation returns `TASK_EVALUATION_NOT_READY` and records no decision, even if output is visible. If the result never arrives, the observation alone cannot establish a stop reason or authorize a retry. Conflicting details stop reconciliation.
 
 - **Restart gate.** The gate reads effects recorded by the source attempt. Worker file, shell and sandbox writes are bound to that attempt. The gate treats any row it cannot tie to the workspace as external. Delivery, integration, queue, external tool and network effects currently record a `principal` as producer, so the gate cannot see them. The native worker has neither MCP nor `fetch` in its tool set.
 
@@ -782,7 +782,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Worker quota waits.** A reset beyond the automatic wait limit (`runRuntime.quotaRecovery.maxWaitMs`, 5 hours by default)
   prompts you immediately. If a wait ends without automatic recovery, deckent asks you what to do and never cancels the Run on its own.
   Choosing to wait can extend this Run's wait until the reported reset. It cannot extend a shared channel hold
-  or make an over-limit reset eligible for automatic recovery. Only a person can answer. Releasing the last active quota binding
+  or make an over-limit reset eligible for automatic recovery. For answers made before the upgrade, deckent uses the original
+  attempt's recorded limit decision when available. It never recalculates a past limit from current settings. Only a person can answer. Releasing the last active quota binding
   clears the question and leaves any separate operator hold in place. If an older release left a question with no binding,
   use `deckent run resume` on that Run. A Run parked before alpha.55 keeps the deadline it
   sealed then (the old default was 7 days). *Workaround:* answer with `deckent run resume --quota wait` or

@@ -45,7 +45,8 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   if (unbound) graph.tasks.push({ id: 'unbound', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] });
   await createRun(project, { schemaVersion: 1, commandId: 'create', scopeId: 's', runId: 'r', graph }, options);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: opened.layout.revision };
-  const store = await openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
+  const reopen = () => openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
+  let store = await reopen();
   const actor = { id: 'fixture', issuer: 'test', subject: 'service' };
   expect((await store.loadRun('s', 'r'))!.progress[0]!.eligibility).toEqual({ kind: 'immediate' });
   await store.reserveRunTasks({ commandId: 'reserve', actor, scopeId: 's', runId: 'r', expectedRevision: 0, now: 0, identities: [identity] });
@@ -53,7 +54,7 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
   const artifactRoot = await prepareProductDirectory(opened.layout, 'artifacts'); const artifacts = new FileArtifactStore({ root: artifactRoot, maxBytes: 65536 });
   const envelope = { schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' };
-  const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(envelope))); await store.retainDispatchOutput(claim, receipt);
+  const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(envelope)));
   let workerApprovalExpiry;
   if (expiry) {
     const { openLocalIntegrityAuthority, openSqliteApprovalStore } = await import('#adapters/index.js');
@@ -75,9 +76,25 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   }
   const observed = { handle: 'fixture-handle', exitCode, interrupted: null };
   const result = { ...observed, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
-  await store.finishDispatch(claim, observerFirst ? observed : result);
+  const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
+  if (observerFirst) await store.finishDispatch(claim, observed);
+  await store.retainDispatchOutput(claim, receipt);
+  if (!observerFirst) await store.finishDispatch(claim, result);
   if (expiry) {
     const attempt = await store.load('s', identity.attemptId);
+    store.close();
+    // Reopen inside the race, with complete output already visible. The same command will be replayed after the second writer.
+    const between = evaluateConfiguredTask(project, command, options);
+    if (observerFirst) await expect.soft(between).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
+    else if (expiry === 'forged') await expect(between).rejects.toThrow();
+    else expect((await between).evaluation.run.state).toMatchObject({ reason: 'worker-approval-expired' });
+    store = await reopen();
+    const sealed = await store.loadRunReceipt('s', command.commandId);
+    if (observerFirst || expiry === 'forged') {
+      expect.soft(sealed?.snapshot.state ?? null).toBeNull();
+      expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+      expect.soft((await store.loadRun('s', 'r'))!.revision).toBe(2);
+    } else expect(sealed?.snapshot.state).toMatchObject({ reason: 'worker-approval-expired' });
     await store.finishDispatch(claim, observerFirst ? result : observed);
     expect(attempt?.revision).toBe(1);
     expect(await store.load('s', identity.attemptId)).toEqual(attempt);
@@ -87,7 +104,6 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
     await expect(store.finishDispatch(claim, { ...result, workerApprovalExpiry: { ...workerApprovalExpiry!, callId: 'different' } })).rejects.toThrow('DISPATCH_CONFLICT');
   }
   store.close();
-  const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
   const snapshot = async () => {
     const current = await openConfiguredAttemptStore(project, options);
     try { return { run: await current.store.loadRun('s', 'r'), receipt: await current.store.loadRunReceipt('s', command.commandId) }; }

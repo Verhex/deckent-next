@@ -239,7 +239,14 @@ describe.skipIf(process.platform === 'win32')('composed through the SQLite ledge
     const execution = app.execute(request);
     await Promise.race([started, execution]);
     const observation = app.reconcile(request);
-    const snapshot = await (observerFirst ? observation : execution).then(() => f.store.load('s', identity.attemptId)).finally(resume);
+    const snapshot = await (observerFirst ? observation : execution).then(async () => {
+      if (observerFirst) {
+        // Before output arrives, the observation must not seal an evaluation-not-ready park either.
+        await expect.soft(f.evaluate(identity, 'eval-first')).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
+        expect.soft(await f.store.loadRunReceipt('s', 'eval-first')).toBeNull();
+      }
+      return f.store.load('s', identity.attemptId);
+    }).finally(resume);
     await Promise.all([execution, observation]);
     expect(snapshot?.revision).toBe(1);
     expect(await f.store.load('s', identity.attemptId)).toEqual(snapshot);

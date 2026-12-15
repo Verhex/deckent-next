@@ -41,7 +41,8 @@ it('rejects stale attempt evidence, cancellation, nonterminal custody, and inter
   expect(() => proposeTaskEvaluationCommit(f.run, { ...f.attempt, revision: 2 }, f.dispatch, f.run.revision, evaluation('pass'), { now: 100, timeoutMs: 1000 })).toThrow('TASK_EVALUATION_STALE');
   expect(() => proposeTaskEvaluationCommit(f.run, { ...f.attempt, cancelRequested: true }, f.dispatch, f.run.revision, evaluation('pass'), { now: 100, timeoutMs: 1000 })).toThrow('TASK_EVALUATION_NOT_READY');
   expect(() => proposeTaskEvaluationCommit(f.run, f.attempt, { ...f.dispatch, output: undefined }, f.run.revision, evaluation('pass'), { now: 100, timeoutMs: 1000 })).toThrow('TASK_EVALUATION_NOT_READY');
-  expect(() => proposeTaskEvaluationCommit(f.run, f.attempt, { ...f.dispatch, terminal: { ...f.dispatch.terminal, interrupted: true } }, f.run.revision, evaluation('pass'), { now: 100, timeoutMs: 1000 })).toThrow('TASK_EVALUATION_NOT_READY');
+  for (const interrupted of [true, null])
+    expect(() => proposeTaskEvaluationCommit(f.run, f.attempt, { ...f.dispatch, terminal: { ...f.dispatch.terminal, interrupted } }, f.run.revision, evaluation('pass'), { now: 100, timeoutMs: 1000 })).toThrow('TASK_EVALUATION_NOT_READY');
 });
 
 it('rejects terminal disagreement and invalid stored execution fingerprints', () => {

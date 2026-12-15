@@ -12,7 +12,7 @@ import { readRunBoundDispatch } from './run-dispatch-lookup.js';
 import { readTaskHandoffEvaluation } from './handoff-evaluation.js';
 import { SqliteRunWorkspaceCustody } from './run-workspace-custody.js';
 import { assertEvaluationDigests, readEvaluationDigests, bindOperationEvidenceUse } from './evaluation-evidence.js';
-import { decodeLedgerRunSnapshot as decodeRunSnapshot, withRunCapacityBindings, quotaHeldTasks, persistQuotaAttempt, recordAcceptanceMetric, sqliteFailure, ledgerTransaction, decodeStored } from '#adapters/core/sqlite-ledger/index.js';
+import { decodeLedgerRunSnapshot as decodeRunSnapshot, withRunCapacityBindings, quotaHeldTasks, restoreQuotaBounds, persistQuotaAttempt, recordAcceptanceMetric, sqliteFailure, ledgerTransaction, decodeStored } from '#adapters/core/sqlite-ledger/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
 export async function readRunReceipt(db: DatabaseSync, scopeInput: string, commandInput: string): Promise<RunReceipt | null> {
   const scopeId = identitySchema.parse(scopeInput); const commandId = identitySchema.parse(commandInput);
@@ -273,7 +273,7 @@ export class SqliteRunJournal {
       }
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
       const write = clock ? runLifecycleWriteSchema.parse({ ...parsed, now: clock() }) : parsed;
-      let snapshot = proposeRunLifecycleWrite(current, write, !!audit, evidence, host);
+      let snapshot = proposeRunLifecycleWrite(restoreQuotaBounds(this.db, current), write, !!audit, evidence, host);
       if (write.action === 'resume' && current.state.kind === 'parked' && current.state.reason === 'worker-approval-expired' && !current.state.operatorHold) {
         const wait = nextWorkerApproval(current);
         if (!wait || !this.restart || !write.decision || write.decision.step !== 'human-step' || !(write.decision.deciderClass === 'human-tty'

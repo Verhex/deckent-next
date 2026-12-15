@@ -75,15 +75,18 @@ export class TaskEvaluationApplication {
         return replay;
       }
     }
-    try { return await this.evaluate(command, credential); }
-    catch (error) {
+    try {
+      const receipt = await this.evaluate(command, credential);
+      if (receipt) return receipt;
+    } catch (error) {
       if (!(error instanceof TaskEvaluationError) || error.code !== 'TASK_EVALUATION_NOT_READY' || !this.store.commitRunLifecycle) throw error;
       const run = parseRun(await this.store.loadRun(command.identity.scopeId, command.identity.runId));
       const binding = run.bindings.find(value => sameAttemptIdentity(value.identity, command.identity));
       const dispatch = await this.store.loadBoundDispatch(command.identity);
-      // Only host-proven exited custody is parked. A live or uncertain effect keeps its slot and reconciliation owner.
+      // Never replace an expiry with a generic park if it arrived after the caller checked for restart authority.
+      // A live or uncertain effect keeps its slot and reconciliation owner.
       if (run.progress.find(value => value.taskId === command.identity.taskId)?.phase !== 'evaluating'
-        || binding?.observedKind !== 'exited' || !dispatch?.terminal || run.cancelRequested
+        || binding?.observedKind !== 'exited' || !dispatch?.terminal || dispatch.terminal.workerApprovalExpiry || run.cancelRequested
         || run.progress.find(value => value.taskId === command.identity.taskId)?.unresolvedEffects) throw error;
       // Owner 266: a clean exit whose report could not confirm its acceptance check keeps that reason while its patch cannot be had (the parked
       // decision records the retained output's digest); its accept stays refused without a retained patch, and reject, expiry and close keep the cause.
@@ -95,6 +98,8 @@ export class TaskEvaluationApplication {
         actor: { id: principal.id, issuer: principal.issuer, subject: principal.subject, assurance: principal.assurance },
         now: this.lifecycle.now(), timeoutMs: this.lifecycle.timeoutMs });
     }
+    // An observer can precede both output and the supervisor's exit details. Do not seal a park for that transient read.
+    throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
   }
   private async evaluate(input: unknown, credential?: unknown) {
     const command = taskEvaluationCommandSchema.parse(input); const { identity } = command;
@@ -126,7 +131,8 @@ export class TaskEvaluationApplication {
     assertRunExecution(run.graph, run.execution);
     const attempt = await this.store.load(identity.scopeId, identity.attemptId);
     let dispatch = await this.store.loadBoundDispatch(identity);
-    if (!attempt || !dispatch?.terminal || !dispatch.output) throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
+    if (!dispatch?.terminal || dispatch.terminal.interrupted === null) return null;
+    if (!attempt || !dispatch.output) throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
     assertTaskEvaluationReady(run, attempt, dispatch, command.expectedRevision, identity, this.lifecycle.now(), !!this.stallRecovery);
     const task = run.graph.tasks.find(value => value.id === identity.taskId);
     if (!task) throw new TaskEvaluationError('TASK_EVALUATION_STALE');

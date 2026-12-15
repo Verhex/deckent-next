@@ -214,6 +214,8 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   It does not inherit cancellation scopes. Inventory and each attempt freshly authorize current policy and restore the recorded
   supervisor profile. A supervisor-observed exit also invokes the same `DispatchApplication.reconcile` and atomic terminal writer.
   For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
+  While only the observer has reported the exit (`interrupted: null`), evaluation returns `TASK_EVALUATION_NOT_READY`
+  without a decision or a park receipt, even if the output is already visible. The ledger checks this again at evaluation commit.
   Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
   `unresolved` recovery, dispatch custody and occupied slots: the persistent unknown hold and release decision remain with
@@ -281,7 +283,9 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   external `proof/RUN-NEEDS-INPUT-2026-10-10/`; independent, hosted, packaged and live acceptance remain open.
   Store open requires the configured clock/parking timeout; pure transitions and terminal-dispatch cancellation settlement require explicit timing.
   A personal quota re-wait preserves the original reset classification. Shared holds end no later than the provider reset,
-  even if the Run waits longer. Releasing the last bound quota wait clears its question and preserves any independent hold.
+  even if the Run waits longer. For older answers that lost the over-limit flag, the shared hold query checks the original
+  Attempt classification before selecting a hold. The lifecycle writer restores that flag before deciding automatic recovery.
+  Historical receipts and deadlines stay intact. Releasing the last bound quota wait clears its question and preserves any independent hold.
   An explicit resume can reconcile an older orphaned question with a recorded release and no remaining quota binding.
   Monitor treats parked Runs as open/stuck, projects decision reason/deadline and shows not-ready evaluation as pending.
   Its legacy v3 snapshot compatibility is a read-only projection; ledger45 owns durable conversion. Ledger v45 explicitly migrates snapshot/receipt v3 to v4,

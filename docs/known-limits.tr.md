@@ -2,7 +2,7 @@
 
 - **İşçi onayının süresi dolduğunda (beta.2.3).** İşçinin durduğu ve çağrının çalışmadığı doğrulanırsa aynı işte `run resume` ile yeni deneme isteyin. Kişi kartı yalnız bu denemeye izin verir. Kapasite beklerken izin süresi dolabilir. Önceki denemenin çalışma klasörü içindeki yazılar, sonucu belirsiz olsa bile yeniden başlatmayı durdurmaz. Yeni deneme Run tabanından kendi çalışma klasörüyle başlar; önceki denemenin yarım değişiklikleri taşınmaz. Kapının gördüğü kesinleşmiş veya sonucu belirsiz dış etkiler yeniden başlatmayı engeller. Belirsiz sonucu önce uzlaştırın. İşlem gerçekleştiyse sonucu inceleyin, işi kapatın ve yalnız kalan işi isteyin. Eski komut yeniden oynatılmaz. İşçi farklı bir araç seçebilir. Yeni denemenin değişiklikleri için ayrı araç onayı gerekir. Kurulu pakette bu yolun sınanması için yetkili başlangıç durumu üreticisi bekleniyor.
 
-- **İşçi çıkış kanıtı.** Gözlemci çıkışı önce bildirse bile aynı çıkışa ait işçi sonucu durma nedenini veya süresi dolan onayı tamamlayabilir. Tek başına gözlem bu bilgileri kanıtlamaz. Çelişen bilgiler uzlaştırmayı durdurur.
+- **İşçi çıkış kanıtı.** Gözlemci çıkışı önce bildirse bile aynı çıkışa ait işçi sonucu durma nedenini veya süresi dolan onayı tamamlayabilir. Sonuç gelene kadar çıktı görünür olsa bile değerlendirme `TASK_EVALUATION_NOT_READY` döndürür ve karar kaydetmez. Sonuç hiç gelmezse tek başına gözlem durma nedenini kanıtlamaz ve yeniden denemeye izin vermez. Çelişen bilgiler uzlaştırmayı durdurur.
 
 - **Yeniden başlatma kapısı.** Kapı kaynak denemenin kaydettiği etkileri okur. İşçinin dosya, kabuk ve korumalı alan yazıları denemeye bağlıdır. Klasöre bağı kanıtlanamayan her satır dış etki sayılır. Teslim, entegrasyon, kuyruk, dış araç ve ağ etkileri bugün üretici olarak aktör kimliğiyle (`principal`) kaydedilir ve kapıya görünmez. Yerleşik işçinin araç setinde MCP ve `fetch` yoktur.
 
@@ -781,7 +781,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **İşçi kota beklemesi.** Sıfırlanma zamanı otomatik bekleme sınırını (`runRuntime.quotaRecovery.maxWaitMs`, varsayılan 5 saat)
   aşıyorsa deckent hemen size sorar. Bekleme sonunda otomatik devam mümkün değilse deckent size sorar ve çalışmayı kendiliğinden
   iptal etmez. Beklemeyi seçerseniz yalnız bu çalışma sıfırlanma zamanına kadar bekleyebilir.
-  Seçiminiz ortak kanal engelini uzatmaz ve sınırı aşan sıfırlama için otomatik devam izni vermez. Yalnız kişi yanıtlayabilir.
+  Seçiminiz ortak kanal engelini uzatmaz ve sınırı aşan sıfırlama için otomatik devam izni vermez. Yükseltmeden önce verilmiş
+  yanıtlarda deckent, varsa ilk denemede kaydedilen sınır aşımı bilgisini kullanır. Bugünkü ayarlardan geçmiş sınırı hesaplamaz.
+  Yalnız kişi yanıtlayabilir.
   Son kota bağı serbest bırakıldığında soru kapanır. Operatörün ayrıca koyduğu durdurma korunur. Eski bir sürümde bağı kaldırıldığı
   halde sorusu açık kalan çalışma için `deckent run resume` kullanın. alpha.55 öncesinde bekletilmiş bir çalışma o zaman mühürlediği süreyi korur (eski
   varsayılan 7 gündü). *Yol:* `deckent run resume --quota wait` ya da `deckent run resume --quota next-candidate` ile cevaplayın ya da

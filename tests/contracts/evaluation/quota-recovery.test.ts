@@ -359,13 +359,53 @@ it.skipIf(process.platform === 'win32')('does not guess historical receipt autho
 });
 const quotaAnswer = (expectedRevision: number, choice: 'wait' | 'next-candidate') =>
   ({ schemaVersion: 1, commandId: `answer-${choice}`, action: 'quota-answer', choice, scopeId: 's', runId: 'r', expectedRevision });
-it.skipIf(process.platform === 'win32').each(['codex-text', 'exit-text', 'unknown', 'bounded'] as const)('does not hold any other Run for weak/invalid signal %s', async variant => {
-  const f = await fixture(variant === 'unknown' || variant === 'bounded' ? 'claude-rate-limit' : variant,
-    variant === 'unknown' ? { resetsAtMs: null } : variant === 'bounded' ? { resetsAtMs: 50000, maxWaitMs: 10000 } : {});
+it.skipIf(process.platform === 'win32').each(['codex-text', 'exit-text', 'unknown', 'bounded', 'pre-upgrade'] as const)('does not hold any other Run for weak/invalid signal %s', async variant => {
+  const bounded = variant === 'bounded' || variant === 'pre-upgrade';
+  const f = await fixture(variant === 'unknown' || bounded ? 'claude-rate-limit' : variant,
+    variant === 'unknown' ? { resetsAtMs: null } : bounded ? { resetsAtMs: 50000, maxWaitMs: 10000 } : {});
   const parked = (await f.evaluate()).snapshot;
-  await f.create('waiting'); expect((await f.reserveRun('waiting')).identities).toHaveLength(1);
+  await f.create('waiting'); const waiting = await f.reserveRun('waiting'); expect(waiting.identities).toHaveLength(1);
   // S9: a reset beyond the bound asks the person at once; every other weak signal waits the bound and then asks. None cancels.
-  expect(parked.state).toMatchObject(variant === 'bounded' ? { kind: 'parked', reason: 'quota-ask' } : { kind: 'parked', reason: 'quota-exhausted', deadline: 11000 });
+  expect(parked.state).toMatchObject(bounded ? { kind: 'parked', reason: 'quota-ask' } : { kind: 'parked', reason: 'quota-exhausted', deadline: 11000 });
+  if (variant === 'pre-upgrade') {
+    await f.create('peer'); f.setNow(2000);
+    await f.lifecycle.execute(quotaAnswer(parked.revision, 'wait'));
+    f.store.close(); stores.splice(stores.indexOf(f.store), 1);
+    // Reproduce the old writer: the answer removed the Run flag but left the original Attempt intact.
+    const ledger = new DatabaseSync(f.path);
+    try {
+      ledger.exec(`UPDATE runs SET snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND run_id='r';
+        UPDATE run_receipts SET snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND command_id='answer-wait';`);
+      expect(ledger.prepare('SELECT channel_held,deadline_ms FROM run_quota_waits').get()).toEqual({ channel_held: 1, deadline_ms: 50000 });
+    } finally { ledger.close(); }
+    let now = 2000;
+    const upgraded = await openSqliteAttemptStore(f.path, f.storage, { now: () => now, timeoutMs: 5000 }, 'allow', custodyProfiles);
+    stores.push(upgraded);
+    const previous = await upgraded.loadRunReceipt('s', 'answer-wait');
+    expect(previous?.snapshot.quotaWaits?.[0]).toMatchObject({ rewaits: 1, deadline: 50000 });
+    expect(previous?.snapshot.quotaWaits?.[0]?.resetBoundExceeded).toBeUndefined();
+    expect((await upgraded.load('s', f.identity.attemptId))!.lastObservation?.result).toMatchObject({ kind: 'quota-exhausted', resetBoundExceeded: true });
+    expect.soft(await upgraded.quotaHeldTasks((await upgraded.loadRun('s', 'peer'))!, now)).toEqual([]);
+    const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity: waiting.identities[0]!, workspace: '/fixture', argv: ['fixture'] } };
+    await upgraded.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(upgraded, claim);
+    expect((await upgraded.loadBoundDispatch(claim.request.identity))?.launch).toBe('granted');
+    const reserve = new RunReservationApplication(upgraded, verifier, authorization, authorization, { now: () => now, attemptId: () => 'peer-attempt' });
+    await expect.soft(reserve.reserve({ schemaVersion: 1, scopeId: 's', runId: 'peer', commandId: 'reserve-peer', expectedRevision: 0 }))
+      .resolves.toMatchObject({ identities: [{ runId: 'peer' }] });
+    expect((await upgraded.loadRun('s', 'r'))!.state).toMatchObject({ reason: 'quota-exhausted', deadline: 50000 });
+    const lifecycle = new RunLifecycleApplication(upgraded, verifier, authorization, authorization, () => ({ record() {} }), () => now, 5000,
+      'fixture-policy', undefined, { maxWaitMs: 100000, maxRewaits: 1 });
+    now = 50000;
+    await lifecycle.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' });
+    const asked = (await upgraded.loadRun('s', 'r'))!;
+    expect(asked.state).toMatchObject({ reason: 'quota-ask' });
+    expect(asked.quotaWaits?.[0]).toMatchObject({ resetBoundExceeded: true, deadline: 50000, rewaits: 1 });
+    const projection = new DatabaseSync(f.path, { readOnly: true });
+    try { expect(projection.prepare('SELECT channel_held FROM run_quota_waits').get()).toEqual({ channel_held: 0 }); }
+    finally { projection.close(); }
+    expect(await upgraded.loadRunReceipt('s', 'answer-wait')).toEqual(previous);
+    return;
+  }
   if (variant === 'bounded') {
     expect(parked.quotaWaits?.[0]).toMatchObject({ resetBoundExceeded: true, quota: { resetsAtMs: 50000 } });
     expect((await f.store.load('s', f.identity.attemptId))!.lastObservation?.result).toMatchObject({ resetBoundExceeded: true });

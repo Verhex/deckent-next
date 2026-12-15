@@ -25,7 +25,8 @@ export function assertTaskEvaluationReady(runInput: unknown, attemptInput: unkno
     || run.state.kind === 'terminal' || !progress || progress.unresolvedEffects
     || !['evaluating', 'awaiting-decision'].includes(progress.phase) || progress.decision?.reason === 'needs-input'
     || (progress.decision && (progress.decision.deadline <= now || (run.state.kind === 'parked' && run.state.deadline <= now)))) notReady();
-  if (dispatch.launch !== 'granted' || !dispatch.terminal || !dispatch.output || (dispatch.terminal.interrupted === true && !(stall && dispatch.terminal.interruptCause === 'inactivity'))) notReady();
+  if (dispatch.launch !== 'granted' || !dispatch.terminal || !dispatch.output || dispatch.terminal.interrupted === null
+    || (dispatch.terminal.interrupted && !(stall && dispatch.terminal.interruptCause === 'inactivity'))) notReady();
   const observed = attempt.lastObservation.result;
   if (dispatch.terminal.exitCode !== observed.exitCode || dispatch.terminal.signal !== observed.signal) stale();
   return { run, attempt, dispatch };
