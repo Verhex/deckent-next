@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { queryDelegatedUserServiceMainPid, prepareNativeWorkerObservation } from '#adapters/index.js';
 import { detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS } from '#platform/index.js';
 import { setTimeout as wait } from 'node:timers/promises';
-import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readBuildIdentity, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
+import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, resolveLocale, type DeckentError, inspectProductFile, ManagedFileError, readBuildIdentity, productResourcePath, prepareProductCompanionPath, prepareProductDirectory, type ConfigLoadOptions, type TrustedClock, assertNoUninstallHold, assertNotRetired } from '#platform/index.js';
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
@@ -30,7 +30,7 @@ import { executeConfiguredRuntimeEffectOperation } from './effect-operations.js'
 import { executeConfiguredRuntimePermissionModeOperation } from './permission-mode.js';
 import { executeConfiguredRuntimeSecretOperation } from './secret.js';
 import { upgradeProposalPolicyAtStart } from './proposal-policy.js';
-import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listConfiguredProjects } from './desktop.js';
+import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listPeerRuns, listConfiguredProjects } from './desktop.js';
 export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellationRuntimeObserver, ToolchainRefreshObserver, BackupScheduleObserver {
   onAuditIntegrity?(status: AuditServiceStatus): void | Promise<void>;
   onQueryFailure?(event: { readonly code: string; readonly diagnosticId: string; readonly detail: string }): void | Promise<void>;
@@ -60,7 +60,7 @@ export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellation
   if (upgrade) await observer.onLedgerUpgraded?.(upgrade);
   return path;
 }
-/** R6: the service's lifetime ledger connection (adapter `openServiceLedgerAnchor`), opened after the start-time upgrade; closed with the service's work, or when the start fails. */ type LedgerAnchor = { db?: ReturnType<typeof openServiceLedgerAnchor> };
+/** R6: the service's lifetime ledger connection (adapter `openServiceLedgerAnchor`), opened after the start-time upgrade or when a writer first makes the ledger available; closed with the service's work, or when the start fails. */ type LedgerAnchor = { db?: ReturnType<typeof openServiceLedgerAnchor> };
 const closeAnchor = (anchor: LedgerAnchor) => { const db = anchor.db; delete anchor.db; db?.close(); };
 /** Interrupt abandoned turns only under ledger custody; a second start cannot close a live service's turns. */ async function interruptAgentTurnsAtStart(config: Awaited<ReturnType<typeof loadComposedConfig>>, observer: ConfiguredRuntimeServiceObserver, custodyId: string, options: ConfigLoadOptions) {
   let path: string;
@@ -108,7 +108,9 @@ const closeAnchor = (anchor: LedgerAnchor) => { const db = anchor.db; delete anc
 async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntimeServiceObserver, options: ConfigLoadOptions,
   config: Awaited<ReturnType<typeof loadComposedConfig>>, guard: LocalRuntimeSocketGuard, ports: RuntimeServicePorts, anchor: LedgerAnchor) {
   await prepareScheduledBackup(projectRoot, options, observer);
-  const ledger = await upgradeLedgerAtStart(config, observer, options); if (ledger) anchor.db = openServiceLedgerAnchor(ledger, config.storage.sqlite); /* Owner S6: the v20 proposal rules on an installed first-run policy (once, audited); a failure is reported and never blocks the start. */ await upgradeProposalPolicyAtStart(config).catch(error => reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure));
+  const ledger = await upgradeLedgerAtStart(config, observer, options);
+  anchor.db = openServiceLedgerAnchor(ledger ?? productResourcePath(config.productLayout, 'ledger'), config.storage.sqlite, ledger ? 'now' : 'lazy');
+  /* Owner S6: the v20 proposal rules on an installed first-run policy (once, audited); a failure is reported and never blocks the start. */ await upgradeProposalPolicyAtStart(config).catch(error => reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure));
   /* H34 S1: the configured company and the installation's own scopes are registered under the same custody (first start). KAPANIS-KIMLIK-YARISI: the project identity's first publication is awaited here, before the listener: from a background page an incomplete stop's exit could cut it off. */ const scopes = await registerConfiguredScopesAtStart(config); await loadConfiguredProjectIdentity(projectRoot, options, 'write');
   const installation = await loadConfiguredInstallationIdentity(projectRoot, options);
   const auditMonitor = new AuditCheckpointMonitor(() => checkpointConfiguredAudit(projectRoot, installation.status === 'available' ? installation.value.installationId : null, options),
@@ -181,6 +183,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       await requireAuthorityWitness(request.operation, request.channel === 'mcp' ? 'mcp' : undefined, grade === null ? person : { attest: async () => grade !== 'none' });
       /* A subscription holds no request slot for its lifetime (its own configured share) and ends at the stop signal, never awaited by the stop. */ if (request.operation === 'followSurfaceEvents') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await subscriptions.follow(request, surface) };
       const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, request, config.service.responseMaxBytes, options)
+        : request.operation === 'listRuns' ? listPeerRuns(projectRoot, request, config.service.responseMaxBytes, options, peer, () => lifecycle.hasConcurrentRequests)
         : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, request, config.service.responseMaxBytes, options)
         : request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
         ? executeRuntimeApproval(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost.decisions, chatTurnHost.answers)

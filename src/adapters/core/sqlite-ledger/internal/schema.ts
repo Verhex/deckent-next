@@ -226,7 +226,12 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
     CREATE INDEX acceptance_metrics_attempt ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind);
     CREATE UNIQUE INDEX acceptance_metrics_current ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind) WHERE superseded_by IS NULL;
     PRAGMA user_version=60;`,
-  [DISPATCH_FAILURE_LEDGER_VERSION]: 'PRAGMA user_version=79;',
+  [DISPATCH_FAILURE_LEDGER_VERSION]: `CREATE INDEX runs_terminal ON runs(scope_id)
+      WHERE (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)='terminal';
+    CREATE INDEX runs_terminal_attention ON runs(scope_id)
+      WHERE (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)='terminal'
+        AND (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.outcome') END) IN ('failed','incomplete');
+    PRAGMA user_version=79;`,
   76: 'PRAGMA user_version=76;',
   [ATTEMPT_RESOURCE_LEDGER_VERSION]: `CREATE TABLE attempt_resource_receipts(
     scope_id TEXT NOT NULL, attempt_id TEXT NOT NULL, identity TEXT NOT NULL CHECK(json_valid(identity)),
@@ -450,7 +455,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
     const sql = migrations[next];
     if (!sql) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
     if (next === RUN_PROPOSAL_LEDGER_VERSION || next === MEMORY_AUTOMATION_LEDGER_VERSION || next === RECOVERY_CASES_LEDGER_VERSION || next === AGENT_STANDING_LEDGER_VERSION || next === SIGNER_KEY_LEDGER_VERSION || next === CATALOG_EVOLUTION_LEDGER_VERSION
-      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION) {
+      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION || next === DISPATCH_FAILURE_LEDGER_VERSION) {
       // A previous version cannot contain proposal objects. Refuse a contradictory
       // schema; never silently adopt an existing table or bypass append-only triggers.
       try { db.exec(sql); } catch { throw new AttemptStoreError('ATTEMPT_STORE_VERSION'); }

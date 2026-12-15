@@ -14,7 +14,8 @@ const merge=(previous,rows)=>[...new Map([...previous,...rows].map(row=>[row.id,
 function follow(request,seed,publish,visible,selected){
   const channel=new Channel();
   let current=seed,closed=false,reading=false;
-  const dirty=new Set(),runIds=new Set(),cardIds=new Set();
+  const dirty=new Set(),runIds=new Set();
+  let refreshDetail=null;
   const emit=value=>{current=value;publish(current);};
   function lost(error){
     if(closed) return;
@@ -27,7 +28,7 @@ function follow(request,seed,publish,visible,selected){
     if(reading || closed || !current.live) return;
     reading=true;
     try{
-      while(current.live && !closed && (dirty.size || runIds.size || cardIds.size || needsView())){
+      while(current.live && !closed && (dirty.size || runIds.size || refreshDetail || needsView())){
         const {generation}=current;
         const valid=()=>current.live && generation===current.generation && !closed;
         const next={...current,cursors:{...current.cursors},loading:false,refused:false,readError:false,limited:false};
@@ -42,10 +43,8 @@ function follow(request,seed,publish,visible,selected){
               next.limited=true;
               if(name==='run_view') return {id:args.runId,phase:'unknown',tasks:[],limited:true};
             }
-            if(denied(error)){
-              next.refused=true;
-              if(name==='approval_card') next.cards=null;
-            }
+            if(denied(error)) next.refused=true;
+            if(name==='approvals') next.cardError=String(error);
             next.readError=true;
             return null;
           }
@@ -53,26 +52,21 @@ function follow(request,seed,publish,visible,selected){
         for(const name of ['cards','inventory','workers']){
           if(!dirty.has(name) || !valid()) continue;
           const after=next.cursors[name]??null;
+          if(name==='cards') next.cardError=null;
           const page=await query(name==='cards'?'approvals':name,{after,limit:Math.max(1,Math.ceil(globalThis.innerHeight/50))});
           next[name]=page?merge(after?next[name]??[]:[],page.rows):null;
           next.cursors[name]=page?.after;
           if(name==='workers') next.partial=page?.partial;
           if(name==='inventory' && page) next.ids=[...new Set([...next.ids,...page.rows.map(row=>row.run)])];
         }
-        const cards=new Map(next.cards?.map(c=>[c.id,c]));
-        for(const approvalId of cardIds){
-          if(!valid()) break;
-          const card=await query('approval_card',{approvalId,revision:null});
-          if(card?.pending || card?.command) cards.set(card.id,card);
-          else cards.delete(approvalId);
-        }
-        if(next.cards) next.cards=[...cards.values()];
+        if(refreshDetail && visible.has(refreshDetail)) runs.delete(refreshDetail);
+        refreshDetail=null;
         await readRuns(runs,visible,runIds,runId=>query('run_view',{runId}),valid);
         if(!valid()) continue;
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
         loaded=runs;
         next.changedRuns=new Set(runIds);
-        dirty.clear();runIds.clear();cardIds.clear();
+        dirty.clear();runIds.clear();
         emit(advance(current,{...next,position:current.position,last:current.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
       }
     } finally {reading=false;}
@@ -88,7 +82,7 @@ function follow(request,seed,publish,visible,selected){
             const present=new Set(current.ids);
             for(const id of visible) if(!present.has(id)) visible.delete(id);
           }
-          runIds.clear();cardIds.clear();
+          runIds.clear();
           loaded.clear();
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
@@ -98,7 +92,10 @@ function follow(request,seed,publish,visible,selected){
           if(awaitingDelivery(run)) runIds.add(run.id);
         } else if(event.type==='change'){
           if(event.kind==='run') runIds.add(event.id);
-          if(event.kind==='approval') cardIds.add(event.id);
+          if(event.kind==='approval'){
+            dirty.add('cards');
+            current={...current,cards:null,cursors:{...current.cursors,cards:null}};
+          }
           if(['worker','run'].includes(event.kind)){
             dirty.add('workers');dirty.add('inventory');
             current={...current,cursors:{...current.cursors,workers:null,inventory:null}};
@@ -113,6 +110,9 @@ function follow(request,seed,publish,visible,selected){
   void request('follow',{position:seed.position,channel}).then(lost,lost);
   return {
     read,
+    inspect(id,revision){
+      if(loaded.get(id)?.revision!==revision) refreshDetail=id;
+    },
     more(){if(!reading && current.live){for(const [key,v] of Object.entries(current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
   };
@@ -123,8 +123,11 @@ export function useActivity(scopeId,request){
   const connection=useRef(null);
   const sources=useRef(new Map()),visible=useRef(new Set());
   const selected=useRef(null);
-  const observe=useCallback((ids,detail=false)=>{
-    if(detail) selected.current=ids[0];
+  const observe=useCallback((ids,detail=false,revision)=>{
+    if(detail){
+      selected.current=ids[0];
+      if(revision!=null) connection.current?.inspect(ids[0],revision);
+    }
     const key=Symbol();
     function update(){
       visible.current.clear();
@@ -199,8 +202,8 @@ function Reason({code,run,t}){
       <p>{t('desktop.reason.closeNext')}</p>}</>;
 }
 
-export function WorkDetails({kind,id,state,t,locale,rows,observe,request}){
-  useEffect(()=>kind==='run'?observe?.([id],true):undefined,[kind,id,observe]);
+export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,request}){
+  useEffect(()=>kind==='run'?observe?.([id],true,revision):undefined,[kind,id,observe,revision]);
   if(kind==='card'){
     const record=state.cards?.find(c=>c.id===id);
     const local=rows.find(r=>r.approvalId===id);
@@ -221,11 +224,14 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe,request}){
   if(!run || run.phase==='unknown') return <>
     <Notice tone="u">{run?.limited?t('desktop.service.limit'):<>{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</>}</Notice>
     <Command t={t}>{'/run '+id}</Command></>;
+  if(revision!=null && run.revision!==revision) return <>
+    <Notice tone="b">{t('desktop.list.changed')}</Notice>
+    <Command t={t}>{'/run '+id}</Command></>;
   const workers=state.workers?.filter(w=>w.run===id);
   const attempts=attemptsFor(run,state.inventory);
   return <>
     {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
-    <strong>{runName(run,t)} ·&nbsp;{t(statusKey(run.phase))}</strong>
+    <strong><bdi>{revision!=null && !run.tasks[0]?.title?.trim()?run.id:runName(run,t)}</bdi> ·&nbsp;{t(statusKey(run.phase))}</strong>
     {phase(run)!==run.phase && !['effect','cancelling'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}
     <small>{t('desktop.run.revision',{revision:run.revision})}</small>
     {run.cancelling && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}

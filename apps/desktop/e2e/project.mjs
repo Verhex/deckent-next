@@ -18,7 +18,7 @@ function counts(site){
   } finally {db.close();}
 }
 
-async function start(site){
+export async function start(site){
   site.guard();
   assert.ok(!existsSync(site.endpoint));
   const child=spawn(process.execPath,[site.cli,'runtime','serve'],{cwd:site.project,env:site.opts.env,stdio:'ignore'});
@@ -31,7 +31,7 @@ async function start(site){
   console.log('Service',site.project.split('/').at(-1),site.instance,'scope c');
 }
 
-async function stop(site){
+export async function stop(site){
   const child=site.child;
   if(child && child.exitCode===null && child.signalCode===null){
     const ended=once(child,'exit');

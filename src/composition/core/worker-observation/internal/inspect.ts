@@ -1,3 +1,4 @@
+import { setImmediate as yieldRead } from 'node:timers/promises';
 import { dirname, resolve } from 'node:path';
 import { SystemTrustedClock, inspectProductDirectory, inspectProductFile, mapBounded, HOST_LIMITS_REGISTRY, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
 import { workerLoginNotices, workerLoginWaits, openSqliteInventoryReader, inspectRecordedTaskActivity, FileArtifactStore, readWorkerSidecars, inspectLegacyWorkers, isNativeCliWorkerSupervisorProfile, nativeWorkerReservationDiagnostics } from '#adapters/index.js';
@@ -10,10 +11,10 @@ import { inspectConfiguredResources } from '#composition/core/resource-observati
 export const inspectWorkerLoginWaits = workerLoginWaits;
 const denied = (error: unknown) => isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS });
 /** MON-CPU-FIX `walk` (the live monitor): `recall` keeps ledger/policy-derived reads of an unchanged source generation; one context and reader page a source up to `entries`. */
-export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number }): Promise<WorkerObservationReport> {
+export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number; readonly activeOnly?: boolean; readonly connected?: () => boolean; readonly current?: Awaited<ReturnType<typeof loadConfiguredScopeContext>> }): Promise<WorkerObservationReport> {
   try {
     const query = workerObservationQuerySchema.parse(input), recall = walk?.recall ?? readThrough, clock = new SystemTrustedClock();
-    const context = (path: string) => recall(`context\0${query.scopeId}\0${resolve(path)}`, () => loadConfiguredScopeContext(path, query.scopeId, options, 'read')), c = await context(root);
+    const context = (path: string) => walk?.current && resolve(path) === resolve(root) ? walk.current : recall(`context\0${query.scopeId}\0${resolve(path)}`, () => loadConfiguredScopeContext(path, query.scopeId, options, 'read')), c = await context(root);
     await new DispatchInventoryPolicyAuthorization({ async load() { return c.document; } }).authorize(query.scopeId, c.principal);
     const limit = query.limit ?? c.config.inspection.maxPageSize;
     if (limit > c.config.inspection.maxPageSize || (query.after && !query.source)) throw new WorkerObservationError('WORKER_OBSERVATION_INVALID');
@@ -29,16 +30,24 @@ export async function inspectConfiguredWorkers(root: string, input: WorkerObserv
           sources.push({ ...source, status: 'available', ...page }); remaining -= page.workers.length; continue;
         }
         // Ledger part (recalled while the generation holds): inventory pages, read-output decisions and dispatch records. A failed record read is not kept.
-        const ledger = await recall(JSON.stringify(['workers', source.id, query, remaining]), async () => {
+        const ledger = await recall(JSON.stringify(['workers', source.id, query, remaining, walk?.activeOnly ?? false]), async () => {
           // H34 S3: the target resolved the scope for its own company; this request's company must be that company.
           const target = await context(source.path); assertRequestCompany(target.config.company.id, c.config.company.id);
           const reader = await openSqliteInventoryReader(await inspectProductFile(target.layout, 'ledger', ['-wal', '-shm', '-journal']), { busyTimeoutMs: target.config.storage.sqlite.busyTimeoutMs });
           try {
             const inventory = new DispatchInventoryApplication(reader, verifiedPrincipal(target.principal), new DispatchInventoryPolicyAuthorization({ async load() { return target.document; } }), target.config.inspection.maxPageSize);
             const entries: DispatchInventoryEntry[] = [], authorization = contextDispatchAuthorization(target, target.document); let after = query.after, failed = false;
-            do { const page = await inventory.inspect({ schemaVersion: 1, scopeId: query.scopeId, after, limit: Math.min(remaining - entries.length, target.config.inspection.maxPageSize) }); entries.push(...page.entries); after = page.nextAfter; }
+            do {
+              if (walk?.connected && after) await yieldRead();
+              if (walk?.connected && !walk.connected()) throw new WorkerObservationError('WORKER_OBSERVATION_UNAVAILABLE');
+              const page = await inventory.inspect({ schemaVersion: 1, scopeId: query.scopeId, after, limit: Math.min(remaining - entries.length, walk?.activeOnly ? limit : target.config.inspection.maxPageSize) }); entries.push(...page.entries); after = page.nextAfter; }
             while (after && entries.length < remaining);
-            return { target, nextAfter: after, entries: await mapBounded(entries, HOST_LIMITS_REGISTRY.observationConcurrency, async entry => {
+            // A Run summary needs no live evidence from closed dispatches. Keep the inventory cursor
+            // and window over all entries, including skipped history.
+            const sampled = walk?.activeOnly ? entries.filter(entry => !entry.terminal) : entries;
+            return { target, nextAfter: after, entries: await mapBounded(sampled, HOST_LIMITS_REGISTRY.observationConcurrency, async (entry, index) => {
+              if (walk?.connected && index >= limit && index % limit < HOST_LIMITS_REGISTRY.observationConcurrency) await yieldRead();
+              if (walk?.connected && !walk.connected()) throw new WorkerObservationError('WORKER_OBSERVATION_UNAVAILABLE');
               const refused = await authorization.authorizeIdentity('read-output', entry.identity, target.principal).then(() => null, (error: unknown) => denied(error) ? 'output-denied' : 'observation-unavailable');
               const receipt = refused || !entry.terminal ? null : await reader.loadAttemptResourceReceipt(entry.identity).catch(() => { failed = true; return null; });
               return { entry, refused, receipt, record: refused || (query.open && entry.terminal) ? null : await reader.loadBoundDispatch(entry.identity).catch(() => { failed = true; return null; }) }; }), failed };
@@ -49,6 +58,7 @@ export async function inspectConfiguredWorkers(root: string, input: WorkerObserv
         const artifacts = FileArtifactStore.reader(() => inspectProductDirectory(target.layout, 'artifacts'), target.config.artifacts.maxBytes);
         const reader = () => opened ??= inspectProductFile(target.layout, 'ledger', ['-wal', '-shm', '-journal']).then(path => openSqliteInventoryReader(path, { busyTimeoutMs: target.config.storage.sqlite.busyTimeoutMs }));
         const workers = await mapBounded(entries, HOST_LIMITS_REGISTRY.observationConcurrency, async ({ entry, refused, record, receipt }, index): Promise<WorkerObservation> => {
+          if (walk?.connected && !walk.connected()) throw new WorkerObservationError('WORKER_OBSERVATION_UNAVAILABLE');
           const basic: WorkerObservation = { taskId: entry.identity.taskId, identity: entry.identity, authority: 'next-ledger',
             provider: 'unknown', workspace: null, process: 'unknown', handle: entry.terminal?.handle ?? null,
             stopReason: deriveWorkerStopReason(entry.terminal?.failureCode, entry.terminal?.interruptCause, entry.launch === 'prevented-before-launch'),

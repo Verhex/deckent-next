@@ -39,3 +39,9 @@ export function runExecutionSlot(snapshot: RunSnapshot, identity: AttemptIdentit
     return measureTaskOccupancy([task]).execution ? 'held' : 'released';
   return snapshot.previousBindings?.some(row => sameAttemptIdentity(row.identity, identity)) ? 'released' : 'unknown';
 }
+
+/** Why a non-terminal Run is not progressing; `none` only when it is progressing normally. */
+export const RUN_BLOCKER_CODES = Object.freeze(['parked', 'awaiting-decision', 'none', 'waiting-resource-slot', 'waiting-pool-slot', 'waiting-execution-slot', 'pool-held', 'waiting-dependency',
+  'waiting-scope-conflict', 'awaiting-approval', 'worker-running', 'worker-silent', 'worker-stale-heartbeat', 'worker-exited-unevaluated', 'evaluation-not-ready',
+  'evaluation-unknown', 'unresolved-effect', 'cancellation-pending', 'not-admitted', 'unknown'] as const);
+export const RUN_STATES = Object.freeze(['progressing', 'waiting', 'blocked', 'accepted', 'failed', 'cancelled', 'parked', 'incomplete'] as const);

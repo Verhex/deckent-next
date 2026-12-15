@@ -3,6 +3,7 @@ import { Button, Command, Dialog, Icon, Notice, Row, modifier } from './componen
 import { Palette, Projects, Settings, shortcuts } from './Palette.jsx';
 import { Chat, TurnDetails, useChat } from './Chat.jsx';
 import { WorkDetails, Notices, useActivity } from './Work.jsx';
+import { useRunPage } from './run-pages.js';
 import { Lists } from './Lists.jsx';
 import {escapeAction} from './chat.js';
 import { activity, records, runAnnouncement } from './activity.js';
@@ -11,7 +12,7 @@ import {indicator,disconnectKey,versionMismatch} from './status.js';
 const doc=globalThis.document;
 const titleKey={details:'chat.details',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
 const label=(t,key)=>t('desktop.'+(titleKey[key]??'nav.'+key));
-function Sidebar({go,t,project,status,route,rows,count,toggle}){
+function Sidebar({go,t,project,status,route,rows,count,pending,toggle}){
   const name=rows[0]?.text??t('desktop.chat.title');
   return <nav className="side" aria-label={t('desktop.nav.list')}>
     <div className="brand"><Icon name="brand"/>deckent
@@ -19,13 +20,17 @@ function Sidebar({go,t,project,status,route,rows,count,toggle}){
     <Row className="scope" symbol="folder" onClick={e=>go('projects',null,e.currentTarget)}>{project?.name??t('desktop.project.scope')}</Row>
     <Button id="newNav" symbol="new" onClick={e=>go('new',null,e.currentTarget)}>{label(t,'new')}<kbd>{modifier}N</kbd></Button>
     <Button symbol="search" onClick={e=>go('palette',null,e.currentTarget)}>{label(t,'search')}<kbd>{modifier}K</kbd></Button>
-    {['attention','runs'].map(key=><Button key={key} className={'navBtn '+(route===key?'active':'')}
+    {['attention','runs'].map(key=><Button key={key} data-route={key} className={'navBtn '+(route===key?'active':'')}
       aria-current={route===key?'page':undefined} symbol={key==='runs'?'runs':'bell'} onClick={e=>go(key,null,e.currentTarget)}>
       {label(t,key)}
-      {key==='attention' && count!==0 && <>
-        <span className={'count '+(count==null?'n':'a')} aria-hidden="true">{count??'?'}</span>
-        <span className="sr">{count==null?t('desktop.list.unknown'):typeof count==='string'
-          ?t('desktop.list.atLeast',{count:count.slice(0,-1)}):t('desktop.list.count',{count})}</span>
+      {key==='attention' && <>
+        {pending!=null && pending!==0 && <span className="count cardCount a" title={t('desktop.plan.open',{count:pending})}>
+          <Icon name="bell"/><span className="sr">{t('desktop.plan.open',{count:pending})}</span><span aria-hidden="true">{pending}</span>
+        </span>}
+        {count!==0 && <span className={'count runCount '+(count==null?'n':'a')} title={count==null?t('desktop.list.unknown'):t('desktop.list.count',{count})}>
+          <span aria-hidden="true">{count??'?'}</span>
+          <span className="sr">{count==null?t('desktop.list.unknown'):t('desktop.list.count',{count})}</span>
+        </span>}
       </>}
     </Button>)}
     <div className="recents">
@@ -51,6 +56,28 @@ function regions(e){
   targets[(index+(e.shiftKey?-1:1)+targets.length)%targets.length]?.focus();
 }
 
+function useWork(service,scope,request,route,t,announce){
+  const [state,more,observe]=useActivity(scope,request);
+  const previous=useRef(state);
+  useEffect(()=>{
+    const last=previous.current;
+    previous.current=state;
+    if(last.error && state.live) announce({status:t('desktop.run.restored')});
+    if(!state.live || state.runs===last.runs) return;
+    const message=runAnnouncement(last.runs,state.runs,state.changedRuns,t);
+    if(message) announce(message);
+  },[state,t,announce]);
+  const denied=state.error==='denied';
+  const enabled=scope && !service.checking && !denied && !versionMismatch(state.error) && !service.changed;
+  const chat=useChat(enabled?scope:null,announce,t,request);
+  const rows=denied||!scope?[]:chat.rows;
+  const lists=records(state,rows,t);
+  const attention=useRunPage(request,'attention',state,!!enabled,route==='attention');
+  const runs=useRunPage(request,'all',state,!!enabled && route==='runs');
+  const count=attention.page?.total;
+  return {state,more,observe,enabled,denied,chat,rows,lists,attention,runs,count};
+}
+
 export function Shell(props){
   const {service,status,t,locale,refresh,request}=props;
   const [width,setWidth]=useState(globalThis.innerWidth);
@@ -64,22 +91,7 @@ export function Shell(props){
   const input=useRef(null),returnTo=useRef(null);
   const page=pages.at(-1),route=page?.kind??'chat';
   const project=service.current, scope=project?.scopeId;
-  const [state,more,observe]=useActivity(scope,request);
-  const previous=useRef(state);
-  useEffect(()=>{
-    const last=previous.current;
-    previous.current=state;
-    if(last.error && state.live) announce({status:t('desktop.run.restored')});
-    if(!state.live || state.runs===last.runs) return;
-    const message=runAnnouncement(last.runs,state.runs,state.changedRuns,t);
-    if(message) announce(message);
-  },[state,t]);
-  const denied=state.error==='denied';
-  const enabled=scope && !service.checking && !denied && !versionMismatch(state.error) && !service.changed;
-  const chat=useChat(enabled?scope:null,announce,t,request);
-  const rows=denied||!scope?[]:chat.rows;
-  const lists=records(state,rows,t);
-  const count=lists.count;
+  const {state,more,observe,enabled,denied,chat,rows,lists,attention,runs,count}=useWork(service,scope,request,route,t,announce);
   const pendingFocus=useRef(null);
   const focus=selector=>{pendingFocus.current=selector;};
   function close(){setModal(null);}
@@ -88,7 +100,7 @@ export function Shell(props){
     returnTo.current=page.origin;
     setPages(old=>old.slice(0,-1));
   }
-  function go(kind,id,trigger){
+  function go(kind,id,trigger,revision){
     const origin=modal?.origin??trigger??doc.activeElement;
     close();
     if(kind==='sidebar'){
@@ -108,7 +120,7 @@ export function Shell(props){
       if(kind===route && !modal && !detail) doc.querySelector('main h1')?.focus();
       else focus('main h1');
     } else if(['details','run','card','service'].includes(kind)){
-      inspect({kind,id,origin});
+      inspect({kind,id,origin,revision});
     } else setModal({kind,id,origin});
   }
   useEffect(()=>{
@@ -154,11 +166,11 @@ export function Shell(props){
   });
   const serviceStatus=service.changed?{state:'disconnected',label:t('desktop.service.disconnected'),text:t('desktop.project.changed')}:
     indicator(status,state,t);
-  const sidebar=<Sidebar status={serviceStatus} {...{go,t,project,route,rows,count}}
+  const sidebar=<Sidebar status={serviceStatus} pending={enabled?lists.pending:null} {...{go,t,project,route,rows,count}}
     toggle={()=>narrow?close():go('sidebar')}/>;
   const serviceInfo=<><p id={status.state==='running'?'service-status':undefined} data-state={serviceStatus.state}>{serviceStatus.text}</p><small>{serviceStatus.detail}</small>
     {status.state!=='running' && status.state!=='checking' && <Button disabled={chat.busy||service.checking} onClick={refresh}>{t('desktop.service.retry')}</Button>}</>;
-  function content({kind,id},active=true,expanded=false){
+  function content({kind,id,revision},active=true,expanded=false){
     switch(kind){
       case 'sidebar':return sidebar;
       case 'menu':return ['settings','help','shortcuts'].map(k=><Row key={k} onClick={e=>go(k,null,e.currentTarget)}>{label(t,k)}</Row>);
@@ -170,9 +182,10 @@ export function Shell(props){
       case 'help':return <><p>{t('desktop.chat.readOnly')}</p><p>{t('desktop.chat.inspect')}</p>
         <Command t={t}>deckent doctor</Command><Row onClick={e=>go('shortcuts',null,e.currentTarget)}>{label(t,'shortcuts')}</Row></>;
       case 'details':return <TurnDetails {...{rows,t,expanded}}/>;
-      case 'run':case 'card':return <WorkDetails {...{kind,id,state,rows,t,locale,request}} observe={active?observe:undefined}/>;
+      case 'run':case 'card':return <WorkDetails {...{kind,id,revision,state,rows,t,locale,request}} observe={active?observe:undefined}/>;
       case 'palette':case 'find':case 'shortcuts':return <Palette {...{t,locale,kind,scope,rows,go}} runs={lists.runs}/>;
-      default:return <Lists {...{kind,state,lists,rows,locale,t,go,scope,more,announce,observe,active}}/>;
+      default:return <Lists key={service.binding} source={kind==='attention'?attention:runs} project={project?.name}
+        {...{kind,state,lists,locale,t,go,scope,more,announce}}/>;
     }
   }
   const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':null;

@@ -6,7 +6,7 @@ import { approvalRecordSchema, type AttemptIdentity } from '#domain/index.js';
 import { AttemptStoreError } from '#engine/index.js';
 import { decodeRunBoundDispatch } from '#adapters/core/run-store/index.js';
 import { SqliteEffectJournal } from '#adapters/core/sqlite-effect-store/index.js';
-import { LEDGER_INSPECTION_LIMITS, CURRENT_LEDGER_VERSION, decodeStored, ledgerTransaction, openLedgerDatabase, openSqliteLedgerAnchor,
+import { LEDGER_INSPECTION_LIMITS, CURRENT_LEDGER_VERSION, decodeStored, deferLedgerAnchor, ledgerTransaction, openLedgerDatabase, openSqliteLedgerAnchor,
   requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { checkDetachedWal } from './detached-wal.js';
 
@@ -26,18 +26,29 @@ function source(path: string, anchored = false) {
   return { hot: !!wal, key: anchored || wal ? identity : [identity, main.size, main.mtimeNs, main.ctimeNs].join(':') };
 }
 
-type Anchor = { db: DatabaseSync; key: string; tail: Promise<void> };
-const anchors = new Map<string, Anchor>();
-/** The service's lifetime R6 connection is already engine-level read-only. Lend it exclusively,
- * only to the same files, and release every read transaction before the next request. */
-export function openServiceLedgerAnchor(path: string, options: SqliteLedgerOptions) {
-  const db = openSqliteLedgerAnchor(path, options);
-  try {
-    const anchor = { db, key: source(path, true).key, tail: Promise.resolve() };
-    if (anchors.has(path)) unavailable();
-    anchors.set(path, anchor);
-    return { close() { if (anchors.get(path) === anchor) anchors.delete(path); db.close(); } };
-  } catch (error) { db.close(); throw error; }
+type Anchor = { db: DatabaseSync; key: string };
+type Service = { anchor?: Anchor; tail: Promise<void>; cancel?: () => void };
+const services = new Map<string, Service>();
+/** Lend the service's read-only R6 connection exclusively, only to the same files.
+ * When the ledger is missing at startup, wait for a writer instead of creating it. */
+export function openServiceLedgerAnchor(path: string, options: SqliteLedgerOptions, when: 'now' | 'lazy' = 'now') {
+  if (services.has(path)) unavailable();
+  const service: Service = { tail: Promise.resolve() };
+  function attach() {
+    const db = openSqliteLedgerAnchor(path, options);
+    try { service.anchor = { db, key: source(path, true).key }; }
+    catch (error) { db.close(); throw error; }
+    service.cancel?.();
+  }
+  if (when === 'lazy') service.cancel = deferLedgerAnchor(path, attach);
+  else attach();
+  services.set(path, service);
+  return { close() {
+    if (services.get(path) !== service) return;
+    services.delete(path);
+    service.cancel?.();
+    service.anchor?.db.close();
+  } };
 }
 
 const queries = {
@@ -92,26 +103,32 @@ function readSet(db: DatabaseSync) {
 export type OperationInventory = ReturnType<typeof readSet>['reader'];
 
 async function acquire(path: string, timeout: number, primary: boolean) {
-  const anchor = primary ? anchors.get(path) : undefined;
+  const service = primary ? services.get(path) : undefined;
   let release: (() => void) | undefined;
-  if (anchor) {
-    const previous = anchor.tail;
-    anchor.tail = new Promise<void>(resolve => { release = resolve; });
+  if (service) {
+    const previous = service.tail;
+    service.tail = new Promise<void>(resolve => { release = resolve; });
     await previous;
   }
-  let db: DatabaseSync | undefined;
+  let db: DatabaseSync | undefined, anchor = service?.anchor;
   try {
+    if (service && services.get(path) !== service) unavailable();
     const { hot, key } = source(path, !!anchor);
     if (anchor && (anchor.key !== key || !anchor.db.isOpen)) unavailable();
     if (!anchor && hot) checkDetachedWal(path);
     db = anchor?.db ?? openLedgerDatabase(hot ? pathToFileURL(path).href + '?mode=ro&readonly_shm=1' : sidecarFreeLedgerPath(path),
       { readOnly: true, timeout });
     if (source(path, !!anchor).key !== key) unavailable();
-    db.exec('BEGIN');
     requireLedgerVersion(db, CURRENT_LEDGER_VERSION);
+    // An external writer may get there first. Retain only a checked live WAL connection,
+    // never the immutable view of a cold ledger or an attached installation's ledger.
+    if (service && !anchor && hot) {
+      if (source(path, true).key !== key) unavailable();
+      service.cancel?.();
+      anchor = service.anchor = { db, key };
+    }
     const set = readSet(db), connection = db;
     return { reader: set.reader, verify() {
-      connection.exec('ROLLBACK');
       if (source(path, !!anchor).key !== key) unavailable();
       ledgerTransaction(connection, () => {
         requireLedgerVersion(connection, CURRENT_LEDGER_VERSION);
@@ -125,23 +142,26 @@ async function acquire(path: string, timeout: number, primary: boolean) {
   }
 }
 
-/** One snapshot per ledger for membership and records. Recheck only the selected evidence
- * before returning it. Never nest anchor leases when resolving an installation source. */
+/** Autocommit reads, then one synchronous snapshot per ledger to recheck all selected bytes.
+ * Never nest anchor leases when resolving an installation source. */
 export async function withOperationInventory<T>(work: (open: (path: string, timeout: number) => Promise<OperationInventory>) => Promise<T>) {
-  const opened = new Map<string, Awaited<ReturnType<typeof acquire>>>();
+  const opened = new Map<string, ReturnType<typeof acquire>>();
   try {
     const result = await work(async (path, timeout) => {
-      const existing = opened.get(path);
-      if (existing) return existing.reader;
-      const lease = await acquire(path, timeout, !opened.size);
-      opened.set(path, lease);
-      return lease.reader;
+      let pending = opened.get(path);
+      if (!pending) {
+        pending = acquire(path, timeout, !opened.size);
+        opened.set(path, pending);
+      }
+      return (await pending).reader;
     });
-    for (const lease of opened.values()) lease.verify();
+    for (const lease of await Promise.all(opened.values())) lease.verify();
     return result;
   } finally {
     let failed = false;
-    for (const lease of opened.values()) try { lease.close(); } catch { failed = true; }
+    for (const lease of await Promise.allSettled(opened.values())) {
+      if (lease.status === 'fulfilled') try { lease.value.close(); } catch { failed = true; }
+    }
     if (failed) unavailable();
   }
 }

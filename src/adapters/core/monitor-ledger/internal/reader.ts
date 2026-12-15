@@ -191,12 +191,14 @@ export function readPastFailureLogs(path: string, busyTimeoutMs: number, identit
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
+export class CorruptDispatch extends Error {}
 // Past bindings need only their own dispatch and delivery. Never load worker content or evaluation records for this summary.
 function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity, deliveryLimit: number) {
   const { scopeId, attemptId } = identity;
   const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
-  const record = row ? dispatchRecordSchema.parse(json(row.record)) : null;
-  if (record && !sameAttemptIdentity(record.request.identity, identity)) throw new Error();
+  const parsed = row ? dispatchRecordSchema.safeParse(json(row.record)) : null;
+  if (parsed && (!parsed.success || !sameAttemptIdentity(parsed.data.request.identity, identity))) throw new CorruptDispatch();
+  const record = parsed?.data ?? null;
   let delivery: MonitorLedgerAttempt['delivery'] = null;
   if (deliveryLimit && record?.cancellation && version >= CANCELLATION_DELIVERY_LEDGER_VERSION) {
     const saved = db.prepare('SELECT record FROM cancellation_deliveries WHERE scope_id=? AND attempt_id=? AND octet_length(record)<=?').get(scopeId, attemptId, LEDGER_INSPECTION_LIMITS.maxDeliveryRecordBytes);
@@ -213,12 +215,19 @@ function pastAttempt(db: DatabaseSync, version: number, binding: MonitorLedgerRu
   return { attemptId, generation, dispatch, delivery, reservedAtMs, observedKind: binding.observedKind, observedRevision: binding.observedRevision,
     evaluationObserved: false, sealedAtMs: null };
 }
+function hasEvaluation(db: DatabaseSync, version: number, binding: RunSnapshot['bindings'][number]) {
+  const { scopeId, runId, attemptId } = binding.identity;
+  return version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
+    WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
+}
+export function blockerAttempt(db: DatabaseSync, version: number, binding: RunSnapshot['bindings'][number]): MonitorLedgerAttempt {
+  return { ...pastAttempt(db, version, binding, null, 0), evaluationObserved: hasEvaluation(db, version, binding) };
+}
 function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null,
   evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[], deliveryLimit: number): MonitorLedgerAttempt {
-  const { scopeId, runId, attemptId, generation } = binding.identity;
+  const { scopeId, attemptId, generation } = binding.identity;
   const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit);
-  const evaluationObserved = version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
-    WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
+  const evaluationObserved = hasEvaluation(db, version, binding);
   const log = version >= WORKER_EVENT_LOG_LEDGER_VERSION ? db.prepare('SELECT record FROM worker_event_logs WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId) : undefined;
   const stored = log ? workerEventLogSchema.parse(json(log.record)) : null, sealed = sealedWorkerEventLog(stored);
   const receipt = db.prepare('SELECT command,snapshot FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, handoffEventCommandId(binding.identity));

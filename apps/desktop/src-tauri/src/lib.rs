@@ -3,6 +3,7 @@ pub mod service;
 mod stream;
 mod cards;
 mod work;
+mod run_list;
 mod observation;
 mod operation;
 use serde_json::{json, Value};
@@ -316,6 +317,7 @@ pub fn run() {
             work::inventory,
             operation::operation_detail,
             work::run_view,
+            run_list::run_list,
             work::workers,
             stream::chat_turn,
             stream::cancel_turn,

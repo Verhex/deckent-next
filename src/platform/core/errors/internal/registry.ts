@@ -539,6 +539,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
       ? (p.eligibilityGapMs !== undefined ? t('error.RUN_CAPACITY_OR_ORDER.delayed', p, l) : t('error.RUN_CAPACITY_OR_ORDER.detail', p, l))
       : t('error.RUN_CAPACITY_OR_ORDER', p, l) }) },
 }, plainErrors('error.', {
+  RUN_LIST_LIMIT: 'usage', RUN_LIST_CURSOR_INVALID: 'usage', RUN_LIST_CURSOR_STALE: 'error',
   INVENTORY_QUERY_INVALID: 'usage', ATTEMPT_NOT_FOUND: 'error', SUPERVISOR_REQUEST_INVALID: 'error', SUPERVISOR_WORKSPACE_INVALID: 'error',
   SUPERVISOR_IDENTITY_CONFLICT: 'error', SUPERVISOR_PROFILE_INVALID: 'error', SUPERVISOR_PROFILE_ORIGIN_MISMATCH: 'error', SUPERVISOR_OPTIONS_INVALID: 'error',
   SUPERVISOR_ISOLATION_MISMATCH: 'error', SUPERVISOR_CANCELLED: 'error', SUPERVISOR_CONTROL_FAILED: 'error', SUPERVISOR_NOT_TERMINAL: 'error',

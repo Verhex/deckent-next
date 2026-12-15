@@ -28,7 +28,10 @@ const planFrom = `const d = JSON.parse(prompt), kind = d.context.context.kinds[0
     criterionDefinitions: [{ id: 'exit', version: 1, description: 'The worker finished', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] },
     budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [] });`;
 const tool = process.argv[2] === 'tool';
-if (process.argv[2]==='project') {
+if (process.argv[2]==='lists') {
+  const {listWalk}=await import('./lists.mjs');
+  await fixture('Lists',listWalk);
+} else if (process.argv[2]==='project') {
   const {projectWalk}=await import('./project.mjs');
   await fixture('A',a=>fixture('B',b=>projectWalk(a,b)));
 } else await fixture('C');
@@ -194,11 +197,12 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           assert.match(cardText,/Worker · .+/);
           assert.match(cardText,/Pending cards loaded at lookup · 1/);
         } else {
-          assert.ok(await session.execute(()=>{
+          // The chat event may precede the independently authorized listApprovals page.
+          await session.waitUntil(()=>session.execute(()=>{
             const d=globalThis.document;
-            return /^1[+]?$/u.test(d.querySelector('.side .count')?.textContent) &&
+            return /^1[+]?$/u.test(d.querySelector('.side .cardCount span[aria-hidden]')?.textContent) &&
               /· 1[+]?$/.test(d.querySelector('.approval .pending-count')?.textContent);
-          }));
+          }),{timeout:30000});
           await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval .pending-count')?.textContent.endsWith('· 1')),
             {timeout:30000});
           await shot('tool-bound');

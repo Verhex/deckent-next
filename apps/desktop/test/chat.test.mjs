@@ -100,16 +100,16 @@ test('activity ties run guidance, announcements and counts to current, authorize
   const sample={...state,ids:['a'],cards:[{id:'a',summary:'check'}],workers:[{id:'w',process:'running'},{id:'w',process:'running'}],
     runs:[{id:'a',tasks:[{unknown:true}],phase:'running'}]};
   const approval={kind:'approval.requested',approvalId:'a',summary:'check'};
-  assert.equal(records(sample,[approval]).count,2);
-  assert.equal(records(sample,[{...approval,summary:'raw input'}]).attention[0].name,'check');
+  assert.equal(records(sample,[approval]).cards.length,1);
+  assert.equal(records(sample,[{...approval,summary:'raw input'}]).cards[0].name,'check');
   const mixed=records({...sample,cards:[...sample.cards,{id:'b',pending:false,command:'op',summary:'approved'}]},[]);
-  assert.equal(mixed.count,2);
+  assert.equal(mixed.cards.length,1);
   assert.equal(mixed.pending,1);
   assert.deepEqual(mixed.approved.map(r=>r.id),['b']);
-  assert.equal(records(sample,[{...approval,outcome:'deny'}]).count,1);
-  assert.equal(records({...sample,cursors:{cards:'a'}},[]).count,'2+');
-  assert.equal(records({...sample,truncated:true},[]).count,'2+');
-  assert.equal(records({...sample,loading:true,cards:[],runs:[]},[approval]).pending,'1+');
+  assert.equal(records(sample,[{...approval,outcome:'deny'}]).cards.length,1);
+  assert.equal(records({...sample,cursors:{cards:'a'}},[]).pending,'1+');
+  assert.equal(records({...sample,truncated:true},[]).pending,1);
+  assert.equal(records({...sample,loading:true,cards:[],runs:[]},[approval]).pending,null);
   assert.equal(records(sample,[approval]).pending,1);
   assert.equal(records({...sample,live:false},[approval]).pending,null);
   assert.equal(records({...sample,cards:null},[approval]).pending,null);
@@ -176,8 +176,9 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(reasonKey('constructor'),null);
   const lazy=records({...initial,live:true,ids:[run.id,'other'],runs:[run],cards:[]},[]);
   assert.equal(lazy.runs.length,2);
-  assert.equal(lazy.count,'1+');
-  assert.equal(lazy.attention.length,1);
+  assert.equal(lazy.pending,0);
+  assert.equal(lazy.cards.length,0);
+  await checkRunPages();
   const {readRuns,limit}=await import('../src/run-reads.js');
   const ids=Array.from({length:4600},(_,i)=>String(i));
   const cached=new Map([[ids[0],{}]]),visible=new Set(ids.slice(0,20));
@@ -200,7 +201,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   const late=new Map();
   await readRuns(late,new Set(ids),new Set(),read,()=>false);
   assert.equal(late.size,0);
-  assert.equal(records({...sample,readError:true},[]).count,null);
+  assert.equal(records({...sample,cardError:'POLICY_DENIED'},[]).pending,null);
   assert.equal(activity(sample),1);
   assert.equal(activity({...sample,partial:true}),null);
   const denied=advance(sample,{type:'disconnected',error:'denied'});
@@ -208,3 +209,21 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(denied.cards,null);
   assert.equal(activity(denied),null);
 });
+
+async function checkRunPages(){
+  const {pageFailure,pageRows,nextPosition}=await import('../src/run-pages.js');
+  const cursor={scopeId:'s',filter:'attention',section:'open',runId:'x',openSet:'a'.repeat(64),tag:'b'.repeat(64)};
+  const row={runId:'x',state:'unknown',attention:true,revision:3,unresolvedEffects:true};
+  const page={runs:[row],nextAfter:cursor,total:27};
+  const position=nextPosition({offset:0,after:null,limit:1,trail:[]},page);
+  assert.equal(position.after,cursor);
+  assert.deepEqual(position.trail,[{offset:0,after:null}]);
+  assert.equal(position.offset,1);
+  const staleDetail={id:'x',revision:2,tasks:[{title:'old'}]};
+  assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x'}]);
+  assert.equal(pageRows(page,[{...staleDetail,revision:3}])[0].name,'old');
+  assert.equal(pageRows({runs:[{...row,state:'cancelled'}]},[])[0].unresolvedEffects,true);
+  for(const [code,key] of Object.entries({RUN_LIST_LIMIT:'pageLimit',RUN_LIST_CURSOR_INVALID:'invalid',
+    RUN_LIST_CURSOR_STALE:'stale',POLICY_DENIED:'denied',UNKNOWN:'readError'}))
+    assert.equal(pageFailure(code),'desktop.list.'+key);
+}

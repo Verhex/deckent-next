@@ -11,10 +11,10 @@ use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 34;
 /// The service's closed `desktop` allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`); the service enforces it again.
-pub const DESKTOP_OPERATIONS: [&str; 18] = [
+pub const DESKTOP_OPERATIONS: [&str; 19] = [
     "describeService", "listProjects", "chatTurn", "cancelChatTurn", "steerChatTurn", "listApprovals", "inspectApproval", "inspectRun",
     "inspectInventory", "inspectRunProposal", "inspectWorkers", "followSurfaceEvents", "inspectTargetQueue", "listTargetQueue",
-    "findWorkspaceFiles", "attachWorkspaceFile", "requestRunCancellation", "inspectOperation",
+    "findWorkspaceFiles", "attachWorkspaceFile", "requestRunCancellation", "inspectOperation", "listRuns",
 ];
 /// The socket limits a request is read with: the service's configured `service.responseMaxBytes`, `headerTimeoutMs` (connect and send)
 /// and `responseTimeoutMs` (each read), as `describeService` reports them in `limits`.
@@ -109,8 +109,8 @@ pub(crate) fn request_id() -> String {
 }
 
 /// Only the intersection of the bounded operations and the desktop allow list.
-const BOUNDED: [&str; 13] = ["listProjects", "inspectWorkers", "followSurfaceEvents", "chatTurn", "cancelChatTurn",
-    "steerChatTurn", "listApprovals", "inspectApproval", "inspectTargetQueue", "listTargetQueue", "findWorkspaceFiles", "attachWorkspaceFile", "inspectOperation"];
+const BOUNDED: [&str; 14] = ["listProjects", "inspectWorkers", "followSurfaceEvents", "chatTurn", "cancelChatTurn",
+    "steerChatTurn", "listApprovals", "inspectApproval", "inspectTargetQueue", "listTargetQueue", "findWorkspaceFiles", "attachWorkspaceFile", "inspectOperation", "listRuns"];
 
 pub fn envelope(operation: &str, input: &str, request_id: &str, max: u32) -> Result<String, ServiceError> {
     if !DESKTOP_OPERATIONS.contains(&operation) { return Err(ServiceError::OperationRefused); }
@@ -377,6 +377,7 @@ mod tests {
 
     #[test]
     fn allow_list_matches_the_service_list() {
+        crate::run_list::check_pages();
         let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/core/runtime/internal/service-protocol.ts")).unwrap();
         let start = source.find("RUNTIME_SERVICE_DESKTOP_OPERATIONS: readonly RuntimeServiceOperation[] = Object.freeze([").unwrap();
         let list = &source[start..start + source[start..].find("]);").unwrap()];

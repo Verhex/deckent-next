@@ -14,7 +14,7 @@ import { approvalCommandSchema, parseApprovalAnswer, clearSessionStandingSchema,
 import { parseModelInvocationCancellationResultForCommand, parseModelInvocationInspectionForQuery, parseModelInvocationPurgeResultForCommand, parseModelInvocationResultForCommand,
   type ModelInvocationDelivery } from '#engine/core/model-invocation/index.js';
 import { parseProviderSpendAccountInspectionForQuery, parseProviderSpendAuditResultForCommand, parseProviderSpendManagementResultForCommand, ProviderSpendError } from '#engine/core/provider-spend/index.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, type RuntimeServiceDelivery, type RuntimeServiceLifecycleVersion } from './service-protocol.js';
+import { runtimeRunListSchema, runtimeRunListResultSchema, type RuntimeRunListQuery, RUNTIME_SERVICE_SCHEMA_VERSION, type RuntimeServiceDelivery, type RuntimeServiceLifecycleVersion } from './service-protocol.js';
 import type { RuntimeFailureMapper, RuntimeValidationCall } from './client-validation.js';
 /** The validated call with the streamed forms: model deltas (v11) or agent turn events (v12) in a given protocol version. */
 export type RuntimeStreamingCall = (operation: Parameters<RuntimeValidationCall>[0], input: unknown, delivery?: RuntimeServiceDelivery, signal?: AbortSignal,
@@ -198,5 +198,19 @@ export function runtimeProviderSpendMethods(call: RuntimeValidationCall, mapFail
         return parseProviderSpendAuditResultForCommand(command, await call('auditProviderSpendAccount', command, delivery));
       } catch (error) { throw mapFailure(error); }
     },
+  };
+}
+
+export function runtimeRunListMethod(call: RuntimeValidationCall, mapFailure: RuntimeFailureMapper) {
+  return async (input: RuntimeRunListQuery, delivery?: RuntimeServiceDelivery, signal?: AbortSignal) => {
+    try {
+      const query = runtimeRunListSchema.safeParse(input);
+      if (!query.success) throw ErrorRegistry.createError('INVENTORY_QUERY_INVALID');
+      const result = runtimeRunListResultSchema.safeParse(await call('listRuns', query.data, delivery, signal));
+      if (!result.success || result.data.scopeId !== query.data.scopeId || result.data.filter !== query.data.filter
+        || result.data.runs.length > query.data.limit || (result.data.truncated && result.data.runs.length !== query.data.limit)
+        || result.data.runs.some(row => row.runId === query.data.after?.runId)) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+      return result.data;
+    } catch (error) { throw mapFailure(error); }
   };
 }

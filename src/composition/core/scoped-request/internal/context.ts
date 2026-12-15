@@ -245,7 +245,7 @@ function inventoryMembership(config: ResolvedConfig, document: unknown, actor: {
   }, 'read');
 }
 
-/** A peer inspection owns all its read transactions, including an attached project's installation source.
+/** A peer inspection rechecks the selected evidence for each ledger, including an attached project's installation source.
  * Membership runs before any effect lookup. No write admission or source repair is exposed to the consumer. */
 export async function withPeerInventory<T>(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity,
   use: (context: Pick<Awaited<ReturnType<typeof loadScopeContext>>, 'config' | 'layout' | 'principal'>,

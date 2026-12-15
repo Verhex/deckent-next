@@ -6,7 +6,8 @@ import { openLedgerSurfaceTail, readLedgerSurfaceSnapshot, waitForLedger, type R
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { configuredAttachmentStore, loadConfiguredProjectIdentity, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
-import { inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
+import { listConfiguredRuns } from '#composition/core/runs/index.js';
+import { inspectWorkerLoginWaits, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
 type Config = Awaited<ReturnType<typeof loadComposedConfig>>;
@@ -35,6 +36,20 @@ export async function listConfiguredProjects(projectRoot: string, request: Runti
     if (await readable(() => loadConfiguredScopeContext(root, scopeId, options, 'read'))) projects.push({ projectId, root, scopeId, current: false, name: basename(root) }); else hidden++;
   }
   return bounded(request, responseMaxBytes, { schemaVersion: 1, projects, hidden });
+}
+export async function listPeerRuns(projectRoot: string, request: RuntimeServiceRequest, responseMaxBytes: number, options: ConfigLoadOptions,
+  peer: { connection?: AbortSignal; isConnectionActive?: () => boolean }, contended: () => boolean) {
+  const connected = () => !peer.connection?.aborted && (peer.isConnectionActive?.() ?? true);
+  const result = await listConfiguredRuns(projectRoot, request.input, options, async (current, scopeId) => {
+    const approvals = await readable(async () => { authorizeApproval(current.document, 'inspect', scopeId, scopeId, current.principal); });
+    const report = await inspectConfiguredWorkers(projectRoot, { schemaVersion: 1, scopeId, source: 'current', after: null, open: true }, options,
+      { entries: current.config.inspection.workers.maxEntries, current, connected, activeOnly: true, recall: (_key, compute) => compute() });
+    const source = report.sources[0];
+    if (source?.status === 'denied') throw ErrorRegistry.createError('POLICY_DENIED');
+    const workerStatus = source?.status !== 'available' ? 'unavailable' : source.truncated || source.nextAfter !== null ? 'truncated' : 'complete';
+    return { approvals, workerStatus, workers: source?.workers ?? [], waits: inspectWorkerLoginWaits };
+  }, connected, contended);
+  return bounded(request, responseMaxBytes, result);
 }
 /** v33 `inspectWorkers`: the worker/attempt snapshot the CLI reads, through the same authorized application (the socket peer is the principal). */
 export async function inspectConfiguredPeerWorkers(projectRoot: string, request: RuntimeServiceRequest, responseMaxBytes: number, options: ConfigLoadOptions) {

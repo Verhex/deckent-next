@@ -84,8 +84,7 @@ export function reasonText(code,run,t){
 }
 
 export const statusKey=status=>status==='effect'?'desktop.list.effectState':'desktop.run.'+status;
-export const attentionStates=['awaiting-decision','effect','blocked','parked','failed','incomplete','unknown'];
-export const runStates=[...attentionStates,'running','maintenance-only','cancelling','completed','cancelled'];
+export const runStates=['progressing','waiting','blocked','accepted','failed','cancelled','parked','incomplete','unknown','effect'];
 
 export function phase(run){
   if(run.tasks?.some(task=>task.unknown)) return 'effect';
@@ -125,44 +124,33 @@ function tally(size,partial){
   return partial?(size?size+'+':null):size;
 }
 
-// Replace the snapshot-based list source here when the scoped, paged attention read lands.
+// Snapshot ids remain search candidates only. Neither chat proposals nor
+// inspected runs can create a pending card or a scoped run total.
 export function records(state,rows,t=key=>key){
   const known=new Map(state.runs.map(run=>[run.id,run]));
   const ids=new Set([...state.ids,...known.keys()]);
-  const cards=new Map(),approved=[];
-  for(const card of state.cards??[]){
-    if(card.pending!==false) cards.set(card.id,card);
-    else if(card.command) approved.push({id:card.id,kind:'card',name:card.summary,status:'approved'});
-  }
   const local=new Set();
-  let joining=false;
   for(const row of rows){
     if(row.kind==='work' && row.phase==='admitted'){
       local.add('run:'+row.runId);
       ids.add(row.runId);
     }
-    if(row.kind!=='approval.requested') continue;
-    local.add('card:'+row.approvalId);
-    if(!row.outcome){
-      joining ||= !cards.has(row.approvalId);
-      if(!cards.has(row.approvalId)) cards.set(row.approvalId,{id:row.approvalId,
-        summary:row.summary??t('desktop.chat.approval-required'),assurance:row.requiredAssurance});
-    } else if(row.outcome!=='unsettled') cards.delete(row.approvalId);
+    if(row.kind==='approval.requested') local.add('card:'+row.approvalId);
   }
-  const unread=[];
   const runs=Array.from(ids,id=>{
     const run=known.get(id);
-    if(!run) unread.push(id);
     return {id,kind:'run',...runLabel(run??{id},t),status:run?phase(run):null};
   });
-  const attention=[...cards.values()].map(card=>({id:card.id,kind:'card',name:card.summary,status:'awaiting-decision'}));
-  attention.push(...runs.filter(r=>attentionStates.includes(r.status)));
+  const cards=[],approved=[];
+  for(const card of state.cards??[]){
+    const item={id:card.id,kind:'card',name:card.summary};
+    if(card.pending!==false) cards.push({...item,status:'awaiting-decision'});
+    else if(card.command) approved.push({...item,status:'approved'});
+  }
   const chats=rows.length?[{id:'chat',kind:'chat',name:rows[0].text,status:null}]:[];
-  const readable=state.live && state.cards && !state.refused;
-  const partial=!!(state.cursors.cards || joining || state.loading);
-  const pending=readable?tally(cards.size,partial):null;
-  const count=readable && !state.readError?tally(attention.length,partial || unread.length || state.truncated || Object.values(state.cursors).some(Boolean)):null;
-  return {runs,attention,approved,chats,local,count,pending,unread};
+  const readable=state.live && state.cards && !state.cardError;
+  const pending=readable?tally(cards.length,state.cursors.cards || state.loading):null;
+  return {runs,cards,approved,chats,local,pending};
 }
 
 // The subscription already binds the scope. Match every remaining identity field before joining the two reads.
