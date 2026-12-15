@@ -1,10 +1,10 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
-import {advance,initial,activity,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
-import {disconnectKey,versionMismatch} from './status.js';
+import {disconnectKey,responseLimit,versionMismatch} from './status.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
@@ -30,7 +30,7 @@ function follow(scopeId,seed,publish,visible,selected){
       while(current.live && !closed && (dirty.size || runIds.size || cardIds.size || needsView())){
         const {generation}=current;
         const valid=()=>current.live && generation===current.generation && !closed;
-        const next={...current,cursors:{...current.cursors},loading:false,refused:false,readError:false};
+        const next={...current,cursors:{...current.cursors},loading:false,refused:false,readError:false,limited:false};
         const runs=new Map(current.runs.map(run=>[run.id,run]));
         emit({...current,loading:true});
         async function query(name,args){
@@ -38,6 +38,10 @@ function follow(scopeId,seed,publish,visible,selected){
           catch(error){
             if(!valid()) return null;
             if(versionMismatch(error)){lost(error);return null;}
+            if(responseLimit(error)){
+              next.limited=true;
+              if(name==='run_view') return {id:args.runId,phase:'unknown',tasks:[],limited:true};
+            }
             if(denied(error)){
               next.refused=true;
               if(name==='approval_card') next.cards=null;
@@ -59,7 +63,7 @@ function follow(scopeId,seed,publish,visible,selected){
         for(const approvalId of cardIds){
           if(!valid()) break;
           const card=await query('approval_card',{approvalId,revision:null});
-          if(card?.pending) cards.set(card.id,card);
+          if(card?.pending || card?.command) cards.set(card.id,card);
           else cards.delete(approvalId);
         }
         if(next.cards) next.cards=[...cards.values()];
@@ -180,10 +184,10 @@ export function RunRow({state,id,t,go,observe}){
     return ()=>{observer.disconnect();release?.();};
   },[id,observe]);
   const run=state.runs.find(r=>r.id===id);
-  const count=activity(state,id);
+  const count=workerCount(activity(state,id),t);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
     <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?phase(run):'unknown'))}</span>
-    <small>{count>0?' · '+t('desktop.run.count',{count}):null}
+    <small>{count && ' · '+count}
       {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
   </Row>;
 }
@@ -205,13 +209,18 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe,scope}){
     if(!record && (!local||local.outcome)) return <p>{t('desktop.plan.stale')}</p>;
     return <>{!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
       <strong>{record?.summary??local.summary}</strong><code>{id}</code>
-      {state.live && record?.command && <Operation key={JSON.stringify([scope,record.command,record.revision])}
-        command={record.command} {...{scope,t,locale}}/>}
-      <Notice tone="a">{guidance(record?.assurance??local?.requiredAssurance,t)}</Notice><Command t={t}>/approvals</Command></>;
+      {record?.command && !record.pending?<section className="state">
+        <p>{t('desktop.operation.allowed')}</p>
+        {state.live && <Operation key={JSON.stringify([scope,record.command,record.revision])}
+          command={record.command} {...{scope,t,locale}}/>}
+      </section>:<>
+        {record?.operationPending && <p>{t('desktop.operation.pending')}</p>}
+        <Notice tone="a">{guidance(record?.assurance??local?.requiredAssurance,t)}</Notice><Command t={t}>/approvals</Command>
+      </>}</>;
   }
   const run=state.runs.find(r=>r.id===id);
   if(!run || run.phase==='unknown') return <>
-    <Notice tone="u">{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</Notice>
+    <Notice tone="u">{run?.limited?t('desktop.service.limit'):<>{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</>}</Notice>
     <Command t={t}>{'/run '+id}</Command></>;
   const workers=state.workers?.filter(w=>w.run===id);
   const attempts=attemptsFor(run,state.inventory);
@@ -235,7 +244,6 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe,scope}){
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
     {run.observation && <small>{t('desktop.attempt.at',{time:new Date(run.observation.at).toLocaleString(locale)})}</small>}
     {!attempts.length && <p>{t(!state.inventory || state.cursors.inventory?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
-    {run.cancelling && !attempts.length && <p>{t('desktop.delivery.unknown')}</p>}
     {attempts.map(row=><Attempt key={attemptKey(row)} {...{row,run,t,locale}}/>)}
     <h3>{t('desktop.run.workers')}</h3>
     {state.partial && <p>{t('desktop.run.partial')}</p>}

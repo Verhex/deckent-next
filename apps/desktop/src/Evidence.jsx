@@ -1,7 +1,8 @@
 import {useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {Button,Command,Notice} from './components/index.jsx';
-import {versionMismatch} from './status.js';
+import {deliveryApplies} from './activity.js';
+import {operationFailure} from './status.js';
 
 function time(ms,locale,t){
   const at=new Date(ms);
@@ -26,7 +27,7 @@ export function Operation({command,scope,t,locale}){
       {t('desktop.operation.open',{command})}</Button>
     <div role="status">
       {pending && t('desktop.list.pending')}
-      {error && <Notice tone="b">{versionMismatch(error)?t('desktop.service.version'):t('desktop.operation.refusedRead',{code:error})}</Notice>}
+      {error && <Notice tone="b">{t(operationFailure(error),{code:error})}</Notice>}
       {record && <div className="state">
         <strong>{record.operation.id} · {t('desktop.operation.version',{version:record.operation.version})}</strong>
         <p>{t('desktop.operation.scope',{scope:record.scopeId})}</p>
@@ -67,7 +68,7 @@ export function Attempt({row,run,t,locale}){
         granted:time(row.grantedAtMs,locale,t),received:time(row.receivedAt,locale,t)})}</small>
       {row.silent===true && <Notice tone="a">{t('desktop.attempt.quiet')}</Notice>}
     </>}
-    {run.cancelling && <Delivery delivery={row.delivery} {...{t,locale}}/>}
+    {deliveryApplies(run,row) && <Delivery delivery={row.delivery} {...{t,locale}}/>}
   </section>;
 }
 

@@ -12,7 +12,7 @@ pub(super) fn stop(value: &Value) -> Option<&str> {
         | "cancelled"
         | "seal-refused"
         | "unknown") => Some(v),
-        _ => None,
+        _ => Some("unknown"),
     }
 }
 

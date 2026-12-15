@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { localeFor, textFor } from './i18n.js';
-import { languageAfter, statusFrom, versionMismatch } from './status.js';
+import { languageAfter, statusFrom, responseLimit, versionMismatch } from './status.js';
 import { Shell } from './Shell.jsx';
 
 const storageKey='desktop.appearance.v1';
@@ -44,7 +44,7 @@ function App(){
             Object.assign(next,{...result,current});
           }
         } catch(error) {
-          if(versionMismatch(error)) next.outcome={error};
+          if(versionMismatch(error)||responseLimit(error)) next.outcome={error};
           else next.failed=true;
         }
       }

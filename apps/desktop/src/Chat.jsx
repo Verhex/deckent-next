@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
-import {reasonKey,reasonCommand} from './activity.js';
+import {reasonKey,reasonCommand,workerCount} from './activity.js';
 import { append, guidance, turnError } from './chat.js';
-import {versionMismatch} from './status.js';
+import {responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
@@ -72,6 +72,7 @@ export function useChat(scope,announce,t){
 
 function finishText(row,t){
   if(row.finish==='error') return turnError(row,t);
+  if(responseLimit(row.failure)) return t('desktop.chat.unknown')+' '+t('desktop.service.limit');
   if(versionMismatch(row.failure)) return t('desktop.service.version');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
@@ -90,7 +91,7 @@ function Approval({row,t,locale,pending}){
     let live=true;
     void invoke('approval_card',{scopeId,approvalId,revision}).then(card=>{
       if(live) setView(card);
-    },()=>{if(live) setView(null);});
+    },error=>{if(live) setView(responseLimit(error)?{limited:true}:null);});
     return ()=>{live=false;};
   },[scopeId,approvalId,revision]);
 
@@ -109,6 +110,7 @@ function Approval({row,t,locale,pending}){
       <p>{approvalId} · {t('desktop.run.revision',{revision})}</p>
       <p>{t('desktop.plan.deadline',{time:new Date(row.expiresAt).toLocaleString(locale)})}</p>
     </details>
+    {view?.limited && <Notice tone="u">{t('desktop.service.limit')}</Notice>}
     {view===null && !outcome && <Notice tone="u">{t('desktop.plan.stale')}</Notice>}
     <div className="planFoot">
       <Notice tone={!outcome?'a':outcome==='allow'?'s':outcome==='unsettled'?'u':'e'}>
@@ -210,7 +212,7 @@ export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,p
       </form>
       <div className="meta">
         {(workers!==0 || pending!==0 || state.ids.length>0) && <>
-          {workers>0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{t('desktop.run.count',{count:workers})}</Button>
+          {workers!==0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{workerCount(workers,t)}</Button>
           <span aria-hidden="true">·</span></>}
           <Button onClick={e=>go('attention',null,e.currentTarget)}>{pending==null?t('desktop.list.mine'):t('desktop.plan.open',{count:pending})}</Button>
         </>}

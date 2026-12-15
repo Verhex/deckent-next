@@ -105,12 +105,14 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,
   const [type,setType]=useState('');
   const [local,setLocal]=useState('');
   const chats=kind==='chats';
-  const all=lists[kind];
+  // Approved operations are history, outside the Attention and pending totals.
+  const approved=kind==='attention' && filter==='approved';
+  const all=approved?lists.approved:lists[kind];
   const filtered=!!(query.trim()||filter||type||local);
   // A snapshot gives ids only. Keep unclassified candidates out of the
   // attention count and inspect them only as their rows enter the viewport.
   const [offset,setOffset]=useState(0);
-  const checking=kind==='attention' && type!=='card';
+  const checking=kind==='attention' && !approved && type!=='card';
   const matches=item=>(!local||lists.local.has(keyOf(item)))&&(!type||type===item.kind)&&
     [item.name,item.id,title(item.kind,t),stateLabel(item,t)].some(text=>text.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale)));
   const candidates=checking?lists.runs.filter(matches):[];
@@ -120,7 +122,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,
   useEffect(()=>setOffset(0),[query,local,type]);
   const items=all.filter(item=>matches(item)&&(!filter||filter===item.status));
   const displayed=items.concat(unchecked);
-  const count=listCount(items.length,all.length,kind==='attention'?lists.unread.length:0,t);
+  const count=listCount(items.length,all.length,checking?lists.unread.length:0,t);
   // Announce user filtering once, never a page arriving in the background.
   const latestCount=useRef(count);
   useLayoutEffect(()=>{latestCount.current=count;},[count]);
@@ -129,8 +131,8 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,
     const values=[query,filter,type,local];
     if(values.every((value,i)=>value===lastFilters.current[i])) return;
     lastFilters.current=values;
-    const timer=setTimeout(()=>announce({status:latestCount.current}),350);
-    return ()=>clearTimeout(timer);
+    const timer=globalThis.setTimeout(()=>announce({status:latestCount.current}),350);
+    return ()=>globalThis.clearTimeout(timer);
   },[announce,query,filter,type,local]);
   const any=['',t('desktop.list.all')];
   const partial=Object.values(state.cursors).some(Boolean);
@@ -143,7 +145,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,
         {kind==='attention' && <Filter label={t('desktop.list.type')} value={type} change={setType}
           options={[any,['card',title('card',t)],['run',title('run',t)]]}/>}
         <Filter label={t('desktop.list.state')} value={filter} change={setFilter}
-          options={[any,...(kind==='attention'?attentionStates:runStates).map(v=>[v,t(statusKey(v))])]}/>
+          options={[any,...(kind==='attention'?[...attentionStates,'approved']:runStates).map(v=>[v,t(statusKey(v))])]}/>
       </>}
       <Button onClick={()=>{change('');setFilter('');setType('');setLocal('');}}>{t('desktop.list.reset')}</Button>
     </div>
@@ -152,7 +154,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,observe,
       {state.readAt && <small>{t('desktop.list.observed',{time:new Date(state.readAt).toLocaleString(locale)})}</small>}
       {state.truncated||partial||lists.unread.length?<Notice tone="n">{t('desktop.run.partial')}</Notice>:null}
       {(state.refused || state.error==='denied')?<Notice tone="e">{t('desktop.list.denied')}</Notice>:
-        state.readError && <Notice tone="u">{t('desktop.list.readError')}</Notice>}
+        state.readError && <Notice tone="u">{t(state.limited || state.runs.some(run=>run.limited)?'desktop.service.limit':'desktop.list.readError')}</Notice>}
       {!state.live && state.readAt && <strong>{t('desktop.run.last')}</strong>}
     </>}
     {waiting||state.loading && !chats?<p>{t('desktop.list.pending')}</p>:

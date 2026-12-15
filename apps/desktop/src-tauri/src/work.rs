@@ -224,11 +224,16 @@ fn check_run_projection() {
     for (path,value) in [("/revision",json!(1)),("/scopeId",json!("x")),("/attempts/0/identity/runId",json!("x")),
         ("/attempts/0/identity/taskId",json!("x")),("/attempts/0/identity/attemptId",json!("old")),
         ("/attempts/0/identity/layoutRevision",json!("x")),("/attempts/0/identity/generation",json!(0)),
-        ("/attempts/0/delivery/claimUntil",json!(3)),("/attempts/0/stopReason",json!("private"))] {
+        ("/attempts/0/delivery/claimUntil",json!(3)),("/attempts/0/stopReason",json!(123))] {
         let mut bad = annex.clone();
         *bad.pointer_mut(path).unwrap() = value;
         assert!(observation(&bad,&bound).is_none(), "{path}");
     }
+    let mut future = annex.clone();
+    future["attempts"][0]["stopReason"] = json!("private");
+    let view = observation(&future, &bound).unwrap();
+    assert_eq!(view["rows"][0]["stopReason"], "unknown");
+    assert!(!view.to_string().contains("private"));
     let mut run = json!({"schemaVersion":3,"scopeId":"s","runId":"r","revision":0,
         "state":{"kind":"parked","reason":"progression-failed","failureCode":"WORKER_MODEL_NOT_ACTIVE","note":"private"},
         "cancellationRequested":false,"tasks":[]});

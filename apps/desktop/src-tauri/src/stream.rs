@@ -199,9 +199,8 @@ fn read_stream(
         let mut header = [0; 4];
         read(&mut header)?;
         let size = u32::from_be_bytes(header);
-        if size == 0 || size > limits.response_max_bytes {
-            return Err(InvalidAnswer);
-        }
+        if size == 0 { return Err(InvalidAnswer); }
+        if size > limits.response_max_bytes { return Err(ServiceError::ResponseLimit); }
         let mut bytes = vec![0; size as usize];
         read(&mut bytes)?;
         let frame: Value = serde_json::from_slice(&bytes).map_err(|_| InvalidAnswer)?;
@@ -571,7 +570,6 @@ mod tests {
             ("events", json!([])),
             ("events", json!([{"kind":"unknown"}])),
             ("extra", json!("unexpected")),
-            ("events", json!([{"kind":"text","text":"a".repeat(512)}])),
         ] {
             let mut invalid = event.clone();
             invalid[field] = value;
@@ -580,6 +578,9 @@ mod tests {
                 Err(ServiceError::InvalidAnswer)
             );
         }
+        let mut oversized = event.clone();
+        oversized["events"] = json!([{"kind":"text","text":"a".repeat(512)}]);
+        assert_eq!(receive(vec![oversized, end.clone()], true), Err(ServiceError::ResponseLimit));
         for bytes in [&[0u8,0,0,0][..], &[0,0,0,1,255], &[0,0,0,3,123,125], &[0,0], &[0,0,2,1]] {
             let (mut writer,mut reader) = UnixStream::pair().unwrap();
             std::io::Write::write_all(&mut writer,bytes).unwrap();

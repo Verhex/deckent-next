@@ -4,6 +4,7 @@ export const FAILURES = Object.freeze({
   DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
+  RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
 });
 
@@ -35,7 +36,18 @@ export function languageOf(outcome) {
 }
 
 export const versionMismatch=error=>FAILURES[error]==='desktop.service.version';
+export const responseLimit=error=>error==='RUNTIME_SERVICE_RESPONSE_LIMIT';
+
+export function operationFailure(code){
+  if(Object.hasOwn(FAILURES,code)) return FAILURES[code];
+  if(code==='POLICY_DENIED') return 'desktop.operation.access';
+  if(code==='EFFECT_INVALID') return 'desktop.operation.missing';
+  if(code==='EFFECT_CORRUPT') return 'desktop.operation.corrupt';
+  return 'desktop.operation.refusedRead';
+}
+
 export function disconnectKey({error}) {
+  if(responseLimit(error)) return FAILURES[error];
   if(versionMismatch(error)) return 'desktop.service.version';
   return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
 }
@@ -43,6 +55,7 @@ export function disconnectKey({error}) {
 // Describe is a startup observation. A dropped subscription supersedes it
 // until the stream reconnects, without discarding the last known project.
 export function indicator(status,stream,t) {
+  if(responseLimit(status.code)) return {...status,label:t('desktop.service.limitLabel')};
   if(versionMismatch(status.code) || status.state==='running' && !stream.live && versionMismatch(stream.error))
     return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t('desktop.service.version')};
   if(status.state==='running' && !stream.live && (stream.position || stream.error))

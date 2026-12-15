@@ -119,16 +119,28 @@ fn project_card(card: &Value, scope: &str) -> Option<Value> {
         None => None,
     };
     let subject = &req["subject"];
-    let command = if subject["kind"] == "operation" {
+    // Approval precedes intent. Even an allow only permits a later submission.
+    let operation = subject["kind"] == "operation";
+    // An approval summary can contain the target and input values. Use only
+    // the typed operation reference, including on a card that has been decided.
+    let summary = if operation {
+        let reference = &subject["operation"];
+        let id = service::identity(&reference["id"])?;
+        let version = service::count(&reference["version"]).filter(|n| *n > 0)?;
+        format!("{id}@{version}")
+    } else {
+        req["summary"].as_str()?.to_owned()
+    };
+    let command = if operation && card["status"] == "decided" && card["decision"]["decision"] == "allow" {
         Some(service::identity(&subject["commandId"])?)
     } else { None };
     Some(
-        json!({"command":command,"id":service::identity(&req["approvalId"])?,"revision":revision,"pending":pending,
-        "summary":req["summary"].as_str()?,"expiresAt":service::count(&req["expiresAt"])?,"assurance":assurance}),
+        json!({"operationPending":operation && pending,"command":command,"id":service::identity(&req["approvalId"])?,"revision":revision,"pending":pending,
+        "summary":summary,"expiresAt":service::count(&req["expiresAt"])?,"assurance":assurance}),
     )
 }
 
-fn pending(result: &Value, scope: &str, after: Option<&str>, limit: usize) -> Option<Value> {
+fn card_page(result: &Value, scope: &str, after: Option<&str>, limit: usize) -> Option<Value> {
     let rows = result.as_array()?;
     if rows.len() > limit || limit == 0 {
         return None;
@@ -142,7 +154,7 @@ fn pending(result: &Value, scope: &str, after: Option<&str>, limit: usize) -> Op
         }
         cursor = Some(id);
         let view = project_card(row, scope)?;
-        if view["pending"] == true {
+        if view["pending"] == true || !view["command"].is_null() {
             cards.push(view);
         }
     }
@@ -164,7 +176,7 @@ pub(crate) fn approvals(
         "listApprovals",
         json!({"schemaVersion":1,"scopeId":scope_id,"afterId":after,"limit":limit}),
     )?;
-    pending(&result, &scope_id, after.as_deref(), limit as usize).ok_or_else(invalid)
+    card_page(&result, &scope_id, after.as_deref(), limit as usize).ok_or_else(invalid)
 }
 
 #[cfg(test)]
@@ -185,18 +197,34 @@ mod tests {
         assert!(plan(&stale, "s", &subject, "a").is_none());
         let card = json!({"request":{"scopeId":"s","approvalId":"a","expiresAt":0,"summary":"read"},"status":"pending","revision":0,"decisionCapability":"private"});
         let rows = json!([card]);
-        let view = pending(&rows, "s", None, 2).unwrap();
+        let view = card_page(&rows, "s", None, 2).unwrap();
         assert_eq!(view["rows"].as_array().unwrap().len(), 1);
         assert!(!view.to_string().contains("private"));
         assert!(view["after"].is_null());
-        assert_eq!(pending(&rows, "s", None, 1).unwrap()["after"], "a");
-        assert!(pending(&rows, "s", Some("a"), 1).is_none());
-        assert!(pending(&json!([card, card]), "s", None, 2).is_none());
-        assert!(pending(&rows, "other", None, 2).is_none());
+        assert_eq!(card_page(&rows, "s", None, 1).unwrap()["after"], "a");
+        assert!(card_page(&rows, "s", Some("a"), 1).is_none());
+        assert!(card_page(&json!([card, card]), "s", None, 2).is_none());
+        assert!(card_page(&rows, "other", None, 2).is_none());
         let mut operation = card.clone();
-        operation["request"]["subject"] = json!({"kind":"operation","commandId":"c","target":"private"});
+        operation["request"]["summary"] = json!("private");
+        operation["request"]["subject"] = json!({"kind":"operation","operation":{"id":"op","version":1},"commandId":"c","target":"private"});
         let projected = project_card(&operation, "s").unwrap();
-        assert_eq!(projected["command"], "c");
+        assert_eq!(projected["summary"], "op@1");
+        assert!(projected["command"].is_null());
+        assert_eq!(projected["operationPending"], true);
+        operation["revision"] = json!(1);
+        operation["status"] = json!("decided");
+        operation["decision"] = json!({"decision":"allow","reason":"private"});
+        let allowed = card_page(&json!([operation]), "s", None, 2).unwrap();
+        assert_eq!(allowed["rows"][0]["command"], "c");
+        assert_eq!(allowed["rows"][0]["pending"], false);
+        assert_eq!(allowed["rows"][0]["operationPending"], false);
+        assert!(!allowed.to_string().contains("private"));
+        operation["decision"]["decision"] = json!("deny");
+        assert_eq!(card_page(&json!([operation]), "s", None, 2).unwrap()["rows"], json!([]));
+        operation["status"] = json!("expired");
+        operation["decision"] = Value::Null;
+        assert!(project_card(&operation, "s").unwrap()["command"].is_null());
         assert!(!projected.to_string().contains("private"));
         operation["request"]["subject"]["kind"] = json!("run-create");
         assert!(project_card(&operation, "s").unwrap()["command"].is_null());

@@ -28,6 +28,10 @@ export function activity(state,id) {
   return new Set(rows.filter(w=>w.process==='running').map(w=>w.id)).size;
 }
 
+export function workerCount(count,t){
+  return count===0?null:t('desktop.run.count',{count:count??t('desktop.run.unknown')});
+}
+
 export function change(previous,run) {
   if(!previous) return null;
   if(phase(previous)!==phase(run)) return phase(run);
@@ -125,7 +129,11 @@ function tally(size,partial){
 export function records(state,rows,t=key=>key){
   const known=new Map(state.runs.map(run=>[run.id,run]));
   const ids=new Set([...state.ids,...known.keys()]);
-  const cards=new Map(state.cards?.map(card=>[card.id,card]));
+  const cards=new Map(),approved=[];
+  for(const card of state.cards??[]){
+    if(card.pending!==false) cards.set(card.id,card);
+    else if(card.command) approved.push({id:card.id,kind:'card',name:card.summary,status:'approved'});
+  }
   const local=new Set();
   let joining=false;
   for(const row of rows){
@@ -153,7 +161,7 @@ export function records(state,rows,t=key=>key){
   const partial=!!(state.cursors.cards || joining || state.loading);
   const pending=readable?tally(cards.size,partial):null;
   const count=readable && !state.readError?tally(attention.length,partial || unread.length || state.truncated || Object.values(state.cursors).some(Boolean)):null;
-  return {runs,attention,chats,local,count,pending,unread};
+  return {runs,attention,approved,chats,local,count,pending,unread};
 }
 
 // The subscription already binds the scope. Match every remaining identity field before joining the two reads.
@@ -170,7 +178,10 @@ export function attemptsFor(run,inventory){
   return [...attempts,...rows.values()];
 }
 
+export function deliveryApplies(run,row){
+  return run.cancelling && row.current && !row.ended && !row.prevented && row.launch!=='prevented-before-launch';
+}
+
 export function awaitingDelivery(run){
-  return run?.cancelling && (!run.observation || run.observation.rows.some(row=>row.current &&
-    (!row.delivery && !row.ended && !row.prevented || ['queued','claimed'].includes(row.delivery?.state))));
+  return run?.observation?.rows.some(row=>deliveryApplies(run,row) && ['queued','claimed'].includes(row.delivery?.state))??false;
 }

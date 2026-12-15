@@ -1,23 +1,47 @@
-//! Only typed operation references can open an inspection. No plan, queue ticket or task id substitution.
+//! The UI links operation evidence and approved cards. Renderer input is untrusted:
+//! the service authorizes each inspection, and the bridge checks the masked reply.
 use crate::{
     code,
-    service::{count, identity, strict, ServiceError},
+    service::{count, hex, identity, strict, ServiceError},
     Cache,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
+// A rejected binding can still carry a record digest. Only link outcomes
+// reached after binding, including an unsettled or refused operation.
+fn bound_record(row: &Value) -> Option<&Value> {
+    match row.get("reason") {
+        None if row["verdict"] == "pass" => {}
+        Some(reason) if matches!(
+            reason.as_str()?,
+            "EFFECT_PRECONDITION_CHANGED" | "EFFECT_REJECTED"
+                | "OPERATION_EVIDENCE_UNSETTLED" | "OPERATION_EVIDENCE_COMPENSATED"
+                | "OPERATION_COMPENSATION_UNAVAILABLE" | "OPERATION_COMPENSATION_INVALID"
+                | "OPERATION_COMPENSATION_BINDING" | "OPERATION_COMPENSATION_UNSETTLED"
+        ) => {}
+        _ => return None,
+    }
+    let evidence = row.get("effectEvidence")?;
+    hex(&evidence["digest"], 64, 64)?;
+    Some(evidence)
+}
+
 pub(super) fn commands(run: &Value) -> Option<Vec<&str>> {
     let mut commands = std::collections::BTreeSet::new();
     for task in run["tasks"].as_array()? {
-        if let Some(results) = task["acceptance"].get("results") {
-            for row in results.as_array()? {
-                if let Some(evidence) = row.get("effectEvidence") {
-                    commands.insert(identity(&evidence["commandId"])?);
-                    if !evidence["compensation"].is_null() {
-                        commands.insert(identity(&evidence["compensation"]["commandId"])?);
-                    }
-                }
+        // The service binds the evaluation to this task's current attempt.
+        if identity(&task["resultBrief"]["attemptId"]).is_none()
+            || identity(&task["acceptance"]["evaluationId"]).is_none()
+        {
+            continue;
+        }
+        let Some(results) = task["acceptance"].get("results") else { continue };
+        for evidence in results.as_array()?.iter().filter_map(bound_record) {
+            commands.insert(identity(&evidence["commandId"])?);
+            let compensation = &evidence["compensation"];
+            if hex(&compensation["digest"], 64, 64).is_some() {
+                commands.insert(identity(&compensation["commandId"])?);
             }
         }
     }
@@ -93,7 +117,15 @@ pub(super) fn check_projection() {
         item["record"]["state"] = json!("settled");
         assert!(masked(&item, "s", "c").is_none());
     }
-    let run = json!({"tasks":[{"resultBrief":{"runDelivery":{"commandId":"other"}},
-        "acceptance":{"results":[{"effectEvidence":{"commandId":"c","compensation":{"commandId":"d"}}}]}}]});
-    assert_eq!(commands(&run).unwrap(), ["c", "d"]);
+    let run = json!({"tasks":[{"resultBrief":{"attemptId":"a","runDelivery":{"commandId":"other"}},
+        "acceptance":{"evaluationId":"e","results":[{"reason":"OPERATION_EVIDENCE_COMPENSATED","effectEvidence":{"commandId":"c","digest":"a".repeat(64),
+            "compensation":{"commandId":"d","digest":"b".repeat(64)}}},
+            {"verdict":"pass","effectEvidence":{"commandId":"ok","digest":"d".repeat(64)}},
+            {"verdict":"pass","effectEvidence":{"commandId":"bad","digest":"broken"}},
+            {"reason":"OPERATION_EVIDENCE_MISSING","effectEvidence":{"commandId":"absent","digest":null}},
+            {"reason":"OPERATION_EVIDENCE_OTHER_RUN","effectEvidence":{"commandId":"foreign","digest":"c".repeat(64)}}]}}]});
+    assert_eq!(commands(&run).unwrap(), ["c", "d", "ok"]);
+    let mut unbound = run;
+    unbound["tasks"][0]["resultBrief"]["attemptId"] = Value::Null;
+    assert!(commands(&unbound).unwrap().is_empty());
 }

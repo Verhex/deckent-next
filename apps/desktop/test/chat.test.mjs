@@ -64,6 +64,19 @@ test('activity ties run guidance, announcements and counts to current, authorize
   const observed={run:'a',task:'work',id:'id',generation:2,layout:'l',current:true,ended:false,delivery:{state:'queued'}};
   const binding={id:'a',cancelling:true,observation:{rows:[observed]}};
   assert.equal(awaitingDelivery(binding),true);
+  assert.equal(awaitingDelivery({...binding,observation:null}),false);
+  for(const [fields,expected] of [[{delivery:null},false],[{ended:true},false],[{prevented:true},false],
+    [{delivery:{state:'claimed'}},true],[{delivery:{state:'delivered'}},false]]){
+    assert.equal(awaitingDelivery({...binding,observation:{rows:[{...observed,...fields}]}}),expected);
+  }
+  const {workerCount,deliveryApplies}=await import('../src/activity.js');
+  for(const fields of [{current:false},{ended:true},{prevented:true},{launch:'prevented-before-launch'}])
+    assert.equal(deliveryApplies(binding,{...observed,...fields}),false);
+  assert.equal(deliveryApplies(binding,observed),true);
+  const label=(k,v)=>v?.count??k;
+  assert.equal(workerCount(null,label),'desktop.run.unknown');
+  assert.equal(workerCount(0,label),null);
+  assert.equal(workerCount(2,label),2);
   assert.equal(awaitingDelivery({...binding,observation:{rows:[{...observed,current:false}]}}),false);
   assert.equal(attemptsFor(binding,[{...observed,ended:true}])[0].ended,false);
   for(const [field,value] of Object.entries({task:'stale',id:'previous',generation:1,layout:'other'})){
@@ -88,6 +101,10 @@ test('activity ties run guidance, announcements and counts to current, authorize
     runs:[{id:'a',tasks:[{unknown:true}],phase:'running'}]};
   const approval={kind:'approval.requested',approvalId:'a',summary:'check'};
   assert.equal(records(sample,[approval]).count,2);
+  const mixed=records({...sample,cards:[...sample.cards,{id:'b',pending:false,command:'op',summary:'approved'}]},[]);
+  assert.equal(mixed.count,2);
+  assert.equal(mixed.pending,1);
+  assert.deepEqual(mixed.approved.map(r=>r.id),['b']);
   assert.equal(records(sample,[{...approval,outcome:'deny'}]).count,1);
   assert.equal(records({...sample,cursors:{cards:'a'}},[]).count,'2+');
   assert.equal(records({...sample,truncated:true},[]).count,'2+');
@@ -119,7 +136,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       delivery:'claimed queued terminal prevented exhausted unknown count last until next',
       outcome:'terminal prevented unresolved unavailable denied',
       signal:'fresh stale future unknown',slot:'held released unknown',
-      operation:'claimed settled unknown refused idempotency-record fence refusedRead',
+      operation:'claimed settled unknown refused idempotency-record fence refusedRead pending allowed access missing corrupt',
     })) for(const value of values.split(' ')) assert.ok(catalog['desktop.'+family+'.'+value],locale+' '+family+' '+value);
     for(const [code,suffix] of Object.entries(reasons)){
       const key='desktop.reason.'+suffix;
