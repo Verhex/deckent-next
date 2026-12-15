@@ -114,6 +114,17 @@ export function ModelPanel({ port, labels, push, openApproval, onError, onClose 
     if (result.kind === 'selected' && result.id.startsWith(':fix:')) {
       const [, , action, ...parts] = result.id.split(':');
       const choice = view.choices.find(choice => keyOf(choice.reference) === parts.join(':'));
+      if (action === 'price' && choice?.fixes?.some(fix => fix.id === 'price') && port.checkPrice) {
+        if (preparingRef.current) return;
+        preparingRef.current = true; setPreparing(true);
+        const generation = inspection.current;
+        const active = () => mounted.current && generation === inspection.current;
+        port.checkPrice(choice).then(() => {
+          if (active()) { setState(PICKER_INITIAL); return inspect(setView); }
+        }, error => { if (active()) { onError(error); onClose(); } })
+          .finally(() => { preparingRef.current = false; if (mounted.current) setPreparing(false); });
+        return;
+      }
       if (action === 'provider') { setProviderOpen(true); return; }
       if (action === 'budget') { setBudgetOpen(true); return; }
       // R9b (owner D3): the Brain's own model through the governed writer; one summary line, a held write opens its approval.

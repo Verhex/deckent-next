@@ -50,6 +50,8 @@ function readinessReason(error: unknown, locale: Locale): string {
   if (errorCode(error) === 'PROVIDER_SPEND_EXHAUSTED' && typeof params?.requested === 'number' && Number.isSafeInteger(params.requested)
     && params.requested >= 0 && typeof params.currency === 'string' && /^[A-Z]{3}$/u.test(params.currency)) return t('tui.model.reason.reservation', { amount: reservationAmountText(params.requested, params.currency, locale), currency: params.currency }, locale);
   const code = errorCode(error);
+  if (code === 'OAUTH_CONNECTION_REFRESH_TOO_EARLY') return t('error.OAUTH_CONNECTION_REFRESH_TOO_EARLY', {}, locale);
+  if (code === 'OPENROUTER_PRIVACY_UNAVAILABLE') return t('error.OPENROUTER_PRIVACY_UNAVAILABLE', {}, locale);
   if (code === 'MODEL_INVOCATION_REASONING_UNSUPPORTED') return t('tui.model.reason.reasoningOff', {}, locale);
   if (code === 'PROVIDER_SPEND_EXHAUSTED' || code === 'PROVIDER_SPEND_FROZEN' || code === 'PROVIDER_SPEND_UNAVAILABLE')
     return t('tui.model.reason.budget', { code }, locale);
@@ -69,6 +71,9 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
     return model?.protocols.length ? { family: model.protocols[0]!.family, capabilities: model.protocols.flatMap(protocol => protocol.capabilities) } : null;
   };
   return {
+    ...(host.inspectModelReadiness ? { async checkPrice(choice: ModelPanelChoice) {
+      await host.inspectModelReadiness!(root, scopeId, choice.reference, options);
+    } } : {}),
     ...(host.prepareModelSwitch ? { async prepare(choice: ModelPanelChoice, reasoning?: 'off') {
       try { await host.prepareModelSwitch!(root, scopeId, choice.reference, options, reasoning); }
       catch (error) { throw ErrorRegistry.createError('TERMINAL_MODEL_SWITCH_REFUSED', { params: { reason: readinessReason(error, locale) } }); }
@@ -149,8 +154,14 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
           const on = chat?.activation?.state === 'active', tokens = workerTokens.get(exact), workersMissing = on && tokens !== undefined && (!tokens[0] || !tokens[1]); // never activated: /setup
           const conflict = !workersMissing && workers.has(exact) && workers.get(exact) !== on;
           const fixes: NonNullable<ModelPanelChoice['fixes']>[number][] = host.admitModelActivation ? [{ id: on ? 'deactivate' : 'activate', label: on ? t('tui.model.fix.deactivate', {}, locale) : t('tui.model.fix.activate', {}, locale) }, ...(conflict ? [{ id: 'reconcile' as const, label: t('tui.model.reconcile.align', {}, locale) }] : [])] : [];
-          if (!state.invocable && state.reason.code.startsWith('PROVIDER_SPEND')) fixes.push({ id: 'budget', label: t('tui.model.fix.budget', {}, locale) });
-          if (!state.invocable && !state.reason.code.startsWith('PROVIDER_SPEND') && host.providerConnect) fixes.push({ id: 'provider', label: t('tui.model.fix.provider', {}, locale) });
+          if (!state.invocable) {
+            const { kind, code } = state.reason;
+            if (kind === 'budget') fixes.push({ id: 'budget', label: t('tui.model.fix.budget', {}, locale) });
+            else if (code === 'PROVIDER_SPEND_TARIFF_UNCACHED' && host.inspectModelReadiness)
+              fixes.unshift({ id: 'price', label: t('tui.model.fix.price', {}, locale) });
+            else if (host.providerConnect && code !== 'OAUTH_CONNECTION_REFRESH_TOO_EARLY')
+              fixes.push({ id: 'provider', label: t('tui.model.fix.provider', {}, locale) });
+          }
           const profile = axes.find(row => row.scopeId === scopeId && sameReference(row.reference, reference)), axis = profile && 'billingAxis' in profile ? profile.billingAxis : undefined; // R2c: an undeclared axis stays metered
           const billing = axis === 'subscription' || axis === 'local' || axis === 'metered' ? { billing: axis } as const : {};
           const off = brainConfig?.excluded?.some(row => row.channelId === provider.id && row.modelId === model.nativeId) ?? false; // switched off as Brain (owner 2026-11-06)

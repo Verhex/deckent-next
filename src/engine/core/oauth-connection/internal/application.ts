@@ -111,8 +111,12 @@ export class OAuthConnectionApplication {
     this.assertCaller(caller);
     return this.exclusive(async () => {
       const record = await this.read(connectionId); this.planRecord(record);
-      if (record.tokens!.expiresAtMs! - this.ports.now() <= this.ports.protocol.refreshMarginMs && !record.tokens!.refreshToken)
+      const tokens = record.tokens!, now = this.ports.now(), remaining = tokens.expiresAtMs! - now;
+      if (remaining <= this.ports.protocol.refreshMarginMs && !tokens.refreshToken)
         throw new OAuthConnectionError('OAUTH_CONNECTION_REAUTHORIZE');
+      // A still-valid access token bridges an early refresh. After expiry the lease needs an exchange now.
+      if (remaining <= 0 && tokens.earliestRefreshAtMs !== null && now < tokens.earliestRefreshAtMs)
+        throw new OAuthConnectionError('OAUTH_CONNECTION_REFRESH_TOO_EARLY');
       return this.view(record);
     });
   }

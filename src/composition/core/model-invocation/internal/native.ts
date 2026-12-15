@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createOpenRouterOpenAiPricedNative, OpenRouterPricingError, PROVIDER_CONNECT_REGISTRY, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { ModelInvocationError, modelInvocationProfileSchema, PROVIDER_SPEND_SCOPE_BUDGET_ID, type ModelBindingDefinition, type ModelInvocationProfile } from '#domain/index.js';
 import { modelInvocationProfileDigest, subscriptionActor, OAuthConnectionError, ProviderSpendError, providerSpendLocalZeroTariff, checkModelInvocationCapacity, type ModelInvocationNativePort, type ModelInvocationSpendingAuthority, type ModelInvocationSpendingInput } from '#engine/index.js';
-import { createOpenAiChatPricedNative, isOpenAiChatHttpAdapter, parseOpenAiChatHttpDefinition, createOpenRouterPricedNative, OPENROUTER_CHAT_HTTP_ADAPTER_ID, OPENROUTER_CHAT_HTTP_ADAPTER_VERSION, parseOpenRouterChatDefinition, type OpenRouterPricedNative, fetchOpenRouterTariff, createOpenRouterTariffCache, type OpenRouterMetadataObservation, providerSpendingBudgetFor, providerSpendingConfiguredBudget, openSqliteProviderSpendAccountReader, createAnthropicMessagesPricedNative, parseAnthropicMessagesDefinition, createDecisionHttpNativePort, decisionHttpAdapter, parseDecisionHttpDefinition, quoteDecisionHttpOperatorTariff, ANTHROPIC_MESSAGES_HTTP_ADAPTER_ID, ANTHROPIC_MESSAGES_HTTP_ADAPTER_VERSION, type AnthropicMessagesPricedNative, localPrefixCacheSalt } from '#adapters/index.js';
+import { createOpenAiChatPricedNative, isOpenAiChatHttpAdapter, parseOpenAiChatHttpDefinition, createOpenRouterPricedNative, OPENROUTER_CHAT_HTTP_ADAPTER_ID, OPENROUTER_CHAT_HTTP_ADAPTER_VERSION, parseOpenRouterChatDefinition, type OpenRouterPricedNative, fetchOpenRouterTariff, createOpenRouterTariffCache, type OpenRouterMetadataObservation, providerSpendingConfiguredBudget, openSqliteProviderSpendAccountReader, createAnthropicMessagesPricedNative, parseAnthropicMessagesDefinition, createDecisionHttpNativePort, decisionHttpAdapter, parseDecisionHttpDefinition, quoteDecisionHttpOperatorTariff, ANTHROPIC_MESSAGES_HTTP_ADAPTER_ID, ANTHROPIC_MESSAGES_HTTP_ADAPTER_VERSION, type AnthropicMessagesPricedNative, localPrefixCacheSalt } from '#adapters/index.js';
 import { ErrorRegistry, getConfigKnownSecrets, globalStateRoot, inspectNativeStateCustody, type ConfigLoadOptions, type TrustedClock } from '#platform/index.js';
 import { admitInvocationCredential, scopedInvocationCredentialResolver } from './credential.js';
 import { createCatalogTariffLookup } from '#engine/index.js';
@@ -28,7 +28,8 @@ export interface ModelInvocationNativeBinding {
 }
 /** One tariff per (endpoint, model, tag, CA) for the process lifetime of the freshness window: calls inside it make no metadata request. The fetcher is resolved per miss. */
 const tariffCache = createOpenRouterTariffCache((options, now, signal) => fetchOpenRouterTariff(options, now, signal).catch(error => {
-  throw error instanceof OpenRouterPricingError && error.code === 'PRIVACY_UNAVAILABLE' ? new ProviderSpendError('PROVIDER_SPEND_DATA_POLICY_REFUSED') : error;
+  if (!(error instanceof OpenRouterPricingError) || error.code === 'METADATA_CANCELLED') throw error;
+  throw new ProviderSpendError(error.code === 'PRIVACY_UNAVAILABLE' ? 'PROVIDER_SPEND_DATA_POLICY_REFUSED' : 'PROVIDER_SPEND_TARIFF_UNCACHED');
 }));
 type InvocationNativeContext = Awaited<ReturnType<typeof loadInvocationContext>>;
 /** S3-5: a headless CLI runs in the bubblewrap realm this environment's service measured (launcher under its global state root). */
@@ -40,8 +41,8 @@ export function createConfiguredModelInvocationNative(context: InvocationNativeC
   const now = () => clock.sample().wallMs, isolation = configuredBubblewrap(options);
   const catalogTariff = createCatalogTariffLookup(async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }));
   // The scope's ledger account wins (governed create/revision, stage 1); a configured budget alone opens the first account; neither: unavailable.
-  const budgetFor = async (scopeId: string) => {
-    const configured = providerSpendingConfiguredBudget(await context.freshConfig(), scopeId), reader = await openSqliteProviderSpendAccountReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs });
+  const budgetFor = async (scopeId: string, config?: Readonly<Record<string, unknown>>) => {
+    const configured = providerSpendingConfiguredBudget(config ?? await context.freshConfig(), scopeId), reader = await openSqliteProviderSpendAccountReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs });
     try {
       const snapshot = await reader.loadSnapshot({ schemaVersion: 1, scopeId, budgetId: configured?.budgetId ?? PROVIDER_SPEND_SCOPE_BUDGET_ID, budgetRevision: configured?.revision ?? 1 });
       const current = snapshot.checkpoint?.account.budget, only = current && configured ? null : current ?? configured;
@@ -111,6 +112,7 @@ export function createConfiguredModelInvocationNative(context: InvocationNativeC
         const definition = siwcResponsesDefinitionSchema.parse(profile.adapter.definition);
         return withConfiguredSiwcModel(context.config.projectRoot, profile, context.principal, options, 'inspect', async (app, caller) => { await app.inspectForLease(definition.connectionId, caller); }, readOnly ? snapshot : undefined)
           .catch((error: unknown) => {
+            if (error instanceof OAuthConnectionError && error.code === 'OAUTH_CONNECTION_REFRESH_TOO_EARLY') throw ErrorRegistry.createError(error.code);
             if (error instanceof OAuthConnectionError && error.code === 'SIWC_STORE_NOT_PERSONAL' && error.reason === 'binding-changed') {
               throw ErrorRegistry.createError(error.code, { params: { reason: error.reason } });
             }
@@ -127,12 +129,12 @@ export function createConfiguredModelInvocationNative(context: InvocationNativeC
       const current = selected;
       if (!current || (originals.get(input.native) ?? input.native) !== current.priced.native || !isDeepStrictEqual(input.profile, current.profile)) throw new ProviderSpendError('PROVIDER_SPEND_CONFLICT');
       // Reject absent/revoked scope authority before the metadata network effect.
-      providerSpendingBudgetFor(await invocationEffectAuthority(context, input.profile)(signal), input.profile.scopeId);
+      await budgetFor(input.profile.scopeId, await invocationEffectAuthority(context, input.profile)(signal));
       const definition = metadataTariff ? { ...metadataTariff, transport: openaiDefinition! } : parseOpenRouterChatDefinition(input.profile.adapter.definition);
       const acquisition = { endpoint: definition.metadataEndpoint, modelId: input.definition.model.nativeId, endpointTag: definition.endpointTag,
         ...definition.metadataLimits, ...(definition.transport.tls ? { caPem: definition.transport.tls.caPem } : {}) };
       const observation = readOnly ? tariffCache.peek(acquisition, now()) : await tariffCache.get(acquisition, now, signal);
-      if (!observation) throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_UNVERIFIED');
+      if (!observation) throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_UNCACHED');
       current.cell.observation = observation;
     },
   });
