@@ -29,6 +29,7 @@ test('an unknown typed code is a refusal that names it; anything else is the inv
     assert.equal(operationFailure(error),key);
     for(const locale of ['en','tr']) assert.ok(catalog(locale)[key]);
   }
+  assert.equal(disconnectKey({error:'DESKTOP_PROJECT_CHANGED'}),'desktop.project.changed');
   assert.equal(disconnectKey({error:'RUNTIME_SERVICE_RESPONSE_LIMIT'}),'desktop.service.limit');
   for(const state of ['refused','unavailable']) assert.equal(indicator({state},{},t).label,'desktop.service.unreachableLabel');
   for(const error of ['RUNTIME_SERVICE_VERSION_UNSUPPORTED','DESKTOP_VERSION_MISMATCH'])

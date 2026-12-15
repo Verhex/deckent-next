@@ -145,7 +145,8 @@ export function records(state,rows,t=key=>key){
     local.add('card:'+row.approvalId);
     if(!row.outcome){
       joining ||= !cards.has(row.approvalId);
-      cards.set(row.approvalId,{id:row.approvalId,summary:row.summary,assurance:row.requiredAssurance});
+      if(!cards.has(row.approvalId)) cards.set(row.approvalId,{id:row.approvalId,
+        summary:row.summary??t('desktop.chat.approval-required'),assurance:row.requiredAssurance});
     } else if(row.outcome!=='unsettled') cards.delete(row.approvalId);
   }
   const unread=[];

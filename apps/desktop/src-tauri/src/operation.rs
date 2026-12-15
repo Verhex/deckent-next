@@ -84,6 +84,7 @@ fn masked(result: &Value, scope: &str, command: &str) -> Option<Value> {
 pub(crate) fn operation_detail(
     app: AppHandle,
     cache: State<'_, Cache>,
+    binding: String,
     scope_id: String,
     command_id: String,
 ) -> Result<Value, String> {
@@ -91,7 +92,7 @@ pub(crate) fn operation_detail(
     if identity(&query["scopeId"]).is_none() || identity(&query["commandId"]).is_none() {
         return Err(code(ServiceError::OperationRefused));
     }
-    let location = cache.get(&app, false)?;
+    let location = cache.scoped(&app, &binding, &scope_id)?;
     let result = cache.read(&app, &location, "inspectOperation", query)?;
     masked(&result, &scope_id, &command_id).ok_or_else(|| code(ServiceError::InvalidAnswer))
 }

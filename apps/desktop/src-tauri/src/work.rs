@@ -50,10 +50,11 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
 pub(crate) fn run_view(
     app: AppHandle,
     cache: State<'_, Cache>,
+    binding: String,
     scope_id: String,
     run_id: String,
 ) -> Result<Value, String> {
-    let location = cache.get(&app, false)?;
+    let location = cache.scoped(&app, &binding, &scope_id)?;
     let result = cache.read(
         &app,
         &location,
@@ -84,9 +85,10 @@ pub(crate) fn workers(
     after: Option<String>,
     app: AppHandle,
     cache: State<'_, Cache>,
+    binding: String,
     scope_id: String,
 ) -> Result<Value, String> {
-    let location = cache.get(&app, false)?;
+    let location = cache.scoped(&app, &binding, &scope_id)?;
     let result = cache.read(
         &app,
         &location,
@@ -156,10 +158,11 @@ fn cursor<'a>(page: &'a Value, last: Option<&str>, empty: bool) -> Result<Option
 pub(crate) fn inventory(
     app: AppHandle,
     cache: State<'_, Cache>,
+    binding: String,
     scope_id: String,
     after: Option<String>,
 ) -> Result<Value, String> {
-    let location = cache.get(&app, false)?;
+    let location = cache.scoped(&app, &binding, &scope_id)?;
     let result = cache.read(
         &app,
         &location,

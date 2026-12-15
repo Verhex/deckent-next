@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {reasonKey,reasonCommand,workerCount} from './activity.js';
@@ -7,7 +7,7 @@ import {responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
-export function useChat(scope,announce,t){
+export function useChat(scope,announce,t,request){
   const [rows,setRows]=useState([]);
   const [draft,setDraft]=useState('');
   const [busy,setBusy]=useState(false);
@@ -18,7 +18,7 @@ export function useChat(scope,announce,t){
     const text=draft.trim();
     if(!text || !scope || active.current) return;
     const channel=new Channel();
-    const turn={channel};
+    const turn={channel,request};
     active.current=turn;
     setBusy(true);
     setDraft('');
@@ -31,19 +31,24 @@ export function useChat(scope,announce,t){
     push([{kind:'user',text}]);
     channel.onmessage=({receipt,events})=>{
       if(active.current===turn){
-        push(events.map(e=>e.kind==='approval.requested'?{...e,scopeId:scope}:e));
+        push(events);
         for(const e of events){
-          if(e.kind==='approval.requested') announce({alert:t('desktop.chat.approval-required')+' · '+e.summary});
+          if(e.kind==='approval.requested') announce({alert:t('desktop.chat.approval-required')+(e.summary?' · '+e.summary:'')});
           if(e.kind==='approval.settled') announce({status:t('desktop.chat.'+e.outcome)});
         }
       }
       void invoke('acknowledge',{receipt}).catch(()=>{if(active.current===turn) announce({alert:t('desktop.chat.unknown')});});
     };
     try {
-      const done=await invoke('chat_turn',{scopeId:scope,text,channel});
+      const done=await request('chat_turn',{text,channel});
       push([done]);
       announce({status:t('desktop.chat.ended',{result:finishText(done,t)})});
     } catch(reason){
+      if(reason==='DESKTOP_PROJECT_CHANGED'){
+        setRows(rows);
+        setDraft(previous=>previous||draft);
+        return;
+      }
       const code=String(reason);
       const failure=/^[A-Z][A-Z0-9_]{0,127}$/u.test(code)&&code!=='DESKTOP_TURN_UNKNOWN'?code:null;
       const done={kind:'done',finish:'unknown',failure};
@@ -61,7 +66,7 @@ export function useChat(scope,announce,t){
     if(!turn || turn.stopping) return;
     turn.stopping=true;
     setStopping(true);
-    try { if(await invoke('cancel_turn')==='cancelling') return; } catch { /* No confirmed cancellation. */ }
+    try { if(await turn.request('cancel_turn')==='cancelling') return; } catch { /* No confirmed cancellation. */ }
     if(active.current===turn){
       setStopError(true);setStopping(false);turn.stopping=false;
       announce({alert:t('desktop.chat.stopFailed')});
@@ -85,20 +90,11 @@ function workerCommand(row,t){
 }
 
 function Approval({row,t,locale,pending}){
-  const [view,setView]=useState();
-  const {scopeId,approvalId,revision,outcome}=row;
-  useEffect(()=>{
-    let live=true;
-    void invoke('approval_card',{scopeId,approvalId,revision}).then(card=>{
-      if(live) setView(card);
-    },error=>{if(live) setView(responseLimit(error)?{limited:true}:null);});
-    return ()=>{live=false;};
-  },[scopeId,approvalId,revision]);
-
+  const {approvalId,revision,outcome,view,cardError}=row;
   const plan=row.plan||view?.tasks;
   return <section className="approval sheet">
     <div className="planTop"><Icon name={plan?'plan':'tool'}/><strong>{t(plan?'desktop.plan.title':'desktop.chat.tool')}</strong></div>
-    {!view?.tasks && <p>{row.summary}</p>}
+    {row.summary && !view?.tasks && <p>{row.summary}</p>}
     {view?.tasks && <ol className="steps">{view.tasks.map((task,i)=><li key={task.id}>
       <span aria-hidden="true" className="number">{i+1}</span>
       <div><strong>{task.title}</strong>
@@ -106,12 +102,13 @@ function Approval({row,t,locale,pending}){
         <small>{t('desktop.plan.worker',{worker:task.worker??t('desktop.run.unknown')})}</small></div>
     </li>)}</ol>}
     <details><summary>{t('desktop.plan.details')}</summary>
-      {view?.tasks && <p>{row.summary}</p>}<pre>{row.preview}</pre>
-      <p>{approvalId} · {t('desktop.run.revision',{revision})}</p>
+      {view?.tasks && <p>{row.summary}</p>}{view?.preview && <pre>{view.preview}</pre>}
+      <Command short="approval" t={t}>{approvalId}</Command>
+      <p>{t('desktop.run.revision',{revision})}</p>
       <p>{t('desktop.plan.deadline',{time:new Date(row.expiresAt).toLocaleString(locale)})}</p>
     </details>
-    {view?.limited && <Notice tone="u">{t('desktop.service.limit')}</Notice>}
-    {view===null && !outcome && <Notice tone="u">{t('desktop.plan.stale')}</Notice>}
+    {responseLimit(cardError) && <Notice tone="u">{t('desktop.service.limit')}</Notice>}
+    {cardError && !responseLimit(cardError) && !outcome && <Notice tone="u">{t('desktop.plan.stale')}</Notice>}
     <div className="planFoot">
       <Notice tone={!outcome?'a':outcome==='allow'?'s':outcome==='unsettled'?'u':'e'}>
         {outcome?t('desktop.chat.'+outcome):guidance(row.requiredAssurance??view?.assurance,t)}

@@ -67,20 +67,32 @@ fn plan(result: &Value, scope: &str, subject: &Value, approval: &str) -> Option<
 pub(crate) fn approval_card(
     app: AppHandle,
     cache: State<'_, Cache>,
+    binding: String,
     scope_id: String,
     approval_id: String,
     revision: Option<u64>,
 ) -> Result<Value, String> {
-    let location = cache.get(&app, false)?;
-    let read = |op, input| cache.read(&app, &location, op, input);
+    let location = cache.scoped(&app, &binding, &scope_id)?;
+    inspect(&app, &cache, &location, &scope_id, &approval_id, revision, None)
+}
+
+// A stream event does not identify its subject. Only a matching, inspected
+// tool or plan may carry the preview. Operations always use the masked card.
+pub(super) fn inspect(
+    app: &AppHandle,
+    cache: &Cache,
+    location: &std::sync::Arc<Installation>,
+    scope_id: &str,
+    approval_id: &str,
+    revision: Option<u64>,
+    preview: Option<&Value>,
+) -> Result<Value, String> {
+    let read = |op, input| cache.read(app, location, op, input);
     let card = read(
         "inspectApproval",
         json!({"schemaVersion":1,"scopeId":scope_id,"approvalId":approval_id}),
     )?;
-    let mut view = project_card(&card, &scope_id).ok_or_else(invalid)?;
-    if view["id"] != approval_id || revision.is_some_and(|v| view["revision"] != v) {
-        return Err(invalid());
-    }
+    let mut view = checked_card(&card, scope_id, approval_id, revision, preview).ok_or_else(invalid)?;
     let subject = &card["request"]["subject"];
     if revision.is_some() && subject["kind"] == "run-create" {
         let query = json!({"schemaVersion":1,"scopeId":scope_id,"runId":service::identity(&subject["runId"]).ok_or_else(invalid)?,
@@ -89,7 +101,7 @@ pub(crate) fn approval_card(
         if result["proposal"]["approval"]["expiresAt"] != view["expiresAt"] {
             return Err(invalid());
         }
-        view["tasks"] = plan(&result, &scope_id, subject, &approval_id).ok_or_else(invalid)?;
+        view["tasks"] = plan(&result, scope_id, subject, approval_id).ok_or_else(invalid)?;
         view["proposalRevision"] = result["proposal"]["revision"].clone();
         let current = read(
             "inspectApproval",
@@ -100,6 +112,19 @@ pub(crate) fn approval_card(
         }
     }
     Ok(view)
+}
+
+fn checked_card(card: &Value, scope: &str, id: &str, revision: Option<u64>, preview: Option<&Value>) -> Option<Value> {
+    let mut view = project_card(card, scope)?;
+    if view["id"] != id || revision.is_some_and(|v| view["revision"] != v) {
+        return None;
+    }
+    if matches!(card["request"]["subject"]["kind"].as_str(), Some("agent-tool-call" | "run-create")) {
+        if let (Some(_), Some(text)) = (revision, preview) {
+            view["preview"] = text.clone();
+        }
+    }
+    Some(view)
 }
 
 // The service owns expiry and decision state. Never forward subjects, proofs or capability material.
@@ -165,11 +190,12 @@ fn card_page(result: &Value, scope: &str, after: Option<&str>, limit: usize) -> 
 pub(crate) fn approvals(
     app: AppHandle,
     cache: State<'_, Cache>,
+    binding: String,
     scope_id: String,
     after: Option<String>,
     limit: u32,
 ) -> Result<Value, String> {
-    let location = cache.get(&app, false)?;
+    let location = cache.scoped(&app, &binding, &scope_id)?;
     let result = cache.read(
         &app,
         &location,
@@ -210,6 +236,15 @@ mod tests {
         operation["request"]["subject"] = json!({"kind":"operation","operation":{"id":"op","version":1},"commandId":"c","target":"private"});
         let projected = project_card(&operation, "s").unwrap();
         assert_eq!(projected["summary"], "op@1");
+        let preview = json!("private preview");
+        let chat = |card: &Value| checked_card(card, "s", "a", Some(0), Some(&preview));
+        assert_eq!(chat(&operation).unwrap(), projected);
+        let mut tool = card.clone();
+        tool["request"]["subject"] = json!({"kind":"agent-tool-call"});
+        assert_eq!(chat(&tool).unwrap()["preview"], preview);
+        assert!(checked_card(&tool, "other", "a", Some(0), Some(&preview)).is_none());
+        assert!(checked_card(&tool, "s", "other", Some(0), Some(&preview)).is_none());
+        assert!(checked_card(&tool, "s", "a", Some(1), Some(&preview)).is_none());
         assert!(projected["command"].is_null());
         assert_eq!(projected["operationPending"], true);
         operation["revision"] = json!(1);

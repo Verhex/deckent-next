@@ -11,7 +11,7 @@ const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error)
 const merge=(previous,rows)=>[...new Map([...previous,...rows].map(row=>[row.id,row])).values()];
 
 // Coalesce invalidations while a read is in flight. A heartbeat never rereads all run details.
-function follow(scopeId,seed,publish,visible,selected){
+function follow(request,seed,publish,visible,selected){
   const channel=new Channel();
   let current=seed,closed=false,reading=false;
   const dirty=new Set(),runIds=new Set(),cardIds=new Set();
@@ -34,7 +34,7 @@ function follow(scopeId,seed,publish,visible,selected){
         const runs=new Map(current.runs.map(run=>[run.id,run]));
         emit({...current,loading:true});
         async function query(name,args){
-          try{return await invoke(name,{scopeId,...args});}
+          try{return await request(name,args);}
           catch(error){
             if(!valid()) return null;
             if(versionMismatch(error)){lost(error);return null;}
@@ -110,16 +110,15 @@ function follow(scopeId,seed,publish,visible,selected){
     }
     void invoke('acknowledge',{receipt}).catch(lost);
   };
-  void invoke('follow',{scopeId,position:seed.position,channel}).then(lost,lost);
+  void request('follow',{position:seed.position,channel}).then(lost,lost);
   return {
     read,
     more(){if(!reading && current.live){for(const [key,v] of Object.entries(current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
-    ended:()=>closed,
   };
 }
 
-export function useActivity(scopeId){
+export function useActivity(scopeId,request){
   const [state,setState]=useState(initial);
   const connection=useRef(null);
   const sources=useRef(new Map()),visible=useRef(new Set());
@@ -136,7 +135,6 @@ export function useActivity(scopeId){
     update();
     return ()=>{if(detail && selected.current===ids[0]) selected.current=null;sources.current.delete(key);update();};
   },[]);
-  const [retry,restart]=useState(0);
   const last=useRef(initial);
   useEffect(()=>{
     if(!state.readAt) return;
@@ -152,21 +150,21 @@ export function useActivity(scopeId){
     // Defer opening until after StrictMode's disposable mount.
     globalThis.queueMicrotask(()=>{
       if(!live) return;
-      connection.current=follow(scopeId,last.current,value=>{
+      connection.current=follow(request,last.current,value=>{
         if(!live) return;
         last.current={...value,scopeId};
         setState(last.current);
       },visible.current,selected);
     });
     return ()=>{live=false;connection.current?.dispose();};
-  },[scopeId,retry]);
-  return [scopeId===state.scopeId?state:initial,()=>{if(connection.current?.ended()) restart(n=>n+1);},()=>connection.current?.more(),observe];
+  },[scopeId,request]);
+  return [scopeId===state.scopeId?state:initial,()=>connection.current?.more(),observe];
 }
 
-export function Notices({state,t,reconnect}){
+export function Notices({state,t,reconnect,disabled}){
   if(!state.live && (state.position||state.error)) return <div className="band offline">
     <Notice tone="b">{t(disconnectKey(state))}</Notice>
-    {state.error && <Button onClick={reconnect}>{t('desktop.service.retry')}</Button>}</div>;
+    {state.error && <Button disabled={disabled} onClick={reconnect}>{t('desktop.service.retry')}</Button>}</div>;
   if(state.gap) return <div className="band gap"><Notice tone="b">{t('desktop.run.gap',{
     from:new Date(state.gap[0]).toLocaleString(),to:new Date(state.gap[1]).toLocaleString()})}</Notice></div>;
   return null;
@@ -201,18 +199,19 @@ function Reason({code,run,t}){
       <p>{t('desktop.reason.closeNext')}</p>}</>;
 }
 
-export function WorkDetails({kind,id,state,t,locale,rows,observe,scope}){
+export function WorkDetails({kind,id,state,t,locale,rows,observe,request}){
   useEffect(()=>kind==='run'?observe?.([id],true):undefined,[kind,id,observe]);
   if(kind==='card'){
     const record=state.cards?.find(c=>c.id===id);
     const local=rows.find(r=>r.approvalId===id);
     if(!record && (!local||local.outcome)) return <p>{t('desktop.plan.stale')}</p>;
     return <>{!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
-      <strong>{record?.summary??local.summary}</strong><code>{id}</code>
+      <strong>{record?.summary??local?.summary??t('desktop.chat.approval-required')}</strong>
+      <Command short="approval" t={t}>{id}</Command>
       {record?.command && !record.pending?<section className="state">
         <p>{t('desktop.operation.allowed')}</p>
-        {state.live && <Operation key={JSON.stringify([scope,record.command,record.revision])}
-          command={record.command} {...{scope,t,locale}}/>}
+        {state.live && <Operation key={JSON.stringify([state.scopeId,record.command,record.revision])}
+          command={record.command} {...{request,t,locale}}/>}
       </section>:<>
         {record?.operationPending && <p>{t('desktop.operation.pending')}</p>}
         <Notice tone="a">{guidance(record?.assurance??local?.requiredAssurance,t)}</Notice><Command t={t}>/approvals</Command>
@@ -230,6 +229,7 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe,scope}){
     {phase(run)!==run.phase && !['effect','cancelling'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}
     <small>{t('desktop.run.revision',{revision:run.revision})}</small>
     {run.cancelling && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
+    {run.cancelling && !run.observation && <p>{t('desktop.delivery.unknown')}</p>}
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
     {run.observation?.stopReason && run.observation.stopReason!=='unknown'
       ?<Stop reason={run.observation.stopReason} t={t}/>:<Reason code={run.failureCode??run.reason} t={t} run={run}/>}
@@ -237,7 +237,7 @@ export function WorkDetails({kind,id,state,t,locale,rows,observe,scope}){
       {run.progression.reason!==(run.failureCode??run.reason) && <Reason code={run.progression.reason} t={t} run={run}/>}
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
-    {state.live && run.commands?.map(command=><Operation key={JSON.stringify([scope,id,run.revision,command])} {...{scope,command,t,locale}}/>)}
+    {state.live && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><p key={task.id}>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}</p>)}
     <h3>{t('desktop.list.attempts')}</h3>

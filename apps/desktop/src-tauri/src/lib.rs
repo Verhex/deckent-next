@@ -24,15 +24,41 @@ fn code(error: ServiceError) -> String {
     error.code().to_owned()
 }
 
+// The renderer echoes an opaque handle, never a socket path or a routing
+// instruction. Only an explicit projects lookup can bind a new instance.
+struct Selection {
+    location: Arc<Installation>,
+    project: Value,
+    handle: String,
+}
+
+fn changed() -> String {
+    code(ServiceError::ProjectChanged)
+}
+
+impl Installation {
+    fn same_project(&self, other: &Self) -> bool {
+        self.folder == other.folder && self.endpoint == other.endpoint
+    }
+
+    fn same_service(&self, other: &Self) -> bool {
+        self.same_project(other) && self.socket == other.socket
+            && self.status["instanceId"] == other.status["instanceId"]
+    }
+}
+
 #[derive(Default)]
-struct Cache(Mutex<Option<Arc<Installation>>>);
+struct Cache {
+    discovered: Mutex<Option<Arc<Installation>>>,
+    selected: Mutex<Option<Selection>>,
+}
 impl Cache {
     fn load(
         &self,
         fresh: bool,
         lookup: impl FnOnce() -> Result<Installation, String>,
     ) -> Result<Arc<Installation>, String> {
-        let mut lock = self.0.lock().map_err(|_| code(ServiceError::Transport))?;
+        let mut lock = self.discovered.lock().map_err(|_| code(ServiceError::Transport))?;
         if fresh {
             *lock = None;
         }
@@ -48,7 +74,16 @@ impl Cache {
         self.load(fresh, || {
             let preferences = app.path().app_config_dir().ok();
             let last = preferences.as_deref().and_then(discover::read_last);
-            let folders = discover::folders(std::env::current_dir().ok(), last);
+            // An explicit reconnect asks for the project named on the button.
+            // Only initial / background discovery considers other folders.
+            let selected = if fresh {
+                self.selected.lock().map_err(|_| code(ServiceError::Transport))?
+                    .as_ref().map(|shown| shown.location.folder.clone())
+            } else { None };
+            let folders = match selected {
+                Some(folder) => vec![folder],
+                None => discover::folders(std::env::current_dir().ok(), last),
+            };
             let program = std::ffi::OsStr::new("deckent");
             let ask = |path: &str| {
                 let endpoint = service::endpoint_from(path)?;
@@ -63,12 +98,10 @@ impl Cache {
                 Answer::Refused(reason) => return Err(reason),
                 Answer::Done(result) => service::describe(&result).map_err(code)?,
             };
-            if let Some(dir) = preferences {
-                let _ = discover::write_last(&dir, &folder);
-            }
             let language = discover::installation_language(program, &folder, discover::PATHS_TIMEOUT);
             let mut status: Value =
                 serde_json::from_str(&checked.status()).map_err(|_| code(ServiceError::InvalidAnswer))?;
+            status["discovery"] = json!(service::request_id());
             status["language"] = json!(language);
             Ok(Installation {
                 folder,
@@ -81,8 +114,43 @@ impl Cache {
         })
     }
 
+    fn select(&self, location: &Arc<Installation>, project: &Value) -> Result<String, String> {
+        let mut selected = self.selected.lock().map_err(|_| code(ServiceError::Transport))?;
+        if selected.as_ref().is_some_and(|old| {
+            !old.location.same_project(location) || old.project["root"] != project["root"]
+                || old.project["projectId"] != project["projectId"]
+                || (!old.project["scopeId"].is_null() && old.project["scopeId"] != project["scopeId"])
+        }) {
+            return Err(changed());
+        }
+        let handle = service::request_id();
+        *selected = Some(Selection { location: location.clone(), project: project.clone(), handle: handle.clone() });
+        Ok(handle)
+    }
+
+    fn verify(&self, location: &Installation, binding: &str, scope: &str) -> Result<(), String> {
+        let mut selected = self.selected.lock().map_err(|_| code(ServiceError::Transport))?;
+        let shown = selected.as_mut().ok_or_else(changed)?;
+        if binding.is_empty() || shown.handle != binding || shown.project["scopeId"] != scope {
+            return Err(changed());
+        }
+        if !shown.location.same_service(location) {
+            // Once a different service is seen, even a return to the same
+            // endpoint requires the person to confirm the project again.
+            shown.handle.clear();
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    fn scoped(&self, app: &tauri::AppHandle, binding: &str, scope: &str) -> Result<Arc<Installation>, String> {
+        let location = self.get(app, false)?;
+        self.verify(&location, binding, scope)?;
+        Ok(location)
+    }
+
     fn invalidate(&self, previous: &Arc<Installation>) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.discovered.lock() {
             if guard.as_ref().is_some_and(|current| Arc::ptr_eq(current, previous)) {
                 *guard = None;
             }
@@ -125,8 +193,9 @@ fn describe_service(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Re
 
 /// Readable roots are for display only. The renderer cannot select the endpoint.
 #[tauri::command(async)]
-fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Result<Value, String> {
+fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>, discovery: String) -> Result<Value, String> {
     let location = cache.get(&app, false)?;
+    if location.status["discovery"] != discovery { return Err(changed()); }
     let result = match cache.check(&app, &location, location.ask("listProjects", json!({})))? {
         Answer::Done(value) => value,
         Answer::Refused(reason) => return Err(reason),
@@ -158,7 +227,14 @@ fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Result<Val
             "scopeId":scope,"root":root,"projectId":project}));
     }
     if rows.iter().filter(|row| row["current"] == true).count() != 1 { return Err(invalid()); }
-    Ok(json!({"projects":rows,"hidden":service::count(&result["hidden"]).ok_or_else(invalid)?}))
+    let hidden = service::count(&result["hidden"]).ok_or_else(invalid)?;
+    let current = rows.iter().find(|row| row["current"] == true).ok_or_else(invalid)?;
+    let binding = cache.select(&location, current)?;
+    // Background rediscovery must not replace the person's last project.
+    if let Ok(dir) = app.path().app_config_dir() {
+        let _ = discover::write_last(&dir, &location.folder);
+    }
+    Ok(json!({"projects":rows,"hidden":hidden,"binding":binding}))
 }
 
 #[cfg(test)]
@@ -196,6 +272,29 @@ mod tests {
         });
         assert_eq!(calls.into_inner(), 1);
         cache.load(true, load).unwrap();
+
+        let site = |folder: &str, endpoint: &str, instance: &str| Arc::new(Installation {
+            folder: folder.into(), endpoint: endpoint.into(), status: json!({"instanceId":instance}),
+            ..load().unwrap()
+        });
+        let shown = site("B","b","one");
+        let project = json!({"root":"B","scopeId":"s","projectId":"p"});
+        let other = site("A","a","two");
+        let restarted = site("B","b","two");
+        for stale in [&other, &site("A","b","one"), &site("B","a","one"), &restarted] {
+            let binding = cache.select(&shown, &project).unwrap();
+            assert_eq!(cache.verify(stale, &binding, "s"), Err("DESKTOP_PROJECT_CHANGED".into()));
+            assert!(cache.verify(&shown, &binding, "s").is_err());
+        }
+        let binding = cache.select(&shown, &project).unwrap();
+        assert!(cache.select(&other, &project).is_err());
+        assert!(cache.select(&shown, &json!({"root":"A","scopeId":"s"})).is_err());
+        assert!(cache.verify(&shown, &binding, "other").is_err());
+        assert!(cache.verify(&shown, "", "s").is_err());
+        assert!(cache.verify(&site("B","b","one"), &binding, "s").is_ok());
+        let fresh = cache.select(&restarted, &project).unwrap();
+        assert!(cache.verify(&restarted, &binding, "s").is_err());
+        assert!(cache.verify(&restarted, &fresh, "s").is_ok());
     }
 }
 pub fn run() {

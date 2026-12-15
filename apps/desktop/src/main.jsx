@@ -24,31 +24,42 @@ function App(){
   const t=useMemo(()=>textFor(locale),[locale]);
   const [service,setService]=useState({});
   const sequence=useRef(0);
-  const binding=useRef(null);
+  // Bind requests to the render that offered the action. The handle identifies
+  // the checked location in Rust and cannot route a request to a supplied path.
+  const {binding,current}=service;
+  const scopeId=current?.scopeId;
+  const request=useCallback(async (command,args)=>{
+    try { return await invoke(command,{...args,binding,scopeId}); }
+    catch(error){
+      if(error==='DESKTOP_PROJECT_CHANGED')
+        setService(old=>old.binding===binding?{...old,changed:true}:old);
+      throw error;
+    }
+  },[binding,scopeId]);
   const refresh=useCallback(()=>{
     const id=++sequence.current;
     setService(previous=>({...previous,checking:true}));
     void invoke('describe_service').then(answer=>({answer}),error=>({error})).then(async outcome=>{
       if(id!==sequence.current) return;
-      setLanguage(last=>languageAfter(last,outcome));
       const next={outcome};
       if(statusFrom(outcome,textFor('en'),'en').state==='running'){
         try {
-          const result=await invoke('projects');
-          if(id!==sequence.current) return;
-          const current=result.projects.find(p=>p.current);
-          const key=JSON.stringify([current.projectId,current.root,current.scopeId]);
-          if(binding.current && binding.current!==key) next.changed=true;
-          else {
-            if(current.scopeId) binding.current=key;
-            Object.assign(next,{...result,current});
-          }
+          const {discovery}=JSON.parse(outcome.answer);
+          const result=await invoke('projects',{discovery});
+          Object.assign(next,{...result,current:result.projects.find(p=>p.current)});
         } catch(error) {
+          if(error==='DESKTOP_PROJECT_CHANGED'){
+            if(id===sequence.current) setService(old=>({...old,checking:false,changed:true}));
+            return;
+          }
           if(versionMismatch(error)||responseLimit(error)) next.outcome={error};
           else next.failed=true;
         }
       }
-      if(id===sequence.current) setService(next);
+      if(id===sequence.current){
+        setLanguage(last=>languageAfter(last,outcome));
+        setService(old=>old.current && !next.current?{...old,...next,checking:false,changed:true}:next);
+      }
     });
   },[]);
   useEffect(()=>{refresh();return ()=>{sequence.current++;};},[refresh]);
@@ -63,7 +74,7 @@ function App(){
     try { globalThis.localStorage.setItem(storageKey,JSON.stringify(next));setUnsaved(false); }
     catch { setUnsaved(true); }
   };
-  return <Shell {...{service,status,refresh,t,locale,update,unsaved,theme:prefs.theme}} />;
+  return <Shell {...{service,status,refresh,request,t,locale,update,unsaved,theme:prefs.theme}} />;
 }
 
 createRoot(globalThis.document.getElementById('root')).render(<StrictMode><App /></StrictMode>);

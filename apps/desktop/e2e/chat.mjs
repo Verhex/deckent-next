@@ -2,13 +2,14 @@
 import { checkWindow } from './accessibility.mjs';
 import { remote } from 'webdriverio';
 import { headlessEnvironment } from '../scripts/headless.mjs';
-import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { registerHooks } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { mkdtempSync, mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const tests = pathToFileURL(resolve('../../tests') + '/').href;
 const hook = registerHooks({resolve(spec, ctx, next) {
@@ -16,14 +17,6 @@ const hook = registerHooks({resolve(spec, ctx, next) {
   return next(spec,ctx);
 }});
 const {openPtySession} = await import(tests+'contracts/support/pty-session.ts');
-const root = mkdtempSync(join(tmpdir(),'walk-'));
-const bin = join(root,'bin');
-mkdirSync(bin);
-const env = {PATH:bin+':/usr/bin:/bin', HOME:root, TERM:'xterm-256color'};
-const pty = openPtySession(['/usr/bin/tty'],root,env);
-assert.equal(await pty.closed,0);
-assert.match(pty.text(),/\/dev\/pts\/\d+/);
-console.log('PTY verified');
 const {writeFakeAgentCli,nativeAgentRealmAvailable} = await import(tests+'fixtures/native-headless/agent.ts');
 const {personEnv} = await import(tests+'contracts/support/person-env.ts');
 hook.deregister();
@@ -35,6 +28,20 @@ const planFrom = `const d = JSON.parse(prompt), kind = d.context.context.kinds[0
     criterionDefinitions: [{ id: 'exit', version: 1, description: 'The worker finished', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] },
     budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [] });`;
 const tool = process.argv[2] === 'tool';
+if (process.argv[2]==='project') {
+  const {projectWalk}=await import('./project.mjs');
+  await fixture('A',a=>fixture('B',b=>projectWalk(a,b)));
+} else await fixture('C');
+
+async function fixture(label,exercise) {
+const root = mkdtempSync(join(tmpdir(),'walk-'));
+const bin = join(root,'bin');
+mkdirSync(bin);
+const env = {PATH:bin+':/usr/bin:/bin', HOME:root, TERM:'xterm-256color'};
+const pty = openPtySession(['/usr/bin/tty'],root,env);
+assert.equal(await pty.closed,0);
+assert.match(pty.text(),/\/dev\/pts\/\d+/);
+console.log('PTY verified');
 for (const [family,name] of [['claude-code-stream-json','claude'],['codex-jsonl','codex']]) {
   renameSync(await writeFakeAgentCli(root,family,plan ? {turns:[
     {when:'WORKER-NOTES',delayMs:10000,answer:JSON.stringify({schemaVersion:1,summary:'Read notes',changedFiles:[],checks:[],openIssues:['No edit made']}),
@@ -45,11 +52,7 @@ assert.deepEqual(personEnv(env),env);
 console.log('Fixture tools and person environment ready');
 assert.equal(await nativeAgentRealmAvailable('chat.mjs','D4'),true,'STOP: isolation unavailable');
 console.log('Isolation verified');
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { realpathSync, existsSync, symlinkSync, writeFileSync } from 'node:fs';
-import { setTimeout as wait } from 'node:timers/promises';
-const project=join(root,'C'), global=join(root,'global'), home=join(root,'home');
+const project=join(root,label), global=join(root,'global'), home=join(root,'home');
 for(const dir of [home,global,project]) mkdirSync(dir,{mode:0o700});
 const cli=resolve('../../dist/composition/core/cli/internal/entry.js');
 symlinkSync(cli,join(bin,'deckent'));
@@ -112,23 +115,32 @@ if(plan){
     assert.equal(state,'ok',id);
   }
 }
-await windowWalk();
+const site={root,project,home,env,opts,cli,endpoint,guard,paths,resource,open,enter};
+const windowWalk=(cwd=project,check)=>openWindow(site,cwd,check);
+if(exercise){
+  guard();
+  if(existsSync(endpoint)) execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','Project walk'],opts);
+  await exercise({...site,windowWalk});
+} else await windowWalk();
 }finally{
  guard();
  if(existsSync(endpoint))execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 test end'],opts);
 }
+}
+
 async function checkService(session,state,label) {
   const service=await session.$('.side .service');
   assert.equal(await service.getAttribute('data-state'),state);
   assert.match(await service.getText(),label);
 }
-async function windowWalk() {
+async function openWindow(site,cwd,check) {
+  const {guard,env,home,endpoint,resource,root}=site;
   guard();
   const port=Number(process.env.TAURI_WEBDRIVER_PORT ?? 4445);
   const display = headlessEnvironment({ ...env, TAURI_WEBDRIVER_PORT:String(port), DISPLAY:process.env.DISPLAY, XAUTHORITY:process.env.XAUTHORITY,
     XDG_CONFIG_HOME:join(home,'.config'), XDG_CACHE_HOME:join(home,'.cache'), XDG_DATA_HOME:join(home,'.local/share') });
   const binary = join(process.env.CARGO_TARGET_DIR ?? resolve('src-tauri/target'),'debug/deckent-desktop');
-  const child = spawn(binary,[],{env:display,cwd:project,stdio:'inherit'});
+  const child = spawn(binary,[],{env:display,cwd,stdio:'inherit'});
   let session;
   try {
     const deadline=Date.now()+60000;
@@ -146,6 +158,17 @@ async function windowWalk() {
     };
     try {
       await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('button[type=submit]')?.disabled===false),{timeout:60000});
+      if(check) return await check(session,shot);
+      await checkConversation(site,session,shot);
+    } catch (e) { await shot('failure'); throw e; }
+  } finally {
+    await session?.deleteSession().catch(()=>{});
+    child.kill('SIGTERM');
+    if (child.exitCode===null && child.signalCode===null) await new Promise(resolve=>child.once('exit',resolve));
+  }
+}
+
+async function checkConversation({open,enter,guard,cli,opts,project,endpoint},session,shot) {
       if (tool || plan) {
       const terminal=open();
       try {
@@ -191,7 +214,15 @@ async function windowWalk() {
         }
         assert.ok(await session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('/approvals') &&
           !globalThis.document.querySelector('.approval button:not(.icon)')));
-        console.log('Desktop approval requested');
+        const details=await session.$('.approval details summary');
+        await details.click();
+        assert.ok(await session.execute(()=>{
+          const d=globalThis.document, id=d.querySelector('.approval details code')?.textContent;
+          return id?.length===8 && d.querySelector('.approval details button')?.getAttribute('aria-label')==='Copy full approval ID · '+id;
+        }));
+        await shot('approval-id');
+        await details.click();
+        console.log('Desktop approval requested, short copyable ID verified');
         const at=terminal.mark();
         await terminal.type('/approvals');await wait(1500);await terminal.type(enter);
         await expectStep(plan ? /Plan · tasks|Append a line to notes/ : 'requested by',at);
@@ -266,10 +297,4 @@ async function windowWalk() {
       await session.waitUntil(()=>session.execute(()=>globalThis.document.activeElement?.id==='details'),{timeout:5000});
       await checkWindow(session,shot);
       console.log('Chat and focus verified');
-    } catch (e) { await shot('failure'); throw e; }
-  } finally {
-    await session?.deleteSession().catch(()=>{});
-    child.kill('SIGTERM');
-    if (child.exitCode===null && child.signalCode===null) await new Promise(resolve=>child.once('exit',resolve));
-  }
 }

@@ -101,6 +101,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
     runs:[{id:'a',tasks:[{unknown:true}],phase:'running'}]};
   const approval={kind:'approval.requested',approvalId:'a',summary:'check'};
   assert.equal(records(sample,[approval]).count,2);
+  assert.equal(records(sample,[{...approval,summary:'raw input'}]).attention[0].name,'check');
   const mixed=records({...sample,cards:[...sample.cards,{id:'b',pending:false,command:'op',summary:'approved'}]},[]);
   assert.equal(mixed.count,2);
   assert.equal(mixed.pending,1);

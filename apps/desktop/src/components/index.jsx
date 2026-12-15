@@ -112,7 +112,7 @@ export function Command({children,t,short=false}) {
   }
   return <div>
     <div className="command"><code ref={code}>{short&&!manual?[...children].slice(0,8).join(''):children}</code>
-      <Button className="icon" label={short?t('desktop.attempt.copy',{id:[...children].slice(0,8).join('')}):t('desktop.nav.copy')} symbol="copy" onClick={copy} /></div>
+      <Button className="icon" label={short?t(short==='approval'?'desktop.plan.copy':'desktop.attempt.copy',{id:[...children].slice(0,8).join('')}):t('desktop.nav.copy')} symbol="copy" onClick={copy} /></div>
     {feedback && <small role="status">{feedback}</small>}
   </div>;
 }

@@ -31,6 +31,7 @@ impl Limits {
 /// Typed failures; the renderer maps each code to a catalog line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ServiceError {
+    ProjectChanged,
     TurnUnknown,
     ResponseLimit,
     /// No `deckent` command on PATH: nothing can name this person's service.
@@ -58,6 +59,7 @@ impl ServiceError {
     pub fn code(&self) -> &'static str {
         match self {
             ServiceError::ResponseLimit => "RUNTIME_SERVICE_RESPONSE_LIMIT",
+            ServiceError::ProjectChanged => "DESKTOP_PROJECT_CHANGED",
             ServiceError::TurnUnknown => "DESKTOP_TURN_UNKNOWN",
             ServiceError::DeckentMissing => "DESKTOP_DECKENT_NOT_FOUND",
             ServiceError::NodeMissing => "DESKTOP_NODE_NOT_FOUND",
@@ -300,9 +302,9 @@ fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
 /// service closed the connection without a byte of answer (how a service of an older protocol treats this window's envelope).
 pub(crate) fn send(endpoint: &str, body: &str, limits: Limits, pin: Option<SocketId>) -> Result<UnixStream, ServiceError> {
     let transport = |_| ServiceError::Transport;
-    if pin.is_some() && pin != Some(socket_id(endpoint)?) { return Err(ServiceError::Transport); }
+    if pin.is_some() && pin != Some(socket_id(endpoint)?) { return Err(ServiceError::ProjectChanged); }
     let mut stream = connect(endpoint)?;
-    if pin.is_some() && pin != Some(socket_id(endpoint)?) { return Err(ServiceError::Transport); }
+    if pin.is_some() && pin != Some(socket_id(endpoint)?) { return Err(ServiceError::ProjectChanged); }
     stream.set_read_timeout(Some(limits.response_timeout)).map_err(transport)?;
     stream.set_write_timeout(Some(limits.header_timeout)).map_err(transport)?;
     let length = u32::try_from(body.len()).map_err(|_| ServiceError::Transport)?;
@@ -505,7 +507,7 @@ mod tests {
         // SAFETY: listen(2) on the listener's own descriptor, integer arguments only; it lowers the backlog of the bound socket to 0.
         assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
         let endpoint = path.to_str().unwrap();
-        assert_eq!(send(endpoint, "{}", Limits::BOOTSTRAP, Some((0,0,0,0))).err(), Some(ServiceError::Transport));
+        assert_eq!(send(endpoint, "{}", Limits::BOOTSTRAP, Some((0,0,0,0))).err(), Some(ServiceError::ProjectChanged));
         let mut held = Vec::new();
         while let Ok(stream) = connect(endpoint) { held.push(stream); assert!(held.len() < 64, "the listener queue never filled"); }
         assert!(!held.is_empty());

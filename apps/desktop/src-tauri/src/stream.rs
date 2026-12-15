@@ -109,7 +109,9 @@ fn chat_event(value: &Value) -> Option<Value> {
         if !valid {
             return None;
         }
-        out[key] = v.clone();
+        if !matches!(key, "summary" | "preview") {
+            out[key] = v.clone();
+        }
     }
     Some(out)
 }
@@ -313,6 +315,7 @@ fn exchange(
 #[tauri::command]
 pub(crate) async fn chat_turn(
     app: AppHandle,
+    binding: String,
     scope_id: String,
     text: String,
     channel: Channel<Value>,
@@ -320,7 +323,7 @@ pub(crate) async fn chat_turn(
     tauri::async_runtime::spawn_blocking(move || {
         let cache = app.state::<Cache>();
         let streams = app.state::<Streams>();
-        run_chat_turn(&app, &cache, &streams, scope_id, text, channel)
+        run_chat_turn(&app, &cache, &streams, binding, scope_id, text, channel)
     })
     .await
     .map_err(|_| code(Transport))?
@@ -330,6 +333,7 @@ fn run_chat_turn(
     app: &AppHandle,
     cache: &Cache,
     streams: &Streams,
+    binding: String,
     scope_id: String,
     text: String,
     channel: Channel<Value>,
@@ -338,10 +342,10 @@ fn run_chat_turn(
         .conversation
         .try_lock()
         .map_err(|_| code(ServiceError::OperationRefused))?;
-    let location = cache.get(&app, false)?;
+    let location = cache.scoped(app, &binding, &scope_id)?;
     let origin = (location.folder.clone(), location.endpoint.clone(), scope_id.clone());
     if chat.origin.as_ref().is_some_and(|previous| previous != &origin) {
-        return Err(code(ServiceError::OperationRefused));
+        return Err(crate::changed());
     }
     chat.origin = Some(origin);
     let turn = service::request_id();
@@ -357,7 +361,19 @@ fn run_chat_turn(
     let answer = exchange(&location, &input, false, |batch| {
         let mut output = Vec::new();
         for event in batch {
-            output.push(chat_event(&event).ok_or(InvalidAnswer)?);
+            let mut checked = chat_event(&event).ok_or(InvalidAnswer)?;
+            if checked["kind"] == "approval.requested" {
+                let id = identity(&checked["approvalId"]).ok_or(InvalidAnswer)?;
+                let revision = count(&checked["revision"]).ok_or(InvalidAnswer)?;
+                match crate::cards::inspect(app, cache, &location, &scope_id, id, Some(revision), event.get("preview")) {
+                    Ok(view) => {
+                        checked["summary"] = view["summary"].clone();
+                        checked["view"] = view;
+                    }
+                    Err(reason) => checked["cardError"] = json!(reason),
+                }
+            }
+            output.push(checked);
             match event["kind"].as_str() {
                 Some("compacted") => history = event["messages"].as_array().ok_or(InvalidAnswer)?.clone(),
                 Some("message") => history.push(event["message"].clone()),
@@ -423,10 +439,16 @@ pub(crate) fn cancel_turn(
     app: AppHandle,
     cache: State<'_, Cache>,
     streams: State<'_, Streams>,
+    binding: String,
+    scope_id: String,
 ) -> Result<String, String> {
+    let selected = cache.scoped(&app, &binding, &scope_id)?;
     let Some((location, input)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
         return Ok("not-running".into());
     };
+    if !location.same_service(&selected) || input["scopeId"] != scope_id {
+        return Err(crate::changed());
+    }
     match cache.check(&app, &location, location.ask("cancelChatTurn", input.clone()))? {
         Answer::Refused(reason) => Err(reason),
         Answer::Done(value)
@@ -442,6 +464,7 @@ pub(crate) fn cancel_turn(
 #[tauri::command]
 pub(crate) async fn follow(
     app: AppHandle,
+    binding: String,
     scope_id: String,
     position: Option<String>,
     channel: Channel<Value>,
@@ -449,7 +472,7 @@ pub(crate) async fn follow(
     tauri::async_runtime::spawn_blocking(move || {
         let cache = app.state::<Cache>();
         let streams = app.state::<Streams>();
-        run_follow(&app, &cache, &streams, scope_id, position, channel)
+        run_follow(&app, &cache, &streams, binding, scope_id, position, channel)
     })
     .await
     .map_err(|_| code(Transport))?
@@ -485,6 +508,7 @@ fn run_follow(
     app: &AppHandle,
     cache: &Cache,
     streams: &Streams,
+    binding: String,
     scope_id: String,
     position: Option<String>,
     channel: Channel<Value>,
@@ -493,13 +517,9 @@ fn run_follow(
         .following
         .try_lock()
         .map_err(|_| code(ServiceError::OperationRefused))?;
-    let mut cursor = Subscription::new(scope_id, position);
-    let initial = cache.get(&app, false)?;
+    let mut cursor = Subscription::new(scope_id.clone(), position);
     loop {
-        let location = cache.get(&app, false)?;
-        if location.folder != initial.folder || location.endpoint != initial.endpoint {
-            return Err(code(Transport));
-        }
+        let location = cache.scoped(app, &binding, &scope_id)?;
         let timeout = location.limits.response_timeout;
 
         let result = exchange(&location, &cursor.input.clone(), true, |batch| {
@@ -619,6 +639,7 @@ mod tests {
         assert_eq!(checked["approvalId"], "a");
         assert_eq!(checked["requiredAssurance"], "turn-bound");
         assert!(checked.get("decisionCapability").is_none());
+        assert!(checked.get("summary").is_none() && checked.get("preview").is_none());
         let (_peer, mut reader) = UnixStream::pair().unwrap();
         let mut probes = 0;
         let result = read_stream(

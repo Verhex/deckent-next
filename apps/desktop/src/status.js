@@ -1,5 +1,6 @@
 /** Each typed failure the Rust client (or the service) can return, and the catalog line that says what to do next. */
 export const FAILURES = Object.freeze({
+  DESKTOP_PROJECT_CHANGED: 'desktop.project.changed',
   DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_NODE_NOT_FOUND: 'desktop.service.node_missing',
   DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
@@ -47,7 +48,7 @@ export function operationFailure(code){
 }
 
 export function disconnectKey({error}) {
-  if(responseLimit(error)) return FAILURES[error];
+  if(responseLimit(error) || error==='DESKTOP_PROJECT_CHANGED') return FAILURES[error];
   if(versionMismatch(error)) return 'desktop.service.version';
   return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
 }

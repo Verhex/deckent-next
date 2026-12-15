@@ -1,5 +1,4 @@
 import {useState} from 'react';
-import {invoke} from '@tauri-apps/api/core';
 import {Button,Command,Notice} from './components/index.jsx';
 import {deliveryApplies} from './activity.js';
 import {operationFailure} from './status.js';
@@ -9,12 +8,12 @@ function time(ms,locale,t){
   return ms==null||!Number.isFinite(at.getTime())?t('desktop.run.unknown'):at.toLocaleString(locale);
 }
 
-export function Operation({command,scope,t,locale}){
+export function Operation({command,request,t,locale}){
   const [detail,setDetail]=useState(null);
   async function inspect(){
     setDetail({pending:true});
     try {
-      const record=await invoke('operation_detail',{scopeId:scope,commandId:command});
+      const record=await request('operation_detail',{commandId:command});
       setDetail({record});
     } catch(error) {
       const code=String(error);
