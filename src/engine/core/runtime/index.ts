@@ -7,13 +7,13 @@ export { RUNTIME_SERVICE_SCHEMA_VERSION, RuntimeServiceProtocolError, classifyRu
   RUNTIME_SERVICE_STREAM_FRAME_DELTAS, runtimeServiceStreamFrameSchema, isRuntimeServiceStreamingOperation,
   RUNTIME_SERVICE_EVENT_FRAME_EVENTS, runtimeServiceEventFrameSchema, isRuntimeServiceTurnOperation, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ isRuntimeServiceWorkspaceFileOperation,
   RUNTIME_SERVICE_LIFECYCLE_VERSIONS, runtimeServiceLifecycleRequestSchema, parseRuntimeServiceLifecycleResponse, runtimeServiceErrorParams,
-  isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeRunListSchema, runtimeOperationQuerySchema, runtimeOperationOutcomeSchema, runtimeOperationInspectionSchema,
+  isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeRunListSchema, runtimeRunListResultSchema, runtimeOperationQuerySchema, runtimeOperationOutcomeSchema, runtimeOperationInspectionSchema,
   isRuntimeServiceBoundedResultOperation, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_DESKTOP_OPERATIONS, isRuntimeServiceDesktopOperation,
   runtimeServiceSurfaceFrameSchema, runtimeServiceVersionRefusal } from './internal/service-protocol.js';
 export { SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, followSurfaceEventsInputSchema, followSurfaceEventsResultSchema, surfaceSubscriptionEventSchema } from './internal/surface-subscription.js';
 export type { SurfaceSubscriptionKind, SurfaceSubscriptionEvent, FollowSurfaceEventsResult } from './internal/surface-subscription.js';
 export type { RuntimeServiceDelivery, RuntimeServiceOperation, RuntimeServiceRequest, RuntimeServiceResponse, RuntimeServiceStreamFrame, RuntimeServiceEventFrame,
-  RuntimeServiceLifecycleRequest, RuntimeServiceLifecycleVersion, RuntimeOperationQuery, RuntimeServiceSurfaceFrame } from './internal/service-protocol.js';
+  RuntimeServiceLifecycleRequest, RuntimeServiceLifecycleVersion, RuntimeRunListQuery, RuntimeOperationQuery, RuntimeServiceSurfaceFrame } from './internal/service-protocol.js';
 
 export { ReconciliationRecoveryApplication, ReconciliationRecoveryError } from './internal/reconciliation-recovery.js';
 export type { ReconciliationRecoveryCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ReconciliationRecoveryInventory, ReconciliationRecoveryExecutor, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ReconciliationRecoveryOptions, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ReconciliationRecoveryOutcome, ReconciliationRecoveryPage } from './internal/reconciliation-recovery.js';

@@ -423,6 +423,8 @@ it('projects parked and awaiting decision truth with incomplete and accepted-unv
 it('does not label pending work as a pool wait when its own Run wave has no room', () => {
   const s = snapshot([{ id: 'a', phase: 'active' }, { id: 'b' }]);
   const e = evidence(s, [attempt('a')], { pool: pool({ execution: 2 }), workers: workers(worker('a', 'fresh')) });
+  expect(summarizeMonitorRun({ ...e, pool: null }, { scoped: true })).toMatchObject({ state: 'unknown', blocker: 'unknown', attention: false });
+  expect(summarizeMonitorRun({ ...e, workers: new Map() })).toMatchObject({ state: 'waiting', blocker: 'waiting-pool-slot', attention: false });
   const constrained = { ...e, run: { ...e.run, capacity: { executionSlots: 1, inFlightSlots: 1 } } };
   expect(projectMonitorRun(constrained).tasks.find(task => task.taskId === 'b')?.waiting).toBeUndefined();
   expect(blocker(constrained)?.code).toBe('worker-running');

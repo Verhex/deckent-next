@@ -113,10 +113,10 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
       projects: [{ current: true, root: f.folder, name: 'project', scopeId: null }] } });
     await expect(desktopRead('inspectWorkers', { schemaVersion: 1, scopeId: 's' })).resolves.toMatchObject({ ok: true,
       result: { scopeId: 's', control: 'observe-only', sources: [{ id: 'current', scopeId: 's', status: 'available', workers: [] }] } });
-    const query = { schemaVersion: 1, scopeId: 's', filter: 'attention', after: null, limit: 1 };
+    const query = { schemaVersion: 1, scopeId: 's', filter: 'attention', after: null, limit: 1 } as const;
     await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: { total: 0, runs: [], nextAfter: null, truncated: false } });
     await expect(desktopRead('listRuns', { ...query, scopeId: 'foreign' })).resolves.toMatchObject({ ok: false });
-    await expect(desktopRead('listRuns', { ...query, limit: 65 })).resolves.toMatchObject({ ok: false, error: { code: 'DISPATCH_INVENTORY_LIMIT' } });
+    await expect(desktopRead('listRuns', { ...query, limit: 65 })).resolves.toMatchObject({ ok: false, error: { code: 'RUN_LIST_LIMIT' } });
     // The configured share is maxConnections 4 - maxConcurrentRequests 2 = 2 subscriptions; a third is refused by name.
     const first = subscribe('follow-1', null), second = subscribe('follow-2', null);
     await vi.waitFor(() => { expect(first.events[0]).toMatchObject({ type: 'snapshot', reason: 'start', items: { run: [] } }); expect(second.events).toHaveLength(1); });
@@ -156,7 +156,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
       };
       add('old', 'blocked'); add('failed', 'failed'); add('held', 'parked'); add('uncertain', 'uncertain'); add('hidden', 'blocked', 'foreign');
       for (let index = 0; index < 65; index++) add('new-' + index, 'cancelled');
-      const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'uncertain' };
+      const cursor = (await client.listRuns(query)).nextAfter!;
+      expect(cursor).toMatchObject({ scopeId: 's', filter: 'attention', section: 'open', runId: 'uncertain', openSet: expect.stringMatching(/^[a-f0-9]{64}$/) });
       const row = { runId: 'uncertain', revision: 0, state: 'waiting', blocker: 'cancellation-pending', unresolvedEffects: true };
       const page = await desktopRead('listRuns', query);
       expect(page).toMatchObject({ ok: true, result: { total: 4, runs: [row], truncated: true, nextAfter: cursor } });
@@ -166,12 +167,17 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
       expect(JSON.stringify([page, rest])).not.toMatch(/private-note|hidden|graph|profile|acceptanceCriteria/);
       await expect(desktopRead('listRuns', { ...query, filter: 'all', limit: 5 })).resolves.toMatchObject({ ok: true, result: { total: 70,
         runs: [{ runId: 'uncertain' }, { runId: 'held' }, { runId: 'old' }, { runId: 'r' }, { runId: 'new-64' }] } });
-      await expect(desktopRead('listRuns', { ...query, after: { ...cursor, section: 'terminal', runId: 'failed' } })).resolves
-        .toMatchObject({ ok: true, result: { total: 4, runs: [], nextAfter: null, truncated: false } });
-      await expect(desktopRead('listRuns', { ...query, after: { ...cursor, runId: 'missing' } })).resolves.toMatchObject({ ok: false, error: { code: 'INVENTORY_QUERY_INVALID' } });
+      const terminal = (await client.listRuns({ ...query, filter: 'all', limit: 5 })).nextAfter!;
+      await expect(client.listRuns({ ...query, filter: 'all', limit: 64, after: terminal })).resolves
+        .toMatchObject({ total: 70, nextAfter: expect.objectContaining({ section: 'terminal' }), truncated: true });
+      for (const edit of [{ section: 'terminal', runId: 'failed' }, { runId: 'missing' }, { runId: 'held' }, { openSet: '0'.repeat(64) }])
+        await expect(desktopRead('listRuns', { ...query, after: { ...cursor, ...edit } })).resolves.toMatchObject({ ok: false, error: { code: 'RUN_LIST_CURSOR_INVALID' } });
       await expect(requestLocalRuntime(socket, { schemaVersion: 34, requestId: 'short', operation: 'listRuns', channel: 'desktop', input: query,
         delivery: { maxResultBytes: 1 } })).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
       const saved = await readFile(f.policy);
+      await changePolicy(f, policy => { policy.grants = policy.grants.filter(grant => grant.id !== 'scope'); });
+      await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: false, error: { code: 'POLICY_DENIED' } });
+      await writeFile(f.policy, saved);
       await changePolicy(f, policy => { policy.grants.find(grant => grant.id === 'run')!.resource.ids = ['old']; });
       await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: { total: 1, runs: [{ runId: 'old' }], nextAfter: null } });
       await expect(desktopRead('listRuns', { ...query, after: cursor })).resolves.toMatchObject({ ok: false });
@@ -185,6 +191,20 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
           result: { total: 2, runs: [{ runId: 'held' }, { runId: 'old' }], truncated: false } });
         await writeFile(f.policy, saved);
       }
+      const second = (await client.listRuns({ ...query, limit: 2 })).nextAfter!;
+      db.exec(`UPDATE runs SET snapshot=json_set((SELECT snapshot FROM runs WHERE run_id='failed'),'$.identity.runId','uncertain') WHERE run_id='uncertain'`);
+      // Closing a shown Run (including the anchor) cannot repeat it in history or hide an unseen close.
+      for (const after of [cursor, second]) {
+        const rest = await client.listRuns({ ...query, after, limit: 5 });
+        expect(rest.runs.map(row => row.runId)).toEqual(after === cursor ? ['held', 'old', 'failed'] : ['old', 'failed']);
+        expect(rest.nextAfter).toBeNull();
+      }
+      await changePolicy(f, policy => { policy.grants.find(grant => grant.id === 'run')!.resource.ids = ['held', 'old']; });
+      await expect(desktopRead('listRuns', { ...query, after: second })).resolves.toMatchObject({ ok: false, error: { code: 'RUN_LIST_CURSOR_STALE' } });
+      await writeFile(f.policy, saved);
+      db.exec("DROP INDEX runs_terminal; DROP INDEX runs_terminal_attention");
+      await expect(client.listRuns({ ...query, limit: 5 })).resolves.toMatchObject({ total: 4, workers: 'complete',
+        runs: [{ runId: 'held' }, { runId: 'old' }, { runId: 'uncertain' }, { runId: 'failed' }] });
     } finally { db.close(); }
     // The opened source is the company and ledger as resolved now, never the scope name alone: pointed at another ledger, the same scope
     // gets that ledger's snapshot (no id of the old one) and the old position is a gap. With no subscriber left, that source is closed and

@@ -1,3 +1,4 @@
+import { RUN_BLOCKER_CODES, RUN_STATES } from '#engine/core/runs/index.js';
 import { CodedError } from '#platform/index.js';
 import { persistedString, persistedInteger, agentTurnStreamEventSchema, effectCommandSchema, effectRecordSchema, effectTargetRefSchema, identitySchema, modelInvocationDeltaSchema, operationRefSchema, parseChatTurnCancellation, parseChatTurnCommand, parseChatTurnSteer, parseModelInvocationCancellationCommand, parseModelInvocationCommand, parseModelInvocationQuery, parseModelInvocationPurgeCommand, parsePermissionModeCommand, parsePermissionModeQuery, parseProviderSpendAccountQuery, parseProviderSpendAuditCommand, parseProviderSpendManagementCommand, parseScratchQuery, parseWorkspaceAttachmentRequest, parseWorkspaceFileQuery } from '#domain/index.js';
 import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema } from '#engine/core/effect/index.js';
@@ -83,10 +84,20 @@ export function isRuntimeServiceSecretOperation(operation: RuntimeServiceOperati
   return operation === 'setSecret' || operation === 'deleteSecret' || operation === 'switchSecretStore';
 }
 const runListFilter = z.enum(['all', 'attention']);
-const runListCursor = z.strictObject({ scopeId: identitySchema, filter: runListFilter, section: z.enum(['open', 'terminal']), runId: identitySchema }).readonly();
+const runListCursor = z.strictObject({ scopeId: identitySchema, filter: runListFilter, section: z.enum(['open', 'terminal']), runId: identitySchema, openSet: z.string().regex(/^[a-f0-9]{64}$/), tag: z.string().regex(/^[a-f0-9]{64}$/) }).readonly();
 export const runtimeRunListSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, filter: runListFilter,
   limit: persistedInteger().positive().max(Number.MAX_SAFE_INTEGER), after: runListCursor.nullable() })
   .refine(({ after, scopeId, filter }) => !after || (after.scopeId === scopeId && after.filter === filter)).readonly();
+const runListCount = persistedInteger().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const runListRow = z.strictObject({ runId: identitySchema, revision: runListCount, state: z.enum([...RUN_STATES, 'unknown']),
+  blocker: z.enum(RUN_BLOCKER_CODES).nullable(), unresolvedEffects: z.boolean(), attention: z.boolean() }).readonly();
+export const runtimeRunListResultSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, filter: runListFilter,
+  workers: z.enum(['complete', 'truncated', 'unavailable']), unreadable: z.strictObject({ runs: runListCount, approvals: runListCount, dispatches: runListCount }).readonly(),
+  runs: z.array(runListRow).readonly(), total: runListCount, truncated: z.boolean(), nextAfter: runListCursor.nullable() })
+  .refine(({ runs, total, filter, scopeId, truncated, nextAfter }) => total >= runs.length && new Set(runs.map(row => row.runId)).size === runs.length
+    && (filter !== 'attention' || runs.every(row => row.attention)) && truncated === !!nextAfter
+    && (!nextAfter || (total > runs.length && nextAfter.runId === runs.at(-1)?.runId && nextAfter.scopeId === scopeId && nextAfter.filter === filter))).readonly();
+export type RuntimeRunListQuery = z.infer<typeof runtimeRunListSchema>;
 export const runtimeOperationQuerySchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, scopeId: identitySchema, commandId: identitySchema }).readonly();
 export type RuntimeOperationQuery = z.infer<typeof runtimeOperationQuerySchema>;
 /** Wire shapes of the effect outcomes (settled v1 unchanged; approval-pending v2) and of an inspection; the client validates and correlates. */

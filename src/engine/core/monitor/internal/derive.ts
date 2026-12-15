@@ -153,6 +153,9 @@ function pendingBlocker(task: TaskReadiness, e: MonitorRunEvidence, conflicting:
 }
 /** One blocker per non-terminal Run (null when every task is terminal), chosen by `MONITOR_BLOCKER_PRECEDENCE`. */
 export function deriveRunBlocker(e: MonitorRunEvidence): MonitorBlocker | null {
+  return selectBlocker(e, false);
+}
+function selectBlocker(e: MonitorRunEvidence, scoped: boolean): MonitorBlocker | null {
   const snapshot = e.run.snapshot;
   if (snapshot.state.kind === 'terminal') return null;
   if (snapshot.state.kind === 'parked') return { ...blocker('parked', null, snapshot.state.since, snapshot.state.reason === 'quota-ask' ? 'quota-ask' : snapshot.state.reason === 'quota-exhausted' ? (snapshot.quotaWaits ?? []).some(wait => (snapshot.quotaWaits ?? []).filter(row => row.identity.taskId === wait.identity.taskId).length > wait.maxResumes) ? 'quota-retry-limit' : (snapshot.quotaWaits ?? []).some(wait => wait.resetBoundExceeded || wait.quota.resetsAtMs === null || wait.quota.resetsAtMs <= wait.since) ? 'quota-reset-unknown' : 'quota-exhausted' : snapshot.state.reason === 'environment-not-ready' ? MONITOR_ENVIRONMENT_DETAIL + snapshot.state.failureCode : snapshot.state.reason === 'operator-hold' && snapshot.state.holdSource === 'nervous' && snapshot.state.note ? snapshot.state.note : snapshot.state.failureCode ?? (snapshot.state.reason === 'dependency-failed' && snapshot.progress.some(task => task.notAcceptedReason === 'worker-stalled') ? 'TASK_STALL_RETRY_EXHAUSTED' : snapshot.state.reason)), ...(snapshot.state.reason === 'quota-ask' ? {} : { deadlineMs: snapshot.state.deadline }) };
@@ -167,6 +170,12 @@ export function deriveRunBlocker(e: MonitorRunEvidence): MonitorBlocker | null {
     else if (task.phase === 'active' || task.phase === 'evaluating') candidates.push(boundBlocker(task.taskId, task.phase, attempt, attempt ? e.workers.get(attempt.attemptId) : undefined, e));
     else if (task.phase === 'awaiting-decision') candidates.push({ ...blocker('awaiting-decision', task.taskId, task.decision!.since, task.decision!.reason), deadlineMs: task.decision!.deadline });
     else if (task.phase === 'pending') candidates.push(pendingBlocker(ready.get(task.taskId)!, e, conflicting));
+  }
+  // Without installation occupancy, a ready reservation may be held by the pool.
+  // Preserve higher-priority evidence, but do not claim either progress or a blockage.
+  if (scoped && !e.pool && candidates.some(value => value.detail === 'reservation-pending')
+    && candidates.every(value => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code) > MONITOR_BLOCKER_PRECEDENCE.indexOf('waiting-pool-slot'))) {
+    return blocker('unknown', null);
   }
   const rank = (value: MonitorBlocker) => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code);
   return candidates.reduce((best, value) => rank(value) < rank(best) ? value : best);
@@ -184,9 +193,10 @@ export function deriveRunState(e: MonitorRunEvidence, current: MonitorBlocker | 
   return STATE[current.code];
 }
 // A cancellation can outrank unresolved effects. Preserve the independent evidence even when the primary blocker changes.
-export function summarizeMonitorRun(e: MonitorRunEvidence) {
+export function summarizeMonitorRun(e: MonitorRunEvidence, { scoped = false } = {}) {
   const { identity, revision, progress, workerApprovalWaits } = e.run.snapshot;
-  const current = deriveRunBlocker(e), state = deriveRunState(e, current), blocker = current?.code ?? null;
+  const current = selectBlocker(e, scoped), blocker = current?.code ?? null;
+  const state = scoped && blocker === 'unknown' ? 'unknown' as const : deriveRunState(e, current);
   const unresolvedEffects = progress.some(task => task.unresolvedEffects || task.phase === 'reconciling');
   const attention = unresolvedEffects || state === 'blocked' || state === 'parked' || state === 'failed' || state === 'incomplete'
     || blocker === 'awaiting-approval' || progress.some(task => task.phase === 'awaiting-decision')

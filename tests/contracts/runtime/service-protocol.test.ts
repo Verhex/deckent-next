@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RuntimeServiceProtocolError, classifyRuntimeServiceOperation, isRuntimeServiceStreamingOperation, parseRuntimeServiceResponse, runtimeServiceOperationSchema,
+import { createRuntimeServiceClient, runtimeRunListResultSchema, RuntimeServiceProtocolError, classifyRuntimeServiceOperation, isRuntimeServiceStreamingOperation, parseRuntimeServiceResponse, runtimeServiceOperationSchema,
   runtimeServiceRequestSchema, runtimeServiceResponseSchema, runtimeServiceResultCapacity, runtimeServiceStreamFrameSchema, runtimeServiceEventFrameSchema,
   isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, RUNTIME_SERVICE_LIFECYCLE_VERSIONS, RUNTIME_SERVICE_SCHEMA_VERSION } from '../../../src/engine/core/runtime/index.js';
 import { CHAT_TURN_RESULT_NOTICES, chatTurnResultSchema, permissionModeViewSchema } from '#domain/index.js';
@@ -47,7 +47,7 @@ describe('runtime service protocol', () => {
     expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 30 }).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...request, delivery: undefined }).success).toBe(false);
   });
-  it('accepts exactly the current v34 operation allowlist', () => {
+  it('accepts exactly the current v34 operation allowlist', async () => {
     for (const operation of operations) expect(runtimeServiceOperationSchema.parse(operation)).toBe(operation);
     expect(() => runtimeServiceOperationSchema.parse('shutdown')).toThrow();
     expect(classifyRuntimeServiceOperation('invokeModel')).toBe('execution');
@@ -66,7 +66,17 @@ describe('runtime service protocol', () => {
     const request = { schemaVersion: 34, requestId: 'r', channel: 'desktop', operation: 'listRuns', input, delivery: { maxResultBytes: 1024 } };
     expect(runtimeServiceRequestSchema.parse(request)).toEqual(request);
     expect(classifyRuntimeServiceOperation('listRuns')).toBe('control');
-    const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'r' };
+    const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'r', openSet: 'a'.repeat(64), tag: 'b'.repeat(64) };
+    const row = { runId: 'r', revision: 0, state: 'parked', blocker: 'parked', unresolvedEffects: false, attention: true };
+    const page = { schemaVersion: 1, scopeId: 's', filter: 'attention', total: 2, runs: [row], truncated: true, nextAfter: cursor,
+      workers: 'truncated', unreadable: { runs: 0, approvals: 0, dispatches: 0 } };
+    expect(runtimeRunListResultSchema.parse(page)).toEqual(page);
+    for (const change of [{ total: 0 }, { nextAfter: null }, { workers: 'denied' }, { workers: undefined }, { runs: [row, row] },
+      { runs: [{ ...row, text: 'private' }] }, { runs: [{ ...row, attention: false }] }, { nextAfter: { ...cursor, runId: 'other' } }])
+      expect(runtimeRunListResultSchema.safeParse({ ...page, ...change }).success).toBe(false);
+    const client = createRuntimeServiceClient({ attempt: async () => page, readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
+    for (const scopeId of ['s', 'other']) await expect(client.listRuns({ schemaVersion: 1, scopeId, filter: 'all', limit: 1, after: null }))
+      .rejects.toMatchObject({ code: 'RUNTIME_SERVICE_TRANSPORT' });
     for (const change of [{ actor: 'caller' }, { limit: 0 }, { limit: 1.5 }, { filter: 'all-companies' }, { after: -1 },
       { after: { ...cursor, scopeId: 'other' } }, { after: { ...cursor, filter: 'all' } }, { after: { ...cursor, rowid: 2 } }])
       expect(runtimeServiceRequestSchema.safeParse({ ...request, input: { ...input, ...change } }).success).toBe(false);

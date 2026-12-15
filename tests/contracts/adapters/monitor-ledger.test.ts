@@ -127,13 +127,38 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
   });
   it('is version-aware: an older ledger reads without newer tables, an unknown version is a diagnostic, a missing file is never created', async () => {
     const f = await fixture(); f.store.close();
-    const page = (checkBudget = () => {}) => readMonitorRunPage(f.path, options, { scopeId: 's', filter: 'attention', after: null, limit: 2,
-      batchSize: 1, checkBudget, access: { allowByDefault: true, exceptions: [] }, approvals: false, workers: [], waits: () => [], observedAt: 7000 });
+    const page = (checkBudget = () => {}, filter: 'all' | 'attention' = 'attention', limit = 2) => readMonitorRunPage(f.path, options, { scopeId: 's', filter, after: null, limit,
+      batchSize: 1, checkBudget, access: { allowByDefault: true, exceptions: [] }, approvals: true, workers: [], workerStatus: 'truncated', waits: () => [], observedAt: 7000 });
     const before = await files(f.path);
-    expect(await page()).toMatchObject({ total: 2, truncated: false, runs: [{ runId: 'r3' }, { runId: 'r1', blocker: 'unknown' }] });
+    expect(await page()).toMatchObject({ workers: 'truncated', total: 1, truncated: false, runs: [{ runId: 'r3' }] });
+    expect(await page(undefined, 'all')).toMatchObject({ total: 2, runs: [{ runId: 'r3' }, { runId: 'r1', state: 'unknown', blocker: 'unknown', attention: false }] });
     await expect(page(() => { throw new Error('budget'); })).rejects.toThrow('budget');
     expect(await files(f.path)).toEqual(before);
-    const writer = new DatabaseSync(f.path); writer.exec(DOWNGRADE_TO_V43_LEDGER_SQL); writer.close();
+    const writer = new DatabaseSync(f.path);
+    try {
+      // Warm decoder, same revision. Off-page damage must still affect the count.
+      const policy = writer.prepare("SELECT policy FROM runs WHERE run_id='r1'").get()!.policy!;
+      writer.exec("UPDATE runs SET policy='{}' WHERE run_id='r1'");
+      expect(await page(undefined, 'all', 1)).toMatchObject({ total: 1, unreadable: { runs: 1 }, truncated: false });
+      writer.prepare("UPDATE runs SET policy=? WHERE run_id='r1'").run(policy);
+      expect(await page(undefined, 'all', 1)).toMatchObject({ total: 2, unreadable: { runs: 0 }, truncated: true });
+      for (const [damage, unreadable, total] of [
+        [`UPDATE runs SET snapshot='{}' WHERE run_id='r1'`, { runs: 1 }, 1],
+        [`UPDATE runs SET snapshot='{' WHERE run_id='r1'`, { runs: 1 }, 1],
+        [`UPDATE dispatches SET record='{}' WHERE attempt_id='r1-a'`, { dispatches: 1 }, 1],
+        [`INSERT INTO approvals VALUES('s','broken','task','r1','a','digest',1,'{}',1)`, { approvals: 1 }, 2],
+      ] as const) {
+        const saved = writer.prepare("SELECT snapshot FROM runs WHERE run_id='r1'").get()!;
+        const record = writer.prepare("SELECT record FROM dispatches WHERE attempt_id='r1-a'").get()!;
+        writer.exec(damage);
+        expect(await page(undefined, 'all', 1)).toMatchObject({ total, unreadable });
+        expect(await page(undefined, 'all')).toMatchObject({ total, unreadable });
+        writer.prepare("UPDATE runs SET snapshot=? WHERE run_id='r1'").run(saved.snapshot!);
+        writer.prepare("UPDATE dispatches SET record=? WHERE attempt_id='r1-a'").run(record.record!);
+        writer.exec("DELETE FROM approvals WHERE approval_id='broken'");
+      }
+      writer.exec(DOWNGRADE_TO_V43_LEDGER_SQL);
+    } finally { writer.close(); }
     await expect(page()).rejects.toMatchObject({ code: 'ATTEMPT_STORE_VERSION' });
     const older = await read(f.path);
     expect(older.ledgerVersion).toBe(43); expect(older.diagnostics).toEqual([`info:ledger-version-older:${43}`]);

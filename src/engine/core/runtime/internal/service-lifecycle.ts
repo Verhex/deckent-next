@@ -37,6 +37,8 @@ export class RuntimeServiceLifecycle {
     } catch { throw new RuntimeServiceLifecycleError('RUNTIME_SERVICE_OPTIONS'); }
     if (typeof stopRecovery !== 'function' || !deadline || typeof deadline.wait !== 'function') throw new RuntimeServiceLifecycleError('RUNTIME_SERVICE_OPTIONS');
   }
+  /** A cooperative reader can leave room for other admitted requests. This never reserves or grants a slot. */
+  get hasConcurrentRequests(): boolean { return this.requests > 1; }
   private fits(workClass: RuntimeServiceWorkClass): boolean {
     return this.requests < this.maxConcurrentRequests && (workClass !== 'execution' || this.executions < this.maxConcurrentExecutions);
   }

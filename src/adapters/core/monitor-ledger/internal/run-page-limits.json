@@ -1,0 +1,6 @@
+{
+  "busySliceMs": 1,
+  "maxStoredCodeUnits": 67108864,
+  "maxCachedRows": 65536,
+  "maxCursorIds": 262144
+}

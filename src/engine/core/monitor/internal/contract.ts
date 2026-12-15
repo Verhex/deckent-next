@@ -1,5 +1,5 @@
 import { persistedString } from '#platform/index.js';
-import type { TaskBrief, ResultBrief } from '#engine/core/runs/index.js';
+import { RUN_BLOCKER_CODES, RUN_STATES, type TaskBrief, type ResultBrief } from '#engine/core/runs/index.js';
 import type { HandoffReceiptView } from '#engine/core/handoff-observation/index.js';
 import type { AcceptanceView, TaskGraphSummary, WorkerEventSummary, WorkerFinalReportResult, TaskNotAcceptedReason } from '#domain/index.js';
 import type { ContainerEvidence } from '#engine/core/supervisor/index.js';
@@ -23,11 +23,8 @@ export interface MonitorService {
   readonly state: 'running' | 'stopped' | 'unknown'; readonly instanceId: string | null; readonly processId: number | null;
   readonly build: MonitorBuild | null;
 }
-/** Why a non-terminal Run is not progressing; `none` only when it is progressing normally. */
-export const MONITOR_BLOCKER_CODES = Object.freeze(['parked', 'awaiting-decision', 'none', 'waiting-resource-slot', 'waiting-pool-slot', 'waiting-execution-slot', 'pool-held', 'waiting-dependency',
-  'waiting-scope-conflict', 'awaiting-approval', 'worker-running', 'worker-silent', 'worker-stale-heartbeat', 'worker-exited-unevaluated', 'evaluation-not-ready',
-  'evaluation-unknown', 'unresolved-effect', 'cancellation-pending', 'not-admitted', 'unknown'] as const);
-export type MonitorBlockerCode = (typeof MONITOR_BLOCKER_CODES)[number];
+export { RUN_BLOCKER_CODES as MONITOR_BLOCKER_CODES } from '#engine/core/runs/index.js';
+export type MonitorBlockerCode = (typeof RUN_BLOCKER_CODES)[number];
 export interface MonitorBlocker {
   readonly pool?: import('#engine/core/runs/index.js').PoolWait;
   readonly code: MonitorBlockerCode; readonly taskId: string | null;
@@ -76,7 +73,7 @@ export interface MonitorTask {
   /** S6: hits the operator's `execution.secretGate` lists lifted for the last attempt (path, rule, lifting entry; never a value). */
   readonly configExclusions?: { readonly count: number; readonly entries: readonly import('#engine/core/workspaces/index.js').WorkerTreeExclusion[] };
 }
-export type MonitorRunState = 'progressing' | 'waiting' | 'blocked' | 'accepted' | 'failed' | 'cancelled' | 'parked' | 'incomplete';
+export type MonitorRunState = (typeof RUN_STATES)[number];
 export interface MonitorRun {
   readonly observation?: import('#engine/core/runs/index.js').RunObservation;
   readonly costReport?: import('#domain/index.js').WorkCostReport;

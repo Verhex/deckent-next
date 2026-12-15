@@ -99,9 +99,12 @@ it('reserves a bounded execution lane while admitting control until the total ca
   const lifecycle = new RuntimeServiceLifecycle({ maxConcurrentRequests: 2, maxConcurrentExecutions: 1 }, () => {}, timer.value);
   const running = lifecycle.admit(() => execution.promise, 'execution');
   expect(() => lifecycle.admit(() => undefined, 'execution')).toThrow('RUNTIME_SERVICE_BUSY');
+  expect(lifecycle.hasConcurrentRequests).toBe(false);
   const cancellation = lifecycle.admit(() => control.promise, 'control');
+  expect(lifecycle.hasConcurrentRequests).toBe(true);
   expect(() => lifecycle.admit(() => undefined, 'control')).toThrow('RUNTIME_SERVICE_BUSY');
   execution.resolve(); control.resolve(); await Promise.all([running, cancellation]);
+  expect(lifecycle.hasConcurrentRequests).toBe(false);
   await expect(lifecycle.admit(() => { throw new Error('released'); }, 'execution')).rejects.toThrow('released');
 });
 

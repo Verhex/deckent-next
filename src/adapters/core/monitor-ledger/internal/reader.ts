@@ -191,12 +191,14 @@ export function readPastFailureLogs(path: string, busyTimeoutMs: number, identit
   }, { mode: 'read' }); } finally { db.close(); }
 }
 
+export class CorruptDispatch extends Error {}
 // Past bindings need only their own dispatch and delivery. Never load worker content or evaluation records for this summary.
 function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptIdentity, deliveryLimit: number) {
   const { scopeId, attemptId } = identity;
   const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId);
-  const record = row ? dispatchRecordSchema.parse(json(row.record)) : null;
-  if (record && !sameAttemptIdentity(record.request.identity, identity)) throw new Error();
+  const parsed = row ? dispatchRecordSchema.safeParse(json(row.record)) : null;
+  if (parsed && (!parsed.success || !sameAttemptIdentity(parsed.data.request.identity, identity))) throw new CorruptDispatch();
+  const record = parsed?.data ?? null;
   let delivery: MonitorLedgerAttempt['delivery'] = null;
   if (deliveryLimit && record?.cancellation && version >= CANCELLATION_DELIVERY_LEDGER_VERSION) {
     const saved = db.prepare('SELECT record FROM cancellation_deliveries WHERE scope_id=? AND attempt_id=? AND octet_length(record)<=?').get(scopeId, attemptId, LEDGER_INSPECTION_LIMITS.maxDeliveryRecordBytes);

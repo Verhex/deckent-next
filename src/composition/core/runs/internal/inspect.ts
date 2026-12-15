@@ -16,20 +16,30 @@ async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['
 type Page = Parameters<typeof readMonitorRunPage>[2];
 /** Same principal, scope context and inspect decisions as a single Run. Resolve ids before counting or reading snapshots. */
 export async function listConfiguredRuns(projectRoot: string, input: unknown, options: ConfigLoadOptions,
-  observe: (context: ScopeContext, scopeId: string) => Promise<Pick<Page, 'workers' | 'waits' | 'approvals'>>) {
+  observe: (context: ScopeContext, scopeId: string) => Promise<Pick<Page, 'workers' | 'waits' | 'approvals' | 'workerStatus'>>, connected: () => boolean, contended: () => boolean) {
   const query = runtimeRunListSchema.parse(input), clock = new SystemTrustedClock(), started = clock.sample();
   const context = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'read');
   const { document, config } = context;
   const principal = await authenticate(verifiedPrincipal(context.principal), undefined, query.scopeId);
   const access = await new RunPolicyAuthorization({ async load() { return document; } }).inspectionSet(query.scopeId, principal);
-  if (query.limit > config.inspection.maxPageSize) throw ErrorRegistry.createError('DISPATCH_INVENTORY_LIMIT');
+  if (query.limit > config.inspection.maxPageSize) throw ErrorRegistry.createError('RUN_LIST_LIMIT');
   const checkBudget = () => {
-    if (clock.sample().monotonicMs - started.monotonicMs >= config.service.responseTimeoutMs) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+    if (!connected() || clock.sample().monotonicMs - started.monotonicMs >= config.service.responseTimeoutMs) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   };
+  checkBudget();
   const observation = await observe(context, query.scopeId);
   checkBudget();
+  // Allow other requests to progress without making a long execution starve this scan.
+  // A read spends at most one admission-wait window in single-row mode.
+  let until: number | undefined;
+  const giveWay = () => {
+    if (!contended()) return false;
+    const now = clock.sample().monotonicMs;
+    until ??= now + config.service.admissionWaitMs;
+    return now < until;
+  };
   return readMonitorRunPage(await context.path(), config.storage.sqlite,
-    { ...query, ...observation, access, checkBudget, batchSize: config.inspection.maxPageSize, observedAt: clock.sample().wallMs });
+    { ...query, ...observation, access, checkBudget, giveWay, batchSize: config.inspection.maxPageSize, observedAt: clock.sample().wallMs });
 }
 export async function inspectConfiguredRun(projectRoot: string, input: RunQuery, options: ConfigLoadOptions = {}, forControl = false) {
   return (await readConfiguredRun(projectRoot, input, options, undefined, forControl)).result;
