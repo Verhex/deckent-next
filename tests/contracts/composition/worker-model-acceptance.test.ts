@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
@@ -78,11 +79,11 @@ async function fixture(kind: 'claude' | 'codex' = 'claude', retainOutput = true)
   // their sealed session events. Such a Run is the Codex admission with its ledger row edited to the Claude shape (as launch-refusal K12 does).
   await createRun(project, { schemaVersion: 1, commandId: 'create', scopeId: 's', runId: 'r', graph: kind === 'claude' ? { ...graph, tasks: [{ ...graph.tasks[0]!, kind: 'codex' }] } : graph }, options);
   if (kind === 'claude') {
-    const db = new DatabaseSync(opened.path);
+    const db = openLedgerDatabase(opened.path);
     try {
       const snapshot = JSON.parse((db.prepare("SELECT snapshot FROM runs WHERE scope_id='s' AND run_id='r'").get() as { snapshot: string }).snapshot);
       snapshot.graph.tasks[0].kind = 'claude'; snapshot.execution.tasks[0].profile = claude;
-      db.prepare("UPDATE runs SET snapshot=? WHERE scope_id='s' AND run_id='r'").run(JSON.stringify(snapshot));
+      db.prepare("UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id='s' AND run_id='r'").run(JSON.stringify(snapshot));
     } finally { db.close(); }
   }
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: opened.layout.revision };

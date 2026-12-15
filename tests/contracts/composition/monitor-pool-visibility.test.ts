@@ -1,8 +1,8 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { inspectMonitor } from '#composition/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -105,8 +105,8 @@ describe('monitor pool visibility (M-VIS)', () => {
 
   it('negative: the reader does not read hidden pools or other scopes — their corrupt rows are never seen, while the admin read reports them', async () => {
     const f = await install();
-    const writer = new DatabaseSync(f.ledger);
-    writer.exec(`UPDATE runs SET snapshot='{"broken":true}' WHERE run_id='r-other'; UPDATE execution_pools SET policy='{"broken":true}' WHERE pool_id='${SECRET}'`); writer.close();
+    const writer = openLedgerDatabase(f.ledger);
+    writer.exec(`UPDATE runs SET list_v1=NULL,snapshot='{"broken":true}' WHERE run_id='r-other'; UPDATE execution_pools SET policy='{"broken":true}' WHERE pool_id='${SECRET}'`); writer.close();
     const viewer = await f.viewer([SEEN]);
     expect(viewer.diagnostics.filter(code => !code.startsWith('info:'))).toEqual(['scopes-denied:1']);
     expect(JSON.stringify(viewer)).not.toContain(SECRET);

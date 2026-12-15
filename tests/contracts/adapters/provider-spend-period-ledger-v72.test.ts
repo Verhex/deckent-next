@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engine/index.js';
-import { openSqliteLedger, migrateLedger, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, PROVIDER_SPEND_PERIOD_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, PROVIDER_SPEND_PERIOD_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V74_LEDGER_SQL, DOWNGRADE_TO_V70_LEDGER_SQL, DOWNGRADE_TO_V71_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -31,7 +31,7 @@ async function v71() {
 }
 
 it('pins the step: v72 is the budget periods and the current ledger', () => {
-  expect(PROVIDER_SPEND_PERIOD_LEDGER_VERSION).toBe(72); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
+  expect(PROVIDER_SPEND_PERIOD_LEDGER_VERSION).toBe(72); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
 });
 it('backs up a v71 ledger before the upgrade; the backup keeps the period-less record; this build refuses the v71 ledger without the upgrade', async () => {
   const f = await v71();

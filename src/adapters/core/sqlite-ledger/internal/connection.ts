@@ -1,3 +1,4 @@
+import { registerRunListWriter } from './run-list.js';
 import type { DatabaseSync, DatabaseSyncOptions } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
@@ -55,7 +56,9 @@ export function openLedgerStore(path: string, options: SqliteLedgerOptions, mode
 export function openLedgerDatabase(path: ConstructorParameters<typeof DatabaseSync>[0], options: DatabaseSyncOptions = {}): DatabaseSync {
   assertSqliteEngineSupported(process.versions.sqlite);
   const { DatabaseSync: NativeDatabase } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-  return new NativeDatabase(path, options);
+  const db = new NativeDatabase(path, options);
+  if (!options.readOnly) registerRunListWriter(db);
+  return db;
 }
 /** Kept for the store units that SQL-M has not yet moved to `openLedgerStore`. */
 export const openSqliteLedger = (path: string, options: SqliteLedgerOptions, migration: 'allow' | 'forbid' = 'allow', profiles?: SupervisorProfileValidator,

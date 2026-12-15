@@ -44,7 +44,7 @@ export function settleAttemptCancellation(db: DatabaseSync, identityInput: unkno
   const attempt = readAttempt(db, identity);
   const result = settleBoundAttempt(run, attempt, dispatchOf(dispatch), timing);
   if (result.run !== run) {
-    const written = db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+    const written = db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
       .run(result.run.revision, JSON.stringify(result.run), run.identity.scopeId, run.identity.runId, run.revision);
     if (written.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
   }

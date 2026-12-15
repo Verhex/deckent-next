@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, AGENT_CATALOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, AGENT_CATALOG_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V63_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -25,7 +25,7 @@ async function v63() {
 
 describe('ledger v64 agent/skill catalog migration', () => {
   it('pins the step: v64 is the agent catalog and the current ledger', () => {
-    expect(AGENT_CATALOG_LEDGER_VERSION).toBe(64); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
+    expect(AGENT_CATALOG_LEDGER_VERSION).toBe(64); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
   });
   it('backs up a v63 ledger with no rows and adds only the empty catalog tables', async () => {
     const f = await v63();

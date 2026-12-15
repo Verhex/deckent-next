@@ -23,7 +23,7 @@ async function fixture() {
     grant: { generation: 1, grantedAt: 1, principal: { id: 'actor', issuer: 'test', subject: 'author' } },
     terminal: { handle: 'handle', exitCode: 0, interrupted: false },
     output: { schemaVersion: 1, scopeId: identity.scopeId, digest: 'a'.repeat(64), byteLength: 10 } });
-  db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(identity.scopeId, identity.runId, run.revision, JSON.stringify(run), '{}');
+  db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run(identity.scopeId, identity.runId, run.revision, JSON.stringify(run), '{}');
   db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run(identity.scopeId, identity.attemptId, attempt.revision, JSON.stringify(attempt));
   db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run(identity.scopeId, identity.attemptId, JSON.stringify(dispatch));
   const journal = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' }, { now: () => 100, timeoutMs: 1000 }, 'forbid');
@@ -102,7 +102,7 @@ it('a Run incomplete observation is recorded by its lifecycle producer and repla
     const parked = { ...f.run, graph: extraGraph, execution: execution(extraGraph),
       state: { kind: 'parked', reason: 'operator-hold', note: 'fixture hold', since: 1, deadline: 1000 },
       progress: [{ ...f.run.progress[0]!, phase: 'accepted' }, { taskId: 'unfinished', phase: 'pending', unresolvedEffects: false, eligibility: { kind: 'immediate' } }] };
-    f.db.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify(parked));
+    f.db.prepare('UPDATE runs SET list_v1=NULL,snapshot=?').run(JSON.stringify(parked));
     const command = { schemaVersion: 1 as const, commandId: 'close-run', scopeId: identity.scopeId, runId: identity.runId, expectedRevision: f.run.revision,
       action: 'close' as const, actor: { ...f.input.actor, assurance: 'os-user' as const }, now: 200, timeoutMs: 1000 };
     // MCP-AI-AKTOR: close is a human step; the journal commits it only with its atomic audit writer (the application supplies it).

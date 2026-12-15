@@ -1,5 +1,5 @@
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { downgradeRunEligibilityFixtures } from '../support/legacy-run-eligibility.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -68,13 +68,13 @@ it('rejects missing or foreign Runs and a conflicting source identity', async ()
 });
 
 it.each(['record', 'run-revision', 'run-execution'] as const)('fails closed for corrupt persisted %s', async kind => {
-  const f = await fixture(); await f.store.resolveRunWorkspaceCustody(candidate()); const db = new DatabaseSync(f.path);
+  const f = await fixture(); await f.store.resolveRunWorkspaceCustody(candidate()); const db = openLedgerDatabase(f.path);
   try {
     if (kind === 'record') db.exec("UPDATE run_workspace_custody SET record='{}'");
-    if (kind === 'run-revision') db.exec('UPDATE runs SET revision=99');
+    if (kind === 'run-revision') db.exec('UPDATE runs SET list_v1=NULL,revision=99');
     if (kind === 'run-execution') {
       const row = db.prepare("SELECT snapshot FROM runs WHERE scope_id='s' AND run_id='r'").get()!; const snapshot = JSON.parse(String(row.snapshot));
-      snapshot.execution.criteria[0].fingerprint = '0'.repeat(64); db.prepare("UPDATE runs SET snapshot=? WHERE scope_id='s' AND run_id='r'").run(JSON.stringify(snapshot));
+      snapshot.execution.criteria[0].fingerprint = '0'.repeat(64); db.prepare("UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id='s' AND run_id='r'").run(JSON.stringify(snapshot));
     }
   } finally { db.close(); }
   await expect(f.store.loadRunWorkspaceCustody('s', 'r')).rejects.toMatchObject({ code: 'RUN_WORKSPACE_CUSTODY_CORRUPT' });
@@ -88,7 +88,7 @@ it('rolls back a failed first insert without creating custody', async () => {
 });
 
 it('migrates schema eight by adding an empty custody table without inventing records', async () => {
-  const f = await fixture(); f.store.close(); stores.splice(stores.indexOf(f.store), 1); const db = new DatabaseSync(f.path);
+  const f = await fixture(); f.store.close(); stores.splice(stores.indexOf(f.store), 1); const db = openLedgerDatabase(f.path);
   downgradeRunEligibilityFixtures(db);
   db.exec(`${DOWNGRADE_TO_V51_LEDGER_SQL} DROP INDEX acceptance_metrics_attempt; DROP TABLE acceptance_metrics; DROP INDEX IF EXISTS model_invocation_spend_unreconciled_holds; DROP TABLE IF EXISTS provider_spend_management; DROP TABLE provider_spend_audits; DROP TABLE model_invocation_spend_reservations; DROP TABLE provider_spend_accounts; DROP TABLE model_invocation_allocation_checkpoints; DROP INDEX model_invocations_allocation_identity; DROP TABLE model_invocation_cancellations; DROP TABLE model_invocation_controls; DROP INDEX model_invocations_allocation_state; DROP TABLE model_invocation_contents; DROP TABLE model_invocation_content_purges; DROP TABLE model_invocations; DROP TABLE model_invocation_allocations; DROP TABLE model_activation_receipts; DROP TABLE model_activations; DROP TABLE installation_ownership; DROP TABLE service_shutdown_commands; DROP TABLE service_shutdown_outcomes; DROP TABLE run_workspace_custody; DROP TABLE IF EXISTS run_execution_intents; DROP TABLE IF EXISTS task_evaluation_observations; DROP TABLE IF EXISTS workspace_integrations; DROP TABLE IF EXISTS workspace_deliveries; DROP TABLE IF EXISTS workspace_adoptions; DROP TABLE IF EXISTS effect_intents; DROP TABLE IF EXISTS agent_turn_tool_calls; DROP TABLE IF EXISTS agent_turns; DROP TABLE IF EXISTS worker_event_logs; DROP TABLE IF EXISTS approval_outbox; DROP TABLE IF EXISTS approval_receipts; DROP TABLE IF EXISTS approvals; PRAGMA user_version=8`); db.close();
   const migrated = await openSqliteAttemptStore(f.path, options, { now: Date.now, timeoutMs: 86400000 }); stores.push(migrated);

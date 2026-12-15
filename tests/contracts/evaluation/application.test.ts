@@ -1,6 +1,6 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { describe, afterEach, expect, it } from 'vitest';
 import { FileArtifactStore, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
@@ -199,7 +199,7 @@ it('parks a migrated historical unknown without spending another evaluation revi
     { async evaluate() { return 'unknown' as const; } }, f.artifacts, { maxEvidenceItems: 2, maxTotalBytes: 4096 }, { now: () => 100, timeoutMs: 1000 });
   const original = await evaluator.execute(command);
   const oldProgress = original.snapshot.progress.map(task => { return { ...task, decision: undefined, phase: 'evaluating' }; });
-  const db = new DatabaseSync(f.path); db.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify({ ...original.snapshot, state: { kind: 'running' }, progress: oldProgress })); db.close();
+  const db = openLedgerDatabase(f.path); db.prepare('UPDATE runs SET list_v1=NULL,snapshot=?').run(JSON.stringify({ ...original.snapshot, state: { kind: 'running' }, progress: oldProgress })); db.close();
   const app = new RunLifecycleApplication(f.store, { async verify() { return principal; } }, { async authorize() {} }, f.authorization,
     () => { throw new Error('unexpected decision audit'); }, () => 100, 1000, 'policy');
   const parked = await app.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' });

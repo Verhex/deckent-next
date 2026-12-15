@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteAttemptStore, readMonitorRunPage, readMonitorLedger, type SqliteAttemptStore } from '#adapters/index.js';
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, CURRENT_LEDGER_VERSION, openSqliteLedger, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { AuditApplication, ExecutionPoolHoldApplication, PoolControlPolicyAuthorization, projectResultBrief, resultBriefSchema } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
-import { DOWNGRADE_TO_V43_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { DOWNGRADE_TO_V43_LEDGER_SQL, DOWNGRADE_TO_V79_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 // MONITOR-DATA: the monitor's ledger reader on real ledgers written by the product store (no synthetic Run snapshots).
 const roots: string[] = [], stores: SqliteAttemptStore[] = [];
@@ -75,6 +75,47 @@ async function assertDeliveryModes(path: string, commit: string) {
   expect(current.runs.find(run => run.snapshot.identity.runId === 'r3')!.delivery).not.toHaveProperty('application');
 }
 
+async function assertListMigration() {
+  const f = await fixture(); f.store.close();
+  const db = openSqliteLedger(f.path, options);
+  const change = "snapshot=json_set(snapshot,'$.identity.layoutRevision','changed') WHERE run_id='r2'";
+  try {
+    expect(() => db.exec('UPDATE runs SET ' + change)).toThrow('RUN_LIST_REWRITE');
+    expect(() => db.exec('UPDATE runs SET revision=42')).toThrow('RUN_LIST_REWRITE');
+    expect(() => db.exec("UPDATE runs SET list_v1='forged'")).toThrow('RUN_LIST_REWRITE');
+    const stamp = () => db.prepare("SELECT list_v1 FROM runs WHERE run_id='r2'").get()!.list_v1;
+    const before = stamp();
+    db.exec('BEGIN IMMEDIATE; UPDATE runs SET list_v1=NULL,' + change);
+    expect(stamp()).not.toBe(before);
+    db.exec('ROLLBACK'); expect(stamp()).toBe(before);
+    db.exec(DOWNGRADE_TO_V79_LEDGER_SQL);
+    db.exec("UPDATE runs SET snapshot='{}' WHERE run_id='r1'; CREATE INDEX runs_list ON runs(run_id)");
+  } finally { db.close(); }
+  const upgrade = (day: number) => upgradeExistingLedger(f.path, options, f.root, new Date(Date.UTC(2026, 11, day)))!;
+  expect(() => upgrade(14)).toThrow('ATTEMPT_STORE_VERSION');
+  const previous = new DatabaseSync(f.path);
+  try {
+    expect(previous.prepare('PRAGMA user_version').get()?.user_version).toBe(79);
+    expect(previous.prepare('PRAGMA table_info(runs)').all()).toHaveLength(5);
+    previous.exec('DROP INDEX runs_list');
+  } finally { previous.close(); }
+  const result = upgrade(15);
+  expect(result).toMatchObject({ from: 79, to: 80 });
+  const backup = new DatabaseSync(result.backupPath, { readOnly: true });
+  try {
+    expect(backup.prepare('PRAGMA user_version').get()?.user_version).toBe(79);
+    expect(backup.prepare('SELECT count(*) AS n FROM runs').get()?.n).toBe(3);
+  } finally { backup.close(); }
+  const current = new DatabaseSync(f.path);
+  try {
+    expect(current.prepare('SELECT count(*) AS n FROM runs WHERE list_order=rowid AND list_v1 IS NOT NULL').get()?.n).toBe(3);
+    expect(() => current.exec('UPDATE runs SET list_v1=NULL,' + change)).toThrow(/deckent_run_list/);
+  } finally { current.close(); }
+  const page = await readMonitorRunPage(f.path, options, { scopeId: 's', filter: 'all', limit: 1, after: null, batchSize: 1,
+    checkBudget() {}, access: { allowByDefault: true, exceptions: [] }, approvals: true, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [] });
+  expect(page).toMatchObject({ total: 1, unreadable: { runs: 1 }, runs: [{ runId: 'r3' }] });
+}
+
 describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
   it('reads every scope, never-dispatched Runs, attempts, evaluations, pools and holds with ledger-proven times, without changing the ledger', async () => {
     const f = await fixture();
@@ -113,8 +154,8 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
   });
   it('orders open Runs first, bounds the set with a typed diagnostic and reports corrupt records without failing the read', async () => {
     const f = await fixture(); f.store.close();
-    const writer = new DatabaseSync(f.path);
-    writer.exec(`UPDATE runs SET snapshot='{"broken":true}' WHERE run_id='r2'`); writer.close();
+    const writer = openLedgerDatabase(f.path);
+    writer.exec(`UPDATE runs SET list_v1=NULL,snapshot='{"broken":true}' WHERE run_id='r2'`); writer.close();
     // With no writer open the WAL is checkpointed away; the reader leaves the ledger file byte- and mtime-identical (an empty WAL may appear).
     const closed = await files(f.path); expect(closed[1]).toEqual({ suffix: '-wal', missing: true });
     const bounded = await read(f.path, 1);
@@ -125,11 +166,12 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
     const all = await read(f.path);
     expect(all.runs.map(run => run.snapshot.identity.runId).sort()).toEqual(['r1', 'r3']); expect(all.diagnostics).toEqual(['run-corrupt:s2/r2', 'pool-occupancy-corrupt:p']);
 
+    await assertListMigration();
     // Identical unbound bodies may have different admission evidence, even between batches.
     const repeated = await fixture();
     for (const id of ['r5', 'r6', 'r7"λ']) await repeated.create('s2', id, ['only'], 4000);
     repeated.store.close();
-    const db = new DatabaseSync(repeated.path);
+    const db = openLedgerDatabase(repeated.path);
     const page = (filter: 'all' | 'attention', exceptions: string[] = []) => readMonitorRunPage(repeated.path, options, {
       filter, scopeId: 's2', limit: 4, after: null, batchSize: 1, checkBudget() {}, access: { allowByDefault: true, exceptions },
       approvals: true, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [],
@@ -141,9 +183,9 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
       db.exec("DELETE FROM run_execution_intents WHERE run_id='r6'");
       expect(await page('attention')).toMatchObject({ total: 4, unreadable: { runs: 0 } });
       // Matching body and revision cannot validate a malformed key, a hidden id or a changed policy.
-      db.exec(`UPDATE runs SET run_id=' r5',snapshot=replace(snapshot,'"r5"','" r5"') WHERE run_id='r5';
-        UPDATE runs SET policy='{}' WHERE run_id='r6';
-        UPDATE runs SET snapshot=replace(snapshot,'"runId":"r2"','"runId":"r2","runId":"other"') WHERE run_id='r2'`);
+      db.exec(`UPDATE runs SET list_v1=NULL,run_id=' r5',snapshot=replace(snapshot,'"r5"','" r5"') WHERE run_id='r5';
+        UPDATE runs SET list_v1=NULL,policy='{}' WHERE run_id='r6';
+        UPDATE runs SET list_v1=NULL,snapshot=replace(snapshot,'"runId":"r2"','"runId":"r2","runId":"other"') WHERE run_id='r2'`);
       expect(await page('all')).toMatchObject({ total: 1, unreadable: { runs: 3 }, runs: [{ runId: 'r7"λ' }] });
       expect(await page('attention', ['r6'])).toMatchObject({ total: 1, unreadable: { runs: 2 } });
     } finally { db.close(); }
@@ -157,17 +199,17 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
     expect(await page(undefined, 'all')).toMatchObject({ total: 2, runs: [{ runId: 'r3' }, { runId: 'r1', state: 'unknown', blocker: 'unknown', attention: false }] });
     await expect(page(() => { throw new Error('budget'); })).rejects.toThrow('budget');
     expect(await files(f.path)).toEqual(before);
-    const writer = new DatabaseSync(f.path);
+    const writer = openLedgerDatabase(f.path);
     try {
       // Warm decoder, same revision. Off-page damage must still affect the count.
       const policy = writer.prepare("SELECT policy FROM runs WHERE run_id='r1'").get()!.policy!;
-      writer.exec("UPDATE runs SET policy='{}' WHERE run_id='r1'");
+      writer.exec("UPDATE runs SET list_v1=NULL,policy='{}' WHERE run_id='r1'");
       expect(await page(undefined, 'all', 1)).toMatchObject({ total: 1, unreadable: { runs: 1 }, truncated: false });
-      writer.prepare("UPDATE runs SET policy=? WHERE run_id='r1'").run(policy);
+      writer.prepare("UPDATE runs SET list_v1=NULL,policy=? WHERE run_id='r1'").run(policy);
       expect(await page(undefined, 'all', 1)).toMatchObject({ total: 2, unreadable: { runs: 0 }, truncated: true });
       for (const [damage, unreadable, total] of [
-        [`UPDATE runs SET snapshot='{}' WHERE run_id='r1'`, { runs: 1 }, 1],
-        [`UPDATE runs SET snapshot='{' WHERE run_id='r1'`, { runs: 1 }, 1],
+        [`UPDATE runs SET list_v1=NULL,snapshot='{}' WHERE run_id='r1'`, { runs: 1 }, 1],
+        [`UPDATE runs SET list_v1=NULL,snapshot='{' WHERE run_id='r1'`, { runs: 1 }, 1],
         [`UPDATE dispatches SET record='{}' WHERE attempt_id='r1-a'`, { dispatches: 1 }, 1],
         [`INSERT INTO approvals VALUES('s','broken','task','r1','a','digest',1,'{}',1)`, { approvals: 1 }, 2],
       ] as const) {
@@ -176,7 +218,7 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
         writer.exec(damage);
         expect(await page(undefined, 'all', 1)).toMatchObject({ total, unreadable });
         expect(await page(undefined, 'all')).toMatchObject({ total, unreadable });
-        writer.prepare("UPDATE runs SET snapshot=? WHERE run_id='r1'").run(saved.snapshot!);
+        writer.prepare("UPDATE runs SET list_v1=NULL,snapshot=? WHERE run_id='r1'").run(saved.snapshot!);
         writer.prepare("UPDATE dispatches SET record=? WHERE attempt_id='r1-a'").run(record.record!);
         writer.exec("DELETE FROM approvals WHERE approval_id='broken'");
       }
@@ -319,8 +361,8 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader scope (M-VI
       now: 4500, policy: { schemaVersion: 2, poolId: 'q', capacity, ordering: ['z'] } });
     f.store.close();
     // Corrupt only rows outside the scoped read: Run r4 (scope s2, pool q) and pool q. A read that touches them reports them.
-    const writer = new DatabaseSync(f.path);
-    writer.exec(`UPDATE runs SET snapshot='{"broken":true}' WHERE run_id='r4'; UPDATE execution_pools SET policy='{"broken":true}' WHERE pool_id='q'`); writer.close();
+    const writer = openLedgerDatabase(f.path);
+    writer.exec(`UPDATE runs SET list_v1=NULL,snapshot='{"broken":true}' WHERE run_id='r4'; UPDATE execution_pools SET policy='{"broken":true}' WHERE pool_id='q'`); writer.close();
     const { indexMonitorLedger } = await import('#adapters/core/monitor-ledger/index.js');
     expect(await indexMonitorLedger(f.path, { busyTimeoutMs: 100 })).toEqual({ ledgerVersion: CURRENT_LEDGER_VERSION, scopeIds: ['s', 's2'], poolIds: ['p', 'q'] });
     const whole = await read(f.path);

@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,8 +82,8 @@ it.skipIf(process.platform === 'win32')('projects configured Run control disclos
         identity, graph, execution, now, policy: { schemaVersion: 2, poolId: 'pool', capacity, ordering: ['t'] } });
       if (!source) continue;
       const held = holdRun(createRun(identity, graph, now, execution), 0, 'private hold note', now, 60_000, source);
-      const db = new DatabaseSync(path);
-      try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?')
+      const db = openLedgerDatabase(path);
+      try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?')
         .run(held.revision, runId === 'corrupt' ? '{}' : JSON.stringify(held), scopeId, runId); } finally { db.close(); }
     }
   } finally { store.close(); }
@@ -218,8 +219,8 @@ it.skipIf(process.platform === 'win32')('projects configured Run control disclos
           await setPolicy(inspect ? runGrant('reserve', 'inspect') : runGrant('reserve'), delegated);
           let afterWinner: ReturnType<typeof state> | undefined;
           const writer = vi.spyOn(adapters, 'openSqliteAttemptStore').mockImplementationOnce(async (...args) => {
-            const db = new DatabaseSync(path);
-            try { db.prepare("UPDATE runs SET revision=revision+1,snapshot=json_set(snapshot,'$.revision',revision+1) WHERE scope_id=? AND run_id=?").run(scopeId, runId); }
+            const db = openLedgerDatabase(path);
+            try { db.prepare("UPDATE runs SET list_v1=NULL,revision=revision+1,snapshot=json_set(snapshot,'$.revision',revision+1) WHERE scope_id=? AND run_id=?").run(scopeId, runId); }
             finally { db.close(); }
             afterWinner = state();
             return openWriter(...args);

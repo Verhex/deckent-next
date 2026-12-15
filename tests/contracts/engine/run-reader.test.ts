@@ -1,5 +1,5 @@
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { downgradeRunEligibilityFixtures } from '../support/legacy-run-eligibility.js';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,7 +40,7 @@ it('reads an existing Run without mutating the ledger and never crosses scope', 
   expect(await readFile(path)).toEqual(before);
 });
 it('rejects column/snapshot revision divergence in both read-only and writable readers', async () => {
-  const path = await fixture(); const db = new DatabaseSync(path); db.exec('UPDATE runs SET revision=99'); db.close();
+  const path = await fixture(); const db = openLedgerDatabase(path); db.exec('UPDATE runs SET list_v1=NULL,revision=99'); db.close();
   const reader = await openSqliteInventoryReader(path, { busyTimeoutMs: 20 });
   const writer = await openSqliteAttemptStore(path, { busyTimeoutMs: 20, journalMode: 'delete', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 });
   try {
@@ -62,7 +62,7 @@ it('refuses opening a schema2 reader, then reads only after the writer migrates 
 });
 
 it('requires migration before reading schema-eleven Run snapshots and leaves inspection bytes unchanged', async () => {
-  const path = await fixture(), db = new DatabaseSync(path);
+  const path = await fixture(), db = openLedgerDatabase(path);
   db.exec('BEGIN IMMEDIATE'); downgradeRunEligibilityFixtures(db); db.exec(`${DOWNGRADE_TO_V51_LEDGER_SQL}  DROP INDEX acceptance_metrics_attempt; DROP TABLE acceptance_metrics; DROP INDEX IF EXISTS model_invocation_spend_unreconciled_holds; DROP TABLE IF EXISTS provider_spend_management; DROP TABLE provider_spend_audits; DROP TABLE model_invocation_spend_reservations; DROP TABLE provider_spend_accounts; DROP TABLE model_invocation_allocation_checkpoints; DROP INDEX model_invocations_allocation_identity; DROP TABLE model_invocation_cancellations; DROP TABLE model_invocation_controls; DROP INDEX model_invocations_allocation_state; DROP TABLE model_invocation_contents; DROP TABLE model_invocation_content_purges; DROP TABLE model_invocations; DROP TABLE model_invocation_allocations; DROP TABLE model_activation_receipts; DROP TABLE model_activations; DROP TABLE IF EXISTS run_execution_intents; DROP TABLE IF EXISTS task_evaluation_observations; DROP TABLE IF EXISTS workspace_integrations; DROP TABLE IF EXISTS workspace_deliveries; DROP TABLE IF EXISTS workspace_adoptions; DROP TABLE IF EXISTS effect_intents; DROP TABLE IF EXISTS agent_turn_tool_calls; DROP TABLE IF EXISTS agent_turns; DROP TABLE IF EXISTS worker_event_logs; DROP TABLE IF EXISTS approval_outbox; DROP TABLE IF EXISTS approval_receipts; DROP TABLE IF EXISTS approvals; PRAGMA user_version=11; COMMIT`); db.close();
   const before = await readFile(path), reader = await openSqliteInventoryReader(path, { busyTimeoutMs: 20 });
   try {

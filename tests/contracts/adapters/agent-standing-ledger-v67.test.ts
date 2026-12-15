@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, AGENT_STANDING_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, AGENT_STANDING_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V66_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -25,7 +25,7 @@ async function v66() {
 const insert = (db: DatabaseSync, standing: string, revision = 1) => db.prepare("INSERT INTO agent_standings(scope_id,agent_id,revision,work_class,standing,standing_revision,record) VALUES('s','a',1,'feature',?,?,'{}')").run(standing, revision);
 
 it('pins the step: v67 is agent standing (v70, the S8-3 suggestions, is current)', () => {
-  expect(AGENT_STANDING_LEDGER_VERSION).toBe(67); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
+  expect(AGENT_STANDING_LEDGER_VERSION).toBe(67); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
 });
 it('N25: backs up a v66 ledger with no agents and adds only the empty standing tables; an older build refuses the result', async () => {
   const f = await v66();

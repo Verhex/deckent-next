@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { performance } from 'node:perf_hooks';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { arch, cpus, hostname, platform, release, tmpdir, totalmem, userInfo } from 'node:os';
@@ -73,7 +74,7 @@ it('binds the production follow to the ledger publications and skips another sco
     async inspectWorkers() { throw new Error('unused'); }, async inspectRun() { return null; }, followEvents });
   expect(typeof ports?.followEvents).toBe('function');
   const live = await openedFollow(f.folder, f.env);
-  const db = new DatabaseSync(f.ledger);
+  const db = openLedgerDatabase(f.ledger);
   try {
     db.prepare('INSERT INTO approval_outbox(scope_id,approval_id,revision,snapshot) VALUES(?,?,?,?)').run('other', 'foreign', 0, '{}');
     db.prepare('INSERT INTO approval_outbox(scope_id,approval_id,revision,snapshot) VALUES(?,?,?,?)').run('s', 'a1', 0, '{}');
@@ -85,7 +86,7 @@ it('binds the production follow to the ledger publications and skips another sco
     const run = await live.iterator.next();
     expect(worker.value).toMatchObject({ kind: 'worker', scopeId: 's', sequence: 1, id: 'attempt-1' });
     expect(run.value).toMatchObject({ kind: 'run', scopeId: 's', sequence: 1, id: 'run-1' });
-    db.prepare('UPDATE runs SET revision=? WHERE scope_id=? AND run_id=?').run(4, 's', 'run-1');
+    db.prepare('UPDATE runs SET list_v1=NULL,revision=? WHERE scope_id=? AND run_id=?').run(4, 's', 'run-1');
     const jumped = await live.iterator.next();
     expect(jumped.value).toMatchObject({ kind: 'run', sequence: 4, id: 'run-1' });
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
@@ -140,7 +141,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     const reopened = (requestId: string, from: string) => vi.waitFor(async () => { const value = await firstOf(requestId, from); expect(value).toHaveProperty('type'); return value; }, { timeout: 5000 });
     expect(await reopened('follow-4', position)).toEqual({ type: 'resumed', position });
     expect(await reopened('follow-5', `${'0'.repeat(32)}${position.slice(32)}`)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: ['r'] } });
-    const db = new DatabaseSync(f.ledger);
+    const db = openLedgerDatabase(f.ledger);
     try {
       const base = db.prepare("SELECT snapshot,policy FROM runs WHERE scope_id='s' AND run_id='r'").get()!;
       const add = (runId: string, kind: string, scopeId = 's') => {
@@ -152,7 +153,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
           snapshot.state = { kind: 'terminal', outcome: kind, reason: 'operator-close' };
           snapshot.progress[0].phase = kind;
         }
-        db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(scopeId, runId, snapshot.revision, JSON.stringify(snapshot), base.policy);
+        db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run(scopeId, runId, snapshot.revision, JSON.stringify(snapshot), base.policy);
       };
       add('old', 'blocked'); add('failed', 'failed'); add('held', 'parked'); add('uncertain', 'uncertain'); add('hidden', 'blocked', 'foreign');
       for (let index = 0; index < 65; index++) add('new-' + index, 'cancelled');
@@ -192,7 +193,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
         await writeFile(f.policy, saved);
       }
       const second = (await client.listRuns({ ...query, limit: 2 })).nextAfter!;
-      db.exec(`UPDATE runs SET snapshot=json_set((SELECT snapshot FROM runs WHERE run_id='failed'),'$.identity.runId','uncertain') WHERE run_id='uncertain'`);
+      db.exec(`UPDATE runs SET list_v1=NULL,snapshot=json_set((SELECT snapshot FROM runs WHERE run_id='failed'),'$.identity.runId','uncertain') WHERE run_id='uncertain'`);
       // Closing a shown Run (including the anchor) cannot repeat it in history or hide an unseen close.
       for (const after of [cursor, second]) {
         const rest = await client.listRuns({ ...query, after, limit: 5 });
@@ -356,7 +357,7 @@ it.each(['other', '../s', ''])('refuses an untrusted scope %j without publicatio
 it.each(['run-only', 'approval-only'] as const)('reads only the granted kinds including the baseline: %s', async mode => {
   const f = await project();
   await changePolicy(f, policy => { policy.grants = policy.grants.filter((grant: { id: string }) => grant.id !== (mode === 'run-only' ? 'approval' : 'output')); });
-  const controller = new AbortController(), db = new DatabaseSync(f.ledger);
+  const controller = new AbortController(), db = openLedgerDatabase(f.ledger);
   const sql = vi.spyOn(DatabaseSync.prototype, 'prepare');
   let ready!: () => void;
   const opened = new Promise<void>(resolve => { ready = resolve; });
@@ -394,7 +395,7 @@ it.each(['revoke-output', 'revoke-approval', 'revoke-scope', 'unreadable-policy'
 });
 
 it('rechecks between buffered publications so a paused consumer cannot receive revoked rows', async () => {
-  const f = await project(); const live = await openedFollow(f.folder, f.env); const db = new DatabaseSync(f.ledger);
+  const f = await project(); const live = await openedFollow(f.folder, f.env); const db = openLedgerDatabase(f.ledger);
   try {
     db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run('s', 'r1', 1, '{}', '{}');
     db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run('s', 'r2', 1, '{}', '{}');
@@ -503,7 +504,7 @@ it('cancels an idle follow without a denial and closes its tail', async () => {
 });
 
 it('closes the publication connection before reporting a revoked follow', async () => {
-  const f = await project(); const live = await openedFollow(f.folder, f.env); const db = new DatabaseSync(f.ledger);
+  const f = await project(); const live = await openedFollow(f.folder, f.env); const db = openLedgerDatabase(f.ledger);
   try {
     db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run('s', 'r', 1, '{}', '{}');
     expect((await live.first).value).toMatchObject({ kind: 'run', id: 'r' });

@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,15 +30,15 @@ it('rejects missing, foreign-scope and malformed identities without fallback', a
 });
 
 it.each(['revision', 'snapshot', 'execution', 'policy'] as const)('fails closed for corrupt persisted %s', async kind => {
-  const { path, store } = await fixture(); const db = new DatabaseSync(path);
+  const { path, store } = await fixture(); const db = openLedgerDatabase(path);
   try {
-    if (kind === 'revision') db.exec("UPDATE runs SET revision=99 WHERE scope_id='s' AND run_id='r'");
-    if (kind === 'snapshot') db.exec("UPDATE runs SET snapshot='not-json' WHERE scope_id='s' AND run_id='r'");
+    if (kind === 'revision') db.exec("UPDATE runs SET list_v1=NULL,revision=99 WHERE scope_id='s' AND run_id='r'");
+    if (kind === 'snapshot') db.exec("UPDATE runs SET list_v1=NULL,snapshot='not-json' WHERE scope_id='s' AND run_id='r'");
     if (kind === 'execution') {
       const row = db.prepare("SELECT snapshot FROM runs WHERE scope_id='s' AND run_id='r'").get()!; const snapshot = JSON.parse(String(row.snapshot));
-      snapshot.execution.criteria[0].fingerprint = '0'.repeat(64); db.prepare("UPDATE runs SET snapshot=? WHERE scope_id='s' AND run_id='r'").run(JSON.stringify(snapshot));
+      snapshot.execution.criteria[0].fingerprint = '0'.repeat(64); db.prepare("UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id='s' AND run_id='r'").run(JSON.stringify(snapshot));
     }
-    if (kind === 'policy') db.exec("UPDATE runs SET policy='{}' WHERE scope_id='s' AND run_id='r'");
+    if (kind === 'policy') db.exec("UPDATE runs SET list_v1=NULL,policy='{}' WHERE scope_id='s' AND run_id='r'");
   } finally { db.close(); }
   await expect(store.loadRunExecutionPolicy('s', 'r')).rejects.toThrow('RUN_STORE_CORRUPT');
 });

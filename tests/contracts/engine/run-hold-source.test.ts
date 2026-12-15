@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,8 +40,8 @@ async function fixture(snapshot: RunSnapshot) {
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 } });
   await store.createRun({ commandId: 'create', actor: { id: human.id, issuer: human.issuer, subject: human.subject }, identity: snapshot.identity,
     graph, execution: snapshot.execution, now: 0, policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
-  const db = new DatabaseSync(path);
-  try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(snapshot.revision, JSON.stringify(snapshot), 's', 'r'); } finally { db.close(); }
+  const db = openLedgerDatabase(path);
+  try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(snapshot.revision, JSON.stringify(snapshot), 's', 'r'); } finally { db.close(); }
   const approvals = openSqliteApprovalStore(path, options); closers.push(() => approvals.close());
   let person = human, witness = true, delegated = false, inspect = true, controls = true, clock = 100, lockedAt: number | undefined;
   const sequence: string[] = [];

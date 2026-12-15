@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, CATALOG_SUGGESTION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, CATALOG_SUGGESTION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteAgentCatalogStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { DOWNGRADE_TO_V74_LEDGER_SQL, DOWNGRADE_TO_V68_LEDGER_SQL, DOWNGRADE_TO_V69_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -24,7 +24,7 @@ async function ledger(downgrade?: string) {
   return { path, backups };
 }
 it('pins the step: v70 is the catalog suggestions and the current ledger', () => {
-  expect(CATALOG_SUGGESTION_LEDGER_VERSION).toBe(70); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
+  expect(CATALOG_SUGGESTION_LEDGER_VERSION).toBe(70); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
 });
 it('N25: backs up a v69 ledger with no agents and adds only the empty tables; an older build refuses the result; nothing earlier is rewritten', async () => {
   const f = await ledger(DOWNGRADE_TO_V69_LEDGER_SQL);

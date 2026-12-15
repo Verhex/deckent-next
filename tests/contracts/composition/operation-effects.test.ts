@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { createAttempt, createRun, reserveRunTasks, requestRunCancellation } from '#domain/index.js';
 import { dispatchRecordSchema } from '#engine/index.js';
 import { execution, graph, identity as fixtureIdentity } from '../domain/acceptance-fixture.js';
@@ -145,14 +146,14 @@ function bindAttemptProducer(db: DatabaseSync, root: string) {
     profile: { schemaVersion: 1, adapterId: 'test', adapterVersion: 1, parameters: {} },
     request: { protocolVersion: 1, identity, workspace: root, argv: ['fixture-command'] },
     grant: { generation: 1, grantedAt: 1, principal: { id: 'actor', issuer: 'test', subject: 'author' } } });
-  db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(scopeId, runId, run.revision, JSON.stringify(run), '{}');
+  db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run(scopeId, runId, run.revision, JSON.stringify(run), '{}');
   db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run(scopeId, attemptId, attempt.revision, JSON.stringify(attempt));
   db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run(scopeId, attemptId, JSON.stringify(dispatch));
   db.prepare("UPDATE effect_intents SET record=json_set(record,'$.intent.producer',json(?)) WHERE command_id='inspect-only'")
     .run(JSON.stringify({ kind: 'attempt', identity }));
   return () => {
     const next = requestRunCancellation(run, run.revision, { now: 10, timeoutMs: 1000 });
-    db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(next.revision, JSON.stringify(next), scopeId, runId);
+    db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(next.revision, JSON.stringify(next), scopeId, runId);
   };
 }
 
@@ -227,7 +228,7 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
     await writeFile(path, '', { mode: 0o600 });
     await refused(read);
   } else {
-    const db = new DatabaseSync(path);
+    const db = openLedgerDatabase(path);
     let wal: Buffer, index: Buffer;
     try {
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)');

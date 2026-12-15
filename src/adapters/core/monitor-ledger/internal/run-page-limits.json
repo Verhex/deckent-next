@@ -1,8 +1,5 @@
 {
   "busyYieldMs": 0.2,
   "busySliceMs": 3,
-  "maxStoredCodeUnits": 67108864,
-  "maxSharedBodies": 8,
-  "maxCachedRows": 65536,
   "maxCursorIds": 262144
 }

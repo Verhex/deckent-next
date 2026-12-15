@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
-import { DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, METRICS_V2_LEDGER_VERSION, migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, METRICS_V2_LEDGER_VERSION, migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V59_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 // ATAMA-0: v60 keeps every v59 metric row byte for byte and adds the (Task, Attempt, outcome kind) current-row invariant.
@@ -19,7 +19,7 @@ function v59() {
 const rows = (db: DatabaseSync) => db.prepare('SELECT rowid,producer_command_id,record,superseded_by FROM acceptance_metrics ORDER BY rowid').all();
 
 it('v59 upgrades to v60: rows and their order are kept, the older row of an Attempt is superseded by its successor', () => {
-  expect(METRICS_V2_LEDGER_VERSION).toBe(60); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
+  expect(METRICS_V2_LEDGER_VERSION).toBe(60); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
   const db = v59();
   try {
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(59);
