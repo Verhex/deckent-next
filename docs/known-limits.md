@@ -2,6 +2,8 @@
 
 - **Expired worker approval (beta.2.3).** When the worker has stopped and the host confirms the call did not run, use `run resume` on the same run to request a new attempt. A person approves only that attempt. Permission can expire while waiting for capacity. Writes confined to the earlier attempt’s workspace do not block a restart, even if their outcome is uncertain. The new attempt starts in its own workspace from the Run base. Partial edits from the previous attempt do not carry over. Completed or uncertain external effects visible to the gate block a restart. Reconcile uncertain outcomes first. For a completed effect, review the result, close the run and request only the remaining work. The old command is never replayed. The worker may choose a different tool. Changes in the new attempt require separate tool approval. The installed journey awaits an authorized start-state producer.
 
+- **Worker exit evidence.** If the observer reports an exit first, the matching supervisor result can still supply the stop reason or expired approval. An observation alone cannot prove either. Conflicting details stop reconciliation.
+
 - **Restart gate.** The gate reads effects recorded by the source attempt. Worker file, shell and sandbox writes are bound to that attempt. The gate treats any row it cannot tie to the workspace as external. Delivery, integration, queue, external tool and network effects currently record a `principal` as producer, so the gate cannot see them. The native worker has neither MCP nor `fetch` in its tool set.
 
 - **Worker shell and restart.** On a machine with no enforcing sandbox (`host` realm, or a `degraded` sandbox such as Landlock below ABI 6), every shell call counts as an external effect and blocks restart, including read-only calls. Worker shell intents bound to `host-shell:` before the upgrade also count as external. Resuming those intents returns `EFFECT_TARGET_CHANGED`.
@@ -776,9 +778,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **No automatic fallback from a subscription to an API model.** deckent never switches to a paid API by itself when a subscription
   window is used up. Exception: a ChatGPT sign-in where you explicitly enabled continuation and chose an API model at connect may
   continue on that model from your budget at a confirmed plan limit; every switch is shown and recorded, and the permission is
-  revocable. Temporary errors never switch billing paths. The Claude subscription never switches. Since alpha.55 a worker Run parked on a subscription quota waits at most 5 hours
-  (`runRuntime.quotaRecovery.maxWaitMs`) and then asks you on a card whether to keep waiting or to use the next candidate of its
-  WorkClass list; nothing is cancelled on its own and no AI can answer. A Run that was parked before the upgrade keeps the deadline it
+  revocable. Temporary errors never switch billing paths. The Claude subscription never switches.
+- **Worker quota waits.** A reset beyond the automatic wait limit (`runRuntime.quotaRecovery.maxWaitMs`, 5 hours by default)
+  prompts you immediately. If a wait ends without automatic recovery, deckent asks you what to do and never cancels the Run on its own.
+  Choosing to wait can extend this Run's wait until the reported reset. It cannot extend a shared channel hold
+  or make an over-limit reset eligible for automatic recovery. Only a person can answer. Releasing the last active quota binding
+  clears the question and leaves any separate operator hold in place. If an older release left a question with no binding,
+  use `deckent run resume` on that Run. A Run parked before alpha.55 keeps the deadline it
   sealed then (the old default was 7 days). *Workaround:* answer with `deckent run resume --quota wait` or
   `deckent run resume --quota next-candidate`, or connect an API model yourself and choose it.
 - **A remote model without a verified published price is locked.** Zhipu GLM China stays locked because its prices are in

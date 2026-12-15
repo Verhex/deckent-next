@@ -6,10 +6,11 @@ export function readQuotaHolds(db: DatabaseSync, run: RunSnapshot, now: number) 
   return run.execution.tasks.flatMap(task => {
     const pin = readWorkerModelPin(task.profile.parameters);
     if (!pin) return [];
-    const hold = db.prepare(`SELECT since_ms,deadline_ms,resets_at_ms FROM run_quota_waits
-      WHERE channel_id=? AND deadline_ms>? AND released_at_ms IS NULL AND channel_held=1 ORDER BY deadline_ms DESC LIMIT 1`)
-      .get(pin.pin.channelId, now);
-    return hold ? [{ taskId: task.taskId, since: Number(hold.since_ms), deadline: Number(hold.deadline_ms), resetsAtMs: Number(hold.resets_at_ms) }] : [];
+    // A re-wait can outlast the provider reset. Only the intersection is a shared hold.
+    const hold = db.prepare(`SELECT since_ms,min(deadline_ms,resets_at_ms) AS held_until,resets_at_ms FROM run_quota_waits
+      WHERE channel_id=? AND deadline_ms>? AND resets_at_ms>? AND released_at_ms IS NULL AND channel_held=1 ORDER BY held_until DESC LIMIT 1`)
+      .get(pin.pin.channelId, now, now);
+    return hold ? [{ taskId: task.taskId, since: Number(hold.since_ms), deadline: Number(hold.held_until), resetsAtMs: Number(hold.resets_at_ms) }] : [];
   });
 }
 export function quotaHeldTasks(db: DatabaseSync, run: RunSnapshot, now: number): readonly string[] { return readQuotaHolds(db, run, now).map(row => row.taskId); }

@@ -22,7 +22,7 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged') {
+async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-configured-evaluation-')); roots.push(root);
   const project = join(root, 'project'); const data = join(root, 'data'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
   const configPath = join(project, '.deckent/config.json'); const registry = fixtureDockerRegistry(['purchase']);
@@ -73,7 +73,20 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
         operationKey: null, cause: 'request-deadline' as const, observedAt: now, enteredEffect: false as const };
     } finally { journal.close(); }
   }
-  await store.finishDispatch(claim, { handle: 'fixture-handle', exitCode, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) }); store.close();
+  const observed = { handle: 'fixture-handle', exitCode, interrupted: null };
+  const result = { ...observed, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
+  await store.finishDispatch(claim, observerFirst ? observed : result);
+  if (expiry) {
+    const attempt = await store.load('s', identity.attemptId);
+    await store.finishDispatch(claim, observerFirst ? result : observed);
+    expect(attempt?.revision).toBe(1);
+    expect(await store.load('s', identity.attemptId)).toEqual(attempt);
+    const saved = (await store.readDispatch(request))!.terminal;
+    expect(saved).toEqual(result);
+    expect((await store.finishDispatch(claim, result)).terminal).toEqual(saved);
+    await expect(store.finishDispatch(claim, { ...result, workerApprovalExpiry: { ...workerApprovalExpiry!, callId: 'different' } })).rejects.toThrow('DISPATCH_CONFLICT');
+  }
+  store.close();
   const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
   const snapshot = async () => {
     const current = await openConfiguredAttemptStore(project, options);
@@ -305,8 +318,8 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
   it.each([[0, 'accepted', [0]], [7, 'failed', [0]], [7, 'accepted', [7]]] as const)(
     'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes) => {
     if (exitCode === 0) {
-      for (const expiry of ['verified', 'forged', undefined] as const) {
-        const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry);
+      for (const [expiry, observerFirst] of [['verified', false], ['verified', true], ['forged', false], ['forged', true], [undefined, false]] as const) {
+        const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry, observerFirst);
         const evaluate = () => evaluateConfiguredTask(sample.project, sample.command, sample.options);
         if (expiry === 'forged') {
           await expect(evaluate()).rejects.toThrow();

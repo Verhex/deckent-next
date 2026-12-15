@@ -128,7 +128,11 @@ export function resumeParkedRun(input: unknown, expectedRevision: number, now: n
     const state = { ...run.state }; delete state.operatorHold;
     return runSnapshotSchema.parse({ ...run, revision: run.revision + 1, state });
   }
-  if (RUN_PARKS.resume.has(run.state.reason) && run.state.deadline > now) {
+  // Older releases could archive the last quota binding without clearing its question. Only an explicit resume
+  // can reconcile that history, never a timer or a resume with a still-bound quota decision.
+  const releasedAsk = run.state.reason === 'quota-ask' && !run.cancelRequested && !run.bindings.some(b => b.observedKind === 'quota-exhausted')
+    && run.quotaWaits?.some(wait => wait.releasedAtMs !== undefined && run.previousBindings?.some(b => b.identity.attemptId === wait.identity.attemptId));
+  if ((RUN_PARKS.resume.has(run.state.reason) || releasedAsk) && run.state.deadline > now) {
     return reconcileRunLifecycle({ ...run, revision: run.revision + 1, state: { kind: 'running' } }, now, timeoutMs);
   }
   // PRE-7: the operator fixed the environment. The refused attempts move aside, so the next turn reserves a NEW generation whose preflight runs again.

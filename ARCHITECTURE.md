@@ -213,6 +213,8 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   registered under start custody, `runRuntime` polling/backoff/page limits, `inspection.maxPageSize` and service execution concurrency.
   It does not inherit cancellation scopes. Inventory and each attempt freshly authorize current policy and restore the recorded
   supervisor profile. A supervisor-observed exit also invokes the same `DispatchApplication.reconcile` and atomic terminal writer.
+  For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
+  Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
   `unresolved` recovery, dispatch custody and occupied slots: the persistent unknown hold and release decision remain with
   MARK-LOST-ATOMIC / KARAR 12 in PLAN. No retry launch or automatic release. Author proof and unperformed real Docker/service,
@@ -278,6 +280,9 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   contracts remain readable through additive fields, with new payloads explicitly versioned. Author verification is
   external `proof/RUN-NEEDS-INPUT-2026-10-10/`; independent, hosted, packaged and live acceptance remain open.
   Store open requires the configured clock/parking timeout; pure transitions and terminal-dispatch cancellation settlement require explicit timing.
+  A personal quota re-wait preserves the original reset classification. Shared holds end no later than the provider reset,
+  even if the Run waits longer. Releasing the last bound quota wait clears its question and preserves any independent hold.
+  An explicit resume can reconcile an older orphaned question with a recorded release and no remaining quota binding.
   Monitor treats parked Runs as open/stuck, projects decision reason/deadline and shows not-ready evaluation as pending.
   Its legacy v3 snapshot compatibility is a read-only projection; ledger45 owns durable conversion. Ledger v45 explicitly migrates snapshot/receipt v3 to v4,
   preserving revisions/history; existing service-start private v44 backup remains required for rollback.
