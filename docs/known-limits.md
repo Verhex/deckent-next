@@ -1,6 +1,7 @@
 # Known limits
 
 - **Desktop protocol v34 and rollback.** Ledger v79 allows a worker failure code in the dispatch terminal record. Older binaries refuse this ledger with `ATTEMPT_STORE_VERSION`. Restore the pre-switch ledger backup to roll back. This loses later records. Reconcile external effects before resuming work.
+- **Scoped Run lists (v34).** Desktop can request `listRuns` with the `all` or `attention` filter. The count covers readable Runs in the selected scope. Approval cards have their own count. Pages may change as work progresses. Refresh from the first page after a change. The ledger v79 upgrade builds two terminal Run indexes, which takes time and space proportional to stored history.
 
 - **Operation inspection.** Desktop shows status and masked evidence only. Older records missing `wireKey`, `targetBinding` or `producer` cannot be verified. An unavailable ledger, incomplete sidecars or evidence exceeding the host's operation read limit also prevent inspection. SQLite may update reader marks and locks at offsets 100–127 of the shared-memory index. The ledger, WAL frames, keys and directory entries stay unchanged.
 

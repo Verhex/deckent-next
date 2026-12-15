@@ -23,12 +23,12 @@ export const runtimeServiceOperationSchema = z.enum(['renewApproval', 'listAppro
   'invokeModel', 'inspectModelInvocation', 'purgeModelInvocationContent', 'cancelModelInvocation', 'inspectProviderSpendAccount', 'auditProviderSpendAccount', 'manageProviderSpend',
   'invokeModelStream', 'chatTurn', 'cancelChatTurn', 'steerChatTurn', 'findWorkspaceFiles', 'attachWorkspaceFile', 'executeOperation', 'compensateOperation', 'inspectOperation',
   'inspectPermissionMode', 'setPermissionMode', 'inspectScratch', 'clearScratch', 'clearSessionStanding', 'setSecret', 'deleteSecret', 'switchSecretStore', 'enqueueTargetQueueRollback', 'enqueueTargetQueue', 'inspectTargetQueue', 'listTargetQueue', 'challengeTargetQueue', 'answerTargetQueue', 'executeTargetQueue',
-  'listProjects', 'inspectWorkers', 'followSurfaceEvents']);
-/** v33: the closed allow list of the `desktop` channel label. The actor stays the person's own host actor (the label is no actor and no
+  'listProjects', 'inspectWorkers', 'followSurfaceEvents', 'listRuns']);
+/** v34: the closed allow list of the `desktop` channel label. The actor stays the person's own host actor (the label is no actor and no
  * person witness); every operation outside this list, and every one added later, is refused on that channel before dispatch. */
 export const RUNTIME_SERVICE_DESKTOP_OPERATIONS: readonly RuntimeServiceOperation[] = Object.freeze(['describeService', 'listProjects', 'chatTurn', 'cancelChatTurn', 'steerChatTurn',
   'listApprovals', 'inspectApproval', 'inspectRun', 'inspectInventory', 'inspectRunProposal', 'inspectWorkers', 'followSurfaceEvents', 'inspectTargetQueue', 'listTargetQueue',
-  'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation', 'inspectOperation']);
+  'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation', 'inspectOperation', 'listRuns']);
 export const isRuntimeServiceDesktopOperation = (operation: RuntimeServiceOperation): boolean => RUNTIME_SERVICE_DESKTOP_OPERATIONS.includes(operation);
 /** v29: source-free queue commands; batch consent is a separately witnessed terminal operation. */
 export function isRuntimeServiceQueueOperation(operation: RuntimeServiceOperation): boolean {
@@ -44,7 +44,7 @@ export const isRuntimeServiceBoundedResultOperation = (operation: RuntimeService
   || operation === 'inspectProviderSpendAccount' || operation === 'auditProviderSpendAccount' || operation === 'manageProviderSpend' || operation === 'chatTurn' || operation === 'cancelChatTurn' || operation === 'steerChatTurn'
   || isRuntimeServiceWorkspaceFileOperation(operation) || isRuntimeServiceEffectOperation(operation) || isRuntimeServicePermissionModeOperation(operation)
   || isRuntimeServiceQueueOperation(operation) || operation === 'clearSessionStanding' || isRuntimeServiceScratchOperation(operation) || isRuntimeServiceSecretOperation(operation)
-  || operation === 'listProjects' || operation === 'inspectWorkers' || operation === 'followSurfaceEvents';
+  || operation === 'listRuns' || operation === 'listProjects' || operation === 'inspectWorkers' || operation === 'followSurfaceEvents';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v15 (T-L5 `@file`): candidate files and one file's bounded content for the composer, through the service's scoped read port. */
 export function isRuntimeServiceWorkspaceFileOperation(operation: RuntimeServiceOperation): operation is 'findWorkspaceFiles' | 'attachWorkspaceFile' {
   return operation === 'findWorkspaceFiles' || operation === 'attachWorkspaceFile';
@@ -82,6 +82,11 @@ export function isRuntimeServiceScratchOperation(operation: RuntimeServiceOperat
 export function isRuntimeServiceSecretOperation(operation: RuntimeServiceOperation): operation is 'setSecret' | 'deleteSecret' | 'switchSecretStore' {
   return operation === 'setSecret' || operation === 'deleteSecret' || operation === 'switchSecretStore';
 }
+const runListFilter = z.enum(['all', 'attention']);
+const runListCursor = z.strictObject({ scopeId: identitySchema, filter: runListFilter, section: z.enum(['open', 'terminal']), runId: identitySchema }).readonly();
+export const runtimeRunListSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, filter: runListFilter,
+  limit: persistedInteger().positive().max(Number.MAX_SAFE_INTEGER), after: runListCursor.nullable() })
+  .refine(({ after, scopeId, filter }) => !after || (after.scopeId === scopeId && after.filter === filter)).readonly();
 export const runtimeOperationQuerySchema = z.strictObject({ get schemaVersion() { return z.literal(1); }, scopeId: identitySchema, commandId: identitySchema }).readonly();
 export type RuntimeOperationQuery = z.infer<typeof runtimeOperationQuerySchema>;
 /** Wire shapes of the effect outcomes (settled v1 unchanged; approval-pending v2) and of an inspection; the client validates and correlates. */
@@ -133,6 +138,7 @@ export const runtimeServiceRequestSchema = z.strictObject({ get schemaVersion() 
       else if (value.operation === 'setSecret') secretSetCommandSchema.parse(value.input);
       else if (value.operation === 'deleteSecret') secretDeleteCommandSchema.parse(value.input);
       else if (value.operation === 'switchSecretStore') secretStoreSwitchCommandSchema.parse(value.input);
+      else if (value.operation === 'listRuns') runtimeRunListSchema.parse(value.input);
       else if (value.operation === 'listProjects') runtimeServiceDescriptionInputSchema.parse(value.input);
       else if (value.operation === 'followSurfaceEvents') followSurfaceEventsInputSchema.parse(value.input);
       // Approval and worker-observation input is validated by its shared application before I/O, like the existing Run operations.
@@ -216,7 +222,7 @@ export class RuntimeServiceProtocolError extends CodedError {
  * kept [24, 23]; v25 (SPEND-SETTLEMENT: `manageProviderSpend`) kept [25, 24]; v26 (MCP actor) kept [26, 25];
  * v27 (Run-create approval subject) kept [27, 26]; v28 (RunProposal) kept [28, 27]; v29 (target queue) kept [29, 28]; v30 (typed notices, steer)
  * kept [30, 29]; v31 (alpha.64 B: the `work` turn event of `propose_work`) kept [31, 30]; v32 (beta.2.2: `chatTurn.language`, `approval.requested.rule`) kept [32, 31]; v33 (the Desktop channel: `listProjects`, `inspectWorkers`, `followSurfaceEvents`,
- * the `desktop` channel label, `describeService.startedAt` and `limits`) kept [33, 32]; v34 (inspection and turn reasons) keeps [34, 33]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
+ * the `desktop` channel label, `describeService.startedAt` and `limits`) kept [33, 32]; v34 (inspection, scoped `listRuns` and turn reasons) keeps [34, 33]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
  * in its own envelope instead of a closed connection (`runtimeServiceVersionRefusal`); a v32 client does not know that code and shows its generic transport text.
  */
 export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 33] as const);

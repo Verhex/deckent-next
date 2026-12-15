@@ -182,6 +182,16 @@ export function deriveRunState(e: MonitorRunEvidence, current: MonitorBlocker | 
   if (current.code === 'waiting-resource-slot' && !current.detail) return 'waiting';
   return STATE[current.code];
 }
+// A cancellation can outrank unresolved effects. Preserve the independent evidence even when the primary blocker changes.
+export function summarizeMonitorRun(e: MonitorRunEvidence) {
+  const { identity, revision, progress, workerApprovalWaits } = e.run.snapshot;
+  const current = deriveRunBlocker(e), state = deriveRunState(e, current), blocker = current?.code ?? null;
+  const unresolvedEffects = progress.some(task => task.unresolvedEffects || task.phase === 'reconciling');
+  const attention = unresolvedEffects || state === 'blocked' || state === 'parked' || state === 'failed' || state === 'incomplete'
+    || blocker === 'awaiting-approval' || progress.some(task => task.phase === 'awaiting-decision')
+    || !!workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision');
+  return { runId: identity.runId, revision, state, blocker, unresolvedEffects, attention };
+}
 /** How the process closed (never a verdict); null while it still runs or when no terminal record exists. A cancelled observation wins over the exit it caused. */
 function closeReasonOf(attempt: MonitorLedgerAttempt): MonitorCloseReason | null {
   const terminal = attempt.dispatch?.terminal ?? null; if (!terminal) return null;

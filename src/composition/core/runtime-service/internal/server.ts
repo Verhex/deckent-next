@@ -30,7 +30,7 @@ import { executeConfiguredRuntimeEffectOperation } from './effect-operations.js'
 import { executeConfiguredRuntimePermissionModeOperation } from './permission-mode.js';
 import { executeConfiguredRuntimeSecretOperation } from './secret.js';
 import { upgradeProposalPolicyAtStart } from './proposal-policy.js';
-import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listConfiguredProjects } from './desktop.js';
+import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listPeerRuns, listConfiguredProjects } from './desktop.js';
 export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellationRuntimeObserver, ToolchainRefreshObserver, BackupScheduleObserver {
   onAuditIntegrity?(status: AuditServiceStatus): void | Promise<void>;
   onQueryFailure?(event: { readonly code: string; readonly diagnosticId: string; readonly detail: string }): void | Promise<void>;
@@ -181,6 +181,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       await requireAuthorityWitness(request.operation, request.channel === 'mcp' ? 'mcp' : undefined, grade === null ? person : { attest: async () => grade !== 'none' });
       /* A subscription holds no request slot for its lifetime (its own configured share) and ends at the stop signal, never awaited by the stop. */ if (request.operation === 'followSurfaceEvents') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await subscriptions.follow(request, surface) };
       const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, request, config.service.responseMaxBytes, options)
+        : request.operation === 'listRuns' ? listPeerRuns(projectRoot, request, config.service.responseMaxBytes, options)
         : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, request, config.service.responseMaxBytes, options)
         : request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
         ? executeRuntimeApproval(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost.decisions, chatTurnHost.answers)

@@ -1,6 +1,7 @@
 # Bilinen sınırlar
 
 - **Masaüstü protokolü v34 ve geri dönüş.** Defterin v79 sürümünde işçinin hata kodu gönderim kaydının bitiş bölümüne yazılabilir. Eski program bu defteri `ATTEMPT_STORE_VERSION` hatasıyla reddeder. Geri dönmek için geçiş öncesi defter yedeğini yükleyin. Bu işlem geçişten sonraki kayıtları kaybettirir. Çalışmayı sürdürmeden önce dış sistemlerdeki etkileri uzlaştırın.
+- **Kapsama göre çalışma listeleri (v34).** Masaüstü, `listRuns` ile tüm çalışmaları (`all`) veya dikkat gerektirenleri (`attention`) isteyebilir. Sayı, seçili kapsamda okunabilen çalışmaları kapsar. Onay kartları ayrıca sayılır. İş ilerledikçe sayfalar değişebilir. Değişiklikten sonra ilk sayfadan yenileyin. Defter v79 geçişi, sonlanmış çalışmalar için iki dizin oluşturur. Gereken süre ve alan kayıt geçmişiyle birlikte artar.
 
 - **İşlem incelemesi.** Masaüstü yalnızca durumu ve maskelenmiş kanıtı gösterir. `wireKey`, `targetBinding` veya `producer` bilgisi eksik eski kayıtlar doğrulanamaz. Deftere erişilememesi, yan dosya çiftinin eksik olması veya kanıtın işlem okuma sınırını aşması da incelemeyi engeller. SQLite, paylaşımlı bellek dizininin 100–127 konumlarındaki okuyucu işaretlerini ve kilitleri güncelleyebilir. Defter, WAL çerçeveleri, anahtarlar ve dizin girdileri değişmez.
 

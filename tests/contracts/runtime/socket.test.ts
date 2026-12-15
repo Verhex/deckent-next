@@ -125,7 +125,7 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
         .toMatchObject({ schemaVersion: 24, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 24 } } });
       expect(await reply({ schemaVersion: 33, requestId: 'shutdown', operation: 'shutdownService', input: {} }))
         .toMatchObject({ ok: true, schemaVersion: 33 });
-      for (const operation of ['listProjects', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
+      for (const operation of ['listProjects', 'listRuns', 'followSurfaceEvents', 'inspectOperation', 'steerChatTurn', 'requestRunCancellation', 'cancelChatTurn', 'invokeModel'])
         expect(await reply({ schemaVersion: 33, requestId: 'old', operation, channel: 'desktop', input: {},
           ...(operation === 'requestRunCancellation' ? {} : { delivery: { maxResultBytes: 4096 } }) }))
           .toMatchObject({ schemaVersion: 33, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });

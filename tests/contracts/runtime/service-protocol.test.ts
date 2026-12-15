@@ -10,7 +10,7 @@ const operations = ['renewApproval', 'listApprovals', 'inspectApproval', 'decide
   'invokeModel', 'inspectModelInvocation', 'purgeModelInvocationContent', 'cancelModelInvocation', 'inspectProviderSpendAccount', 'auditProviderSpendAccount', 'manageProviderSpend',
   'invokeModelStream', 'chatTurn', 'cancelChatTurn', 'steerChatTurn', 'findWorkspaceFiles', 'attachWorkspaceFile', 'executeOperation', 'compensateOperation', 'inspectOperation',
   'inspectPermissionMode', 'setPermissionMode', 'inspectScratch', 'clearScratch', 'clearSessionStanding', 'setSecret', 'deleteSecret', 'switchSecretStore', 'enqueueTargetQueueRollback', 'enqueueTargetQueue', 'inspectTargetQueue', 'listTargetQueue', 'challengeTargetQueue', 'answerTargetQueue', 'executeTargetQueue',
-  'listProjects', 'inspectWorkers', 'followSurfaceEvents'] as const;
+  'listProjects', 'inspectWorkers', 'followSurfaceEvents', 'listRuns'] as const;
 const reference = { providerId: 'provider', providerVersion: 1, modelId: 'model', modelVersion: 1 };
 const binding = { encodingVersion: 1, algorithm: 'sha256', digest: 'a'.repeat(64) };
 const invocation = {
@@ -47,7 +47,7 @@ describe('runtime service protocol', () => {
     expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 30 }).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...request, delivery: undefined }).success).toBe(false);
   });
-  it('accepts exactly the current v14 operation allowlist', () => {
+  it('accepts exactly the current v34 operation allowlist', () => {
     for (const operation of operations) expect(runtimeServiceOperationSchema.parse(operation)).toBe(operation);
     expect(() => runtimeServiceOperationSchema.parse('shutdown')).toThrow();
     expect(classifyRuntimeServiceOperation('invokeModel')).toBe('execution');
@@ -62,6 +62,16 @@ describe('runtime service protocol', () => {
     expect(classifyRuntimeServiceOperation('inspectProviderSpendAccount')).toBe('control');
     expect(classifyRuntimeServiceOperation('auditProviderSpendAccount')).toBe('control');
     expect(runtimeServiceOperationSchema.options).toEqual(operations);
+    const input = { schemaVersion: 1, scopeId: 's', filter: 'attention', limit: 1, after: null };
+    const request = { schemaVersion: 34, requestId: 'r', channel: 'desktop', operation: 'listRuns', input, delivery: { maxResultBytes: 1024 } };
+    expect(runtimeServiceRequestSchema.parse(request)).toEqual(request);
+    expect(classifyRuntimeServiceOperation('listRuns')).toBe('control');
+    const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'r' };
+    for (const change of [{ actor: 'caller' }, { limit: 0 }, { limit: 1.5 }, { filter: 'all-companies' }, { after: -1 },
+      { after: { ...cursor, scopeId: 'other' } }, { after: { ...cursor, filter: 'all' } }, { after: { ...cursor, rowid: 2 } }])
+      expect(runtimeServiceRequestSchema.safeParse({ ...request, input: { ...input, ...change } }).success).toBe(false);
+    for (const change of [{ delivery: undefined }, { schemaVersion: 33 }])
+      expect(runtimeServiceRequestSchema.safeParse({ ...request, ...change }).success).toBe(false);
   });
 
   it('carries the v16 scratch operations (SCR-A): bounded delivery, strict input of scope and session, never in v15', () => {

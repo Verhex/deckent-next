@@ -670,21 +670,20 @@ refresh, usage and dogfood closure remain open.
   FA-TRACKED-WARN adds no
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
-- **v34 (Desktop inspection).** Lifecycle window [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized
-  `shutdownService` admit v33. Ordinary requests never downgrade. Valid incompatible envelopes receive the version refusal in the
-  caller's version. Malformed envelopes close without dispatch. Desktop has no shutdown or terminal witness.
-  - The complete Desktop allow list is `describeService`, `listProjects`, `chatTurn`, `cancelChatTurn`, `steerChatTurn`, `listApprovals`,
-    `inspectApproval`, `inspectRun`, `inspectInventory`, `inspectRunProposal`, `inspectWorkers`, `followSurfaceEvents`, `inspectTargetQueue`,
-    `listTargetQueue`, `findWorkspaceFiles`, `attachWorkspaceFile`, `requestRunCancellation` and the sole addition `inspectOperation`.
-    Desktop inspection uses the authorized read-only masked projection under `delivery.maxResultBytes`. It cannot request a raw
-    effect record, execute or compensate an operation, decide approval or deliver cancellation to a worker.
-  - `inspectRun.observation` is a read-time attachment matched by scope, Run and revision. It separates a cancellation request,
-    per-attempt delivery, terminal evidence and reservation occupancy. Silence uses the frozen task threshold and the later of
-    launch grant and host-received activity. Worker stop reasons use typed failure and interrupt evidence only.
-  - `chatTurn` reports a closed error reason separately from notes and MCP notices. Replay without retained classification
-    reports unknown. Show that fallback only without a note. A classified reason precedes the note. Cancellation responses keep their shape.
-    The stored-receipt byte comparison covers only `run_receipts` and `agent_turns`.
-  - **Version limit (ledger v79).** `dispatches.record.terminal` can carry `failureCode`. The v78 → v79 migration advances the version without rewriting rows.
+- **v34 (Desktop inspection).** Lifecycle window [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized `shutdownService` admit v33. Ordinary requests never downgrade.
+  Valid incompatible envelopes receive a refusal in the caller's version. Malformed envelopes close without dispatch. Desktop has no shutdown or terminal witness.
+  - The complete Desktop allow list (19 operations) is `describeService`, `listProjects`, `chatTurn`, `cancelChatTurn`, `steerChatTurn`, `listApprovals`, `inspectApproval`, `inspectRun`, `inspectInventory`, `inspectRunProposal`,
+    `inspectWorkers`, `followSurfaceEvents`, `inspectTargetQueue`, `listTargetQueue`, `findWorkspaceFiles`, `attachWorkspaceFile`, `requestRunCancellation`, `inspectOperation` and `listRuns`.
+    Desktop operation inspection uses the authorized read-only masked projection under `delivery.maxResultBytes`. It cannot request a raw effect record, execute or compensate an operation, decide approval or deliver cancellation to a worker.
+  - `listRuns` takes `{schemaVersion:1,scopeId,filter,limit,after}` under `delivery.maxResultBytes` and `inspection.maxPageSize`. Each page applies `inspectRun` authentication and resource policy before counting or paging one scope.
+    It returns `{schemaVersion:1,scopeId,filter,runs,total,truncated,nextAfter}`. Rows expose only `runId,revision,state,blocker,unresolvedEffects,attention`. Approval cards stay with `listApprovals`.
+    `all` includes every readable Run. `attention` selects blocked, parked, failed, incomplete, human decision or approval waits and unresolved effects even during cancellation. No cross-scope pool aggregation.
+    Open Runs come first, newest insertion first per section. Start with null, then pass `nextAfter` (`{scopeId,filter,section,runId}`) while truncated. Each page and filtered total share a fresh ledger snapshot.
+  - `inspectRun.observation` is a read-time attachment matched by scope, Run and revision. It separates a cancellation request, per-attempt delivery, terminal evidence and reservation occupancy.
+    Silence uses the frozen task threshold and the later of launch grant and host-received activity. Worker stop reasons use typed failure and interrupt evidence only.
+  - `chatTurn` reports a closed error reason separately from notes and MCP notices. Replay without retained classification reports unknown. Show that fallback only without a note. A classified reason precedes the note.
+    Cancellation responses keep their shape. The stored-receipt byte comparison covers only `run_receipts` and `agent_turns`.
+  - **Version limit (ledger v79).** `dispatches.record.terminal` can carry `failureCode`. The v78 → v79 migration adds `runs_terminal` and `runs_terminal_attention` without rewriting rows. Open candidates use `runs_nonterminal`.
     Older binaries refuse with `ATTEMPT_STORE_VERSION`. Rollback needs the pre-switch ledger backup. Later records are lost and external effects need reconciliation.
   - Masked reads use the service's persistent read-only SQLite anchor, independent of writers. Each ledger gets a read transaction and a final check of the selected evidence.
     Only SQLite reader marks and locks at SHM offsets 100–127 may change. Detached WAL-mode ledgers without sidecars use the immutable path. Missing or incomplete files fail closed.

@@ -1,7 +1,7 @@
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
+import { SystemTrustedClock, ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
+import { runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -12,6 +12,24 @@ type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['config'], path: ScopeContext['path'], principal: ScopeContext['principal'], authorization: DispatchIdentityAuthorization) {
   const db = openSqliteLedgerReadOnly(await path(), config.storage.sqlite), queue = new SqliteTargetQueue(db), limit = config.targetQueue.perTarget;
   try { return await observeRunQueue(queue.forRun(query.scopeId, query.runId, queueObservationReadLimit(limit)), queue, limit, principal, authorization, GIT_QUEUE_DISPLAY); } finally { db.close(); }
+}
+type Page = Parameters<typeof readMonitorRunPage>[2];
+/** Same principal, scope context and inspect decisions as a single Run. Resolve ids before counting or reading snapshots. */
+export async function listConfiguredRuns(projectRoot: string, input: unknown, options: ConfigLoadOptions,
+  observe: (context: ScopeContext, scopeId: string) => Promise<Pick<Page, 'workers' | 'waits' | 'approvals'>>) {
+  const query = runtimeRunListSchema.parse(input), clock = new SystemTrustedClock(), started = clock.sample();
+  const context = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'read');
+  const { document, config } = context;
+  const principal = await authenticate(verifiedPrincipal(context.principal), undefined, query.scopeId);
+  const access = await new RunPolicyAuthorization({ async load() { return document; } }).inspectionSet(query.scopeId, principal);
+  if (query.limit > config.inspection.maxPageSize) throw ErrorRegistry.createError('DISPATCH_INVENTORY_LIMIT');
+  const checkBudget = () => {
+    if (clock.sample().monotonicMs - started.monotonicMs >= config.service.responseTimeoutMs) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+  };
+  const observation = await observe(context, query.scopeId);
+  checkBudget();
+  return readMonitorRunPage(await context.path(), config.storage.sqlite,
+    { ...query, ...observation, access, checkBudget, batchSize: config.inspection.maxPageSize, observedAt: clock.sample().wallMs });
 }
 export async function inspectConfiguredRun(projectRoot: string, input: RunQuery, options: ConfigLoadOptions = {}, forControl = false) {
   return (await readConfiguredRun(projectRoot, input, options, undefined, forControl)).result;

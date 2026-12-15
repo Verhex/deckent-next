@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openSqliteAttemptStore, readMonitorLedger, type SqliteAttemptStore } from '#adapters/index.js';
+import { openSqliteAttemptStore, readMonitorRunPage, readMonitorLedger, type SqliteAttemptStore } from '#adapters/index.js';
 import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { AuditApplication, ExecutionPoolHoldApplication, PoolControlPolicyAuthorization, projectResultBrief, resultBriefSchema } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
@@ -127,12 +127,20 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
   });
   it('is version-aware: an older ledger reads without newer tables, an unknown version is a diagnostic, a missing file is never created', async () => {
     const f = await fixture(); f.store.close();
+    const page = (checkBudget = () => {}) => readMonitorRunPage(f.path, options, { scopeId: 's', filter: 'attention', after: null, limit: 2,
+      batchSize: 1, checkBudget, access: { allowByDefault: true, exceptions: [] }, approvals: false, workers: [], waits: () => [], observedAt: 7000 });
+    const before = await files(f.path);
+    expect(await page()).toMatchObject({ total: 2, truncated: false, runs: [{ runId: 'r3' }, { runId: 'r1', blocker: 'unknown' }] });
+    await expect(page(() => { throw new Error('budget'); })).rejects.toThrow('budget');
+    expect(await files(f.path)).toEqual(before);
     const writer = new DatabaseSync(f.path); writer.exec(DOWNGRADE_TO_V43_LEDGER_SQL); writer.close();
+    await expect(page()).rejects.toMatchObject({ code: 'ATTEMPT_STORE_VERSION' });
     const older = await read(f.path);
     expect(older.ledgerVersion).toBe(43); expect(older.diagnostics).toEqual([`info:ledger-version-older:${43}`]);
     expect(older.pools[0]!.hold).toBeNull(); expect(older.runs).toHaveLength(3);
     const newer = new DatabaseSync(f.path); newer.exec(`PRAGMA user_version=${CURRENT_LEDGER_VERSION + 1}`); newer.close();
     expect(await read(f.path)).toMatchObject({ ledgerVersion: CURRENT_LEDGER_VERSION + 1, runs: [], diagnostics: [`ledger-version-unsupported:${CURRENT_LEDGER_VERSION + 1}`] });
+    await expect(page()).rejects.toMatchObject({ code: 'ATTEMPT_STORE_VERSION' });
     const missing = join(f.root, 'absent.db');
     await expect(read(missing)).rejects.toBeTruthy(); await expect(stat(missing)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(readMonitorLedger(f.path, { busyTimeoutMs: 100, maxRuns: 0 })).rejects.toMatchObject({ code: 'ATTEMPT_STORE_OPTIONS' });

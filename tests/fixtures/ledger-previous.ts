@@ -1,5 +1,5 @@
 /** Restore the pre-restart approval constraint. A restart approval refuses the downgrade. */
-export const DOWNGRADE_TO_V77_LEDGER_SQL = `CREATE TABLE approvals_v77(scope_id TEXT NOT NULL,approval_id TEXT NOT NULL,subject_kind TEXT NOT NULL CHECK(subject_kind IN('task','agent-tool-call','operation','config-change','run-create')),
+export const DOWNGRADE_TO_V77_LEDGER_SQL = `DROP INDEX IF EXISTS runs_terminal_attention; DROP INDEX IF EXISTS runs_terminal; CREATE TABLE approvals_v77(scope_id TEXT NOT NULL,approval_id TEXT NOT NULL,subject_kind TEXT NOT NULL CHECK(subject_kind IN('task','agent-tool-call','operation','config-change','run-create')),
     run_id TEXT,task_id TEXT,action_digest TEXT NOT NULL,revision INTEGER NOT NULL,snapshot TEXT NOT NULL,current INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY(scope_id,approval_id),CHECK((subject_kind='task')=(run_id IS NOT NULL AND task_id IS NOT NULL)));
     INSERT INTO approvals_v77 SELECT scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot,current FROM approvals;

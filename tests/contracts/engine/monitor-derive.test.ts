@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRun, parkTaskAwaitingDecision, resolveTaskDecision, expireParkedRun, type RunSnapshot, type TaskProgress } from '#domain/index.js';
-import { deriveRunBlocker, deriveRunState, MONITOR_FINISHED_WORKERS, MonitorApplication, projectMonitorRun, type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerPool,
+import { summarizeMonitorRun, deriveRunBlocker, deriveRunState, MONITOR_FINISHED_WORKERS, MonitorApplication, projectMonitorRun, type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerPool,
   type MonitorRunEvidence, type WorkerObservation } from '#engine/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 
@@ -404,6 +404,18 @@ it('projects parked and awaiting decision truth with incomplete and accepted-unv
   expect(state(evidence(closed))).toBe('incomplete'); expect(blocker(evidence(closed))).toBeNull();
   const parallel = parkTaskAwaitingDecision(snapshot([{ id: 'a', phase: 'evaluating' }, { id: 'b', phase: 'active' }]), 0, 'a', 'evaluation-unknown', 100, 1000);
   expect(blocker(evidence(parallel))?.code).toBe('awaiting-decision');
+  for (const [input, attention] of [
+    [value, true], [evidence(closed), true], [evidence(parallel), true], [evidence(accepted), false],
+    [evidence(snapshot([{ id: 'a', phase: 'failed' }])), true],
+    [evidence(snapshot([{ id: 'a' }]), [], { approvals: [approval('a')] }), true],
+    [evidence(snapshot([{ id: 'a' }]), [], { pool: pool({ execution: 2 }) }), false],
+    [evidence(snapshot([{ id: 'a' }], true)), false],
+    [evidence(snapshot([{ id: 'a', unresolved: true }], true)), true],
+    [evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'fresh')) }), false],
+  ] as const) {
+    const projected = projectMonitorRun(input);
+    expect(summarizeMonitorRun(input)).toMatchObject({ attention, state: projected.state, blocker: projected.blocker?.code ?? null });
+  }
 });
 
 it('does not label pending work as a pool wait when its own Run wave has no room', () => {

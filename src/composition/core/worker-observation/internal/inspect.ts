@@ -10,10 +10,10 @@ import { inspectConfiguredResources } from '#composition/core/resource-observati
 export const inspectWorkerLoginWaits = workerLoginWaits;
 const denied = (error: unknown) => isAuthorizationRefusal(queryFailure(error).code, { include: PERSON_AUTHORIZATION_REFUSALS });
 /** MON-CPU-FIX `walk` (the live monitor): `recall` keeps ledger/policy-derived reads of an unchanged source generation; one context and reader page a source up to `entries`. */
-export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number }): Promise<WorkerObservationReport> {
+export async function inspectConfiguredWorkers(root: string, input: WorkerObservationQuery, options: ConfigLoadOptions = {}, walk?: { readonly recall: MonitorRecall; readonly entries: number; readonly current?: Awaited<ReturnType<typeof loadConfiguredScopeContext>> }): Promise<WorkerObservationReport> {
   try {
     const query = workerObservationQuerySchema.parse(input), recall = walk?.recall ?? readThrough, clock = new SystemTrustedClock();
-    const context = (path: string) => recall(`context\0${query.scopeId}\0${resolve(path)}`, () => loadConfiguredScopeContext(path, query.scopeId, options, 'read')), c = await context(root);
+    const context = (path: string) => walk?.current && resolve(path) === resolve(root) ? walk.current : recall(`context\0${query.scopeId}\0${resolve(path)}`, () => loadConfiguredScopeContext(path, query.scopeId, options, 'read')), c = await context(root);
     await new DispatchInventoryPolicyAuthorization({ async load() { return c.document; } }).authorize(query.scopeId, c.principal);
     const limit = query.limit ?? c.config.inspection.maxPageSize;
     if (limit > c.config.inspection.maxPageSize || (query.after && !query.source)) throw new WorkerObservationError('WORKER_OBSERVATION_INVALID');

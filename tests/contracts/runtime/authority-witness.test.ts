@@ -23,7 +23,7 @@ describe('authority witness contract (SEC-1)', () => {
     // never produced under the label: a process holding a real controlling terminal is evidence outside it, and not inside it, nested contexts included.
     expect(RUNTIME_SERVICE_DESKTOP_OPERATIONS).toEqual(['describeService', 'listProjects', 'chatTurn', 'cancelChatTurn', 'steerChatTurn',
       'listApprovals', 'inspectApproval', 'inspectRun', 'inspectInventory', 'inspectRunProposal', 'inspectWorkers', 'followSurfaceEvents',
-      'inspectTargetQueue', 'listTargetQueue', 'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation', 'inspectOperation']);
+      'inspectTargetQueue', 'listTargetQueue', 'findWorkspaceFiles', 'attachWorkspaceFile', 'requestRunCancellation', 'inspectOperation', 'listRuns']);
     for (const operation of ['executeOperation', 'compensateOperation', 'shutdownService', ...RUNTIME_SERVICE_AUTHORITY_WRITE_OPERATIONS, ...RUNTIME_SERVICE_PERSON_WRITE_OPERATIONS, 'decideApproval', 'clearSessionStanding'])
       expect(RUNTIME_SERVICE_DESKTOP_OPERATIONS).not.toContain(operation);
     if (process.platform !== 'linux') return;

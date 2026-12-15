@@ -105,7 +105,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
   try {
     // The Desktop's opening reads ride the same label: the configured socket limits it sizes later reads by, the projects it may read and the
     // worker snapshot, each a bounded result.
-    const desktopRead = (operation: 'describeService' | 'listProjects' | 'inspectWorkers', input: unknown) => requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation,
+    const desktopRead = (operation: 'describeService' | 'listProjects' | 'inspectWorkers' | 'listRuns', input: unknown) => requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation,
       operation, channel: 'desktop', input, ...(operation === 'describeService' ? {} : { delivery: { maxResultBytes: 4096 } }) });
     await expect(desktopRead('describeService', {})).resolves.toMatchObject({ ok: true, result: { limits: { responseMaxBytes: socket.responseMaxBytes,
       headerTimeoutMs: socket.headerTimeoutMs, responseTimeoutMs: socket.responseTimeoutMs } } });
@@ -113,6 +113,10 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
       projects: [{ current: true, root: f.folder, name: 'project', scopeId: null }] } });
     await expect(desktopRead('inspectWorkers', { schemaVersion: 1, scopeId: 's' })).resolves.toMatchObject({ ok: true,
       result: { scopeId: 's', control: 'observe-only', sources: [{ id: 'current', scopeId: 's', status: 'available', workers: [] }] } });
+    const query = { schemaVersion: 1, scopeId: 's', filter: 'attention', after: null, limit: 1 };
+    await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: { total: 0, runs: [], nextAfter: null, truncated: false } });
+    await expect(desktopRead('listRuns', { ...query, scopeId: 'foreign' })).resolves.toMatchObject({ ok: false });
+    await expect(desktopRead('listRuns', { ...query, limit: 65 })).resolves.toMatchObject({ ok: false, error: { code: 'DISPATCH_INVENTORY_LIMIT' } });
     // The configured share is maxConnections 4 - maxConcurrentRequests 2 = 2 subscriptions; a third is refused by name.
     const first = subscribe('follow-1', null), second = subscribe('follow-2', null);
     await vi.waitFor(() => { expect(first.events[0]).toMatchObject({ type: 'snapshot', reason: 'start', items: { run: [] } }); expect(second.events).toHaveLength(1); });
@@ -136,6 +140,52 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     const reopened = (requestId: string, from: string) => vi.waitFor(async () => { const value = await firstOf(requestId, from); expect(value).toHaveProperty('type'); return value; }, { timeout: 5000 });
     expect(await reopened('follow-4', position)).toEqual({ type: 'resumed', position });
     expect(await reopened('follow-5', `${'0'.repeat(32)}${position.slice(32)}`)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: ['r'] } });
+    const db = new DatabaseSync(f.ledger);
+    try {
+      const base = db.prepare("SELECT snapshot,policy FROM runs WHERE scope_id='s' AND run_id='r'").get()!;
+      const add = (runId: string, kind: string, scopeId = 's') => {
+        const snapshot = JSON.parse(String(base.snapshot));
+        Object.assign(snapshot.identity, { scopeId, runId });
+        if (kind === 'parked') snapshot.state = { kind, reason: 'operator-hold', note: 'private-note', since: 1, deadline: 2 };
+        if (kind === 'uncertain') { snapshot.cancelRequested = true; snapshot.progress[0].unresolvedEffects = true; }
+        if (kind === 'cancelled' || kind === 'failed') {
+          snapshot.state = { kind: 'terminal', outcome: kind, reason: 'operator-close' };
+          snapshot.progress[0].phase = kind;
+        }
+        db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(scopeId, runId, snapshot.revision, JSON.stringify(snapshot), base.policy);
+      };
+      add('old', 'blocked'); add('failed', 'failed'); add('held', 'parked'); add('uncertain', 'uncertain'); add('hidden', 'blocked', 'foreign');
+      for (let index = 0; index < 65; index++) add('new-' + index, 'cancelled');
+      const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'uncertain' };
+      const row = { runId: 'uncertain', revision: 0, state: 'waiting', blocker: 'cancellation-pending', unresolvedEffects: true };
+      const page = await desktopRead('listRuns', query);
+      expect(page).toMatchObject({ ok: true, result: { total: 4, runs: [row], truncated: true, nextAfter: cursor } });
+      const rest = await desktopRead('listRuns', { ...query, after: cursor, limit: 3 });
+      expect(rest).toMatchObject({ ok: true, result: { total: 4, runs: [{ runId: 'held', state: 'parked' },
+        { runId: 'old', state: 'blocked', blocker: 'not-admitted' }, { runId: 'failed', state: 'failed' }], truncated: false, nextAfter: null } });
+      expect(JSON.stringify([page, rest])).not.toMatch(/private-note|hidden|graph|profile|acceptanceCriteria/);
+      await expect(desktopRead('listRuns', { ...query, filter: 'all', limit: 5 })).resolves.toMatchObject({ ok: true, result: { total: 70,
+        runs: [{ runId: 'uncertain' }, { runId: 'held' }, { runId: 'old' }, { runId: 'r' }, { runId: 'new-64' }] } });
+      await expect(desktopRead('listRuns', { ...query, after: { ...cursor, section: 'terminal', runId: 'failed' } })).resolves
+        .toMatchObject({ ok: true, result: { total: 4, runs: [], nextAfter: null, truncated: false } });
+      await expect(desktopRead('listRuns', { ...query, after: { ...cursor, runId: 'missing' } })).resolves.toMatchObject({ ok: false, error: { code: 'INVENTORY_QUERY_INVALID' } });
+      await expect(requestLocalRuntime(socket, { schemaVersion: 34, requestId: 'short', operation: 'listRuns', channel: 'desktop', input: query,
+        delivery: { maxResultBytes: 1 } })).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+      const saved = await readFile(f.policy);
+      await changePolicy(f, policy => { policy.grants.find(grant => grant.id === 'run')!.resource.ids = ['old']; });
+      await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: { total: 1, runs: [{ runId: 'old' }], nextAfter: null } });
+      await expect(desktopRead('listRuns', { ...query, after: cursor })).resolves.toMatchObject({ ok: false });
+      await writeFile(f.policy, saved);
+      for (const effect of ['deny', 'require-approval']) {
+        await changePolicy(f, policy => {
+          policy.grants.push({ ...policy.grants.find(grant => grant.id === 'run')!, id: 'exception', effect,
+            actions: ['inspect'], resource: { kind: 'run', ids: ['uncertain', 'failed', '0'] } });
+        });
+        await expect(desktopRead('listRuns', { ...query, limit: 5 })).resolves.toMatchObject({ ok: true,
+          result: { total: 2, runs: [{ runId: 'held' }, { runId: 'old' }], truncated: false } });
+        await writeFile(f.policy, saved);
+      }
+    } finally { db.close(); }
     // The opened source is the company and ledger as resolved now, never the scope name alone: pointed at another ledger, the same scope
     // gets that ledger's snapshot (no id of the old one) and the old position is a gap. With no subscriber left, that source is closed and
     // dropped: no handle on its ledger stays open, and its last position is an explicit gap on reconnect.

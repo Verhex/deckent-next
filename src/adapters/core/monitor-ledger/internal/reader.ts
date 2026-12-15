@@ -213,12 +213,19 @@ function pastAttempt(db: DatabaseSync, version: number, binding: MonitorLedgerRu
   return { attemptId, generation, dispatch, delivery, reservedAtMs, observedKind: binding.observedKind, observedRevision: binding.observedRevision,
     evaluationObserved: false, sealedAtMs: null };
 }
+function hasEvaluation(db: DatabaseSync, version: number, binding: RunSnapshot['bindings'][number]) {
+  const { scopeId, runId, attemptId } = binding.identity;
+  return version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
+    WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
+}
+export function blockerAttempt(db: DatabaseSync, version: number, binding: RunSnapshot['bindings'][number]): MonitorLedgerAttempt {
+  return { ...pastAttempt(db, version, binding, null, 0), evaluationObserved: hasEvaluation(db, version, binding) };
+}
 function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null,
   evaluated: WorkerModelView | null, parameters: unknown, files: MonitorAttemptFiles[], deliveryLimit: number): MonitorLedgerAttempt {
-  const { scopeId, runId, attemptId, generation } = binding.identity;
+  const { scopeId, attemptId, generation } = binding.identity;
   const { record, terminal, dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit);
-  const evaluationObserved = version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
-    WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
+  const evaluationObserved = hasEvaluation(db, version, binding);
   const log = version >= WORKER_EVENT_LOG_LEDGER_VERSION ? db.prepare('SELECT record FROM worker_event_logs WHERE scope_id=? AND attempt_id=?').get(scopeId, attemptId) : undefined;
   const stored = log ? workerEventLogSchema.parse(json(log.record)) : null, sealed = sealedWorkerEventLog(stored);
   const receipt = db.prepare('SELECT command,snapshot FROM attempt_receipts WHERE scope_id=? AND command_id=?').get(scopeId, handoffEventCommandId(binding.identity));
