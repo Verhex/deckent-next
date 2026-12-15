@@ -464,6 +464,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   EFFECT_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_OUTCOME_UNKNOWN', p, l), suggestion: effectNextStep('unknown', p, l) }) },
 }, plainErrors('error.', {
   EFFECT_NOT_COMPENSABLE: 'error', EFFECT_REJECTED: 'error', EFFECT_TARGET_CHANGED: 'error',
+  OPERATION_COMPENSATION_TARGET_KIND_MISMATCH: 'config',
   // POLICY-ADMIN I5-i: a generic producer refused an authority operation before any policy, ledger or target access.
   OPERATION_SURFACE_RESTRICTED: 'error',
   // POLICY-HARDEN K3: only the authority surface may allow an approval of an authority operation; a deny stays open everywhere.

@@ -769,7 +769,8 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   HTTP 202 acknowledges a queued request. Even with an ETag, it follows the uncertain-outcome path. Only an
   `applied` record for the wire key proves completion. A pending key must remain visible to lookup because 404
   declares absence and permits resubmission with the same key. An unsupported rejection reply leaves the effect open.
-  The unified catalog requires a compensation on the same target kind. Before target access, a new or open
+  The unified catalog rejects a missing compensation with `OPERATION_COMPENSATION_UNKNOWN` and an existing
+  compensation on a different target kind with `OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`. Before target access, a new or open
   compensation must reproduce the original binding using the stored original descriptor and the current endpoint
   identity. A missing or mismatched binding stops it with `EFFECT_TARGET_CHANGED`. The compensation retains its own
   descriptor, approval and binding.

@@ -1207,9 +1207,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kişi çözümsüz kaydı henüz kapatamaz.
   İnsan beyanıyla (kanıt eki zorunlu, kabul sayılmaz) kapatma planlı.
 - **HTTP 202 sonrasında hizmet uygulamayı doğrulayana kadar işlem açık kalır.** İşin ETag başlığı kayıt değişikliğini
-  kanıtlamaz. Anahtar sorgusunda 404 yeniden gönderime izin verdiği için hizmet bekleyen anahtarları görünür tutmalıdır.
-  Bu protokolde sonradan reddi kesinleştiren bir sorgu sonucu yoktur. Aynı anahtara ait `applied` kaydı olmadan
-  sonuç `unknown` kalır ve aynı kayda başka yazılar engellenir.
+  kanıtlamaz. 202 döndüren hizmet, aldığı `Idempotency-Key` için `GET {base}/idempotency/{key}` sorgusunu sunmalıdır.
+  Hedefte `idempotencyLookup` seçeneğini açın. Hizmet bekleyen anahtarları görünür tutmalı ve yalnızca anahtarın
+  bulunmadığı kesinse 404 döndürmelidir. Bu yanıt aynı anahtarla yeniden gönderime izin verir. Sorgu kapalıysa
+  uygulanmış bir yazı bile doğrulanamaz. Bu protokolde sonradan reddi kesinleştiren bir sorgu sonucu yoktur.
+  Aynı anahtara ait `applied` kaydı olmadan sonuç `unknown` kalır ve aynı kayda başka yazılar engellenir.
+  Her yeni ERP entegrasyonunda bu sınırı devreye almadan önce ilgili ekibe bildirin.
+- **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
+  farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
+  hedef türüne sahip bir telafi tanımı seçin.
 - **Telafi özgün hizmeti gerektirir.** Katalog aynı hedef türünü şart koşar. Hizmet adresi değişirse veya ilk kayıtta
   hizmet bağı yoksa `EFFECT_TARGET_CHANGED` yeni ya da yarım kalmış telafiyi durdurur. Yeniden göndermeden önce
   özgün hizmeti doğrulayın. Kayıt kimliği ve sürüm eşleşmesi tek başına hizmeti tanımlamaya yetmez.
