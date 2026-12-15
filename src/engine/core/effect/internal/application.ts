@@ -132,7 +132,9 @@ export class EffectApplication {
     const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, scopeId);
     const record = await this.store.loadEffect(scopeId, commandId);
     if (!record) return null;
-    await this.authorization.authorize('inspect', scopeId, record.intent.command.operation, verified.principal);
+    // The broker admits execution and compensation only. An earlier approval of the effect never authorizes a read.
+    const decision = await this.authorization.authorize('inspect', scopeId, record.intent.command.operation, verified.principal);
+    if (decision !== 'allow') throw new PolicyAuthorizationError('POLICY_APPROVAL_UNSUPPORTED');
     return record;
   }
   private settledOnly(outcome: EffectOutcome): EffectResult {

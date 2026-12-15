@@ -82,7 +82,9 @@ current version only, bounded by `delivery` (an inspected record carries the com
 `RUNTIME_SERVICE_RESPONSE_LIMIT`, an execute outcome is durable first and replays by `commandId`). The service runs them through the
 same composition function as the CLI/SDK (`withEffects`), with the kernel-verified socket peer as principal and that connection's
 live witness as session (the `configuredApproval` pattern): same scope membership/company (`SCOPE_UNKNOWN`, code only), policy,
-broker and effect contract. Non-blocking: a required approval answers `approval-pending`; the same command resubmitted after an
+broker and effect contract. Inspection of an existing record requires an allow. There is no inspection approval workflow,
+so `require-approval` returns `POLICY_APPROVAL_UNSUPPORTED` without record details. A missing record still returns null.
+For execution and compensation a required approval answers `approval-pending`; the same command resubmitted after an
 allow settles once (no wait over the socket). The client validates and correlates every answer. MCP `execute_operation`,
 `compensate_operation`, `inspect_operation` use the runtime client; their hints are derived from the installation's reachable
 catalog (unified catalog restricted to configured target kinds): read-only iff every reachable operation reads, destructive iff
@@ -1213,14 +1215,17 @@ recovers and classifies each custody journal still `writing` from the files: all
 PATCH_WORKING_TREE_PARTIAL with both lists, and the entry goes only once its journal no longer reads `writing`, so a holder that dies too
 leaves the operation for the next one (Astra 3017 R2), and custody that cannot be read (anything but absent) stops the work (Astra 3019).
 A journal is read private (no group or other bits) and bounded, and every path in it must be a patch path and every token a UUID before any
-of them is walked (A6-5). A journal of another version or form (journal `schemaVersion` 2 is read) and an earlier version's lock directory
+of them is walked (A6-5). An unsupported journal version or form (reads v2 and v3, writes v3 for new deliveries and rollbacks) and an earlier version's lock directory
 at the lock's name are the typed refusal PATCH_WORKING_TREE_RECORD_UNSUPPORTED naming the record to check and remove, nothing settled or
 written. Delivery writes nothing to the person's repository: no
 reference, no object, index and HEAD untouched. All touched paths are read first: all `before` = write, all `after` = already written,
 anything else = PATCH_CONFLICT with nothing written; a `before`/`after` mix is an interrupted delivery and is refused as
 PATCH_WORKING_TREE_PARTIAL naming written and unwritten paths, never completed blindly. The replaced bytes are kept in deckent's
 `working-tree-deliveries/<id>/` beside a journal (`writing` → `written`, or `partial`) that keeps each path's full `before`/`after` state
-(absent, or content digest and Git mode) and the token naming what it moves aside; crash settling uses the writer's own equality, so a
+(absent, or content digest and Git mode plus local permission bits in v3) and the token naming what it moves aside.
+A path already at its destination when first seen supplies no original permissions. For an actual write both sides are
+known before taking the file. A content-only edit preserves the exact bits, while an explicit Git executable-mode
+change still sets or clears execute bits. The writer checks the recorded bits when comparing files and crash settling uses the writer's own equality, so a
 mode-only change is never taken as written (Astra 3015 F2). Each path is written without ever writing over or unlinking a file the person
 saved meanwhile (Astra 3015 F1): the new bytes go to a same-directory temporary file (fsynced); the path's file is then taken aside by an
 atomic rename (whatever is there at that instant keeps its inode) and compared; the new file goes in only by a no-clobber link. The person's
@@ -1233,15 +1238,18 @@ never a refusal) it is never unlinked (Astra 3017 R1): it stays beside its name 
 the state it was compared at and the time (`setAside`), and the result returns it so the terminal and CLI tell the person what it is; a
 stop names it with PATCH_WORKING_TREE_KEPT, whose text says only which version sits where. deckent never deletes it (no automatic cleanup,
 Astra 3019; the note says so): it stays until the person deletes it. A removal is the same take, comparison and
-departure. Settling a crashed journal first puts a taken file back into its empty name and removes deckent's temporary name. An existing
-file keeps its permission bits; one with a setuid, setgid or sticky bit is refused before anything is written (PATCH_UNSAFE, owner B2-6
+departure. Settling a crashed journal first puts a taken file back into its empty name and removes deckent's temporary name. A file
+with a setuid, setgid or sticky bit is refused before anything is written (PATCH_UNSAFE, owner B2-6
 2026-11-09). The trace is the deckent delivery record and that journal.
 
 Rollback (alpha.63 L1c): `deckent task integration-rollback --scope --run [--task]` (no `--adoption-command-id`; the delivered task, its
 attempt and delivery are found as for the light adoption) puts a written delivery's `before` contents back through the same lock and writer
 (`WorkingTreeRollbackApplication`, engine unit `working-tree-rollback`). The same authority (`deliver-integration` plus the
 `deliver-working-tree` lever), session and terminal card as the delivery; the card's `changes` show every path going from `after` back to
-`before`. It writes only while every path still holds the delivery's `after`; a path changed since refuses typed
+`before`. Rollback matches the journal to the delivery reference, commit, paths, digests and Git modes. It restores the recorded
+original permissions, including for deleted files. Without that evidence (including v2), a content-only rollback keeps
+the current bits, and recreating a file or reversing a mode change stops with `PATCH_WORKING_TREE_RECORD_UNSUPPORTED`.
+It writes only while every path still holds the delivery's `after`, including recorded bits. A changed path refuses typed
 (PATCH_WORKING_TREE_CHANGED) and nothing is written. Its journal is `working-tree-deliveries/<id>.rollback/`; a repeat is a no-op; the
 ledger delivery stays delivered and the rollback is sealed as the `delivery-rolled-back` audit event. The terminal's delivered row names the
 command. A company `require-approval` on `deliver-working-tree` is refused typed (DELIVERY_WORKING_TREE_APPROVAL_UNSUPPORTED): a second

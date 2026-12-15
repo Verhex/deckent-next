@@ -1071,6 +1071,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   rolled back with `deckent task integration-rollback --scope <id> --run <id> --task <id>` (the delivered row prints it; `--task` may be
   left out only when the Run has one delivered task); it writes only while
   every file still holds the delivered content.
+  New deliveries also check for permission changes. Content edits preserve the file's permissions. Rollback restores
+  the original permissions even after deletion. If an older journal lacks those bits, rollback refuses to recreate
+  a file or reverse an executable-mode change. Check the original permissions in a trusted backup before restoring it manually.
 - **A delivery window keeps an unknown outcome only for its terminal session.** In the `/deliver` window a delivery or adoption
   is held when its call ends with an error after you answered yes to its card, or when a repeat of a held one ends with an
   error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `r` after a moved-base
@@ -1195,6 +1198,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   The only worked target is a test fixture. Core also ships a generic `http-conditional` REST target (ETag, `If-Match`,
   `Idempotency-Key`; its operations are declared in config); it sends no credentials. *Impact:* you must write your own
   adapter to run ERP effects, including any ERP that requires authentication.
+- **Operation inspection has no approval workflow.** If policy requires approval to inspect a record, the SDK,
+  CLI, MCP and runtime service return `POLICY_APPROVAL_UNSUPPORTED` without showing the record. Approval to
+  execute the operation does not grant access to its details.
 - **There is no `deckent operation list`.** You can look up one operation with `deckent operation inspect --scope <id>
   --command-id <id>`, so you must keep the command ids you used. *Impact:* pending and uncertain effects cannot be listed.
   (`deckent operation` alone lists the configured operation catalog, not the commands that ran.)

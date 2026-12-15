@@ -62,17 +62,25 @@ export async function readTreeFile(root: FileHandle, path: string, budget: Snaps
     throw new TreeReadRefusal('unsafe-path');
   } finally { for (const handle of opened.reverse()) await handle.close(); }
 }
-/** A file's observed state (absent, or content digest and Git mode): what the journal keeps and the one equality both writing and settling use. */
-type Observed = Pick<PatchFile, 'digest' | 'mode'> | null; type Read = (path: string) => Promise<TreeFile | null>;
+// The patch knows only the Git mode. The private journal also knows the local bits observed before the take.
+type Observed = (Pick<PatchFile, 'digest' | 'mode'> & { readonly permissions?: number | undefined }) | null; type Read = (path: string) => Promise<TreeFile | null>;
 /** R1 (Astra 3017): a file moved aside that stays in the checkout (journal directory on another filesystem), with the state it was compared at. */
 type SetAside = { path: string; expected: Observed; atMs: number }; type Custody = { journal: string; kept: string[]; setAside: SetAside[] };
-const observedSchema = z.strictObject({ digest: z.string(), mode: z.enum(['100644', '100755']) }).nullable();
+const observedSchema = z.strictObject({ digest: z.string(), mode: z.enum(['100644', '100755']), permissions: z.int().min(0).max(0o777).optional() })
+  .refine(file => file.permissions === undefined || Boolean(file.permissions & 0o111) === (file.mode === '100755')).nullable();
 /** F3 (A6-5): every journal path is a well-formed repository path (no `..`, `.` or empty part) and its token a UUID before any of them is walked; other fields are kept as written. */
-const journalSchema = z.looseObject({ schemaVersion: z.literal(format.journalVersion), state: z.unknown(), setAside: z.array(z.strictObject({ path: z.string(), expected: observedSchema, atMs: z.number() })).optional(),
+const journalSchema = z.looseObject({ schemaVersion: z.literal([format.journalVersion, format.legacyJournalVersion]), state: z.unknown(), setAside: z.array(z.strictObject({ path: z.string(), expected: observedSchema, atMs: z.number() })).optional(),
   changes: z.array(z.looseObject({ path: historyPathSchema, token: z.string().regex(new RegExp(`^${format.uuid}$`, 'u')).optional(), before: observedSchema, after: observedSchema })) });
-const observed = (file: Observed): Observed => file && { digest: file.digest, mode: file.mode };
+type JournalChange = { path: string; before: Observed; after: Observed };
+const observed = (file: Observed, permissions?: number): Observed => file && { digest: file.digest, mode: file.mode, permissions };
+const matchesPatch = (file: Observed, patch: Observed) => file?.digest === patch?.digest && file?.mode === patch?.mode;
+function deliveryPermissions(file: TreeFile | null, mode: PatchFile['mode']) {
+  if (file?.mode === mode) return file.permissions;
+  const bits = file?.permissions ?? 0o644; // New files and explicit Git mode changes keep the existing creation / toggle rules.
+  return mode === '100755' ? bits | 0o111 : bits & ~0o111;
+}
 const holds = (file: TreeFile | null | false, expected: Observed) =>
-  file === null ? expected === null : !!file && expected !== null && file.mode === expected.mode && patchDigest(file.bytes) === expected.digest;
+  file === null ? expected === null : !!file && expected !== null && file.mode === expected.mode && (expected.permissions === undefined || file.permissions === expected.permissions) && patchDigest(file.bytes) === expected.digest;
 const names = (token: string) => ['.tmp', '.aside', '.ours'].map(suffix => `${format.aside}${token}${suffix}`) as [string, string, string];
 const JOURNAL = /^[0-9a-f]{64}(\.rollback)?$/;
 const unsupported = (path: string) => new WorkspacePatchError('PATCH_WORKING_TREE_RECORD_UNSUPPORTED', undefined, { path });
@@ -134,6 +142,12 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
     if (bytes.length > seen!.size) throw new WorkspacePatchError('PATCH_CORRUPT');
     let text: unknown; try { text = JSON.parse(bytes.toString('utf8')); } catch { throw new WorkspacePatchError('PATCH_CORRUPT'); }
     const journal = journalSchema.safeParse(text); if (!journal.success) throw unsupported(directory);
+    const { schemaVersion, state, changes } = journal.data;
+    // v2 had only Git modes. A v3 writer must know both sides before it takes anything from the checkout.
+    for (const { before, after } of changes) {
+      if (schemaVersion === format.legacyJournalVersion ? before?.permissions !== undefined || after?.permissions !== undefined
+        : (after && after.permissions === undefined) || (state === 'writing' && before && before.permissions === undefined)) throw unsupported(directory);
+    }
     return journal.data;
   }
   publish(plan: IntegrationDeliveryPlan, _manifest: IntegrationManifest, patch: WorkspacePatch) {
@@ -142,8 +156,15 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
   /** Puts back what a written delivery replaced: the inverse patch through the same writer (every path must still hold the delivery's `after`). */
   rollback(plan: IntegrationDeliveryPlan, patch: WorkspacePatch) {
     return this.locked(async deadline => {
-      if (!await this.delivered(plan)) throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN');
-      return this.write(plan, this.journal(plan.ref, format.rollback), patch.changes.map(change => ({ path: change.path, before: change.after, after: change.before })), deadline, 'PATCH_WORKING_TREE_CHANGED');
+      const directory = this.journal(plan.ref), journal = await this.journalAt(directory);
+      if (journal?.state !== 'written') throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN');
+      if (journal.ref !== plan.ref || journal.commit !== plan.commit || journal.changes.length !== patch.changes.length) throw unsupported(directory);
+      const inverse = patch.changes.map(({ path, before, after }, index) => {
+        const saved = journal.changes[index]!;
+        if (saved.path !== path || !matchesPatch(saved.before, before) || !matchesPatch(saved.after, after)) throw unsupported(directory);
+        return { path, before: after, after: before };
+      });
+      return this.write(plan, this.journal(plan.ref, format.rollback), inverse, deadline, journal.changes);
     });
   }
   /** B1-12 (owner 2026-11-09): one delivery or rollback at a time per checkout, under the shared kernel lock (freed when its holder dies; bounded wait). */
@@ -196,30 +217,40 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
     const params = { written: written.join(', '), pending: paths.filter(path => !written.includes(path)).join(', ') }, kept = [...custody.kept, ...custody.setAside.map(entry => entry.path)];
     return kept.length ? new WorkspacePatchError('PATCH_WORKING_TREE_KEPT', undefined, { ...params, kept: kept.join(', ') }) : new WorkspacePatchError('PATCH_WORKING_TREE_PARTIAL', undefined, params);
   }
-  private async write(plan: IntegrationDeliveryPlan, directory: string, changes: WorkspacePatch['changes'], deadline: number, changed: 'PATCH_CONFLICT' | 'PATCH_WORKING_TREE_CHANGED' = 'PATCH_CONFLICT') {
+  private async write(plan: IntegrationDeliveryPlan, directory: string, changes: WorkspacePatch['changes'], deadline: number, original?: readonly JournalChange[]) {
     const carried = (await this.journalAt(directory))?.setAside ?? [], custody: Custody = { journal: directory, kept: [], setAside: [...carried] };
     const root = await open(this.options.sourceRoot, DIRECTORY), read = (path: string) => readTreeFile(root, path, new SnapshotBudget(this.limits, deadline));
     const written: string[] = [], paths = changes.map(change => change.path), custodian = join(this.pending, basename(directory));
     // F2: each path's full before/after state and the token naming what it moves aside, so a crash settles with the writer's own equality.
-    const journaled = changes.map(change => ({ path: change.path, token: randomUUID(), before: observed(change.before), after: observed(change.after) }));
+    const journaled: (JournalChange & { token: string })[] = [];
     const note = (state: string) => record(directory, format.journal, JSON.stringify({ schemaVersion: format.journalVersion, state, ref: plan.ref,
       commit: plan.commit, paths, written, kept: custody.kept, setAside: custody.setAside, changes: journaled }));
     try {
       const pending = [];
       for (const change of changes) pending.push({ change, file: await read(change.path) });
       if (pending.some(({ file }) => file && file.permissions & 0o7000)) throw new WorkspacePatchError('PATCH_UNSAFE'); // B2-6 (owner 2026-11-09): never a setuid, setgid or sticky file
+      const done: string[] = [];
+      for (const [index, { change, file }] of pending.entries()) {
+        const saved = original?.[index], already = holds(file, saved ? saved.before : change.after);
+        if (already) done.push(change.path);
+        const before = observed(change.before, saved?.after?.permissions ?? (already ? undefined : file?.permissions));
+        // A legacy record or an already-applied patch may have no original bits. Never guess them for a deleted file or mode change.
+        if (saved && change.after && saved.before?.permissions === undefined && !already && change.before?.mode !== change.after.mode)
+          throw unsupported(this.journal(plan.ref));
+        const after = observed(change.after, saved?.before?.permissions ?? (change.after && !already ? deliveryPermissions(file, change.after.mode) : file?.permissions));
+        journaled.push({ path: change.path, token: randomUUID(), before, after });
+      }
       await makePrivateDirectory(directory);
       // The files are the evidence: all `after` = written (a resumed delivery); `before`/`after` mixed = an interrupted one, never completed blindly.
-      const done = pending.filter(({ change, file }) => holds(file, change.after)).map(({ change }) => change.path);
       if (done.length === paths.length) { written.push(...paths); await note('written'); return []; }
-      if (!pending.every(({ change, file }) => holds(file, change.before) || done.includes(change.path))) throw new WorkspacePatchError(changed);
+      if (!pending.every(({ change, file }, index) => holds(file, journaled[index]!.before) || done.includes(change.path))) throw new WorkspacePatchError(original ? 'PATCH_WORKING_TREE_CHANGED' : 'PATCH_CONFLICT');
       if (done.length) { written.push(...done); await note('partial'); throw this.stopped(paths, done, { ...custody, setAside: [] }); }
       for (const [index, { file }] of pending.entries()) if (file) await record(directory, `${format.original}${index}`, file.bytes);
       await makePrivateDirectory(this.pending); await writeFile(custodian, '', { mode: 0o600 }); await syncDirectory(this.pending); await syncDirectory(join(this.pending, '..'));
       await note('writing');
-      for (const [index, { change, file }] of pending.entries()) {
+      for (const [index, change] of journaled.entries()) {
         try {
-          await this.replace(root, change, journaled[index]!.token, file?.permissions ?? 0o644, read, custody); written.push(change.path);
+          await this.replace(root, change, changes[index]!.after?.text, read, custody); written.push(change.path);
           if (custody.kept.length) throw new WorkspacePatchError('PATCH_WORKING_TREE_KEPT'); // written, but a file it moved aside stays beside it (named below)
         } catch (error) {
           await note('partial').then(() => unlink(custodian)).catch(() => undefined);
@@ -231,15 +262,16 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
   }
   /** F1 (Astra 3015): one path, taken aside by an atomic rename and compared, then the new file placed by a no-clobber link; a file saved meanwhile goes back
    * to its name and nothing is written for it (PATCH_CONFLICT), a write into the taken file through an open handle puts it back over ours. */
-  private async replace(root: FileHandle, change: WorkspacePatch['changes'][number], token: string, permissions: number, read: Read, custody: Custody) {
+  private async replace(root: FileHandle, change: JournalChange & { token: string }, text: string | undefined, read: Read, custody: Custody) {
     const handles: FileHandle[] = [];
     try {
-      const parent = (await directoryOf(root, change.path, true, handles))!, [temp, aside, ours] = names(token);
+      const parent = (await directoryOf(root, change.path, true, handles))!, [temp, aside, ours] = names(change.token);
       const { at, name, same, retire, recover } = entries(parent, change.path, read, custody), conflict = new WorkspacePatchError('PATCH_CONFLICT');
       try {
         if (change.after) {
+          if (text === undefined || change.after.permissions === undefined) throw new WorkspacePatchError('PATCH_CORRUPT');
           const file = await open(at(temp), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-          try { await file.writeFile(change.after.text); await file.chmod(change.after.mode === '100755' ? permissions | 0o111 : permissions & ~0o111); await file.sync(); }
+          try { await file.writeFile(text); await file.chmod(change.after.permissions); await file.sync(); }
           finally { await file.close(); }
         }
         if (change.before) {

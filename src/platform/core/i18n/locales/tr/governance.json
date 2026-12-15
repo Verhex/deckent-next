@@ -434,7 +434,7 @@
   "error.RUNTIME_SERVICE_TRANSPORT": "Servis yanıtı güvenle iletilemedi. Yeniden denemeden önce kayıtlı durumu inceleyin.",
   "error.SCOPE_UNKNOWN": "Bu kapsam şirketinize kayıtlı değil. Kullanabileceğiniz kapsamları listeleyin: deckent policy scopes (bağlanmış bir proje klasörü klasör adını değil, orada gösterilen kimliği kullanır). Eklemek için kurulum politikasında adlandırın; şirket kurulumunda yeni kapsamları bir yönetici kaydeder.",
   "error.SCOPE_UNKNOWN.named": "{scope} kapsamı şirketinize kayıtlı değil. Kullanabileceğiniz kapsamları listeleyin: deckent policy scopes (bağlanmış bir proje klasörü klasör adını değil, orada gösterilen kimliği kullanır). Eklemek için kurulum politikasında adlandırın; şirket kurulumunda yeni kapsamları bir yönetici kaydeder.",
-  "error.POLICY_APPROVAL_UNSUPPORTED": "Bu işlem onay gerektiriyor, ama katalog dışında henüz bir onay akışı yok. Yetki verilmiyor, reddediliyor.",
+  "error.POLICY_APPROVAL_UNSUPPORTED": "Bu işlem için onay gerekiyor. İşlem, onay akışı bulunmadığı için reddedildi.",
   "error.POLICY_DELEGATION_EXCEEDS": "Hiçbir şey değişmedi: {kind} üzerinde {action} yetkisi ({target}, kapsam {scope}) sizde yok ({reason}); bu yüzden onu veremez ya da kaldıramazsınız. {hint}",
   "error.POLICY_DELEGATION_EXCEEDS.summary": "Değişiklik, kararı veren kişinin sahip olduğundan fazlasını veriyor ya da kaldırıyor. Hiçbir şey değişmedi.",
   "policy.hint.owner": "Bu kapsamda politikanın adlandırdığı tek kişi sizsiniz. Politikanızda bu yetki henüz yok; hiçbir şey değişmedi.",

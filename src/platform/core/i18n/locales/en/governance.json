@@ -434,7 +434,7 @@
   "error.RUNTIME_SERVICE_TRANSPORT": "The runtime response could not be delivered safely. Inspect recorded state before retrying.",
   "error.SCOPE_UNKNOWN": "This scope is not registered to your company. List the scopes you can use: deckent policy scopes (an attached project folder uses the id shown there, not its folder name). To add one, name it in the installation policy; in a company installation, an administrator registers new scopes.",
   "error.SCOPE_UNKNOWN.named": "Scope {scope} is not registered to your company. List the scopes you can use: deckent policy scopes (an attached project folder uses the id shown there, not its folder name). To add it, name it in the installation policy; in a company installation, an administrator registers new scopes.",
-  "error.POLICY_APPROVAL_UNSUPPORTED": "This action requires approval, but there is no approval workflow for it yet outside the operation catalog. It is refused, not granted.",
+  "error.POLICY_APPROVAL_UNSUPPORTED": "This action requires approval. It was refused because no approval workflow is available for it.",
   "error.POLICY_DELEGATION_EXCEEDS": "Nothing was changed: you do not hold {action} on {kind} ({target}, scope {scope}) yourself ({reason}), so you cannot give or remove it. {hint}",
   "error.POLICY_DELEGATION_EXCEEDS.summary": "The change grants or removes more than the deciding person holds. Nothing was changed.",
   "policy.hint.owner": "You are the only person this policy names in this scope. Your policy does not include this authority yet; nothing was changed.",

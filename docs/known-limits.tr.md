@@ -1068,6 +1068,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `deckent task integration-rollback --scope <kimlik> --run <kimlik> --task <kimlik>` ile geri alınır (teslim satırı komutu yazar;
   `--task` yalnız çalışmada tek teslim edilmiş görev varsa atlanabilir); yalnız her dosya
   hâlâ teslim edilen içeriği taşıyorsa yazar.
+  Yeni teslimlerde dosya izinlerinin değişip değişmediğini de denetler. Yalnız içerik değiştiğinde izinler korunur.
+  Geri alma, silinen dosyaların da özgün izinlerini geri getirir. Eski günlükte bu izinler yoksa dosyayı yeniden
+  oluşturmaz ve çalıştırma kipi değişikliğini geri almaz. Elle geri yüklemeden önce güvenilir bir yedekten izinleri doğrulayın.
 - **Teslim penceresi bilinmeyen bir sonucu yalnız terminal oturumu boyunca tutar.** `/deliver` penceresinde bir teslim ya da
   dala alma, kartına evet dedikten sonra çağrısı hatayla biterse ya da tutulan bir komutun yinelemesi hatayla biterse tutulur.
   Bir kuyruk hazırlığı, çalışma hedefi ayarlıysa hazır adımında `y` ile ya da taban ilerledi reddinden sonra, o sonucun hiçbir
@@ -1193,6 +1196,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   fixture'ıdır. Core ayrıca genel bir `http-conditional` REST hedefi sunar (ETag, `If-Match`, `Idempotency-Key`; operasyonları
   ayarda tanımlanır); kimlik bilgisi göndermez. *Etki:* kimlik doğrulama isteyen ERP'ler dahil, ERP etkilerini çalıştırmak
   için kendi adaptörünüzü yazmalısınız.
+- **İşlem kaydını görüntülemek için onay akışı yok.** Politika görüntüleme için onay gerektiriyorsa SDK, CLI,
+  MCP ve çalışma zamanı hizmeti kaydı göstermeden `POLICY_APPROVAL_UNSUPPORTED` döndürür. İşlemi yürütme
+  onayı, ayrıntılarını okuma izni vermez.
 - **`deckent operation list` yok.** Tek bir operasyona `deckent operation inspect --scope <id> --command-id <id>` ile
   bakabilirsiniz, yani kullandığınız komut kimliklerini saklamalısınız. *Etki:* bekleyen ve belirsiz etkiler listelenemez.
   (Tek başına `deckent operation` yapılandırılmış işlem kataloğunu listeler, çalışmış komutları değil.)

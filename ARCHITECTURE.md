@@ -756,8 +756,9 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   `require-approval` distinct from deny), `effect_intents` table (per-scope idempotency key, per-record sequence, a claimed
   or unknown intent blocks the record), config section `operations` (catalog + targets, empty by default), Core generic
   adapter `http-conditional-effect` (ETag/If-Match, Idempotency-Key, idempotency lookup; loopback http or https, no
-  credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. A required approval goes
-  through the operation approval broker (C12 G1/G2, below). Not claimed: any ERP adapter, credentials, registry
+  credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. The approval broker handles execution and
+  compensation (C12 G1/G2). Inspecting an existing record requires an explicit allow. A required inspection approval
+  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record on every surface. Not claimed: any ERP adapter, credentials, registry
   resolution of targets (A04-1/A04-2 done, see below), migration of the five existing flows.
 - **C11-1 REVISE (Astra 2041, Jev 2bfd2ee9, 2026-09-24).** The target never sees the caller's key: the intent stores a wire
   key derived from scope, target kind+id, operation id@version and caller key, so two scopes or operations reusing a key
@@ -1229,6 +1230,10 @@ Full table: [decisions.md](.deckent/docs/architecture/decisions.md). Accepted de
 ## Task approval, live sessions and isolated delivery
 
 Contract summary (full text: [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md)):
+
+- Working-tree delivery records local permission bits in its private v3 journal. Content edits preserve those bits.
+  Rollback checks the delivered permissions and restores the original ones, including on deleted files. It refuses
+  to recreate a file or reverse a mode change without evidence of its original permissions.
 - Task admission approval is an additional restriction before capacity-limited selection and is rechecked in the reservation transaction; absence of a rule is not an execution grant.
 - Requests, decisions and receipts live in the shared ledger with scoped MAC custody, explicit expiry renewal and one application across SDK/CLI/MCP; old receipts never expand.
 - A verified principal, a live session and an interactive terminal witness are different contracts. Decisions are policy-governed, floor in code; TTY evidence never proves human identity. New approval decisions are v4 with human-tty/ai-policy/system class; legacy sealed records read as unknown without re-sealing.
