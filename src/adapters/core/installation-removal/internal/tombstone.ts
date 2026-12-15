@@ -7,7 +7,7 @@ import { PRIVATE_PERMISSION_MASK, generateEd25519Pair, ed25519Signer, signatureM
   removeEmptyPinnedDirectory, boundState, removeBoundMembers, DECKENT_DIR, type ResolvedConfig } from '#platform/index.js';
 import { policyNamedScopes, resolvePolicyBindings, type VerifiedPrincipal } from '#domain/index.js';
 import { authorizeUninstall, type UninstallPlan, type UninstallResult } from '#engine/index.js';
-import { currentSetDigest, verifyBackupSet } from '#adapters/core/backup-store/index.js';
+import { currentSetDigest, verifyBackupSet, type VerifiedBackup } from '#adapters/core/backup-store/index.js';
 import { withExclusiveFileLock, type ExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { forgetFolderLegacyTrust, instructionTrustDirectory } from '#adapters/core/project-instructions/index.js';
 import { memberStat, type DataRemovalSnapshot } from './data.js';
@@ -166,13 +166,18 @@ export async function resumeUninstallFinalTail(config: ResolvedConfig, directory
 }
 /** A managed restore of exactly the final set a held purge's intent names ends that purge once the restore succeeded: the intent is kept
  * as sealed evidence under another name (never an admission again) and the hold is released. Any other set or actor leaves the hold. */
-export async function uninstallRestoreRelease(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number, set: string) {
-  const intent = await heldIntent(directory, root, actor, maxBytes).catch(() => null);
-  if (!intent || resolve(intent.snapshot.set) !== resolve(set)) return null;
-  return async () => {
+export async function uninstallRestoreRelease(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number, base: VerifiedBackup, target: string) {
+  const read = () => heldIntent(directory, root, actor, maxBytes);
+  const intent = await read().catch(() => null);
+  if (intent === undefined) return null;
+  const invalid = (): never => { throw ErrorRegistry.createError('BACKUP_COVERAGE_INCOMPLETE'); };
+  if (!intent || resolve(intent.snapshot.set) !== base.set || target !== base.state.projectRoot || root !== base.state.layoutRoot
+    || intent.plan.installation.id !== base.state.installationId || intent.snapshot.manifestDigest !== base.manifestDigest) return invalid();
+  return { archiveDigest: intent.snapshot.archive?.digest, async release() {
+    if (JSON.stringify(await read()) !== JSON.stringify(intent) || await currentSetDigest(base.set) !== base.manifestDigest) return invalid();
     await rename(join(directory, 'final-tail.json'), join(directory, `${intent.plan.planDigest}.restored.json`)); await syncDirectory(directory);
     await unlink(uninstallHoldPath(root)); await syncDirectory(root);
-  };
+  } };
 }
 export async function readUninstallTombstone(directory: string, root: string, actor: VerifiedPrincipal, maxBytes: number, identityPath?: string, settle?: Settle): Promise<{ plan: UninstallPlan; result: UninstallResult; remaining?: readonly string[] } | null> {
   const reconciled = await reconcileFinalTail(directory, root, actor, maxBytes, settle);

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile, lstat, symlink, link, chmod, unlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, writeFile, lstat, symlink, link, chmod, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -382,6 +382,83 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/git'))('deletes 
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
 });
 
+async function checkRemovalRestore(root: string) {
+  const { openSqliteLedger, verifyBackupSet } = await import('#adapters/index.js');
+  const { executeConfiguredBackup } = await import('#composition/core/backup/index.js');
+  const { verifyAuditRecord } = await import('#engine/index.js'), platform = await import('#platform/index.js');
+  const { project, local, options, phrase, install } = await projectInstallation(join(root, 'recovery')), layout = await install();
+  const ledger = productResourcePath(layout, 'ledger'), extra = join(local, 'state/terminal-history.jsonl');
+  openSqliteLedger(ledger, getConfigFieldDefault('storage').sqlite).close(); await chmod(ledger, 0o600);
+  await writeFile(extra, 'HISTORY', { mode: 0o600 });
+  const plan = await previewConfiguredUninstall(project, ALL, options);
+  const originalDirectory = await open(local, 'r'); // Keep the old inode allocated until the replacement exists.
+  const result = await applyConfiguredUninstall(project, { schemaVersion: 2, commandId: 'remove', planDigest: plan.planDigest },
+    { backupPassphrase: async () => phrase, confirm: async () => true }, options).finally(async () => {
+      try { await mkdir(local, { recursive: true, mode: 0o700 }); } finally { await originalDirectory.close(); }
+    });
+  expect(result.status).toBe('completed');
+  const set = result.backup.destination!, hold = uninstallHoldPath(local);
+  const intent = join(dirname(dirname(set)), 'final-tail.json');
+  expect(existsSync(intent)).toBe(true); expect(existsSync(extra)).toBe(false);
+  const tree = async (path: string) => {
+    const files = (await readdir(path, { recursive: true }).catch(() => [] as string[])).sort();
+    return platform.sha256(JSON.stringify(await Promise.all(files.map(async name => [name, (await lstat(join(path, name))).isFile() ? platform.sha256(await readFile(join(path, name))) : null]))));
+  };
+  const audit = join(dirname(set), '.deckent-backup-audit'), base = await verifyBackupSet(set, phrase, getConfigFieldDefault('installation').packageMeasurement);
+  const seen = new Set<string>();
+  try {
+    const outcomes = async () => {
+      const phases: string[] = [];
+      for (const name of await readdir(audit)) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const { event } = verifyAuditRecord(JSON.parse(await readFile(join(audit, name), 'utf8')), base.integrity());
+        if (event.subject.kind === 'backup-operation') phases.push(event.subject.phase);
+      }
+      return phases.sort();
+    };
+    for (const variant of ['neither', 'moved', 'other-root', 'no-manifest', 'no-companion', 'interrupted'] as const) {
+      // Without either sidecar or a hold, only the authenticated set can tell us an archive was required.
+      if (variant === 'other-root') await writeFile(hold, JSON.stringify({ body: { planDigest: plan.planDigest } }), { mode: 0o600 });
+      const missing = variant === 'neither' ? ['.archive.json', '.archive'] : variant === 'no-manifest' ? ['.archive.json'] : variant === 'no-companion' ? ['.archive'] : [];
+      for (const suffix of missing) await rename(set + suffix, set + suffix + '.away');
+      const target = variant === 'other-root' || variant === 'moved' ? join(root, 'B') : project, interrupted = variant === 'interrupted';
+      const before = await tree(project), other = await tree(target);
+      const restore = () => executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set, target, confirmTarget: target }, phrase, options);
+      const fault = interrupted ? vi.spyOn(platform, 'restorePinnedFile').mockRejectedValueOnce(new Error('interrupted')) : null;
+      const code = await restore().then(() => null, error => error.code).finally(() => fault?.mockRestore());
+      const observed = { variant, code, phases: await outcomes(), hold: existsSync(hold), intent: existsSync(intent), ledger: existsSync(ledger), extra: existsSync(extra),
+        restoreHold: existsSync(platform.restoreHoldPath(project)), unchangedA: before === await tree(project), unchangedTarget: other === await tree(target) };
+      expect(observed).toEqual({ variant, code: interrupted ? 'BACKUP_RESTORE_INCOMPLETE' : 'BACKUP_COVERAGE_INCOMPLETE',
+        phases: interrupted ? ['intent', 'uncertain'] : ['failed', 'intent'], hold: variant !== 'neither' && variant !== 'moved', intent: true, ledger: interrupted, extra: false,
+        restoreHold: interrupted, unchangedA: !interrupted, unchangedTarget: !interrupted });
+      for (const suffix of missing) await rename(set + suffix + '.away', set + suffix);
+      if (interrupted) {
+        clearConfigCache();
+        await expect(loadConfig(project, options)).rejects.toMatchObject({ code: 'BACKUP_RESTORE_HOLD' });
+        const identity = join(productResourcePath(layout, 'installationIdentity'), 'identity.json'), original = await readFile(identity);
+        await writeFile(identity, Buffer.concat([original, Buffer.from(' ')]));
+        await expect(restore()).rejects.toMatchObject({ code: 'BACKUP_IO', cause: { code: 'INSTALLATION_IDENTITY_RELOCATED' } });
+        expect(existsSync(extra)).toBe(false);
+        expect(await outcomes()).toEqual(['failed', 'intent']);
+        await writeFile(identity, original);
+        await writeFile(extra, 'NEW', { mode: 0o600 });
+        await expect(restore()).rejects.toMatchObject({ code: 'UNINSTALL_RESTORE_KEPT', params: { paths: extra } });
+        expect(await outcomes()).toEqual(['intent', 'uncertain']);
+        expect(await readFile(extra, 'utf8')).toBe('NEW');
+        expect(existsSync(hold) && existsSync(platform.restoreHoldPath(project))).toBe(true);
+        await rename(extra, extra + '.kept');
+        const restored = await restore();
+        expect(await outcomes()).toEqual(['intent', 'succeeded']);
+        expect(restored.relocation?.required).toBe(true);
+        expect(await readFile(extra, 'utf8')).toBe('HISTORY');
+        expect(existsSync(hold) || existsSync(platform.restoreHoldPath(project))).toBe(false);
+        clearConfigCache(); expect((await loadConfig(project, options)).projectRoot).toBe(project);
+      }
+    }
+  } finally { base.close(); }
+}
+
 it.skipIf(process.platform !== 'linux')('keep-work archives conversation data and retires the folder; ALL force preserves unproven workspaces and backup restore brings owned files back [verify-not-run: platform custody unavailable]', async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const { executeConfiguredBackup } = await import('#composition/core/backup/index.js');
@@ -438,6 +515,7 @@ it.skipIf(process.platform !== 'linux')('keep-work archives conversation data an
     await executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set: result.backup.destination!, target: project, confirmTarget: project }, phrase, options);
     expect(await lstat(ledger)).toBeTruthy(); expect(await readFile(lease, 'utf8')).toBe('LEASE'); expect(await readFile(earlier, 'utf8')).toBe('EARLIER LEDGER');
     expect((await lstat(hook)).mode & 0o777).toBe(0o755); expect(await readFile(join(unproven, 'tree/file.txt'), 'utf8')).toBe('WORK');
+    await checkRemovalRestore(root);
   } finally { tail.at = null; clearConfigCache(); await rm(root, { recursive: true, force: true }); }
 });
 

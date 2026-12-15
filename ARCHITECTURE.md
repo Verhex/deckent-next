@@ -529,6 +529,13 @@ refresh, usage and dogfood closure remain open.
   manifest, authenticated key, ledger fingerprint and archive bounds. Regenerating SHA hashes alone cannot authenticate modified contents.
 - Whole-installation `backup/create|verify|restore` requires an all-scopes policy grant for the verified principal. Template v8 adds the
   installing owner's grant; `init policy --upgrade` uses the existing add-only plan/conflict rules. Existing denies remain effective.
+  The starting scope identifies the request. A matching deny, restriction or approval requirement in any scope applies to
+  the whole operation, including role bindings. Denial precedes approval. The sealed refusal records the effective rule and returned code.
+- A removal set that needs a companion carries an authenticated `coverage` marker (v1) in its state archive.
+  Restore validates the original project, the companion manifest and the encrypted members against the same verified set
+  before publication. A pending removal also requires the recorded final set path, manifest digest, installation and actor.
+  The ledger lock and restore hold cover companion writes, shared project reconciliation and release of that removal hold.
+  Success follows all of them. A failed publication leaves the restore held and the outcome uncertain.
 - Each admitted operation first persists a sealed, immutable `backup-operation` audit receipt (principal/scope/policy, resource/path digests,
   operation id/phase); successful outcomes bind the ledger digest. These portable one-record streams reuse the existing audit seal and
   live under `audit/backup-operations`; restore receipts stay beside the set in `.deckent-backup-audit`, outside replaced state.

@@ -1416,6 +1416,8 @@ in the policy file, as in every other audit record; do not put private text in r
   (disconnect, explicit cancel, shutdown) after an approved tool call finished, the call is still reported `cancelled`; a write set
   stopped by the cancellation can be partly applied. The result text lists what was written. *Workaround:* before running a cancelled
   step again, check its result text and the files or records it targets; do not assume nothing happened.
+- **Backup permissions cover the whole installation.** Create, verify and restore each require an all-scopes grant.
+  A denial or approval requirement in any scope blocks that operation even when started elsewhere. Backup cannot collect approvals.
 - **Backup sets are not fully encrypted.** Only the authority key inside a set is encrypted with your passphrase; the ledger and
   the state archive are plain files. *Workaround:* store sets on encrypted storage and keep the passphrase apart.
 - **A restore turns the backup schedule off,** and provider keys and the backup passphrase are not in the set. *Workaround:*
@@ -1644,6 +1646,10 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   and toolchain updates write under `workspaces/toolchains` are members; other files there stay and are listed.
   `deckent backup restore --set <path>` brings files and the bridge line back. It never writes over a file that exists again with
   other content, nor through a link: such a file is kept and named.
+  Keep the sibling `.archive` and `.archive.json` files with the set and restore to the original project folder. A missing
+  required file or another target stops restore before publication. Older versions cannot read sets with the new coverage marker.
+  For older sets without the marker, loss of both siblings cannot be detected without a matching pending removal record.
+  If publication stops partway through, the installation remains held until restore completes.
   *Workaround:* review the listed files; move a kept file aside and run the same restore again.
 - **Force and the service have bounded reach.** `--force` cancels runs, rejects approvals and withdraws queued deliveries with
   the person's own authority. Every step's owner decision (runs, approvals, each delivery, the removals and their approval) is
