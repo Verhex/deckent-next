@@ -90,7 +90,9 @@ describe('monitor run blocker and state derivation (pure)', () => {
     const fresh = worker('a', 'fresh');
     for (const receivedAt of [NOW, NOW + 1]) {
       const racing = { ...fresh, files: { ...fresh.files!, activity: { ...fresh.files!.activity!, receivedAt } } };
-      expect(blocker({ ...value, workers: workers(racing) })?.code).toBe('worker-running');
+      const sample = { ...value, workers: workers(racing) };
+      expect(blocker(sample)?.code).toBe('worker-running');
+      expect(projectMonitorRun(sample).observation?.attempts[0]).toMatchObject({ receivedAt, freshness: 'fresh' });
     }
     const corrupt = attempt('a', { reservedAtMs: -1 });
     const projected = projectMonitorRun({ ...value, run: { ...value.run, attempts: [corrupt] } });

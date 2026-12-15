@@ -51,8 +51,9 @@ function sample(e: MonitorRunEvidence, taskId: string, attempt: MonitorLedgerAtt
   const warnAfterMs = e.run.snapshot.execution.tasks.find(row => row.taskId === taskId)?.stall?.warnAfterMs ?? null;
   const files = worker?.files;
   const receivedAt = files?.activity?.receivedAt ?? attempt?.signal?.receivedAt ?? null;
-  const freshness = (receivedAt !== null && receivedAt > e.observedAt) || (grantedAtMs !== null && grantedAtMs > e.observedAt)
-    ? 'future' as const : files?.heartbeat.freshness ?? attempt?.signal?.freshness ?? 'unknown' as const;
+  // The sidecar samples its own clock after the monitor starts collecting evidence.
+  const future = (receivedAt !== null && receivedAt > e.observedAt) || (grantedAtMs !== null && grantedAtMs > e.observedAt);
+  const freshness = files?.heartbeat.freshness ?? (future ? 'future' : attempt?.signal?.freshness ?? 'unknown');
   const heard = grantedAtMs === null ? null : Math.max(grantedAtMs, receivedAt ?? grantedAtMs);
   const silent = freshness === 'fresh' && heard !== null && warnAfterMs !== null && !attempt?.dispatch?.terminal
     && worker?.process !== 'exited' && worker?.process !== 'missing' ? e.observedAt - heard >= warnAfterMs : null;

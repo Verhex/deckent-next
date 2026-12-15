@@ -1,3 +1,6 @@
+import { createAttempt, createRun, reserveRunTasks, requestRunCancellation } from '#domain/index.js';
+import { dispatchRecordSchema } from '#engine/index.js';
+import { execution, graph, identity as fixtureIdentity } from '../domain/acceptance-fixture.js';
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation, configuredApproval } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { openServiceLedgerAnchor, openSqliteLedgerAnchor, HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
+import { withOperationInventory, openServiceLedgerAnchor, openSqliteLedgerAnchor, HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
 import { SystemTrustedClock, loadConfig, clearConfigCache, productResourcePath } from '#platform/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 
@@ -74,6 +77,101 @@ async function unchanged<T>(root: string, work: () => Promise<T>) {
   const before = await files();
   try { return await work(); } finally { expect(await files()).toEqual(before); }
 }
+async function checkLease(f: Awaited<ReturnType<typeof fixture>>, sqlite: Awaited<ReturnType<typeof loadConfig>>['storage']['sqlite'],
+  scenario: string, view: unknown) {
+  const path = f.path, read = () => inspect(f, 'inspect-only');
+  if (scenario !== 'late external writer') {
+    const journalMode = scenario === 'delete lease' ? 'delete' : 'wal';
+    const db = new DatabaseSync(path, { timeout: 250 });
+    cleanup.push(() => db.close());
+    expect(db.prepare('PRAGMA journal_mode=' + journalMode).get()?.journal_mode).toBe(journalMode);
+    db.exec('CREATE TABLE noise(x)');
+    const probe = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    const anchor = openServiceLedgerAnchor(path, { ...sqlite, journalMode });
+    cleanup.push(() => anchor.close());
+    const connection = probe.mock.contexts[0] as DatabaseSync;
+    probe.mockRestore();
+    await withOperationInventory(async open => {
+      if (scenario === 'shared acquire') {
+        const [one, two] = await Promise.all([open(path, 250), open(path, 250)]);
+        expect(one).toBe(two);
+        return;
+      }
+      const reader = await open(path, 250);
+      expect((await reader.loadEffect('s', 'inspect-only')).state).toBe('settled');
+      const active = connection.isTransaction;
+      const start = performance.now();
+      db.exec('INSERT INTO noise VALUES(1)');
+      const written = performance.now();
+      const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      const finished = performance.now();
+      expect(active).toBe(false);
+      expect(written - start).toBeLessThan(100);
+      expect(finished - written).toBeLessThan(100);
+      expect(checkpoint).toMatchObject({ busy: 0, log: journalMode === 'wal' ? 0 : -1 });
+      if (journalMode === 'wal') expect((await lstat(path + '-wal')).size).toBe(0);
+    });
+    expect(connection.isTransaction).toBe(false);
+    expect(await read()).toStrictEqual(view);
+  } else {
+    await rename(path, path + '.saved');
+    const anchor = openServiceLedgerAnchor(path, sqlite, 'lazy');
+    cleanup.push(() => anchor.close());
+    await rename(path + '.saved', path);
+    // A detached cold WAL ledger must remain sidecar-free even when the service is waiting for a writer.
+    expect(await unchanged(f.root, read)).toStrictEqual(view);
+    const writer = new DatabaseSync(path);
+    cleanup.push(() => writer.close());
+    writer.exec('CREATE TABLE noise(x)');
+    const probe = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    expect(await unchanged(f.root, read)).toStrictEqual(view);
+    const effectReader = () => probe.mock.contexts[probe.mock.calls.findIndex(([sql]) => sql.includes('FROM effect_intents'))] as DatabaseSync;
+    const connection = effectReader();
+    expect(connection.isOpen).toBe(true);
+    expect(connection.isTransaction).toBe(false);
+    probe.mockClear();
+    expect(await unchanged(f.root, read)).toStrictEqual(view);
+    expect(effectReader()).toBe(connection);
+    probe.mockRestore();
+  }
+}
+
+function bindAttemptProducer(db: DatabaseSync, root: string) {
+  const identity = { ...fixtureIdentity, scopeId: 's' };
+  const { scopeId, runId, layoutRevision, attemptId } = identity;
+  const run = reserveRunTasks(createRun({ scopeId, runId, layoutRevision }, graph, 0, execution()), 0, [identity], 0);
+  const attempt = createAttempt(identity);
+  const dispatch = dispatchRecordSchema.parse({ schemaVersion: 2, owner: 'worker-owner', launch: 'granted', terminal: null,
+    profile: { schemaVersion: 1, adapterId: 'test', adapterVersion: 1, parameters: {} },
+    request: { protocolVersion: 1, identity, workspace: root, argv: ['fixture-command'] },
+    grant: { generation: 1, grantedAt: 1, principal: { id: 'actor', issuer: 'test', subject: 'author' } } });
+  db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(scopeId, runId, run.revision, JSON.stringify(run), '{}');
+  db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run(scopeId, attemptId, attempt.revision, JSON.stringify(attempt));
+  db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run(scopeId, attemptId, JSON.stringify(dispatch));
+  db.prepare("UPDATE effect_intents SET record=json_set(record,'$.intent.producer',json(?)) WHERE command_id='inspect-only'")
+    .run(JSON.stringify({ kind: 'attempt', identity }));
+  return () => {
+    const next = requestRunCancellation(run, run.revision, { now: 10, timeoutMs: 1000 });
+    db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(next.revision, JSON.stringify(next), scopeId, runId);
+  };
+}
+
+// Race a selected row, not the earlier session check that runs before the first autocommit read.
+async function refuseChangedEvidence(f: Awaited<ReturnType<typeof fixture>>, table: 'dispatches' | 'effect_intents', change: () => void) {
+  const probe = vi.spyOn(DatabaseSync.prototype, 'prepare');
+  let changed = false;
+  try {
+    await expect(inspect(f, 'inspect-only', {}, { ...peer(), isConnectionActive() {
+      if (!changed && probe.mock.calls.some(([sql]) => sql.includes('FROM ' + table))) {
+        change();
+        changed = true;
+      }
+      return true;
+    } })).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+    expect(changed).toBe(true);
+  } finally { probe.mockRestore(); }
+}
+
 async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario: string) {
   const marker = 'private-operation-input';
   const command = f.command('inspect-only', { input: { nested: [{ private: marker }] } });
@@ -89,7 +187,9 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
     expect(JSON.stringify(error)).not.toContain(marker);
     expect(String(error)).not.toContain(marker);
   };
-  if (scenario === 'mask and authority') {
+  if (scenario === 'delete lease' || scenario === 'wal lease' || scenario === 'shared acquire' || scenario === 'late external writer') {
+    await checkLease(f, config.storage.sqlite, scenario, view);
+  } else if (scenario === 'mask and authority') {
     await unchanged(f.root, async () => {
       expect(await read()).toStrictEqual(view);
       expect(await read()).toStrictEqual(view);
@@ -136,7 +236,12 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
         db.exec('PRAGMA wal_autocheckpoint=0; CREATE TABLE noise(x); INSERT INTO noise VALUES(1)');
         const anchor = openServiceLedgerAnchor(path, config.storage.sqlite);
         cleanup.push(() => anchor.close());
-        if (scenario === 'writer isolation') {
+        if (scenario === 'attempt producer') {
+          const advance = bindAttemptProducer(db, f.root);
+          expect(await unchanged(f.root, read)).toStrictEqual(view);
+          await refuseChangedEvidence(f, 'dispatches', advance);
+          expect(await unchanged(f.root, read)).toStrictEqual(view);
+        } else if (scenario === 'writer isolation') {
           db.exec("BEGIN; DELETE FROM effect_intents");
           try {
             expect(await unchanged(f.root, () => Promise.all([read(), read()]))).toStrictEqual([view, view]);
@@ -192,13 +297,8 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
       db.exec("INSERT INTO companies(company_id) VALUES('foreign'); UPDATE scope_registry SET company_id='foreign' WHERE scope_id='s'");
       await refused(read);
       db.prepare("UPDATE scope_registry SET company_id=? WHERE scope_id='s'").run(config.company.id);
-      const live = peer();
-      let checks = 0;
-      await expect(inspect(f, 'inspect-only', {}, { ...live, isConnectionActive() {
-        if (++checks === 2) update(changed);
-        return true;
-      } })).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
-      expect(checks).toBeGreaterThan(1);
+      await refuseChangedEvidence(f, 'effect_intents', () => update(changed));
+      expect((await read()).record.evidence?.observedAt).toBe(changed.evidence.observedAt);
     } finally { db.close(); }
     // Even with both files present, a truncated frame or a damaged checksum must never expose the older main file.
     await writeFile(path + '-shm', index, { mode: 0o600 });
@@ -251,6 +351,7 @@ async function conditionalWrite(f: Awaited<ReturnType<typeof fixture>>) {
 
 it.skipIf(process.platform !== 'linux').each([
   'settles a conditional write once, replays it, refuses stale and raced preconditions, and stops approval-gated operations before any effect',
+  'delete lease', 'wal lease', 'shared acquire', 'late external writer', 'attempt producer',
   'mask and authority', 'key and custody', 'record and WAL integrity', 'unrelated commit', 'spilled rollback', 'crashed writer', 'writer isolation',
 ] as const)('[requires Linux live OS session /proc identity] %s', async scenario => {
   const f = await fixture();
