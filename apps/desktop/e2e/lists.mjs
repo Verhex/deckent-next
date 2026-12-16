@@ -121,6 +121,29 @@ export async function listWalk(site){
       assert.match(await (await session.$('.detail')).getText(),/review-18/u);
       await shot('runs-detail');
       console.log('Verified RUN_LIST_LIMIT, attention 17, continuation to review-01, Back, all 18, cancelled detail');
+      await click('.detail button[aria-label="Close"]');
+      // The old page still includes this Run. Only its inspection sees the new rule.
+      site.guard();
+      const policyPath=realpathSync(site.paths().resources.policy);
+      assert.ok(policyPath.startsWith(realpathSync(site.root)+'/'));
+      const policy=JSON.parse(readFileSync(policyPath,'utf8'));
+      policy.revision='inspection-gated';
+      policy.grants.push({id:'gate-review',effect:'require-approval',actions:['inspect'],scopes:['c'],
+        principals:'all',resource:{kind:'run',ids:['review-17']}});
+      writeFileSync(policyPath,JSON.stringify(policy));
+      await onPage('[data-key="run:review-17"]');
+      await until(()=>globalThis.document.querySelector('.detail')?.textContent.includes('Policy requires approval'));
+      assert.equal(await session.execute(()=>globalThis.document.body.textContent.includes('review-17')),false);
+      // Both lists restart at the default size, above this fixture's limit.
+      assert.equal(await (await session.$('.runCount [aria-hidden]')).getText(),'?');
+      await shot('inspection-refused');
+      await click('.detail button[aria-label="Close"]');
+      await until(()=>!!globalThis.document.querySelector('.page:not([hidden]) .restart'));
+      await onPage('.restart');
+      await until(()=>globalThis.document.querySelector('.page:not([hidden]) .listPaging')?.textContent.includes('Runs on this page: 16 of 17'));
+      assert.equal(await session.execute(()=>!!globalThis.document.querySelector('[data-key="run:review-17"]')),false);
+      await shot('inspection-filtered');
+      console.log('Verified inspection requiring approval, unknown count and 17 remaining readable Runs');
     });
   }finally{await stop(site);}
 }

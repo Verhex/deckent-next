@@ -17,7 +17,7 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { startTestRuntimeService, stopTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
 import { latencySample, readLatencyClock, summarizeLatency } from '../support/latency-metrics.js';
-import { sealApproval, RUNTIME_SERVICE_SCHEMA_VERSION, SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts, type SurfaceSubscriptionEvent } from '#engine/index.js';
+import { isRuntimeServiceBoundedResultOperation, sealApproval, RUNTIME_SERVICE_SCHEMA_VERSION, SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts, type SurfaceSubscriptionEvent } from '#engine/index.js';
 import { openLocalIntegrityAuthority, followLocalRuntime, prepareRuntimeSocket, requestLocalRuntime, type LocalRuntimeSocketOptions } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 
@@ -92,6 +92,19 @@ it('binds the production follow to the ledger publications and skips another sco
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
 });
 
+async function openDesktopReader(socket: LocalRuntimeSocketOptions, folder: string) {
+  const read = (operation: 'describeService' | 'listProjects' | 'inspectWorkers' | 'listRuns' | 'inspectRun', input: unknown) =>
+    requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation, operation, channel: 'desktop', input,
+      ...(isRuntimeServiceBoundedResultOperation(operation) ? { delivery: { maxResultBytes: 4096 } } : {}) });
+  await expect(read('describeService', {})).resolves.toMatchObject({ ok: true, result: { limits: { responseMaxBytes: socket.responseMaxBytes,
+    headerTimeoutMs: socket.headerTimeoutMs, responseTimeoutMs: socket.responseTimeoutMs } } });
+  await expect(read('listProjects', {})).resolves.toMatchObject({ ok: true, result: { schemaVersion: 1, hidden: 0,
+    projects: [{ current: true, root: folder, name: 'project', scopeId: null }] } });
+  await expect(read('inspectWorkers', { schemaVersion: 1, scopeId: 's' })).resolves.toMatchObject({ ok: true,
+    result: { scopeId: 's', control: 'observe-only', sources: [{ id: 'current', scopeId: 's', status: 'available', workers: [] }] } });
+  return read;
+}
+
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] the production follow sees a run the runtime service committed, in process and over the v33 Desktop subscription', async () => {
   const f = await project();
   await ensureConfiguredTerminalIdentity(f.folder, 's', { env: f.env });
@@ -104,16 +117,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     return { controller, events, done };
   };
   try {
-    // The Desktop's opening reads ride the same label: the configured socket limits it sizes later reads by, the projects it may read and the
-    // worker snapshot, each a bounded result.
-    const desktopRead = (operation: 'describeService' | 'listProjects' | 'inspectWorkers' | 'listRuns', input: unknown) => requestLocalRuntime(socket, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation,
-      operation, channel: 'desktop', input, ...(operation === 'describeService' ? {} : { delivery: { maxResultBytes: 4096 } }) });
-    await expect(desktopRead('describeService', {})).resolves.toMatchObject({ ok: true, result: { limits: { responseMaxBytes: socket.responseMaxBytes,
-      headerTimeoutMs: socket.headerTimeoutMs, responseTimeoutMs: socket.responseTimeoutMs } } });
-    await expect(desktopRead('listProjects', {})).resolves.toMatchObject({ ok: true, result: { schemaVersion: 1, hidden: 0,
-      projects: [{ current: true, root: f.folder, name: 'project', scopeId: null }] } });
-    await expect(desktopRead('inspectWorkers', { schemaVersion: 1, scopeId: 's' })).resolves.toMatchObject({ ok: true,
-      result: { scopeId: 's', control: 'observe-only', sources: [{ id: 'current', scopeId: 's', status: 'available', workers: [] }] } });
+    const desktopRead = await openDesktopReader(socket, f.folder);
     const query = { schemaVersion: 1, scopeId: 's', filter: 'attention', after: null, limit: 1 } as const;
     await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: { total: 0, runs: [], nextAfter: null, truncated: false } });
     await expect(desktopRead('listRuns', { ...query, scopeId: 'foreign' })).resolves.toMatchObject({ ok: false });
@@ -200,6 +204,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
         await changePolicy(f, policy => {
           policy.grants.push({ ...policy.grants.find(grant => grant.id === 'run')!, id: 'exception', effect,
             actions: ['inspect'], resource: { kind: 'run', ids: ['uncertain', 'failed', '0'] } });
+        });
+        await expect(desktopRead('inspectRun', { schemaVersion: 1, scopeId: 's', runId: 'uncertain' })).resolves.toMatchObject({
+          ok: false, error: { code: effect === 'deny' ? 'POLICY_DENIED' : 'POLICY_APPROVAL_UNSUPPORTED' },
         });
         await expect(desktopRead('listRuns', { ...query, limit: 5 })).resolves.toMatchObject({ ok: true,
           result: { total: 2, runs: [{ runId: 'held' }, { runId: 'old' }], truncated: false } });

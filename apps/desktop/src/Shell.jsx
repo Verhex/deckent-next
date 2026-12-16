@@ -60,13 +60,15 @@ function regions(e){
 }
 
 function useWork(service,scope,request,route,t,announce){
-  const [state,more,observe]=useActivity(scope,request);
+  const [state,more,observe]=useActivity(scope,request,service);
   const previous=useRef(state);
   useEffect(()=>{
     const last=previous.current;
     previous.current=state;
     if(last.error && state.live) announce({status:t('desktop.run.restored')});
-    if(!state.live || state.runs===last.runs) return;
+    if(state.runs===last.runs) return;
+    // A late refusal must also retire the previous live-region text.
+    if(!state.live){announce({});return;}
     const message=runAnnouncement(last.runs,state.runs,state.changedRuns,t);
     if(message) announce(message);
   },[state,t,announce]);

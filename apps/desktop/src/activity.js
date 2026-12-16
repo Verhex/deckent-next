@@ -1,33 +1,45 @@
 export const initial={ids:[],runs:[],workers:null,cards:null,inventory:null,live:false,position:null,generation:0,pageEpoch:0,cursors:{}};
 
+// Rust verifies the selected project before rotating the request handle on
+// reconnect. Only that same project and scope may resume the previous stream.
+export function activityBinding({current,binding}) {
+  return current?.root?JSON.stringify([current.root,current.projectId,current.scopeId]):binding;
+}
+
 export function advance(state,event) {
   if(event.type==='runDenied'){
     // Both lists can count a Run even when it isn't on the visible page.
     const runs=state.runs.filter(run=>run.id!==event.id);
-    runs.push({id:event.id,denied:true,phase:'unknown',tasks:[]});
-    return {...state,runs,pageEpoch:state.pageEpoch+1};
+    const pageEpoch=state.pageEpoch+1;
+    runs.push({id:event.id,denied:true,deniedAt:pageEpoch,denialKey:event.denialKey??'desktop.list.denied',phase:'unknown',tasks:[]});
+    return {...state,runs,pageEpoch};
   }
   if(event.type==='read'){
     if(!state.live || event.generation!==state.generation) return state;
     const previous=new Map(state.runs.map(run=>[run.id,run]));
     const runs=event.runs.map(run=>{
       const prior=previous.get(run.id);
-      // An unreadable detail cannot restore access, even to the fallback id.
-      if(prior?.denied && run.phase==='unknown') return prior;
+      previous.delete(run.id);
+      // Only an inspection started after this Run's refusal can restore it.
+      if(prior?.denied && (run.phase==='unknown' || !(event.pageEpoch>=prior.deniedAt))) return prior;
       return run.denied?run:{...run,change:change(prior,run)};
     });
+    // Partial batches and scope summaries cannot grant per-Run access.
+    for(const prior of previous.values()) if(prior.denied) runs.push(prior);
     return {...state,...event,runs,pageEpoch:state.pageEpoch,readAt:event.at};
   }
   if(event.type==='disconnected'){
-    const base=event.error==='denied'?initial:state;
+    const base=event.error==='denied'?{...initial,runs:state.runs.filter(run=>run.denied)}:state;
     return {...base,live:false,error:event.error,pageEpoch:state.pageEpoch+1,generation:state.generation+1};
   }
   const next={...state,position:event.position,last:event.at};
   if(event.type==='heartbeat') return next;
   const snapshot=event.type==='snapshot';
+  const reset=snapshot || event.type==='resumed';
   const ids=snapshot?[...new Set(event.items.run)]:event.kind==='run'&&!state.ids.includes(event.id)?[event.id,...state.ids]:state.ids;
   return {...(snapshot?initial:next),ids,live:true,error:null,generation:state.generation+1,at:event.at,
-    pageEpoch:snapshot||event.type==='resumed'?state.pageEpoch+1:state.pageEpoch,
+    ...(reset && {runs:state.runs.filter(run=>run.denied),cards:null,workers:null,inventory:null}),
+    pageEpoch:reset?state.pageEpoch+1:state.pageEpoch,
     position:event.position,last:event.at,
     gap:snapshot && event.reason!=='start' && state.last?[state.last,event.at]:state.gap,
     truncated:snapshot?event.truncated:state.truncated};
@@ -113,11 +125,11 @@ const urgentParks=new Set(['needs-input','awaiting-decision','evaluation-not-rea
 export function runAnnouncement(previous,runs,changed,t){
   const old=new Map(previous.map(run=>[run.id,run]));
   const urgent=[],updates=[];
-  let accessLost=false;
+  let accessLost;
   for(const run of runs){
     const prior=old.get(run.id);
     if(run.denied){
-      if(!prior?.denied) accessLost=true;
+      if(!prior?.denied) accessLost=run.denialKey;
       continue;
     }
     const status=phase(run);
@@ -128,7 +140,7 @@ export function runAnnouncement(previous,runs,changed,t){
   }
   const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
   if(urgent.length) return {alert:urgent.map(describe).join(', ')};
-  if(accessLost) return {alert:t('desktop.list.denied')};
+  if(accessLost) return {alert:t(accessLost)};
   return updates.length?{status:updates.map(describe).join(', ')}:null;
 }
 

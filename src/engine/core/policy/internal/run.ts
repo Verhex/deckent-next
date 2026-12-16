@@ -1,4 +1,4 @@
-import { evaluatePolicy, policyResources, principalGrants, type CorePolicyAction, type VerifiedPrincipal } from '#domain/index.js';
+import { evaluatePolicy, isRunInspectionRefusal, policyRefusals, policyResources, principalGrants, type CorePolicyAction, type VerifiedPrincipal } from '#domain/index.js';
 import { DeckentError } from '#platform/index.js';
 import { PolicyAuthorizationError, type PolicySource } from './authorize.js';
 import { policyVerdictRefusal } from './verdict.js';
@@ -26,7 +26,7 @@ export class RunPolicyAuthorization {
     const decision = async (runId: string) => {
       try { await pinned.authorize('inspect', { scopeId, runId }, principal); return null; }
       catch (error) {
-        if (error instanceof PolicyAuthorizationError && (error.code === 'POLICY_DENIED' || error.code === 'POLICY_APPROVAL_UNSUPPORTED')) return error;
+        if (error instanceof PolicyAuthorizationError && isRunInspectionRefusal(error.code)) return error;
         throw error;
       }
     };
@@ -42,7 +42,7 @@ export class RunPolicyAuthorization {
       if (error instanceof DeckentError && error.code === 'RUN_CONTROL_BINDING_CHANGED') throw error;
       throw new PolicyAuthorizationError('POLICY_UNAVAILABLE');
     }
-    const refusal = policyVerdictRefusal(decision.decision, { deny: 'POLICY_DENIED' });
+    const refusal = policyVerdictRefusal(decision.decision, { deny: policyRefusals.deny });
     if (refusal) throw new PolicyAuthorizationError(refusal);
   }
 }

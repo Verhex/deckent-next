@@ -1,10 +1,11 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
-import {advance,initial,activity,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {isRunInspectionRefusal} from '@deckent/desktop';
+import {advance,initial,activity,activityBinding,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
-import {cardFailure,disconnectKey,responseLimit,versionMismatch} from './status.js';
+import {cardFailure,disconnectKey,readFailure,responseLimit,versionMismatch} from './status.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
@@ -37,12 +38,14 @@ function follow(request,seed,publish,visible,selected){
         async function query(name,args){
           try{return await request(name,args);}
           catch(error){
-            // A later change may supersede the batch, but cannot undo a denial.
-            // Invalidate both page bindings before waiting for sibling reads.
-            if(name==='run_view' && !closed && current.live && denied(error)){
+            // A closed stream can still have a pending inspection. Its binding
+            // owns the refusal until the effect disposes the publisher.
+            if(name==='run_view' && isRunInspectionRefusal(error)){
               next.refused=true;
-              emit(advance(current,{type:'runDenied',id:args.runId}));
-              return current.runs.find(run=>run.id===args.runId);
+              emit(advance(current,{type:'runDenied',id:args.runId,denialKey:readFailure(error)}));
+              const marker=current.runs.find(run=>run.id===args.runId);
+              loaded.set(args.runId,marker);
+              return marker;
             }
             if(!valid()) return null;
             if(versionMismatch(error)){lost(error);return null;}
@@ -83,13 +86,13 @@ function follow(request,seed,publish,visible,selected){
       for(const event of events){
         current=advance(current,{...event,at:Date.now()});
         if(event.type==='snapshot' || event.type==='resumed'){
-          if(event.type==='resumed') current={...current,runs:[],cards:null,workers:null,inventory:null};
-          else {
+          if(event.type==='snapshot'){
             // The prior list is still mounted until React commits this snapshot.
             const present=new Set(current.ids);
             for(const id of visible) if(!present.has(id)) visible.delete(id);
           }
           runIds.clear();
+          if(selected.current) runIds.add(selected.current);
           loaded.clear();
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
@@ -125,7 +128,8 @@ function follow(request,seed,publish,visible,selected){
   };
 }
 
-export function useActivity(scopeId,request){
+export function useActivity(scopeId,request,service){
+  const binding=activityBinding(service);
   const [state,setState]=useState(initial);
   const connection=useRef(null);
   const sources=useRef(new Map()),visible=useRef(new Set());
@@ -155,20 +159,21 @@ export function useActivity(scopeId,request){
     return ()=>globalThis.cancelAnimationFrame(frame);
   },[state.readAt]);
   useEffect(()=>{
-    if(!scopeId || last.current.scopeId && last.current.scopeId!==scopeId) return;
+    if(!scopeId) return;
     let live=true;
     // Defer opening until after StrictMode's disposable mount.
     globalThis.queueMicrotask(()=>{
       if(!live) return;
-      connection.current=follow(request,last.current,value=>{
+      const seed=last.current.scopeId===scopeId && last.current.binding===binding?last.current:initial;
+      connection.current=follow(request,seed,value=>{
         if(!live) return;
-        last.current={...value,scopeId};
+        last.current={...value,scopeId,binding};
         setState(last.current);
       },visible.current,selected);
     });
     return ()=>{live=false;connection.current?.dispose();};
-  },[scopeId,request]);
-  return [scopeId===state.scopeId?state:initial,()=>connection.current?.more(),observe];
+  },[scopeId,request,binding]);
+  return [scopeId===state.scopeId && state.binding===binding?state:initial,()=>connection.current?.more(),observe];
 }
 
 export function Notices({state,t,reconnect,disabled}){
@@ -193,7 +198,7 @@ export function RunRow({state,id,t,go,observe}){
     observer.observe(marker.current);
     return ()=>{observer.disconnect();release?.();};
   },[id,observe,run?.denied]);
-  if(run?.denied) return <Notice tone="e">{t('desktop.list.denied')}</Notice>;
+  if(run?.denied) return <Notice tone="e">{t(run.denialKey)}</Notice>;
   const count=workerCount(activity(state,id),t);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
     <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?phase(run):'unknown'))}</span>
@@ -232,7 +237,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       </>}</>;
   }
   const run=state.runs.find(r=>r.id===id);
-  if(run?.denied) return <Notice tone="e">{t('desktop.list.denied')}</Notice>;
+  if(run?.denied) return <Notice tone="e">{t(run.denialKey)}</Notice>;
   if(!run || run.phase==='unknown') return <>
     <Notice tone="u">{run?.limited?t('desktop.service.limit'):<>{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</>}</Notice>
     <Command t={t}>{'/run '+id}</Command></>;
