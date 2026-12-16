@@ -1,22 +1,33 @@
 export const initial={ids:[],runs:[],workers:null,cards:null,inventory:null,live:false,position:null,generation:0,pageEpoch:0,cursors:{}};
 
 export function advance(state,event) {
+  if(event.type==='runDenied'){
+    // Both lists can count a Run even when it isn't on the visible page.
+    const runs=state.runs.filter(run=>run.id!==event.id);
+    runs.push({id:event.id,denied:true,phase:'unknown',tasks:[]});
+    return {...state,runs,pageEpoch:state.pageEpoch+1};
+  }
   if(event.type==='read'){
     if(!state.live || event.generation!==state.generation) return state;
     const previous=new Map(state.runs.map(run=>[run.id,run]));
-    const runs=event.runs.map(run=>({...run,change:change(previous.get(run.id),run)}));
-    return {...state,...event,runs,readAt:event.at};
+    const runs=event.runs.map(run=>{
+      const prior=previous.get(run.id);
+      // An unreadable detail cannot restore access, even to the fallback id.
+      if(prior?.denied && run.phase==='unknown') return prior;
+      return run.denied?run:{...run,change:change(prior,run)};
+    });
+    return {...state,...event,runs,pageEpoch:state.pageEpoch,readAt:event.at};
   }
   if(event.type==='disconnected'){
     const base=event.error==='denied'?initial:state;
-    return {...base,live:false,error:event.error,pageEpoch:state.generation+1,generation:state.generation+1};
+    return {...base,live:false,error:event.error,pageEpoch:state.pageEpoch+1,generation:state.generation+1};
   }
   const next={...state,position:event.position,last:event.at};
   if(event.type==='heartbeat') return next;
   const snapshot=event.type==='snapshot';
   const ids=snapshot?[...new Set(event.items.run)]:event.kind==='run'&&!state.ids.includes(event.id)?[event.id,...state.ids]:state.ids;
   return {...(snapshot?initial:next),ids,live:true,error:null,generation:state.generation+1,at:event.at,
-    pageEpoch:snapshot||event.type==='resumed'?state.generation+1:state.pageEpoch,
+    pageEpoch:snapshot||event.type==='resumed'?state.pageEpoch+1:state.pageEpoch,
     position:event.position,last:event.at,
     gap:snapshot && event.reason!=='start' && state.last?[state.last,event.at]:state.gap,
     truncated:snapshot?event.truncated:state.truncated};
@@ -100,17 +111,24 @@ const urgentParks=new Set(['needs-input','awaiting-decision','evaluation-not-rea
 
 // A first observation is news only for an urgent run named by a change event.
 export function runAnnouncement(previous,runs,changed,t){
-  const old=new Map(previous.map(run=>[run.id,phase(run)]));
+  const old=new Map(previous.map(run=>[run.id,run]));
   const urgent=[],updates=[];
+  let accessLost=false;
   for(const run of runs){
+    const prior=old.get(run.id);
+    if(run.denied){
+      if(!prior?.denied) accessLost=true;
+      continue;
+    }
     const status=phase(run);
-    if(old.get(run.id)===status) continue;
-    if(!old.has(run.id) && !changed?.has(run.id)) continue;
+    if(prior && phase(prior)===status) continue;
+    if(!prior && !changed?.has(run.id)) continue;
     if(['effect','awaiting-decision','blocked'].includes(status) || (status==='parked' && urgentParks.has(run.reason))) urgent.push(run);
-    else if(old.has(run.id)) updates.push(run);
+    else if(prior) updates.push(run);
   }
   const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
   if(urgent.length) return {alert:urgent.map(describe).join(', ')};
+  if(accessLost) return {alert:t('desktop.list.denied')};
   return updates.length?{status:updates.map(describe).join(', ')}:null;
 }
 
@@ -138,6 +156,7 @@ export function records(state,rows,t=key=>key){
     }
     if(row.kind==='approval.requested') local.add('card:'+row.approvalId);
   }
+  for(const run of known.values()) if(run.denied) ids.delete(run.id);
   const runs=Array.from(ids,id=>{
     const run=known.get(id);
     return {id,kind:'run',...runLabel(run??{id},t),status:run?phase(run):null};

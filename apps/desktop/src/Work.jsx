@@ -37,6 +37,13 @@ function follow(request,seed,publish,visible,selected){
         async function query(name,args){
           try{return await request(name,args);}
           catch(error){
+            // A later change may supersede the batch, but cannot undo a denial.
+            // Invalidate both page bindings before waiting for sibling reads.
+            if(name==='run_view' && !closed && current.live && denied(error)){
+              next.refused=true;
+              emit(advance(current,{type:'runDenied',id:args.runId}));
+              return current.runs.find(run=>run.id===args.runId);
+            }
             if(!valid()) return null;
             if(versionMismatch(error)){lost(error);return null;}
             if(responseLimit(error)){
@@ -175,7 +182,9 @@ export function Notices({state,t,reconnect,disabled}){
 
 export function RunRow({state,id,t,go,observe}){
   const marker=useRef(null);
+  const run=state.runs.find(r=>r.id===id);
   useEffect(()=>{
+    if(run?.denied) return;
     let release;
     const observer=new globalThis.IntersectionObserver(([entry])=>{
       release?.();
@@ -183,8 +192,8 @@ export function RunRow({state,id,t,go,observe}){
     });
     observer.observe(marker.current);
     return ()=>{observer.disconnect();release?.();};
-  },[id,observe]);
-  const run=state.runs.find(r=>r.id===id);
+  },[id,observe,run?.denied]);
+  if(run?.denied) return <Notice tone="e">{t('desktop.list.denied')}</Notice>;
   const count=workerCount(activity(state,id),t);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
     <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?phase(run):'unknown'))}</span>
@@ -223,6 +232,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       </>}</>;
   }
   const run=state.runs.find(r=>r.id===id);
+  if(run?.denied) return <Notice tone="e">{t('desktop.list.denied')}</Notice>;
   if(!run || run.phase==='unknown') return <>
     <Notice tone="u">{run?.limited?t('desktop.service.limit'):<>{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</>}</Notice>
     <Command t={t}>{'/run '+id}</Command></>;

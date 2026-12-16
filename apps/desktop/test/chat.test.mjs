@@ -255,7 +255,7 @@ async function checkBusyRefresh(pageQueue,page){
 
 async function checkRunPages(){
   const {cardFailure}=await import('../src/status.js');
-  const {advance,initial}=await import('../src/activity.js');
+  const {advance,initial,records,runAnnouncement}=await import('../src/activity.js');
   const {pageQueue,pageFailure,pageRows,nextPosition}=await import('../src/run-pages.js');
   const cursor={scopeId:'s',filter:'attention',section:'open',runId:'x',openSet:'a'.repeat(64),tag:'b'.repeat(64)};
   const row={runId:'x',state:'unknown',attention:true,revision:3,unresolvedEffects:true};
@@ -293,6 +293,28 @@ async function checkRunPages(){
   const changed=advance(snap,{type:'change',kind:'worker'});
   assert.equal(changed.pageEpoch,snap.pageEpoch);
   assert.notEqual(changed.generation,snap.generation);
+  const other={id:'y',phase:'running',tasks:[]};
+  const before={...changed,ids:['x','y'],runs:[{id:'x',phase:'blocked',tasks:[{title:'private'}]},other]};
+  const denied=advance(before,{type:'runDenied',id:'x'});
+  assert.notEqual(denied.pageEpoch,before.pageEpoch);
+  assert.equal(denied.generation,before.generation);
+  assert.equal(denied.live,true);
+  assert.deepEqual(denied.runs.find(run=>run.id==='x'),{id:'x',denied:true,phase:'unknown',tasks:[]});
+  assert.deepEqual(records(denied,[{kind:'work',phase:'admitted',runId:'x'}]).runs.map(run=>run.id),['y']);
+  assert.deepEqual(runAnnouncement(before.runs,denied.runs,new Set(['x']),key=>key),{alert:'desktop.list.denied'});
+  assert.equal(runAnnouncement(denied.runs,denied.runs,new Set(['x']),key=>key),null);
+  const heartbeat=advance(denied,{type:'heartbeat'});
+  assert.equal(heartbeat.pageEpoch,denied.pageEpoch);
+  assert.equal(heartbeat.generation,denied.generation);
+  const second=advance(heartbeat,{type:'runDenied',id:'y'});
+  assert.notEqual(second.pageEpoch,denied.pageEpoch);
+  assert.notEqual(advance(second,{type:'resumed'}).pageEpoch,second.pageEpoch);
+  const late=advance(denied,{...before,type:'read',runs:denied.runs});
+  assert.equal(late.pageEpoch,denied.pageEpoch);
+  const unavailable=advance(denied,{type:'read',generation:denied.generation,runs:[{id:'x',phase:'unknown',tasks:[]},other]});
+  assert.deepEqual(records(unavailable,[]).runs.map(run=>run.id),['y']);
+  const restored=advance(unavailable,{type:'read',generation:denied.generation,runs:[{id:'x',revision:4,phase:'running',tasks:[]},other]});
+  assert.deepEqual(records(restored,[]).runs.map(run=>run.id),['x','y']);
   for(const event of [{type:'disconnected',error:'denied'},{type:'resumed'},{type:'snapshot',items:{run:[]}}])
     assert.notEqual(advance(changed,event).pageEpoch,changed.pageEpoch);
   const staleDetail={id:'x',revision:2,tasks:[{title:'old'}]};
