@@ -10,7 +10,7 @@ import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from 
 import { observeConfiguredRunResults } from './result-view.js';
 type EvaluationReply = Readonly<{ schemaVersion: 1; layout: ProductLayout; evaluation: ReturnType<typeof describeTaskEvaluationReceipt> }>;
 /** Installed implementation selection. The current registry cannot replace a Run's pinned definitions. */
-export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions, firstUse: FirstUse, mode: 'progression'): Promise<EvaluationReply | 'waiting'>;
+export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions, firstUse: FirstUse, mode: 'progression'): Promise<EvaluationReply | 'waiting' | 'recorded'>;
 export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options?: ConfigLoadOptions, firstUse?: FirstUse): Promise<EvaluationReply>;
 export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create', mode?: 'progression') {
   try {
@@ -26,17 +26,23 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
       .authorize('inspect', command.identity, principal);
     const store = await openConfiguredLedger({ config, path: () => path() }, { migration: 'forbid' });
     try {
-      const terminal = (await store.loadBoundDispatch(command.identity))?.terminal;
+      const dispatch = await store.loadBoundDispatch(command.identity), terminal = dispatch?.terminal;
+      const artifacts = new FileArtifactStore({ root: await inspectProductDirectory(layout, 'artifacts'), maxBytes: config.artifacts.maxBytes });
       // Only the observer's exit is provisional. Recheck on the next authorized turn, even at the same revision.
       // Other TASK_EVALUATION_NOT_READY refusals can indicate a real failure and must still reach the driver.
-      if (mode === 'progression' && terminal?.interrupted === null) return 'waiting';
+      let exitEvidenceDeadline: number | undefined;
+      if (mode === 'progression' && terminal?.interrupted === null) {
+        const wait = dispatch?.exitEvidenceWait ?? (await store.startExitEvidenceWait(command.identity, config.runRuntime.exitEvidenceTimeoutMs))?.exitEvidenceWait;
+        if (!wait || Date.now() < wait.deadline) return 'waiting';
+        exitEvidenceDeadline = wait.deadline;
+      }
       if (terminal?.workerApprovalExpiry)
         bindWorkerRestart(store, context, await openLocalIntegrityAuthority(layout, config.approvals.keyFile));
-      const artifacts = new FileArtifactStore({ root: await inspectProductDirectory(layout, 'artifacts'), maxBytes: config.artifacts.maxBytes });
       // One retained dispatch-output receipt is the supported producer contract, not a configurable task limit.
-      const application = new TaskEvaluationApplication(store, verifier, authorization, createInstalledTerminalEvaluator(store), artifacts, { maxEvidenceItems: 1, maxTotalBytes: config.artifacts.maxBytes }, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, undefined, async identity => { await prepareConfiguredEvaluationPatch(projectRoot, identity, options, firstUse); }, config.runRuntime.quotaRecovery,
+      const application = new TaskEvaluationApplication(store, verifier, authorization, createInstalledTerminalEvaluator(store), artifacts, { maxEvidenceItems: 1, maxTotalBytes: config.artifacts.maxBytes }, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs, exitEvidenceDeadline }, undefined, async identity => { await prepareConfiguredEvaluationPatch(projectRoot, identity, options, firstUse); }, config.runRuntime.quotaRecovery,
         { backoffMs: config.runRuntime.stallRecovery.backoffMs, effects: classifyDockerTaskEffects });
       const receipt = await application.execute(command);
+      if (exitEvidenceDeadline !== undefined) return 'recorded';
       // Use inspection's canonical receipt reader, pinned to this response's revision even on replay.
       const reader = inventoryReadsPerCall(path, { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
       const evaluations = await reader.loadRunEvaluations(receipt.snapshot);

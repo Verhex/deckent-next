@@ -22,10 +22,15 @@ export function runProgressionWord(input: RunProgressionDiagnostic | undefined, 
   return input.state === 'eligible' ? t('run.progression.eligible', {}, locale) : t('run.progression.suspended', {}, locale);
 }
 const commandArgument = (value: string) => /^[A-Za-z0-9._/:@%+=,-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-/** The diagnosis survives a missing dispatch observation. Only a proven pre-dispatch wait suggests resume. */
+/** A resume is an authorized operator decision. An old evaluation failure alone cannot prove which task caused it. */
 export function workerCheckGuidance(run: RunView, shown: string, locale: Locale) {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed') return undefined;
-  const code = run.state.failureCode;
+  const code = run.state.failureCode, now = Date.now();
+  if (code === 'TASK_EVALUATION_NOT_READY' && !run.cancellationRequested && !run.state.operatorHold && run.state.deadline > now
+    && run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision' && wait.deadline > now)
+    && !run.tasks.some(task => task.unresolvedEffects || ['active', 'evaluating', 'reconciling'].includes(task.phase))) {
+    return { code, resume: t('run.exitEvidence.resume', { scope: commandArgument(run.scopeId), run: commandArgument(shown) }, locale) };
+  }
   const expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
   if (!expired && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT') return undefined;
   const args = { scope: commandArgument(run.scopeId), run: commandArgument(shown) };

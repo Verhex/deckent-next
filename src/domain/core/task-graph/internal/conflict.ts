@@ -65,7 +65,7 @@ const IN_FLIGHT = new Set<TaskProgress['phase']>(['active', 'evaluating', 'recon
  * Run or an earlier kept candidate. Accepted work never excludes (edges order it), so a terminal predecessor cannot deadlock a Run. */
 export function excludeConflicting(graph: Pick<TaskGraph, 'tasks'>, progress: readonly TaskProgress[], candidates: readonly string[]): readonly string[] {
   const keys = new Map(graph.tasks.map(task => [task.id, conflictKeys(task)]));
-  const held = progress.filter(task => task.unresolvedEffects || IN_FLIGHT.has(task.phase)).map(task => keys.get(task.taskId) ?? []);
+  const held = progress.filter(task => task.unresolvedEffects || task.decision?.exitEvidenceDeadline !== undefined || IN_FLIGHT.has(task.phase)).map(task => keys.get(task.taskId) ?? []);
   const excluded: string[] = [];
   for (const id of candidates) {
     const own = keys.get(id) ?? [];

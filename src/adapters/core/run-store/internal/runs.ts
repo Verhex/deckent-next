@@ -260,6 +260,12 @@ export class SqliteRunJournal {
       if (parsed.action === 'park-progression' && parsed.failureCode === 'NATIVE_WORKER_RESERVATION_EXPIRED'
         && hasLiveRunDispatch(this.db, scopeId, runId)) throw new RunStoreError('RUN_STORE_CONFLICT');
       const binding = current.bindings.find(value => value.identity.taskId === parsed.taskId);
+      // The executor can enrich the exit without changing either revision. Check again inside the park transaction.
+      if (parsed.exitEvidenceDeadline !== undefined) {
+        const dispatch = binding && readRunBoundDispatch(this.db, binding.identity).dispatch;
+        if (binding?.observedKind !== 'exited' || binding.identity.attemptId !== parsed.attemptId || dispatch?.terminal?.interrupted !== null || dispatch.exitEvidenceWait?.deadline !== parsed.exitEvidenceDeadline
+          || dispatch.cancellation || readDispatchFence(this.db, dispatch)) throw new RunStoreError('RUN_STORE_CONFLICT');
+      }
       let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {
         // ...and only while that attempt's retained patch is still the one the person was shown.

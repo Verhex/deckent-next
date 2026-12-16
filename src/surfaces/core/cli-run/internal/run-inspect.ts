@@ -4,7 +4,7 @@ import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
-import { acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
+import { exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
 import { workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
@@ -134,6 +134,9 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
         : w.invalidated === 'changed' ? t('approval.restart.changed', {}, locale) : t('approval.restart.wait', {}, locale) }, locale)),
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
     ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
+    ...(run.exitEvidenceWaits ?? []).map(wait => `${wait.taskId}: ${exitEvidenceText({ state: 'waiting', deadline: wait.deadline }, locale)}`),
+    ...run.tasks.flatMap(task => task.decision?.exitEvidenceDeadline === undefined ? []
+      : [`${task.id}: ${exitEvidenceText({ state: 'reconciliation-required', deadline: task.decision.exitEvidenceDeadline }, locale)}`]),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-exhausted' ? [quotaWaitText(run.state.deadline, (run.quotaWaits ?? []).every(wait => wait.resetsAtMs !== null), locale, (run.quotaWaits ?? []).some(wait => wait.retryLimitReached))] : []),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-ask' ? quotaAskLines((run.quotaWaits ?? []).map(wait => wait.resetsAtMs), locale) : []),

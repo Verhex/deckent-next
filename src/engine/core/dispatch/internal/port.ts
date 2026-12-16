@@ -26,9 +26,12 @@ export const dispatchRecordSchema = claimObject.extend({
   launch: z.enum(['pending', 'granted', 'prevented-before-launch']),
   grant: z.strictObject({ generation: counterSchema.positive(), grantedAt: counterSchema, principal: actorSchema }).readonly().optional(),
   prevention: z.strictObject({ reason: z.literal('cancel-requested') }).readonly().optional(),
+  // Observer-only exit. Legacy dispatches acquire a fixed window on the first authorized progression check.
+  exitEvidenceWait: z.strictObject({ since: counterSchema, deadline: counterSchema }).readonly().optional(),
   terminal: dispatchTerminalSchema.nullable(), output: artifactReceiptSchema.optional(), patch: artifactReceiptSchema.optional(), cancellation: actorSchema.optional(),
 }).strict().superRefine((record, context) => {
   const invalid = () => context.addIssue({ code: z.ZodIssueCode.custom, path: ['launch'], message: 'DISPATCH_LAUNCH_EVIDENCE_CONFLICT' });
+  if (record.exitEvidenceWait && (record.terminal?.interrupted !== null || record.exitEvidenceWait.deadline <= record.exitEvidenceWait.since)) invalid();
   if (record.patch && (!record.terminal || record.patch.scopeId !== record.request.identity.scopeId)) invalid();
   if (record.containerId !== undefined && record.worker !== undefined && (record.worker.kind !== 'container' || record.worker.id !== record.containerId)) invalid();
   if ((record.worker?.kind === 'process') !== (record.schemaVersion === 3)) invalid();

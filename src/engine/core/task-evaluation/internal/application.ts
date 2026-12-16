@@ -55,7 +55,7 @@ export class TaskEvaluationApplication {
   constructor(private readonly store: Store, private readonly verifier: PrincipalVerifier,
     private readonly authorization: TaskEvaluationAuthorization, private readonly evaluator: TaskTerminalEvaluator,
     private readonly artifacts: Pick<ArtifactStore, 'read'>, private readonly limits: EvaluationEvidenceLimits,
-    private readonly lifecycle: { now: () => number; timeoutMs: number }, private readonly unknownPolicy?: UnknownEvaluationPolicy,
+    private readonly lifecycle: { now: () => number; timeoutMs: number; exitEvidenceDeadline?: number | undefined }, private readonly unknownPolicy?: UnknownEvaluationPolicy,
     private readonly preparePatch?: (identity: AttemptIdentity) => Promise<void>, private readonly quotaRecovery?: { maxResumes: number; maxWaitMs: number },
     private readonly stallRecovery?: StallRecovery) {}
   async execute(input: unknown, credential?: unknown) {
@@ -75,6 +75,8 @@ export class TaskEvaluationApplication {
         return replay;
       }
     }
+    // Only automatic progression supplies a due observer deadline. The journal fences the same attempt and missing details.
+    if (this.lifecycle.exitEvidenceDeadline !== undefined) return this.park(command, principal, 'evaluation-not-ready');
     try {
       const receipt = await this.evaluate(command, credential);
       if (receipt) return receipt;
@@ -92,14 +94,20 @@ export class TaskEvaluationApplication {
       // decision records the retained output's digest); its accept stays refused without a retained patch, and reject, expiry and close keep the cause.
       const report = dispatch.output && dispatch.terminal.exitCode === 0 && dispatch.terminal.interrupted !== true && run.graph.tasks.find(value => value.id === command.identity.taskId)?.workInput
         ? await this.artifacts.read(command.identity.scopeId, dispatch.output).then(bytes => readWorkerFinalReport(verifyRetainedOutputEnvelope(bytes, command.identity).stdout)).catch(() => null) : null;
-      await this.authorization.authorize(command.identity, principal);
-      return this.store.commitRunLifecycle({ schemaVersion: 1, commandId: command.commandId, scopeId: command.identity.scopeId, runId: command.identity.runId,
-        expectedRevision: command.expectedRevision, action: 'park-task', taskId: command.identity.taskId, reason: (report && workerReportHold(workerReportEvidence(report))) ?? 'evaluation-not-ready',
-        actor: { id: principal.id, issuer: principal.issuer, subject: principal.subject, assurance: principal.assurance },
-        now: this.lifecycle.now(), timeoutMs: this.lifecycle.timeoutMs });
+      return this.park(command, principal, (report && workerReportHold(workerReportEvidence(report))) ?? 'evaluation-not-ready');
     }
     // An observer can precede both output and the supervisor's exit details. Do not seal a park for that transient read.
     throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
+  }
+  private async park(command: TaskEvaluationCommand, principal: VerifiedPrincipal, reason: 'worker-check-unknown' | 'evaluation-not-ready') {
+    const { exitEvidenceDeadline, timeoutMs } = this.lifecycle, { identity } = command;
+    if (!this.store.commitRunLifecycle) throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
+    await this.authorization.authorize(identity, principal);
+    return this.store.commitRunLifecycle({ schemaVersion: 1, commandId: command.commandId, scopeId: identity.scopeId, runId: identity.runId,
+      expectedRevision: command.expectedRevision, action: 'park-task', taskId: identity.taskId, reason,
+      ...(exitEvidenceDeadline !== undefined ? { exitEvidenceDeadline, attemptId: identity.attemptId } : {}),
+      actor: { id: principal.id, issuer: principal.issuer, subject: principal.subject, assurance: principal.assurance },
+      now: this.lifecycle.now(), timeoutMs });
   }
   private async evaluate(input: unknown, credential?: unknown) {
     const command = taskEvaluationCommandSchema.parse(input); const { identity } = command;

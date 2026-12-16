@@ -214,12 +214,20 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   It does not inherit cancellation scopes. Inventory and each attempt freshly authorize current policy and restore the recorded
   supervisor profile. A supervisor-observed exit also invokes the same `DispatchApplication.reconcile` and atomic terminal writer.
   For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
-  While only the observer has reported the exit (`interrupted: null`), evaluation returns `TASK_EVALUATION_NOT_READY`
-  without a decision or a park receipt, even if the output is already visible. The ledger checks this again at evaluation commit.
-  After checking evaluation and inspection authority, automatic progression defers that Attempt without counting a failure.
-  Each later turn reads the bound dispatch again, even at unchanged Run and Attempt revisions. Other evaluation failures retain
-  the configured failure threshold. A service restart can recover partial output but cannot reconstruct missing supervisor
-  details from the observation. Without those details the Task stays in `evaluating` and has no automatic evaluation deadline.
+  An observer-only exit (`interrupted: null`) lacks the executor's interruption and approval evidence. The dispatch
+  journal pins the wait from observation to `runRuntime.exitEvidenceTimeoutMs` later (default 60,000 ms). Older records
+  without a timestamp acquire that window once, on the first authorized progression check. Restart and duplicate observations
+  cannot move it. Run inspection and the monitor expose the missing details and deadline without requiring output access.
+  Manual evaluation refuses with `TASK_EVALUATION_NOT_READY`. Automatic progression checks evaluation and inspection authority
+  and artifact directory safety before waiting. Waiting consumes no failure budget. Each turn re-reads the dispatch, even
+  at unchanged revisions. On the first authorized turn at or after the deadline with details still missing, the existing
+  `park-task` write checks the bound exit and deadline again under the ledger lock. A concurrent enrichment defers to a fresh
+  read. The task awaits reconciliation (`awaiting-decision`, `evaluation-not-ready`, `exitEvidenceDeadline`), retaining
+  its binding and the normal decision deadline. No acceptance, new attempt or invented evaluation. The exited worker frees
+  unfinished-work capacity on this transition. Unresolved effects remain under their existing custody and intersecting
+  resources within the Run remain excluded during the decision. A service restart or `reconcile_attempt` can observe
+  an exit but cannot reconstruct the missing details. An earlier `progression-failed` receipt identifies no individual
+  missing evidence. After verified approval evidence, use authorized resume to reclassify that park before its deadline.
   Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
   `unresolved` recovery, dispatch custody and occupied slots: the persistent unknown hold and release decision remain with

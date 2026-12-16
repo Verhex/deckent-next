@@ -1,21 +1,24 @@
 import { expectRecordedEvaluation } from '../support/run-cost-observation.js';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRun, inspectRun, evaluateTask, inspectMonitor, inspectConfiguredWorkerTranscript } from '../../../src/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { resolveTaskDecision } from '#domain/index.js';
 import { main } from '#surfaces/index.js';
-import { prepareConfiguredRunRuntime } from '#composition/core/run-progression/index.js';
+import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
+import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
+import { advanceConfiguredRun, prepareConfiguredRunRuntime } from '#composition/core/run-progression/index.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
 import { hostBound } from '../support/host-bounds.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 // Exercise the production runtime operation map without opening a service or broadening its public API.
 // eslint-disable-next-line no-restricted-imports
 import { createConfiguredRuntimeOperations } from '#composition/core/runtime-service/internal/operations.js';
-import { advanceConfiguredRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
+import { applyConfiguredRunLifecycle, parkConfiguredRunProgression, advanceConfiguredRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { FileArtifactStore, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
 import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
@@ -25,7 +28,8 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false, automatic = false) {
+type ExitScenario = 'lost' | 'no-output' | 'race' | 'unsafe' | 'legacy' | 'other';
+async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false, automatic: boolean | ExitScenario = false) {
   const runRuntime = { pollIntervalMs: 20, failureBackoffMs: 20, maxConsecutiveFailures: 2 };
   const root = await mkdtemp(join(tmpdir(), 'deckent-configured-evaluation-')); roots.push(root);
   const project = join(root, 'project'); const data = join(root, 'data'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
@@ -36,9 +40,13 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } }); opened.store.close();
   const os = userInfo(); const principals = [{ issuer: hostname(), subject: String(os.uid) }];
   const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true) => writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
-    { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+    ...(automatic ? [
+      { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
+      { id: 'resume', effect: 'allow', actions: ['resume'], scopes: ['s'], principals, resource: { kind: 'run-decision', ids: ['r'] } },
+    ] : []),
+    { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic === 'legacy' ? ['cancel', 'reserve'] : automatic ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
     ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
-    { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
+    { id: 'pool', effect: 'allow', actions: automatic ? ['use', 'inspect'] : ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
     ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
     ...(Array.isArray(readOutput) ? [{ id: 'selected-output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: readOutput } }] : []),
   ] }), { mode: 0o600 });
@@ -83,9 +91,10 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   const result = { ...observed, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
   const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
   if (observerFirst) await store.finishDispatch(claim, observed);
-  await store.retainDispatchOutput(claim, receipt);
+  if (automatic !== 'no-output') await store.retainDispatchOutput(claim, receipt);
   if (!observerFirst) await store.finishDispatch(claim, result);
-  if (automatic) {
+  if (typeof automatic === 'string') store.close();
+  else if (automatic) {
     store.close();
     const controller = new AbortController(), errors: string[] = [];
     let turns = 0, launches = 0;
@@ -146,7 +155,95 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
     try { return { run: await current.store.loadRun('s', 'r'), receipt: await current.store.loadRunReceipt('s', command.commandId) }; }
     finally { current.store.close(); }
   };
-  return { project, data, configPath, options, path: opened.path, command, policy, snapshot };
+  return { project, data, configPath, options, path: opened.path, command, policy, snapshot, reopen, claim, result, artifactRoot, actor };
+}
+
+async function verifyExitScenario(mode: ExitScenario) {
+  const { project, options, command, reopen, claim, result, artifactRoot, actor } =
+    await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, 'verified', true, mode);
+  const { identity } = command;
+  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  const advance = () => advanceConfiguredRun(project, query, new AbortController().signal, options, async () => { throw new Error('Unexpected launch'); });
+  const inspect = () => inspectRun(project, query, options);
+  const monitor = () => inspectMonitor(project, options);
+  if (mode === 'unsafe') {
+    await chmod(artifactRoot, 0o770);
+    try {
+      await expect.soft(advance()).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+      await expect(evaluateConfiguredTask(project, command, options)).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+    } finally { await chmod(artifactRoot, 0o700); }
+    expect((await inspect()).run?.revision).toBe(2);
+  } else if (mode === 'race') {
+    await advance();
+    const store = await reopen();
+    try {
+      const deadline = (await store.loadBoundDispatch(identity))!.exitEvidenceWait!.deadline;
+      // The writer finishes after the read but before the timeout transaction. Neither revision changes.
+      await store.finishDispatch(claim, result);
+      await expect(store.commitRunLifecycle({ ...query, action: 'park-task', commandId: 'stale-timeout', attemptId: identity.attemptId, taskId: 't', expectedRevision: 2,
+        actor: { ...actor, assurance: 'os-user' }, now: deadline, timeoutMs: 1000, exitEvidenceDeadline: deadline, reason: 'evaluation-not-ready' }))
+        .rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
+      expect(await store.loadRunReceipt('s', 'stale-timeout')).toBeNull();
+    } finally { store.close(); }
+    expect((await advance()).run.state).toMatchObject({ reason: 'worker-approval-expired' });
+  } else if (mode === 'lost' || mode === 'no-output') {
+    // Missing executor, with or without output, only the observer's exit; a fresh configured turn opens the ledger each time.
+    const since = Date.now(), deadline = since + 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(since);
+    try {
+      await advance();
+      clock.mockReturnValue(deadline - 1);
+      await advance();
+      const before = await inspect(), waiting = await monitor();
+      expect.soft(before.run).toMatchObject({ revision: 2, exitEvidenceWaits: [{ taskId: 't', attemptId: 'a', since, deadline }] });
+      expect.soft(waiting.installs[0]?.runs[0]?.blocker).toMatchObject({ detail: 'worker-exit-details-missing', sinceMs: since, deadlineMs: deadline });
+      expect(waiting.installs[0]?.pools[0]).toMatchObject({ inFlight: 1, executing: 0 });
+      clock.mockReturnValue(deadline);
+      await advance();
+      await advance();
+      const after = await inspect(), held = await monitor();
+      expect.soft(after.run).toMatchObject({ revision: 3, state: { kind: 'parked', reason: 'evaluation-not-ready' },
+        tasks: [{ phase: 'awaiting-decision', decision: { reason: 'evaluation-not-ready', exitEvidenceDeadline: deadline } }] });
+      expect.soft(held.installs[0]?.runs[0]?.blocker).toMatchObject({ detail: 'worker-exit-reconciliation' });
+      expect.soft(held.installs[0]?.runs[0]?.tasks[0]?.evaluation.verdict).toBe('unknown');
+      expect.soft(held.installs[0]?.pools[0]).toMatchObject({ inFlight: 0, executing: 0 });
+      const surface = await loadMonitorSurface();
+      for (const locale of ['en', 'tr'] as const) {
+        const text = (snapshot: typeof waiting) => surface.renderMonitorText(snapshot, { locale, width: 220, ascii: false });
+        for (const line of [renderRunInspect(before, locale, false), text(waiting)]) {
+          expect.soft(line).toContain(locale === 'en' ? 'interruption' : 'kesilme');
+          expect.soft(line).toContain(new Date(deadline).toISOString());
+        }
+        for (const line of [renderRunInspect(after, locale, false), text(held)])
+          expect.soft(line).toContain(locale === 'en' ? 'Reconcile' : 'uzlaştır');
+      }
+      const store = await reopen();
+      try {
+        expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+        const parked = await store.loadRun('s', 'r');
+        expect.soft(() => resolveTaskDecision(parked, 3, 't', 'accept', deadline, 1000)).toThrow('RUN_DECISION_NOT_READY');
+        expect((await store.load('s', 'a'))?.revision).toBe(1);
+        expect((await store.loadBoundDispatch(identity))?.terminal?.interrupted).toBeNull();
+      } finally { store.close(); }
+    } finally { clock.mockRestore(); }
+  } else {
+    const failureCode = mode === 'legacy' ? 'TASK_EVALUATION_NOT_READY' : 'MANAGED_FILE_UNSAFE';
+    await parkConfiguredRunProgression(project, { ...query, commandId: 'old-park', expectedRevision: 2, failureCode }, options);
+    const store = await reopen();
+    try { await store.finishDispatch(claim, result); } finally { store.close(); }
+    await evaluateConfiguredTask(project, { ...command, expectedRevision: 3 }, options);
+    const parked = await inspect();
+    expect(parked.run).toMatchObject({ state: { reason: 'progression-failed', failureCode }, workerApprovalWaits: [{ status: 'awaiting-decision' }] });
+    for (const locale of ['en', 'tr'] as const) {
+      const text = renderRunInspect(parked, locale, false);
+      if (mode === 'legacy') expect.soft(text).toContain('deckent run resume --scope s --id r');
+      else expect(text).not.toContain('deckent run resume');
+    }
+    if (mode === 'legacy') {
+      await applyConfiguredRunLifecycle(project, { ...query, commandId: 'resume', action: 'resume', expectedRevision: 4 }, options);
+      expect((await inspect()).run?.state).toMatchObject({ reason: 'worker-approval-expired' });
+    }
+  }
 }
 
 describe.skipIf(process.platform === 'win32')('configured evaluation reply authority', () => {
@@ -371,6 +468,8 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
   it.each([[0, 'accepted', [0]], [7, 'failed', [0]], [7, 'accepted', [7]]] as const)(
     'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes) => {
     if (exitCode === 0) {
+      for (const mode of ['unsafe', 'legacy', 'other', 'lost', 'no-output', 'race'] as const)
+        await verifyExitScenario(mode);
       for (const observerFirst of [false, true]) await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, 'verified', observerFirst, true);
       for (const [expiry, observerFirst] of [['verified', false], ['verified', true], ['forged', false], ['forged', true], [undefined, false]] as const) {
         const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry, observerFirst);

@@ -68,7 +68,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
     const crashes = await prepareProductDirectory(layout, 'crashes'), preparation = new DispatchPreparationGuard(jsonRecordDirectory(join(crashes, 'dispatch-preparation')), { identity, principal, policyRevision: document.revision, bound: config.runRuntime.maxPreparationAborts,
       launchers: jsonRecordDirectory(join(crashes, 'dispatch-launcher')),
       now: Date.now, record: audit, parked: async commandId => !!await store.loadRunReceipt(identity.scopeId, commandId), loadRun: () => store.loadRun(identity.scopeId, identity.runId), park: command => parkConfiguredRunProgression(projectRoot, command, options) });
-    const store = await openSqliteAttemptStore(await path(), config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, 'forbid', {
+    const store = await openSqliteAttemptStore(await path(), config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs, exitEvidenceTimeoutMs: config.runRuntime.exitEvidenceTimeoutMs }, 'forbid', {
       validate: validateExecutionSupervisorProfile });
     // Set immediately before the dispatch application may claim; only the restart check inside claim can still prove a pre-launch refusal.
     let dispatching = false, kept = false;

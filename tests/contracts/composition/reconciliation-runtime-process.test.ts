@@ -3,8 +3,9 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createRun, inspectRun, reserveRunTasks } from '../../../src/index.js';
+import { advanceConfiguredRun } from '#composition/core/run-progression/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { FileArtifactStore, identifyDockerRequest } from '#adapters/index.js';
 import { parseRetainedOutputEnvelope } from '#engine/index.js';
@@ -146,6 +147,23 @@ it.skipIf(!imageId || process.platform !== 'linux')('automatically reconciles an
 
     const serviceClosed = closed(service); service.kill('SIGTERM');
     expect(await bounded(serviceClosed, service, 'SERVICE_CLOSE_TIMEOUT')).toBe(0);
+    // The service recorded a fixed window without evaluation permission. No read-output grant is needed to name it.
+    const wait = run.run?.exitEvidenceWaits?.[0];
+    expect(wait).toMatchObject({ taskId: 't', attemptId: identity.attemptId });
+    expect(wait!.deadline - wait!.since).toBe(60_000);
+    expect(settled.exitEvidenceWait).toEqual({ since: wait!.since, deadline: wait!.deadline });
+    const policyPath = join(data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
+    policy.grants.push({ id: 'evaluate', effect: 'allow', actions: ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: [identity.attemptId] } });
+    await writeFile(policyPath, JSON.stringify({ ...policy, revision: 'allow-evaluation' }));
+    // Raising the configured window on restart cannot move an existing deadline.
+    await writeFile(configPath, JSON.stringify({ ...changed, runRuntime: { exitEvidenceTimeoutMs: 120_000 } })); clearConfigCache();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(wait!.deadline);
+    try {
+      const next = await advanceConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, new AbortController().signal, options);
+      expect(next.attempted).toBe(0);
+      expect(next.run.tasks[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'evaluation-not-ready', exitEvidenceDeadline: wait!.deadline } });
+      expect(await readFile(join(record.request.workspace, 'starts'), 'utf8')).toBe('1');
+    } finally { clock.mockRestore(); }
   } finally {
     for (const child of [controller, service]) if (child && child.exitCode === null && child.signalCode === null) {
       const closing = child === controller ? controllerClosed : closed(child); child.kill('SIGKILL'); await closing.catch(() => null);

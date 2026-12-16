@@ -1,7 +1,6 @@
 import { targetQueueViewSchema } from '#engine/core/effect/index.js';
 import { projectTaskBrief, projectResultBrief, taskBriefSchema, resultBriefSchema } from './brief.js';
-import { handoffReceiptViewSchema, projectTaskHandoffs } from '#engine/core/handoff-observation/index.js';
-import type { HandoffStartRecord } from '#engine/core/handoff-observation/index.js';
+import { handoffReceiptViewSchema, projectTaskHandoffs, type HandoffStartRecord } from '#engine/core/handoff-observation/index.js';
 import { z } from 'zod';
 import { taskQuotaHoldSchema, runPoolObservationSchema } from './pool-observation.js';
 import { workCostReportSchema, runProposalBindingSchema, authorityAdmissionSchema, acceptanceViewSchema, deriveAcceptanceView, summarizeTaskGraph, taskGraphSummarySchema, taskDependencyIds, taskDefinitionSchema, taskProgressSchema, runStateSchema, branchDecisionSchema, identitySchema, counterSchema, safeParseRun, workerEffortSchema, workerTaskParameters, taskAgentSealSchema, RECOVERY_RUN_MODES, acceptedUnverified } from '#domain/index.js';
@@ -16,6 +15,7 @@ export const runViewSchema = z.strictObject({
   graphSummary: taskGraphSummarySchema.optional(),
   branch: branchDecisionSchema.unwrap().omit({ sourceGraph: true }).optional(),
   criteria: z.array(z.strictObject({ id: identitySchema, version: counterSchema.positive(), description: z.string(), evaluator: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).readonly()).readonly(),
+  exitEvidenceWaits: z.array(z.strictObject({ taskId: identitySchema, attemptId: identitySchema, since: counterSchema, deadline: counterSchema }).readonly()).readonly().optional(),
   channelWaits: z.array(taskQuotaHoldSchema).readonly().optional(),
   workerApprovalWaits: z.array(z.strictObject({ taskId: identitySchema, attemptId: identitySchema, approvalId: identitySchema, since: counterSchema,
     deadline: counterSchema, status: z.enum(['authorized', 'awaiting-decision']), renewalId: identitySchema.optional(), expiresAt: counterSchema.optional(),

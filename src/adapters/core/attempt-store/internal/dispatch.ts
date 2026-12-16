@@ -64,6 +64,17 @@ export class SqliteDispatchJournal {
     this.db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run(JSON.stringify(record), record.request.identity.scopeId, record.request.identity.attemptId);
     return record;
   }
+  /** An older observer left no timestamp. Start once under the journal lock, never on an inspection read. */
+  startExitEvidenceWait(identity: DispatchClaim['request']['identity'], since: number, timeoutMs: number) {
+    return ledgerTransaction(this.db, () => {
+      const { run, dispatch } = readRunBoundDispatch(this.db, identity);
+      if (dispatch?.terminal?.interrupted !== null || dispatch.exitEvidenceWait) return dispatch;
+      if (run.cancelRequested || !run.bindings.some(b => sameAttemptIdentity(b.identity, identity) && b.observedKind === 'exited')
+        || !run.progress.some(t => t.taskId === identity.taskId && t.phase === 'evaluating' && !t.unresolvedEffects)) return null;
+      this.assertNotFenced(dispatch, 'finish-dispatch');
+      return this.write(dispatchRecordSchema.parse({ ...dispatch, exitEvidenceWait: { since, deadline: since + timeoutMs } }));
+    });
+  }
   /** Launch evidence of a granted, unfenced dispatch, each written once: the container id when `create` returned (S6R-1, before `start`), then
    * the incarnation, which must be that container (older records have no id to compare). The same value replays; another one conflicts. */
   private retainLaunch(claim: DispatchClaim, evidence: Readonly<{ containerId: string } | { worker: NonNullable<DispatchRecord['worker']> }>) {
@@ -137,7 +148,7 @@ export class SqliteDispatchJournal {
     } catch { this.db.exec('ROLLBACK TO attempt_resource_receipt'); }
     this.db.exec('RELEASE attempt_resource_receipt');
   }
-  async finishDispatch(input: DispatchClaim, value: DispatchTerminal, timing: import('#domain/index.js').RunLifecycleTiming, resource?: DispatchResource) {
+  async finishDispatch(input: DispatchClaim, value: DispatchTerminal, timing: import('#domain/index.js').RunLifecycleTiming, resource?: DispatchResource, exitEvidenceTimeoutMs?: number) {
     const claim = dispatchClaimSchema.parse(input); const terminal = dispatchTerminalSchema.parse(value);
     return ledgerTransaction(this.db, () => {
       const existing = this.read(claim.request);
@@ -147,10 +158,8 @@ export class SqliteDispatchJournal {
         const merged = mergeDispatchTerminal(existing.terminal, terminal);
         this.retainResource(existing, resource, timing.now);
         if (merged === existing.terminal) return existing;
-        const enriched = dispatchRecordSchema.parse({ ...existing, terminal: merged });
-        this.db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?')
-          .run(JSON.stringify(enriched), claim.request.identity.scopeId, claim.request.identity.attemptId);
-        return enriched;
+        const { exitEvidenceWait, ...rest } = existing;
+        return this.write(dispatchRecordSchema.parse({ ...rest, terminal: merged, ...(merged.interrupted === null && exitEvidenceWait ? { exitEvidenceWait } : {}) }));
       }
       const identity = claim.request.identity;
       const row = this.db.prepare('SELECT snapshot FROM attempts WHERE scope_id=? AND attempt_id=?').get(identity.scopeId, identity.attemptId);
@@ -162,7 +171,8 @@ export class SqliteDispatchJournal {
         .run(projected.revision, JSON.stringify(projected), identity.scopeId, identity.attemptId, current.revision);
       if (written.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');
       new SqliteRunDispatch(this.db).project(projected, timing);
-      const record = dispatchRecordSchema.parse({ ...existing, terminal });
+      const record = dispatchRecordSchema.parse({ ...existing, terminal, ...(terminal.interrupted === null && exitEvidenceTimeoutMs !== undefined
+        ? { exitEvidenceWait: { since: timing.now, deadline: timing.now + exitEvidenceTimeoutMs } } : {}) });
       this.db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run(JSON.stringify(record), claim.request.identity.scopeId, claim.request.identity.attemptId);
       this.retainResource(record, resource, timing.now);
       return record;
