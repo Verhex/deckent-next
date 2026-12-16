@@ -78,7 +78,7 @@ export class SqliteRecoveryStore implements RecoveryStore {
       const { snapshot } = continueLostTask(run, run.revision, identity, { decisionId: write.decision.decisionId, signature: write.decision.signature, gate, priorSignatures,
         note: write.decision.note ?? null },
         { now: write.now, timeoutMs: write.timeoutMs });
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), identity.scopeId, identity.runId, run.revision);
       if (updated.changes !== 1) throw new RecoveryError('RECOVERY_CONFLICT');
       const closed = this.write(current, recoveryCaseSchema.parse({ ...closeRecoveryCase(current, write.decision, write.now), gate }));

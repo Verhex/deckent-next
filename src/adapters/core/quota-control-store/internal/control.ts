@@ -51,7 +51,7 @@ export function releaseQuota(db: DatabaseSync, write: QuotaReleaseWrite, audit: 
       if (!next) throw new RunStoreError('RUN_STORE_CORRUPT');
       released += next.quotaWaits!.filter(wait => wait.channelId === command.channelId && wait.releasedAtMs === atMs
         && run.quotaWaits!.some(old => old.identity.attemptId === wait.identity.attemptId && old.releasedAtMs === undefined)).length;
-      const changed = db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const changed = db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(next.revision, JSON.stringify(next), run.identity.scopeId, run.identity.runId, run.revision);
       if (changed.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
     }

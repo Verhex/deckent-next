@@ -8,7 +8,7 @@ import { AuditError, type AuditEvent } from '#domain/index.js';
 import { AuditApplication, verifyAuditRecord } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { openSqliteAuditStore, SqliteAuditStore } from '#adapters/core/audit-store/index.js';
-import { AUDIT_EVENT_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger, readScopeCompanies } from '#adapters/core/sqlite-ledger/index.js';
+import { AUDIT_EVENT_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger, readScopeCompanies } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V40_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -37,7 +37,7 @@ function event(scopeId: string, n: number, cell: 'edit-non-floor' | 'shell-modif
 
 it('upgrades a real v40 ledger to v41 (audit events): backup at v40 first, every row kept, then the append-only audit table admits events', async () => {
   const { path, backups } = await ledger();
-  expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION); expect(AUDIT_EVENT_LEDGER_VERSION).toBe(41);
+  expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(AUDIT_EVENT_LEDGER_VERSION).toBe(41);
   const db = new DatabaseSync(path); db.exec(DOWNGRADE_TO_V40_LEDGER_SQL);
   db.prepare('INSERT INTO approvals(scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot) VALUES(?,?,?,?,?,?,?,?)')
     .run('scope', 'op', 'operation', null, null, 'b'.repeat(64), 0, '{"op":1}');

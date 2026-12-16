@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { ADOPTION_VERIFICATION_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { ADOPTION_VERIFICATION_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteAttemptStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { integrationAdoptionCommandSchema, integrationAdoptionIntentSchema } from '#engine/index.js';
 import { DOWNGRADE_TO_V41_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -24,7 +24,7 @@ const v1Rollback = (commandId: string, adoptionCommandId: string, targetRef: str
   command: { schemaVersion: 1, commandId, identity, adoptionCommandId }, targetRef, fromCommit: delivered, toCommit: base, actor });
 
 it('upgrades a v41 ledger to v42: backup at v41, v1 adoptions rewritten losslessly to v2, rollbacks and corrupt rows untouched', async () => {
-  expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION); expect(ADOPTION_VERIFICATION_LEDGER_VERSION).toBe(42);
+  expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(ADOPTION_VERIFICATION_LEDGER_VERSION).toBe(42);
   const root = await mkdtemp(join(tmpdir(), 'dn-adoption-v42-')); roots.push(root);
   const path = join(root, 'ledger.db'), backups = join(root, 'backups'); await mkdir(backups, { mode: 0o700 });
   openSqliteLedger(path, options).close();

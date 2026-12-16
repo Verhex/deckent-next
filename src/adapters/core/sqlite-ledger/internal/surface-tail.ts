@@ -30,7 +30,9 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
   let workerRow = has('worker') ? tip(db, 'worker_event_logs', scopeId) : 0;
   let deliveryRow = has('delivery') ? tip(db, 'target_queue_events', scopeId) : 0;
   const revisions = new Map<string, number>(), states = new Map<string, string>();
-  if (has('run')) for (const row of db.prepare('SELECT run_id, revision FROM runs WHERE scope_id=?').all(scopeId) as RunRow[]) revisions.set(String(row.run_id), Number(row.revision));
+  // Preserve primary-key publication order even when the planner prefers a newest-first list index.
+  const runRows = has('run') && db.prepare('SELECT run_id, revision FROM runs WHERE scope_id=? ORDER BY run_id');
+  if (runRows) for (const row of runRows.all(scopeId) as RunRow[]) revisions.set(String(row.run_id), Number(row.revision));
   if (has('operation')) for (const row of db.prepare('SELECT command_id AS id, state FROM effect_intents WHERE scope_id=?').all(scopeId) as StateRow[]) states.set(String(row.id), String(row.state));
   return {
     read() {
@@ -48,7 +50,7 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
         const id = String(row.id), state = String(row.state);
         if (states.get(id) !== state) { states.set(id, state); push('operation', id); }
       }
-      if (has('run')) for (const row of db.prepare('SELECT run_id, revision FROM runs WHERE scope_id=?').all(scopeId) as RunRow[]) {
+      if (runRows) for (const row of runRows.all(scopeId) as RunRow[]) {
         const id = String(row.run_id), revision = Number(row.revision), seen = revisions.get(id);
         if (seen === undefined) { revisions.set(id, revision); push('run', id); continue; }
         if (revision > seen) { revisions.set(id, revision); push('run', id, revision - seen - 1); }

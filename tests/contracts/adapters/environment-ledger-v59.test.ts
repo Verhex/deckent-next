@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ATTEMPT_RESOURCE_LEDGER_VERSION, migrateLedger, openSqliteLedger, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, CURRENT_LEDGER_VERSION, ENVIRONMENT_READINESS_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, ATTEMPT_RESOURCE_LEDGER_VERSION, migrateLedger, openSqliteLedger, WORKER_RESTART_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, ENVIRONMENT_READINESS_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V76_LEDGER_SQL, DOWNGRADE_TO_V58_LEDGER_SQL, DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { applyAttemptObservation, attemptSnapshotSchema, createAttempt, createRun, observeRunAttemptClosure, reserveRunTasks, runSnapshotSchema } from '#domain/index.js';
@@ -19,14 +19,14 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'dn-environment-v59-')); roots.push(root);
   const path = join(root, 'ledger.db'), backups = join(root, 'backups'); await mkdir(backups);
   openSqliteLedger(path, options).close();
-  const db = new DatabaseSync(path);
+  const db = openLedgerDatabase(path);
   const graph = { schemaVersion: 4, revision: 1, tasks: [{ id: 'task', kind: 'fixture', dependencies: [], acceptanceCriteria: ['verified'] }],
     criterionDefinitions: [{ id: 'verified', version: 1, description: 'fixture', evaluator: { id: 'test', version: 1 }, parameters: {} }] };
   // The v58 shape a live ledger holds: a Run whose pre-launch refusal (alpha.49 vocabulary) failed its task, and that attempt.
   const attempt = applyAttemptObservation(createAttempt(identity), { protocolVersion: 1, identity, sequence: 1, eventId: 'e1', result: { kind: 'launch-refused', code: 'EXECUTION_NOT_CONFIGURED' } }, 0);
   const run = observeRunAttemptClosure(reserveRunTasks(createRun({ scopeId: 's', runId: 'r', layoutRevision: 'layout' }, graph, 0, fixtureExecution(graph)), 0, [identity], 0), 1, attempt, 5, 100);
   const snapshot = JSON.stringify(run), attemptSnapshot = JSON.stringify(attempt);
-  db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run('s', 'r', run.revision, snapshot, '{}');
+  db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run('s', 'r', run.revision, snapshot, '{}');
   db.prepare('INSERT INTO run_receipts VALUES(?,?,?,?)').run('s', 'project', '{"project":true}', snapshot);
   db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run('s', 'a1', attempt.revision, attemptSnapshot);
   db.prepare('INSERT INTO attempt_receipts VALUES(?,?,?,?)').run('s', 'refuse', '{"refuse":true}', attemptSnapshot);
@@ -37,7 +37,7 @@ async function fixture() {
 it('backs up v58 and records v59 without reading or rewriting a byte; every v58 Run and attempt record still parses through the stores', async () => {
   expect(ATTEMPT_RESOURCE_LEDGER_VERSION).toBe(77); expect(WORKER_RESTART_LEDGER_VERSION).toBe(78);
   // Every fresh fixture crosses all versions. Migration rejects overlapping SQL and code steps before applying either.
-  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(DISPATCH_FAILURE_LEDGER_VERSION);
+  const f = await fixture(); expect(ENVIRONMENT_READINESS_LEDGER_VERSION).toBe(59); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgrade = await upgradeExistingProductLedger(f.path, options, f.backups, new Date('2026-10-21T00:00:00Z'));
   expect(upgrade?.from).toBe(58); expect(upgrade?.to).toBe(CURRENT_LEDGER_VERSION);

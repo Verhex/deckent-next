@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -176,9 +177,9 @@ it('repairs a persisted legacy cancel-requested Run only through a new command a
   expect(current.progress.map(task => task.phase)).toEqual(['cancelled', 'cancelled']);
   // Pre-change shape: flag set, never-reserved tasks still pending, in both the Run row and the immutable old receipt.
   const legacy = runSnapshotSchema.parse({ ...current, state: { kind: 'running' }, progress: current.progress.map(task => ({ ...task, phase: 'pending' })) });
-  const db = new DatabaseSync(f.path);
+  const db = openLedgerDatabase(f.path);
   try {
-    db.prepare('UPDATE runs SET snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(legacy), 's', 'r');
+    db.prepare('UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(legacy), 's', 'r');
     db.prepare('UPDATE run_receipts SET snapshot=? WHERE scope_id=? AND command_id=?').run(JSON.stringify(legacy), 's', 'cancel');
   } finally { db.close(); }
   f.store.close(); stores.splice(stores.indexOf(f.store), 1);

@@ -25,7 +25,7 @@ export function downgradeRunEligibilityFixtures(db: DatabaseSync): void {
     const { action, ...creation } = JSON.parse(String(receipts[0]!.command)) as Record<string, unknown>;
     if (action !== 'create-run') throw new Error('INVALID_LEGACY_RUN_FIXTURE');
     const parsed = runCreateSchema.parse(creation);
-    db.prepare('UPDATE runs SET snapshot=? WHERE scope_id=? AND run_id=?')
+    db.prepare('UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id=? AND run_id=?')
       .run(JSON.stringify(legacyRunEligibility(JSON.parse(String(row.snapshot)), parsed)), String(row.scope_id), String(row.run_id));
     for (const receipt of db.prepare(`SELECT command_id,snapshot FROM run_receipts WHERE scope_id=?
       AND json_extract(snapshot,'$.identity.runId')=?`).all(String(row.scope_id), String(row.run_id))) {

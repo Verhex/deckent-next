@@ -28,7 +28,7 @@ export function readEnvironmentProbeHolds(db: DatabaseSync, filter?: Readonly<{ 
   } catch (error) { throw sqliteFailure(error); }
 }
 const writeRun = (db: DatabaseSync, before: number, snapshot: RunSnapshot) => {
-  if (db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?').run(snapshot.revision, JSON.stringify(snapshot), snapshot.identity.scopeId, snapshot.identity.runId, before).changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
+  if (db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?').run(snapshot.revision, JSON.stringify(snapshot), snapshot.identity.scopeId, snapshot.identity.runId, before).changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
   return snapshot;
 };
 const currentRun = (db: DatabaseSync, identity: AttemptIdentity) => {

@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { expect, it } from 'vitest';
@@ -32,7 +33,6 @@ it.skipIf(process.platform === 'win32')('keeps the open question source inside t
   const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir, hostname, userInfo } = await import('node:os');
   const { join } = await import('node:path');
-  const { DatabaseSync } = await import('node:sqlite');
   const { inspectRun } = await import('../../../src/index.js');
   const { createCliHost } = await import('#composition/core/cli/internal/host.js');
   const { createConfiguredRuntimeOperations } = await import('#composition/core/runtime-service/internal/operations.js');
@@ -54,10 +54,10 @@ it.skipIf(process.platform === 'win32')('keeps the open question source inside t
     await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data } }));
     const opened = await openConfiguredAttemptStore(project, options);
     opened.store.close();
-    const db = new DatabaseSync(opened.path);
+    const db = openLedgerDatabase(opened.path);
     try {
       db.prepare('INSERT INTO execution_pools VALUES(?,?)').run('pool', JSON.stringify({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 } }));
-      db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(query.scopeId, query.runId, parked.revision, JSON.stringify(parked),
+      db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run(query.scopeId, query.runId, parked.revision, JSON.stringify(parked),
         JSON.stringify({ schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: [identity.taskId] }));
       await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'fixture-read', restrictions: [], grants: [
         { id: 'inspect', effect: 'allow', actions: ['inspect'], scopes: [query.scopeId], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'run', ids: [query.runId] } },
@@ -85,7 +85,7 @@ it.skipIf(process.platform === 'win32')('keeps the open question source inside t
       const terminalAnswer = await host.inspectRun!(project, query, options, null);
       expect(terminalAnswer.run).toMatchObject({ revision: parked.revision, tasks: [{ decision: { question } }] });
       expect(terminalAnswer.selectAnswerQuestion?.()?.source).toEqual(identity);
-      db.prepare('UPDATE runs SET revision=?, snapshot=? WHERE scope_id=? AND run_id=?')
+      db.prepare('UPDATE runs SET list_v1=NULL,revision=?, snapshot=? WHERE scope_id=? AND run_id=?')
         .run(bound.revision, JSON.stringify(bound), query.scopeId, query.runId);
       const noQuestion = await host.inspectRun!(project, query, options, identity.taskId);
       expect(noQuestion.run).toMatchObject({ revision: bound.revision, tasks: [{ phase: 'evaluating' }] });
@@ -159,7 +159,6 @@ it.skipIf(process.platform === 'win32').each([{ present: true, refused: false },
   const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir, hostname, userInfo } = await import('node:os');
   const { join } = await import('node:path');
-  const { DatabaseSync } = await import('node:sqlite');
   const { inspectRun } = await import('../../../src/index.js');
   const { openConfiguredAttemptStore } = await import('../support/configured-open.js');
   const { readMonitorLedger } = await import('#adapters/index.js');
@@ -171,7 +170,7 @@ it.skipIf(process.platform === 'win32').each([{ present: true, refused: false },
   let client: Client | undefined, server: ReturnType<typeof createMcpServer> | undefined;
   try {
     const opened = await openConfiguredAttemptStore(project, options);
-    const db = new DatabaseSync(opened.path);
+    const db = openLedgerDatabase(opened.path);
     try {
       const source = evaluating(), snapshot = present ? source.run : f.snapshot;
       const dispatch = dispatchRecordSchema.parse({ schemaVersion: 2, owner: 'worker-owner', launch: 'granted',
@@ -181,7 +180,7 @@ it.skipIf(process.platform === 'win32').each([{ present: true, refused: false },
         terminal: { handle: 'handle', exitCode: 0, interrupted: false },
         output: { schemaVersion: 1, scopeId: identity.scopeId, digest: 'a'.repeat(64), byteLength: 10 } });
       db.prepare('INSERT INTO execution_pools VALUES(?,?)').run('pool', JSON.stringify({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 2, inFlightSlots: 2 } }));
-      db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run(identity.scopeId, identity.runId, snapshot.revision, JSON.stringify(snapshot), JSON.stringify({ schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['task'] }));
+      db.prepare('INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES(?,?,?,?,?)').run(identity.scopeId, identity.runId, snapshot.revision, JSON.stringify(snapshot), JSON.stringify({ schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['task'] }));
       db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run(identity.scopeId, identity.attemptId, source.attempt.revision, JSON.stringify(source.attempt));
       db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run(identity.scopeId, identity.attemptId, JSON.stringify(dispatch));
       if (present) {

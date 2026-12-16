@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -407,7 +408,7 @@ it.skipIf(process.platform === 'win32')('release keeps cancelled Runs terminal a
   await f.create('waiting'); expect((await f.reserveRun('waiting')).identities).toHaveLength(1);
   const g = await fixture(); const quota = (await g.evaluate()).snapshot;
   const held = holdRun(quota, quota.revision, 'manual intervention', 1500, 10000);
-  const db = new DatabaseSync(g.path); try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(held.revision, JSON.stringify(held), 's', 'r'); } finally { db.close(); }
+  const db = openLedgerDatabase(g.path); try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(held.revision, JSON.stringify(held), 's', 'r'); } finally { db.close(); }
   const heldState = held.state; if (heldState.kind !== 'parked') throw new Error('FIXTURE_HOLD_REQUIRED');
   await release(g).apply(releaseCommand); expect((await g.store.loadRun('s', 'r'))!.state).toEqual({
     kind: 'parked', reason: 'operator-hold', note: 'manual intervention', since: heldState.since, deadline: heldState.deadline });
