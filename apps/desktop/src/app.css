@@ -189,6 +189,7 @@ input[type=range]{min-height:32px;accent-color:var(--accent)}
 .listPaging small{margin-right:auto}
 .listPaging button{min-width:44px;min-height:44px;justify-content:center}
 .cardCount+.runCount{margin-left:0}
+.runCount>span[aria-hidden]{display:flex;align-items:center;gap:4px}
 .entry>span:has(>span:only-child){grid-template-columns:1fr}
 .entryTitle{font-weight:600}
 .filters{align-items:end}

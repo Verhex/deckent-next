@@ -12,8 +12,11 @@ import {indicator,disconnectKey,versionMismatch} from './status.js';
 const doc=globalThis.document;
 const titleKey={details:'chat.details',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
 const label=(t,key)=>t('desktop.'+(titleKey[key]??'nav.'+key));
-function Sidebar({go,t,project,status,route,rows,count,pending,toggle}){
+function Sidebar({go,t,project,status,route,rows,attention,locale,pending,toggle}){
   const name=rows[0]?.text??t('desktop.chat.title');
+  const count=attention.page?.total,stale=attention.page && attention.error;
+  const countLabel=stale?t('desktop.list.lastCount',{count,time:new Date(attention.at).toLocaleTimeString(locale)}):
+    count==null?t('desktop.list.unknown'):t('desktop.list.count',{count});
   return <nav className="side" aria-label={t('desktop.nav.list')}>
     <div className="brand"><Icon name="brand"/>deckent
       <Button className="icon" symbol="menu" onClick={toggle} label={t('desktop.nav.sidebar')} /></div>
@@ -27,9 +30,9 @@ function Sidebar({go,t,project,status,route,rows,count,pending,toggle}){
         {pending!=null && pending!==0 && <span className="count cardCount a" title={t('desktop.plan.open',{count:pending})}>
           <Icon name="bell"/><span className="sr">{t('desktop.plan.open',{count:pending})}</span><span aria-hidden="true">{pending}</span>
         </span>}
-        {count!==0 && <span className={'count runCount '+(count==null?'n':'a')} title={count==null?t('desktop.list.unknown'):t('desktop.list.count',{count})}>
-          <span aria-hidden="true">{count??'?'}</span>
-          <span className="sr">{count==null?t('desktop.list.unknown'):t('desktop.list.count',{count})}</span>
+        {(count!==0 || stale) && <span className={'count runCount '+(stale?'b':count==null?'n':'a')} title={countLabel}>
+          <span aria-hidden="true">{stale && <Icon name="b"/>}{count??'?'}</span>
+          <span className="sr">{countLabel}</span>
         </span>}
       </>}
     </Button>)}
@@ -74,8 +77,7 @@ function useWork(service,scope,request,route,t,announce){
   const lists=records(state,rows,t);
   const attention=useRunPage(request,'attention',state,!!enabled,route==='attention');
   const runs=useRunPage(request,'all',state,!!enabled && route==='runs');
-  const count=attention.page?.total;
-  return {state,more,observe,enabled,denied,chat,rows,lists,attention,runs,count};
+  return {state,more,observe,enabled,denied,chat,rows,lists,attention,runs};
 }
 
 export function Shell(props){
@@ -91,7 +93,7 @@ export function Shell(props){
   const input=useRef(null),returnTo=useRef(null);
   const page=pages.at(-1),route=page?.kind??'chat';
   const project=service.current, scope=project?.scopeId;
-  const {state,more,observe,enabled,denied,chat,rows,lists,attention,runs,count}=useWork(service,scope,request,route,t,announce);
+  const {state,more,observe,enabled,denied,chat,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
   const pendingFocus=useRef(null);
   const focus=selector=>{pendingFocus.current=selector;};
   function close(){setModal(null);}
@@ -166,7 +168,7 @@ export function Shell(props){
   });
   const serviceStatus=service.changed?{state:'disconnected',label:t('desktop.service.disconnected'),text:t('desktop.project.changed')}:
     indicator(status,state,t);
-  const sidebar=<Sidebar status={serviceStatus} pending={enabled?lists.pending:null} {...{go,t,project,route,rows,count}}
+  const sidebar=<Sidebar status={serviceStatus} pending={enabled?lists.pending:null} {...{go,t,project,route,rows,attention,locale}}
     toggle={()=>narrow?close():go('sidebar')}/>;
   const serviceInfo=<><p id={status.state==='running'?'service-status':undefined} data-state={serviceStatus.state}>{serviceStatus.text}</p><small>{serviceStatus.detail}</small>
     {status.state!=='running' && status.state!=='checking' && <Button disabled={chat.busy||service.checking} onClick={refresh}>{t('desktop.service.retry')}</Button>}</>;

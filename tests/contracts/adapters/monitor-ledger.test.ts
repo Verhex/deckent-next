@@ -117,6 +117,38 @@ async function assertDamagedDispatches() {
   expect(result).toMatchObject({ total: 1, runs: [{ runId: 'r2' }], unreadable: { runs: 0, dispatches: 2 } });
 }
 
+async function assertFinishedCandidateRace() {
+  const { path, store, create } = await fixture();
+  for (const runId of ['old', 'middle', 'spare', 'recent', 'newest']) {
+    await create('s2', runId, ['only'], 5000);
+    await store.cancelRun({ commandId: 'cancel-' + runId, actor, scopeId: 's2', runId, expectedRevision: 0 });
+  }
+  const writer = openSqliteLedger(path, options);
+  try {
+    for (const limit of [1, 3]) {
+      const mixed = limit === 3;
+      const query = { scopeId: 's2', filter: 'all' as const, limit, after: null, batchSize: 1,
+        access: { allowByDefault: true, exceptions: mixed ? [] : ['r2'] }, approvals: verify,
+        workers: [], workerStatus: 'complete' as const, observedAt: 7000, waits: () => [], checkBudget() {} };
+      // With a one-row batch the first eligible terminal candidate has been selected
+      // before the next budget check. Keep the production rewrite triggers enabled.
+      let checks = 0;
+      const raced = readMonitorRunPage(path, options, { ...query, checkBudget() {
+        if (++checks === (mixed ? 4 : 2)) {
+          const damage = writer.prepare("UPDATE runs SET list_v1=NULL,snapshot='{}' WHERE scope_id='s2' AND run_id=?");
+          expect(damage.run(mixed ? 'recent' : 'newest').changes).toBe(1);
+          if (mixed) expect(damage.run('spare').changes).toBe(1);
+        }
+      } });
+      await expect.soft(raced).rejects.toMatchObject({ code: 'RUN_LIST_CURSOR_STALE' });
+      const restart = await readMonitorRunPage(path, options, query);
+      expect(restart).toMatchObject({ total: mixed ? 3 : 4, unreadable: { runs: mixed ? 3 : 1 }, truncated: !mixed,
+        runs: mixed ? [{ runId: 'r2' }, { runId: 'middle' }, { runId: 'old' }] : [{ runId: 'recent' }],
+        nextAfter: mixed ? null : { runId: 'recent', section: 'terminal' } });
+    }
+  } finally { writer.close(); }
+}
+
 async function assertListMigration() {
   const f = await fixture(); f.store.close();
   const db = openSqliteLedger(f.path, options);
@@ -210,6 +242,7 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
 
     await assertListMigration();
     await assertDamagedDispatches();
+    await assertFinishedCandidateRace();
     // Identical unbound bodies may have different admission evidence, even between batches.
     const repeated = await fixture();
     for (const id of ['r5', 'r6', 'r7"λ']) await repeated.create('s2', id, ['only'], 4000);

@@ -61,7 +61,8 @@ fn page(result: &Value, scope: &str, filter: &str, limit: u64, after: &Value) ->
     if size > limit
         || size > total
         || result["truncated"].as_bool()? == next.is_null()
-        || (!next.is_null() && (size == total || next["runId"] != rows.last()?["runId"]))
+        || (!next.is_null()
+            && (size != limit || size == total || next["runId"] != rows.last()?["runId"]))
     {
         return None;
     }
@@ -163,9 +164,22 @@ pub(super) fn check_pages() {
     let result = json!({"schemaVersion":1,"scopeId":"s","filter":"attention","workers":"unavailable",
         "unreadable":{"runs":0,"approvals":1,"dispatches":2},"total":3,"truncated":true,"nextAfter":cursor_value,
         "runs":[{"runId":"r","revision":7,"state":"unknown","blocker":null,"unresolvedEffects":true,"attention":true}]});
-    let valid = |value: &Value| page(value, "s", "attention", 2, &Value::Null).is_some();
+    let valid = |value: &Value| page(value, "s", "attention", 1, &Value::Null).is_some();
     assert!(valid(&result));
-    assert!(page(&result, "s", "attention", 2, &cursor_value).is_none());
+    let mut mixed = result.clone();
+    let mut open = result["runs"][0].clone();
+    open["runId"] = json!("open");
+    open["state"] = json!("blocked");
+    mixed["runs"].as_array_mut().unwrap().insert(0, open);
+    assert!(page(&mixed, "s", "attention", 2, &Value::Null).is_some());
+    assert!(page(&mixed, "s", "attention", 3, &Value::Null).is_none());
+    let mut empty = result.clone();
+    empty["runs"] = json!([]);
+    empty["total"] = json!(1);
+    empty["unreadable"]["runs"] = json!(1);
+    empty["nextAfter"] = Value::Null;
+    assert!(!valid(&empty));
+    assert!(page(&result, "s", "attention", 1, &cursor_value).is_none());
     assert!(cursor(&cursor_value, "t", "attention").is_none());
     assert!(cursor(&cursor_value, "s", "all").is_none());
     for (path, bad) in [
@@ -197,10 +211,10 @@ pub(super) fn check_pages() {
     let mut last = result.clone();
     last["nextAfter"] = Value::Null;
     last["truncated"] = json!(false);
-    assert!(valid(&last));
+    assert!(page(&last, "s", "attention", 2, &Value::Null).is_some());
     last["runs"]
         .as_array_mut()
         .unwrap()
         .push(result["runs"][0].clone());
-    assert!(!valid(&last));
+    assert!(page(&last, "s", "attention", 2, &Value::Null).is_none());
 }

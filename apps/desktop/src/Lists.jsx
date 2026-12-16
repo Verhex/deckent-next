@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {listCount,statusKey,runStates} from './activity.js';
 import {Button,Command,Empty,Field,Filter,Icon,Notice,Row} from './components/index.jsx';
 
@@ -133,13 +133,21 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
   const pending=showRuns && loading || showCards && ready && !state.cards && !state.cardError;
   const partial=page && (page.workers!=='complete'||Object.values(page.unreadable).some(Boolean));
   const heading=useRef(null),pendingFocus=useRef(null);
+  // Capture focus before React detaches a paging group on an automatic refusal.
+  const lostFocus=useRef(false);
+  const trackPaging=useCallback(node=>()=>{
+    if(node.contains(node.ownerDocument.activeElement)) lostFocus.current=true;
+  },[]);
   const navigate=move=>event=>{
     pendingFocus.current={origin:event.currentTarget.ownerDocument.activeElement,epoch:state.pageEpoch};
     move();
   };
-  // Consume only explicit navigation, after the old controls have been replaced.
   useLayoutEffect(()=>{
     const intent=pendingFocus.current,node=heading.current;
+    const removed=lostFocus.current;
+    lostFocus.current=false;
+    if(removed && !intent && node && !node.closest('[hidden]') && node.ownerDocument.activeElement===node.ownerDocument.body)
+      node.focus();
     if(!intent) return;
     if(!ready || !showRuns || intent.epoch!==state.pageEpoch || !node || node.closest('[hidden]')){
       pendingFocus.current=null;
@@ -149,7 +157,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
     pendingFocus.current=null;
     const {activeElement,body}=node.ownerDocument;
     if(activeElement===body || activeElement===intent.origin) node.focus();
-  },[loading,ready,showRuns,state.pageEpoch]);
+  },[loading,ready,showRuns,state.pageEpoch,page]);
   const range=page?t('desktop.list.range',{count:runs.length,total:page.total}):null;
   let command=null;
   if(!chats && state.error==='denied') command='/scope';
@@ -177,7 +185,10 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
     </div>
     {chats && <small>{t('desktop.chat.readOnly')}</small>}
     {showRuns && page && <Coverage {...{page,t}}/>}
-    {showRuns && error && <div className="state" role="alert">
+    {showRuns && error && page && <div role="status">
+      <Notice tone="b">{t(error==='ATTEMPT_STORE_BUSY'?'desktop.list.refreshLedgerBusy':'desktop.list.refreshBusy')}</Notice>
+    </div>}
+    {showRuns && error && !page && <div className="state" role="alert" ref={trackPaging}>
       <Notice tone="e">{t(pageFailure(error))}</Notice>
       <Button className="restart" onClick={navigate(reset)}>{t(smaller?'desktop.list.smaller':'desktop.list.restart')}</Button>
     </div>}
@@ -187,7 +198,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
     {!!items.length && <WindowedRows key={JSON.stringify([locale,filter,query,type,local,pageKey])} {...{items,t,go}}/>}
     {!items.length && known && !pending && <Empty>{t(filtered?'desktop.list.empty':attention && !partial && !state.cursors.cards?
       'desktop.list.noAttention':'desktop.list.noRecords')}</Empty>}
-    {showRuns && page && <div className="listPaging">
+    {showRuns && page && <div className="listPaging" ref={trackPaging}>
       <small role="status">{range}</small>
       <Button onClick={navigate(reset)}>{t('desktop.list.restart')}</Button>
       <Button className="prevRuns" symbol="back" disabled={!previous} onClick={navigate(previous)} label={t('desktop.list.previous')}/>

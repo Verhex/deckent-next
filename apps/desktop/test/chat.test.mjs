@@ -210,6 +210,49 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(activity(denied),null);
 });
 
+async function checkBusyRefresh(pageQueue,page){
+  const answers=[],waiting=[];
+  const refresh=pageQueue(answer=>answers.push(answer));
+  const target={request:()=>new Promise((resolve,reject)=>waiting.push({resolve,reject}))};
+  const start=refresh(target);
+  waiting.shift().resolve(page);
+  await start;
+  const verified=answers.at(-1);
+  assert.ok(Number.isFinite(verified.at));
+  for(const error of ['RUNTIME_SERVICE_BUSY','ATTEMPT_STORE_BUSY']){
+    const busy=refresh(target);
+    waiting.shift().reject(error);
+    await busy;
+    assert.deepEqual(answers.at(-1),{...verified,error});
+    assert.equal(waiting.length,0);
+  }
+  const recovery=refresh(target);
+  assert.equal(waiting.length,1);
+  for(let i=0;i<5;i++) await refresh(target);
+  waiting.shift().reject('RUNTIME_SERVICE_BUSY');
+  await Promise.resolve();
+  assert.equal(waiting.length,1);
+  waiting.shift().resolve({...page,total:28});
+  await recovery;
+  assert.equal(answers.at(-1).page.total,28);
+  assert.equal(answers.at(-1).error,undefined);
+  const other={...target};
+  const changed=refresh(other);
+  waiting.shift().reject('RUNTIME_SERVICE_BUSY');
+  await changed;
+  assert.deepEqual(answers.at(-1),{target:other,error:'RUNTIME_SERVICE_BUSY'});
+  const retry=refresh(other);
+  waiting.shift().resolve(page);
+  await retry;
+  const denied=refresh(other);
+  await refresh(other);
+  waiting.shift().reject('POLICY_DENIED');
+  await denied;
+  await refresh(other);
+  assert.deepEqual(answers.at(-1),{target:other,error:'POLICY_DENIED'});
+  assert.equal(waiting.length,0);
+}
+
 async function checkRunPages(){
   const {cardFailure}=await import('../src/status.js');
   const {advance,initial}=await import('../src/activity.js');
@@ -217,6 +260,7 @@ async function checkRunPages(){
   const cursor={scopeId:'s',filter:'attention',section:'open',runId:'x',openSet:'a'.repeat(64),tag:'b'.repeat(64)};
   const row={runId:'x',state:'unknown',attention:true,revision:3,unresolvedEffects:true};
   const page={runs:[row],nextAfter:cursor,total:27};
+  await checkBusyRefresh(pageQueue,page);
   const position=nextPosition({after:null,limit:1,trail:[]},page);
   assert.equal(position.after,cursor);
   assert.deepEqual(position.trail,[null]);

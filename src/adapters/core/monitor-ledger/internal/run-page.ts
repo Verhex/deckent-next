@@ -210,7 +210,11 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
       }
     }
     const truncated = remaining > runs.length;
-    const next = truncated && runs.length ? { scopeId, filter, section, runId: runs.at(-1)!.runId, openSet: remember(runs.map(run => run.runId)) } : null;
+    // A selected terminal row can become unreadable after its index batch.
+    // If the bounded candidates cannot fill a non-final page, restart before
+    // recording any delivered ids. A short final page is still valid.
+    if (truncated && runs.length !== limit) throw ErrorRegistry.createError('RUN_LIST_CURSOR_STALE');
+    const next = truncated ? { scopeId, filter, section, runId: runs.at(-1)!.runId, openSet: remember(runs.map(run => run.runId)) } : null;
     const nextAfter = next && { ...next, tag: tag(scopeId, filter, next).toString('hex') };
     return { schemaVersion: 1 as const, scopeId, filter, runs, total, truncated, nextAfter, workers: page.workerStatus, unreadable };
   } finally { db.close(); }

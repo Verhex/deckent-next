@@ -30,12 +30,14 @@ export function nextPosition(position,page){
 const first=limit=>({after:null,trail:[],limit});
 
 // One active read and one coalesced refresh. Only a new binding or an explicit
-// page selection supersedes an answer. A refusal needs a fresh selection.
+// page selection supersedes an answer. Only explicit capacity refusals may
+// retain the same target's last observation and accept another event.
 export function pageQueue(publish){
-  let current=null,running=false,pending=false,refused=null;
+  let current=null,running=false,pending=false,refused=false,verified=null;
   return async target=>{
+    if(target!==current){verified=null;refused=false;}
     current=target;
-    pending=!!target && target!==refused;
+    pending=!!target && !refused;
     if(running) return;
     running=true;
     try{
@@ -44,12 +46,18 @@ export function pageQueue(publish){
         const read=current;
         try{
           const page=await read.request('run_list',read.query);
-          if(current===read) publish({target:read,page,at:Date.now()});
+          if(current!==read) continue;
+          verified={target:read,page,at:Date.now()};
+          publish(verified);
         }catch(error){
           if(current!==read) continue;
-          refused=read;
-          pending=false;
-          publish({target:read,error:String(error)});
+          const code=String(error);
+          if(code!=='RUNTIME_SERVICE_BUSY' && code!=='ATTEMPT_STORE_BUSY'){
+            verified=null;
+            refused=true;
+            pending=false;
+          }
+          publish({target:read,...verified,error:code});
         }
       }
     }finally{running=false;}
