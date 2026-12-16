@@ -1,4 +1,4 @@
-export const initial={ids:[],runs:[],workers:null,cards:null,inventory:null,live:false,position:null,generation:0,cursors:{}};
+export const initial={ids:[],runs:[],workers:null,cards:null,inventory:null,live:false,position:null,generation:0,pageEpoch:0,cursors:{}};
 
 export function advance(state,event) {
   if(event.type==='read'){
@@ -9,13 +9,14 @@ export function advance(state,event) {
   }
   if(event.type==='disconnected'){
     const base=event.error==='denied'?initial:state;
-    return {...base,live:false,error:event.error,generation:state.generation+1};
+    return {...base,live:false,error:event.error,pageEpoch:state.generation+1,generation:state.generation+1};
   }
   const next={...state,position:event.position,last:event.at};
   if(event.type==='heartbeat') return next;
   const snapshot=event.type==='snapshot';
   const ids=snapshot?[...new Set(event.items.run)]:event.kind==='run'&&!state.ids.includes(event.id)?[event.id,...state.ids]:state.ids;
   return {...(snapshot?initial:next),ids,live:true,error:null,generation:state.generation+1,at:event.at,
+    pageEpoch:snapshot||event.type==='resumed'?state.generation+1:state.pageEpoch,
     position:event.position,last:event.at,
     gap:snapshot && event.reason!=='start' && state.last?[state.last,event.at]:state.gap,
     truncated:snapshot?event.truncated:state.truncated};

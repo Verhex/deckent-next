@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteAttemptStore, readMonitorRunPage, readMonitorLedger, type SqliteAttemptStore } from '#adapters/index.js';
 import { openLedgerDatabase, CURRENT_LEDGER_VERSION, openSqliteLedger, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { AuditApplication, ExecutionPoolHoldApplication, PoolControlPolicyAuthorization, projectResultBrief, resultBriefSchema } from '#engine/index.js';
+import { sealApproval, verifyApproval, AuditApplication, ExecutionPoolHoldApplication, PoolControlPolicyAuthorization, projectResultBrief, resultBriefSchema } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
@@ -75,6 +75,48 @@ async function assertDeliveryModes(path: string, commit: string) {
   expect(current.runs.find(run => run.snapshot.identity.runId === 'r3')!.delivery).not.toHaveProperty('application');
 }
 
+const authority = createHmacIntegrity('fixture-key', randomBytes(32));
+const verify = (input: unknown) => verifyApproval(input, authority);
+
+async function assertApprovalIntegrity() {
+  const f = await fixture(); f.store.close();
+  const db = openLedgerDatabase(f.path);
+  const page = (approvals: false | typeof verify = verify) => readMonitorRunPage(f.path, options, {
+    scopeId: 's2', filter: 'attention', limit: 1, after: null, batchSize: 1, checkBudget() {},
+    access: { allowByDefault: true, exceptions: [] }, approvals, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [],
+  });
+  try {
+    const record = sealApproval({ request: { schemaVersion: 1, approvalId: 'card', scopeId: 's2', runId: 'r2', taskId: 'only',
+      requester: actor, actionDigest: 'a'.repeat(64), policyRevision: 'fixture', summary: 'Check task', createdAt: 1, expiresAt: 8000 },
+      revision: 0, status: 'pending', decision: null }, authority);
+    db.prepare("INSERT INTO approvals VALUES('s2','card','task','r2','only',?,0,?,1)").run(record.request.actionDigest, JSON.stringify(record));
+    expect(await page()).toMatchObject({ total: 1, unreadable: { approvals: 0 }, runs: [{ blocker: 'awaiting-approval' }] });
+    const broken = { ...record, mac: (record.mac[0] === 'a' ? 'b' : 'a') + record.mac.slice(1) };
+    expect(() => verify(broken)).toThrow();
+    db.prepare("UPDATE approvals SET snapshot=? WHERE approval_id='card'").run(JSON.stringify(broken));
+    expect(await page(false)).toMatchObject({ total: 0, unreadable: { approvals: 0 } });
+    expect(await page()).toMatchObject({ total: 0, runs: [], unreadable: { approvals: 1 } });
+  } finally { db.close(); }
+}
+
+async function assertDamagedDispatches() {
+  const f = await fixture();
+  const capacity = { executionSlots: 2, inFlightSlots: 2 }, ids = ['left', 'right'];
+  await f.store.createExecutionPool({ schemaVersion: 1, poolId: 'pair', capacity });
+  await f.store.createRun({ commandId: 'create-pair', actor, identity: { scopeId: 's2', runId: 'pair', layoutRevision: 'layout' },
+    graph: graph(ids), execution: fixtureExecution(graph(ids)), now: 5000, policy: { schemaVersion: 2, poolId: 'pair', capacity, ordering: ids } });
+  const identities = ids.map(id => identity('s2', 'pair', id));
+  await f.store.reserveRunTasks({ commandId: 'reserve-pair', actor, scopeId: 's2', runId: 'pair', expectedRevision: 0, now: 6000, identities });
+  for (const id of identities) await f.store.claimDispatch(dispatchAdmission(claimOf(id)));
+  f.store.close();
+  const db = openLedgerDatabase(f.path);
+  try { expect(db.prepare("UPDATE dispatches SET record='{}' WHERE scope_id='s2'").run().changes).toBe(2); }
+  finally { db.close(); }
+  const result = await readMonitorRunPage(f.path, options, { scopeId: 's2', filter: 'all', limit: 2, after: null, batchSize: 1,
+    checkBudget() {}, access: { allowByDefault: true, exceptions: [] }, approvals: verify, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [] });
+  expect(result).toMatchObject({ total: 1, runs: [{ runId: 'r2' }], unreadable: { runs: 0, dispatches: 2 } });
+}
+
 async function assertListMigration() {
   const f = await fixture(); f.store.close();
   const db = openSqliteLedger(f.path, options);
@@ -112,7 +154,7 @@ async function assertListMigration() {
     expect(() => current.exec('UPDATE runs SET list_v1=NULL,' + change)).toThrow(/deckent_run_list/);
   } finally { current.close(); }
   const page = await readMonitorRunPage(f.path, options, { scopeId: 's', filter: 'all', limit: 1, after: null, batchSize: 1,
-    checkBudget() {}, access: { allowByDefault: true, exceptions: [] }, approvals: true, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [] });
+    checkBudget() {}, access: { allowByDefault: true, exceptions: [] }, approvals: verify, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [] });
   expect(page).toMatchObject({ total: 1, unreadable: { runs: 1 }, runs: [{ runId: 'r3' }] });
 }
 
@@ -167,6 +209,7 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
     expect(all.runs.map(run => run.snapshot.identity.runId).sort()).toEqual(['r1', 'r3']); expect(all.diagnostics).toEqual(['run-corrupt:s2/r2', 'pool-occupancy-corrupt:p']);
 
     await assertListMigration();
+    await assertDamagedDispatches();
     // Identical unbound bodies may have different admission evidence, even between batches.
     const repeated = await fixture();
     for (const id of ['r5', 'r6', 'r7"λ']) await repeated.create('s2', id, ['only'], 4000);
@@ -174,7 +217,7 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
     const db = openLedgerDatabase(repeated.path);
     const page = (filter: 'all' | 'attention', exceptions: string[] = []) => readMonitorRunPage(repeated.path, options, {
       filter, scopeId: 's2', limit: 4, after: null, batchSize: 1, checkBudget() {}, access: { allowByDefault: true, exceptions },
-      approvals: true, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [],
+      approvals: verify, workers: [], workerStatus: 'complete', observedAt: 7000, waits: () => [],
     });
     try {
       db.exec(`DELETE FROM run_execution_intents WHERE run_id IN ('r2','r5','r7"λ')`);
@@ -193,7 +236,7 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
   it('is version-aware: an older ledger reads without newer tables, an unknown version is a diagnostic, a missing file is never created', async () => {
     const f = await fixture(); f.store.close();
     const page = (checkBudget = () => {}, filter: 'all' | 'attention' = 'attention', limit = 2) => readMonitorRunPage(f.path, options, { scopeId: 's', filter, after: null, limit,
-      batchSize: 1, checkBudget, access: { allowByDefault: true, exceptions: [] }, approvals: true, workers: [], workerStatus: 'truncated', waits: () => [], observedAt: 7000 });
+      batchSize: 1, checkBudget, access: { allowByDefault: true, exceptions: [] }, approvals: verify, workers: [], workerStatus: 'truncated', waits: () => [], observedAt: 7000 });
     const before = await files(f.path);
     expect(await page()).toMatchObject({ workers: 'truncated', total: 1, truncated: false, runs: [{ runId: 'r3' }] });
     expect(await page(undefined, 'all')).toMatchObject({ total: 2, runs: [{ runId: 'r3' }, { runId: 'r1', state: 'unknown', blocker: 'unknown', attention: false }] });
@@ -330,6 +373,7 @@ describe.skipIf(process.platform === 'win32')('monitor ledger reader', () => {
   });
 
   it('retains current expired/decided evidence and keeps newer pending requests ahead of bounded history', async () => {
+  await assertApprovalIntegrity();
   const f = await fixture(); f.store.close();
   const writer = new DatabaseSync(f.path);
   const insert = writer.prepare('INSERT INTO approvals(scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot,current) VALUES(?,?,?,?,?,?,?,?,1)');

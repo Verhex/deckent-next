@@ -1,7 +1,7 @@
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { SystemTrustedClock, ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
+import { SystemTrustedClock, ErrorRegistry, isCodedError, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
+import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -16,7 +16,7 @@ async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['
 type Page = Parameters<typeof readMonitorRunPage>[2];
 /** Same principal, scope context and inspect decisions as a single Run. Resolve ids before counting or reading snapshots. */
 export async function listConfiguredRuns(projectRoot: string, input: unknown, options: ConfigLoadOptions,
-  observe: (context: ScopeContext, scopeId: string) => Promise<Pick<Page, 'workers' | 'waits' | 'approvals' | 'workerStatus'>>, connected: () => boolean, contended: () => boolean) {
+  observe: (context: ScopeContext, scopeId: string) => Promise<Pick<Page, 'workers' | 'waits' | 'workerStatus'> & { approvals: boolean }>, connected: () => boolean, contended: () => boolean) {
   const query = runtimeRunListSchema.parse(input), clock = new SystemTrustedClock(), started = clock.sample();
   const context = await loadConfiguredScopeContext(projectRoot, query.scopeId, options, 'read');
   const { document, config } = context;
@@ -28,6 +28,10 @@ export async function listConfiguredRuns(projectRoot: string, input: unknown, op
   };
   checkBudget();
   const observation = await observe(context, query.scopeId);
+  // A fresh ledger can have no key yet. Never create it on a read or claim an unverified wait.
+  const integrity = observation.approvals && await openLocalIntegrityAuthority(context.layout, config.approvals.keyFile)
+    .catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return null; throw error; });
+  const approvals: Page['approvals'] = observation.approvals && (input => integrity ? verifyApproval(input, integrity) : null);
   checkBudget();
   // Allow other requests to progress without making a long execution starve this scan.
   // A read spends at most one admission-wait window in single-row mode.
@@ -39,7 +43,7 @@ export async function listConfiguredRuns(projectRoot: string, input: unknown, op
     return now < until;
   };
   return readMonitorRunPage(await context.path(), config.storage.sqlite,
-    { ...query, ...observation, access, checkBudget, giveWay, batchSize: config.inspection.maxPageSize, observedAt: clock.sample().wallMs });
+    { ...query, ...observation, approvals, access, checkBudget, giveWay, batchSize: config.inspection.maxPageSize, observedAt: clock.sample().wallMs });
 }
 export async function inspectConfiguredRun(projectRoot: string, input: RunQuery, options: ConfigLoadOptions = {}, forControl = false) {
   return (await readConfiguredRun(projectRoot, input, options, undefined, forControl)).result;

@@ -4,7 +4,7 @@ import {advance,initial,activity,workerCount,attemptKey,attemptsFor,awaitingDeli
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
-import {disconnectKey,responseLimit,versionMismatch} from './status.js';
+import {cardFailure,disconnectKey,responseLimit,versionMismatch} from './status.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
@@ -207,6 +207,8 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
   if(kind==='card'){
     const record=state.cards?.find(c=>c.id===id);
     const local=rows.find(r=>r.approvalId===id);
+    const failure=state.cardError??(!record&&!local?.outcome?local?.cardError:null);
+    if(failure) return <Notice tone="u">{t(cardFailure(failure))}</Notice>;
     if(!record && (!local||local.outcome)) return <p>{t('desktop.plan.stale')}</p>;
     return <>{!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
       <strong>{record?.summary??local?.summary??t('desktop.chat.approval-required')}</strong>

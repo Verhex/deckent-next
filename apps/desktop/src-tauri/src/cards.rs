@@ -92,7 +92,7 @@ pub(super) fn inspect(
         "inspectApproval",
         json!({"schemaVersion":1,"scopeId":scope_id,"approvalId":approval_id}),
     )?;
-    let mut view = checked_card(&card, scope_id, approval_id, revision, preview).ok_or_else(invalid)?;
+    let mut view = checked_card(&card, scope_id, approval_id, revision, preview)?;
     let subject = &card["request"]["subject"];
     if revision.is_some() && subject["kind"] == "run-create" {
         let query = json!({"schemaVersion":1,"scopeId":scope_id,"runId":service::identity(&subject["runId"]).ok_or_else(invalid)?,
@@ -107,6 +107,7 @@ pub(super) fn inspect(
             "inspectApproval",
             json!({"schemaVersion":1,"scopeId":scope_id,"approvalId":approval_id}),
         )?;
+        checked_card(&current, scope_id, approval_id, revision, None)?;
         if current != card {
             return Err(invalid());
         }
@@ -114,17 +115,20 @@ pub(super) fn inspect(
     Ok(view)
 }
 
-fn checked_card(card: &Value, scope: &str, id: &str, revision: Option<u64>, preview: Option<&Value>) -> Option<Value> {
-    let mut view = project_card(card, scope)?;
-    if view["id"] != id || revision.is_some_and(|v| view["revision"] != v) {
-        return None;
+fn checked_card(card: &Value, scope: &str, id: &str, revision: Option<u64>, preview: Option<&Value>) -> Result<Value, String> {
+    let mut view = project_card(card, scope).ok_or_else(invalid)?;
+    if view["id"] != id {
+        return Err(invalid());
+    }
+    if revision.is_some_and(|v| view["revision"] != v) {
+        return Err("DESKTOP_APPROVAL_CHANGED".into());
     }
     if matches!(card["request"]["subject"]["kind"].as_str(), Some("agent-tool-call" | "run-create")) {
         if let (Some(_), Some(text)) = (revision, preview) {
             view["preview"] = text.clone();
         }
     }
-    Some(view)
+    Ok(view)
 }
 
 // The service owns expiry and decision state. Never forward subjects, proofs or capability material.
@@ -242,9 +246,9 @@ mod tests {
         let mut tool = card.clone();
         tool["request"]["subject"] = json!({"kind":"agent-tool-call"});
         assert_eq!(chat(&tool).unwrap()["preview"], preview);
-        assert!(checked_card(&tool, "other", "a", Some(0), Some(&preview)).is_none());
-        assert!(checked_card(&tool, "s", "other", Some(0), Some(&preview)).is_none());
-        assert!(checked_card(&tool, "s", "a", Some(1), Some(&preview)).is_none());
+        assert_eq!(checked_card(&tool, "other", "a", Some(0), Some(&preview)), Err(invalid()));
+        assert_eq!(checked_card(&tool, "s", "other", Some(0), Some(&preview)), Err(invalid()));
+        assert_eq!(checked_card(&tool, "s", "a", Some(1), Some(&preview)), Err("DESKTOP_APPROVAL_CHANGED".into()));
         assert!(projected["command"].is_null());
         assert_eq!(projected["operationPending"], true);
         operation["revision"] = json!(1);
@@ -266,5 +270,8 @@ mod tests {
         let mut stale = card;
         stale["revision"] = json!(1);
         assert!(project_card(&stale, "s").is_none());
+        assert_eq!(chat(&stale), Err(invalid()));
+        stale["status"] = json!("expired");
+        assert_eq!(chat(&stale), Err("DESKTOP_APPROVAL_CHANGED".into()));
     }
 }

@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {listCount,statusKey,runStates} from './activity.js';
 import {Button,Command,Empty,Field,Filter,Icon,Notice,Row} from './components/index.jsx';
 
+import {cardFailure} from './status.js';
 import {pageFailure,pageRows} from './run-pages.js';
 
 const keyOf=item=>item.kind+':'+item.id;
@@ -105,7 +106,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
   const approved=attention && filter==='approved';
   const showCards=attention && type!=='run';
   const showRuns=!chats && type!=='card' && !approved;
-  const {page,error,loading,ready,at,offset,previous,next,reset,smaller}=source;
+  const {page,error,loading,ready,at,pageKey,previous,next,reset,smaller}=source;
   const cards=showCards && ready?(approved?lists.approved:lists.cards):[];
   const runs=showRuns && page?pageRows(page,state.runs):[];
   const all=chats?lists.chats:[...cards,...runs];
@@ -131,18 +132,42 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
   const states=showCards?[...options,'awaiting-decision','approved']:options;
   const pending=showRuns && loading || showCards && ready && !state.cards && !state.cardError;
   const partial=page && (page.workers!=='complete'||Object.values(page.unreadable).some(Boolean));
-  const range=page && runs.length?t('desktop.list.range',{first:offset+1,last:offset+runs.length,total:page.total}):null;
+  const heading=useRef(null),pendingFocus=useRef(null);
+  const navigate=move=>event=>{
+    pendingFocus.current={origin:event.currentTarget.ownerDocument.activeElement,epoch:state.pageEpoch};
+    move();
+  };
+  // Consume only explicit navigation, after the old controls have been replaced.
+  useLayoutEffect(()=>{
+    const intent=pendingFocus.current,node=heading.current;
+    if(!intent) return;
+    if(!ready || !showRuns || intent.epoch!==state.pageEpoch || !node || node.closest('[hidden]')){
+      pendingFocus.current=null;
+      return;
+    }
+    if(loading) return;
+    pendingFocus.current=null;
+    const {activeElement,body}=node.ownerDocument;
+    if(activeElement===body || activeElement===intent.origin) node.focus();
+  },[loading,ready,showRuns,state.pageEpoch]);
+  const range=page?t('desktop.list.range',{count:runs.length,total:page.total}):null;
+  let command=null;
+  if(!chats && state.error==='denied') command='/scope';
+  else if(!chats && ready && !(showRuns && error)){
+    if(!attention && scope) command="deckent run list --scope '"+scope.replaceAll("'","'\\''")+"'";
+    else if(showCards && !state.cardError && cards.length) command='/approvals';
+  }
   return <>
     {!chats && <div className="listHeading">
-      <div><h2>{t('desktop.nav.'+kind)}</h2>
-        <small>{project}{showRuns && at && <> · {t('desktop.list.observed',{time:new Date(at).toLocaleTimeString(locale)})}</>}</small>
+      <div><h2 tabIndex={-1} ref={heading}>{t('desktop.nav.'+kind)}</h2>
+        <small>{project}{showRuns && at && <> · {t('desktop.list.observed',{time:new Date(at).toLocaleTimeString(locale),seconds:Math.max(0,Math.floor(((state.last??at)-at)/1000))})}</>}</small>
       </div>
       {showRuns && <strong className="runTotal" role="status">{page?t('desktop.list.total',{count:page.total}):t('desktop.list.unknown')}</strong>}
     </div>}
     <div className="filters">
       <Field label={t(chats?'desktop.nav.search':'desktop.list.searchPage')} value={query} change={change}/>
       {!chats && <>
-        <Filter label={t('desktop.list.scope')} options={[any,['chat',t('desktop.chat.title')]]} value={local} change={setLocal}/>
+        <Filter label={t('desktop.list.chatRelation')} options={[any,['chat',t('desktop.chat.title')]]} value={local} change={setLocal}/>
         {attention && <Filter label={t('desktop.list.type')} value={type} change={v=>{setType(v);setFilter('');}}
           options={[any,['card',title('card',t)],['run',title('run',t)]]}/>}
         <Filter label={t('desktop.list.state')} value={filter} change={setFilter}
@@ -154,21 +179,21 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
     {showRuns && page && <Coverage {...{page,t}}/>}
     {showRuns && error && <div className="state" role="alert">
       <Notice tone="e">{t(pageFailure(error))}</Notice>
-      <Button className="restart" onClick={reset}>{t(smaller?'desktop.list.smaller':'desktop.list.restart')}</Button>
+      <Button className="restart" onClick={navigate(reset)}>{t(smaller?'desktop.list.smaller':'desktop.list.restart')}</Button>
     </div>}
-    {showCards && ready && state.cardError && <Notice tone="e">{t(pageFailure(state.cardError))}</Notice>}
+    {showCards && ready && state.cardError && <Notice tone="e">{t(cardFailure(state.cardError))}</Notice>}
     {pending && <p role="status">{t('desktop.list.pending')}</p>}
     {(filtered || chats) && known && <small>{count}</small>}
-    {!!items.length && <WindowedRows key={JSON.stringify([locale,filter,query,type,local,offset])} {...{items,t,go}}/>}
+    {!!items.length && <WindowedRows key={JSON.stringify([locale,filter,query,type,local,pageKey])} {...{items,t,go}}/>}
     {!items.length && known && !pending && <Empty>{t(filtered?'desktop.list.empty':attention && !partial && !state.cursors.cards?
       'desktop.list.noAttention':'desktop.list.noRecords')}</Empty>}
     {showRuns && page && <div className="listPaging">
       <small role="status">{range}</small>
-      <Button onClick={reset}>{t('desktop.list.restart')}</Button>
-      <Button className="prevRuns" symbol="back" disabled={!previous} onClick={previous} label={t('desktop.list.previous')}/>
-      <Button className="nextRuns" symbol="right" disabled={!next} onClick={next} label={t('desktop.list.next')}/>
+      <Button onClick={navigate(reset)}>{t('desktop.list.restart')}</Button>
+      <Button className="prevRuns" symbol="back" disabled={!previous} onClick={navigate(previous)} label={t('desktop.list.previous')}/>
+      <Button className="nextRuns" symbol="right" disabled={!next} onClick={navigate(next)} label={t('desktop.list.next')}/>
     </div>}
     {showCards && ready && state.cursors.cards && <Button disabled={state.loading} onClick={more}>{t('desktop.list.moreCards')}</Button>}
-    {!chats && scope && <Command t={t}>{kind==='attention'?'/approvals':"deckent run list --scope '"+scope.replaceAll("'","'\\''")+"'"}</Command>}
+    {command && <Command t={t}>{command}</Command>}
   </>;
 }

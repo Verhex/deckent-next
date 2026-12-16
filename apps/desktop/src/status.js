@@ -39,6 +39,28 @@ export function languageOf(outcome) {
 export const versionMismatch=error=>FAILURES[error]==='desktop.service.version';
 export const responseLimit=error=>error==='RUNTIME_SERVICE_RESPONSE_LIMIT';
 
+const readErrors=new Map(Object.entries({
+  ATTEMPT_STORE_VERSION:'ledgerVersion',ATTEMPT_STORE_READ_UNAVAILABLE:'storage',
+  MANAGED_FILE_UNSAFE:'unsafeStorage',MANAGED_FILE_OUTSIDE_ROOT:'outsideStorage',MANAGED_FILE_MISSING:'missingStorage',
+  POLICY_APPROVAL_UNSUPPORTED:'approvalUnsupported',POLICY_UNAVAILABLE:'policyUnavailable',
+  RUNTIME_SERVICE_BUSY:'busy',ATTEMPT_STORE_BUSY:'ledgerBusy',INTEGRITY_KEY_UNAVAILABLE:'keyUnavailable',
+  APPROVAL_INTEGRITY:'integrity',INVENTORY_QUERY_INVALID:'query',
+}));
+
+export function readFailure(code){
+  if(readErrors.has(code)) return 'desktop.list.'+readErrors.get(code);
+  if(/DENIED|FORBIDDEN|UNAUTHORIZED|CHANNEL_REFUSED/u.test(code)) return 'desktop.list.denied';
+  return Object.hasOwn(FAILURES,code)?FAILURES[code]:null;
+}
+
+export function cardFailure(code){
+  if(responseLimit(code)) return 'desktop.plan.limit';
+  if(code==='DESKTOP_APPROVAL_CHANGED'||code==='APPROVAL_STALE') return 'desktop.plan.changed';
+  if(code==='APPROVAL_MISSING') return 'desktop.plan.missing';
+  if(code==='RUNTIME_SERVICE_BUSY') return 'desktop.plan.busy';
+  return readFailure(code)??'desktop.plan.unreadable';
+}
+
 export function operationFailure(code){
   if(Object.hasOwn(FAILURES,code)) return FAILURES[code];
   if(code==='POLICY_DENIED') return 'desktop.operation.access';

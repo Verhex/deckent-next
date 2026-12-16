@@ -2,10 +2,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { setImmediate as yieldRead, setTimeout as pause } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { ErrorRegistry, getConfigFieldDefault } from '#platform/index.js';
-import { approvalRecordSchema, approvalSubject, type RunSnapshot } from '#domain/index.js';
+import { ApprovalError, type ApprovalRecord, approvalSubject, type RunSnapshot } from '#domain/index.js';
 import { MonitorApplication, RunStoreError, summarizeMonitorRun,
   type MonitorLedgerApproval, type MonitorLedgerRun, type WorkerObservation } from '#engine/index.js';
-import { CURRENT_LEDGER_VERSION, decodeRunListRow, decodeStored, ledgerTransaction, openSqliteLedgerReadOnly, readQuotaHolds,
+import { CURRENT_LEDGER_VERSION, decodeRunListRow, ledgerTransaction, openSqliteLedgerReadOnly, readQuotaHolds,
   ledgerFileIdentity, requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import limits from './run-page-limits.json' with { type: 'json' };
 import { blockerAttempt, CorruptDispatch } from './reader.js';
@@ -21,7 +21,7 @@ interface Page {
   access: { allowByDefault: boolean; exceptions: readonly string[] };
   batchSize: number; checkBudget(): void; giveWay?(): boolean;
   workerStatus: 'complete' | 'truncated' | 'unavailable';
-  observedAt: number; approvals: boolean; workers: readonly WorkerObservation[];
+  observedAt: number; approvals: false | ((input: unknown) => ApprovalRecord | null); workers: readonly WorkerObservation[];
   waits(tasks: RunSnapshot['execution']['tasks']): MonitorLedgerRun['workerWaits'];
 }
 class CorruptRun extends Error {}
@@ -65,7 +65,8 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
   const { scopeId, observedAt } = page;
   const workers = new Map(page.workers.flatMap(worker => worker.identity ? [[MonitorApplication.attemptKey(worker.identity), worker] as const] : []));
   const intent = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?');
-  const pending = page.approvals && db.prepare(`SELECT approval_id,task_id,snapshot FROM approvals
+  const verify = page.approvals;
+  const pending = verify && db.prepare(`SELECT approval_id,task_id,revision,action_digest,snapshot FROM approvals
     WHERE scope_id=? AND run_id=? AND current=1 AND subject_kind='task'`);
   const any = pending && db.prepare('SELECT 1 FROM approvals WHERE scope_id=? LIMIT 1');
   const intents = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? LIMIT 1');
@@ -73,16 +74,18 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
   const load = db.prepare('SELECT revision,snapshot,policy,list_v1 FROM runs WHERE scope_id=? AND run_id=? AND rowid=?');
   function readApprovals(runId: string) {
     const approvals: MonitorLedgerApproval[] = [];
-    if (pending) for (const item of pending.iterate(scopeId, runId)) try {
-      const { request, status } = decodeStored(approvalRecordSchema, item.snapshot, corrupt);
+    if (verify && pending) for (const item of pending.iterate(scopeId, runId)) try {
+      const record = verify(JSON.parse(String(item.snapshot)));
+      if (!record) throw corrupt();
+      const { request, status, revision } = record;
       const subject = approvalSubject(request);
-      if (request.scopeId !== scopeId || request.approvalId !== item.approval_id || subject.kind !== 'task'
+      if (revision !== item.revision || request.actionDigest !== item.action_digest || request.scopeId !== scopeId || request.approvalId !== item.approval_id || subject.kind !== 'task'
         || subject.runId !== runId || subject.taskId !== item.task_id) throw corrupt();
       if (status !== 'pending') continue;
       approvals.push({ scopeId, runId, taskId: subject.taskId, subjectKind: subject.kind, approvalId: request.approvalId,
         createdAtMs: request.createdAt, expiresAtMs: request.expiresAt, summary: '' });
     } catch (error) {
-      if (!(error instanceof CorruptRun)) throw error;
+      if (!(error instanceof CorruptRun || error instanceof SyntaxError || error instanceof ApprovalError && error.code === 'APPROVAL_INTEGRITY')) throw error;
       unreadable.approvals++;
     }
     return approvals;
@@ -94,11 +97,19 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
     if (stamp !== data.list_v1) throw corrupt();
     const open = snapshot.state.kind !== 'terminal';
     const own = open && snapshot.bindings.length ? new Map<string, WorkerObservation>() : undefined;
-    const attempts = open ? snapshot.bindings.map(binding => {
+    const attempts = [];
+    let damaged: CorruptDispatch | undefined;
+    if (open) for (const binding of snapshot.bindings) {
       const worker = workers.get(MonitorApplication.attemptKey(binding.identity));
       if (worker) own!.set(binding.identity.attemptId, worker);
-      return blockerAttempt(db, CURRENT_LEDGER_VERSION, binding);
-    }) : [];
+      try { attempts.push(blockerAttempt(db, CURRENT_LEDGER_VERSION, binding)); }
+      catch (error) {
+        if (!(error instanceof CorruptDispatch)) throw error;
+        unreadable.dispatches++;
+        damaged = error;
+      }
+    }
+    if (damaged) throw damaged;
     const run: MonitorLedgerRun = { snapshot, attempts, poolId: null, createdAtMs: null, admitted,
       ...(open ? { quotaHolds: readQuotaHolds(db, snapshot, observedAt), workerWaits: admitted ? page.waits(snapshot.execution.tasks) ?? [] : [],
         capacity: capacity! } : {}) };
@@ -123,7 +134,7 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
       if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected) || !visible(cursor.runId)
         || !db.prepare('SELECT 1 FROM runs WHERE scope_id=? AND run_id=?').get(scopeId, cursor.runId)) throw invalid();
     }
-    const context = createHmac('sha256', cursorKey).update(JSON.stringify([path, file, scopeId, access.allowByDefault, [...exceptions].sort(), page.approvals])).digest('hex');
+    const context = createHmac('sha256', cursorKey).update(JSON.stringify([path, file, scopeId, access.allowByDefault, [...exceptions].sort(), !!page.approvals])).digest('hex');
     const initial = cursor ? 0 : Number(db.prepare('SELECT max(list_order) AS last FROM runs WHERE scope_id=?').get(scopeId)?.last ?? 0);
     const { seen, frontier, remember } = continuation(page, context, initial);
     const unreadable = { runs: 0, approvals: 0, dispatches: 0 };
@@ -162,8 +173,7 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
               if (keep) runs.push(value);
             } catch (error) {
               if (error instanceof CorruptRun || error instanceof RunStoreError) unreadable.runs++;
-              else if (error instanceof CorruptDispatch) unreadable.dispatches++;
-              else throw error;
+              else if (!(error instanceof CorruptDispatch)) throw error;
               continue;
             }
           } else { unreadable.runs++; continue; }

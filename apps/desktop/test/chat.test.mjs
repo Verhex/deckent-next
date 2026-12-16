@@ -211,19 +211,67 @@ test('activity ties run guidance, announcements and counts to current, authorize
 });
 
 async function checkRunPages(){
-  const {pageFailure,pageRows,nextPosition}=await import('../src/run-pages.js');
+  const {cardFailure}=await import('../src/status.js');
+  const {advance,initial}=await import('../src/activity.js');
+  const {pageQueue,pageFailure,pageRows,nextPosition}=await import('../src/run-pages.js');
   const cursor={scopeId:'s',filter:'attention',section:'open',runId:'x',openSet:'a'.repeat(64),tag:'b'.repeat(64)};
   const row={runId:'x',state:'unknown',attention:true,revision:3,unresolvedEffects:true};
   const page={runs:[row],nextAfter:cursor,total:27};
-  const position=nextPosition({offset:0,after:null,limit:1,trail:[]},page);
+  const position=nextPosition({after:null,limit:1,trail:[]},page);
   assert.equal(position.after,cursor);
-  assert.deepEqual(position.trail,[{offset:0,after:null}]);
-  assert.equal(position.offset,1);
+  assert.deepEqual(position.trail,[null]);
+  assert.equal('offset' in position,false);
+  const answers=[],waiting=[];
+  const refresh=pageQueue(result=>answers.push(result));
+  const target={query:{filter:'attention'},request:()=>new Promise((resolve,reject)=>waiting.push({resolve,reject}))};
+  const first=refresh(target);
+  for(let i=0;i<8;i++) await refresh(target);
+  assert.equal(waiting.length,1);
+  waiting.shift().resolve(page);
+  await Promise.resolve();
+  assert.equal(answers[0].page,page);
+  assert.equal(waiting.length,1);
+  await refresh(target);
+  waiting.shift().resolve({...page,total:1});
+  await Promise.resolve();
+  assert.equal(answers[1].page.total,1);
+  await refresh(target);
+  waiting.shift().reject('POLICY_DENIED');
+  await first;
+  assert.deepEqual(answers.at(-1),{target,error:'POLICY_DENIED'});
+  assert.equal(waiting.length,0);
+  const pending=refresh({...target});
+  await refresh(null);
+  waiting.shift().resolve(page);
+  await pending;
+  assert.equal(answers.length,3);
+  const snap=advance(initial,{type:'snapshot',items:{run:[]},reason:'start'});
+  const changed=advance(snap,{type:'change',kind:'worker'});
+  assert.equal(changed.pageEpoch,snap.pageEpoch);
+  assert.notEqual(changed.generation,snap.generation);
+  for(const event of [{type:'disconnected',error:'denied'},{type:'resumed'},{type:'snapshot',items:{run:[]}}])
+    assert.notEqual(advance(changed,event).pageEpoch,changed.pageEpoch);
   const staleDetail={id:'x',revision:2,tasks:[{title:'old'}]};
   assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x'}]);
   assert.equal(pageRows(page,[{...staleDetail,revision:3}])[0].name,'old');
   assert.equal(pageRows({runs:[{...row,state:'cancelled'}]},[])[0].unresolvedEffects,true);
   for(const [code,key] of Object.entries({RUN_LIST_LIMIT:'pageLimit',RUN_LIST_CURSOR_INVALID:'invalid',
-    RUN_LIST_CURSOR_STALE:'stale',POLICY_DENIED:'denied',UNKNOWN:'readError'}))
+    RUN_LIST_CURSOR_STALE:'stale',POLICY_DENIED:'denied',UNKNOWN:'readError',ATTEMPT_STORE_VERSION:'ledgerVersion',
+    ATTEMPT_STORE_READ_UNAVAILABLE:'storage',MANAGED_FILE_UNSAFE:'unsafeStorage',POLICY_APPROVAL_UNSUPPORTED:'approvalUnsupported',
+    INVENTORY_UNAVAILABLE:'inventory',RUNTIME_SERVICE_RESPONSE_LIMIT:'responseLimit',RUNTIME_SERVICE_BUSY:'busy'}))
     assert.equal(pageFailure(code),'desktop.list.'+key);
+  for(const locale of ['en','tr']){
+    const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
+    assert.match(catalog[pageFailure('POLICY_DENIED')],/\/scope/u);
+    assert.match(catalog['desktop.project.changed'],/same project folder|aynı proje klasöründe/u);
+    assert.match(catalog['desktop.list.range'],/\{count\}.*\{total\}/u);
+    for(const [code,key] of Object.entries({POLICY_DENIED:'list.denied',APPROVAL_DENIED:'list.denied',RUNTIME_SERVICE_BUSY:'plan.busy',
+      DESKTOP_APPROVAL_CHANGED:'plan.changed',RUNTIME_SERVICE_RESPONSE_LIMIT:'plan.limit',APPROVAL_INTEGRITY:'list.integrity'})){
+      assert.equal(cardFailure(code),'desktop.'+key);
+      const line=catalog[cardFailure(code)];
+      assert.doesNotMatch(line,/\/run/u);
+      if(key.startsWith('plan.')) assert.match(line,/\/approvals/u);
+      else assert.doesNotMatch(line,/\/approvals/u);
+    }
+  }
 }

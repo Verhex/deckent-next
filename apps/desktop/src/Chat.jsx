@@ -3,7 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {reasonKey,reasonCommand,workerCount} from './activity.js';
 import { append, guidance, turnError } from './chat.js';
-import {responseLimit,versionMismatch} from './status.js';
+import {cardFailure,responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
@@ -107,15 +107,13 @@ function Approval({row,t,locale,pending}){
       <p>{t('desktop.run.revision',{revision})}</p>
       <p>{t('desktop.plan.deadline',{time:new Date(row.expiresAt).toLocaleString(locale)})}</p>
     </details>
-    {responseLimit(cardError) && <Notice tone="u">{t('desktop.service.limit')}</Notice>}
-    {cardError && !responseLimit(cardError) && !outcome && <Notice tone="u">{t('desktop.plan.stale')}</Notice>}
     <div className="planFoot">
-      <Notice tone={!outcome?'a':outcome==='allow'?'s':outcome==='unsettled'?'u':'e'}>
-        {outcome?t('desktop.chat.'+outcome):guidance(row.requiredAssurance??view?.assurance,t)}
+      <Notice tone={cardError&&!outcome?'u':!outcome?'a':outcome==='allow'?'s':outcome==='unsettled'?'u':'e'}>
+        {outcome?t('desktop.chat.'+outcome):cardError?t(cardFailure(cardError)):guidance(row.requiredAssurance??view?.assurance,t)}
       </Notice>
     </div>
     {outcome==='expired' && <small>{t('desktop.plan.expired')}</small>}
-    {!outcome && <><small className="pending-count">{pending!=null
+    {!outcome && !cardError && <><small className="pending-count">{pending!=null
       ?t('desktop.plan.open',{count:pending}):t('desktop.plan.unavailable')}</small><Command t={t}>/approvals</Command></>}
   </section>;
 }

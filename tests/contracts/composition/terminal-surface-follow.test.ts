@@ -17,8 +17,8 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { startTestRuntimeService, stopTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
 import { latencySample, readLatencyClock, summarizeLatency } from '../support/latency-metrics.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts, type SurfaceSubscriptionEvent } from '#engine/index.js';
-import { followLocalRuntime, prepareRuntimeSocket, requestLocalRuntime, type LocalRuntimeSocketOptions } from '#adapters/index.js';
+import { sealApproval, RUNTIME_SERVICE_SCHEMA_VERSION, SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts, type SurfaceSubscriptionEvent } from '#engine/index.js';
+import { openLocalIntegrityAuthority, followLocalRuntime, prepareRuntimeSocket, requestLocalRuntime, type LocalRuntimeSocketOptions } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 
 beforeEach(context => { if (process.platform === 'win32') context.skip('Local OS identity requires POSIX UID'); });
@@ -143,6 +143,19 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
     expect(await reopened('follow-5', `${'0'.repeat(32)}${position.slice(32)}`)).toMatchObject({ type: 'snapshot', reason: 'gap', items: { run: ['r'] } });
     const db = openLedgerDatabase(f.ledger);
     try {
+      const config = await loadComposedConfig(f.folder, { env: f.env, heal: false });
+      const integrity = await openLocalIntegrityAuthority(config.productLayout, config.approvals.keyFile, true);
+      const record = sealApproval({ request: { schemaVersion: 1, approvalId: 'card', scopeId: 's', runId: 'r', taskId: 't',
+        requester: { id: 'operator', issuer: 'test', subject: 'operator' }, actionDigest: 'a'.repeat(64), policyRevision: 'allow',
+        summary: 'Check task', createdAt: Date.now(), expiresAt: Date.now() + 60000 }, status: 'pending', revision: 0, decision: null }, integrity);
+      db.prepare("INSERT INTO approvals VALUES('s','card','task','r','t',?,0,?,1)").run(record.request.actionDigest, JSON.stringify(record));
+      await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: {
+        total: 1, runs: [{ runId: 'r', blocker: 'awaiting-approval' }], unreadable: { approvals: 0 } } });
+      const mac = (record.mac[0] === 'a' ? 'b' : 'a') + record.mac.slice(1);
+      db.prepare("UPDATE approvals SET snapshot=? WHERE approval_id='card'").run(JSON.stringify({ ...record, mac }));
+      await expect(desktopRead('listRuns', query)).resolves.toMatchObject({ ok: true, result: {
+        total: 0, runs: [], unreadable: { approvals: 1 } } });
+      db.exec("DELETE FROM approvals WHERE approval_id='card'");
       const base = db.prepare("SELECT snapshot,policy FROM runs WHERE scope_id='s' AND run_id='r'").get()!;
       const add = (runId: string, kind: string, scopeId = 's') => {
         const snapshot = JSON.parse(String(base.snapshot));
@@ -206,6 +219,15 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
       db.exec("DROP INDEX runs_terminal; DROP INDEX runs_terminal_attention");
       await expect(client.listRuns({ ...query, limit: 5 })).resolves.toMatchObject({ total: 4, workers: 'complete',
         runs: [{ runId: 'held' }, { runId: 'old' }, { runId: 'uncertain' }, { runId: 'failed' }] });
+      // A cursor fixes insertion order, not the membership or rank of earlier rows.
+      const beforeDamage = await client.listRuns({ ...query, limit: 3 });
+      expect(beforeDamage.nextAfter).not.toBeNull();
+      db.exec("UPDATE runs SET list_v1=NULL,snapshot='{}' WHERE run_id IN ('held','old','uncertain')");
+      for (const after of [beforeDamage.nextAfter, null]) {
+        await expect(client.listRuns({ ...query, after })).resolves.toMatchObject({
+          total: 1, runs: [{ runId: 'failed' }], nextAfter: null, unreadable: { runs: 3 },
+        });
+      }
     } finally { db.close(); }
     // The opened source is the company and ledger as resolved now, never the scope name alone: pointed at another ledger, the same scope
     // gets that ledger's snapshot (no id of the old one) and the old position is a gap. With no subscriber left, that source is closed and

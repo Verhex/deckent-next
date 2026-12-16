@@ -61,30 +61,61 @@ export async function listWalk(site){
       const until=probe=>session.waitUntil(()=>session.execute(probe),{timeout:20000,interval:100});
       const click=async selector=>{await (await session.$(selector)).click();};
       const onPage=selector=>click('.page:not([hidden]) '+selector);
+      // The embedded driver sends untrusted Enter events without activating
+      // native buttons. Exercise removal of the focused control via its click.
+      const clickFocused=async selector=>{
+        assert.equal(await session.execute(css=>{
+          const doc=globalThis.document,button=doc.querySelector('.page:not([hidden]) '+css);
+          button.focus();
+          return doc.activeElement===button;
+        },selector),true);
+        await onPage(selector);
+      };
+      const headingFocused=async action=>{
+        const focused=await session.execute(()=>{
+          const doc=globalThis.document,heading=doc.querySelector('.page:not([hidden]) .listHeading h2');
+          return heading===doc.activeElement && heading.getClientRects().length>0;
+        });
+        assert.equal(focused,true,action+' must focus the visible list heading');
+        console.log('Verified heading focus:',action);
+      };
       await click('[data-route="attention"]');
       await until(()=>globalThis.document.querySelector('.restart')?.textContent.includes('smaller'));
       assert.equal(await (await session.$('.runCount [aria-hidden]')).getText(),'?');
       assert.match(await (await session.$('.page')).getText(),/exceeds the service limit/u);
       await shot('attention-limit');
       await onPage('.restart');
-      await until(()=>globalThis.document.querySelector('.listPaging')?.textContent.includes('1–16 of 17'));
+      await until(()=>globalThis.document.querySelector('.listPaging')?.textContent.includes('Runs on this page: 16 of 17'));
+      await headingFocused('Attention: Smaller');
       assert.equal(await (await session.$('.runCount [aria-hidden]')).getText(),'17');
       assert.equal(await session.execute(()=>globalThis.document.querySelector('.entry')?.dataset.key),'run:review-17');
       await shot('attention-first');
-      await onPage('.nextRuns');
-      await until(()=>globalThis.document.querySelector('.listPaging')?.textContent.includes('17–17 of 17'));
+      await clickFocused('.nextRuns');
+      await until(()=>globalThis.document.querySelector('.listPaging')?.textContent.includes('Runs on this page: 1 of 17'));
+      await headingFocused('Attention: Next');
       assert.equal(await session.execute(()=>globalThis.document.querySelector('.entry')?.dataset.key),'run:review-01');
       assert.equal(await (await session.$('.nextRuns')).isEnabled(),false);
       await shot('attention-second');
-      await onPage('.prevRuns');
-      await until(()=>globalThis.document.querySelector('.listPaging')?.textContent.includes('1–16 of 17'));
+      await clickFocused('.prevRuns');
+      await until(()=>globalThis.document.querySelector('.listPaging')?.textContent.includes('Runs on this page: 16 of 17'));
+      await headingFocused('Attention: Back');
+      await shot('attention-back');
       await click('[data-route="runs"]');
       await until(()=>!!globalThis.document.querySelector('.page:not([hidden]) .restart'));
       await onPage('.restart');
-      await until(()=>globalThis.document.querySelector('.page:not([hidden]) .listPaging')?.textContent.includes('1–16 of 18'));
+      await until(()=>globalThis.document.querySelector('.page:not([hidden]) .listPaging')?.textContent.includes('Runs on this page: 16 of 18'));
+      await headingFocused('Runs: Smaller');
       assert.equal(await session.execute(()=>globalThis.document.querySelector('.page:not([hidden]) .entry')?.dataset.key),'run:review-18');
       assert.equal(await (await session.$('.runCount [aria-hidden]')).getText(),'17');
       await shot('runs-first');
+      await onPage('.nextRuns');
+      await until(()=>globalThis.document.querySelector('.page:not([hidden]) .listPaging')?.textContent.includes('Runs on this page: 2 of 18'));
+      await headingFocused('Runs: Next');
+      await shot('runs-second');
+      await clickFocused('.listPaging button:first-of-type');
+      await until(()=>globalThis.document.querySelector('.page:not([hidden]) .listPaging')?.textContent.includes('Runs on this page: 16 of 18'));
+      await headingFocused('Runs: Restart');
+      await shot('runs-restart');
       await onPage('[data-key="run:review-18"]');
       await until(()=>globalThis.document.querySelector('.detail')?.textContent.includes('Cancelled'));
       assert.match(await (await session.$('.detail')).getText(),/review-18/u);
