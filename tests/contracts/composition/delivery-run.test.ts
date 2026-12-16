@@ -1,4 +1,4 @@
-import { chmod, lstat, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostname, userInfo } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -168,8 +168,9 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.policy(['execute', 'recover-output']);
     await expect(f.create('v')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   });
-  it.each([{ removedMode: 0o600, version: 3 }, { removedMode: 0o700, version: 3 }, { removedMode: 0o600, version: 2 }])(
-    'L1c: a set-aside working-tree result keeps its Run base until delivery and requires permission evidence on rollback (v$version, removed mode $removedMode)', async ({ removedMode, version }) => {
+  it.each([{ removedMode: 0o600, version: 3, legacyLock: false }, { removedMode: 0o700, version: 3, legacyLock: false },
+    { removedMode: 0o600, version: 2, legacyLock: false }, { removedMode: 0o600, version: 3, legacyLock: true }])(
+    'L1c: a set-aside working-tree result keeps its Run base until delivery and requires permission evidence on rollback (v$version, removed mode $removedMode, legacy lock $legacyLock)', async ({ removedMode, version, legacyLock }) => {
     // The start sweep's rule (positive evidence only): within the window a set-aside result keeps its base, after it the base goes; unknown keeps it.
     const now = Date.now(), since = now - 14 * 86_400_000, view = (brief: object, state: object = { kind: 'terminal', outcome: 'completed' }) => ({ state, tasks: [{ id: 't', phase: 'accepted', resultBrief: brief }] });
     const awaiting = { deliveryOutlook: 'awaiting-delivery', setAside: true };
@@ -217,15 +218,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
       await unlink(join(f.project, 'added.txt')); await writeFile(join(f.project, 'note.txt'), 'owner-wip\n');
       await writeFile(join(f.project, 'removed.txt'), 'remove\n'); await chmod(join(f.project, 'removed.txt'), 0o644);
     }
+    const lock = join(productResourcePath(f.runtime.layout, 'workspaces'), 'working-tree-locks', createHash('sha256').update(f.project).digest('hex'));
+    if (legacyLock) { await unlink(lock); await mkdir(lock); }
     const undo = await deliveryTerminalCli(f.project, f.options.env, ['task', 'integration-rollback', ...identity, '--command-id', 'undo', '--delivery-command-id', 'delivery', '--json'], 'y');
     const events = await withScopeAudit(c, audit => audit.listRecentKind('s', 'delivery-rolled-back', 0, 2).map(row => row.event.subject), false, 'read');
-    if (version === 2) {
+    if (legacyLock || version === 2) {
       expect(undo.output).toContain('y/N: ');
-      expect.soft(undo, undo.stdout).toMatchObject({ exit: 1, code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
+      expect.soft(undo, undo.stdout).toMatchObject({ exit: 1, code: legacyLock ? 'PATCH_WORKING_TREE_LEGACY_LOCK' : 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
       expect.soft(events).toEqual([]);
       expect.soft(await readFile(journal('.rollback'), 'utf8').catch((error: NodeJS.ErrnoException) => error.code)).toBe('ENOENT');
       expect(await readFile(journal(''), 'utf8')).toBe(JSON.stringify(saved));
-      expect(await state('removed.txt')).toEqual([0o644, 'remove\n']);
+      if (legacyLock) {
+        expect((await lstat(lock)).isDirectory()).toBe(true);
+        await expect(lstat(join(f.project, 'removed.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(await state('note.txt')).toEqual(edited);
+      } else expect(await state('removed.txt')).toEqual([0o644, 'remove\n']);
       return;
     }
     expect(undo.exit, undo.output).toBe(0); expect(undo.output).toContain('y/N: ');

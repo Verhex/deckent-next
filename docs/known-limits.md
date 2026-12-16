@@ -1075,6 +1075,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the original permissions even after deletion. A v2 journal lacks those permissions. With that journal, deckent
   refuses to roll back a deletion or a change to the executable flag even if you already restored the original
   contents and Git mode. Keep the journal and check the original permissions in a trusted backup before restoring them manually.
+- **A delivery lock directory from an older version blocks working-tree delivery and rollback.** Repeating the command
+  leaves the lock in place (`PATCH_WORKING_TREE_LEGACY_LOCK`). Verify that no running process holds the lock, then compare
+  the affected files with the expected changes to identify completed, partial and missing writes. If either check is
+  inconclusive, leave the directory in place. Once both checks are complete, remove only the lock directory shown in the error.
 - **A delivery window keeps an unknown outcome only for its terminal session.** In the `/deliver` window a delivery or adoption
   is held when its call ends with an error after you answered yes to its card, or when a repeat of a held one ends with an
   error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `r` after a moved-base

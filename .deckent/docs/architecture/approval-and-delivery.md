@@ -1215,9 +1215,12 @@ recovers and classifies each custody journal still `writing` from the files: all
 PATCH_WORKING_TREE_PARTIAL with both lists, and the entry goes only once its journal no longer reads `writing`, so a holder that dies too
 leaves the operation for the next one (Astra 3017 R2), and custody that cannot be read (anything but absent) stops the work (Astra 3019).
 A journal is read private (no group or other bits) and bounded, and every path in it must be a patch path and every token a UUID before any
-of them is walked (A6-5). An unsupported journal version or form (reads v2 and v3, writes v3 for new deliveries and rollbacks) and an earlier version's lock directory
-at the lock's name cause the typed refusal PATCH_WORKING_TREE_RECORD_UNSUPPORTED. The message identifies the affected path and asks
-the person to keep the journal as evidence. Delivery writes nothing to the person's repository: no
+of them is walked (A6-5). An unsupported journal version or form (reads v2 and v3, writes v3 for new deliveries and rollbacks)
+causes `PATCH_WORKING_TREE_RECORD_UNSUPPORTED`. The message identifies the path and asks the person to keep the journal as evidence.
+If the lock path is a directory from an earlier version, delivery and rollback stop with `PATCH_WORKING_TREE_LEGACY_LOCK`
+before acquiring the file lock or settling pending writes. The message names the directory. Leave it in place until you
+verify that no live writer holds the lock and determine which writes completed, which stopped partway and which never began.
+Delivery writes nothing to the person's repository: no
 reference, no object, index and HEAD untouched. All touched paths are read first: all `before` = write, all `after` = already written,
 anything else = PATCH_CONFLICT with nothing written; a `before`/`after` mix is an interrupted delivery and is refused as
 PATCH_WORKING_TREE_PARTIAL naming written and unwritten paths, never completed blindly. The replaced bytes are kept in deckent's

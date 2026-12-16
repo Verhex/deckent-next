@@ -1234,7 +1234,8 @@ Contract summary (full text: [approval-and-delivery.md](.deckent/docs/architectu
 - Working-tree delivery records local permission bits in its private v3 journal. Content edits preserve those bits.
   Rollback checks the delivered permissions and restores the original ones, including on deleted files. Without
   evidence of the original permissions, it refuses rollback of a deletion or mode change even when the original
-  content and Git mode already match. A refusal records no rollback success event.
+  content and Git mode already match. A legacy lock directory blocks both delivery and rollback with
+  `PATCH_WORKING_TREE_LEGACY_LOCK` before pending writes are settled. A refusal records no rollback success event.
 - Task admission approval is an additional restriction before capacity-limited selection and is rechecked in the reservation transaction; absence of a rule is not an execution grant.
 - Requests, decisions and receipts live in the shared ledger with scoped MAC custody, explicit expiry renewal and one application across SDK/CLI/MCP; old receipts never expand.
 - A verified principal, a live session and an interactive terminal witness are different contracts. Decisions are policy-governed, floor in code; TTY evidence never proves human identity. New approval decisions are v4 with human-tty/ai-policy/system class; legacy sealed records read as unknown without re-sealing.

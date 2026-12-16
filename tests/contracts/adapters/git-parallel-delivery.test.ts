@@ -669,16 +669,25 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
     await writeFile(join(f.sourceRoot, 'b.txt'), 'b before\n'); const late = f.patch('wt5', 'b.txt', 'b before\n', 'b fifth\n'), third = await planned(f, late);
     await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_PARTIAL', params: { written: 'a.txt', pending: 'old.txt' } });
     expect([await readFile(join(f.sourceRoot, 'b.txt'), 'utf8'), (await journal()).state, await readdir(custody)]).toEqual(['b before\n', 'partial', []]);
-    // R3017: a journal of another version, an earlier version's lock directory, and (F3, A6-5) a journal path outside the patch form are
-    // an explicit typed refusal naming what to check and remove: nothing settled, walked or written.
+    // R3017: refuse an unsupported journal version or path (F3, A6-5) before walking any of its entries.
     await died([], 1);
     await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED', params: { path: crashed } });
     const escape = join(f.sourceRoot, '..', `.deckent-${token(3)}.aside`); await writeFile(escape, 'outside\n'); await died([{ path: '../escape.txt', token: token(3), before: seen('outside\n'), after: null }]);
     await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED', params: { path: crashed } });
     await expect(readFile(join(f.sourceRoot, '..', 'escape.txt'))).rejects.toMatchObject({ code: 'ENOENT' }); expect(await readFile(escape, 'utf8')).toBe('outside\n');
-    await rm(crashed, { recursive: true }); await rm(lock); await mkdir(lock); await writeFile(join(lock, `${format.lockOwner}${token(4)}.json`), '{}');
-    await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED', params: { path: lock } });
-    await rm(lock, { recursive: true }); await f.files.publish(third.plan, third.manifest, late);
+    // A legacy writer may still own this directory. Even a repeat must leave its marker, pending work and files alone.
+    await died([{ path: 'a.txt', before: seen('a after\n'), after: seen('a third\n') }, { path: 'old.txt', before: seen('remove\n'), after: null }]);
+    const owner = join(lock, `${format.lockOwner}${token(4)}.json`);
+    await rm(lock); await mkdir(lock); await writeFile(owner, '{}');
+    const refusal = { code: 'PATCH_WORKING_TREE_LEGACY_LOCK', params: { path: lock } };
+    await expect.soft(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject(refusal);
+    await expect.soft(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject(refusal);
+    await expect.soft(f.files.rollback(plan, p)).rejects.toMatchObject(refusal);
+    expect([await readFile(owner, 'utf8'), await readdir(custody), (await journal()).state]).toEqual(['{}', ['c'.repeat(64)], 'writing']);
+    expect([await readFile(join(f.sourceRoot, 'a.txt'), 'utf8'), await readFile(join(f.sourceRoot, 'b.txt'), 'utf8')]).toEqual(['a third\n', 'b before\n']);
+    await rm(lock, { recursive: true });
+    await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_PARTIAL', params: { written: 'a.txt', pending: 'old.txt' } });
+    await f.files.publish(third.plan, third.manifest, late);
     expect([await readFile(join(f.sourceRoot, 'b.txt'), 'utf8'), await readdir(custody)]).toEqual(['b fifth\n', []]);
     // R3019: custody that cannot be read (anything but absent) is a typed refusal before any work; nothing is written.
     await writeFile(join(f.sourceRoot, 'b.txt'), 'b before\n'); const sixth = f.patch('wt6', 'b.txt', 'b before\n', 'b sixth\n');

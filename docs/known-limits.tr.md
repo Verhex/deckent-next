@@ -1072,6 +1072,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Geri alma, silinen dosyaların da özgün izinlerini geri getirir. v2 günlüğünde bu izinler kayıtlı değildir.
   Bu günlükle deckent, özgün içeriği ve Git kipini elle geri getirmiş olsanız bile dosya silme veya çalıştırma
   izni değişikliğini geri almayı reddeder. Günlüğü saklayın. İzinleri elle geri yüklemeden önce güvenilir bir yedekten doğrulayın.
+- **Eski bir sürümden kalan teslim kilidi dizini, çalışma ağacına teslimi ve geri almayı engeller.** Komutu tekrarlamak
+  kilidi kaldırmaz (`PATCH_WORKING_TREE_LEGACY_LOCK`). Önce çalışan hiçbir sürecin kilidi tutmadığını doğrulayın. Ardından
+  etkilenen dosyaları beklenen değişikliklerle karşılaştırarak hangi yazma işlemlerinin tamamlandığını, yarım kaldığını
+  veya hiç başlamadığını belirleyin. Emin değilseniz dizine dokunmayın. İki kontrol de kesin sonuç verince yalnızca
+  hata iletisinde gösterilen kilit dizinini kaldırın.
 - **Teslim penceresi bilinmeyen bir sonucu yalnız terminal oturumu boyunca tutar.** `/deliver` penceresinde bir teslim ya da
   dala alma, kartına evet dedikten sonra çağrısı hatayla biterse ya da tutulan bir komutun yinelemesi hatayla biterse tutulur.
   Bir kuyruk hazırlığı, çalışma hedefi ayarlıysa hazır adımında `y` ile ya da taban ilerledi reddinden sonra, o sonucun hiçbir

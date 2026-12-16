@@ -13,6 +13,18 @@ import { PolicyAuthorizationError } from '#engine/index.js';
 import { ScratchError } from '#adapters/index.js';
 import { ArtifactError } from '#capabilities/index.js';
 
+function checkLegacyLockGuidance() {
+  for (const [locale, guidance] of [
+    ['en', /delivery lock directory.*older version.*no running process holds the lock.*which files.*were written.*Only then remove the lock directory/u],
+    ['tr', /eski bir sürüm.*teslim kilidi dizini.*çalışan hiçbir sürecin kilidi tutmadığını.*hangi dosyalara yazıldığını.*Ancak bundan sonra kilit dizinini kaldırın/u],
+  ] as const) {
+    const error = ErrorRegistry.createError('PATCH_WORKING_TREE_LEGACY_LOCK', { locale, params: { path: 'delivery/lock' } });
+    const text = formatHumanError(error, { noColor: true, locale });
+    expect.soft(text).toContain('delivery/lock'); expect.soft(text).toMatch(guidance);
+    expect.soft(text).not.toMatch(/journal|günlü|v2/iu);
+  }
+}
+
 describe('errors, output and locale public contracts', () => {
   it('freezes registry authority, keeps no legacy numbered codes and returns defensive collections', () => {
     expect(ERROR_CODES.filter(code => /^DECKENT_E\d{3}$/.test(code))).toEqual([]);
@@ -44,6 +56,7 @@ describe('errors, output and locale public contracts', () => {
       expect(text).toContain('delivery/record');
       expect.soft(text).toContain(explanation); expect.soft(text).toContain(keep); expect.soft(text).not.toMatch(remove);
     }
+    checkLegacyLockGuidance();
     // KG14 F-H2c: a plain code renders its own catalog sentence (any family prefix) with the caller's params and keeps its exit category.
     for (const locale of ['en', 'tr'] as const) expect([ErrorRegistry.get('AGENT_CATALOG_UNAVAILABLE', locale, { id: 'a' })?.message, ErrorRegistry.get('NATIVE_WORKER_F08_INVALID', locale)?.message,
       ErrorRegistry.createError('AUDIT_RECORD_NOT_FOUND').category]).toEqual([t('error.AGENT_CATALOG_UNAVAILABLE', { id: 'a' }, locale), t('headless.agent.worker.NATIVE_WORKER_F08_INVALID', {}, locale), 'usage']);

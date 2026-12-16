@@ -172,8 +172,8 @@ export class GitWorkingTreeDelivery implements IntegrationDeliveryTarget {
     if (process.platform !== 'linux') throw new WorkspacePatchError('PATCH_WORKING_TREE_UNSUPPORTED');
     const locks = join(this.options.workspaceRoot, format.locks), lock = join(locks, patchDigest(this.options.sourceRoot));
     await makePrivateDirectory(locks);
-    // An earlier version's lock directory (its holder live, or gone mid-write) is never written beside: the person checks that delivery and removes it.
-    if ((await lstat(lock).catch(() => null))?.isDirectory()) throw unsupported(lock);
+    // A legacy writer may still hold the directory or have stopped mid-write. Never take over or settle its work.
+    if ((await lstat(lock).catch(() => null))?.isDirectory()) throw new WorkspacePatchError('PATCH_WORKING_TREE_LEGACY_LOCK', undefined, { path: lock });
     const held = await withExclusiveFileLock(lock, { waitMs: this.options.timeoutMs, pollMs: format.lockPollMs });
     if (!held) throw new WorkspacePatchError('PATCH_WORKING_TREE_BUSY');
     // R2 (Astra 3017): a writer enters durable custody (`pending`) before its journal reads `writing`, so under the lock such a journal is a dead holder's:
