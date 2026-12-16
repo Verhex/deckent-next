@@ -411,7 +411,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // F1 (Astra 3015): a file moved aside could not return to its name (the person's newer file is there); `kept` names it, `written` may be empty.
   PATCH_WORKING_TREE_KEPT: { category: 'error', render: (p, l) => ({ message: p['written'] ? t('error.PATCH_WORKING_TREE_KEPT.partial', p, l) : t('error.PATCH_WORKING_TREE_KEPT', p, l) }) },
 }, plainErrors('error.', {
-  // R3017/R3019: a journal, lock record or recovery custody that is unreadable or of another version (`path`): an explicit refusal, nothing settled or written.
+  // A legacy lock directory and an unsupported journal or recovery record require different checks at `path`.
+  PATCH_WORKING_TREE_LEGACY_LOCK: 'error',
   PATCH_WORKING_TREE_RECORD_UNSUPPORTED: 'error',
 }), {
   PATCH_WORKING_TREE_UNSUPPORTED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.PATCH_WORKING_TREE_UNSUPPORTED', p, l) }) },

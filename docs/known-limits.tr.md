@@ -1068,6 +1068,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `deckent task integration-rollback --scope <kimlik> --run <kimlik> --task <kimlik>` ile geri alınır (teslim satırı komutu yazar;
   `--task` yalnız çalışmada tek teslim edilmiş görev varsa atlanabilir); yalnız her dosya
   hâlâ teslim edilen içeriği taşıyorsa yazar.
+  Yeni teslimlerde dosya izinlerinin değişip değişmediğini de denetler. Yalnız içerik değiştiğinde izinler korunur.
+  Geri alma, silinen dosyaların da özgün izinlerini geri getirir. v2 günlüğünde bu izinler kayıtlı değildir.
+  Bu günlükle deckent, özgün içeriği ve Git kipini elle geri getirmiş olsanız bile dosya silme veya çalıştırma
+  izni değişikliğini geri almayı reddeder. Günlüğü saklayın. İzinleri elle geri yüklemeden önce güvenilir bir yedekten doğrulayın.
+- **Eski bir sürümden kalan teslim kilidi dizini, çalışma ağacına teslimi ve geri almayı engeller.** Komutu tekrarlamak
+  kilidi kaldırmaz (`PATCH_WORKING_TREE_LEGACY_LOCK`). Önce çalışan hiçbir sürecin kilidi tutmadığını doğrulayın. Ardından
+  etkilenen dosyaları beklenen değişikliklerle karşılaştırarak hangi yazma işlemlerinin tamamlandığını, yarım kaldığını
+  veya hiç başlamadığını belirleyin. Emin değilseniz dizine dokunmayın. İki kontrol de kesin sonuç verince yalnızca
+  hata iletisinde gösterilen kilit dizinini kaldırın.
 - **Teslim penceresi bilinmeyen bir sonucu yalnız terminal oturumu boyunca tutar.** `/deliver` penceresinde bir teslim ya da
   dala alma, kartına evet dedikten sonra çağrısı hatayla biterse ya da tutulan bir komutun yinelemesi hatayla biterse tutulur.
   Bir kuyruk hazırlığı, çalışma hedefi ayarlıysa hazır adımında `y` ile ya da taban ilerledi reddinden sonra, o sonucun hiçbir
@@ -1193,6 +1202,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   fixture'ıdır. Core ayrıca genel bir `http-conditional` REST hedefi sunar (ETag, `If-Match`, `Idempotency-Key`; operasyonları
   ayarda tanımlanır); kimlik bilgisi göndermez. *Etki:* kimlik doğrulama isteyen ERP'ler dahil, ERP etkilerini çalıştırmak
   için kendi adaptörünüzü yazmalısınız.
+- **İşlem kaydını görüntülemek için onay akışı yok.** Politika görüntüleme için onay gerektiriyorsa SDK, CLI,
+  MCP ve çalışma zamanı hizmeti kaydı göstermeden `POLICY_APPROVAL_UNSUPPORTED` döndürür. İşlemi yürütme
+  onayı, ayrıntılarını okuma izni vermez.
 - **`deckent operation list` yok.** Tek bir operasyona `deckent operation inspect --scope <id> --command-id <id>` ile
   bakabilirsiniz, yani kullandığınız komut kimliklerini saklamalısınız. *Etki:* bekleyen ve belirsiz etkiler listelenemez.
   (Tek başına `deckent operation` yapılandırılmış işlem kataloğunu listeler, çalışmış komutları değil.)
