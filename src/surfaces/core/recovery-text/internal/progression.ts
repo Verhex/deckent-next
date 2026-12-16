@@ -1,5 +1,5 @@
 import { runProgressionDiagnosticSchema, type RunProgressionDiagnostic } from '#domain/index.js';
-import type { RunView } from '#engine/index.js';
+import { needsExitReconciliation, taskExitDeadline, type RunView } from '#engine/index.js';
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
 export type ObservedRun = RunView & { readonly progression?: RunProgressionDiagnostic | undefined };
@@ -38,13 +38,12 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     ? expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)
     : undefined };
 }
-const exitDeadline = (task: RunView['tasks'][number]) => task.decision?.exitEvidenceDeadline ?? task.unreconciledExitDeadline;
-export const needsExitReconciliation = (run: Pick<RunView, 'tasks'>) => run.tasks.some(task => exitDeadline(task) !== undefined);
+export { needsExitReconciliation };
 
 /** Closing a failed Run does not settle effects in the target system. */
 export function runExitLines(run: RunView, locale: Locale, close?: 'cli' | 'chat' | 'terminal', shown = run.runId): string[] {
   const lines = run.tasks.flatMap(task => {
-    const deadline = exitDeadline(task);
+    const deadline = taskExitDeadline(task);
     return deadline === undefined ? [] : [`${task.id}: ${t('run.exitEvidence.reconcile', { deadline: new Date(deadline).toISOString() }, locale)}`];
   });
   if (close) {

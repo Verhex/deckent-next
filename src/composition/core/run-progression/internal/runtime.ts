@@ -4,11 +4,11 @@ import { sha256, ErrorRegistry, loadConfig, inspectProductFile, withBackgroundWr
 import { withLocalPrincipalChannel, openLocalIntegrityAuthority, readLocalOsIdentity } from '#adapters/index.js';
 import { selectRunProgression, mergeProgressionPages, RunSessionRegistry, verifyApproval, RunLifecycleRuntimeLoop, RunProgressionFailure, type ProgressionCursor } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { advanceConfiguredRunLifecycle, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
+import { advanceConfiguredRunLifecycle, inspectConfiguredExitReconciliation, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
 import { advanceConfiguredRun, checkConfiguredExitDeadlines, type RunExecutionAdmission } from './advance.js';
 export interface RunProgressionObserver {
   onRun?(query: ProgressionCursor, result: Awaited<ReturnType<typeof advanceConfiguredRun>>): void | Promise<void>;
-  onError?(query: ProgressionCursor | null, error: DeckentError): void | Promise<void>;
+  onError?(query: ProgressionCursor | null, error: DeckentError, needsExitReconciliation?: boolean): void | Promise<void>;
   onScopeSkipped?(note: DeckentError): void | Promise<void>;
 }
 export async function prepareConfiguredRunRuntime(projectRoot: string, observer: RunProgressionObserver,
@@ -73,7 +73,14 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require', serviceStartedAt)),
   }, { ...(observer.onRun ? { onRun: observer.onRun } : {}),
     onScopeSkipped: note => observer.onScopeSkipped?.(ErrorRegistry.createError('RUN_PROGRESSION_SCOPE_SKIPPED', { params: { scopeId: note.scopeId, reason: note.reason } })),
-    onError: (query, error) => observer.onError?.(query, queryFailure(error)) }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });
+    onError: async (query, error) => {
+      if (!observer.onError) return;
+      const failure = queryFailure(error);
+      // Only the two journal messages that suggest starting over need a fresh observation. A refusal leaves the advice unknown.
+      const reconcile = query && (failure.code === 'RUN_PROGRESSION_PARK_UNAVAILABLE' || failure.code === 'RUN_PROGRESSION_REPROPOSE_REQUIRED')
+        ? await inspectConfiguredExitReconciliation(projectRoot, { schemaVersion: 1, ...query }, options).catch(() => undefined) : undefined;
+      await observer.onError(query, failure, reconcile);
+    } }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });
 }
 /** Service-lifetime registry, created under custody before any admission listener. */
 export function createConfiguredRunSession(projectRoot: string, options: ConfigLoadOptions = {}) {

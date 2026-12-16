@@ -37,6 +37,9 @@ export const runViewSchema = z.strictObject({
   }).readonly()).readonly(),
 }).readonly();
 export type RunView = z.infer<typeof runViewSchema>;
+/** Both pending decisions and closed tasks can require reconciliation in the target system. */
+export const taskExitDeadline = (task: RunView['tasks'][number]) => task.decision?.exitEvidenceDeadline ?? task.unreconciledExitDeadline;
+export const needsExitReconciliation = (run: Pick<RunView, 'tasks'>) => run.tasks.some(task => taskExitDeadline(task) !== undefined);
 /** Read the task question that is open in this view. The lifecycle application validates the write. */
 export function openTaskQuestion(run: RunView, taskId?: string): Readonly<{ taskId: string; question: string }> | null {
   const now = Date.now();

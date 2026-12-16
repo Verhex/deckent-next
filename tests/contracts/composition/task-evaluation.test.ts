@@ -10,6 +10,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { resolveTaskDecision } from '#domain/index.js';
 import { main } from '#surfaces/index.js';
 import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
+import { runProgressionErrorText } from '#surfaces/core/cli-admin/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { advanceConfiguredRun, prepareConfiguredRunRuntime } from '#composition/core/run-progression/index.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
@@ -41,7 +42,7 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   const options = { env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') } }; const opened = await openConfiguredAttemptStore(project, options);
   await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } }); opened.store.close();
   const os = userInfo(); const principals = [{ issuer: hostname(), subject: String(os.uid) }];
-  const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true) => {
+  const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true, cancel = true) => {
     // The service may be checking the previous policy while this fixture changes the grant.
     const next = join(data, 'policy.next');
     await writeFile(next, JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
@@ -49,7 +50,7 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
         { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
         { id: 'resume', effect: 'allow', actions: ['resume'], scopes: ['s'], principals, resource: { kind: 'run-decision', ids: ['r'] } },
       ] : []),
-      { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic === 'legacy' ? ['cancel', 'reserve'] : automatic ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+      { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic === 'legacy' ? ['cancel', 'reserve'] : automatic && cancel ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
       ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
       { id: 'pool', effect: 'allow', actions: automatic ? ['use', 'inspect'] : ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
       ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
@@ -194,6 +195,62 @@ async function verifyHungExit() {
     expect({ launches, turns }).toEqual({ launches: 1, turns: 0 });
     expect(new Set(errors)).toEqual(new Set(['POLICY_DENIED']));
   } finally { controller.abort(); drain.resolve(); await running; store.close(); }
+}
+
+async function verifyParkJournal(mode: 'journal-rejected' | 'journal-ordinary' | 'journal-unreadable') {
+  const rejected = mode !== 'journal-ordinary', readable = mode !== 'journal-unreadable';
+  const { project, options, command, reopen, policy, snapshot } = await fixture(0, [0], '', false, true, undefined, rejected, rejected ? 'reject' : 'other');
+  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  let deadline: number | undefined;
+  if (rejected) {
+    const store = await reopen(), clock = vi.spyOn(Date, 'now');
+    const witness = vi.spyOn(await import('#adapters/index.js'), 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+    try {
+      expect(await evaluateConfiguredTask(project, command, options, 'require', 'exit-deadlines')).toBe('waiting');
+      deadline = (await store.loadBoundDispatch(command.identity))!.exitEvidenceWait!.deadline;
+      clock.mockReturnValue(deadline);
+      expect(await evaluateConfiguredTask(project, command, options, 'require', 'exit-deadlines')).toBe('recorded');
+      await applyConfiguredRunLifecycle(project, { ...query, commandId: 'reject', action: 'reject', taskId: 't', expectedRevision: 3 }, options);
+    } finally { clock.mockRestore(); witness.mockRestore(); store.close(); }
+  } else await evaluateConfiguredTask(project, command, options);
+  const before = await inspectRun(project, query, options), persisted = await snapshot();
+  expect(before.run).toMatchObject({ revision: rejected ? 4 : 3, state: { kind: 'running' }, tasks: [
+    rejected ? { id: 't', phase: 'failed', unreconciledExitDeadline: deadline } : { id: 't', phase: 'accepted' },
+    { id: 'unbound', phase: 'pending' },
+  ] });
+  // The independent task cannot reserve and the service has lost permission to park the Run.
+  await policy(true, true, readable, false);
+  const controller = new AbortController(), codes: string[] = [], lines: string[] = [];
+  const admission = vi.fn(async () => { throw new Error('Unexpected execution'); });
+  const loop = await prepareConfiguredRunRuntime(project, { onError(affected, error, reconcile) {
+    codes.push(error.code);
+    if (error.code !== 'RUN_PROGRESSION_PARK_UNAVAILABLE') return;
+    for (const locale of ['en', 'tr'] as const) lines.push(runProgressionErrorText(affected, error, locale, reconcile));
+    controller.abort();
+  } }, admission, options);
+  const running = loop.run(controller.signal);
+  try { await expect.poll(() => lines.length, { timeout: hostBound(5000) }).toBe(readable ? 2 : 4); }
+  finally { controller.abort(); await running; }
+  // In-flight deadline checks can also report denied inspection while the turn is open.
+  expect(codes.filter(code => code === 'POLICY_DENIED').length).toBeGreaterThanOrEqual(readable ? 3 : 2);
+  expect(codes.filter(code => code !== 'POLICY_DENIED')).toEqual(Array(readable ? 1 : 2).fill('RUN_PROGRESSION_PARK_UNAVAILABLE'));
+  expect(admission).not.toHaveBeenCalled();
+  expect(await snapshot()).toEqual(persisted);
+  for (const [index, line] of lines.entries()) {
+    const locale = index % 2 === 0 ? 'en' : 'tr', again = locale === 'en' ? 'cancel this Run and propose it again' : 'bu işi iptal edip yeniden önerin';
+    expect(line).toContain('s/r:');
+    expect(line).toContain('RUN_PROGRESSION_PARK_UNAVAILABLE');
+    if (rejected) {
+      const warning = locale === 'en' ? 'Do not rerun' : 'Yeniden çalıştırmayın';
+      expect(renderRunInspect(before, locale, false)).toContain(warning);
+      if (readable) expect.soft(line).toContain(warning);
+      else {
+        expect.soft(line).toContain('deckent run inspect');
+        expect.soft(line).not.toContain(warning);
+      }
+      expect.soft(line).not.toMatch(/propose|ask .*again|yeniden öner|yeniden iste/iu);
+    } else expect(line).toContain(again);
+  }
 }
 
 async function verifyLateExit(mode: LateExit) {
@@ -602,8 +659,9 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
 
   });
   it.each([[0, 'accepted', [0], null], [7, 'failed', [0], null], [7, 'accepted', [7], null],
-    ...([...lateExits, 'hung'] as const).map(mode => [mode === 'plain' ? 0 : 1, mode, [0], mode] as const)] as const)(
+    ...([...lateExits, 'hung', 'journal-rejected', 'journal-ordinary', 'journal-unreadable'] as const).map(mode => [mode === 'plain' || mode.startsWith('journal-') ? 0 : 1, mode, [0], mode] as const)] as const)(
     'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes, scenario) => {
+    if (scenario === 'journal-rejected' || scenario === 'journal-ordinary' || scenario === 'journal-unreadable') return verifyParkJournal(scenario);
     if (scenario) return scenario === 'hung' ? verifyHungExit() : verifyLateExit(scenario);
     if (exitCode === 0) {
       for (const mode of ['unsafe', 'legacy', 'other', 'lost', 'no-output', 'race'] as const)
