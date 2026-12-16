@@ -28,7 +28,7 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-const lateExits = ['late', 'forged', 'missing', 'partial', 'plain', 'expired'] as const;
+const lateExits = ['late', 'forged', 'missing', 'partial', 'plain', 'expired', 'reject', 'close'] as const;
 type LateExit = typeof lateExits[number];
 type ExitScenario = LateExit | 'hung' | 'lost' | 'no-output' | 'race' | 'unsafe' | 'legacy' | 'other';
 async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false, automatic: boolean | ExitScenario = false) {
@@ -214,6 +214,37 @@ async function verifyLateExit(mode: LateExit) {
     const parked = (await store.loadRun('s', 'r'))!, decision = parked.progress[0]!.decision!;
     expect(parked).toMatchObject({ revision: 3, progress: [{ phase: 'awaiting-decision', decision: { exitEvidenceDeadline: deadline } }] });
     const evaluate = () => evaluateConfiguredTask(project, { ...command, expectedRevision: 3 }, options);
+    if (mode === 'reject' || mode === 'close') {
+      const { runControlActions, runParkText, runCompletionText, runDetailLines } = await import('#surfaces/core/terminal-work/index.js');
+      const { workSurfaceLabels } = await import('#surfaces/core/work-labels/index.js');
+      const witness = vi.spyOn(await import('#adapters/index.js'), 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+      try {
+        for (const action of (mode === 'reject' ? ['reject', 'close'] : ['close'])) {
+          const expectedRevision = action === 'close' && mode === 'reject' ? 4 : 3;
+          await applyConfiguredRunLifecycle(project, { ...query, commandId: action, action, expectedRevision,
+            ...(action === 'reject' ? { taskId: identity.taskId } : {}) }, options);
+          const data = await inspect(), run = data.run!, rejected = action === 'reject';
+          expect(run).toMatchObject({ revision: expectedRevision + 1, tasks: [{ phase: 'failed', unreconciledExitDeadline: deadline }],
+            state: rejected ? { kind: 'parked', reason: 'dependency-failed' } : { kind: 'terminal', outcome: 'failed', reason: 'operator-close' } });
+          expect(runControlActions(run).includes('close')).toBe(rejected);
+          for (const locale of ['en', 'tr'] as const) {
+            const labels = workSurfaceLabels(locale), cli = renderRunInspect(data, locale, false);
+            const terminal = rejected ? runParkText(run, labels.jobs!)! : runCompletionText(run, labels.jobs!);
+            for (const text of [cli, terminal, runDetailLines(run, labels).flatMap(row => row.spans.map(span => span.text)).join(' ')]) {
+              expect.soft(text).toContain(locale === 'en' ? 'target system' : 'hedef sistem');
+              expect.soft(text).toContain(new Date(deadline).toISOString());
+              expect.soft(text).toContain(locale === 'en' ? 'Do not rerun' : 'Yeniden çalıştırmayın');
+              expect.soft(text).not.toMatch(/ask for the work again|işi yeniden iste/u);
+            }
+            if (rejected) {
+              expect.soft(cli).toContain('deckent run close --scope s --id r');
+              expect.soft(terminal).toContain('/runs');
+            } else expect.soft(cli).not.toContain('deckent run close');
+          }
+        }
+      } finally { witness.mockRestore(); }
+      return;
+    }
     if (mode === 'expired') {
       clock.mockReturnValue(decision.deadline);
       await advanceConfiguredRunLifecycle(project, query, options);

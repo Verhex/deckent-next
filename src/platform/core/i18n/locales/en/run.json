@@ -502,6 +502,8 @@
   "run.control.releasedUnknownShort": "attempt outcome unknown; slot freed",
   "run.control.holdsSlotShort": "holds a pool slot",
   "run.control.cancelHeldShort": "cancel requested; still holds a pool slot (no proof its worker ended)",
+  "run.control.closeOnly": "You can close this Run with `deckent run close --scope {scope} --id {run}`. Closing it does not reconcile its effects.",
+  "run.control.closeOnlyTerminal": "To close this Run, select it in /runs and press c. Closing it does not reconcile its effects.",
   "run.control.closeNext": "This Run cannot continue. Next: close it with `deckent run close --scope {scope} --id {run}`, then ask for the work again.",
   "run.control.closeNextTerminal": "This Run cannot continue. Next: c closes it here, then ask for the work again.",
   "run.control.closeNextChat": "This Run cannot continue. Next: close it in /runs (select it, then c) or with `deckent run close --scope {scope} --id {run}`, then ask for the work again.",

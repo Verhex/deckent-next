@@ -225,7 +225,8 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   The binding, effect custody and same-Run resource exclusions remain during the decision. The unfinished-work slot is released.
   Before the decision expires, explicit `task evaluate` with complete output and verified approval expiry on this attempt returns
   the task to `worker-approval-expired` with its original decision deadline. No acceptance or retry. Expiry, rejection or close
-  retains `unreconciledExitDeadline` on the failed task for inspection and monitoring. Late writes cannot clear it or reopen the task.
+  retains `unreconciledExitDeadline` on the failed task. Late writes cannot clear it or reopen the task. CLI and Terminal advise
+  reconciling effects with the target instead of asking again. Authorized close remains available on a dependency failure.
   Restart and `reconcile_attempt` cannot reconstruct missing details. An older `progression-failed` receipt identifies no individual
   missing evidence. After verified approval evidence, use authorized resume to reclassify that park before its deadline.
   Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
