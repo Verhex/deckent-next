@@ -1,4 +1,4 @@
-import { ErrorRegistry, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { MODEL_TIERS, OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, type ModelReference, type ModelTier } from '#domain/index.js';
@@ -76,7 +76,11 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
     } } : {}),
     ...(host.prepareModelSwitch ? { async prepare(choice: ModelPanelChoice, reasoning?: 'off') {
       try { await host.prepareModelSwitch!(root, scopeId, choice.reference, options, reasoning); }
-      catch (error) { throw ErrorRegistry.createError('TERMINAL_MODEL_SWITCH_REFUSED', { params: { reason: readinessReason(error, locale) } }); }
+      catch (error) {
+        // A price can expire while the picker is open. Keep the same diagnosis and catalog reference as checkPrice.
+        if (error instanceof DeckentError && (error.code === 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' || error.code === 'PROVIDER_SPEND_TARIFF_INVALID')) throw error;
+        throw ErrorRegistry.createError('TERMINAL_MODEL_SWITCH_REFUSED', { params: { reason: readinessReason(error, locale) } });
+      }
     } } : {}),
     ...(host.admitModelActivation && host.inspectModelBinding && host.inspectModelActivation ? { async fix(choice: ModelPanelChoice, action: 'activate' | 'deactivate' | 'reconcile') {
       const binding = await host.inspectModelBinding!(root, choice.reference, options);

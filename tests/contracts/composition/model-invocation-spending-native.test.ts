@@ -1,7 +1,7 @@
 import * as siwc from '#composition/core/siwc/index.js';
 import { scopeBudgetCreateCommand } from '#surfaces/core/cli-models/index.js';
 import { DatabaseSync } from 'node:sqlite';
-import { inspectConfiguredModelReadiness } from '#composition/core/model-connect/index.js';
+import { inspectConfiguredModelReadiness, prepareConfiguredModelSwitch } from '#composition/core/model-connect/index.js';
 import { inspectDeclaredModels } from '#composition/core/provider-catalog/index.js';
 import { modelPanelSource } from '#surfaces/core/cli-terminal/index.js';
 import { startTestRuntimeService, stopTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
@@ -130,13 +130,61 @@ it('acquires one native tariff, persists one reservation, and replays without re
   finally { replayReader.close(); }
 });
 
-async function setupPanel(f: Awaited<ReturnType<typeof fixture>>) {
+async function setupPanel(f: Awaited<ReturnType<typeof fixture>>, locale: platform.Locale = 'en') {
   // Allow the terminal preview's real workspace tool definitions in the local request.
   f.profile.limits.requestMaxBytes = 65_536;
   f.config['terminal'] = { scopeId: 'scope', chat: { schemaVersion: 1, reference: f.command.reference, maxCompletionTokens: 8 } };
   await writeFile(f.configPath, JSON.stringify(f.config)); clearConfigCache();
   return modelPanelSource(f.project, 'scope', { inspectDeclaredModels, inspectInvocableModels: inspectConfiguredInvocableModels,
-    inspectModelReadiness: inspectConfiguredModelReadiness }, { env: f.env }, 'en');
+    inspectModelReadiness: inspectConfiguredModelReadiness, prepareModelSwitch: prepareConfiguredModelSwitch }, { env: f.env }, locale);
+}
+
+function panelEffects(f: Awaited<ReturnType<typeof fixture>>) {
+  const db = new DatabaseSync(f.ledger, { readOnly: true });
+  try {
+    return [f.metadataGets, f.privacyGets, f.posts, db.prepare('SELECT COUNT(*) AS n FROM model_invocations').get()?.n,
+      db.prepare('SELECT COUNT(*) AS n FROM model_invocation_spend_reservations').get()?.n,
+      db.prepare('SELECT COUNT(*) AS n FROM model_activation_receipts').get()?.n];
+  } finally { db.close(); }
+}
+
+async function checkExpiredSelection(scenario: 'price' | 'timeout' | 'privacy', locale: platform.Locale) {
+  const f = await fixture(true, true, true, true), wall = steppedWall(tariffBase, {});
+  const panel = await setupPanel(f, locale), read = async () => (await panel.inspect()).choices[0]!;
+  const cold = await read();
+  expect(cold.fixes?.map(action => action.id)).toEqual(['price']);
+  await panel.checkPrice!(cold);
+  const ready = await read();
+  expect(ready.blocked).toBeNull();
+  expect(panelEffects(f)).toEqual([1, 1, 0, 0, 0, 1]);
+
+  // Keep the selectable row on screen past expiry. Only confirmation may fetch again.
+  wall.raw += f.profile.adapter.definition.tariff!.metadataLimits.maxAgeMs + 1;
+  if (scenario === 'price') f.corruptPrice();
+  else vi.mocked(adapters.fetchOpenRouterTariff).mockRejectedValueOnce(new adapters.OpenRouterPricingError(
+    scenario === 'timeout' ? 'METADATA_TIMEOUT' : 'PRIVACY_UNAVAILABLE'));
+  const failure: unknown = await panel.prepare!(ready).catch(error => error);
+  expect(failure).toBeInstanceOf(platform.DeckentError);
+  expect(adapters.fetchOpenRouterTariff).toHaveBeenCalledTimes(2);
+  expect(panelEffects(f)).toEqual(scenario === 'price' ? [2, 2, 0, 0, 0, 1] : [1, 1, 0, 0, 0, 1]);
+  const error = failure as platform.DeckentError;
+  const message = platform.ErrorRegistry.get(error.code, locale, error.params)!.message;
+  expect([message, JSON.stringify(error.params)].join(' ')).not.toMatch(/private-response-data|127\.0\.0\.1/);
+  if (scenario === 'privacy') {
+    expect(error.code).toBe('TERMINAL_MODEL_SWITCH_REFUSED');
+    expect(message).toContain(locale === 'en' ? 'OpenRouter Privacy settings' : 'OpenRouter Gizlilik ayarlarını');
+    return;
+  }
+  if (scenario === 'timeout') {
+    expect(message).toContain(locale === 'en' ? 'Try again later' : 'Daha sonra tekrar deneyin');
+    expect(error.code).toBe('PROVIDER_SPEND_TARIFF_UNAVAILABLE');
+  } else {
+    expect(message).toContain(locale === 'en' ? 'catalog entry openrouter@1/model@1' : 'openrouter@1/model@1 katalog kayd');
+    expect(message).toContain('endpointTag');
+    expect(error.code).toBe('PROVIDER_SPEND_TARIFF_INVALID');
+    expect(error.params).toEqual({ reference: 'openrouter@1/model@1' });
+  }
+  expect(message).not.toMatch(/\/provider|Verify price|Fiyatı doğrula/);
 }
 
 async function checkPanelPrice(scenario: 'panel-ledger' | 'panel-config' | 'panel-tag' | 'panel-price' | 'panel-timeout') {
@@ -145,14 +193,7 @@ async function checkPanelPrice(scenario: 'panel-ledger' | 'panel-config' | 'pane
   if (scenario === 'panel-tag') f.profile.adapter.definition.tariff!.endpointTag = 'wrong/region';
   if (scenario === 'panel-price') f.corruptPrice();
   const panel = await setupPanel(f), read = async () => (await panel.inspect()).choices[0]!;
-  const effects = () => {
-    const db = new DatabaseSync(f.ledger, { readOnly: true });
-    try {
-      return [f.metadataGets, f.privacyGets, f.posts, db.prepare('SELECT COUNT(*) AS n FROM model_invocations').get()?.n,
-        db.prepare('SELECT COUNT(*) AS n FROM model_invocation_spend_reservations').get()?.n,
-        db.prepare('SELECT COUNT(*) AS n FROM model_activation_receipts').get()?.n];
-    } finally { db.close(); }
-  };
+  const effects = () => panelEffects(f);
   if (ledgerOnly) {
     expect((await read()).fixes?.map(action => action.id)).toEqual(['budget']);
     const store = adapters.openSqliteProviderSpendManagementStore(f.ledger, sqlite);
@@ -222,7 +263,10 @@ async function checkWaitingSession() {
   try { expect(db.prepare('SELECT COUNT(*) AS n FROM model_invocations').get()?.n).toBe(0); } finally { db.close(); }
 }
 
-it.each([true, false, 'panel-config', 'panel-ledger', 'panel-tag', 'panel-price', 'panel-timeout', 'waiting-session'] as const)('v5 configured OpenRouter and subscription first-call gates, budget=%s', async budget => {
+it.each([true, false, 'panel-config', 'panel-ledger', 'panel-tag', 'panel-price', 'panel-timeout', 'waiting-session',
+  ...(['en', 'tr'] as const).flatMap(locale => (['price', 'timeout', 'privacy'] as const).map(scenario => ({ locale, scenario }))),
+] as const)('v5 configured OpenRouter and subscription first-call gates, budget=%s', async budget => {
+  if (typeof budget === 'object') return checkExpiredSelection(budget.scenario, budget.locale);
   if (budget === 'waiting-session') return checkWaitingSession();
   if (typeof budget === 'string') return checkPanelPrice(budget);
   const f = await fixture(budget, true, true, true);

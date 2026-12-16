@@ -79,6 +79,7 @@ Alpha.62 birleşim doğrulaması geçerli config 4–6 sürümlerini dosya baytl
   Bu adım fiyat ve gizlilik bilgilerini okur. Mesaj göndermez ve para ayırmaz. Bilgilere ulaşılamıyorsa daha sonra tekrar deneyin.
   Fiyat veya uç nokta geçersizse hata mesajında belirtilen katalog kaydındaki fiyatı ya da uç nokta etiketini (`endpointTag`) düzeltin.
   Doğrulama başarılı olana kadar model kilitli kalır. Liste yenilenince modeli seçin.
+  Liste açıkken fiyatın süresi dolarsa onay sırasında fiyat yeniden kontrol edilir. Kontrol başarısız olursa aynı yönlendirmeyi görürsünüz ve önceki seçiminiz korunur.
   Servis ilk turda yeniden kontrol eder. Kapsamın bütçesi yoksa önce bütçe oluşturun.
 - **Kayıtlı ChatGPT tarayıcı oturumu için beklemek gerekebilir.** Erişim süresi dolmuşsa ve yenileme zamanı gelmemişse bir süre bekleyip `/model` ekranını yeniden açın.
   Model listesi oturumu yenilemez. Sağlayıcı izin verdiğinde sonraki çağrı yenilemeyi deneyebilir.
