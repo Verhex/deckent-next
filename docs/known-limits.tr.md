@@ -75,6 +75,14 @@ Alpha.62 birleşim doğrulaması geçerli config 4–6 sürümlerini dosya baytl
 
 ## Beta.1 adayı: kontroller ve açık kurulum sınırları
 
+- **OpenRouter fiyatları her süreçte ayrı saklanır.** Fiyat eksikse veya süresi dolmuşsa `/model` ekranında kilitli satırdan **Fiyatı doğrula** seçeneğini kullanın.
+  Bu adım fiyat ve gizlilik bilgilerini okur. Mesaj göndermez ve para ayırmaz. Bilgilere ulaşılamıyorsa daha sonra tekrar deneyin.
+  Fiyat veya uç nokta geçersizse hata mesajında belirtilen katalog kaydındaki fiyatı ya da uç nokta etiketini (`endpointTag`) düzeltin.
+  Doğrulama başarılı olana kadar model kilitli kalır. Liste yenilenince modeli seçin.
+  Liste açıkken fiyatın süresi dolarsa onay sırasında fiyat yeniden kontrol edilir. Kontrol başarısız olursa aynı yönlendirmeyi görürsünüz ve önceki seçiminiz korunur.
+  Servis ilk turda yeniden kontrol eder. Kapsamın bütçesi yoksa önce bütçe oluşturun.
+- **Kayıtlı ChatGPT tarayıcı oturumu için beklemek gerekebilir.** Erişim süresi dolmuşsa ve yenileme zamanı gelmemişse bir süre bekleyip `/model` ekranını yeniden açın.
+  Model listesi oturumu yenilemez. Sağlayıcı izin verdiğinde sonraki çağrı yenilemeyi deneyebilir.
 - **Model/provider satırları kontroller bitmeden görünür.** `/model` ve `/provider` açılış başına ortak okuma görünümü kullanır, adları “Kontrol ediliyor…” ile gösterir. Bekleyen satır seçilemez; satırın kontrolünü bekleyin. Kapatma veya yenileme eski sonuçları geçersiz kılar. Bu, görünümün yüklenmesini değiştirir; eylemin yetkisini değiştirmez.
 - **Süre kaydı isteğe bağlı, yerel ve içeriksizdir.** Ölçmek istediğiniz komutlarda `DECKENT_TIMING_TRACE=1` ayarlayın; `deckent doctor timing` tutulan örnekleri özetler. Sınırlı yerel kayıt komut adını, aşamaları ve okuma sayılarını taşır; istem, komut argümanı, model çıktısı veya sır içermez. Varsayılan kapalıdır; bu örnekler makineniz için performans garantisi değildir.
 - **İki WSL dağıtımı aynı servis kilidinde çakışabilir.** Kilit, makine kimliği olmadan uç nokta ve işletim sistemi kullanıcı kimliğinin özetini kullanır. Ağ ad alanını paylaşan dağıtımlarda aynı kullanıcı kimliği ve proje yolu varsa çalışan servis, diğerini `LOCAL_RUNTIME_ALREADY_RUNNING` ile durdurabilir. Doctor ikinci kurulumun başlayabileceğini söyleyebilir. İkinci dağıtımda farklı proje klasörü kullanın; kilit düzeltmesi açıktır.

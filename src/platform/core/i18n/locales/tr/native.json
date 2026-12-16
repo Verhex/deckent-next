@@ -203,6 +203,7 @@
   "error.OAUTH_CONNECTION_IDENTITY_INVALID": "ChatGPT kimliği doğrulanamadı. Hiçbir hesap etkinleştirilmedi.",
   "error.OAUTH_CONNECTION_STORE_REQUIRED": "ChatGPT girişi şifreli sır deposunu ister. `deckent secret store --to core.secret-store.encrypted-file@1` ile geçin, sonra yeniden giriş yapın.",
   "error.OAUTH_CONNECTION_CHANGED": "Bağlantı veya sır deposu değişti. Devam etmeden önce durumunu inceleyin.",
+  "error.OAUTH_CONNECTION_REFRESH_TOO_EARLY": "Oturum kayıtlı. Erişim süresi doldu ve sağlayıcı henüz yenilemeye izin vermiyor. Bir süre bekleyip /model ekranını yeniden açın.",
   "error.OAUTH_CONNECTION_REAUTHORIZE": "Bu ChatGPT oturumu için tekrar giriş gerekir.",
   "error.OAUTH_CONNECTION_INTERACTIVE_REQUIRED": "ChatGPT girişini etkileşimli terminalden başlatın. Giriş URL adresi yazdırılmaz.",
   "error.OAUTH_CONNECTION_PLATFORM_UNSUPPORTED": "Bu uygulamada ChatGPT tarayıcı girişi yalnız Linux/WSL üzerinde desteklenir.",

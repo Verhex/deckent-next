@@ -75,6 +75,14 @@ Alpha.62 integration verification covers valid config versions 4–6 without rew
 
 ## Beta.1 candidate: checks and remaining setup limits
 
+- **OpenRouter prices are cached per process.** If a price is missing or expired, open `/model` and choose **Verify price** on the locked row.
+  This reads pricing and privacy information without sending a message or reserving money. If the information is unavailable, try again later.
+  For an invalid price or endpoint, check the named catalog entry and correct its pricing or endpoint tag (`endpointTag`).
+  The model stays locked until verification succeeds. Select the model after the list reloads.
+  If the price expires while the list is open, confirmation checks it again. If that check fails, the same guidance applies and your selection stays unchanged.
+  The service checks again on the first turn. A missing scope budget still requires a budget.
+- **A saved ChatGPT browser session may have to wait.** If access has expired and renewal is still too early, wait and reopen `/model`.
+  Listing models does not renew the session. The next call can attempt renewal once the provider allows it.
 - **Model/provider rows appear before their checks finish.** `/model` and `/provider` share one read snapshot per opening and show names with “Checking…”. Those pending rows cannot be selected; wait for the row's check. Closing or reloading discards late results. This changes display loading, not authority for an action.
 - **Timing is opt-in, local and content-free.** Set `DECKENT_TIMING_TRACE=1` for commands you want measured; `deckent doctor timing` summarizes retained samples. The bounded local trace records command names, milestones and read counts, not prompts, command arguments, model output or secrets. It is off by default; these samples are not a performance guarantee for your machine.
 - **Two WSL distributions can collide on one runtime guard.** The guard hashes the endpoint and OS user id without a machine identity. With the same user id and project path in distributions sharing a network namespace, one running service can make the other refuse with `LOCAL_RUNTIME_ALREADY_RUNNING`. Doctor can still say the second installation can start. Use a different project folder in the second distribution; the guard correction remains open.

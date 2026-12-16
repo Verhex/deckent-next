@@ -48,6 +48,10 @@ export function queryFailure(error: unknown, inspectedAccount?: ProviderSpendAcc
   if (error instanceof RunLifecycleError && error.code === 'RUN_NOT_FOUND' && error.runId) return registeredFailure(error.code, { params: { run: error.runId } });
   if (error instanceof RunProgressionFailure) return queryFailure(error.cause);
   if (error instanceof DeckentError) return error.code === 'QUERY_UNEXPECTED_FAILURE' ? sanitizeQueryFailure(error) : ErrorRegistry.has(error.code) ? error : registeredFailure(error.code);
+  if (error instanceof ProviderSpendError && error.code === 'PROVIDER_SPEND_TARIFF_INVALID' && error.tariffReference) {
+    const { providerId, providerVersion, modelId, modelVersion } = error.tariffReference;
+    return registeredFailure(error.code, { params: { reference: terminalSafeText(`${providerId}@${providerVersion}/${modelId}@${modelVersion}`) } });
+  }
   if (error instanceof ProviderSpendError) return registeredFailure(error.code === 'PROVIDER_SPEND_DATA_POLICY_REFUSED' ? 'OPENROUTER_PRIVACY_UNAVAILABLE' : error.code, { params: {
     ...(error.amounts ? { requested: error.amounts.requested, currency: error.amounts.currency } : {}),
     ...(error.amounts && inspectedAccount?.budget.currency === error.amounts.currency ? { settled: inspectedAccount.settledExactMinorUnits,

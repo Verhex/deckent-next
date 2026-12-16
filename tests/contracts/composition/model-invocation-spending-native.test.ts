@@ -1,3 +1,9 @@
+import * as siwc from '#composition/core/siwc/index.js';
+import { scopeBudgetCreateCommand } from '#surfaces/core/cli-models/index.js';
+import { DatabaseSync } from 'node:sqlite';
+import { inspectConfiguredModelReadiness, prepareConfiguredModelSwitch } from '#composition/core/model-connect/index.js';
+import { inspectDeclaredModels } from '#composition/core/provider-catalog/index.js';
+import { modelPanelSource } from '#surfaces/core/cli-terminal/index.js';
 import { startTestRuntimeService, stopTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
 import { createTerminalRuntimeClient } from '../support/terminal-runtime-client.js';
 import { createLocalTls } from '../../fixtures/local-tls.js';
@@ -8,13 +14,13 @@ import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, afterEach, expect, it, vi } from 'vitest';
-import { invokeConfiguredModel, inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
+import { invokeConfiguredModel, inspectConfiguredModelInvocation, inspectConfiguredInvocableModels } from '#composition/core/model-invocation/index.js';
 import { auditConfiguredProviderSpendAccount, inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import { encodeModelBindingDefinition } from '#domain/index.js';
 import * as adapters from '#adapters/index.js';
 import { openSqliteModelActivationStore, openSqliteModelInvocationReader, openSqliteModelInvocationStore,
   openSqliteProviderSpendIntegrityReader, openSqliteProviderSpendAuditStore, readLocalOsIdentity } from '#adapters/index.js';
-import { ProviderSpendAuditApplication, ModelActivationApplication, ModelBindingApplication, ModelInvocationPurgeApplication, modelInvocationTargetId, verifyProviderSpendIntegrity } from '#engine/index.js';
+import { OAuthConnectionError, ProviderSpendAuditApplication, ModelActivationApplication, ModelBindingApplication, ModelInvocationPurgeApplication, modelInvocationTargetId, verifyProviderSpendIntegrity } from '#engine/index.js';
 import * as platform from '#platform/index.js';
 import { clearConfigCache, prepareProductFile, resolveProductLayout } from '#platform/index.js';
 
@@ -29,16 +35,17 @@ async function fixture(withBudget = true, allow = true, completePricing = true, 
   const project = join(root, 'project'), data = join(root, 'data'), home = join(root, 'home');
   await Promise.all([mkdir(join(project, '.deckent'), { recursive: true }), mkdir(data), mkdir(home)]);
   const { key, caPem } = await createLocalTls(root);
-  let metadataGets = 0, posts = 0;
+  let metadataGets = 0, privacyGets = 0, posts = 0;
+  let promptPrice = '0.000001';
   let nativeUsage: Record<string, unknown> | undefined;
   const server = socketless ? null : createServer({ key, cert: caPem }, (request, response) => {
-    if (request.url === '/api/v1/endpoints/zdr') { response.writeHead(200, { 'content-type': 'application/json' });
+    if (request.url === '/api/v1/endpoints/zdr') { privacyGets++; response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ data: [{ model_id: 'vendor/model', tag: 'provider/region' }] })); return; }
     if (request.url === '/api/v1/models/vendor/model/endpoints') {
       metadataGets++; response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ data: { id: 'vendor/model', endpoints: [{
         model_id: 'vendor/model', tag: 'provider/region', provider_name: 'Fixture', context_length: 4096, max_prompt_tokens: 1000,
-        max_completion_tokens: 32, status: 0, supported_parameters: v5 ? ['max_tokens', 'tools', 'tool_choice'] : ['max_completion_tokens'],
-        pricing: { prompt: '0.000001', completion: '0.000002', request: completePricing ? '0' : null,
+        max_completion_tokens: 32, status: 0, supports_tool_choice: { auto: true }, supported_parameters: v5 ? ['max_tokens', 'tools', 'tool_choice'] : ['max_completion_tokens'],
+        pricing: { prompt: promptPrice, completion: '0.000002', request: completePricing ? '0' : null,
           input_cache_read: '0', input_cache_write: '0', internal_reasoning: '0' },
       }] } })); return;
     }
@@ -90,10 +97,11 @@ async function fixture(withBudget = true, allow = true, completePricing = true, 
   await writePolicy(allow);
   const command = { schemaVersion: 1 as const, commandId: 'command', scopeId: 'scope', reference, catalogRevision: 'catalog', expectedBinding: binding,
     nativeRequest: { model: 'vendor/model', messages: [{ role: 'user' as const, content: 'private prompt' }], max_completion_tokens: 8 } };
-  return { project, ledger, config, configPath: join(project, '.deckent/config.json'), policyPath, policy, writePolicy,
+  return { project, ledger, config, profile, configPath: join(project, '.deckent/config.json'), policyPath, policy, writePolicy,
     principal, setUsage(value: Record<string, unknown>) { nativeUsage = value; },
+    corruptPrice() { promptPrice = 'private-response-data'; },
     env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? '/usr/bin:/bin' }, command,
-    get metadataGets() { return metadataGets; }, get posts() { return posts; } };
+    get metadataGets() { return metadataGets; }, get privacyGets() { return privacyGets; }, get posts() { return posts; } };
 }
 
 describe.skipIf(process.platform === 'win32')('requires POSIX local principal; AUTHENTICATION_REQUIRED on Windows UID -1', () => {
@@ -122,7 +130,145 @@ it('acquires one native tariff, persists one reservation, and replays without re
   finally { replayReader.close(); }
 });
 
-it.each([true, false])('v5 configured OpenRouter uses governed acquisition and durable reported settlement, budget=%s', async budget => {
+async function setupPanel(f: Awaited<ReturnType<typeof fixture>>, locale: platform.Locale = 'en') {
+  // Allow the terminal preview's real workspace tool definitions in the local request.
+  f.profile.limits.requestMaxBytes = 65_536;
+  f.config['terminal'] = { scopeId: 'scope', chat: { schemaVersion: 1, reference: f.command.reference, maxCompletionTokens: 8 } };
+  await writeFile(f.configPath, JSON.stringify(f.config)); clearConfigCache();
+  return modelPanelSource(f.project, 'scope', { inspectDeclaredModels, inspectInvocableModels: inspectConfiguredInvocableModels,
+    inspectModelReadiness: inspectConfiguredModelReadiness, prepareModelSwitch: prepareConfiguredModelSwitch }, { env: f.env }, locale);
+}
+
+function panelEffects(f: Awaited<ReturnType<typeof fixture>>) {
+  const db = new DatabaseSync(f.ledger, { readOnly: true });
+  try {
+    return [f.metadataGets, f.privacyGets, f.posts, db.prepare('SELECT COUNT(*) AS n FROM model_invocations').get()?.n,
+      db.prepare('SELECT COUNT(*) AS n FROM model_invocation_spend_reservations').get()?.n,
+      db.prepare('SELECT COUNT(*) AS n FROM model_activation_receipts').get()?.n];
+  } finally { db.close(); }
+}
+
+async function checkExpiredSelection(scenario: 'price' | 'timeout' | 'privacy', locale: platform.Locale) {
+  const f = await fixture(true, true, true, true), wall = steppedWall(tariffBase, {});
+  const panel = await setupPanel(f, locale), read = async () => (await panel.inspect()).choices[0]!;
+  const cold = await read();
+  expect(cold.fixes?.map(action => action.id)).toEqual(['price']);
+  await panel.checkPrice!(cold);
+  const ready = await read();
+  expect(ready.blocked).toBeNull();
+  expect(panelEffects(f)).toEqual([1, 1, 0, 0, 0, 1]);
+
+  // Keep the selectable row on screen past expiry. Only confirmation may fetch again.
+  wall.raw += f.profile.adapter.definition.tariff!.metadataLimits.maxAgeMs + 1;
+  if (scenario === 'price') f.corruptPrice();
+  else vi.mocked(adapters.fetchOpenRouterTariff).mockRejectedValueOnce(new adapters.OpenRouterPricingError(
+    scenario === 'timeout' ? 'METADATA_TIMEOUT' : 'PRIVACY_UNAVAILABLE'));
+  const failure: unknown = await panel.prepare!(ready).catch(error => error);
+  expect(failure).toBeInstanceOf(platform.DeckentError);
+  expect(adapters.fetchOpenRouterTariff).toHaveBeenCalledTimes(2);
+  expect(panelEffects(f)).toEqual(scenario === 'price' ? [2, 2, 0, 0, 0, 1] : [1, 1, 0, 0, 0, 1]);
+  const error = failure as platform.DeckentError;
+  const message = platform.ErrorRegistry.get(error.code, locale, error.params)!.message;
+  expect([message, JSON.stringify(error.params)].join(' ')).not.toMatch(/private-response-data|127\.0\.0\.1/);
+  if (scenario === 'privacy') {
+    expect(error.code).toBe('TERMINAL_MODEL_SWITCH_REFUSED');
+    expect(message).toContain(locale === 'en' ? 'OpenRouter Privacy settings' : 'OpenRouter Gizlilik ayarlarını');
+    return;
+  }
+  if (scenario === 'timeout') {
+    expect(message).toContain(locale === 'en' ? 'Try again later' : 'Daha sonra tekrar deneyin');
+    expect(error.code).toBe('PROVIDER_SPEND_TARIFF_UNAVAILABLE');
+  } else {
+    expect(message).toContain(locale === 'en' ? 'catalog entry openrouter@1/model@1' : 'openrouter@1/model@1 katalog kayd');
+    expect(message).toContain('endpointTag');
+    expect(error.code).toBe('PROVIDER_SPEND_TARIFF_INVALID');
+    expect(error.params).toEqual({ reference: 'openrouter@1/model@1' });
+  }
+  expect(message).not.toMatch(/\/provider|Verify price|Fiyatı doğrula/);
+}
+
+async function checkPanelPrice(scenario: 'panel-ledger' | 'panel-config' | 'panel-tag' | 'panel-price' | 'panel-timeout') {
+  const ledgerOnly = scenario === 'panel-ledger';
+  const f = await fixture(!ledgerOnly, true, true, true);
+  if (scenario === 'panel-tag') f.profile.adapter.definition.tariff!.endpointTag = 'wrong/region';
+  if (scenario === 'panel-price') f.corruptPrice();
+  const panel = await setupPanel(f), read = async () => (await panel.inspect()).choices[0]!;
+  const effects = () => panelEffects(f);
+  if (ledgerOnly) {
+    expect((await read()).fixes?.map(action => action.id)).toEqual(['budget']);
+    const store = adapters.openSqliteProviderSpendManagementStore(f.ledger, sqlite);
+    const { id, issuer, subject, assurance } = f.principal;
+    try { await store.apply(scopeBudgetCreateCommand('scope', 10, 'terminal'), { id, issuer, subject, assurance },
+      { revision: 'seed', ruleId: 'budget' }, Date.now(), 64_000); } finally { store.close(); }
+  }
+  const cold = await read();
+  expect(cold.blocked).toContain('Verify price');
+  expect(cold.fixes?.map(action => action.id)).toEqual(['price']);
+  expect(effects()).toEqual([0, 0, 0, 0, 0, 1]);
+  await f.writePolicy(false);
+  await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  expect(effects()).toEqual([0, 0, 0, 0, 0, 1]);
+  await f.writePolicy(true);
+  const fetch = vi.spyOn(adapters, 'fetchOpenRouterTariff');
+  if (scenario === 'panel-tag' || scenario === 'panel-price' || scenario === 'panel-timeout') {
+    const timeout = scenario === 'panel-timeout';
+    if (timeout) fetch.mockRejectedValueOnce(new adapters.OpenRouterPricingError('METADATA_TIMEOUT'));
+    const failure: unknown = await panel.checkPrice!(cold).catch(error => error);
+    expect(failure).toBeInstanceOf(platform.DeckentError);
+    expect((await read()).blocked).not.toBeNull();
+    expect(effects()).toEqual([timeout ? 0 : 1, timeout ? 0 : 1, 0, 0, 0, 1]);
+    const error = failure as platform.DeckentError;
+    expect(error.code).toBe(timeout ? 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' : 'PROVIDER_SPEND_TARIFF_INVALID');
+    const en = error.localize!('en').message, tr = error.localize!('tr').message;
+    expect(en).toContain(timeout ? 'Try again later' : 'catalog entry openrouter@1/model@1');
+    expect(tr).toContain(timeout ? 'Daha sonra tekrar deneyin' : 'openrouter@1/model@1 katalog kayd');
+    if (!timeout) for (const text of [en, tr]) expect(text).toContain('endpointTag');
+    expect([en, tr, JSON.stringify(error.params)].join(' ')).not.toMatch(/private-response-data|127\.0\.0\.1|Verify price|Fiyatı doğrula/);
+    return;
+  }
+  fetch.mockRejectedValueOnce(new adapters.OpenRouterPricingError('PRIVACY_UNAVAILABLE'));
+  await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'OPENROUTER_PRIVACY_UNAVAILABLE' });
+  fetch.mockRejectedValueOnce(new adapters.OpenRouterPricingError('METADATA_UNAVAILABLE'));
+  await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' });
+  expect((await read()).fixes?.map(action => action.id)).toEqual(['price']);
+  expect(effects()).toEqual([0, 0, 0, 0, 0, 1]);
+  await panel.checkPrice!(cold);
+  expect((await read()).blocked).toBeNull();
+  expect(effects()).toEqual([1, 1, 0, 0, 0, 1]);
+  if (!ledgerOnly) {
+    delete f.config['provider_spending']; await writeFile(f.configPath, JSON.stringify(f.config)); clearConfigCache();
+    expect((await read()).fixes?.map(action => action.id)).toEqual(['budget']);
+    await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_UNAVAILABLE' });
+    expect(effects()).toEqual([1, 1, 0, 0, 0, 1]);
+    return;
+  }
+  expect((await invokeConfiguredModel(f.project, f.command, { env: f.env })).receipt.outcome?.state).toBe('responded');
+  expect(effects()).toEqual([1, 1, 1, 1, 1, 1]);
+}
+
+async function checkWaitingSession() {
+  const f = await fixture(false, true, true, true, true);
+  const { issuer, subject } = f.principal;
+  f.config['provider_invocation_profiles'] = { schemaVersion: 1, profiles: [{ ...f.profile, schemaVersion: 2, billingAxis: 'subscription',
+    adapter: { ...adapters.SIWC_INFERENCE.adapter, definition: { schemaVersion: 1, connectionId: '00000000-0000-4000-8000-000000000001',
+      owner: { issuer, subject }, rawUse: 'person', delegatedUse: null, apiContinuation: null } } }] };
+  // The timing boundary itself is exercised with the real OAuth application in oauth-connection.test.ts.
+  const custody = vi.spyOn(siwc, 'withConfiguredSiwcModel').mockRejectedValue(new OAuthConnectionError('OAUTH_CONNECTION_REFRESH_TOO_EARLY'));
+  const panel = await setupPanel(f), row = (await panel.inspect()).choices[0]!;
+  expect(row.blocked).toContain('Wait a while');
+  expect(row.fixes).toEqual([]);
+  await expect(invokeConfiguredModel(f.project, f.command, { env: f.env })).rejects.toMatchObject({ code: 'OAUTH_CONNECTION_REFRESH_TOO_EARLY' });
+  expect(custody.mock.calls.map(call => call[4])).toEqual(['inspect', 'inspect']);
+  const db = new DatabaseSync(f.ledger, { readOnly: true });
+  try { expect(db.prepare('SELECT COUNT(*) AS n FROM model_invocations').get()?.n).toBe(0); } finally { db.close(); }
+}
+
+it.each([true, false, 'panel-config', 'panel-ledger', 'panel-tag', 'panel-price', 'panel-timeout', 'waiting-session',
+  ...(['en', 'tr'] as const).flatMap(locale => (['price', 'timeout', 'privacy'] as const).map(scenario => ({ locale, scenario }))),
+] as const)('v5 configured OpenRouter and subscription first-call gates, budget=%s', async budget => {
+  if (typeof budget === 'object') return checkExpiredSelection(budget.scenario, budget.locale);
+  if (budget === 'waiting-session') return checkWaitingSession();
+  if (typeof budget === 'string') return checkPanelPrice(budget);
   const f = await fixture(budget, true, true, true);
   f.setUsage({ prompt_tokens: 10, completion_tokens: 2, total_tokens: 12, cost: 0.0002 });
   const command = { ...f.command, nativeRequest: { ...f.command.nativeRequest, tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object' } } }] } };

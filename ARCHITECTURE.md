@@ -885,6 +885,17 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   account still refuses it. Monitor `active` now means scoped invocability, with the scope/reason included; the raw ledger reader provides metadata only. Config rows
   remain visible with blocked reasons; ready rows can be selected. Future prompts, concurrent changes and remote availability remain invocation gates.
   Local proof: `proof/MODEL-STATE-PARITY-2026-10-10/`; independent review, integration and live acceptance remain separate.
+- **First-call readiness.** When OpenRouter has no fresh price in this process, the model stays locked.
+  Only an explicit **Verify price** action in `/model` runs the scoped switch preview and reloads the list.
+  Metadata acquisition checks the current invocation grant and profile, then the same scope budget as the quote
+  (including a ledger-created account). It fetches pricing and privacy evidence without activation repair,
+  a model request, a reservation or a selection. Only a read-only cache miss suggests **Verify price**.
+  A failed acquisition distinguishes temporary unavailability from invalid pricing or an unmatched endpoint.
+  The latter names the caller's exact catalog reference without disclosing remote data. Privacy refusals stay separate.
+  If the price expires while the picker is open, selection rechecks it before pinning and preserves the same
+  registered pricing errors and catalog reference. The service rechecks its own prerequisites.
+  OAuth inspection leaves the saved session untouched. An expired access token can pass preflight only if renewal
+  is possible now. The lease still owns renewal and the final expiration check.
 - **`/model` (MODEL-SWITCH):** lists the declared catalog models by exact reference (provider id@version / model id@version) from the shared
   invocation read model, with the exact `deckent models activate` command for inactive or stale rows; discovered models are never added or activated. A pick pins the model for this session: the
   next and later turns carry it as `chatTurn.reference` (protocol v23, lifecycle [23, 22]); the service uses exactly it for binding, profile,
