@@ -303,6 +303,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   TERMINAL_MODEL_SWITCH_REFUSED: 'error', MODEL_INVOCATION_ALLOCATION_CONFLICT: 'error', MODEL_INVOCATION_RESULT_LIMIT: 'error',
   MODEL_INVOCATION_DELIVERY_UNAVAILABLE: 'error', PROVIDER_SPEND_INVALID: 'error', PROVIDER_SPEND_RESULT_LIMIT: 'error', PROVIDER_SPEND_UNAVAILABLE: 'error',
   OPENROUTER_PRIVACY_UNAVAILABLE: 'error', PROVIDER_SPEND_CONFLICT: 'error',
+  PROVIDER_SPEND_TARIFF_UNAVAILABLE: 'error', PROVIDER_SPEND_TARIFF_INVALID: 'error',
 }), {
   PROVIDER_SPEND_EXHAUSTED: { category: 'error', render: (p, l) => ({ message: p['settled'] !== undefined && p['held'] !== undefined
     ? t('error.PROVIDER_SPEND_EXHAUSTED.totals', p, l) : t('error.PROVIDER_SPEND_EXHAUSTED', p, l) }) },

@@ -27,10 +27,15 @@ export interface ModelInvocationNativeBinding {
   admit(signal?: AbortSignal): Promise<void>;
 }
 /** One tariff per (endpoint, model, tag, CA) for the process lifetime of the freshness window: calls inside it make no metadata request. The fetcher is resolved per miss. */
-const tariffCache = createOpenRouterTariffCache((options, now, signal) => fetchOpenRouterTariff(options, now, signal).catch(error => {
+const tariffCache = createOpenRouterTariffCache((options, now, signal) => fetchOpenRouterTariff(options, now, signal));
+// A shared acquisition knows only the remote route. Attribute a refusal to the caller's own catalog row.
+function refuseTariff(error: unknown, reference: ModelInvocationProfile['reference']): never {
   if (!(error instanceof OpenRouterPricingError) || error.code === 'METADATA_CANCELLED') throw error;
-  throw new ProviderSpendError(error.code === 'PRIVACY_UNAVAILABLE' ? 'PROVIDER_SPEND_DATA_POLICY_REFUSED' : 'PROVIDER_SPEND_TARIFF_UNCACHED');
-}));
+  if (error.code === 'PRIVACY_UNAVAILABLE') throw new ProviderSpendError('PROVIDER_SPEND_DATA_POLICY_REFUSED');
+  if (error.code === 'METADATA_UNAVAILABLE' || error.code === 'METADATA_TIMEOUT' || error.code === 'STALE_TARIFF' || error.code === 'ENDPOINT_UNAVAILABLE')
+    throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_UNAVAILABLE');
+  throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_INVALID', undefined, reference);
+}
 type InvocationNativeContext = Awaited<ReturnType<typeof loadInvocationContext>>;
 /** S3-5: a headless CLI runs in the bubblewrap realm this environment's service measured (launcher under its global state root). */
 export const configuredBubblewrap = (options: ConfigLoadOptions = {}) => async () => (await shellSandboxCapabilities(globalStateRoot(options.env ?? process.env))).bubblewrap;
@@ -133,7 +138,8 @@ export function createConfiguredModelInvocationNative(context: InvocationNativeC
       const definition = metadataTariff ? { ...metadataTariff, transport: openaiDefinition! } : parseOpenRouterChatDefinition(input.profile.adapter.definition);
       const acquisition = { endpoint: definition.metadataEndpoint, modelId: input.definition.model.nativeId, endpointTag: definition.endpointTag,
         ...definition.metadataLimits, ...(definition.transport.tls ? { caPem: definition.transport.tls.caPem } : {}) };
-      const observation = readOnly ? tariffCache.peek(acquisition, now()) : await tariffCache.get(acquisition, now, signal);
+      const observation = readOnly ? tariffCache.peek(acquisition, now())
+        : await tariffCache.get(acquisition, now, signal).catch((error: unknown) => refuseTariff(error, input.profile.reference));
       if (!observation) throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_UNCACHED');
       current.cell.observation = observation;
     },

@@ -36,6 +36,7 @@ async function fixture(withBudget = true, allow = true, completePricing = true, 
   await Promise.all([mkdir(join(project, '.deckent'), { recursive: true }), mkdir(data), mkdir(home)]);
   const { key, caPem } = await createLocalTls(root);
   let metadataGets = 0, privacyGets = 0, posts = 0;
+  let promptPrice = '0.000001';
   let nativeUsage: Record<string, unknown> | undefined;
   const server = socketless ? null : createServer({ key, cert: caPem }, (request, response) => {
     if (request.url === '/api/v1/endpoints/zdr') { privacyGets++; response.writeHead(200, { 'content-type': 'application/json' });
@@ -44,7 +45,7 @@ async function fixture(withBudget = true, allow = true, completePricing = true, 
       metadataGets++; response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ data: { id: 'vendor/model', endpoints: [{
         model_id: 'vendor/model', tag: 'provider/region', provider_name: 'Fixture', context_length: 4096, max_prompt_tokens: 1000,
         max_completion_tokens: 32, status: 0, supports_tool_choice: { auto: true }, supported_parameters: v5 ? ['max_tokens', 'tools', 'tool_choice'] : ['max_completion_tokens'],
-        pricing: { prompt: '0.000001', completion: '0.000002', request: completePricing ? '0' : null,
+        pricing: { prompt: promptPrice, completion: '0.000002', request: completePricing ? '0' : null,
           input_cache_read: '0', input_cache_write: '0', internal_reasoning: '0' },
       }] } })); return;
     }
@@ -98,6 +99,7 @@ async function fixture(withBudget = true, allow = true, completePricing = true, 
     nativeRequest: { model: 'vendor/model', messages: [{ role: 'user' as const, content: 'private prompt' }], max_completion_tokens: 8 } };
   return { project, ledger, config, profile, configPath: join(project, '.deckent/config.json'), policyPath, policy, writePolicy,
     principal, setUsage(value: Record<string, unknown>) { nativeUsage = value; },
+    corruptPrice() { promptPrice = 'private-response-data'; },
     env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? '/usr/bin:/bin' }, command,
     get metadataGets() { return metadataGets; }, get privacyGets() { return privacyGets; }, get posts() { return posts; } };
 }
@@ -137,8 +139,11 @@ async function setupPanel(f: Awaited<ReturnType<typeof fixture>>) {
     inspectModelReadiness: inspectConfiguredModelReadiness }, { env: f.env }, 'en');
 }
 
-async function checkPanelPrice(ledgerOnly: boolean) {
+async function checkPanelPrice(scenario: 'panel-ledger' | 'panel-config' | 'panel-tag' | 'panel-price' | 'panel-timeout') {
+  const ledgerOnly = scenario === 'panel-ledger';
   const f = await fixture(!ledgerOnly, true, true, true);
+  if (scenario === 'panel-tag') f.profile.adapter.definition.tariff!.endpointTag = 'wrong/region';
+  if (scenario === 'panel-price') f.corruptPrice();
   const panel = await setupPanel(f), read = async () => (await panel.inspect()).choices[0]!;
   const effects = () => {
     const db = new DatabaseSync(f.ledger, { readOnly: true });
@@ -164,10 +169,26 @@ async function checkPanelPrice(ledgerOnly: boolean) {
   expect(effects()).toEqual([0, 0, 0, 0, 0, 1]);
   await f.writePolicy(true);
   const fetch = vi.spyOn(adapters, 'fetchOpenRouterTariff');
+  if (scenario === 'panel-tag' || scenario === 'panel-price' || scenario === 'panel-timeout') {
+    const timeout = scenario === 'panel-timeout';
+    if (timeout) fetch.mockRejectedValueOnce(new adapters.OpenRouterPricingError('METADATA_TIMEOUT'));
+    const failure: unknown = await panel.checkPrice!(cold).catch(error => error);
+    expect(failure).toBeInstanceOf(platform.DeckentError);
+    expect((await read()).blocked).not.toBeNull();
+    expect(effects()).toEqual([timeout ? 0 : 1, timeout ? 0 : 1, 0, 0, 0, 1]);
+    const error = failure as platform.DeckentError;
+    expect(error.code).toBe(timeout ? 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' : 'PROVIDER_SPEND_TARIFF_INVALID');
+    const en = error.localize!('en').message, tr = error.localize!('tr').message;
+    expect(en).toContain(timeout ? 'Try again later' : 'catalog entry openrouter@1/model@1');
+    expect(tr).toContain(timeout ? 'Daha sonra tekrar deneyin' : 'openrouter@1/model@1 katalog kayd');
+    if (!timeout) for (const text of [en, tr]) expect(text).toContain('endpointTag');
+    expect([en, tr, JSON.stringify(error.params)].join(' ')).not.toMatch(/private-response-data|127\.0\.0\.1|Verify price|Fiyatı doğrula/);
+    return;
+  }
   fetch.mockRejectedValueOnce(new adapters.OpenRouterPricingError('PRIVACY_UNAVAILABLE'));
   await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'OPENROUTER_PRIVACY_UNAVAILABLE' });
   fetch.mockRejectedValueOnce(new adapters.OpenRouterPricingError('METADATA_UNAVAILABLE'));
-  await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_TARIFF_UNCACHED' });
+  await expect(panel.checkPrice!(cold)).rejects.toMatchObject({ code: 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' });
   expect((await read()).fixes?.map(action => action.id)).toEqual(['price']);
   expect(effects()).toEqual([0, 0, 0, 0, 0, 1]);
   await panel.checkPrice!(cold);
@@ -201,9 +222,9 @@ async function checkWaitingSession() {
   try { expect(db.prepare('SELECT COUNT(*) AS n FROM model_invocations').get()?.n).toBe(0); } finally { db.close(); }
 }
 
-it.each([true, false, 'panel-config', 'panel-ledger', 'waiting-session'] as const)('v5 configured OpenRouter and subscription first-call gates, budget=%s', async budget => {
+it.each([true, false, 'panel-config', 'panel-ledger', 'panel-tag', 'panel-price', 'panel-timeout', 'waiting-session'] as const)('v5 configured OpenRouter and subscription first-call gates, budget=%s', async budget => {
   if (budget === 'waiting-session') return checkWaitingSession();
-  if (typeof budget === 'string') return checkPanelPrice(budget === 'panel-ledger');
+  if (typeof budget === 'string') return checkPanelPrice(budget);
   const f = await fixture(budget, true, true, true);
   f.setUsage({ prompt_tokens: 10, completion_tokens: 2, total_tokens: 12, cost: 0.0002 });
   const command = { ...f.command, nativeRequest: { ...f.command.nativeRequest, tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object' } } }] } };

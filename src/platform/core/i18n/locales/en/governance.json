@@ -986,6 +986,8 @@
   "identity.approval": "require approval",
   "identity.all": "all",
   "error.PROVIDER_SPEND_TARIFF_UNCACHED": "No current price. Choose Verify price in /model to fetch pricing and privacy information. No message goes to the model.",
+  "error.PROVIDER_SPEND_TARIFF_UNAVAILABLE": "Could not get current pricing and privacy information. Try again later.",
+  "error.PROVIDER_SPEND_TARIFF_INVALID": "The price or endpoint could not be verified. Check the pricing and endpoint tag (endpointTag) in catalog entry {reference} and correct any errors.",
   "error.PROVIDER_SPEND_TARIFF_UNVERIFIED": "Paid remote call refused: no verified tariff. Declare a version 2 operator tariff through governed config, or select a published tariff. Next: /usage; /model → Change budget.",
   "models.spending.absent": "Scope {scope}, budget {budget} revision {revision}: no account snapshot is recorded. This does not mean zero spend, zero reservations, or a free provider account.",
   "models.spending.account": "Scope {scope}, budget {budget} revision {revision}: checkpoint {checkpoint}, {reservations} reservations; limit {limit} minor units ({currency}).",

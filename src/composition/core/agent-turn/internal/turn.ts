@@ -401,6 +401,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
           const diagnosis = refusal ?? (isHeadlessDiagnosticCode(failure.code)
             ? ErrorRegistry.get(failure.code, language, failure.params ?? { check: 'diagnostic-unverified' })?.message : null);
           const explain = failure.code === 'OAUTH_CONNECTION_REFRESH_TOO_EARLY' || failure.code === 'PROVIDER_SPEND_TARIFF_UNCACHED'
+            || failure.code === 'PROVIDER_SPEND_TARIFF_UNAVAILABLE' || failure.code === 'PROVIDER_SPEND_TARIFF_INVALID'
             || (failure.code === 'SIWC_STORE_NOT_PERSONAL' && failure.params?.['reason'] === 'binding-changed');
           const state = explain ? failure.localize?.(language).message ?? failure.message : failure.code;
           return failedRound(roundSignal.aborted ? 'cancelled' : refusal ? diagnosisText(refusal) : state, diagnosis ?? null);

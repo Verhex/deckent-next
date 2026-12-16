@@ -76,7 +76,9 @@ Alpha.62 birleşim doğrulaması geçerli config 4–6 sürümlerini dosya baytl
 ## Beta.1 adayı: kontroller ve açık kurulum sınırları
 
 - **OpenRouter fiyatları her süreçte ayrı saklanır.** Fiyat eksikse veya süresi dolmuşsa `/model` ekranında kilitli satırdan **Fiyatı doğrula** seçeneğini kullanın.
-  Bu adım fiyat ve gizlilik bilgilerini okur. Mesaj göndermez ve para ayırmaz. Liste yenilenince modeli seçin.
+  Bu adım fiyat ve gizlilik bilgilerini okur. Mesaj göndermez ve para ayırmaz. Bilgilere ulaşılamıyorsa daha sonra tekrar deneyin.
+  Fiyat veya uç nokta geçersizse hata mesajında belirtilen katalog kaydındaki fiyatı ya da uç nokta etiketini (`endpointTag`) düzeltin.
+  Doğrulama başarılı olana kadar model kilitli kalır. Liste yenilenince modeli seçin.
   Servis ilk turda yeniden kontrol eder. Kapsamın bütçesi yoksa önce bütçe oluşturun.
 - **Kayıtlı ChatGPT tarayıcı oturumu için beklemek gerekebilir.** Erişim süresi dolmuşsa ve yenileme zamanı gelmemişse bir süre bekleyip `/model` ekranını yeniden açın.
   Model listesi oturumu yenilemez. Sağlayıcı izin verdiğinde sonraki çağrı yenilemeyi deneyebilir.

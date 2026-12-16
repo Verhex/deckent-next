@@ -76,7 +76,9 @@ Alpha.62 integration verification covers valid config versions 4–6 without rew
 ## Beta.1 candidate: checks and remaining setup limits
 
 - **OpenRouter prices are cached per process.** If a price is missing or expired, open `/model` and choose **Verify price** on the locked row.
-  This reads pricing and privacy information without sending a message or reserving money. Select the model after the list reloads.
+  This reads pricing and privacy information without sending a message or reserving money. If the information is unavailable, try again later.
+  For an invalid price or endpoint, check the named catalog entry and correct its pricing or endpoint tag (`endpointTag`).
+  The model stays locked until verification succeeds. Select the model after the list reloads.
   The service checks again on the first turn. A missing scope budget still requires a budget.
 - **A saved ChatGPT browser session may have to wait.** If access has expired and renewal is still too early, wait and reopen `/model`.
   Listing models does not renew the session. The next call can attempt renewal once the provider allows it.

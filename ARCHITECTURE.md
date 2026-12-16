@@ -876,7 +876,10 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   Only an explicit **Verify price** action in `/model` runs the scoped switch preview and reloads the list.
   Metadata acquisition checks the current invocation grant and profile, then the same scope budget as the quote
   (including a ledger-created account). It fetches pricing and privacy evidence without activation repair,
-  a model request, a reservation or a selection. A later selection and the service recheck their own prerequisites.
+  a model request, a reservation or a selection. Only a read-only cache miss suggests **Verify price**.
+  A failed acquisition distinguishes temporary unavailability from invalid pricing or an unmatched endpoint.
+  The latter names the caller's exact catalog reference without disclosing remote data. Privacy refusals stay separate.
+  A later selection and the service recheck their own prerequisites.
   OAuth inspection leaves the saved session untouched. An expired access token can pass preflight only if renewal
   is possible now. The lease still owns renewal and the final expiration check.
 - **`/model` (MODEL-SWITCH):** lists the declared catalog models by exact reference (provider id@version / model id@version) from the shared
