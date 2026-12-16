@@ -50,6 +50,12 @@ export class RunProgressionTurn {
     if (run.identity.scopeId !== query.scopeId || run.identity.runId !== query.runId) throw new RunStoreError('RUN_STORE_CORRUPT');
     return run;
   }
+  /** Select only observer exits of a still-open turn. The authorized write checks all custody again. */
+  static pendingExits(run: RunSnapshot) {
+    if (stops(run)) return [];
+    const pending = new Set(run.progress.filter(task => task.phase === 'evaluating' && !task.unresolvedEffects).map(task => task.taskId));
+    return run.bindings.filter(row => row.observedKind === 'exited' && row.observedRevision !== null && pending.has(row.identity.taskId));
+  }
   private async evaluateReady(query: RunQuery, signal: AbortSignal, read: (query: RunQuery) => Promise<RunSnapshot>, initial: RunSnapshot) {
     for (const binding of initial.bindings) {
       if (signal.aborted) return;

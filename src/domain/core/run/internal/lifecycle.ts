@@ -8,6 +8,7 @@ export type RunLifecycleTiming = Readonly<{ now: number; timeoutMs: number }>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TaskDecisionReason = 'evaluation-unknown' | 'evaluation-not-ready' | 'worker-check-unknown';
 /** A waiting task that ends without a person's accept (reject, expiry, operator close) fails; an unconfirmed worker check keeps its typed cause (266). */
 const declined = (task: TaskProgress): TaskProgress => ({ ...task, decision: undefined, phase: 'failed',
+  ...(task.decision?.exitEvidenceDeadline === undefined ? {} : { unreconciledExitDeadline: task.decision.exitEvidenceDeadline }),
   ...(task.decision?.reason === 'worker-check-unknown' ? { notAcceptedReason: 'worker-check-unknown' as const } : {}) });
 /** Owner 266: what the ledger read for a person's accept of an unconfirmed worker check. Every field comes from the trusted write and the
  * ledger's own evaluation record, never from the caller: the attempt the person saw, who decided, and the host evidence of that attempt. */

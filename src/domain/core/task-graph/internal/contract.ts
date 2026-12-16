@@ -65,6 +65,8 @@ export type TaskNotAcceptedReason = typeof TASK_NOT_ACCEPTED_REASONS[number];
 export const taskProgressSchema = z.strictObject({
   taskId: identity,
   get phase() { return z.enum(['pending', 'active', 'evaluating', 'accepted', 'failed', 'cancelled', 'reconciling', 'skipped', 'awaiting-decision']); },
+  // A closed decision is no longer actionable, but closure alone cannot reconcile an uncertain exit.
+  get unreconciledExitDeadline() { return counterSchema.optional(); },
   get skippedReason() { return z.enum(['dependency-failed', 'dependency-cancelled']).optional(); },
   get decision() { return z.strictObject({ reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'needs-input', 'worker-check-unknown']), since: counterSchema, deadline: counterSchema, exitEvidenceDeadline: counterSchema.optional(), evaluationId: identity.optional(),
     question: workerNeedsInputSchema.unwrap().shape.question.optional(),
@@ -85,6 +87,8 @@ export const taskProgressSchema = z.strictObject({
   get unresolvedEffects() { return z.boolean(); },
   eligibility: taskEligibilitySchema,
 }).superRefine((state, context) => {
+  if (state.unreconciledExitDeadline !== undefined && state.phase !== 'failed')
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });
   if (state.decision?.exitEvidenceDeadline !== undefined && (state.decision.reason !== 'evaluation-not-ready' || state.decision.exitEvidenceDeadline > state.decision.since))
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });
   if (state.decision && ((state.decision.reason === 'needs-input') !== (state.decision.question !== undefined))) context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });

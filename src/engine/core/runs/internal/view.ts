@@ -6,6 +6,7 @@ import { taskQuotaHoldSchema, runPoolObservationSchema } from './pool-observatio
 import { workCostReportSchema, runProposalBindingSchema, authorityAdmissionSchema, acceptanceViewSchema, deriveAcceptanceView, summarizeTaskGraph, taskGraphSummarySchema, taskDependencyIds, taskDefinitionSchema, taskProgressSchema, runStateSchema, branchDecisionSchema, identitySchema, counterSchema, safeParseRun, workerEffortSchema, workerTaskParameters, taskAgentSealSchema, RECOVERY_RUN_MODES, acceptedUnverified } from '#domain/index.js';
 import { RunStoreError } from './store.js';
 import { workerTreeExclusionSchema, type WorkerTreeExclusionRecord } from '#engine/core/workspaces/index.js';
+const { phase, unreconciledExitDeadline, notAcceptedReason, skippedReason, decision, acceptedEvidence, acceptedCause } = taskProgressSchema.unwrap().shape;
 /** Public query contract. Storage schema changes must be mapped here, never spread into the API. */
 export const runViewSchema = z.strictObject({
   targetQueue: z.strictObject({ records: z.array(targetQueueViewSchema), truncated: z.boolean() }).optional(),
@@ -29,9 +30,7 @@ export const runViewSchema = z.strictObject({
     /** S6 (owner 2026-10-15): hits the operator's `execution.secretGate` lists lifted for this task's attempt (path, rule, lifting entry; never a value). */
     configExclusions: z.strictObject({ count: counterSchema.positive(), entries: z.array(workerTreeExclusionSchema).readonly() }).readonly().optional(), inputs: taskDefinitionSchema.unwrap().shape.inputs,
     profile: z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly(),
-    phase: taskProgressSchema.unwrap().shape.phase,
-    notAcceptedReason: taskProgressSchema.unwrap().shape.notAcceptedReason,
-    skippedReason: taskProgressSchema.unwrap().shape.skippedReason, decision: taskProgressSchema.unwrap().shape.decision, acceptedEvidence: taskProgressSchema.unwrap().shape.acceptedEvidence, acceptedCause: taskProgressSchema.unwrap().shape.acceptedCause,
+    phase, unreconciledExitDeadline, notAcceptedReason, skippedReason, decision, acceptedEvidence, acceptedCause,
     reasoningEffort: workerEffortSchema.optional(), agent: taskAgentSealSchema.unwrap().pick({ agentId: true, revision: true, workClass: true, standing: true, skills: true }).strict().readonly().optional(), // F2-11: the S8-1b seal's agent and pinned skills
     unresolvedEffects: z.boolean(),
     cancellation: z.strictObject({ reason: z.enum(['prevented-before-launch', 'exited-under-cancellation']) }).readonly().optional(),
@@ -81,6 +80,7 @@ export function projectRunView(input: unknown, receipts: readonly HandoffStartRe
       ...(() => { const record = exclusions.find(row => run.bindings.some(binding => binding.identity.taskId === task.id && binding.identity.attemptId === row.identity.attemptId));
         return record ? { configExclusions: { count: record.count, entries: record.entries } } : {}; })(),
       ...(progress.get(task.id)!.notAcceptedReason ? { notAcceptedReason: progress.get(task.id)!.notAcceptedReason } : {}),
+      ...(progress.get(task.id)!.unreconciledExitDeadline === undefined ? {} : { unreconciledExitDeadline: progress.get(task.id)!.unreconciledExitDeadline }),
       ...(progress.get(task.id)!.skippedReason ? { skippedReason: progress.get(task.id)!.skippedReason } : {}),
       ...(progress.get(task.id)!.decision ? { decision: progress.get(task.id)!.decision } : {}),
       ...(progress.get(task.id)!.acceptedEvidence ? { acceptedEvidence: progress.get(task.id)!.acceptedEvidence } : {}), ...(progress.get(task.id)!.acceptedCause ? { acceptedCause: progress.get(task.id)!.acceptedCause } : {}), unresolvedEffects: progress.get(task.id)!.unresolvedEffects,

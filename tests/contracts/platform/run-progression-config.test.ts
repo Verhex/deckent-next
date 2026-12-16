@@ -9,7 +9,7 @@ import { planConfigChange, validateConfigLayers } from '#engine/core/config/inde
 describe('bounded concurrent Run configuration (schema 4 additive)', () => {
   it('defaults to the registry execution cap and derives from an authored effective service cap', () => {
     const defaults = createDefaultConfig();
-    expect(getConfigValue(defaults, 'runRuntime.exitEvidenceTimeoutMs')).toBe(60_000);
+    expect(getConfigValue(defaults, 'runRuntime.exitEvidenceTimeoutMs')).toBe(120_000);
     expect(validateConfig({ runRuntime: { exitEvidenceTimeoutMs: 789 } }).config.runRuntime.exitEvidenceTimeoutMs).toBe(789);
     expect(getConfigValue(defaults, 'runRuntime.maxConcurrentRuns')).toBe(defaults.service.maxConcurrentExecutions);
     expect(() => validateConfig({ runRuntime: { readToolTimeoutMs: 2_147_483_648 } })).toThrow();

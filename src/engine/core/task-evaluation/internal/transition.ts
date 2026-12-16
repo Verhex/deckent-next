@@ -27,6 +27,8 @@ export function assertTaskEvaluationReady(runInput: unknown, attemptInput: unkno
     || (progress.decision && (progress.decision.deadline <= now || (run.state.kind === 'parked' && run.state.deadline <= now)))) notReady();
   if (dispatch.launch !== 'granted' || !dispatch.terminal || !dispatch.output || dispatch.terminal.interrupted === null
     || (dispatch.terminal.interrupted && !(stall && dispatch.terminal.interruptCause === 'inactivity'))) notReady();
+  // After an observer timeout only a verified approval expiry may displace reconciliation. A new digest alone cannot.
+  if (progress.decision?.exitEvidenceDeadline !== undefined && !dispatch.terminal.workerApprovalExpiry) notReady();
   const observed = attempt.lastObservation.result;
   if (dispatch.terminal.exitCode !== observed.exitCode || dispatch.terminal.signal !== observed.signal) stale();
   return { run, attempt, dispatch };

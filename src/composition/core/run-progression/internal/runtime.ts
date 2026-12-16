@@ -5,7 +5,7 @@ import { withLocalPrincipalChannel, openLocalIntegrityAuthority, readLocalOsIden
 import { selectRunProgression, mergeProgressionPages, RunSessionRegistry, verifyApproval, RunLifecycleRuntimeLoop, RunProgressionFailure, type ProgressionCursor } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { advanceConfiguredRunLifecycle, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
-import { advanceConfiguredRun, type RunExecutionAdmission } from './advance.js';
+import { advanceConfiguredRun, checkConfiguredExitDeadlines, type RunExecutionAdmission } from './advance.js';
 export interface RunProgressionObserver {
   onRun?(query: ProgressionCursor, result: Awaited<ReturnType<typeof advanceConfiguredRun>>): void | Promise<void>;
   onError?(query: ProgressionCursor | null, error: DeckentError): void | Promise<void>;
@@ -66,6 +66,8 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
       try { await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1, ...query, commandId: randomUUID(), expectedRevision: error.revision, failureCode: queryFailure(error.cause).code }, options); return 'parked' as const; }
       catch (failure) { if (queryFailure(failure).code === 'RUN_STORE_CONFLICT') return 'changed' as const; throw failure; }
     }, 'maintenance'),
+    checkExitDeadlines: (query, signal) => asActor(query, () =>
+      checkConfiguredExitDeadlines(projectRoot, { schemaVersion: 1, ...query }, signal, options), 'maintenance'),
     expire: query => asActor(query, async () => { await advanceConfiguredRunLifecycle(projectRoot, { schemaVersion: 1, ...query }, options); }, 'maintenance'),
     canResume: query => asActor(query, async (maintenance, channel) => channel === 'mcp' && !maintenance),
     advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require', serviceStartedAt)),

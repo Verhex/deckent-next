@@ -10,9 +10,9 @@ import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from 
 import { observeConfiguredRunResults } from './result-view.js';
 type EvaluationReply = Readonly<{ schemaVersion: 1; layout: ProductLayout; evaluation: ReturnType<typeof describeTaskEvaluationReceipt> }>;
 /** Installed implementation selection. The current registry cannot replace a Run's pinned definitions. */
-export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions, firstUse: FirstUse, mode: 'progression'): Promise<EvaluationReply | 'waiting' | 'recorded'>;
+export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions, firstUse: FirstUse, mode: 'progression' | 'exit-deadlines'): Promise<EvaluationReply | 'waiting' | 'recorded'>;
 export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options?: ConfigLoadOptions, firstUse?: FirstUse): Promise<EvaluationReply>;
-export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create', mode?: 'progression') {
+export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create', mode?: 'progression' | 'exit-deadlines') {
   try {
     const command = taskEvaluationCommandSchema.parse(input);
     const context = await loadConfiguredScopeContext(projectRoot, command.identity.scopeId, options, 'write', undefined, undefined, firstUse);
@@ -27,11 +27,13 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
     const store = await openConfiguredLedger({ config, path: () => path() }, { migration: 'forbid' });
     try {
       const dispatch = await store.loadBoundDispatch(command.identity), terminal = dispatch?.terminal;
+      // Maintenance never reads output or runs criteria, even when the executor just enriched the exit.
+      if (mode === 'exit-deadlines' && terminal?.interrupted !== null) return 'waiting';
       const artifacts = new FileArtifactStore({ root: await inspectProductDirectory(layout, 'artifacts'), maxBytes: config.artifacts.maxBytes });
       // Only the observer's exit is provisional. Recheck on the next authorized turn, even at the same revision.
       // Other TASK_EVALUATION_NOT_READY refusals can indicate a real failure and must still reach the driver.
       let exitEvidenceDeadline: number | undefined;
-      if (mode === 'progression' && terminal?.interrupted === null) {
+      if (mode && terminal?.interrupted === null) {
         const wait = dispatch?.exitEvidenceWait ?? (await store.startExitEvidenceWait(command.identity, config.runRuntime.exitEvidenceTimeoutMs))?.exitEvidenceWait;
         if (!wait || Date.now() < wait.deadline) return 'waiting';
         exitEvidenceDeadline = wait.deadline;

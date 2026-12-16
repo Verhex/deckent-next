@@ -150,13 +150,13 @@ it.skipIf(!imageId || process.platform !== 'linux')('automatically reconciles an
     // The service recorded a fixed window without evaluation permission. No read-output grant is needed to name it.
     const wait = run.run?.exitEvidenceWaits?.[0];
     expect(wait).toMatchObject({ taskId: 't', attemptId: identity.attemptId });
-    expect(wait!.deadline - wait!.since).toBe(60_000);
+    expect(wait!.deadline - wait!.since).toBe(120_000);
     expect(settled.exitEvidenceWait).toEqual({ since: wait!.since, deadline: wait!.deadline });
     const policyPath = join(data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
     policy.grants.push({ id: 'evaluate', effect: 'allow', actions: ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: [identity.attemptId] } });
     await writeFile(policyPath, JSON.stringify({ ...policy, revision: 'allow-evaluation' }));
     // Raising the configured window on restart cannot move an existing deadline.
-    await writeFile(configPath, JSON.stringify({ ...changed, runRuntime: { exitEvidenceTimeoutMs: 120_000 } })); clearConfigCache();
+    await writeFile(configPath, JSON.stringify({ ...changed, runRuntime: { exitEvidenceTimeoutMs: 240_000 } })); clearConfigCache();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(wait!.deadline);
     try {
       const next = await advanceConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, new AbortController().signal, options);

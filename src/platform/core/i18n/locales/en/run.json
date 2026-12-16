@@ -492,7 +492,7 @@
   "run.control.noActionInState": "Run {run} is {state}. No action was sent.",
   "run.control.reservationResume": "Resume with `deckent run resume --scope {scope} --id {run}`.",
   "run.exitEvidence.wait": "Awaiting worker interruption and approval details until {deadline}.",
-  "run.exitEvidence.reconcile": "Worker exit details were missing at {deadline}. Reconcile the recorded effects with the target system before closing. Do not rerun.",
+  "run.exitEvidence.reconcile": "Worker exit details were missing at {deadline}. Compare the recorded effects with the target system. Reconcile any differences. Do not rerun.",
   "run.exitEvidence.missing": "Worker exit details missing",
   "run.exitEvidence.uncertain": "Worker exit needs reconciliation",
   "run.exitEvidence.resume": "Approval evidence arrived after evaluation stopped. Check all tasks. If safe, clear the old park with `deckent run resume --scope {scope} --id {run}` before the deadline. This does not renew approval.",

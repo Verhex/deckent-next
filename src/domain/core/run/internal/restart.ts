@@ -11,13 +11,16 @@ export function parkWorkerApproval(input: unknown, revision: number, proof: Work
   const run = checkedRun(input, revision), source = proof.identity;
   const binding = run.bindings.find(b => sameAttemptIdentity(b.identity, source));
   const task = run.progress.find(t => t.taskId === source.taskId);
-  if (run.cancelRequested || binding?.observedKind !== 'exited' || task?.phase !== 'evaluating' || task.unresolvedEffects
+  // Late proof may replace only the same observer timeout, without renewing the person's decision window.
+  const late = task?.phase === 'awaiting-decision' && task.decision?.exitEvidenceDeadline !== undefined
+    && task.decision.since <= now && now < task.decision.deadline && (run.state.kind !== 'parked' || now < run.state.deadline);
+  if (run.cancelRequested || run.state.kind === 'terminal' || binding?.observedKind !== 'exited' || !task || (task.phase !== 'evaluating' && !late) || task.unresolvedEffects
     || proof.enteredEffect !== false || proof.observedAt > now) throw new RunError('RUN_DECISION_NOT_READY');
   const wait: WorkerApprovalWait = { schemaVersion: 1, source, proofDigest, approvalId: proof.approvalId, operationKey: proof.operationKey,
-    since: now, deadline: now + timeoutMs, status: 'awaiting-decision' };
+    since: now, deadline: task.decision?.deadline ?? now + timeoutMs, status: 'awaiting-decision' };
   return reconcileRunLifecycle({ ...run, revision: revision + 1, workerApprovalWaits: [...run.workerApprovalWaits ?? [], wait],
     previousBindings: [...run.previousBindings ?? [], { ...binding, restartRequired: proofDigest }], bindings: run.bindings.filter(b => b !== binding),
-    progress: run.progress.map(t => t === task ? { ...t, phase: 'pending' } : t) }, now, timeoutMs);
+    progress: run.progress.map(t => t === task ? { ...t, decision: undefined, phase: 'pending' } : t) }, now, timeoutMs);
 }
 
 export function updateWorkerApproval(run: RunSnapshot, wait: WorkerApprovalWait, replacement: WorkerApprovalWait | null, now: number, timeoutMs: number) {

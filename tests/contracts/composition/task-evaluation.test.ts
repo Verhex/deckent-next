@@ -1,6 +1,6 @@
 import { expectRecordedEvaluation } from '../support/run-cost-observation.js';
 import { DatabaseSync } from 'node:sqlite';
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -28,9 +28,11 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-type ExitScenario = 'lost' | 'no-output' | 'race' | 'unsafe' | 'legacy' | 'other';
+const lateExits = ['late', 'forged', 'missing', 'partial', 'plain', 'expired'] as const;
+type LateExit = typeof lateExits[number];
+type ExitScenario = LateExit | 'hung' | 'lost' | 'no-output' | 'race' | 'unsafe' | 'legacy' | 'other';
 async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false, automatic: boolean | ExitScenario = false) {
-  const runRuntime = { pollIntervalMs: 20, failureBackoffMs: 20, maxConsecutiveFailures: 2 };
+  const runRuntime = { ...(automatic === 'hung' ? { maxConcurrentRuns: 1 } : {}), pollIntervalMs: 20, failureBackoffMs: 20, maxConsecutiveFailures: 2 };
   const root = await mkdtemp(join(tmpdir(), 'deckent-configured-evaluation-')); roots.push(root);
   const project = join(root, 'project'); const data = join(root, 'data'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
   const configPath = join(project, '.deckent/config.json'); const registry = fixtureDockerRegistry(['purchase']);
@@ -39,17 +41,22 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   const options = { env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') } }; const opened = await openConfiguredAttemptStore(project, options);
   await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } }); opened.store.close();
   const os = userInfo(); const principals = [{ issuer: hostname(), subject: String(os.uid) }];
-  const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true) => writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
-    ...(automatic ? [
-      { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
-      { id: 'resume', effect: 'allow', actions: ['resume'], scopes: ['s'], principals, resource: { kind: 'run-decision', ids: ['r'] } },
-    ] : []),
-    { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic === 'legacy' ? ['cancel', 'reserve'] : automatic ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
-    ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
-    { id: 'pool', effect: 'allow', actions: automatic ? ['use', 'inspect'] : ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
-    ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
-    ...(Array.isArray(readOutput) ? [{ id: 'selected-output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: readOutput } }] : []),
-  ] }), { mode: 0o600 });
+  const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true) => {
+    // The service may be checking the previous policy while this fixture changes the grant.
+    const next = join(data, 'policy.next');
+    await writeFile(next, JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
+      ...(automatic ? [
+        { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
+        { id: 'resume', effect: 'allow', actions: ['resume'], scopes: ['s'], principals, resource: { kind: 'run-decision', ids: ['r'] } },
+      ] : []),
+      { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic === 'legacy' ? ['cancel', 'reserve'] : automatic ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+      ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
+      { id: 'pool', effect: 'allow', actions: automatic ? ['use', 'inspect'] : ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
+      ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
+      ...(Array.isArray(readOutput) ? [{ id: 'selected-output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: readOutput } }] : []),
+    ] }), { mode: 0o600 });
+    await rename(next, join(data, 'policy.json'));
+  };
   await policy(true);
   if (automatic) await ensureConfiguredTerminalIdentity(project, 's', options);
   const graph = { schemaVersion: 2 as const, revision: 1, tasks: [{ id: 't', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] }],
@@ -66,7 +73,7 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   const request = { protocolVersion: 1 as const, identity, workspace: '/private/workspace', argv: ['private-task-command'] }; const claim = { owner: 'fixture-worker', request };
   await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
   const artifactRoot = await prepareProductDirectory(opened.layout, 'artifacts'); const artifacts = new FileArtifactStore({ root: artifactRoot, maxBytes: 65536 });
-  const envelope = { schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' };
+  const envelope = { schemaVersion: 1, identity, completeness: automatic === 'partial' ? 'partial' : 'complete', stdout, stderr: '' };
   const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(envelope)));
   let workerApprovalExpiry;
   if (expiry) {
@@ -90,8 +97,8 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   const observed = { handle: 'fixture-handle', exitCode, interrupted: null };
   const result = { ...observed, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
   const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
-  if (observerFirst) await store.finishDispatch(claim, observed);
-  if (automatic !== 'no-output') await store.retainDispatchOutput(claim, receipt);
+  if (observerFirst && automatic !== 'hung') await store.finishDispatch(claim, observed);
+  if (!['no-output', 'hung', ...lateExits].includes(String(automatic))) await store.retainDispatchOutput(claim, receipt);
   if (!observerFirst) await store.finishDispatch(claim, result);
   if (typeof automatic === 'string') store.close();
   else if (automatic) {
@@ -155,7 +162,102 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
     try { return { run: await current.store.loadRun('s', 'r'), receipt: await current.store.loadRunReceipt('s', command.commandId) }; }
     finally { current.store.close(); }
   };
-  return { project, data, configPath, options, path: opened.path, command, policy, snapshot, reopen, claim, result, artifactRoot, actor };
+  return { project, data, configPath, options, path: opened.path, command, policy, snapshot, reopen, claim, result, artifactRoot, actor, receipt, observed };
+}
+
+async function verifyHungExit() {
+  const { project, options, command: { identity }, reopen, claim, observed, policy } =
+    await fixture(1, [0], '', false, false, undefined, true, 'hung');
+  const monitor = () => inspectMonitor(project, options);
+  // One open execution, one service turn slot. Only the observer finishes, while the executor cannot return.
+  const controller = new AbortController(), drain = Promise.withResolvers<void>(), errors: string[] = [];
+  let launches = 0, turns = 0;
+  const loop = await prepareConfiguredRunRuntime(project, {
+    onRun() { turns++; }, onError(_query, error) { errors.push(error.code); },
+  }, async () => { launches++; await drain.promise; }, options);
+  const store = await reopen(), running = loop.run(controller.signal);
+  const poll = { timeout: hostBound(5000) };
+  try {
+    await expect.poll(() => launches, poll).toBe(1);
+    await policy(false);
+    await store.finishDispatch(claim, observed);
+    const wait = await store.startExitEvidenceWait(identity, 1);
+    const deadline = wait!.exitEvidenceWait!.deadline;
+    await expect.poll(() => errors.includes('POLICY_DENIED'), poll).toBe(true);
+    expect((await store.loadRun('s', 'r'))?.revision).toBe(2);
+    expect((await monitor()).installs[0]?.pools[0]).toMatchObject({ inFlight: 1, executing: 0 });
+    await policy(true);
+    await expect.poll(async () => (await store.loadRun('s', 'r'))?.progress[0]?.phase, poll).toBe('awaiting-decision');
+    expect(await store.loadRun('s', 'r')).toMatchObject({ revision: 3, progress: [{ decision: { exitEvidenceDeadline: deadline } }] });
+    expect((await monitor()).installs[0]?.pools[0]).toMatchObject({ inFlight: 0, executing: 0 });
+    expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+    expect({ launches, turns }).toEqual({ launches: 1, turns: 0 });
+    expect(new Set(errors)).toEqual(new Set(['POLICY_DENIED']));
+  } finally { controller.abort(); drain.resolve(); await running; store.close(); }
+}
+
+async function verifyLateExit(mode: LateExit) {
+  const { project, options, command, reopen, claim, result, receipt, policy } =
+    await fixture(mode === 'plain' ? 0 : 1, [0], 'APPROVAL_EXPIRED', false, false,
+      mode === 'plain' ? undefined : mode === 'forged' ? 'forged' : 'verified', true, mode);
+  const { identity } = command;
+  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  const advance = () => advanceConfiguredRun(project, query, new AbortController().signal, options, async () => { throw new Error('Unexpected launch'); });
+  const inspect = () => inspectRun(project, query, options);
+  const monitor = () => inspectMonitor(project, options);
+  const store = await reopen(), clock = vi.spyOn(Date, 'now');
+  try {
+    await advance();
+    const deadline = (await store.loadBoundDispatch(identity))!.exitEvidenceWait!.deadline;
+    clock.mockReturnValue(deadline);
+    await advance();
+    const parked = (await store.loadRun('s', 'r'))!, decision = parked.progress[0]!.decision!;
+    expect(parked).toMatchObject({ revision: 3, progress: [{ phase: 'awaiting-decision', decision: { exitEvidenceDeadline: deadline } }] });
+    const evaluate = () => evaluateConfiguredTask(project, { ...command, expectedRevision: 3 }, options);
+    if (mode === 'expired') {
+      clock.mockReturnValue(decision.deadline);
+      await advanceConfiguredRunLifecycle(project, query, options);
+      const final = await inspect(), snapshot = await monitor(), surface = await loadMonitorSurface();
+      expect(final.run).toMatchObject({ state: { kind: 'terminal', reason: 'park-timeout' }, tasks: [{ phase: 'failed' }] });
+      expect.soft(snapshot.installs[0]?.runs[0]?.tasks[0]?.exitEvidence).toEqual({ state: 'reconciliation-required', deadline });
+      for (const locale of ['en', 'tr'] as const) {
+        const text = surface.renderMonitorText(snapshot, { locale, width: 220, ascii: false });
+        for (const line of [renderRunInspect(final, locale, false), text]) {
+          expect.soft(line).toContain(locale === 'en' ? 'target system' : 'hedef sistem');
+          expect.soft(line).toContain(new Date(deadline).toISOString());
+        }
+      }
+      await store.retainDispatchOutput(claim, receipt);
+      await store.finishDispatch(claim, result);
+      await expect(evaluateConfiguredTask(project, { ...command, expectedRevision: 4 }, options)).rejects.toThrow();
+      expect.soft(renderRunInspect(await inspect(), 'en', false)).toContain('target system');
+      return;
+    }
+    if (mode !== 'missing') await store.retainDispatchOutput(claim, receipt);
+    await store.finishDispatch(claim, result);
+    expect((await store.loadBoundDispatch(identity))?.terminal).toEqual(result);
+    if (mode === 'late') {
+      clock.mockReturnValue(decision.deadline - 1);
+      await policy(false);
+      await expect(evaluate()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+      await policy(true);
+      const first = await evaluate();
+      expect(first.evaluation.run).toMatchObject({ revision: 4, state: { reason: 'worker-approval-expired' },
+        tasks: [{ phase: 'pending' }], workerApprovalWaits: [{ attemptId: 'a', status: 'awaiting-decision', deadline: decision.deadline }] });
+      expect(first.evaluation.run.tasks[0]?.decision).toBeUndefined();
+      expect((await evaluate()).evaluation.run).toEqual(first.evaluation.run);
+      expect(await store.hasTaskEvaluation(identity, 1)).toBe(true);
+      expect((await store.loadRun('s', 'r'))?.bindings).toEqual([]);
+    } else {
+      if (mode === 'forged') await expect(evaluate()).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });
+      else if (mode === 'partial') await expect(evaluate()).rejects.toMatchObject({ code: 'TASK_EVIDENCE_UNLINKED' });
+      else await expect(evaluate()).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
+      expect.soft(await store.loadRun('s', 'r')).toEqual(parked);
+      expect.soft(await store.loadRunReceipt('s', command.commandId)).toBeNull();
+      expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+    }
+    expect((await store.load('s', 'a'))?.revision).toBe(1);
+  } finally { clock.mockRestore(); store.close(); }
 }
 
 async function verifyExitScenario(mode: ExitScenario) {
@@ -184,11 +286,14 @@ async function verifyExitScenario(mode: ExitScenario) {
         actor: { ...actor, assurance: 'os-user' }, now: deadline, timeoutMs: 1000, exitEvidenceDeadline: deadline, reason: 'evaluation-not-ready' }))
         .rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
       expect(await store.loadRunReceipt('s', 'stale-timeout')).toBeNull();
+      // A maintenance read racing enrichment has no authority to evaluate the now-complete result.
+      expect(await evaluateConfiguredTask(project, command, options, 'require', 'exit-deadlines')).toBe('waiting');
+      expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
     } finally { store.close(); }
     expect((await advance()).run.state).toMatchObject({ reason: 'worker-approval-expired' });
   } else if (mode === 'lost' || mode === 'no-output') {
     // Missing executor, with or without output, only the observer's exit; a fresh configured turn opens the ledger each time.
-    const since = Date.now(), deadline = since + 60_000;
+    const since = Date.now(), deadline = since + 120_000;
     const clock = vi.spyOn(Date, 'now').mockReturnValue(since);
     try {
       await advance();
@@ -465,8 +570,10 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
     } finally { await client.close(); await server.close(); }
 
   });
-  it.each([[0, 'accepted', [0]], [7, 'failed', [0]], [7, 'accepted', [7]]] as const)(
-    'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes) => {
+  it.each([[0, 'accepted', [0], null], [7, 'failed', [0], null], [7, 'accepted', [7], null],
+    ...([...lateExits, 'hung'] as const).map(mode => [mode === 'plain' ? 0 : 1, mode, [0], mode] as const)] as const)(
+    'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes, scenario) => {
+    if (scenario) return scenario === 'hung' ? verifyHungExit() : verifyLateExit(scenario);
     if (exitCode === 0) {
       for (const mode of ['unsafe', 'legacy', 'other', 'lost', 'no-output', 'race'] as const)
         await verifyExitScenario(mode);

@@ -492,7 +492,7 @@
   "run.control.noActionInState": "{run} işinin durumu: {state}. İşlem gönderilmedi.",
   "run.control.reservationResume": "Devam etmek için `deckent run resume --scope {scope} --id {run}` komutunu çalıştırın.",
   "run.exitEvidence.wait": "İşçinin kesilme ve onay bilgileri {deadline} tarihine kadar bekleniyor.",
-  "run.exitEvidence.reconcile": "İşçi çıkış bilgileri {deadline} tarihinde eksikti. Kapatmadan önce kayıtlı etkileri hedef sistemle uzlaştırın. Yeniden çalıştırmayın.",
+  "run.exitEvidence.reconcile": "İşçi çıkış bilgileri {deadline} tarihinde eksikti. Kayıtlı etkileri hedef sistemle karşılaştırın ve varsa farkları uzlaştırın. Yeniden çalıştırmayın.",
   "run.exitEvidence.missing": "İşçi çıkış bilgileri eksik",
   "run.exitEvidence.uncertain": "İşçi çıkışı uzlaştırma bekliyor",
   "run.exitEvidence.resume": "Değerlendirme durduktan sonra onay kanıtı geldi. Tüm görevleri kontrol edin. Güvenliyse süre dolmadan `deckent run resume --scope {scope} --id {run}` ile eski duraklamayı kaldırın. Bu işlem onayı yenilemez.",

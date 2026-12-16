@@ -161,7 +161,7 @@ export class TaskEvaluationApplication {
       { async readDispatch() { return dispatch; } }, this.artifacts, this.limits);
     const retained = verifyRetainedOutputEnvelope(await this.artifacts.read(identity.scopeId, dispatch.output), identity);
     const model = await this.workerModel(run, identity);
-    if (this.quotaRecovery && model?.verdict !== 'substituted' && dispatch.terminal.interrupted === false && dispatch.terminal.exitCode !== 0) {
+    if (this.quotaRecovery && !dispatch.terminal.workerApprovalExpiry && model?.verdict !== 'substituted' && dispatch.terminal.interrupted === false && dispatch.terminal.exitCode !== 0) {
       const sealed = await readSealedWorkerEvents(this.store, this.artifacts, identity);
       const signal = model ? detectWorkerQuota(sealed, retained.stdout) : null;
       if (signal && model) {

@@ -135,8 +135,10 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
     ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
     ...(run.exitEvidenceWaits ?? []).map(wait => `${wait.taskId}: ${exitEvidenceText({ state: 'waiting', deadline: wait.deadline }, locale)}`),
-    ...run.tasks.flatMap(task => task.decision?.exitEvidenceDeadline === undefined ? []
-      : [`${task.id}: ${exitEvidenceText({ state: 'reconciliation-required', deadline: task.decision.exitEvidenceDeadline }, locale)}`]),
+    ...run.tasks.flatMap(task => {
+      const deadline = task.decision?.exitEvidenceDeadline ?? task.unreconciledExitDeadline;
+      return deadline === undefined ? [] : [`${task.id}: ${exitEvidenceText({ state: 'reconciliation-required', deadline }, locale)}`];
+    }),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-exhausted' ? [quotaWaitText(run.state.deadline, (run.quotaWaits ?? []).every(wait => wait.resetsAtMs !== null), locale, (run.quotaWaits ?? []).some(wait => wait.retryLimitReached))] : []),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-ask' ? quotaAskLines((run.quotaWaits ?? []).map(wait => wait.resetsAtMs), locale) : []),

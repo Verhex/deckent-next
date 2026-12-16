@@ -214,19 +214,19 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   It does not inherit cancellation scopes. Inventory and each attempt freshly authorize current policy and restore the recorded
   supervisor profile. A supervisor-observed exit also invokes the same `DispatchApplication.reconcile` and atomic terminal writer.
   For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
-  An observer-only exit (`interrupted: null`) lacks the executor's interruption and approval evidence. The dispatch
-  journal pins the wait from observation to `runRuntime.exitEvidenceTimeoutMs` later (default 60,000 ms). Older records
-  without a timestamp acquire that window once, on the first authorized progression check. Restart and duplicate observations
-  cannot move it. Run inspection and the monitor expose the missing details and deadline without requiring output access.
-  Manual evaluation refuses with `TASK_EVALUATION_NOT_READY`. Automatic progression checks evaluation and inspection authority
-  and artifact directory safety before waiting. Waiting consumes no failure budget. Each turn re-reads the dispatch, even
-  at unchanged revisions. On the first authorized turn at or after the deadline with details still missing, the existing
-  `park-task` write checks the bound exit and deadline again under the ledger lock. A concurrent enrichment defers to a fresh
-  read. The task awaits reconciliation (`awaiting-decision`, `evaluation-not-ready`, `exitEvidenceDeadline`), retaining
-  its binding and the normal decision deadline. No acceptance, new attempt or invented evaluation. The exited worker frees
-  unfinished-work capacity on this transition. Unresolved effects remain under their existing custody and intersecting
-  resources within the Run remain excluded during the decision. A service restart or `reconcile_attempt` can observe
-  an exit but cannot reconstruct the missing details. An earlier `progression-failed` receipt identifies no individual
+  An observer-only exit (`interrupted: null`) lacks interruption and approval details. The journal pins the deadline at observation
+  plus `runRuntime.exitEvidenceTimeoutMs` (default 120,000 ms). Older records start once at the first authorized check. Neither restart
+  nor duplicate observations extend it. Run inspection and the monitor show it without output access. Manual evaluation refuses with
+  `TASK_EVALUATION_NOT_READY` while details are missing. Progression checks inspection, evaluation and artifact directory safety.
+  Waiting consumes no failure budget. Turns reread unchanged revisions. Service polls also check open turns serially under fresh
+  maintenance authority, even at full capacity. These checks cannot launch, read output or apply criteria. The original call still drains.
+  At the first authorized check when due, `park-task` rechecks the same bound observer exit and deadline under lock. Enrichment
+  racing the write defers to a fresh read. Missing details yield `awaiting-decision` with `evaluation-not-ready` and `exitEvidenceDeadline`.
+  The binding, effect custody and same-Run resource exclusions remain during the decision. The unfinished-work slot is released.
+  Before the decision expires, explicit `task evaluate` with complete output and verified approval expiry on this attempt returns
+  the task to `worker-approval-expired` with its original decision deadline. No acceptance or retry. Expiry, rejection or close
+  retains `unreconciledExitDeadline` on the failed task for inspection and monitoring. Late writes cannot clear it or reopen the task.
+  Restart and `reconcile_attempt` cannot reconstruct missing details. An older `progression-failed` receipt identifies no individual
   missing evidence. After verified approval evidence, use authorized resume to reclassify that park before its deadline.
   Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
@@ -258,7 +258,8 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   `runRuntime.parking` v1 defaults to 24 hours: conservative, unmeasured and lead-adjustable. Resume rechecks
   dependencies and preserves the deadline; close never reports incomplete work as success.
   Fable REVISE 2026-10-02, owner/lead typed return decision (Jev a8e582fe): the same evaluation owner may
-  return an awaiting task only on a new exact-attempt retained output digest or verified host model seal.
+  return an awaiting task for criterion evaluation only on a new exact-attempt retained output digest or verified host model seal.
+  The observer timeout above permits only the separate worker approval transition.
   Return is explicitly triggered by `deckent task evaluate` or SDK `evaluateTask`; progression turns have no automatic
   producer to re-evaluate awaiting-decision tasks.
   Park captures the immutable output/seal digest baseline; application verifies artifacts and ledger commit rechecks custody.
