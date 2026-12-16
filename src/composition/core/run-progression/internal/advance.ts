@@ -53,8 +53,10 @@ export async function advanceConfiguredRun(projectRoot: string, input: RunQuery,
         return !!run && !(await store.quotaHeldTasks(run, Date.now())).includes(identity.taskId); }),
       async execute(identity) { await admitExecution(() => withLocalPrincipalChannel(channel, async () => { if (!signal.aborted) try { await executeConfiguredTask(projectRoot, identity, executionOptions, signal, firstUse); } catch (error) { if (queryFailure(error).code !== 'RUN_POOL_HELD') throw error; } }), waited => { waitedForSlotMs += waited; }); },
       async evaluate(command) {
-        try { await evaluateConfiguredTask(projectRoot, command, options, firstUse); return 'recorded'; }
-        catch (error) {
+        try {
+          const result = await evaluateConfiguredTask(projectRoot, command, options, firstUse, 'progression');
+          return result === 'waiting' ? 'waiting' : 'recorded';
+        } catch (error) {
           const failure = queryFailure(error);
           // Only a rejected state fence may be reconsidered from fresh durable evidence.
           if (failure.code === 'RUN_STORE_CONFLICT' || failure.code === 'TASK_EVALUATION_STALE') return 'changed';

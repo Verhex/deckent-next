@@ -8,6 +8,9 @@ import { createRun, inspectRun, evaluateTask, inspectMonitor, inspectConfiguredW
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { main } from '#surfaces/index.js';
+import { prepareConfiguredRunRuntime } from '#composition/core/run-progression/index.js';
+import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
+import { hostBound } from '../support/host-bounds.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 // Exercise the production runtime operation map without opening a service or broadening its public API.
 // eslint-disable-next-line no-restricted-imports
@@ -22,23 +25,25 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false) {
+async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false, automatic = false) {
+  const runRuntime = { pollIntervalMs: 20, failureBackoffMs: 20, maxConsecutiveFailures: 2 };
   const root = await mkdtemp(join(tmpdir(), 'deckent-configured-evaluation-')); roots.push(root);
   const project = join(root, 'project'); const data = join(root, 'data'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
   const configPath = join(project, '.deckent/config.json'); const registry = fixtureDockerRegistry(['purchase']);
   await writeFile(configPath, JSON.stringify({ layout: { root: data }, artifacts: { maxBytes: 16_777_216 },
-    admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry } }));
+    ...(automatic ? { runRuntime } : {}), admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry } }));
   const options = { env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') } }; const opened = await openConfiguredAttemptStore(project, options);
   await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } }); opened.store.close();
   const os = userInfo(); const principals = [{ issuer: hostname(), subject: String(os.uid) }];
   const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true) => writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
-    { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect'] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+    { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
     ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
     { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
     ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
     ...(Array.isArray(readOutput) ? [{ id: 'selected-output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: readOutput } }] : []),
   ] }), { mode: 0o600 });
   await policy(true);
+  if (automatic) await ensureConfiguredTerminalIdentity(project, 's', options);
   const graph = { schemaVersion: 2 as const, revision: 1, tasks: [{ id: 't', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] }],
     criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept configured process exits', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes } }] };
   if (twoTasks) graph.tasks.push({ id: 't2', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] });
@@ -80,7 +85,39 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
   if (observerFirst) await store.finishDispatch(claim, observed);
   await store.retainDispatchOutput(claim, receipt);
   if (!observerFirst) await store.finishDispatch(claim, result);
-  if (expiry) {
+  if (automatic) {
+    store.close();
+    const controller = new AbortController(), errors: string[] = [];
+    let turns = 0, launches = 0;
+    const loop = await prepareConfiguredRunRuntime(project, {
+      onRun() { turns++; }, onError(_query, error) { errors.push(error.code); },
+    }, async () => { launches++; throw new Error('Unexpected execution'); }, options);
+    const running = loop.run(controller.signal);
+    try {
+      // Hold back the second writer for more completed turns than the failure limit, independent of host speed.
+      await expect.poll(() => turns > (observerFirst ? runRuntime.maxConsecutiveFailures : 0) || errors.includes('RUN_PROGRESSION_PARKED'),
+        { timeout: hostBound(5000) }).toBe(true);
+      store = await reopen();
+      try {
+        const before = (await store.loadRun('s', 'r'))!;
+        if (observerFirst) {
+          expect.soft(before).toMatchObject({ revision: 2, state: { kind: 'running' }, progress: [{ phase: 'evaluating' }] });
+          expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+        } else expect(before.state).toMatchObject({ reason: 'worker-approval-expired' });
+        await store.finishDispatch(claim, observerFirst ? result : observed);
+        expect((await store.readDispatch(request))!.terminal).toEqual(result);
+        expect((await store.load('s', identity.attemptId))!.revision).toBe(1);
+        if (observerFirst) await expect.poll(async () => (await store.loadRun('s', 'r'))!.state.kind,
+          { timeout: hostBound(5000) }).toBe('parked');
+        const final = (await store.loadRun('s', 'r'))!;
+        expect.soft(errors).toEqual([]);
+        expect.soft(final).toMatchObject({ revision: 3, state: { kind: 'parked', reason: 'worker-approval-expired' },
+          progress: [{ phase: 'pending' }], workerApprovalWaits: [{ status: 'awaiting-decision' }] });
+        expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(true);
+        expect(launches).toBe(0);
+      } finally { store.close(); }
+    } finally { controller.abort(); await running; }
+  } else if (expiry) {
     const attempt = await store.load('s', identity.attemptId);
     store.close();
     // Reopen inside the race, with complete output already visible. The same command will be replayed after the second writer.
@@ -103,7 +140,7 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
     expect((await store.finishDispatch(claim, result)).terminal).toEqual(saved);
     await expect(store.finishDispatch(claim, { ...result, workerApprovalExpiry: { ...workerApprovalExpiry!, callId: 'different' } })).rejects.toThrow('DISPATCH_CONFLICT');
   }
-  store.close();
+  if (!automatic) store.close();
   const snapshot = async () => {
     const current = await openConfiguredAttemptStore(project, options);
     try { return { run: await current.store.loadRun('s', 'r'), receipt: await current.store.loadRunReceipt('s', command.commandId) }; }
@@ -334,6 +371,7 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
   it.each([[0, 'accepted', [0]], [7, 'failed', [0]], [7, 'accepted', [7]]] as const)(
     'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes) => {
     if (exitCode === 0) {
+      for (const observerFirst of [false, true]) await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, 'verified', observerFirst, true);
       for (const [expiry, observerFirst] of [['verified', false], ['verified', true], ['forged', false], ['forged', true], [undefined, false]] as const) {
         const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry, observerFirst);
         const evaluate = () => evaluateConfiguredTask(sample.project, sample.command, sample.options);

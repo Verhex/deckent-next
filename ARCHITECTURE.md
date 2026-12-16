@@ -216,6 +216,10 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
   While only the observer has reported the exit (`interrupted: null`), evaluation returns `TASK_EVALUATION_NOT_READY`
   without a decision or a park receipt, even if the output is already visible. The ledger checks this again at evaluation commit.
+  After checking evaluation and inspection authority, automatic progression defers that Attempt without counting a failure.
+  Each later turn reads the bound dispatch again, even at unchanged Run and Attempt revisions. Other evaluation failures retain
+  the configured failure threshold. A service restart can recover partial output but cannot reconstruct missing supervisor
+  details from the observation. Without those details the Task stays in `evaluating` and has no automatic evaluation deadline.
   Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
   `unresolved` recovery, dispatch custody and occupied slots: the persistent unknown hold and release decision remain with
@@ -259,7 +263,7 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   in the existing sealed audit transaction. Acceptance remains “accepted — model evidence unverified”. Token/workload
   assurance alone cannot prove a human; MCP exposes no decision operation. Trusted policy may fail unknown immediately,
   preserving its original unknown evidence; it cannot auto-accept. Rule A substitution and Codex/Cursor evidence stay unchanged.
-  Host-proven exited execution without ready output (including exit 137) parks visibly as `evaluation-not-ready`,
+  A confirmed supervisor exit without ready output (including exit 137) parks visibly as `evaluation-not-ready`,
   cannot be accepted without evidence, and fails at the deadline. Historical evaluated unknowns park on the first
   authorized maintenance turn without evidence-less re-evaluation. Maintenance reads and computes deadlines with Run inspect;
   only immediately before committing due Run/task expiry does it require Run cancel (the existing close authority).

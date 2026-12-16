@@ -19,7 +19,7 @@ export interface RunProgressionOperations {
   reserve(command: RunReservationCommand): Promise<'reserved' | 'waiting' | 'changed'>;
   canExecute?(identity: AttemptIdentity): Promise<boolean>;
   execute(identity: AttemptIdentity): Promise<void>;
-  evaluate(command: TaskEvaluationCommand): Promise<'recorded' | 'changed'>;
+  evaluate(command: TaskEvaluationCommand): Promise<'recorded' | 'changed' | 'waiting'>;
   evaluationRecorded(identity: AttemptIdentity, revision: number): Promise<boolean>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface RunProgressionRuntime { commandId(): string }
@@ -99,7 +99,7 @@ export class RunProgressionTurn {
         throwIfFailed();
         if (stops(run)) break;
         // One serial acceptance pass per completion; concurrently finishing workers may change revision.
-        // A typed changed outcome is deferred, never retried in a tight loop.
+        // Changed or waiting evaluations are deferred to a later pass, never retried in a tight loop.
         await this.evaluateReady(query, signal, read, run);
         run = await read(query);
         throwIfFailed();

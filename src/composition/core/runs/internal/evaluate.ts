@@ -1,6 +1,6 @@
 import { bindWorkerRestart } from './restart.js';
 import { prepareConfiguredEvaluationPatch } from '#composition/core/workspace-patch/index.js';
-import { inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { inspectProductDirectory, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { openLocalIntegrityAuthority, FileArtifactStore, inventoryReadsPerCall, classifyDockerTaskEffects } from '#adapters/index.js';
 import { createInstalledTerminalEvaluator } from '#capabilities/index.js';
 import { verifiedPrincipal, authenticate, describeTaskEvaluationReceipt, readAttemptHandoffEvents, TaskEvaluationApplication, taskEvaluationCommandSchema, DispatchPolicyAuthorization, RunPolicyAuthorization, type TaskEvaluationCommand, type HandoffStartRecord } from '#engine/index.js';
@@ -8,8 +8,11 @@ import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
+type EvaluationReply = Readonly<{ schemaVersion: 1; layout: ProductLayout; evaluation: ReturnType<typeof describeTaskEvaluationReceipt> }>;
 /** Installed implementation selection. The current registry cannot replace a Run's pinned definitions. */
-export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') {
+export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions, firstUse: FirstUse, mode: 'progression'): Promise<EvaluationReply | 'waiting'>;
+export function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options?: ConfigLoadOptions, firstUse?: FirstUse): Promise<EvaluationReply>;
+export async function evaluateConfiguredTask(projectRoot: string, input: TaskEvaluationCommand, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create', mode?: 'progression') {
   try {
     const command = taskEvaluationCommandSchema.parse(input);
     const context = await loadConfiguredScopeContext(projectRoot, command.identity.scopeId, options, 'write', undefined, undefined, firstUse);
@@ -23,7 +26,11 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
       .authorize('inspect', command.identity, principal);
     const store = await openConfiguredLedger({ config, path: () => path() }, { migration: 'forbid' });
     try {
-      if ((await store.loadBoundDispatch(command.identity))?.terminal?.workerApprovalExpiry)
+      const terminal = (await store.loadBoundDispatch(command.identity))?.terminal;
+      // Only the observer's exit is provisional. Recheck on the next authorized turn, even at the same revision.
+      // Other TASK_EVALUATION_NOT_READY refusals can indicate a real failure and must still reach the driver.
+      if (mode === 'progression' && terminal?.interrupted === null) return 'waiting';
+      if (terminal?.workerApprovalExpiry)
         bindWorkerRestart(store, context, await openLocalIntegrityAuthority(layout, config.approvals.keyFile));
       const artifacts = new FileArtifactStore({ root: await inspectProductDirectory(layout, 'artifacts'), maxBytes: config.artifacts.maxBytes });
       // One retained dispatch-output receipt is the supported producer contract, not a configurable task limit.
