@@ -1218,6 +1218,19 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   record must settle first, but it cannot name that earlier command: you must know its command id. *Impact:* a person cannot close
   an unresolved record yet. Closing
   it with a human declaration (with attached evidence, not counted as acceptance) is planned.
+- **HTTP 202 leaves the operation open until the service confirms application.** A job ETag does not prove a
+  record change. A service that returns 202 must expose `GET {base}/idempotency/{key}` for the received
+  `Idempotency-Key`. Enable `idempotencyLookup` on the target. Keep pending keys visible and return 404 only
+  for definite absence, because 404 permits a resend with the same key. Without lookup, even an applied write
+  cannot be confirmed. A later rejection has no terminal lookup result in this protocol. Without an `applied`
+  record for that key, the outcome stays `unknown` and blocks other writes to the record. Explain this limit
+  to each new ERP integration team before rollout.
+- **Upgrade check for published operations.** If an existing compensation definition declares a different
+  target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
+  Select a compensation definition with the same target kind before upgrading.
+- **Compensation requires the original service.** The catalog requires the same target kind. If its endpoint changes
+  or the original record lacks a binding, `EFFECT_TARGET_CHANGED` blocks a new or unfinished compensation. Check
+  the original service before resubmitting. Matching record ids and versions alone cannot identify the service.
 - **The approval card for an operation lists the input fields as sent, not the target's resulting record.** Each top-level
   field is one line (named by the catalog's optional `inputLabels`, credentials redacted, long inputs counted); the input digest
   stays on the first line. *Impact:* you see what is sent, not a computed before/after of the ERP record.

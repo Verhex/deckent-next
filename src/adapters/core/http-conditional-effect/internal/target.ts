@@ -77,6 +77,8 @@ export class HttpConditionalEffectTarget implements EffectTarget {
     // Any transport failure may have reached the service: the outcome is unknown, never assumed absent.
     try { response = await this.send('POST', url, headers, body); }
     catch (error) { throw new EffectTargetError('EFFECT_TARGET_UNKNOWN', { cause: error }); }
+    // A 202 can identify a queued job (even with an ETag). Only the key lookup can prove it was applied.
+    if (response.status === 202) throw new EffectTargetError('EFFECT_TARGET_UNKNOWN');
     if (response.status >= 200 && response.status < 300) return { version: this.version(response.headers) };
     if (response.status === 412) throw new EffectTargetError('EFFECT_TARGET_PRECONDITION');
     if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) throw new EffectTargetError('EFFECT_TARGET_REJECTED');

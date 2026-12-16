@@ -789,6 +789,14 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   before any send or lookup (operator recovery). A compare-and-swap loser of a concurrent identical replay reloads and
   returns the settled record. The HTTP target bounds the whole exchange, not only socket idleness. One target kind maps
   to one endpoint per installation (config rejects duplicate kinds), which is what makes kind+id busy scoping sound.
+  HTTP 202 acknowledges a queued request. Even with an ETag, it follows the uncertain-outcome path. Only an
+  `applied` record for the wire key proves completion. A pending key must remain visible to lookup because 404
+  declares absence and permits resubmission with the same key. An unsupported rejection reply leaves the effect open.
+  The unified catalog rejects a missing compensation with `OPERATION_COMPENSATION_UNKNOWN` and an existing
+  compensation on a different target kind with `OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`. Before target access, a new or open
+  compensation must reproduce the original binding using the stored original descriptor and the current endpoint
+  identity. A missing or mismatched binding stops it with `EFFECT_TARGET_CHANGED`. The compensation retains its own
+  descriptor, approval and binding.
 - **Batch G M5 foundations (batch G, landed in alpha.28):** (1) WorkClass registry `schemaVersion` 1|2 in
   `src/domain/core/run/internal/work-class.ts`: v1 stays readable; v2 adds `acceptanceProfile`, closed criterion and evidence type enums,
   weighted rubric and score ceilings, and merges over Core add-only with a composite revision. The enums are deliberately closed in code;

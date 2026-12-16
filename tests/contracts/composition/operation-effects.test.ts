@@ -1,7 +1,7 @@
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -43,12 +43,19 @@ async function fixture() {
   const command = (commandId: string, extra: Record<string, unknown> = {}) => ({ schemaVersion: 1 as const, commandId, scopeId: 's', operation: ref('post-order'),
     target: { kind: 'records', id: 'PO-1' }, idempotencyKey: `key-${commandId}`, input: { amount: 10 }, expectedVersion: server.etag(server.records.get('PO-1') ?? 0), ...extra });
   const execute = (input: ReturnType<typeof command>) => executeConfiguredOperation(project, input as never, options);
+  const redirect = async (baseUrl: string) => {
+    const path = join(project, '.deckent/config.json');
+    const config = JSON.parse(await readFile(path, 'utf8')) as { operations: { targets: { options: { kind: string; baseUrl: string } }[] } };
+    for (const entry of config.operations.targets) if (entry.options.kind === 'records') entry.options.baseUrl = baseUrl;
+    await writeFile(path, JSON.stringify(config)); clearConfigCache();
+  };
+  const ledger = productResourcePath(opened.layout, 'ledger');
   const state = (commandId: string) => {
-    const db = new DatabaseSync(productResourcePath(opened.layout, 'ledger'), { readOnly: true });
+    const db = new DatabaseSync(ledger, { readOnly: true });
     try { return db.prepare('SELECT state,sequence FROM effect_intents WHERE command_id=?').get(commandId); } finally { db.close(); }
   };
   server.records.set('PO-1', 1);
-  return { server, project, options, policy, command, execute, state, root, target };
+  return { server, project, options, policy, command, execute, state, root, target, redirect, ledger };
 }
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] settles a conditional write once, replays it, refuses stale and raced preconditions, and stops approval-gated operations before any effect', async () => {
@@ -199,6 +206,37 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   const writes = f.server.operations.length;
   await expect(f.execute(blindCommand as never)).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   expect(f.server.operations.length).toBe(writes); expect(f.state('blind')).toMatchObject({ state: 'unknown' });
+
+  // A 202 acknowledges a job, even with an ETag. Reopen the ledger in a separate process before the target finishes.
+  for (const [queue, outcome] of [['with-etag', 'reject'], ['without-etag', 'apply']] as const) {
+    const q = await fixture(), cmd = q.command('queued');
+    q.server.faults.queue = queue;
+    q.server.faults.lookupDown = 1;
+    const submit = () => q.execute(cmd).catch((error: { code: string }) => error.code);
+    const snapshot = () => ({ ledger: q.state('queued'), version: q.server.records.get('PO-1'), writes: q.server.operations.length, posts: q.server.requests.posts });
+    const pending = { ledger: { state: 'unknown', sequence: 1 }, version: 1, writes: 0, posts: 1 };
+    expect.soft({ result: await submit(), ...snapshot() }, queue).toEqual({ result: 'EFFECT_OUTCOME_UNKNOWN', ...pending });
+    const input = join(q.root, 'queued.json'); await writeFile(input, JSON.stringify(cmd));
+    await expect(exec(process.execPath, [resolve('dist/composition/core/cli/internal/entry.js'), 'operation', 'execute', '--input', input, '--json'],
+      { cwd: q.project, env: { ...process.env, ...q.options.env } })).rejects.toMatchObject({ stderr: expect.stringContaining('EFFECT_OUTCOME_UNKNOWN') });
+    expect.soft(snapshot()).toEqual(pending);
+    expect(q.server.requests.lookups).toBe(2);
+    const inspect = async () => (await inspectConfiguredOperation(q.project, { scopeId: 's', commandId: cmd.commandId }, q.options)).record;
+    expect(await inspect()).toMatchObject({ state: 'unknown', evidence: null });
+    q.server.finishQueued(outcome);
+    if (outcome === 'reject') {
+      // A negative job reply is not an applied idempotency record. The contract has no terminal negative lookup.
+      expect.soft({ result: await submit(), ...snapshot() }).toEqual({ result: 'EFFECT_OUTCOME_UNKNOWN', ...pending });
+      expect(await inspect()).toMatchObject({ state: 'unknown', evidence: null });
+      await expect.soft(q.execute(q.command('blocked'))).rejects.toMatchObject({ code: 'EFFECT_TARGET_BUSY' });
+    } else {
+      const result = await submit();
+      expect.soft(result).toMatchObject({ status: 'settled', version: '"v2"', sequence: 1 });
+      expect(await submit()).toEqual(result);
+      expect(await inspect()).toMatchObject({ state: 'settled', evidence: { kind: 'idempotency-record', version: '"v2"' } });
+      expect(snapshot()).toEqual({ ledger: { state: 'settled', sequence: 1 }, version: 2, writes: 1, posts: 1 });
+    }
+  }
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] compensates a settled operation with its catalog compensation as a new operation, through SDK and the product CLI', async () => {
@@ -208,6 +246,17 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await expect(compensateConfiguredOperation(f.project, { ...compensation, operation: ref('post-order') } as never, f.options)).rejects.toMatchObject({ code: 'EFFECT_NOT_COMPENSABLE' });
   await expect(compensateConfiguredOperation(f.project, { ...compensation, commandId: 'cancel-missing', compensates: 'missing' } as never, f.options)).rejects.toMatchObject({ code: 'EFFECT_NOT_COMPENSABLE' });
   await expect(executeConfiguredOperation(f.project, compensation as never, f.options)).rejects.toMatchObject({ code: 'EFFECT_INVALID' });
+  // Identical logical address and version on a different service must not authorize even a precondition read there.
+  const other = await conditionalRecordServer(); cleanup.push(other.close);
+  other.records.set('PO-1', 2);
+  await f.redirect(other.baseUrl);
+  const moved = await compensateConfiguredOperation(f.project, compensation as never, f.options).catch((error: { code: string }) => error.code);
+  expect({ moved, record: f.state('cancel'), version: other.records.get('PO-1'), requests: other.requests, writes: other.operations.length })
+    .toEqual({ moved: 'EFFECT_TARGET_CHANGED', record: undefined, version: 2, requests: { posts: 0, observations: 0, lookups: 0 }, writes: 0 });
+  await f.redirect(f.server.baseUrl);
+  await expect(compensateConfiguredOperation(f.project, { ...compensation, expectedVersion: '"v1"' } as never, f.options))
+    .rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+  expect(f.state('cancel')).toBeUndefined();
   const input = join(f.root, 'cancel.json'); await writeFile(input, JSON.stringify(compensation));
   const cli = JSON.parse((await exec(process.execPath, [resolve('dist/composition/core/cli/internal/entry.js'), 'operation', 'compensate', '--input', input, '--json'],
     { cwd: f.project, env: { ...process.env, ...f.options.env } })).stdout);
@@ -220,6 +269,20 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   const inspected = JSON.parse((await exec(process.execPath, [resolve('dist/composition/core/cli/internal/entry.js'), 'operation', 'inspect', '--scope', 's', '--command-id', 'cancel', '--json'],
     { cwd: f.project, env: { ...process.env, ...f.options.env } })).stdout);
   expect(inspected.record).toMatchObject({ state: 'settled', intent: { command: { compensates: 'post' } } });
+
+  // Simulate an older open compensation whose own binding is intact but whose original predates pinned endpoints.
+  const old = await fixture();
+  await old.execute(old.command('post'));
+  old.server.faults.dropAfterWrite = 1; old.server.faults.lookupDown = 1;
+  const undo = () => compensateConfiguredOperation(old.project, compensation as never, old.options);
+  await expect(undo()).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  const db = new DatabaseSync(old.ledger);
+  try { expect(db.prepare("UPDATE effect_intents SET record=json_remove(record,'$.intent.targetBinding') WHERE command_id='post'").run().changes).toBe(1); }
+  finally { db.close(); }
+  const before = { ...old.server.requests };
+  await expect(undo()).rejects.toMatchObject({ code: 'EFFECT_TARGET_CHANGED' });
+  expect(old.server.requests).toEqual(before);
+  expect(old.state('cancel')).toEqual({ state: 'unknown', sequence: 2 });
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] namespaces target keys, never resumes against a changed endpoint and lets a losing concurrent replay return the settled outcome (Astra 2041)', async () => {
@@ -242,10 +305,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   f.server.faults.dropAfterWrite = 1; f.server.faults.lookupDown = 1;
   await expect(f.execute(f.command('moved'))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   const other = await conditionalRecordServer(); cleanup.push(other.close);
-  const configPath = join(f.project, '.deckent/config.json');
-  const config = JSON.parse(await (await import('node:fs/promises')).readFile(configPath, 'utf8')) as { operations: { targets: { options: { kind: string; baseUrl: string } }[] } };
-  for (const target of config.operations.targets) if (target.options.kind === 'records') target.options.baseUrl = other.baseUrl;
-  await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
+  await f.redirect(other.baseUrl);
   await expect(f.execute(f.command('moved', { expectedVersion: '"v3"' }))).rejects.toMatchObject({ code: 'EFFECT_TARGET_CHANGED' });
   expect(other.operations).toHaveLength(0); expect(f.state('moved')).toMatchObject({ state: 'unknown' });
 });

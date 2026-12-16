@@ -692,6 +692,7 @@
   "error.EFFECT_NOT_COMPENSABLE": "The referenced operation is not settled, has no compensation in the catalog, or the compensation does not match it.",
   "error.EFFECT_REJECTED": "The target refused the operation before any effect.",
   "error.EFFECT_TARGET_CHANGED": "The operation's descriptor or target endpoint changed since this effect was recorded (or the record predates pinned targets). Nothing was sent; recover the recorded effect against its original target before retrying.",
+  "error.OPERATION_COMPENSATION_TARGET_KIND_MISMATCH": "The catalog rejected the existing compensation definition because its target kind differs from the original operation's. Choose a compensation with the same target kind.",
   "error.OPERATION_SURFACE_RESTRICTED": "This operation changes who may do what, so general operation paths (deckent operation, SDK, MCP) cannot run it. Nothing was asked, recorded or changed. Use the policy administration surface instead.",
   "error.APPROVAL_SURFACE_RESTRICTED": "This approval changes who may do what. It can only be decided on the policy administration surface, not here.",
   "error.APPROVAL_ATTENDED_REQUIRED": "MCP can deny an approval but never allow it. Allow it on the deckent terminal card (/approvals in the terminal of the turn that asked).",

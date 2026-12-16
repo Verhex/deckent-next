@@ -692,6 +692,7 @@
   "error.EFFECT_NOT_COMPENSABLE": "Referans verilen operasyon sonuçlanmamış, katalogda telafisi yok ya da telafi onunla eşleşmiyor.",
   "error.EFFECT_REJECTED": "Hedef operasyonu herhangi bir etkiden önce reddetti.",
   "error.EFFECT_TARGET_CHANGED": "Bu etki kaydedildikten sonra operasyonun tanımı veya hedef ucu değişti (ya da kayıt sabitlenmiş hedeflerden önce). Hiçbir şey gönderilmedi; yeniden denemeden önce kayıtlı etkiyi özgün hedefinde uzlaştırın.",
+  "error.OPERATION_COMPENSATION_TARGET_KIND_MISMATCH": "Katalog mevcut telafi tanımını hedef türü farklı olduğu için reddetti. İlk işlemle aynı hedef türüne sahip bir telafi seçin.",
   "error.OPERATION_SURFACE_RESTRICTED": "Bu operasyon kimin ne yapabileceğini değiştirir; genel operasyon yolları (deckent operation, SDK, MCP) onu çalıştıramaz. Hiçbir şey sorulmadı, kaydedilmedi ya da değiştirilmedi. Bunun yerine politika yönetim yüzeyini kullanın.",
   "error.APPROVAL_SURFACE_RESTRICTED": "Bu onay kimin neyi yapabileceğini değiştiriyor. Yalnız yetki yönetimi yüzeyinde karar verilebilir, burada verilemez.",
   "error.APPROVAL_ATTENDED_REQUIRED": "MCP bir onayı reddedebilir ama hiçbir zaman izin veremez. İzni deckent terminal kartında verin (/approvals, talebi açan turun terminalinde).",
