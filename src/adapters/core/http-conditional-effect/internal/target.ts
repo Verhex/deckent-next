@@ -39,13 +39,15 @@ export class HttpConditionalEffectTarget implements EffectTarget {
       let settled = false;
       const finish = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(deadline); fn(); } };
       const req = send(url, { method, headers: { accept: 'application/json', ...headers }, timeout: this.options.timeoutMs }, response => {
+        response.on('error', error => finish(() => reject(error)));
+        // A 202 is decided by its status line: a cut, endless or oversized body never turns the pending job into a transport failure.
+        if (response.statusCode === 202) { finish(() => resolve({ status: 202, headers: response.headers, body: Buffer.alloc(0) })); response.destroy(); return; }
         const chunks: Buffer[] = []; let received = 0;
         response.on('data', (chunk: Buffer) => {
           received += chunk.length;
           if (received > this.options.responseMaxBytes) { response.destroy(); finish(() => reject(new Error('EFFECT_TARGET_RESPONSE_TOO_LARGE'))); return; }
           chunks.push(chunk);
         });
-        response.on('error', error => finish(() => reject(error)));
         response.on('end', () => finish(() => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) })));
       });
       req.on('timeout', () => { req.destroy(); finish(() => reject(new Error('EFFECT_TARGET_TIMEOUT'))); });
@@ -89,7 +91,10 @@ export class HttpConditionalEffectTarget implements EffectTarget {
     const response = await this.send('GET', this.url(`idempotency/${encodeURIComponent(idempotencyKey)}`), {});
     if (response.status === 404) return { status: 'absent' as const };
     if (response.status !== 200) return null;
-    const parsed = z.strictObject({ status: z.literal('applied'), version: persistedString(z.string().min(1).max(256)).nullable() }).safeParse(JSON.parse(response.body.toString('utf8')));
+    // An unparsable reply is inconclusive like any other non-applied one; only a complete 404 is absence.
+    let body: unknown;
+    try { body = JSON.parse(response.body.toString('utf8')); } catch { return null; }
+    const parsed = z.strictObject({ status: z.literal('applied'), version: persistedString(z.string().min(1).max(256)).nullable() }).safeParse(body);
     return parsed.success ? { status: 'applied' as const, version: parsed.data.version } : null;
   }
 }
