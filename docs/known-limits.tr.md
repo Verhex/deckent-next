@@ -1417,6 +1417,9 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   bir araç çağrısı bittikten sonra tur iptal edilirse (bağlantı kopması, açık iptal, kapanış) çağrı yine `cancelled` bildirilir;
   iptalle durdurulan bir yazma kümesi kısmen uygulanmış kalabilir. Sonuç metni yazılanları listeler. *Yol:* iptal görünen bir
   adımı yeniden çalıştırmadan önce sonuç metnine ve hedeflediği dosya/kayıtlara bakın; hiçbir şey olmadığını varsaymayın.
+- **Yedek izinleri tüm kurulumu kapsar.** Oluşturma, doğrulama ve geri yükleme için ayrı ayrı tüm kapsamları içeren izin gerekir.
+  Tek kapsama verilen iznin önce gelmesi, tüm kapsamları içeren izni geçersiz kılmaz.
+  Bir kapsamdaki ret veya onay şartı, başka kapsamdan başlatılsa da ilgili işlemi engeller. Yedekleme işlemi onay toplayamaz.
 - **Yedek kümeleri tamamen şifreli değildir.** Kümenin içindeki yalnız yetki anahtarı parolanızla şifrelenir; defter ve durum
   arşivi düz dosyadır. *Yol:* kümeleri şifreli depolamada saklayın, parolayı ayrı tutun.
 - **Geri yükleme yedek zamanlamasını kapatır** ve sağlayıcı anahtarları ile yedek parolası kümede değildir. *Yol:* geri
@@ -1646,6 +1649,12 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   zinciri güncellemelerinin `workspaces/toolchains` altına yazdığı dosyalar üyedir; oradaki diğer dosyalar kalır ve listelenir.
   `deckent backup restore --set <path>` dosyaları ve köprü satırını geri getirir. Başka içerikle yeniden var olan bir dosyanın
   üzerine ya da bir bağlantı üzerinden asla yazmaz: böyle bir dosya korunur ve adıyla söylenir.
+  Kümenin yanındaki `.archive` ve `.archive.json` dosyalarını birlikte saklayın ve özgün proje klasörüne dönün. Gerekli bir
+  dosya eksikse veya hedef farklıysa geri yükleme dosyaları yayımlamadan durur. Eski sürümler yeni kapsam işaretini taşıyan
+  kümeleri okuyamaz. İşaretsiz eski kümelerde her iki yan dosya da kayıpsa eksiklik ancak eşleşen bekleyen kaldırma kaydından
+  anlaşılabilir. Yayım yarıda kalırsa geri yükleme tamamlanana kadar kurulum kapalı kalır.
+  İşaretli kümelerde `deckent backup verify` iki yan dosyayı ve içeriklerini geri yükleme yapmadan denetler.
+  Kaldırma makbuzu arşivlendikten sonra kesinti olursa aynı hesap, küme yolu ve proje klasörüyle geri yüklemeyi yeniden deneyin.
   *Yol:* listelenen dosyaları inceleyin; korunan dosyayı kenara alıp aynı geri yüklemeyi yeniden çalıştırın.
 - **Force ve servis sınırlıdır.** `--force` kişinin kendi yetkisiyle işleri iptal eder, onayları reddeder ve kuyruktaki teslimleri
   geri çeker. Her adımın sahip kararı (işler, onaylar, her teslim, silmeler ve onayları) karttan önce ve hiçbir şey yazmadan alınır:

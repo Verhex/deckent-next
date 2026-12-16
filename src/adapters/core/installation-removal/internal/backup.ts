@@ -37,7 +37,7 @@ interface UninstallSetMembers { readonly config: ResolvedConfig; readonly plan: 
 export async function archiveUninstallMembers(verified: VerifiedBackup, input: UninstallSetMembers, passphrase: string) {
   const { config, plan } = input, layout = config.productLayout;
   // Only the members of the data resource this plan removes; archived files bind to the archive, the authority set to the semantic set.
-  const removing = new Set(plan.items.filter(item => item.action === 'remove').map(item => item.resourceId)), own = input.members.filter(member => removing.has(member.target ?? 'global-data'));
+  const own = input.members;
   const tracked = await configuredTracking(config); // B2: a member the project's VCS tracks now (git add after the card) is never deleted
   if (own.some(member => tracked(member.path))) unbound();
   const archived = own.some(member => member.archived) ? await createUninstallArchive(verified, uninstallArchiveRoots(config.projectRoot, dirname(input.globalPath), input.env), own.filter(member => member.archived),

@@ -1311,7 +1311,7 @@
   "cli.input.subject.hub": "Hub isteği",
   "approval.operation.moreFields": "… {count} girdi alanı daha burada gösterilmiyor; hepsi komut dosyasında (özeti üstteki satırda).",
   "error.UNINSTALL_BACKUP_DENIED": "Veri silmek için önce doğrulanmış bir yedek gerekir ve politika yedek oluşturmanıza ya da doğrulamanıza izin vermiyor ({owner}). Hiçbir şey değiştirilmedi. Kurulum yöneticisinden yedek izni isteyin ya da deckent'i kaldırıp verilerinizi tutmayı seçin.",
-  "error.UNINSTALL_RESTORE_KEPT": "Geri kalan her şey geri yüklendi. Şu dosyalar olduğu gibi bırakıldı, çünkü başka içerikle yeniden var ya da güvenle okunamıyor: {paths}. Bunları kontrol edin; üzerlerine hiçbir şey yazılmadı.",
+  "error.UNINSTALL_RESTORE_KEPT": "Geri yükleme tamamlanmadı. Şu dosyalar farklı içerik taşıdığı veya güvenle okunamadığı için korundu: {paths}. Bunları inceleyin, çakışanları kenara alın ve aynı geri yüklemeyi yeniden çalıştırın.",
   "error.UNINSTALL_ARCHIVE_INVALID": "Yedek kümesinin yanındaki arşiv bu kaldırma işleminin kaydettiği arşiv değil ya da bu parolayla çözülüp doğrulanamıyor. Başka hiçbir şey silinmedi. Yedek kümesini saklayın ve kurulum yöneticisinden kontrol etmesini isteyin.",
   "error.UNINSTALL_ARCHIVE_CHANGED": "Bu kaldırma işleminin silmeden önce arşivlediği bir dosya, yedeği yazılırken değişti. Hiçbir şey silinmedi. Aynı seçimle deckent uninstall --dry-run çalıştırıp planı yeniden görün, sonra işlemi tekrar çalıştırın.",
   "error.UNINSTALL_FLAG_MOVED": "{flag} artık {to}. Önizlemek için: deckent uninstall {to} --dry-run",

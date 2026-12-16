@@ -1,6 +1,6 @@
 import { BeuserTransferError, assertUnsealedInstallation } from '#engine/core/beuser-realm/index.js';
 import { randomUUID } from 'node:crypto';
-import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, evaluatePolicy, principalGrants, resolvePolicyBindings, type AuditEvent } from '#domain/index.js';
+import { asPolicy, AUDIT_EVENT_SCHEMA_VERSION, evaluatePolicy, resolvePolicyBindings, type AuditEvent } from '#domain/index.js';
 import { ErrorRegistry, DeckentError, sha256 } from '#platform/index.js';
 import { policyVerdictRefusal } from '#engine/core/policy/index.js';
 import { backupCommandSchema, type BackupAuthority, type BackupAudit, type BackupAuthorization, type BackupStoragePort } from './contract.js';
@@ -21,8 +21,9 @@ export class BackupApplication {
         decision: { effect: decision.effect, ruleId: decision.ruleId } },
     });
     if (decision.effect !== 'allow') {
-      await this.audit(event('refused', 'BACKUP_POLICY_DENIED'), this.authority.integrity);
-      throw ErrorRegistry.createError(policyVerdictRefusal(decision.effect, { deny: 'BACKUP_POLICY_DENIED' }) ?? 'BACKUP_POLICY_DENIED');
+      const code = policyVerdictRefusal(decision.effect, { deny: 'BACKUP_POLICY_DENIED' }) ?? 'BACKUP_POLICY_DENIED';
+      await this.audit(event('refused', code), this.authority.integrity);
+      throw ErrorRegistry.createError(code);
     }
     await this.audit(event('intent', null), this.authority.integrity);
     let applied = false;
@@ -38,8 +39,8 @@ export class BackupApplication {
       return result;
     } catch (error) {
       // The original failure travels only as the error's cause for diagnosis; the message, code and audit stay the registered BACKUP_IO.
-      const failure = error instanceof BeuserTransferError || error instanceof DeckentError && error.code.startsWith('BACKUP_') ? error : ErrorRegistry.createError('BACKUP_IO', { cause: error });
-      await this.audit(event(applied || failure.code === 'BACKUP_RESTORE_INCOMPLETE' ? 'uncertain' : 'failed', failure.code), this.authority.integrity);
+      const failure = error instanceof BeuserTransferError || error instanceof DeckentError && (error.code.startsWith('BACKUP_') || error.code === 'UNINSTALL_RESTORE_KEPT') ? error : ErrorRegistry.createError('BACKUP_IO', { cause: error });
+      await this.audit(event(applied || failure.code === 'BACKUP_RESTORE_INCOMPLETE' || failure.code === 'UNINSTALL_RESTORE_KEPT' ? 'uncertain' : 'failed', failure.code), this.authority.integrity);
       throw failure;
     }
   }
@@ -50,10 +51,8 @@ export function policyBackupAuthorization(input: unknown): import('./contract.js
   const document = asPolicy(input);
   return async (request, authority) => {
     const decision = evaluatePolicy(document, { principal: authority.principal, scopeId: request.scopeId, action: request.action,
-      resource: { kind: 'backup', id: authority.installationId } });
-    const grant = principalGrants(document, authority.principal).find(rule => rule.id === decision.ruleId);
-    return { policyRevision: decision.revision, effect: decision.decision === 'allow' && grant?.scopes !== 'all' ? 'deny' : decision.decision,
-      ruleId: decision.ruleId ?? null };
+      resource: { kind: 'backup', id: authority.installationId } }, 'installation');
+    return { policyRevision: decision.revision, effect: decision.decision, ruleId: decision.ruleId ?? null };
   };
 }
 

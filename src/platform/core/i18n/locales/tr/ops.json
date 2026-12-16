@@ -562,5 +562,5 @@
   "models.spending.period.legacy": "Önceki sınır bu sıfırlamaya kadar korunur; harcama geçmişi ve tutulan tutarlar saklanır.",
   "models.spending.period.pending": "Önceki sınır: aylık geçiş kayıt yükseltmesini bekliyor; kullanım silinmedi.",
   "models.spending.period.calendar": "Bütçe dönemi: {months} takvim ayı (kurulumun yerel saati). Sonraki sıfırlama: {date} ({zone}).",
-  "error.BACKUP_COVERAGE_INCOMPLETE": "Doğrulanmış yedek kaldırılacak bütün kaynakları kapsamıyor. Korunan oturumları saklayın veya mevcut çıkış/iptal yolunu kullanın. Hiçbir veri silinmedi."
+  "error.BACKUP_COVERAGE_INCOMPLETE": "Yedek bu işlemi kapsamıyor. Geri yüklemede özgün proje klasörünü kullanın ve kümeyi yanındaki .archive ve .archive.json dosyalarıyla birlikte saklayın. Kaldırmada korunan oturumları saklayın veya mevcut çıkış ya da iptal yolunu kullanın. Hiçbir veri silinmedi."
 }

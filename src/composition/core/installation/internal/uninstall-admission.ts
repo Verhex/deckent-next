@@ -54,8 +54,10 @@ export async function withUninstallAdmission<T>(config: ResolvedConfig, plan: Un
       let passphrase = '', backup = plan.backup;
       const close = () => { if (!authorityClosed) { audit?.close(); audit = undefined; approvals.close(); authorityClosed = true; } };
       // KG11 F3: each set is created and verified by the governed backup application, under the policy loaded now; the adapter only binds members.
-      const globalPath = await resolveGlobalConfigReadPath(options.env, options.platform), contents = { config, plan, approved, members: current.portable, globalPath, env: options.env };
-      const backupSet = async (set: string, actor: VerifiedPrincipal) => ({ set, scopeId, policy: await policy.load(), authority: { principal: actor, installationId: plan.installation.id, integrity }, passphrase, globalPath });
+      const removing = new Set(plan.items.filter(item => item.action === 'remove').map(item => item.resourceId));
+      const members = current.portable.filter(member => removing.has(member.target ?? 'global-data'));
+      const globalPath = await resolveGlobalConfigReadPath(options.env, options.platform), contents = { config, plan, approved, members, globalPath, env: options.env };
+      const backupSet = async (set: string, actor: VerifiedPrincipal) => ({ set, scopeId, policy: await policy.load(), authority: { principal: actor, installationId: plan.installation.id, integrity }, passphrase, globalPath, coverageRequired: members.some(member => member.archived) });
       current.dataTarget.prepare(async () => { close();
         const set = uninstallBackupSet(plan, 'final'), actor = { ...principal, scopeIds: affected };
         const snapshot = await withVerifiedUninstallSet(config, await backupSet(set, actor), verified => bindFinalSnapshot(verified, contents, passphrase, actor)); backup = { ...plan.backup, destination: set }; return snapshot;
