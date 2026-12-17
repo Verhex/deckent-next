@@ -7,6 +7,7 @@
   "cli.identity.basis.macos-plain": "Dayanak: macOS sade proje istisnası.",
   "cli.identity.attachmentsUnreconciled": "Proje bağlantı kayıtları uzlaştırılmadı. Uzlaştırmak için deckent terminal attach --relocate çalıştırın.",
   "cli.identity.resolved": "{choice}\nÖnceki installationId: {previous}\nGüncel installationId: {current}",
+  "cli.identity.catalog": "Koruma yalnız özgün kurulumun yerine geçmek içindir; paralel kurulum yeni kimlik ister. Bekleyen dış yazıları önce özgün kurulumda mutabık kılın. Bu değişiklikten önce verilen onaylar yeni dış işlemleri kabul ettirmez: yeni karar gerekir.",
   "cli.init.previewOnly": "Yalnız önizleme: paket/imaj güveni ve kullanılabilirliği doğrulanmadı; hiçbir şey kurulmadı.",
   "cli.init.evidenceOnly": "Yazmasız gözlem: paket dosyaları ve yerel imaj varlığı ölçüldü; operatör onayı, yayıncı doğrulaması veya kurulum yapılmadı.",
   "cli.init.applied": "Kurulum sonucu (açık yerel güven; yayıncı doğrulaması mevcut değil):",

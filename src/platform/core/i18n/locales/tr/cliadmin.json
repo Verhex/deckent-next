@@ -98,6 +98,7 @@
   "cli.backup.done.create": "Yedek oluşturuldu: {set} ({files} dosya, {made}).",
   "cli.backup.done.verify": "Yedek doğrulandı: {set} özgün ({files} dosya, oluşturma {made}).",
   "cli.backup.done.restore": "Yedek geri yüklendi: {set} (oluşturma {made}).",
+  "cli.backup.done.catalog": "Geri yüklenen veri artık incelenebilir. Yapılandırılmış dış işlemler yalnız bu set özgün proje kimliğini defteriyle birlikte içeriyorsa sürer; aksi halde durur. Kurulum kimliğini korumak yalnız özgün kurulumun yerine geçmek içindir: paralel bir kurulum yeni kimlik ister ve bekleyen yazılar, ikisinden biri yeniden yazmadan önce özgün kurulumda mutabık kılınmalıdır.",
   "cli.backup.restore.incomplete": "Yedeği geri yükleme tamamlanmadı. Aynı `deckent backup restore` komutunu aynı yedek kümesi ve hedefle yeniden çalıştırın. İşlem hâlâ duruyorsa kurulum yöneticisinden yardım isteyin.",
   "cli.backup.done.preserved": "Değiştirilen dosyalar yanlarında saklandı: {paths}",
   "error.BACKUP_SET_REQUIRED": "{action} işlemi kurtarma setini ister: --set <yol> ekleyin. Varsayılan klasördeki setler: {sets}. Listelemek için: deckent backup",

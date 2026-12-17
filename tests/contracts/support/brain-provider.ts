@@ -9,7 +9,7 @@ import { readLocalOsIdentity, openSqliteModelActivationStore } from '#adapters/i
 import { bindCapacityResource, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { headlessCapacityBinding } from '#adapters/core/sqlite-model-invocation/index.js';
 import { ModelActivationApplication, ModelBindingApplication, modelInvocationTargetId, createModelInvocationResponseEvidence } from '#engine/index.js';
-import { openConfiguredAttemptStore } from './configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from './configured-open.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { clearConfigCache, resolveGlobalConfigReadPath } from '#platform/index.js';
 import { applyModelCatalog } from '../../../src/index.js';
@@ -131,6 +131,7 @@ export async function brainProviderFixture(options: { standing?: boolean; budget
   if (options.headless) {
     // Trusted fixture setup mirrors the source identities sealed by witnessed models connect; no production authority is bypassed.
     const scoped = await vi.importActual<typeof import('#composition/core/scoped-request/index.js')>('#composition/core/scoped-request/index.js');
+    await publishConfiguredIdentities(project, loadOptions); // KC-R4: the fresh install's identities (install provenance, catalog pin)
     const context = await scoped.loadConfiguredScopeContext(project, 's', loadOptions, 'write');
     if (!context.installationId) throw new Error('FIXTURE_INSTALLATION_MISSING');
     Object.assign(profile.adapter.definition, { sourceBinding: { schemaVersion: 1, installationId: context.installationId,

@@ -33,6 +33,7 @@ function renderResult(data: BackupResult, locale: Locale): string {
   const set = terminalSafeText(data.set), made = formatClock(Date.parse(data.createdAt), locale);
   const lines = [data.action === 'create' ? t('cli.backup.done.create', { set, files: data.files, made }, locale)
     : data.action === 'verify' ? t('cli.backup.done.verify', { set, files: data.files, made }, locale) : t('cli.backup.done.restore', { set, made }, locale)];
+  if (data.action === 'restore') lines.push(t('cli.backup.done.catalog', {}, locale)); // KC-R4: every restore, same root too
   if (data.relocation?.required) lines.push(t('cli.backup.relocated', { target: terminalSafeText(data.relocation.target) }, locale));
   if (data.globalConfig?.added.length) lines.push(t('cli.backup.globalAdded', { path: terminalSafeText(data.globalConfig.path), sections: data.globalConfig.added.join(', ') }, locale));
   if (data.globalConfig?.kept.length) lines.push(t('cli.backup.globalKept', { path: terminalSafeText(data.globalConfig.path), sections: data.globalConfig.kept.join(', ') }, locale));

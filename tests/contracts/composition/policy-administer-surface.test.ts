@@ -3,7 +3,7 @@ import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { main as cli } from '#surfaces/core/cli/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION } from '#domain/index.js';
@@ -21,7 +21,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   const dir = join(root, 'project'); await mkdir(join(dir, '.deckent'), { recursive: true, mode: 0o700 });
   const options = { env: { HOME: join(root, 'home') } };
   await writeFile(join(dir, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') } }));
-  const opened = await openConfiguredAttemptStore(dir, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(dir, options); await publishConfiguredIdentities(dir, options); // KC-R4: an initialized installation opened.store.close();
   const policyPath = productResourcePath(opened.layout, 'policy');
   await writeFile(policyPath, JSON.stringify({ schemaVersion: 1, revision: 'all-ops', restrictions: [], grants: [
     { id: 'ops', effect: 'allow', actions: 'all', scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'operation', ids: 'all' } }] }), { mode: 0o600 });

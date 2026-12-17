@@ -1215,6 +1215,22 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   cannot be confirmed. A later rejection has no terminal lookup result in this protocol. Without an `applied`
   record for that key, the outcome stays `unknown` and blocks other writes to the record. Explain this limit
   to each new ERP integration team before rollout.
+- **No staged rollout to a customer target that returns HTTP 202 before M4 (owner, 2026-12-17).** Until the M4
+  external evidence work lands, keep 202-returning customer services in test environments only.
+- **Each installation and project has its own external effect keys (beta.2.3).** A new configured operation sends a key
+  derived from the installation ID, the project ID, the scope, the target, the operation and the caller key. Two
+  installations or two projects that reuse a scope name and caller key on the same record service no longer settle each
+  other's writes. An effect recorded before beta.2.3 keeps its stored key for lookup, settlement and any ordinary resend;
+  upgrading sends nothing. A deliberate cross-installation deduplication rule must live in the business service.
+  *Upgrade costs:* an approval that was decided but not yet used before the upgrade needs a fresh decision, because the
+  approval now also binds the installation, the project and the exact key. A configured write needs both identities: a
+  fresh `deckent init` in an empty folder creates and pins them, and an upgraded setup that already holds both is
+  enrolled on its first permitted write. A project identity that was published outside a verified fresh
+  installation (for example by a service start), restored from a set that did not hold it, or replaced, stops configured
+  writes with `PROJECT_IDENTITY_UNAVAILABLE`; inspection and other work continue. Recover with a verified complete set
+  that holds the original project and ledger, restored into an empty folder with the earlier writer retired. Never use
+  `deckent init identity --new` to rebuild a project. Quiesce older writers before the upgrade: an older binary creates
+  old keys for new work and lacks the new checks.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
   Select a compensation definition with the same target kind before upgrading.
@@ -1353,6 +1369,12 @@ in the policy file, as in every other audit record; do not put private text in r
 
 ## Recovery and upgrades
 
+- **A restore that cannot prove the project recovers data only (beta.2.3).** A set taken before the project identity
+  existed restores into an empty target, but configured external writes stay stopped there, also after restarts and new
+  backups. A set never replaces a target that holds another project, even with the same installation ID and a confirmed
+  target (`BACKUP_TARGET_IDENTITY_MISMATCH`); choose a separate empty target. Keeping the installation ID is for replacing
+  the original only: a parallel copy needs `deckent init identity --new`, and inherited open work must be reconciled on
+  the original first. Two byte-identical copies remain indistinguishable (decision 78): never run both.
 - **Before switching from beta.2.1 to beta.2, withdraw reusable package allowances while on beta.2.1.**
   From each affected project with the approved work target and profile selected, run these commands with
   the affected scope and task kind. Complete the withdrawal card and repeat for each allowance.

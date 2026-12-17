@@ -5,7 +5,7 @@ import { EffectApplication, OperationApprovalBroker, OperationPolicyAuthorizatio
 import { PRINCIPAL_EFFECT_PRODUCER, effectCommandSchema, type EffectCommand, type OperationDescriptor } from '#domain/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { openConfiguredLedger, loadConfiguredPeerScopeContext, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { catalogWriteFailure, openConfiguredLedger, loadConfiguredPeerScopeContext, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 /** Query ('read') or command ('write') admission of the scope; stated by every entry below (Astra 2126 R1). */
 type ScopeAccess = Parameters<typeof loadConfiguredScopeContext>[3];
 /** Optional wait for a pending operation approval (SDK/terminal): the core never blocks; the wait polls the stored request and, on
@@ -20,10 +20,13 @@ type Wait = (scopeId: string, approvalId: string, wait: NonNullable<OperationSub
  * A required approval goes through the operation approval broker (C12 G2): the first submission opens the request and reports it as
  * pending; the same command resubmitted after an `allow` applies the effect and consumes the approval. */
 async function withEffects<T>(root: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess,
-  use: (application: EffectApplication, wait: Wait) => Promise<T>, peer?: LocalPeerIdentity): Promise<T> {
+  use: (application: EffectApplication, wait: Wait, revalidate: () => Promise<void>) => Promise<T>, peer?: LocalPeerIdentity): Promise<T> {
   try {
-    const { config, layout, principal, path } = peer ? await loadConfiguredPeerScopeContext(root, scopeId, options, peer, access)
-      : await loadConfiguredScopeContext(root, scopeId, options, access);
+    // KC-R4: a write creates no identity (`firstUse: 'require'`) and checks the project's catalog eligibility before any approval or target I/O.
+    const firstUse = access === 'write' ? 'require' : 'create';
+    const context = peer ? await loadConfiguredPeerScopeContext(root, scopeId, options, peer, access, firstUse)
+      : await loadConfiguredScopeContext(root, scopeId, options, access, undefined, undefined, firstUse);
+    const { config, layout, principal, path, installationId, projectId } = context, enroll = access === 'write' ? await context.catalogGuard() : null;
     const operations = readOperationsConfig(config as unknown as Record<string, unknown>);
     const catalog = resolveOperationCatalog(operations), targets = resolveOperationTargets(operations);
     const clock = new SystemTrustedClock();
@@ -41,22 +44,26 @@ async function withEffects<T>(root: string, scopeId: string, options: ConfigLoad
         { requestTtlMs: config.approvals.requestTtlMs, defaultAdmitWithinMs: config.approvals.requestTtlMs, // BeUser: the card shows what the input changes
           describe: operationInputDescriber(catalog, text => redactForRecord(text, getConfigKnownSecrets(config)), isSensitiveConfigKey,
             count => t('approval.operation.moreFields', { count }, resolveLocale(undefined, options.env, config.language))) });
-      const application = new EffectApplication(catalog, targets, store, broker, sessions, policy, clock, { producer: PRINCIPAL_EFFECT_PRODUCER });
+      const application = new EffectApplication(catalog, targets, store, broker, sessions, policy, clock, { producer: PRINCIPAL_EFFECT_PRODUCER,
+        installation: { pair: installationId && projectId ? { installationId, projectId } : null, ...(enroll ? { admit: enroll } : {}), revalidate: () => context.revalidate() } });
       return await use(application, (waitScope, approvalId, wait) => awaitOperationApproval(journal.store, integrity, { scopeId: waitScope, approvalId },
-        () => clock.sample().wallMs, clock.sample().wallMs + wait.timeoutMs, wait.signal, wait.pollMs));
+        () => clock.sample().wallMs, clock.sample().wallMs + wait.timeoutMs, wait.signal, wait.pollMs), () => context.revalidate());
     } finally { journal.close(); store.close(); }
-  } catch (error) { throw queryFailure(error); }
+  } catch (error) { // the first typed refusal of a configured write names the catalog recovery path
+    throw queryFailure(access === 'write' ? catalogWriteFailure(error) : error);
+  }
 }
 function parsed(input: unknown): EffectCommand {
   try { return effectCommandSchema.parse(input); } catch (error) { throw queryFailure(error); }
 }
 async function submitConfiguredOperation(root: string, action: 'execute' | 'compensate', input: EffectCommand, options: ConfigLoadOptions, submit?: OperationSubmitOptions): Promise<EffectOutcome> {
   const command = parsed(input);
-  return withEffects(root, command.scopeId, options, 'write', async (application, wait) => {
+  return withEffects(root, command.scopeId, options, 'write', async (application, wait, revalidate) => {
     const first = await application.submit(action, command);
     if (first.status !== 'approval-pending' || !submit?.awaitApproval) return first;
     const decided = await wait(first.scopeId, first.approval.approvalId, submit.awaitApproval);
     if (decided === 'timeout' || decided === 'cancelled') return first;
+    await revalidate(); // KC-R4: a pair, project or ledger that changed during the wait aborts before the resubmission
     // One resubmission: an allow applies the effect; a deny or an expired request is the broker's typed refusal.
     return application.submit(action, command);
   });

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { encodeServiceFrame } from '../../../src/adapters/core/local-runtime-socket/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
@@ -35,7 +35,7 @@ async function fixture(options: { readonly responseMaxBytes?: number } = {}) {
     operations: { catalog: [descriptor('post-order', { compensation: ref('cancel-order') }), descriptor('cancel-order')],
       targets: [{ adapter: 'http-conditional', options: { kind: 'records', baseUrl: server.baseUrl, timeoutMs: 2000, responseMaxBytes: 65536, idempotencyLookup: true } }] } }));
   registerProviderConfig(); // as every composed entry does before loading configuration
-  const opened = await openConfiguredAttemptStore(project, { env }); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation opened.store.close();
   // `s` only: `foreign` is declared and pinned by the one test that needs it, and only after that test's own service is already
   // running (decision 6, H34 S3 Q1, owner 2026-09-27 evening — a foreign-pinned scope the trusted policy already declares at start
   // refuses the start itself; declaring it here for every test would refuse every fixture() call before the service ever starts).

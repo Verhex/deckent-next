@@ -1,7 +1,8 @@
 import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
+import { CATALOG_PROJECT_GUARD, CATALOG_UNPROVEN_FLAG, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectGuardBytes, parseCatalogProjectGuard, parseCatalogUnprovenFlag,
+  parseProjectIdentityRecord, readCatalogProjectGuard, type CatalogProjectGuard } from '#adapters/core/installation-files/index.js';
 import { runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { PRODUCT_LAYOUT_REGISTRY, ConfigValidationError, pathWithin, configSections, deepMerge, getConfigFieldDefault, isRecord, readJsonFile, sha256, validateConfig, versionedConfig, productResourcePath, resolveProductLayout, restoreHoldPath, writeConfig, type ProductLayout } from '#platform/index.js';
@@ -35,6 +36,31 @@ export async function restoreLeftovers(projectRoot: string, approvals: string, k
   return found;
 }
 
+/**
+ * KC-R4 (KC-R4-DESIGN Revision 2, restore matrix): the project an authenticated set may publish and the catalog guard the target keeps. Same-root
+ * and confirmed targets are checked too. A set without P recovers data only (null guard); a destination holding another project, a guard for
+ * another project or a quarantined (null) guard is never replaced; an archived positive guard without its project is an inconsistent set.
+ * Returns the guard to stage into the installation identity resource, or undefined when the archive's own guard travels (or a v3 set has none).
+ */
+async function catalogRestorePreflight(state: VerifiedBackup['state'], target: string, layout: ProductLayout): Promise<CatalogProjectGuard | undefined> {
+  const entry = (resource: string, path: string) => state.entries.find(item => item.resource === resource && item.path === path);
+  const bytes = (item: { content: string } | undefined) => item && Buffer.from(item.content, 'base64');
+  let archived: string | null, pin: CatalogProjectGuard | undefined, flagged: boolean;
+  try {
+    const record = bytes(entry('projectIdentity', 'identity.json')), guard = bytes(entry('installationIdentity', CATALOG_PROJECT_GUARD)), flag = bytes(entry('projectIdentity', CATALOG_UNPROVEN_FLAG));
+    archived = record ? parseProjectIdentityRecord(record) : null; pin = guard && parseCatalogProjectGuard(guard); flagged = !!flag;
+    if (flag) parseCatalogUnprovenFlag(flag);
+  } catch { return refuse('BACKUP_SET_INVALID'); }
+  if ((!archived && state.entries.some(item => item.resource === 'projectIdentity')) || (pin?.projectId && pin.projectId !== archived)) return refuse('BACKUP_SET_INVALID');
+  let held: string | null, guard: CatalogProjectGuard | null;
+  try {
+    const read = await new FileProjectIdentityStore(target).read();
+    held = read.status === 'available' ? read.value.projectId : null; guard = await readCatalogProjectGuard(layout);
+  } catch { return refuse('BACKUP_TARGET_IDENTITY_MISMATCH'); }
+  if ((held !== null && held !== archived) || (guard && guard.projectId !== archived)) return refuse('BACKUP_TARGET_IDENTITY_MISMATCH');
+  if (state.schemaVersion === 3 || pin) return undefined;
+  return archived === null ? { projectId: null } : flagged ? undefined : { projectId: archived };
+}
 interface BackupSource { readonly layout: ProductLayout; readonly projectRoot: string; readonly installationId: string; readonly keyFile: string;
   readonly configDocument?: () => Promise<BackupConfigLayers>;
   /** The per-user global config file of the restoring environment (S1 D1); absent: the global layer is not restored. */
@@ -109,6 +135,7 @@ export class FileBackupStorage implements BackupStoragePort {
       await FileInstallationIdentityStore.assertTransferAllowed(layout);
       // Recheck under the same kernel custody the service must acquire before any migration or startup.
       if (await lstat(socket).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) return refuse('BACKUP_SERVICE_RUNNING');
+      const catalogGuard = await catalogRestorePreflight(state, target, layout); // KC-R4: under ledger custody (service exclusion first), before staging, the hold or any rename
       await ensurePrivateDirectory(stage); await writePrivate(join(stage, '.gitignore'), '*\n');
       const staged = resolveProductLayout({ projectRoot: stage, resources: customResources });
       for (const item of state.entries) {
@@ -147,6 +174,8 @@ export class FileBackupStorage implements BackupStoragePort {
         }
         await writePrivate(join(productResourcePath(staged, item.resource), ...(item.path ? item.path.split('/') : [])), content);
       }
+      // KC-R4: the guard is part of the staged installation resource, published with it (no separate post-restore window).
+      if (catalogGuard) await writePrivate(join(productResourcePath(staged, 'installationIdentity'), CATALOG_PROJECT_GUARD), catalogProjectGuardBytes(catalogGuard));
       // Snapshot ledger uses online backup again; never copy a live WAL-ledger or share verification sidecars.
       const { backup } = await import('node:sqlite');
       const ledger = productResourcePath(staged, 'ledger'); await writePrivate(ledger, new Uint8Array());
@@ -188,6 +217,7 @@ export class FileBackupStorage implements BackupStoragePort {
       await publish(ledger, productResourcePath(layout, 'ledger'));
       // Astra 2475 R1: the hold stays unless the key the effective config opens is the set's key (same derivation as the keyring's key id).
       if (sha256((await readPrivate(join(approvals, restoredConfig!.approvals.keyFile), 32)).toString('hex')) !== verified.integrity().keyId) return refuse('BACKUP_RESTORE_INCOMPLETE');
+      if (catalogGuard && (await readCatalogProjectGuard(layout))?.projectId !== catalogGuard.projectId) return refuse('BACKUP_RESTORE_INCOMPLETE'); // published state, before the hold clears
       let required = false;
       try { if (state.schemaVersion === 3) required = target !== state.projectRoot; else await new FileInstallationIdentityStore(layout, restoredConfig!.configFile.writeLockTimeoutMs, undefined, restoredConfig!.installation).read(); }
       catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'INSTALLATION_IDENTITY_RELOCATED') required = true; else throw error; }

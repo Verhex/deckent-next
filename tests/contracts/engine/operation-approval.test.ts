@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LocalOsSessionAuthority, openSqliteApprovalStore } from '#adapters/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { effectRecordSchema, type EffectCommand, type EffectRecord, type OperationDescriptor } from '#domain/index.js';
+import { effectRecordSchema, encodeCommandProjection, type EffectCommand, type EffectRecord, type OperationDescriptor } from '#domain/index.js';
 import { ApprovalApplication, EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, awaitOperationApproval, operationApprovalActionDigest, operationInputDescriber, type EffectApprovalContext } from '#engine/index.js';
 import { MAX_WALL_SKEW_MS, createHmacIntegrity } from '#platform/index.js';
 
@@ -79,6 +79,20 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
       .rejects.toMatchObject({ code: 'APPROVAL_MISSING' });
     // Without the pinned reference the same command is a fresh check: the allow is outside its window now.
     await expect(f.broker.admit(descriptor, 'require-approval', command(), f.principal, context())).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
+    // KC-R4 D2: a configured command binds the installation, project and exact wire key. The decided D1 allow above never admits it: each pair or
+    // key opens its own request, the same tuple finds the same one, and a decided D2 allow is pinned under the independently computed digest.
+    const [A, B, P] = ['5074d8a1-7643-4c0e-9fd5-dee25b7a9d64', 'd3e07dc3-3d30-4b9d-9145-a63fc6d133f5', 'bd17afe0-ed78-4b7c-8dd9-80f3b751b8e7'];
+    const keyed = (installationId: string, projectId: string, wireKey: string) => context(null, { key: { installationId, projectId, wireKey, stored: null } });
+    const ask = async (extra: EffectApprovalContext) => { const out = await f.broker.admit(descriptor, 'require-approval', command(), f.principal, extra); return out && 'pending' in out ? out.pending.approvalId : out; };
+    const tuples = [keyed(A, P, digest('wire')), keyed(B, P, digest('wire')), keyed(A, A, digest('wire')), keyed(A, P, digest('other-wire'))];
+    const pending = [];
+    for (const tuple of tuples) pending.push(await ask(tuple));
+    expect({ distinct: new Set([...pending, first.pending.approvalId]).size, again: await ask(tuples[0]!) }).toEqual({ distinct: 5, again: pending[0] });
+    await f.decide(pending[0] as string, 'allow');
+    const requester = { id: f.principal.id, issuer: f.principal.issuer, subject: f.principal.subject };
+    const d2 = digest(encodeCommandProjection('operation-approval:2', { scopeId: 'scope', subject: { kind: 'operation', operation: descriptor.operation, target: { kind: 'records', id: 'PO-1' },
+      commandId: 'cmd-1', inputDigest: digest('input'), targetBinding: digest('binding'), expectedVersion: '"v1"', compensates: null }, requester, installationId: A, projectId: P, wireKey: digest('wire') }));
+    expect(await f.broker.admit(descriptor, 'require-approval', command(), f.principal, tuples[0]!)).toEqual({ approval: { approvalId: pending[0], actionDigest: d2 } });
   } finally { f.close(); }
 });
 

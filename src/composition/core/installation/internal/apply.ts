@@ -5,7 +5,7 @@ import { defaultSecretStore } from './secret-default.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { attestLocalInteractiveTerminal, ensureLocalPrefixCacheSaltKey, FileInstallationIdentityStore, FileProjectIdentityStore, localPrincipalChannel, withInstallationJournal } from '#adapters/index.js';
+import { attestLocalInteractiveTerminal, ensureLocalPrefixCacheSaltKey, FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject, localPrincipalChannel, withInstallationJournal } from '#adapters/index.js';
 import { counterSchema, immutableJsonObjectSchema } from '#domain/index.js';
 import { assertAuthorityWitness, InstallationPublicationApplication, InstallationPublicationError, suppliedPolicyWithinTemplate, validateInstallationRecovery, type InstallationConsent, type InstallationRecovery, type PreparedInstallation } from '#engine/index.js';
 import { prepareSuppliedInstallation } from './preview.js';
@@ -116,13 +116,17 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
     const evidence = await approvedEvidence(prepared, operator);
     if (await assertSuppliedAuthority(projectRoot, prepared, observed) !== authority) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     const { layout, installation: installationIdentity, project: projectIdentity } = identityStores(projectRoot, prepared, timeoutMs);
-    await installationIdentity.admitWrite(); await projectIdentity.read(); // re-admitted under the journal lock, before any target is published
+    await installationIdentity.admitWrite(); const projectBefore = await projectIdentity.read(); // re-admitted under the journal lock, before any target is published
     const consent: InstallationConsent = recovery?.consent ?? Object.freeze({ schemaVersion: 1, mode: 'operator-custom',
       id: randomUUID(), atMs: Date.now(), proposalDigest: operator.proposalDigest, principal: prepared.preview.principal });
     const fresh = await lstat(productResourcePath(layout, 'policy')).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
     const result = await new InstallationPublicationApplication({ journal, ...installationPublicationPorts(projectRoot, prepared),
       revalidateEvidence: () => inspectPreparedInstallation(prepared, operator.dockerExecutable), now: () => clock.sample().wallMs }).apply(prepared, evidence, consent);
-    await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate();
+    await installationIdentity.loadOrCreate();
+    // KC-R4: only a fresh installed publication (absent policy preimage) that creates the project here is verified; it pins the catalog guard.
+    const verified = fresh && result.status === 'installed' && projectBefore.status === 'unavailable' && projectBefore.reason === 'not-created';
+    const project = await new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: verified ? 'install' : 'incidental' }).loadOrCreate();
+    if (verified) await pinCatalogProject(layout, projectRoot, project.projectId, timeoutMs);
     await ensureLocalPrefixCacheSaltKey(layout); // VLLM-CACHE-SALT: the installation's salt secret exists from init (older installations: first use)
     return { result, fresh, scopeId: prepared.preview.scopeId };
   }).then(async ({ result, fresh, scopeId }) => fresh && result.status === 'installed'

@@ -1213,6 +1213,22 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   uygulanmış bir yazı bile doğrulanamaz. Bu protokolde sonradan reddi kesinleştiren bir sorgu sonucu yoktur.
   Aynı anahtara ait `applied` kaydı olmadan sonuç `unknown` kalır ve aynı kayda başka yazılar engellenir.
   Her yeni ERP entegrasyonunda bu sınırı devreye almadan önce ilgili ekibe bildirin.
+- **M4 öncesinde HTTP 202 döndüren müşteri hedefine kademeli devreye alma yoktur (owner, 2026-12-17).** M4 dış kanıt işi
+  gelene kadar 202 döndüren müşteri hizmetlerini yalnız test ortamlarında kullanın.
+- **Her kurulum ve proje kendi dış etki anahtarlarını kullanır (beta.2.3).** Yeni yapılandırılmış bir işlem; kurulum
+  kimliğinden, proje kimliğinden, kapsamdan, hedeften, işlemden ve çağıranın anahtarından türetilen bir anahtar gönderir.
+  Aynı kayıt hizmetinde aynı kapsam adını ve çağıran anahtarını kullanan iki kurulum ya da iki proje artık birbirinin
+  yazısını kendi sonucu saymaz. beta.2.3 öncesinde kaydedilmiş bir etki saklı anahtarını sorgu, sonuçlandırma ve olağan
+  yeniden gönderim için korur; yükseltme hiçbir şey göndermez. Kurulumlar arası bilinçli tekilleştirme kuralı iş
+  hizmetinde olmalıdır. *Yükseltme maliyetleri:* yükseltmeden önce verilmiş ama henüz kullanılmamış bir onay yeni karar
+  ister; onay artık kurulumu, projeyi ve tam anahtarı da bağlar. Yapılandırılmış yazı iki kimliği de ister: boş
+  bir klasörde taze `deckent init` ikisini oluşturur ve iğneler; ikisini zaten taşıyan yükseltilmiş bir kurulum ilk izinli
+  yazısında kaydolur. Doğrulanmış taze kurulum dışında (örneğin servis
+  başlangıcında) yayımlanan, onu içermeyen bir setten geri yüklenen ya da değiştirilen proje kimliği yapılandırılmış
+  yazıları `PROJECT_IDENTITY_UNAVAILABLE` ile durdurur; inceleme ve diğer işler sürer. Kurtarma için özgün projeyi ve
+  defteri içeren doğrulanmış tam bir seti, önceki yazıcıyı emekliye ayırarak boş bir klasöre geri yükleyin. Projeyi
+  yeniden kurmak için `deckent init identity --new` kullanmayın. Yükseltmeden önce eski yazıcıları durdurun: eski
+  sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.
@@ -1355,6 +1371,12 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
 
 ## Kurtarma ve yükseltme
 
+- **Projeyi kanıtlayamayan geri yükleme yalnız veriyi kurtarır (beta.2.3).** Proje kimliği oluşmadan alınmış bir set boş
+  hedefe geri yüklenir, ancak orada yapılandırılmış dış yazılar yeniden başlatmalardan ve yeni yedeklerden sonra da durur.
+  Bir set, aynı kurulum kimliği ve onaylanmış hedef olsa bile başka bir projeyi tutan hedefin yerine geçmez
+  (`BACKUP_TARGET_IDENTITY_MISMATCH`); ayrı ve boş bir hedef seçin. Kurulum kimliğini korumak yalnız özgün kurulumun
+  yerine geçmek içindir: paralel kopya `deckent init identity --new` ister ve devralınan açık işler önce özgün kurulumda
+  mutabık kılınmalıdır. Birebir aynı iki kopya ayırt edilemez (karar 78): ikisini birlikte çalıştırmayın.
 - **beta.2.1’den beta.2’ye dönmeden önce, hâlâ beta.2.1’deyken yeniden kullanılabilir paket izinlerini geri çekin.**
   Etkilenen her projede onaylı çalışma hedefi ve profil seçiliyken, ilgili kapsam ve görev türüyle aşağıdaki
   komutları çalıştırın. Geri çekme kartını onaylayın ve her izin için tekrarlayın.

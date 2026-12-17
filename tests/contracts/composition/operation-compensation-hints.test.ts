@@ -7,7 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 import { describeConfiguredOperationTools } from '#composition/core/operations/index.js';
 import { createConfiguredRuntimeClient } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
@@ -35,7 +35,7 @@ async function fixture() {
     operations: { catalog: [descriptor('post-order', { compensation: ref('cancel-order') }), descriptor('cancel-order')],
       targets: [{ adapter: 'http-conditional', options: { kind: 'records', baseUrl: server.baseUrl, timeoutMs: 2000, responseMaxBytes: 65536, idempotencyLookup: true } }] } }));
   registerProviderConfig(); // as every composed entry does before loading configuration
-  const opened = await openConfiguredAttemptStore(project, { env }); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation opened.store.close();
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'ops-allow', restrictions: [], grants: [
     { id: 'operations', effect: 'allow', actions: ['execute', 'compensate', 'inspect'], scopes: ['s'], principals, resource: { kind: 'operation', ids: 'all' } },
     { id: 'approvals', effect: 'allow', actions: 'all', scopes: ['s'], principals, resource: { kind: 'approval', ids: 'all' } }] }), { mode: 0o600 });

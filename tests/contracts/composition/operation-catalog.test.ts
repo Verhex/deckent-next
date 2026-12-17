@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { main as cli } from '#surfaces/core/cli/index.js';
 import { operationsConfigSchema, registerOperationAdapterModule, registerProviderConfig, HOST_SHELL_RUN_OPERATION, WORKSPACE_FILE_WRITE_OPERATION } from '#adapters/index.js';
 import { composeCore } from '#composition/core/root/index.js';
@@ -56,7 +56,7 @@ async function project(operations: unknown, open = true) {
   const options = { env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') } };
   await writeFile(join(dir, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') }, operations }));
   if (!open) return { dir, root, options };
-  const opened = await openConfiguredAttemptStore(dir, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(dir, options); await publishConfiguredIdentities(dir, options); // KC-R4: an initialized installation opened.store.close();
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'catalog', restrictions: [], grants: [
     { id: 'ops', effect: 'allow', actions: ['execute', 'compensate'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'operation', ids: 'all' } }] }), { mode: 0o600 });
   return { dir, root, options };

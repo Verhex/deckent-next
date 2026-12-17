@@ -7,8 +7,9 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation, configuredApproval } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
+import { FileInstallationIdentityStore, FileProjectIdentityStore, HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
+import { createHash, randomUUID } from 'node:crypto';
 import { SystemTrustedClock, clearConfigCache, productResourcePath } from '#platform/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 
@@ -19,8 +20,8 @@ const ref = (id: string) => ({ id, version: 1 });
 const descriptor = (id: string, targetKind: string, extra: Record<string, unknown> = {}) => ({ schemaVersion: 1, operation: ref(id), targetKind,
   effectClass: 'write', approval: 'policy', precondition: 'record-version', compensation: null, inputMaxBytes: 4096, ...extra });
 
-async function fixture() {
-  const server = await conditionalRecordServer(); cleanup.push(server.close);
+async function fixture(shared?: Awaited<ReturnType<typeof conditionalRecordServer>>) {
+  const server = shared ?? await conditionalRecordServer(); if (!shared) cleanup.push(server.close);
   const root = await mkdtemp(join(tmpdir(), 'dn-effects-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
   const project = join(root, 'project'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
   const options = { env: { HOME: join(root, 'home') } };
@@ -32,6 +33,9 @@ async function fixture() {
     targets: [target('records', true), target('blind', false)] } }));
   registerProviderConfig(); // as every composed entry does before loading configuration
   const opened = await openConfiguredAttemptStore(project, options); opened.store.close();
+  await publishConfiguredIdentities(project, options); // an initialized installation: both identities exist before any catalog write (KC-R4)
+  const installationId = (await new FileInstallationIdentityStore(opened.layout, 2000).read() as { value: { installationId: string } }).value.installationId;
+  const projectId = (await new FileProjectIdentityStore(project).read() as { value: { projectId: string } }).value.projectId;
   const principals = [{ issuer: hostname(), subject: String(userInfo().uid) }];
   const policy = (effect: 'allow' | 'require-approval' = 'allow', actions = ['execute', 'compensate', 'inspect']) => writeFile(productResourcePath(opened.layout, 'policy'),
     JSON.stringify({ schemaVersion: 1, revision: `effects-${effect}`, restrictions: [], grants: [
@@ -55,8 +59,15 @@ async function fixture() {
     try { return db.prepare('SELECT state,sequence FROM effect_intents WHERE command_id=?').get(commandId); } finally { db.close(); }
   };
   server.records.set('PO-1', 1);
-  return { server, project, options, policy, command, execute, state, root, target, redirect, ledger };
+  return { server, project, options, policy, command, execute, state, root, target, redirect, ledger, layout: opened.layout, installationId, projectId };
 }
+/** KC-R4 oracle, written out here (never the production helper): effect-key:1 and effect-key:2 over NUL-joined UTF-8 fields. */
+const wire = (fields: readonly string[]) => createHash('sha256').update(fields.join('\0')).digest('hex');
+const v1Key = (c: { scopeId: string; target: { kind: string; id: string }; operation: { id: string; version: number }; idempotencyKey: string }) =>
+  wire(['effect-key:1', c.scopeId, c.target.kind, c.target.id, `${c.operation.id}@${c.operation.version}`, c.idempotencyKey]);
+const v2Key = (f: { installationId: string; projectId: string }, c: Parameters<typeof v1Key>[0]) =>
+  wire(['effect-key:2', f.installationId, f.projectId, c.scopeId, c.target.kind, c.target.id, `${c.operation.id}@${c.operation.version}`, c.idempotencyKey]);
+const cliEntry = resolve('dist/composition/core/cli/internal/entry.js');
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] settles a conditional write once, replays it, refuses stale and raced preconditions, and stops approval-gated operations before any effect', async () => {
   const f = await fixture();
@@ -66,6 +77,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(await f.execute(f.command('post', { expectedVersion: '"v1"' }))).toEqual(first);
   expect(f.server.operations).toHaveLength(1);
   await expect(f.execute(f.command('other', { idempotencyKey: 'key-post', expectedVersion: '"v2"' }))).rejects.toMatchObject({ code: 'EFFECT_CONFLICT' });
+  // KC-R4: the installation never comes from the command; a caller-supplied one fails strict parsing before any I/O.
+  await expect(f.execute({ ...f.command('forged'), installationId: randomUUID() } as never)).rejects.toThrow(); expect(f.state('forged')).toBeUndefined();
   expect((await inspectConfiguredOperation(f.project, { scopeId: 's', commandId: 'post' }, f.options)).record).toMatchObject({ state: 'settled', sequence: 1 });
 
   // A stale decision is refused before any intent; a change racing the write is refused by the target (If-Match) and recorded.
@@ -135,6 +148,26 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   wall.mockReturnValue(decidedAt + 50);
   await expect(f.execute(f.command('late', { operation: ref('approve-payment'), expectedVersion: null }))).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
   expect(f.state('late')).toBeUndefined(); expect(f.server.operations).toHaveLength(1);
+  wall.mockRestore();
+
+  // KC-R4 P1, separate processes: an allow decided under installation A, still unused and inside its window, never admits the same command once the
+  // installation identity reads B. B gets its own pending request (repeatable), with no effect row, observation, lookup or write; A then settles once under R.
+  const c = await fixture(); await c.policy('require-approval');
+  const copied = c.command('copied'), input = join(c.root, 'copied.json'); await writeFile(input, JSON.stringify(copied));
+  const run = async () => JSON.parse((await exec(process.execPath, [cliEntry, 'operation', 'execute', '--input', input, '--json'], { cwd: c.project, env: { ...process.env, ...c.options.env } })).stdout);
+  const first = await run(); expect(first).toMatchObject({ status: 'approval-pending', commandId: 'copied' });
+  expect(await terminalApproval(c.project, 'decide', { schemaVersion: 1, scopeId: 's', approvalId: first.approval.approvalId, commandId: 'allow-copied', expectedRevision: 0,
+    decision: 'allow', reason: 'Reviewed' }, c.options)).toMatchObject({ status: 'decided' });
+  const identityFile = join(productResourcePath(c.layout, 'installationIdentity'), 'identity.json'), originalIdentity = await readFile(identityFile);
+  await writeFile(identityFile, originalIdentity.toString().replace(c.installationId, randomUUID()));
+  const copiedRun = await run().catch((error: { stderr?: string }) => error.stderr ?? String(error));
+  expect({ copiedRun, again: await run().catch((error: { stderr?: string }) => error.stderr ?? String(error)), row: c.state('copied'), requests: c.server.requests })
+    .toEqual({ copiedRun: expect.objectContaining({ status: 'approval-pending', commandId: 'copied' }), again: copiedRun, row: undefined, requests: { posts: 0, observations: 0, lookups: 0 } });
+  expect(copiedRun.approval.approvalId).not.toBe(first.approval.approvalId);
+  await writeFile(identityFile, originalIdentity);
+  expect(await run()).toMatchObject({ status: 'settled', commandId: 'copied', sequence: 1 });
+  expect({ pinned: (await inspectConfiguredOperation(c.project, { scopeId: 's', commandId: 'copied' }, c.options)).record?.intent.approval?.approvalId,
+    keys: c.server.operations.map(item => item.key) }).toEqual({ pinned: first.approval.approvalId, keys: [v2Key(c, copied)] });
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] runs the approval flow end to end on the product CLI and through the SDK wait wrapper: pending, decided, the same command settles (C12 G2)', async () => {
@@ -206,6 +239,32 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   const writes = f.server.operations.length;
   await expect(f.execute(blindCommand as never)).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   expect(f.server.operations.length).toBe(writes); expect(f.state('blind')).toMatchObject({ state: 'unknown' });
+
+  // KC-R4 v1 compatibility: an intent recorded before effect-key:2 keeps its stored address forever. Applied under v1 only: one lookup of exactly
+  // that key, no POST, settled at the service's version. Nothing sent yet and definitively absent: one ordinary send, under v1 only (never a v2 probe).
+  f.server.records.set('PO-7', 1);
+  const legacy = (commandId: string) => f.command(commandId, { target: { kind: 'records', id: 'PO-7' }, expectedVersion: f.server.etag(f.server.records.get('PO-7')!) });
+  const downgrade = (commandId: string, key: string) => {
+    const db = new DatabaseSync(f.ledger);
+    try { expect(db.prepare("UPDATE effect_intents SET record=json_set(record,'$.intent.wireKey',?) WHERE command_id=?").run(key, commandId).changes).toBe(1); } finally { db.close(); }
+  };
+  const applied = legacy('legacy-applied');
+  f.server.faults.dropAfterWrite = 1; f.server.faults.lookupDown = 1;
+  await expect(f.execute(applied)).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  const sentKey = f.server.operations.at(-1)!.key;
+  if (sentKey !== v1Key(applied)) { f.server.idempotency.set(v1Key(applied), f.server.idempotency.get(sentKey)!); f.server.idempotency.delete(sentKey); }
+  downgrade('legacy-applied', v1Key(applied));
+  const looked = vi.spyOn(HttpConditionalEffectTarget.prototype, 'lookup'), before = { ...f.server.requests };
+  expect(await f.execute(applied)).toMatchObject({ status: 'settled', version: '"v2"' });
+  expect({ keys: looked.mock.calls.map(call => call[1]), posts: f.server.requests.posts - before.posts, lookups: f.server.requests.lookups - before.lookups,
+    stored: (await inspectConfiguredOperation(f.project, { scopeId: 's', commandId: 'legacy-applied' }, f.options)).record?.intent.wireKey })
+    .toEqual({ keys: [v1Key(applied)], posts: 0, lookups: 1, stored: v1Key(applied) });
+  vi.spyOn(HttpConditionalEffectTarget.prototype, 'apply').mockImplementationOnce(async () => { throw new Error('process died before write'); });
+  const absent = legacy('legacy-absent');
+  await expect(f.execute(absent)).rejects.toThrow();
+  downgrade('legacy-absent', v1Key(absent)); f.server.idempotency.set(v2Key(f, absent), '"v9"'); looked.mockClear();
+  expect(await f.execute(absent)).toMatchObject({ status: 'settled', version: '"v3"' });
+  expect({ keys: looked.mock.calls.map(call => call[1]), posted: f.server.operations.at(-1)!.key }).toEqual({ keys: [v1Key(absent)], posted: v1Key(absent) });
 
   // A 202 acknowledges a job, even with an ETag. Reopen the ledger in a separate process before the target finishes.
   for (const [queue, outcome] of [['with-etag', 'reject'], ['without-etag', 'apply']] as const) {
@@ -308,4 +367,27 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await f.redirect(other.baseUrl);
   await expect(f.execute(f.command('moved', { expectedVersion: '"v3"' }))).rejects.toMatchObject({ code: 'EFFECT_TARGET_CHANGED' });
   expect(other.operations).toHaveLength(0); expect(f.state('moved')).toMatchObject({ state: 'unknown' });
+
+  // KC-R4 (KC-R3 probe as a contract row): two installations, the same operator-chosen scope and caller key, one record service. B read the record
+  // after A's write and posts its own invoice: it is written under B's own installation + project key, never settled as A's repeat.
+  const shared = await conditionalRecordServer(); cleanup.push(shared.close);
+  const a = await fixture(shared), b = await fixture(shared);
+  const invoice = (who: typeof a, commandId: string, input: unknown, expectedVersion: string, scopeId = 's') =>
+    who.command(commandId, { scopeId, idempotencyKey: 'invoice.post-1', input, expectedVersion });
+  const record = async (who: typeof a, scopeId: string, commandId: string) => (await inspectConfiguredOperation(who.project, { scopeId, commandId }, who.options)).record;
+  const aCommand = invoice(a, 'a-1', { amount: 10, customer: 'A-customer' }, '"v1"'), bCommand = invoice(b, 'b-1', { amount: 99, customer: 'B-customer' }, '"v2"');
+  const outcomes = [await a.execute(aCommand), await b.execute(bCommand)];
+  const [aRecord, bRecord] = [await record(a, 's', 'a-1'), await record(b, 's', 'b-1')];
+  expect({ distinctInstallations: a.installationId !== b.installationId, outcomes: outcomes.map(item => item.status === 'settled' && [item.sequence, item.version]),
+    keys: [aRecord?.intent.wireKey, bRecord?.intent.wireKey], evidence: [aRecord?.evidence?.version, bRecord?.evidence?.version],
+    posted: shared.operations.map(item => [item.key, item.body]), version: shared.records.get('PO-1'), requests: shared.requests }).toEqual({ distinctInstallations: true,
+    outcomes: [[1, '"v2"'], [1, '"v3"']], keys: [v2Key(a, aCommand), v2Key(b, bCommand)], evidence: ['"v2"', '"v3"'],
+    posted: [[v2Key(a, aCommand), expect.objectContaining({ input: aCommand.input })], [v2Key(b, bCommand), expect.objectContaining({ input: bCommand.input })]],
+    version: 3, requests: { posts: 2, observations: 2, lookups: 0 } });
+  expect(new Set([v1Key(aCommand), v2Key(a, aCommand), v2Key(b, bCommand)]).size).toBe(3);
+  // An identical replay of B changes nothing; another scope on B is a third key, a third write.
+  expect(await b.execute(bCommand)).toEqual(outcomes[1]); expect(shared.requests).toEqual({ posts: 2, observations: 2, lookups: 0 });
+  const control = invoice(b, 'b-2', { amount: 77, customer: 'B-customer' }, '"v3"', 's2');
+  expect(await b.execute(control)).toMatchObject({ status: 'settled', version: '"v4"' });
+  expect({ key: (await record(b, 's2', 'b-2'))?.intent.wireKey, posts: shared.operations.length }).toEqual({ key: v2Key(b, control), posts: 3 });
 });

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeBackup, clearConfigCache, loadConfig, resolveProductLayout, productResourcePath, startConfiguredRuntimeService } from '../../../src/index.js';
-import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
+import { FileInstallationIdentityStore, FileProjectIdentityStore, readCatalogProjectGuard } from '#adapters/core/installation-files/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
@@ -41,6 +41,8 @@ async function fixture() {
     cancellation: { maxConcurrentDeliveries: 1 }, cancellationRuntime: { scopeIds: ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
     service: { identity: { scopeId: 'scope', serviceId: 'restore-hold-host' } }, toolchains: { update: { atStartup: false, intervalMs: 0 } } });
   await new FileInstallationIdentityStore(layout, 2000).loadOrCreate();
+  // KC-R4: a complete set (it carries the project identity), so a retried in-place restore recovers the exact project.
+  await new FileProjectIdentityStore(root, 2000).loadOrCreate();
   await openLocalIntegrityAuthority(layout, 'authority.key', true);
   const template = firstRunPolicyTemplate({ scopeId: 'scope', principal: readLocalOsIdentity(), readToolNames: ['read_file'], scratchToolNames: ['write_scratch'],
     scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['edit_file', 'run_shell'], writeOperationId: 'workspace.file.write', shellOperationId: 'shell.execute',
@@ -96,6 +98,10 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   }
   // config, installation/project identity, policy, bindings, audit, artifacts, authority key and ledger: each replaces an existing entry.
   expect(failAt - 1).toBeGreaterThanOrEqual(18);
+  // KC-R4: the interrupted guarded restore recovered the exact project; the staged guard (part of the installation resource) pins it.
+  const project = await new FileProjectIdentityStore(f.root, 2000).read();
+  expect({ project: project.status, guard: await readCatalogProjectGuard(resolveProductLayout({ projectRoot: f.root, root: f.data })) })
+    .toEqual({ project: 'available', guard: { projectId: project.status === 'available' ? project.value.projectId : 'missing' } });
 }, 300_000);
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] a rerun restore of a held installation keeps the layout of the interrupted attempt, not the archived map (Astra 2471 R1 + R2)', async () => {

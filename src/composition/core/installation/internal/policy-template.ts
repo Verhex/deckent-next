@@ -1,7 +1,7 @@
 import { describeConfiguredOperationTools } from '#composition/core/operations/index.js';
 import { firstSessionTargets, firstSessionPublication } from '#adapters/index.js';
 import { lstat, readFile, stat } from 'node:fs/promises';
-import { FileInstallationIdentityStore, FileProjectIdentityStore, inspectInstallationFile, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteAuditStore, publishInstallationFile, readLocalOsIdentity, withInstallationJournal, withSideEffectFreeSqliteReads } from '#adapters/index.js';
+import { FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject, inspectInstallationFile, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteAuditStore, publishInstallationFile, readLocalOsIdentity, withInstallationJournal, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { createHash, randomUUID } from 'node:crypto'; import { dirname } from 'node:path';
 import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFirstRunPolicy, InstallationPublicationError, AuditApplication, auditPolicyDigest, PolicyTemplateInstallationApplication, firstRunServiceIdentity, settleFirstRunServiceIdentity,
   upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget } from '#engine/index.js';
@@ -75,7 +75,7 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options)), projectIdentity = new FileProjectIdentityStore(projectRoot, timeoutMs);
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.
-  await installationIdentity.admitWrite(); await projectIdentity.read();
+  await installationIdentity.admitWrite(); const projectBefore = await projectIdentity.read();
   // The first-session config is the project's bootstrap file: its own directory is its root, also when the data root moved.
   const file = (target: PolicyTemplatePublishTarget) => ({ root: target.resource === 'config' ? dirname(target.path) : layout.root, path: target.path, maxBytes });
   const firstSession = firstSessionPublication(layout, maxBytes), config = await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', globalOnly: bootstrapPublishesConfig(await observeBootstrapState(projectRoot), projectRoot), heal: false, force: true });
@@ -164,7 +164,12 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     },
     now: () => clock.sample().wallMs,
   }).apply(prepared); });
-  await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate();
+  await installationIdentity.loadOrCreate();
+  // KC-R4: a plain first installation that published a fresh ledger (absent preimage) and creates the project here pins the catalog guard; a committed
+  // replay or any other first publication is incidental (flagged), so it can never qualify later.
+  const verified = !shared && result.status === 'installed' && prepared.targets.some(target => target.resource === 'ledger') && projectBefore.status === 'unavailable' && projectBefore.reason === 'not-created';
+  const project = shared ? await projectIdentity.loadOrCreate() : await new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: verified ? 'install' : 'incidental' }).loadOrCreate();
+  if (verified) await pinCatalogProject(layout, projectRoot, project.projectId, timeoutMs);
   const journaled = result.status === 'installed' && prepared.targets.some(target => target.resource === 'config' && (JSON.parse(target.content) as { service?: unknown }).service);
   return Object.freeze({ ...result, systemRows: { status: result.status === 'installed' ? 'applied' as const : 'replayed' as const, key: prepared.preview.systemRows?.key }, serviceIdentity: journaled ? Object.freeze({ status: 'written' as const, identity: service }) : await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, true, configured) });
 }

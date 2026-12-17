@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 import { terminalProgram } from '../support/approval-terminal.js';
 import { mcpPrincipalRef } from '#domain/index.js';
@@ -61,7 +61,7 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
   }), { mode: 0o600 });
   const env = { ...process.env, HOME: join(root, 'home') };
   registerProviderConfig(); // as every composed entry does before loading configuration
-  const opened = await openConfiguredAttemptStore(project, { env });
+  const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'ops-process', restrictions: [], grants: [
     { id: 'operations', effect: 'allow', actions: ['execute', 'inspect'], scopes: ['s'], principals, resource: { kind: 'operation', ids: 'all' } },
     { id: 'approvals', effect: 'allow', actions: 'all', scopes: ['s'], principals, resource: { kind: 'approval', ids: 'all' } },
