@@ -1330,3 +1330,11 @@ can retry the same command once. A prepared integration remains selectable until
 Each new effect, permission, verification or queue question in `/deliver` starts a fresh quiet-input period,
 including a changed question of the same kind. Refreshing an identical ordered verification list preserves
 the selection, including the optional empty choice. A changed list resets the selection and re-arms the question.
+
+## Working-tree delivery permissions (K03–K04, beta.2.3)
+
+Working-tree delivery records local permission bits in its private v3 journal. Content edits preserve those bits.
+Rollback checks the delivered permissions and restores the original ones, including on deleted files. Without
+evidence of the original permissions, it refuses rollback of a deletion or mode change even when the original
+content and Git mode already match. A legacy lock directory blocks both delivery and rollback with
+`PATCH_WORKING_TREE_LEGACY_LOCK` before pending writes are settled. A refusal records no rollback success event.
