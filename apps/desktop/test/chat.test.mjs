@@ -189,7 +189,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
     await new Promise(resolve=>setImmediate(resolve));
     active--; return {id};
   };
-  const refresh=changed=>readRuns(cached,visible,changed,read,()=>true);
+  const refresh=changed=>readRuns(cached,visible,changed,read,()=>true,()=>sample.pageEpoch);
   await refresh(new Set());
   assert.deepEqual(calls,ids.slice(1,20));
   assert.equal(peak,Math.min(limit,visible.size-1));
@@ -199,7 +199,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   await refresh(new Set(['1','4000']));
   assert.deepEqual(calls,['1','4000']);
   const late=new Map();
-  await readRuns(late,new Set(ids),new Set(),read,()=>false);
+  await readRuns(late,new Set(ids),new Set(),read,()=>false,()=>sample.pageEpoch);
   assert.equal(late.size,0);
   assert.equal(records({...sample,cardError:'POLICY_DENIED'},[]).pending,null);
   assert.equal(activity(sample),1);
@@ -253,8 +253,32 @@ async function checkBusyRefresh(pageQueue,page){
   assert.equal(waiting.length,0);
 }
 
+async function checkQueuedInspections(stream,key){
+  const {advance,records}=await import('../src/activity.js');
+  const {readRuns,limit}=await import('../src/run-reads.js');
+  const start=stream.current,cache=new Map(),gate=Promise.withResolvers();
+  const queue=new Set(['x',...Array.from({length:limit-1},(_,i)=>String(i)),'y']);
+  const sent=[];
+  const reading=readRuns(cache,new Set(),queue,async id=>{
+    sent.push(id);
+    await gate.promise;
+    return {id,phase:'running',tasks:[]};
+  },()=>true,()=>stream.current.pageEpoch);
+  assert.ok(sent.includes('x') && !sent.includes('y'));
+  stream.refuse('x',key);
+  stream.refuse('y',key);
+  gate.resolve();
+  await reading;
+  const merged=advance(stream.current,{...start,type:'read',runs:[...cache.values()]});
+  assert.equal(merged.runs.find(run=>run.id==='x').denialKey,key);
+  assert.equal(merged.runs.find(run=>run.id==='y').phase,'running');
+  assert.deepEqual(records(merged,[]).runs.filter(r=>r.id==='x'||r.id==='y').map(r=>r.id),['y']);
+}
+
 async function checkReconnectedRefusals(project){
   const {activityBinding,activitySource,advance,records}=await import('../src/activity.js');
+  const {readRuns}=await import('../src/run-reads.js');
+  const {pageQueue,pageRows}=await import('../src/run-pages.js');
   const {readFailure}=await import('../src/status.js');
   const visible={id:'x',phase:'running',revision:1,tasks:[{title:'private'}]};
   const other={id:'y',phase:'running',tasks:[]};
@@ -274,6 +298,19 @@ async function checkReconnectedRefusals(project){
     next.emit(advance(shown,{type:'read',generation:shown.generation,runs:[{id:'x',phase:'unknown',tasks:[]},other]}));
     const counted=shown;
     assert.deepEqual(records(counted,[]).runs.map(run=>run.id),['x','y']);
+    // Both groups start now. Only the second waits for the summary before sending.
+    async function group(summary,detail){
+      const start=next.current;
+      const runs=new Map(start.runs.map(run=>[run.id,run]));
+      if(summary) await summary;
+      await readRuns(runs,new Set(),new Set(['x']),detail,()=>true,()=>next.current.pageEpoch);
+      next.emit(advance(next.current,{...start,type:'read',runs:[...runs.values()]}));
+    }
+    const early=Promise.withResolvers(),summary=Promise.withResolvers();
+    const sent=[];
+    const beforeRefusal=group(null,()=>{sent.push('early');return early.promise;});
+    const afterRefusal=group(summary.promise,()=>{sent.push('late');return visible;});
+    assert.deepEqual(sent,['early']);
     pending.reject(code);
     await delayed;
     assert.equal(shown,next.current);
@@ -283,13 +320,33 @@ async function checkReconnectedRefusals(project){
     assert.equal(shown.runs.find(run=>run.id==='x').denialKey,key);
     assert.deepEqual(records(shown,[]).runs.map(run=>run.id),['y']);
     const refused=shown;
+    const pages=['attention','all'].map(filter=>{
+      const replies=[],pendingPage=Promise.withResolvers();
+      const refresh=pageQueue(reply=>replies.push(reply));
+      const reading=refresh({query:{filter},request:()=>pendingPage.promise});
+      return {replies,pendingPage,reading};
+    });
     first.emit({...first.current,runs:[visible]});
     assert.equal(shown,refused);
-    const success={type:'read',generation:shown.generation,runs:[visible,other]};
-    next.emit(advance(shown,{...success,pageEpoch:counted.pageEpoch}));
+    early.resolve(visible);
+    await beforeRefusal;
+    assert.equal(shown.runs.find(run=>run.id==='x').denialKey,key);
     assert.deepEqual(records(shown,[]).runs.map(run=>run.id),['y']);
-    next.emit(advance(shown,{...success,pageEpoch:shown.pageEpoch}));
+    assert.deepEqual(sent,['early']);
+    summary.resolve();
+    await afterRefusal;
+    assert.deepEqual(sent,['early','late']);
+    assert.equal(shown.runs.find(run=>run.id==='x').phase,'running',code);
     assert.deepEqual(records(shown,[]).runs.map(run=>run.id),['x','y']);
+    assert.equal(shown.pageEpoch,refused.pageEpoch);
+    for(const {replies,pendingPage,reading} of pages){
+      assert.equal(replies.length,0);
+      pendingPage.resolve({total:1,runs:[{runId:'x',revision:1,state:'running'}]});
+      await reading;
+      assert.equal(replies[0].page.total,1);
+      assert.equal(pageRows(replies[0].page,shown.runs)[0].name,'private');
+    }
+    await checkQueuedInspections(next,key);
     for(const change of [{root:'/other'},{projectId:'other'},{scopeId:'other'}]){
       const foreign=bind('other',{...project,...change});
       foreign.emit(advance(foreign.current,{type:'snapshot',items:{run:['x']}}));
@@ -380,9 +437,12 @@ async function checkRunPages(){
     const busy=advance(resumed,{type:'read',generation:resumed.generation,runs:[{id:'x',phase:'unknown',tasks:[]}]});
     assert.deepEqual(records(busy,local).runs.map(run=>run.id),['y']);
     assert.equal(advance(busy,{type:'read',generation:gap.generation,runs:before.runs}),busy);
-    const fresh=advance(busy,{type:'read',generation:busy.generation,pageEpoch:busy.pageEpoch,runs:[{id:'x',revision:5,phase:'running',tasks:[]}]});
+    const fresh=advance(busy,{type:'read',generation:busy.generation,runs:[{id:'x',inspectionEpoch:busy.pageEpoch,revision:5,phase:'running',tasks:[]}]});
     assert.deepEqual(records(fresh,local).runs.map(run=>run.id),['x','y']);
   }
+  // A cached row has no new inspection, even when published by a later group.
+  const cached=advance(denied,{...denied,type:'read',runs:before.runs});
+  assert.deepEqual(records(cached,local).runs.map(run=>run.id),['y']);
   const omitted=advance(second,{type:'snapshot',reason:'gap',items:{run:[]}});
   assert.deepEqual(records(advance(omitted,{type:'change',kind:'run',id:'y'}),local).runs,[]);
   const late=advance(denied,{...before,type:'read',runs:denied.runs});
@@ -393,7 +453,7 @@ async function checkRunPages(){
   assert.deepEqual(runAnnouncement(before.runs,gated.runs,null,key=>key),{alert:'desktop.list.approvalUnsupported'});
   const unavailable=advance(denied,{type:'read',generation:denied.generation,runs:[{id:'x',phase:'unknown',tasks:[]},other]});
   assert.deepEqual(records(unavailable,[]).runs.map(run=>run.id),['y']);
-  const restored=advance(unavailable,{type:'read',generation:denied.generation,pageEpoch:unavailable.pageEpoch,runs:[{id:'x',revision:4,phase:'running',tasks:[]},other]});
+  const restored=advance(unavailable,{type:'read',generation:denied.generation,runs:[{id:'x',inspectionEpoch:unavailable.pageEpoch,revision:4,phase:'running',tasks:[]},other]});
   assert.deepEqual(records(restored,[]).runs.map(run=>run.id),['x','y']);
   for(const event of [{type:'disconnected',error:'denied'},{type:'resumed'},{type:'snapshot',items:{run:[]}}])
     assert.notEqual(advance(changed,event).pageEpoch,changed.pageEpoch);

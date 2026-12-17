@@ -48,7 +48,7 @@ export function advance(state,event) {
       const prior=previous.get(run.id);
       previous.delete(run.id);
       // Only an inspection started after this Run's refusal can restore it.
-      if(prior?.denied && (run.phase==='unknown' || !(event.pageEpoch>=prior.deniedAt))) return prior;
+      if(prior?.denied && (run.phase==='unknown' || !(run.inspectionEpoch>=prior.deniedAt))) return prior;
       return run.denied?run:{...run,change:change(prior,run)};
     });
     // Partial batches and scope summaries cannot grant per-Run access.

@@ -66,7 +66,7 @@ function follow(request,stream,visible,selected){
         }
         if(refreshDetail && visible.has(refreshDetail)) runs.delete(refreshDetail);
         refreshDetail=null;
-        await readRuns(runs,visible,runIds,runId=>query('run_view',{runId}),valid);
+        await readRuns(runs,visible,runIds,runId=>query('run_view',{runId}),valid,()=>stream.current.pageEpoch);
         if(!valid()) continue;
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
         next.changedRuns=new Set(runIds);
