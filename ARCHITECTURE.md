@@ -529,6 +529,18 @@ refresh, usage and dogfood closure remain open.
   manifest, authenticated key, ledger fingerprint and archive bounds. Regenerating SHA hashes alone cannot authenticate modified contents.
 - Whole-installation `backup/create|verify|restore` requires an all-scopes policy grant for the verified principal. Template v8 adds the
   installing owner's grant; `init policy --upgrade` uses the existing add-only plan/conflict rules. Existing denies remain effective.
+  The starting scope identifies the request. A matching deny, restriction or approval requirement in any scope applies to
+  the whole operation, including role bindings. Denial precedes approval. The sealed refusal records the effective rule and returned code.
+  An earlier scoped grant cannot mask an all-scopes grant. If only scoped grants match, the refusal names the first one.
+- A removal set that needs a companion carries an authenticated `coverage` marker (v1) in its state archive.
+  For marked sets, `backup verify` validates the companion manifest and encrypted members against the authenticated set
+  and discards the decoded bytes without publishing files or releasing holds.
+  Restore validates the original project, the companion manifest and the encrypted members against the same verified set
+  before publication. A pending removal also requires the recorded final set path, manifest digest, installation and actor.
+  The ledger lock and restore hold cover companion writes, shared project reconciliation and release of that removal hold.
+  If release stops after archiving the signed intent, only restore can reuse that receipt for the same held plan and verified
+  final set. It repeats the checks and syncs the archive directory before releasing the hold. The receipt cannot resume deletion.
+  Success follows all of them. A failed publication leaves the restore held and the outcome uncertain.
 - Each admitted operation first persists a sealed, immutable `backup-operation` audit receipt (principal/scope/policy, resource/path digests,
   operation id/phase); successful outcomes bind the ledger digest. These portable one-record streams reuse the existing audit seal and
   live under `audit/backup-operations`; restore receipts stay beside the set in `.deckent-backup-audit`, outside replaced state.
@@ -670,60 +682,13 @@ refresh, usage and dogfood closure remain open.
   FA-TRACKED-WARN adds no
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
-- **v34 (Desktop inspection).** Lifecycle window [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized `shutdownService` admit v33. Ordinary requests never downgrade.
-  Valid incompatible envelopes receive a refusal in the caller's version. Malformed envelopes close without dispatch. Desktop has no shutdown or terminal witness.
-  - The complete Desktop allow list (19 operations) is `describeService`, `listProjects`, `chatTurn`, `cancelChatTurn`, `steerChatTurn`, `listApprovals`, `inspectApproval`, `inspectRun`, `inspectInventory`, `inspectRunProposal`,
-    `inspectWorkers`, `followSurfaceEvents`, `inspectTargetQueue`, `listTargetQueue`, `findWorkspaceFiles`, `attachWorkspaceFile`, `requestRunCancellation`, `inspectOperation` and `listRuns`.
-    Desktop operation inspection uses the authorized read-only masked projection under `delivery.maxResultBytes`. It cannot request a raw effect record, execute or compensate an operation, decide approval or deliver cancellation to a worker.
-  - `listRuns` takes `{schemaVersion:1,scopeId,filter,limit,after}` under `delivery.maxResultBytes` and `inspection.maxPageSize` (`RUN_LIST_LIMIT`). Desktop, MCP and unlabelled peers share this read with their own actor, inventory access and per-Run inspection policy.
-    It returns `{schemaVersion:1,scopeId,filter,runs,total,truncated,nextAfter,workers,unreadable}`. Rows expose only `runId,revision,state,blocker,unresolvedEffects,attention`. Approval cards stay with `listApprovals`. Worker coverage is `complete`, `truncated` or `unavailable`. Denied inventory refuses the scope.
-    `all` includes listable Runs. `attention` selects blocked, parked, failed, incomplete, human decision or approval waits and unresolved effects even during cancellation. Missing worker or pool evidence alone yields `unknown` without attention. No cross-scope pool aggregation.
-    Open Runs come first, newest insertion first per section. Pass `nextAfter` (`{scopeId,filter,section,runId,openSet,tag}`) unchanged. A bounded, process-local chain of delivered ids prevents repeats across section changes. Lost history or a changed ledger or access set returns `RUN_LIST_CURSOR_STALE`. Edited, cross-process or inaccessible cursors return `RUN_LIST_CURSOR_INVALID`.
-    The first page fixes an insertion frontier. Each page scans the scope's covering index once in descending insertion order. The reader validates visible page snapshots and policies against the stored binding and uses the monitor derivation. It also checks bound dispatches, task approvals and any open Run whose Attention membership needs live evidence.
-    Without admission, immediate pending tasks with no binding, cancellation, unresolved effect or pinned channel have a ready root awaiting approval or admission. Both need attention. Access, admission, workers, quota and approvals remain read-time inputs. No transaction spans a yield. [Known limits](docs/known-limits.md) describe concurrent transitions and `unreadable` counts for `runs`, `approvals` and `dispatches`.
-  - `inspectRun.observation` is a read-time attachment matched by scope, Run and revision. It separates a cancellation request, per-attempt delivery, terminal evidence and reservation occupancy.
-    Silence uses the frozen task threshold and the later of launch grant and host-received activity. Worker stop reasons use typed failure and interrupt evidence only.
-  - `chatTurn` reports a closed error reason separately from notes and MCP notices. Replay without retained classification reports unknown. Show that fallback only without a note. A classified reason precedes the note.
-    Cancellation responses keep their shape. The stored-receipt byte comparison covers only `run_receipts` and `agent_turns`.
-  - **Ledger v79–80.** v79 accepts `dispatches.record.terminal.failureCode` and adds `runs_terminal` and `runs_terminal_attention` without rewriting rows. Ledger v80 adds the insertion order (`list_order`) and a validated list class bound by SHA-256 to scope, id, revision, exact snapshot and policy (`list_v1`). The snapshot remains authoritative.
-    The v80 migration restores all five missing NOT NULL constraints on the legacy Run layout in place. Mixed declarations and actual NULLs abort the upgrade. It validates each existing Run once and marks unreadable rows. Each writer requests a fresh binding with `list_v1=NULL`. SQL triggers require the rewrite and regenerate both fields in the same statement using the ledger connection's validator. Version and backfill any change in semantics. Older binaries refuse with `ATTEMPT_STORE_VERSION`. Rollback needs the pre-switch ledger backup. Later records are lost and external effects need reconciliation.
-  - Masked reads use the service's persistent read-only SQLite anchor, independent of writers. If no ledger exists at startup, the first service writer opens the anchor or the first verified live WAL read supplies it.
-    R6: no transaction is ever held across an await. Reads use autocommit. Before returning, one synchronous read transaction per ledger rechecks its version and every selected byte.
-    Only SQLite reader marks and locks at SHM offsets 100–127 may change. Detached WAL-mode ledgers without sidecars use the immutable path. Missing or incomplete files fail closed.
-    Both inspections reject command or scope mismatches with `EFFECT_CORRUPT` internally. Desktop receives only a typed refusal. Ledger inspection limits bound evidence and delivery bytes.
-  - Invalid observations or more than `inspection.workers.maxEntries` bindings omit the attachment. Invalid or over-limit delivery stays unknown.
-    Worker and attempt stop reasons share dispatch evidence. Only a parked Run currently evidences seal refusal.
-- **v33 (the Desktop channel, owner Desktop S1 card v5).** Lifecycle window [33, 32]. Additions, one writer (`engine/core/runtime/internal/service-protocol.ts`
-  and the composition dispatch):
-  - *Version refusal.* A well-formed envelope of another version is answered, never dispatched, with `RUNTIME_SERVICE_VERSION_UNSUPPORTED {service, client}`
-    in the caller's own envelope version (EN/TR next step: reopen the terminal or app on the installed build); anything malformed is still closed.
-    Lifecycle retries treat it like a closed connection. *v32 boundary:* an unchanged v32 client still describes a v33 service in its window
-    (the describe result drops the v33 `startedAt` and `limits`, so the strict v32 descriptor parses and the v32 terminal shows its `terminal.service.buildSkew`
-    line); its other requests get the refusal, whose code it does not know, so it prints its generic `RUNTIME_SERVICE_TRANSPORT` text and no run state.
-  - *`describeService`* carries `startedAt` (epoch ms, optional for descriptors written before v33) and `limits` (the configured
-    `service.responseMaxBytes`, `headerTimeoutMs`, `responseTimeoutMs`): a Desktop client reads only that first describe with a bounded bootstrap cap.
-  - *`desktop` label.* `channel: 'desktop'` is a label, not an actor: the request runs as the person's own host actor (the MCP actor is never selected
-    by it), a closed server-side allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, the same list as the Desktop client) refuses anything else first
-    with `RUNTIME_SERVICE_CHANNEL_REFUSED`, and under the label `captureLocalInteractiveTerminal` yields no terminal witness for any process, nested
-    principal contexts (a `chatTurn`'s sub-tools) included, so witness-requiring operations and person-witness grades never pass and every sub-tool
-    keeps its policy. Plan, approval and other authority decisions stay in the terminal. The label is not persisted in audit records.
-  - *`listProjects`* (bounded): this service's project (scope = configured terminal default, null when none) and active attached projects whose
-    scope the caller may read; others are counted as `hidden`. *`inspectWorkers`* (bounded): the existing authorized worker/attempt snapshot.
-  - *`followSurfaceEvents`* `{scopeId, position|null}`: one long-lived subscription per connection, `surface` frames of id-only events
-    (`snapshot` start|gap|overflow, `resumed`, `change` of kind approval|run|worker|delivery|operation, `heartbeat`), ended by one response
-    `{end: stopping|denied, position}`. Capacity is a separate share of the connection limit, `service.maxConnections - service.maxConcurrentRequests`
-    (no new key; full: `RUNTIME_SERVICE_SUBSCRIPTIONS_FULL`), so ordinary requests keep their slots. Authorization (the in-process follower's scope
-    read decision) runs before any ledger read, again on every reconnect and before every delivered batch or heartbeat; a narrowed grant ends it
-    `denied`. Positions are `epoch.seq.bindingTag` of a bounded journal per opened source (company, ledger as resolved for the caller at
-    subscribe time, scope; `inspection.workers.maxEntries`, ledger tail paced by `inspection.workers.heartbeatMs`); a source that resolves
-    differently later ends the subscriptions held on the earlier one `denied` and never reuses its tail. When its last subscriber leaves, the
-    tail closes and the journal is dropped. An unknown, expired, evicted, other-instance or other-principal position gets an explicit `gap`
-    snapshot; a consumer that falls behind the ring gets an `overflow` snapshot and its position, never silently lost rows; a publication whose
-    run skipped revisions is a `gap` snapshot, never a seamless change. A required frame that cannot fit (even an empty snapshot, or one change)
-    ends the request with `RUNTIME_SERVICE_RESPONSE_LIMIT`, never `stopping`.
-    Snapshots hold the newest ids per kind (`inspection.maxPageSize`) that fit one frame, `truncated` otherwise. Shutdown never waits for a
-    subscription (it ends `stopping`); a closed peer frees its slot at the next heartbeat write. An open subscription keeps an auto-started
-    service from idling out. Wire field names avoid one vendor-slug word (lint rule), hence `position`.
+- **v34 (Desktop inspection) and v33 (the Desktop channel).** Full text: [desktop-channel.md](.deckent/docs/architecture/modules/desktop-channel.md).
+  v34 has lifecycle window [34, 33]: only `describeService` and authorized `shutdownService` admit v33, and ordinary requests never downgrade.
+  v33 (window [33, 32]) answers a well-formed envelope of another version with `RUNTIME_SERVICE_VERSION_UNSUPPORTED` in the caller's version and closes malformed ones.
+  `channel: 'desktop'` is a label, not an actor: requests run as the person's host actor, under a closed 19-operation allow list
+  (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, otherwise `RUNTIME_SERVICE_CHANNEL_REFUSED`), with no shutdown and no terminal witness. Plan, approval
+  and other authority decisions stay in the terminal. Desktop reads (`listRuns`, `inspectRun.observation`, masked `inspectOperation`,
+  `followSurfaceEvents`) are bounded, authorized per request and read-only; ledger v79–80 add the terminal and list indexes.
 - Schema evolution has backup/restore, exclusive migration ownership, expand/contract where applicable and an
   explicit rollback floor. Installing an older binary is not a rollback after an incompatible data migration.
 - Legacy successes and known bugs are separate acceptance inputs. HMAC authenticity is not an asymmetric
@@ -779,8 +744,9 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   `require-approval` distinct from deny), `effect_intents` table (per-scope idempotency key, per-record sequence, a claimed
   or unknown intent blocks the record), config section `operations` (catalog + targets, empty by default), Core generic
   adapter `http-conditional-effect` (ETag/If-Match, Idempotency-Key, idempotency lookup; loopback http or https, no
-  credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. A required approval goes
-  through the operation approval broker (C12 G1/G2, below). Not claimed: any ERP adapter, credentials, registry
+  credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. The approval broker handles execution and
+  compensation (C12 G1/G2). Inspecting an existing record requires an explicit allow. A required inspection approval
+  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record on every surface. Not claimed: any ERP adapter, credentials, registry
   resolution of targets (A04-1/A04-2 done, see below), migration of the five existing flows.
 - **C11-1 REVISE (Astra 2041, Jev 2bfd2ee9, 2026-09-24).** The target never sees the caller's key: the intent stores a wire
   key derived from scope, target kind+id, operation id@version and caller key, so two scopes or operations reusing a key
@@ -895,6 +861,11 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   account still refuses it. Monitor `active` now means scoped invocability, with the scope/reason included; the raw ledger reader provides metadata only. Config rows
   remain visible with blocked reasons; ready rows can be selected. Future prompts, concurrent changes and remote availability remain invocation gates.
   Local proof: `proof/MODEL-STATE-PARITY-2026-10-10/`; independent review, integration and live acceptance remain separate.
+- **First-call readiness.** Without a fresh OpenRouter price in this process the model stays locked; only an explicit **Verify price**
+  in `/model` runs the scoped switch preview (grant, profile and quote budget checked; no activation repair, model request, reservation
+  or selection). Failures keep temporary unavailability, invalid pricing, unmatched endpoint and privacy refusals distinct, and selection
+  rechecks an expired price before pinning. OAuth preflight never mutates the saved session; an expired token passes only if renewal is
+  possible now, and the lease still owns renewal and the final expiration check.
 - **`/model` (MODEL-SWITCH):** lists the declared catalog models by exact reference (provider id@version / model id@version) from the shared
   invocation read model, with the exact `deckent models activate` command for inactive or stale rows; discovered models are never added or activated. A pick pins the model for this session: the
   next and later turns carry it as `chatTurn.reference` (protocol v23, lifecycle [23, 22]); the service uses exactly it for binding, profile,
@@ -1252,6 +1223,8 @@ Full table: [decisions.md](.deckent/docs/architecture/decisions.md). Accepted de
 ## Task approval, live sessions and isolated delivery
 
 Contract summary (full text: [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md)):
+
+- Working-tree delivery keeps local permission bits (private v3 journal); rollback without evidence of the original permissions refuses (full text).
 - Task admission approval is an additional restriction before capacity-limited selection and is rechecked in the reservation transaction; absence of a rule is not an execution grant.
 - Requests, decisions and receipts live in the shared ledger with scoped MAC custody, explicit expiry renewal and one application across SDK/CLI/MCP; old receipts never expand.
 - A verified principal, a live session and an interactive terminal witness are different contracts. Decisions are policy-governed, floor in code; TTY evidence never proves human identity. New approval decisions are v4 with human-tty/ai-policy/system class; legacy sealed records read as unknown without re-sealing.

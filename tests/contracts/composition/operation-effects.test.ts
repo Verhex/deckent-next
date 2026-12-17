@@ -39,11 +39,11 @@ async function fixture() {
   registerProviderConfig(); // as every composed entry does before loading configuration
   const opened = await openConfiguredAttemptStore(project, options); opened.store.close();
   const principals = [{ issuer: hostname(), subject: String(userInfo().uid) }];
-  const policy = (effect: 'allow' | 'require-approval' = 'allow', actions = ['execute', 'compensate', 'inspect']) => writeFile(productResourcePath(opened.layout, 'policy'),
+  const policy = (effect: 'allow' | 'require-approval' = 'allow', actions = ['execute', 'compensate', 'inspect'], gated = ['execute']) => writeFile(productResourcePath(opened.layout, 'policy'),
     JSON.stringify({ schemaVersion: 1, revision: `effects-${effect}`, restrictions: [], grants: [
       { id: 'operations', effect: 'allow', actions, scopes: ['s', 's2'], principals, resource: { kind: 'operation', ids: 'all' } },
       { id: 'approvals', effect: 'allow', actions: 'all', scopes: ['s', 's2'], principals, resource: { kind: 'approval', ids: 'all' } },
-      ...(effect === 'require-approval' ? [{ id: 'gate', effect, actions: ['execute'], scopes: ['s'], principals, resource: { kind: 'operation', ids: ['post-order'] } }] : []),
+      ...(effect === 'require-approval' ? [{ id: 'gate', effect, actions: gated, scopes: ['s'], principals, resource: { kind: 'operation', ids: ['post-order'] } }] : []),
     ] }), { mode: 0o600 });
   await policy();
   const command = (commandId: string, extra: Record<string, unknown> = {}) => ({ schemaVersion: 1 as const, commandId, scopeId: 's', operation: ref('post-order'),
@@ -204,6 +204,9 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
     await f.policy('allow', ['execute']);
     await refused(read);
     await refused(() => inspect(f, 'absent'));
+    // An inspection that needs approval has no workflow: the masked Desktop read refuses like every other surface.
+    await f.policy('require-approval', ['execute', 'compensate', 'inspect'], ['inspect']);
+    await refused(read);
     await f.policy('allow', ['inspect']);
     await refused(() => inspect(f, 'absent'));
     expect(await unchanged(f.root, read)).toStrictEqual(view);

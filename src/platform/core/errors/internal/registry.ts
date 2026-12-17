@@ -208,7 +208,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   SECRET_STORE_PROTECTION_REQUIRED: 'error', OAUTH_CONNECTION_INTERACTIVE_REQUIRED: 'error', OAUTH_CONNECTION_PLATFORM_UNSUPPORTED: 'error',
   OAUTH_CONNECTION_INVALID: 'error', OAUTH_CONNECTION_DENIED: 'error', OAUTH_CONNECTION_UNAVAILABLE: 'error', OAUTH_CONNECTION_CANCELLED: 'error',
   OAUTH_CONNECTION_TIMEOUT: 'error', OAUTH_CONNECTION_IDENTITY_INVALID: 'error', OAUTH_CONNECTION_STORE_REQUIRED: 'error', OAUTH_CONNECTION_CHANGED: 'error',
-  OAUTH_CONNECTION_REAUTHORIZE: 'error', BACKUP_STATE_CHANGED: 'config', BACKUP_TARGET_IDENTITY_MISMATCH: 'config', BACKUP_RESTORE_INCOMPLETE: 'config',
+  OAUTH_CONNECTION_REFRESH_TOO_EARLY: 'error', OAUTH_CONNECTION_REAUTHORIZE: 'error', BACKUP_STATE_CHANGED: 'config', BACKUP_TARGET_IDENTITY_MISMATCH: 'config', BACKUP_RESTORE_INCOMPLETE: 'config',
   BACKUP_RESTORE_HOLD: 'config', BACKUP_COVERAGE_INCOMPLETE: 'config', BACKUP_INPUT_INVALID: 'usage', BACKUP_POLICY_DENIED: 'config', BACKUP_PASSPHRASE_INVALID: 'config',
   BACKUP_PATH_UNSAFE: 'config', BACKUP_POLICY_UNREADABLE: 'config', BACKUP_TARGET_CONFIG_CONFLICT: 'config', BACKUP_DIRECTORY_UNSAFE: 'config', BACKUP_LIMIT: 'config',
   BACKUP_KEY_INVALID: 'config', BACKUP_SET_INVALID: 'config', BACKUP_MANIFEST_INVALID: 'config', BACKUP_FINGERPRINT_INVALID: 'config', BACKUP_LEDGER_INVALID: 'config',
@@ -303,11 +303,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   TERMINAL_MODEL_SWITCH_REFUSED: 'error', MODEL_INVOCATION_ALLOCATION_CONFLICT: 'error', MODEL_INVOCATION_RESULT_LIMIT: 'error',
   MODEL_INVOCATION_DELIVERY_UNAVAILABLE: 'error', PROVIDER_SPEND_INVALID: 'error', PROVIDER_SPEND_RESULT_LIMIT: 'error', PROVIDER_SPEND_UNAVAILABLE: 'error',
   OPENROUTER_PRIVACY_UNAVAILABLE: 'error', PROVIDER_SPEND_CONFLICT: 'error',
+  PROVIDER_SPEND_TARIFF_UNAVAILABLE: 'error', PROVIDER_SPEND_TARIFF_INVALID: 'error',
 }), {
   PROVIDER_SPEND_EXHAUSTED: { category: 'error', render: (p, l) => ({ message: p['settled'] !== undefined && p['held'] !== undefined
     ? t('error.PROVIDER_SPEND_EXHAUSTED.totals', p, l) : t('error.PROVIDER_SPEND_EXHAUSTED', p, l) }) },
 }, plainErrors('error.', {
-  PROVIDER_SPEND_BUDGET_EXISTS: 'error', PROVIDER_SPEND_BUDGET_ABSENT: 'usage', PROVIDER_SPEND_TARIFF_UNVERIFIED: 'error', PROVIDER_SPEND_FROZEN: 'error',
+  PROVIDER_SPEND_BUDGET_EXISTS: 'error', PROVIDER_SPEND_BUDGET_ABSENT: 'usage', PROVIDER_SPEND_TARIFF_UNCACHED: 'error', PROVIDER_SPEND_TARIFF_UNVERIFIED: 'error', PROVIDER_SPEND_FROZEN: 'error',
   MODEL_INVOCATION_QUOTA_EXHAUSTED: 'error', MODEL_INVOCATION_CAPACITY_EXHAUSTED: 'error', OPENAI_CHAT_DEFINITION_INVALID: 'error', OPENAI_CHAT_REQUEST_INVALID: 'error',
   OPENAI_CHAT_REQUEST_TOO_LARGE: 'error', OPENAI_CHAT_RESPONSE_TOO_LARGE: 'error', OPENAI_CHAT_TIMEOUT: 'error', OPENAI_CHAT_CANCELLED: 'error',
   OPENAI_CHAT_TRANSPORT_UNKNOWN: 'error', OPENAI_CHAT_MODEL_MISMATCH: 'error', OPENAI_CHAT_CACHE_SALT_UNAVAILABLE: 'error', MODEL_ACTIVATION_INVALID: 'error',
@@ -411,7 +412,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // F1 (Astra 3015): a file moved aside could not return to its name (the person's newer file is there); `kept` names it, `written` may be empty.
   PATCH_WORKING_TREE_KEPT: { category: 'error', render: (p, l) => ({ message: p['written'] ? t('error.PATCH_WORKING_TREE_KEPT.partial', p, l) : t('error.PATCH_WORKING_TREE_KEPT', p, l) }) },
 }, plainErrors('error.', {
-  // R3017/R3019: a journal, lock record or recovery custody that is unreadable or of another version (`path`): an explicit refusal, nothing settled or written.
+  // A legacy lock directory and an unsupported journal or recovery record require different checks at `path`.
+  PATCH_WORKING_TREE_LEGACY_LOCK: 'error',
   PATCH_WORKING_TREE_RECORD_UNSUPPORTED: 'error',
 }), {
   PATCH_WORKING_TREE_UNSUPPORTED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.PATCH_WORKING_TREE_UNSUPPORTED', p, l) }) },

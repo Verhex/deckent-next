@@ -97,6 +97,14 @@ Alpha.62 integration verification covers valid config versions 4–6 without rew
 
 ## Beta.1 candidate: checks and remaining setup limits
 
+- **OpenRouter prices are cached per process.** If a price is missing or expired, open `/model` and choose **Verify price** on the locked row.
+  This reads pricing and privacy information without sending a message or reserving money. If the information is unavailable, try again later.
+  For an invalid price or endpoint, check the named catalog entry and correct its pricing or endpoint tag (`endpointTag`).
+  The model stays locked until verification succeeds. Select the model after the list reloads.
+  If the price expires while the list is open, confirmation checks it again. If that check fails, the same guidance applies and your selection stays unchanged.
+  The service checks again on the first turn. A missing scope budget still requires a budget.
+- **A saved ChatGPT browser session may have to wait.** If access has expired and renewal is still too early, wait and reopen `/model`.
+  Listing models does not renew the session. The next call can attempt renewal once the provider allows it.
 - **Model/provider rows appear before their checks finish.** `/model` and `/provider` share one read snapshot per opening and show names with “Checking…”. Those pending rows cannot be selected; wait for the row's check. Closing or reloading discards late results. This changes display loading, not authority for an action.
 - **Timing is opt-in, local and content-free.** Set `DECKENT_TIMING_TRACE=1` for commands you want measured; `deckent doctor timing` summarizes retained samples. The bounded local trace records command names, milestones and read counts, not prompts, command arguments, model output or secrets. It is off by default; these samples are not a performance guarantee for your machine.
 - **Two WSL distributions can collide on one runtime guard.** The guard hashes the endpoint and OS user id without a machine identity. With the same user id and project path in distributions sharing a network namespace, one running service can make the other refuse with `LOCAL_RUNTIME_ALREADY_RUNNING`. Doctor can still say the second installation can start. Use a different project folder in the second distribution; the guard correction remains open.
@@ -1093,6 +1101,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   rolled back with `deckent task integration-rollback --scope <id> --run <id> --task <id>` (the delivered row prints it; `--task` may be
   left out only when the Run has one delivered task); it writes only while
   every file still holds the delivered content.
+  New deliveries also check for permission changes. Content edits preserve the file's permissions. Rollback restores
+  the original permissions even after deletion. A v2 journal lacks those permissions. With that journal, deckent
+  refuses to roll back a deletion or a change to the executable flag even if you already restored the original
+  contents and Git mode. Keep the journal and check the original permissions in a trusted backup before restoring them manually.
+- **A delivery lock directory from an older version blocks working-tree delivery and rollback.** Repeating the command
+  leaves the lock in place (`PATCH_WORKING_TREE_LEGACY_LOCK`). Verify that no running process holds the lock, then compare
+  the affected files with the expected changes to identify completed, partial and missing writes. If either check is
+  inconclusive, leave the directory in place. Once both checks are complete, remove only the lock directory shown in the error.
 - **A delivery window keeps an unknown outcome only for its terminal session.** In the `/deliver` window a delivery or adoption
   is held when its call ends with an error after you answered yes to its card, or when a repeat of a held one ends with an
   error. A queue preparation starts with `y` on its ready step when a work target is configured, or with `r` after a moved-base
@@ -1217,6 +1233,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   The only worked target is a test fixture. Core also ships a generic `http-conditional` REST target (ETag, `If-Match`,
   `Idempotency-Key`; its operations are declared in config); it sends no credentials. *Impact:* you must write your own
   adapter to run ERP effects, including any ERP that requires authentication.
+- **Operation inspection has no approval workflow.** If policy requires approval to inspect a record, the SDK,
+  CLI, MCP and runtime service return `POLICY_APPROVAL_UNSUPPORTED` without showing the record. Approval to
+  execute the operation does not grant access to its details.
 - **There is no `deckent operation list`.** You can look up one operation with `deckent operation inspect --scope <id>
   --command-id <id>`, so you must keep the command ids you used. *Impact:* pending and uncertain effects cannot be listed.
   (`deckent operation` alone lists the configured operation catalog, not the commands that ran.)
@@ -1438,6 +1457,9 @@ in the policy file, as in every other audit record; do not put private text in r
   (disconnect, explicit cancel, shutdown) after an approved tool call finished, the call is still reported `cancelled`; a write set
   stopped by the cancellation can be partly applied. The result text lists what was written. *Workaround:* before running a cancelled
   step again, check its result text and the files or records it targets; do not assume nothing happened.
+- **Backup permissions cover the whole installation.** Create, verify and restore each require an all-scopes grant.
+  An earlier grant for a single scope does not override a grant for all scopes.
+  A denial or approval requirement in any scope blocks that operation even when started elsewhere. Backup cannot collect approvals.
 - **Backup sets are not fully encrypted.** Only the authority key inside a set is encrypted with your passphrase; the ledger and
   the state archive are plain files. *Workaround:* store sets on encrypted storage and keep the passphrase apart.
 - **A restore turns the backup schedule off,** and provider keys and the backup passphrase are not in the set. *Workaround:*
@@ -1666,6 +1688,12 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   and toolchain updates write under `workspaces/toolchains` are members; other files there stay and are listed.
   `deckent backup restore --set <path>` brings files and the bridge line back. It never writes over a file that exists again with
   other content, nor through a link: such a file is kept and named.
+  Keep the sibling `.archive` and `.archive.json` files with the set and restore to the original project folder. A missing
+  required file or another target stops restore before publication. Older versions cannot read sets with the new coverage marker.
+  For older sets without the marker, loss of both siblings cannot be detected without a matching pending removal record.
+  For marked sets, `deckent backup verify` checks both files and their contents without restoring them.
+  If publication stops partway through, the installation remains held until restore completes.
+  If the interruption occurred after the removal receipt was archived, retry with the same account, set path and project folder.
   *Workaround:* review the listed files; move a kept file aside and run the same restore again.
 - **Force and the service have bounded reach.** `--force` cancels runs, rejects approvals and withdraws queued deliveries with
   the person's own authority. Every step's owner decision (runs, approvals, each delivery, the removals and their approval) is

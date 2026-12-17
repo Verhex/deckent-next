@@ -350,12 +350,27 @@ describe('host-only OAuth access token leases', () => {
     expect(record(stale, liveStale.connectionId).value).toMatchObject({ state: 'disconnected', tokens: null });
   });
   it('honors earliest-refresh and cancellation without granting an expired or late token', async () => {
-    const f = fixture(), view = await f.app.connect({ planUse: true }), saved = record(f, view.connectionId);
-    f.values.set(saved.name, JSON.stringify({ ...saved.value, tokens: { ...saved.value.tokens, expiresAtMs: TIME, earliestRefreshAtMs: TIME + 10000 } }));
+    let now = TIME;
+    const f = fixture({ now: () => now }), view = await f.app.connect({ planUse: true }), saved = record(f, view.connectionId);
+    f.values.set(saved.name, JSON.stringify({ ...saved.value, tokens: { ...saved.value.tokens, expiresAtMs: TIME + 1, earliestRefreshAtMs: TIME + 10001 } }));
     const exchange = vi.fn(f.ports.exchange); f.ports.exchange = exchange;
-    await expect(f.app.lease(view.connectionId, OWNER)).rejects.toMatchObject({ code: 'OAUTH_CONNECTION_REAUTHORIZE' });
+    const inspect = () => f.app.inspectForLease(view.connectionId, OWNER);
+    const lease = () => f.app.lease(view.connectionId, OWNER);
+    await expect(inspect()).resolves.toMatchObject({ state: 'connected', planUse: true });
+    await expect(lease()).resolves.toMatchObject({ expiresAtMs: TIME + 1 });
+    for (now of [TIME + 1, TIME + 10_000]) {
+      await expect(f.app.inspect(view.connectionId)).resolves.toMatchObject({ state: 'expired', planUse: false, generation: view.generation });
+      await expect(inspect()).rejects.toMatchObject({ code: 'OAUTH_CONNECTION_REFRESH_TOO_EARLY' });
+      await expect(lease()).rejects.toMatchObject({ code: 'OAUTH_CONNECTION_REAUTHORIZE' });
+    }
     await expect(f.app.lease(view.connectionId, OWNER, AbortSignal.abort())).rejects.toMatchObject({ code: 'OAUTH_CONNECTION_CANCELLED' });
     expect(exchange).not.toHaveBeenCalled();
+    now = TIME + 10_001;
+    await expect(inspect()).resolves.toMatchObject({ state: 'expired', generation: view.generation });
+    expect(exchange).not.toHaveBeenCalled();
+    await expect(lease()).resolves.toMatchObject({ expiresAtMs: TIME + 60_000 });
+    expect(exchange).toHaveBeenCalledTimes(1);
+    await expect(f.app.inspect(view.connectionId)).resolves.toMatchObject({ state: 'connected', generation: view.generation + 2 });
     const g = fixture(), connected = await g.app.connect({ planUse: true });
     let started!: () => void; const ready = new Promise<void>(yes => { started = yes; });
     const delayed = vi.fn(async (_form, signal: AbortSignal) => { started(); return new Promise((_yes, no) => signal.addEventListener('abort', () => no(new Error(SECRET)), { once: true })); });

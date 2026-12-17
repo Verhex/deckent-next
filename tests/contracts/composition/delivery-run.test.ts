@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostname, userInfo } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,7 +8,6 @@ import { createConfiguredDeliveryRun, createConfiguredRun, reserveConfiguredRunT
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
 import { DockerSupervisor, type SqliteAttemptStore } from '#adapters/index.js';
 import { createHash } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
 import { deliveryDismissalEvent } from '#engine/index.js';
 import { evaluateConfiguredTask, runBaseSettled } from '../../../src/composition/core/runs/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '../../../src/composition/core/scoped-request/index.js';
@@ -169,7 +168,9 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.policy(['execute', 'recover-output']);
     await expect(f.create('v')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   });
-  it('L1c: a set-aside working-tree result keeps its Run base for the M-33 return window and, brought back, still delivers; then the base goes at once', async () => {
+  it.each([{ removedMode: 0o600, version: 3, legacyLock: false }, { removedMode: 0o700, version: 3, legacyLock: false },
+    { removedMode: 0o600, version: 2, legacyLock: false }, { removedMode: 0o600, version: 3, legacyLock: true }])(
+    'L1c: a set-aside working-tree result keeps its Run base until delivery and requires permission evidence on rollback (v$version, removed mode $removedMode, legacy lock $legacyLock)', async ({ removedMode, version, legacyLock }) => {
     // The start sweep's rule (positive evidence only): within the window a set-aside result keeps its base, after it the base goes; unknown keeps it.
     const now = Date.now(), since = now - 14 * 86_400_000, view = (brief: object, state: object = { kind: 'terminal', outcome: 'completed' }) => ({ state, tasks: [{ id: 't', phase: 'accepted', resultBrief: brief }] });
     const awaiting = { deliveryOutlook: 'awaiting-delivery', setAside: true };
@@ -178,7 +179,16 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
       runBaseSettled(view({}, { kind: 'terminal', outcome: 'cancelled' }), [], since), runBaseSettled(view({ deliveryOutlook: 'none' }, { kind: 'running' }), [], since)])
       .toEqual([false, true, false, false, true, true, false]);
     // On the real composition: a finished working-tree Run set aside and brought back delivers into the files; that delivery removes its base.
-    const f = await readyDeliveryFixture(track, { deliveryMode: 'working-tree' }); await f.policy(['read-output', 'prepare-integration', 'deliver-integration', 'evaluate']);
+    const f = await readyDeliveryFixture(track, { deliveryMode: 'working-tree', async beforeRun(project) {
+      await chmod(join(project, 'removed.txt'), removedMode); await chmod(join(project, 'note.txt'), 0o700);
+    } });
+    const state = async (name: string) => {
+      const path = join(f.project, name);
+      return [(await lstat(path)).mode & 0o7777, await readFile(path, 'utf8')];
+    };
+    const original = [await state('removed.txt'), await state('note.txt')];
+    expect(original).toEqual([[removedMode, 'remove\n'], [0o700, 'owner-wip\n']]);
+    await f.policy(['read-output', 'prepare-integration', 'deliver-integration', 'evaluate']);
     await evaluateConfiguredTask(f.project, { schemaVersion: 1, commandId: 'eval', identity: f.identity, expectedRevision: (await f.runtime.store.loadRun('s', 'r'))!.revision }, f.options);
     expect((await f.runtime.store.loadRun('s', 'r'))!.state.kind).toBe('terminal');
     const base = join(productResourcePath(f.runtime.layout, 'workspaces'), 'run-bases', createHash('sha256').update(JSON.stringify({ scopeId: 's', runId: 'r' })).digest('hex'));
@@ -186,9 +196,53 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     for (const action of ['dismiss', 'restore'] as const) await withScopeAudit(c, audit => audit.record(deliveryDismissalEvent({ scopeId: 's', runId: 'r', taskId: f.identity.taskId,
       attemptId: f.identity.attemptId, action, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() })));
     expect((await lstat(base)).isDirectory()).toBe(true); await prepareConfiguredWorkspaceIntegration(f.project, f.command, f.options);
-    const delivered = await deliveryTerminalCli(f.project, f.options.env, ['task', 'integration-deliver', '--scope', 's', '--run', 'r', '--task', f.identity.taskId, '--attempt', f.identity.attemptId,
-      '--generation', String(f.identity.generation), '--layout-revision', f.identity.layoutRevision, '--command-id', 'delivery', '--candidate-command-id', 'candidate', '--json'], 'y');
+    const identity = ['--scope', 's', '--run', 'r', '--task', f.identity.taskId, '--attempt', f.identity.attemptId,
+      '--generation', String(f.identity.generation), '--layout-revision', f.identity.layoutRevision];
+    const delivered = await deliveryTerminalCli(f.project, f.options.env, ['task', 'integration-deliver', ...identity, '--command-id', 'delivery', '--candidate-command-id', 'candidate', '--json'], 'y');
     expect(delivered.exit, delivered.output).toBe(0); expect(JSON.parse(delivered.stdout)).toMatchObject({ status: 'working-tree-delivered' });
     await expect(lstat(base)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(delivered.output).toContain('y/N: ');
+    await expect(lstat(join(f.project, 'removed.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    const edited = await state('note.txt');
+    const deliveryId = JSON.parse(delivered.stdout).plan.ref.split('/').pop();
+    const journal = (suffix: string) => join(productResourcePath(f.runtime.layout, 'workspaces'), 'working-tree-deliveries', deliveryId + suffix, 'journal.json');
+    const saved = JSON.parse(await readFile(journal(''), 'utf8'));
+    expect(saved).toMatchObject({ schemaVersion: 3, state: 'written', changes: [
+      { path: 'added.txt', before: null }, { path: 'note.txt', before: { permissions: 0o700 }, after: { permissions: 0o700 } },
+      { path: 'removed.txt', before: { permissions: removedMode }, after: null }] });
+    if (version === 2) {
+      // Restore every path by hand. Git sees the original bytes and modes, but the private file is now readable by others.
+      saved.schemaVersion = version;
+      for (const change of saved.changes) { delete change.before?.permissions; delete change.after?.permissions; }
+      await writeFile(journal(''), JSON.stringify(saved));
+      await unlink(join(f.project, 'added.txt')); await writeFile(join(f.project, 'note.txt'), 'owner-wip\n');
+      await writeFile(join(f.project, 'removed.txt'), 'remove\n'); await chmod(join(f.project, 'removed.txt'), 0o644);
+    }
+    const lock = join(productResourcePath(f.runtime.layout, 'workspaces'), 'working-tree-locks', createHash('sha256').update(f.project).digest('hex'));
+    if (legacyLock) { await unlink(lock); await mkdir(lock); }
+    const undo = await deliveryTerminalCli(f.project, f.options.env, ['task', 'integration-rollback', ...identity, '--command-id', 'undo', '--delivery-command-id', 'delivery', '--json'], 'y');
+    const events = await withScopeAudit(c, audit => audit.listRecentKind('s', 'delivery-rolled-back', 0, 2).map(row => row.event.subject), false, 'read');
+    if (legacyLock || version === 2) {
+      expect(undo.output).toContain('y/N: ');
+      expect.soft(undo, undo.stdout).toMatchObject({ exit: 1, code: legacyLock ? 'PATCH_WORKING_TREE_LEGACY_LOCK' : 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
+      expect.soft(events).toEqual([]);
+      expect.soft(await readFile(journal('.rollback'), 'utf8').catch((error: NodeJS.ErrnoException) => error.code)).toBe('ENOENT');
+      expect(await readFile(journal(''), 'utf8')).toBe(JSON.stringify(saved));
+      if (legacyLock) {
+        expect((await lstat(lock)).isDirectory()).toBe(true);
+        await expect(lstat(join(f.project, 'removed.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(await state('note.txt')).toEqual(edited);
+      } else expect(await state('removed.txt')).toEqual([0o644, 'remove\n']);
+      return;
+    }
+    expect(undo.exit, undo.output).toBe(0); expect(undo.output).toContain('y/N: ');
+    expect(JSON.parse(undo.stdout)).toMatchObject({ status: 'working-tree-rolled-back' });
+    const restored = [await state('removed.txt'), await state('note.txt')];
+    expect(events).toMatchObject([{ commandId: 'undo', deliveryCommandId: 'delivery' }]);
+    expect(JSON.parse(await readFile(journal('.rollback'), 'utf8'))).toMatchObject({ state: 'written', changes: [
+      { path: 'added.txt', after: null }, { path: 'note.txt', after: { permissions: 0o700 } },
+      { path: 'removed.txt', before: null, after: { permissions: removedMode } }] });
+    expect.soft(edited).toEqual([0o700, 'after\n']);
+    expect.soft(restored).toEqual(original);
   });
 });

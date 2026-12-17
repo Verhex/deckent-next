@@ -97,6 +97,14 @@ Alpha.62 birleşim doğrulaması geçerli config 4–6 sürümlerini dosya baytl
 
 ## Beta.1 adayı: kontroller ve açık kurulum sınırları
 
+- **OpenRouter fiyatları her süreçte ayrı saklanır.** Fiyat eksikse veya süresi dolmuşsa `/model` ekranında kilitli satırdan **Fiyatı doğrula** seçeneğini kullanın.
+  Bu adım fiyat ve gizlilik bilgilerini okur. Mesaj göndermez ve para ayırmaz. Bilgilere ulaşılamıyorsa daha sonra tekrar deneyin.
+  Fiyat veya uç nokta geçersizse hata mesajında belirtilen katalog kaydındaki fiyatı ya da uç nokta etiketini (`endpointTag`) düzeltin.
+  Doğrulama başarılı olana kadar model kilitli kalır. Liste yenilenince modeli seçin.
+  Liste açıkken fiyatın süresi dolarsa onay sırasında fiyat yeniden kontrol edilir. Kontrol başarısız olursa aynı yönlendirmeyi görürsünüz ve önceki seçiminiz korunur.
+  Servis ilk turda yeniden kontrol eder. Kapsamın bütçesi yoksa önce bütçe oluşturun.
+- **Kayıtlı ChatGPT tarayıcı oturumu için beklemek gerekebilir.** Erişim süresi dolmuşsa ve yenileme zamanı gelmemişse bir süre bekleyip `/model` ekranını yeniden açın.
+  Model listesi oturumu yenilemez. Sağlayıcı izin verdiğinde sonraki çağrı yenilemeyi deneyebilir.
 - **Model/provider satırları kontroller bitmeden görünür.** `/model` ve `/provider` açılış başına ortak okuma görünümü kullanır, adları “Kontrol ediliyor…” ile gösterir. Bekleyen satır seçilemez; satırın kontrolünü bekleyin. Kapatma veya yenileme eski sonuçları geçersiz kılar. Bu, görünümün yüklenmesini değiştirir; eylemin yetkisini değiştirmez.
 - **Süre kaydı isteğe bağlı, yerel ve içeriksizdir.** Ölçmek istediğiniz komutlarda `DECKENT_TIMING_TRACE=1` ayarlayın; `deckent doctor timing` tutulan örnekleri özetler. Sınırlı yerel kayıt komut adını, aşamaları ve okuma sayılarını taşır; istem, komut argümanı, model çıktısı veya sır içermez. Varsayılan kapalıdır; bu örnekler makineniz için performans garantisi değildir.
 - **İki WSL dağıtımı aynı servis kilidinde çakışabilir.** Kilit, makine kimliği olmadan uç nokta ve işletim sistemi kullanıcı kimliğinin özetini kullanır. Ağ ad alanını paylaşan dağıtımlarda aynı kullanıcı kimliği ve proje yolu varsa çalışan servis, diğerini `LOCAL_RUNTIME_ALREADY_RUNNING` ile durdurabilir. Doctor ikinci kurulumun başlayabileceğini söyleyebilir. İkinci dağıtımda farklı proje klasörü kullanın; kilit düzeltmesi açıktır.
@@ -1090,6 +1098,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `deckent task integration-rollback --scope <kimlik> --run <kimlik> --task <kimlik>` ile geri alınır (teslim satırı komutu yazar;
   `--task` yalnız çalışmada tek teslim edilmiş görev varsa atlanabilir); yalnız her dosya
   hâlâ teslim edilen içeriği taşıyorsa yazar.
+  Yeni teslimlerde dosya izinlerinin değişip değişmediğini de denetler. Yalnız içerik değiştiğinde izinler korunur.
+  Geri alma, silinen dosyaların da özgün izinlerini geri getirir. v2 günlüğünde bu izinler kayıtlı değildir.
+  Bu günlükle deckent, özgün içeriği ve Git kipini elle geri getirmiş olsanız bile dosya silme veya çalıştırma
+  izni değişikliğini geri almayı reddeder. Günlüğü saklayın. İzinleri elle geri yüklemeden önce güvenilir bir yedekten doğrulayın.
+- **Eski bir sürümden kalan teslim kilidi dizini, çalışma ağacına teslimi ve geri almayı engeller.** Komutu tekrarlamak
+  kilidi kaldırmaz (`PATCH_WORKING_TREE_LEGACY_LOCK`). Önce çalışan hiçbir sürecin kilidi tutmadığını doğrulayın. Ardından
+  etkilenen dosyaları beklenen değişikliklerle karşılaştırarak hangi yazma işlemlerinin tamamlandığını, yarım kaldığını
+  veya hiç başlamadığını belirleyin. Emin değilseniz dizine dokunmayın. İki kontrol de kesin sonuç verince yalnızca
+  hata iletisinde gösterilen kilit dizinini kaldırın.
 - **Teslim penceresi bilinmeyen bir sonucu yalnız terminal oturumu boyunca tutar.** `/deliver` penceresinde bir teslim ya da
   dala alma, kartına evet dedikten sonra çağrısı hatayla biterse ya da tutulan bir komutun yinelemesi hatayla biterse tutulur.
   Bir kuyruk hazırlığı, çalışma hedefi ayarlıysa hazır adımında `y` ile ya da taban ilerledi reddinden sonra, o sonucun hiçbir
@@ -1215,6 +1232,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   fixture'ıdır. Core ayrıca genel bir `http-conditional` REST hedefi sunar (ETag, `If-Match`, `Idempotency-Key`; operasyonları
   ayarda tanımlanır); kimlik bilgisi göndermez. *Etki:* kimlik doğrulama isteyen ERP'ler dahil, ERP etkilerini çalıştırmak
   için kendi adaptörünüzü yazmalısınız.
+- **İşlem kaydını görüntülemek için onay akışı yok.** Politika görüntüleme için onay gerektiriyorsa SDK, CLI,
+  MCP ve çalışma zamanı hizmeti kaydı göstermeden `POLICY_APPROVAL_UNSUPPORTED` döndürür. İşlemi yürütme
+  onayı, ayrıntılarını okuma izni vermez.
 - **`deckent operation list` yok.** Tek bir operasyona `deckent operation inspect --scope <id> --command-id <id>` ile
   bakabilirsiniz, yani kullandığınız komut kimliklerini saklamalısınız. *Etki:* bekleyen ve belirsiz etkiler listelenemez.
   (Tek başına `deckent operation` yapılandırılmış işlem kataloğunu listeler, çalışmış komutları değil.)
@@ -1439,6 +1459,9 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   bir araç çağrısı bittikten sonra tur iptal edilirse (bağlantı kopması, açık iptal, kapanış) çağrı yine `cancelled` bildirilir;
   iptalle durdurulan bir yazma kümesi kısmen uygulanmış kalabilir. Sonuç metni yazılanları listeler. *Yol:* iptal görünen bir
   adımı yeniden çalıştırmadan önce sonuç metnine ve hedeflediği dosya/kayıtlara bakın; hiçbir şey olmadığını varsaymayın.
+- **Yedek izinleri tüm kurulumu kapsar.** Oluşturma, doğrulama ve geri yükleme için ayrı ayrı tüm kapsamları içeren izin gerekir.
+  Tek kapsama verilen iznin önce gelmesi, tüm kapsamları içeren izni geçersiz kılmaz.
+  Bir kapsamdaki ret veya onay şartı, başka kapsamdan başlatılsa da ilgili işlemi engeller. Yedekleme işlemi onay toplayamaz.
 - **Yedek kümeleri tamamen şifreli değildir.** Kümenin içindeki yalnız yetki anahtarı parolanızla şifrelenir; defter ve durum
   arşivi düz dosyadır. *Yol:* kümeleri şifreli depolamada saklayın, parolayı ayrı tutun.
 - **Geri yükleme yedek zamanlamasını kapatır** ve sağlayıcı anahtarları ile yedek parolası kümede değildir. *Yol:* geri
@@ -1668,6 +1691,12 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   zinciri güncellemelerinin `workspaces/toolchains` altına yazdığı dosyalar üyedir; oradaki diğer dosyalar kalır ve listelenir.
   `deckent backup restore --set <path>` dosyaları ve köprü satırını geri getirir. Başka içerikle yeniden var olan bir dosyanın
   üzerine ya da bir bağlantı üzerinden asla yazmaz: böyle bir dosya korunur ve adıyla söylenir.
+  Kümenin yanındaki `.archive` ve `.archive.json` dosyalarını birlikte saklayın ve özgün proje klasörüne dönün. Gerekli bir
+  dosya eksikse veya hedef farklıysa geri yükleme dosyaları yayımlamadan durur. Eski sürümler yeni kapsam işaretini taşıyan
+  kümeleri okuyamaz. İşaretsiz eski kümelerde her iki yan dosya da kayıpsa eksiklik ancak eşleşen bekleyen kaldırma kaydından
+  anlaşılabilir. Yayım yarıda kalırsa geri yükleme tamamlanana kadar kurulum kapalı kalır.
+  İşaretli kümelerde `deckent backup verify` iki yan dosyayı ve içeriklerini geri yükleme yapmadan denetler.
+  Kaldırma makbuzu arşivlendikten sonra kesinti olursa aynı hesap, küme yolu ve proje klasörüyle geri yüklemeyi yeniden deneyin.
   *Yol:* listelenen dosyaları inceleyin; korunan dosyayı kenara alıp aynı geri yüklemeyi yeniden çalıştırın.
 - **Force ve servis sınırlıdır.** `--force` kişinin kendi yetkisiyle işleri iptal eder, onayları reddeder ve kuyruktaki teslimleri
   geri çeker. Her adımın sahip kararı (işler, onaylar, her teslim, silmeler ve onayları) karttan önce ve hiçbir şey yazmadan alınır:

@@ -125,7 +125,7 @@ export * from '#adapters/core/hub-package-file/index.js';
 export * from '#adapters/core/hub-cache/index.js';
 export * from '#adapters/core/hub-http/index.js';
 
-export { InstallationCacheRemovalTarget, UninstallRecovery, observeUninstallInventory, installationScopes, uninstallRecoveryDirectory, nativeServiceExec, nativeUserUnitLinks, restoreUninstallArchive, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ hasUninstallArchive, uninstallArchiveRoots, uninstallBackupSet, archiveUninstallMembers, bindFinalSnapshot, writeUninstallTombstone, readUninstallTombstone, completedUninstallPreview, resumeUninstallFinalTail, uninstallRestoreRelease, completeUninstall } from '#adapters/core/installation-removal/index.js';
+export { InstallationCacheRemovalTarget, UninstallRecovery, observeUninstallInventory, installationScopes, uninstallRecoveryDirectory, nativeServiceExec, nativeUserUnitLinks, prepareUninstallArchive, restoreUninstallArchive, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ hasUninstallArchive, uninstallArchiveRoots, uninstallBackupSet, archiveUninstallMembers, bindFinalSnapshot, writeUninstallTombstone, readUninstallTombstone, completedUninstallPreview, resumeUninstallFinalTail, uninstallRestoreRelease, completeUninstall } from '#adapters/core/installation-removal/index.js';
 export { FileEffectStore } from '#adapters/core/file-effect-store/index.js';
 export * from '#adapters/core/beuser-realm/index.js';
 export * from '#adapters/core/beuser-surface/index.js';

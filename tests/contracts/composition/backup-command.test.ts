@@ -141,6 +141,38 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const policyPath=productResourcePath(f.layout,'policy');const policy=JSON.parse(await readFile(policyPath,'utf8'));
   policy.grants.find((grant:{id:string})=>grant.id==='first-run-backup').scopes=['scope'];await writeFile(policyPath,JSON.stringify(policy));
   await expect(call(f,'verify')).rejects.toMatchObject({code:'BACKUP_POLICY_DENIED'});
+  // A single snapshot contains both companies. Only an installation-wide allow with no exception can publish it.
+  const { issuer, subject } = readLocalOsIdentity(), principals = [{ issuer, subject }];
+  for (const source of ['direct', 'role']) for (const variant of ['deny', 'require-approval', 'all', 'only-a', 'narrow-first']) {
+    const test = await fixture(), db = new DatabaseSync(test.ledger);
+    db.exec("INSERT INTO backup_load(value) VALUES ('A'), ('B')"); db.close();
+    const resource = { kind: 'backup', ids: [test.installationId] }, actions = ['create'];
+    const allow = { id: 'general', actions, resource, effect: 'allow', scopes: variant === 'only-a' ? ['A'] : 'all', principals };
+    const exception = variant === 'deny' || variant === 'require-approval';
+    const role = source === 'role', rule = { id: exception ? 'exception' : 'general', actions, resource, effect: exception ? variant : 'allow' };
+    const grants = role ? (exception ? [allow] : []) : exception ? [allow, { ...rule, principals, scopes: ['B'] }] : [allow];
+    if (variant === 'narrow-first') grants.unshift({ ...allow, id: 'narrow', scopes: ['A'] });
+    await writeFile(productResourcePath(test.layout, 'policy'), JSON.stringify({ schemaVersion: 2, revision: 'p', restrictions: [], separationOfDuties: [],
+      grants, roles: role ? [{ id: 'limited', permissions: [rule] }] : [] }));
+    await writeFile(productResourcePath(test.layout, 'bindings'), JSON.stringify({ schemaVersion: 1, revision: 'b',
+      bindings: role ? [{ id: 'bound', roles: ['limited'], principals, scopes: exception ? ['B'] : allow.scopes }] : [] }));
+    for (const scopeId of ['A', 'B']) {
+      const set = join(test.base, scopeId), code = await call(test, 'create', phrase, { scopeId, set }).then(() => null, error => error.code);
+      const published = await stat(set).then(() => true, () => false), markers: string[] = [];
+      if (published) {
+        const snapshot = new DatabaseSync(join(set, 'ledger.db'), { readOnly: true });
+        try { for (const row of snapshot.prepare('SELECT value FROM backup_load ORDER BY id').all()) markers.push(String(row.value)); }
+        finally { snapshot.close(); }
+      }
+      const events = (await audit(test)).flatMap(({ event }) => event.scopeId === scopeId && event.subject.kind === 'backup-operation' ? [event.subject] : []);
+      const outcome = events.find(event => event.phase !== 'intent'), allowed = variant === 'all' || variant === 'narrow-first';
+      const expectedCode = allowed ? null : variant === 'require-approval' ? 'POLICY_APPROVAL_UNSUPPORTED' : 'BACKUP_POLICY_DENIED';
+      const ruleId = variant === 'only-a' && scopeId === 'B' ? null : role ? `bound/limited/${rule.id}` : rule.id;
+      const observed = { source, variant, scopeId, code, published, markers, phases: events.map(event => event.phase).sort(), decision: outcome?.decision, auditCode: outcome?.code };
+      expect.soft(observed).toEqual({ source, variant, scopeId, code: expectedCode, published: allowed, markers: allowed ? ['A', 'B'] : [],
+        phases: allowed ? ['intent', 'succeeded'] : ['refused'], decision: { effect: allowed ? 'allow' : exception ? variant : 'deny', ruleId }, auditCode: expectedCode });
+    }
+  }
 });
 it.skipIf(process.platform !== 'linux')('refuses restore while the actual runtime service owns the ledger, even at another configured endpoint', async () => {
   const f=await fixture();await call(f,'create');

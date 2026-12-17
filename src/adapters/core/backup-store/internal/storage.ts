@@ -36,6 +36,9 @@ export async function restoreLeftovers(projectRoot: string, approvals: string, k
 }
 
 interface BackupSource { readonly layout: ProductLayout; readonly projectRoot: string; readonly installationId: string; readonly keyFile: string;
+  readonly coverageRequired?: boolean;
+  readonly verifyCoverage?: (base: VerifiedBackup) => Promise<void>;
+  readonly prepareRestore?: (base: VerifiedBackup, target: string) => Promise<{ publish(): Promise<void>; close(): void }>;
   readonly configDocument?: () => Promise<BackupConfigLayers>;
   /** The per-user global config file of the restoring environment (S1 D1); absent: the global layer is not restored. */
   readonly globalConfigPath?: string }
@@ -48,12 +51,23 @@ export class FileBackupStorage implements BackupStoragePort {
   }
   async execute(command: BackupCommand, passphrase: string): Promise<BackupResult> {
     if (command.action === 'create') { await FileInstallationIdentityStore.assertTransferAllowed(this.source.layout);
-      return createBackupSet(this.source.layout, this.source.projectRoot, this.source.installationId, this.source.keyFile, command.set, passphrase, this.limits, await this.source.configDocument?.()); }
+      return createBackupSet(this.source.layout, this.source.projectRoot, this.source.installationId, this.source.keyFile, command.set, passphrase, this.limits, await this.source.configDocument?.(), this.source.coverageRequired); }
     const verified = await this.open(command.set, passphrase);
-    try { return command.action === 'verify' ? verified.result('verify') : await this.restore(command, verified); }
-    finally { verified.close(); }
+    try {
+      if (command.action === 'verify') {
+        if (verified.state.coverage) {
+          if (!this.source.verifyCoverage) return refuse('BACKUP_COVERAGE_INCOMPLETE');
+          await this.source.verifyCoverage(verified);
+        }
+        return verified.result('verify');
+      }
+      if (verified.state.coverage && !this.source.prepareRestore) return refuse('BACKUP_COVERAGE_INCOMPLETE');
+      const prepared = await this.source.prepareRestore?.(verified, resolve(command.target));
+      try { return await this.restore(command, verified, prepared?.publish); }
+      finally { prepared?.close(); }
+    } finally { verified.close(); }
   }
-  private async restore(command: Extract<BackupCommand, { action: 'restore' }>, verified: VerifiedBackup): Promise<BackupResult> {
+  private async restore(command: Extract<BackupCommand, { action: 'restore' }>, verified: VerifiedBackup, finish?: () => Promise<void>): Promise<BackupResult> {
     const target = await safePath(command.target), state = verified.state;
     verified.assertInstallation(this.source.installationId, () => refuse('BACKUP_TARGET_IDENTITY_MISMATCH'));
     if (pathWithin(target, verified.set) || pathWithin(verified.set, target)) return refuse('BACKUP_PATH_UNSAFE');
@@ -191,12 +205,15 @@ export class FileBackupStorage implements BackupStoragePort {
       let required = false;
       try { if (state.schemaVersion === 3) required = target !== state.projectRoot; else await new FileInstallationIdentityStore(layout, restoredConfig!.configFile.writeLockTimeoutMs, undefined, restoredConfig!.installation).read(); }
       catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'INSTALLATION_IDENTITY_RELOCATED') required = true; else throw error; }
+      // Companion publication and lifecycle settlement share the ledger lock and the durable restore hold.
+      await finish?.();
       await rm(stage, { recursive: true, force: true });
       // S1 D4: an earlier interrupted attempt's stage (also alpha.18's project-root location) and pending key/hold files go with this success.
       for (const leftover of await restoreLeftovers(target, productResourcePath(layout, 'approvals'), state.keyFile)) await rm(leftover, { recursive: true, force: true });
       await rm(hold); await syncDirectory(dirname(hold));
       return { ...verified.result('restore'), relocation: { required, target, changedPaths: [...changed].sort() }, globalConfig, preserved };
     } catch (error) {
+      if (published && (error as { code?: string })?.code === 'UNINSTALL_RESTORE_KEPT') throw error;
       if (published) return refuse('BACKUP_RESTORE_INCOMPLETE');
       // Nothing was published: a hold this attempt created is withdrawn; an earlier attempt's hold stays.
       if (holdCreated) { await rm(hold, { force: true }); await rm(`${hold}.${token}`, { force: true }); await syncDirectory(dirname(hold)); }

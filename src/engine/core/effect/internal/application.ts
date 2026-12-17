@@ -118,7 +118,9 @@ async function authorizedRecord(ports: InspectionPorts, scopeId: string, command
   if (!record) return null;
   const command = record.intent.command;
   if (command.scopeId !== scopeId || command.commandId !== commandId) throw new EffectError('EFFECT_CORRUPT');
-  await ports.authorization.authorize('inspect', scopeId, command.operation, verified.principal);
+  // The broker admits execution and compensation only. An earlier approval of the effect never authorizes a read.
+  const decision = await ports.authorization.authorize('inspect', scopeId, command.operation, verified.principal);
+  if (decision !== 'allow') throw new PolicyAuthorizationError('POLICY_APPROVAL_UNSUPPORTED');
   return { record, session: verified.session };
 }
 

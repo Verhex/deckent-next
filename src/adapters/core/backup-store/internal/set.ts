@@ -97,7 +97,7 @@ async function readManifest(set: string, limits: BackupLimits) {
 /** KG11 F2: the set's manifest digest read again now (private, no link, stable) for a custody check right before deletion. */
 export const currentSetDigest = async (set: string) => sha256(await readPrivate(join(set, 'MANIFEST.sha256'), 4096));
 export async function createBackupSet(layout: ProductLayout, projectRoot: string, installationId: string, keyFile: string,
-  destination: string, passphrase: string, limits: BackupLimits, config?: BackupConfigLayers): Promise<BackupResult> {
+  destination: string, passphrase: string, limits: BackupLimits, config?: BackupConfigLayers, coverageRequired = false): Promise<BackupResult> {
   await FileInstallationIdentityStore.assertTransferAllowed(layout);
   const set = await safePath(destination);
   for (const resource of BACKUP_RESOURCES) if (pathWithin(productResourcePath(layout, resource), set)) return refuse('BACKUP_PATH_UNSAFE');
@@ -121,7 +121,7 @@ export async function createBackupSet(layout: ProductLayout, projectRoot: string
     const snapshot = openLedgerDatabase(ledger); try { snapshot.exec('PRAGMA journal_mode=DELETE'); } finally { snapshot.close(); }
     const ledgerHandle = await import('node:fs/promises').then(fs => fs.open(ledger, 'r')); try { await ledgerHandle.sync(); } finally { await ledgerHandle.close(); }
     await writePrivate(join(staging, 'ledger.fingerprint.json'), ledgerFingerprint(ledger));
-    await writePrivate(join(staging, 'state.archive.json.gz'), await archiveState(layout, projectRoot, installationId, keyFile, limits, createdAt, config));
+    await writePrivate(join(staging, 'state.archive.json.gz'), await archiveState(layout, projectRoot, installationId, keyFile, limits, createdAt, config, coverageRequired));
     const payload: string[] = [];
     for (const name of PAYLOAD) payload.push(manifestLine(await digestFile(join(staging, name)), name));
     const material = await readPrivate(join(productResourcePath(layout, 'approvals'), keyFile), 32);
