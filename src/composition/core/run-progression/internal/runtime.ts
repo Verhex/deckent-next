@@ -76,8 +76,9 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
     onError: async (query, error) => {
       if (!observer.onError) return;
       const failure = queryFailure(error);
-      // Only the two journal messages that suggest starting over need a fresh observation. A refusal leaves the advice unknown.
-      const reconcile = query && (failure.code === 'RUN_PROGRESSION_PARK_UNAVAILABLE' || failure.code === 'RUN_PROGRESSION_REPROPOSE_REQUIRED')
+      // K09 R8: only a message whose next step repeats the work needs a fresh observation, unless its Run-bound path already carries one
+      // (`exitReconciliation`). A refusal leaves the advice unknown.
+      const reconcile = query && ErrorRegistry.repeatsWork(failure.code) && failure.params?.['exitReconciliation'] === undefined
         ? await inspectConfiguredExitReconciliation(projectRoot, { schemaVersion: 1, ...query }, options).catch(() => undefined) : undefined;
       await observer.onError(query, failure, reconcile);
     } }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });

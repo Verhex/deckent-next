@@ -5,7 +5,7 @@ import { assertAuthorityWitness, workingTreeDeliveryAuthorization, workingTreeSo
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
-import { workspacePatchContext } from './configured.js';
+import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 /**
  * BeUser D-03: a candidate `execution.workTargets` gets the work path's own typed refusal before `/config` writes it.
  * BeUser DR2-05/06 (warnings, never blocks): a move of the work source counts the `open` results (newest, owing delivery or adoption) made
@@ -84,7 +84,7 @@ export async function deliverWorkspaceIntegrationWithConfirmation(root: string, 
   try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => applications.deliver().deliver(command));
     if (result.status === 'working-tree-delivered') await releaseSettledRunBase(root, command.identity, options, command.identity.taskId);
     return result; }
-  catch (error) { throw queryFailure(error); }
+  catch (error) { throw await runBoundPatchFailure(error, root, input, options); }
 }
 /** L1c: put back the files a working-tree delivery wrote (same authority and card as that delivery); the result is sealed in the scope's audit. */
 export async function rollbackWorkingTreeDeliveryWithConfirmation(root: string, input: WorkingTreeRollbackCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation) {
@@ -94,6 +94,6 @@ export async function rollbackWorkingTreeDeliveryWithConfirmation(root: string, 
     await withScopeAudit(c, audit => audit.record(deliveryRollbackEvent({ scopeId: command.identity.scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(),
       identity: command.identity, deliveryCommandId: command.deliveryCommandId, commandId: command.commandId, paths: result.paths.length })));
     return result;
-  } catch (error) { throw queryFailure(error); }
+  } catch (error) { throw await runBoundPatchFailure(error, root, input, options); }
 }
 export const deliverConfiguredWorkspaceIntegration = (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions = {}) => deliverWorkspaceIntegrationWithConfirmation(root, input, options);

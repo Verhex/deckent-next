@@ -1,4 +1,4 @@
-import { t, type Locale, type MessageKey, type Params } from '#platform/core/i18n/index.js';
+import { messageText, t, type Locale, type MessageKey, type Params } from '#platform/core/i18n/index.js';
 import type { ErrorCategory } from './error.js';
 import { mergeErrorDefinitions } from './merge.js';
 export interface ErrorEntry { readonly message: string; readonly suggestion?: string; readonly whatHappened?: string; readonly why?: string; readonly howToFix?: readonly string[] }
@@ -9,15 +9,29 @@ export const PERSON_AUTHORIZATION_REFUSALS: readonly AuthorizationRefusal[] = Ob
 /** One registered error code: its exit category, the localized renderer, its refusal class and its launch disposition (`permanent` closes the
  * Attempt as `launch-refused`, `held` parks the Run; absent = transient). */
 export interface ErrorDefinition { readonly category: ErrorCategory; readonly render: (params: Params, locale: Locale) => ErrorEntry;
-  readonly refusal?: AuthorizationRefusal; readonly launch?: 'permanent' | 'held' }
+  readonly refusal?: AuthorizationRefusal; readonly launch?: 'permanent' | 'held';
+  /** K09 R8: the catalog clause (filled into the `{repeat}` placeholder) whose next step repeats the work: rerun the request, start a new Run. */
+  readonly repeat?: (params: Params) => MessageKey }
 export type ErrorDefinitions = Readonly<Record<string, ErrorDefinition>>;
 /** The codes a catalog family names `<prefix><CODE>`; a code with no catalog sentence does not type-check. */
 type PlainCode<P extends string> = MessageKey extends infer K ? K extends `${P}${infer C}` ? C : never : never;
 /** KG14 F-H2c: codes whose only text is their catalog sentence `<prefix><CODE>` with the caller's params (`scripts/architecture-check.mjs` checks each key). */
 export const plainErrors = <P extends string>(prefix: P, codes: { readonly [C in PlainCode<P>]?: ErrorCategory }): ErrorDefinitions =>
   Object.freeze(Object.fromEntries(Object.entries(codes as Readonly<Record<string, ErrorCategory>>).map(([code, category]) => {
-    const key = `${prefix}${code}` as MessageKey;
-    return [code, { category, render: (p: Params, l: Locale) => ({ message: t(key, p, l) }) }];
+    const key = `${prefix}${code}` as MessageKey, repeat = `${key}.repeat` as MessageKey;
+    return [code, { category, render: (p: Params, l: Locale) => ({ message: t(key, p, l) }), ...(messageText(repeat, 'en') !== undefined && { repeat: () => repeat }) }];
   })));
+/** K09 R8: the one place a repeat-work next step is decided. A Run with unreconciled worker exit evidence (`exitReconciliation` 'pending',
+ * set by the caller from `needsExitReconciliation`) or an unchecked one ('unknown') drops the clause and names the reconcile or inspect step
+ * instead; any other failure keeps its sentence byte for byte. */
+export function renderError(definition: ErrorDefinition, params: Params, locale: Locale): ErrorEntry {
+  const key = definition.repeat?.(params), held = params['exitReconciliation'];
+  if (key === undefined) return definition.render(params, locale);
+  if (held !== 'pending' && held !== 'unknown') return definition.render({ ...params, repeat: t(key, params, locale) }, locale);
+  const entry = definition.render({ ...params, repeat: '' }, locale), step = held === 'pending' ? t('run.exitEvidence.journalReconcile', {}, locale)
+    : t('run.exitEvidence.inspectFirst', { command: ['deckent', 'run', 'inspect', '--scope', String(params['exitScope']), '--id', String(params['exitRun'])].map(shellWord).join(' ') }, locale);
+  return entry.suggestion === undefined ? { ...entry, message: `${entry.message} ${step}` } : { ...entry, suggestion: `${entry.suggestion} ${step}` };
+}
+const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 /** One table from its parts in source order; a code defined in two parts fails closed (ERROR_REGISTRY_DUPLICATE), as across fragments. */
 export const errorTable = (source: string, ...parts: readonly ErrorDefinitions[]): ErrorDefinitions => mergeErrorDefinitions(parts.map(part => [source, part]));

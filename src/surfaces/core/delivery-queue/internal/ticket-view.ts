@@ -22,7 +22,7 @@ export function renderQueueTicket(view: TargetQueueView, scopeId: string, locale
     t('queue.cli.ticket.state', { state }, locale),
     ...(view.position !== null ? [t('queue.cli.ticket.position', { position: view.position }, locale)] : []),
     ...(view.verification ? [t('queue.cli.ticket.verification', { phase: verificationWord(view.verification.phase, locale) }, locale)] : []),
-    ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale }).message }, locale).trimStart()] : []),
+    ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message }, locale).trimStart()] : []),
     t('queue.cli.ticket.next', { next }, locale)];
   if (view.nextAction === 'confirm-batch') lines.push(t('queue.cli.ticket.confirmHint', { scope: cell(scopeId), ticket: cell(view.commandId) }, locale));
   return lines.join('\n');

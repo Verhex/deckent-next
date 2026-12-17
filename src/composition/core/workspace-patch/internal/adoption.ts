@@ -7,7 +7,7 @@ import { RunPolicyAuthorization, WorkspaceAdoptionApplication, integrationAdopti
   type IntegrationAdoptionCommand, type IntegrationRollbackCommand, type EffectConfirmation } from '#engine/index.js';
 import { criterionWithin } from '#capabilities/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { workspacePatchContext } from './configured.js';
+import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 /** Local SDK/CLI producer; target allow-list, paths, principal, session, Git options, the verification registry and bar never come from the wire. */
 async function withAdoption<T>(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, action: 'adopt-integration' | 'rollback-integration',
   use: (application: WorkspaceAdoptionApplication) => Promise<T>, confirmation?: EffectConfirmation): Promise<T> {
@@ -28,7 +28,7 @@ async function withAdoption<T>(root: string, identity: AttemptIdentity, options:
           authorizeRun: (scopeId, runId, principal) => runs.authorize('inspect', { scopeId, runId }, principal),
           source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(git)) }, confirmation, getConfigKnownSecrets(c.config)));
     } finally { store.close(); }
-  } catch (error) { throw queryFailure(error); }
+  } catch (error) { throw await runBoundPatchFailure(error, root, identity, options); }
 }
 export async function adoptWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation) {
   let command; try { command = integrationAdoptionCommandSchema.parse(input); } catch (error) { throw queryFailure(error); }

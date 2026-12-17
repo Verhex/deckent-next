@@ -3,7 +3,7 @@ import { projectTaskBrief, projectResultBrief, taskBriefSchema, resultBriefSchem
 import { handoffReceiptViewSchema, projectTaskHandoffs, type HandoffStartRecord } from '#engine/core/handoff-observation/index.js';
 import { z } from 'zod';
 import { taskQuotaHoldSchema, runPoolObservationSchema } from './pool-observation.js';
-import { workCostReportSchema, runProposalBindingSchema, authorityAdmissionSchema, acceptanceViewSchema, deriveAcceptanceView, summarizeTaskGraph, taskGraphSummarySchema, taskDependencyIds, taskDefinitionSchema, taskProgressSchema, runStateSchema, branchDecisionSchema, identitySchema, counterSchema, safeParseRun, workerEffortSchema, workerTaskParameters, taskAgentSealSchema, RECOVERY_RUN_MODES, acceptedUnverified } from '#domain/index.js';
+import { workCostReportSchema, runProposalBindingSchema, authorityAdmissionSchema, acceptanceViewSchema, deriveAcceptanceView, summarizeTaskGraph, taskGraphSummarySchema, taskDependencyIds, taskDefinitionSchema, taskProgressSchema, runStateSchema, branchDecisionSchema, identitySchema, counterSchema, safeParseRun, workerEffortSchema, workerTaskParameters, taskAgentSealSchema, RECOVERY_RUN_MODES, acceptedUnverified, taskExitEvidenceDeadline, runAwaitsExitReconciliation } from '#domain/index.js';
 import { RunStoreError } from './store.js';
 import { workerTreeExclusionSchema, type WorkerTreeExclusionRecord } from '#engine/core/workspaces/index.js';
 const { phase, unreconciledExitDeadline, notAcceptedReason, skippedReason, decision, acceptedEvidence, acceptedCause } = taskProgressSchema.unwrap().shape;
@@ -37,9 +37,9 @@ export const runViewSchema = z.strictObject({
   }).readonly()).readonly(),
 }).readonly();
 export type RunView = z.infer<typeof runViewSchema>;
-/** Both pending decisions and closed tasks can require reconciliation in the target system. */
-export const taskExitDeadline = (task: RunView['tasks'][number]) => task.decision?.exitEvidenceDeadline ?? task.unreconciledExitDeadline;
-export const needsExitReconciliation = (run: Pick<RunView, 'tasks'>) => run.tasks.some(task => taskExitDeadline(task) !== undefined);
+/** The one exit-evidence rule lives in the domain (pure; the CLI cold path loads it without the engine); these are its application-side names. */
+export const taskExitDeadline = (task: RunView['tasks'][number]) => taskExitEvidenceDeadline(task);
+export const needsExitReconciliation = (run: Pick<RunView, 'tasks'>) => runAwaitsExitReconciliation(run);
 /** Read the task question that is open in this view. The lifecycle application validates the write. */
 export function openTaskQuestion(run: RunView, taskId?: string): Readonly<{ taskId: string; question: string }> | null {
   const now = Date.now();

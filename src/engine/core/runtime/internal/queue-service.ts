@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { ErrorRegistry } from '#platform/index.js';
 import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
-import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue,
+import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueReasonRepeatsWork,
   queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
-  type QueueReattemptView } from '#engine/core/effect/index.js';
+  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution } from '#engine/core/effect/index.js';
 import { runtimeServiceResultCapacity, type RuntimeServiceRequest } from './service-protocol.js';
 const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export interface QueueServiceContext {
@@ -14,6 +14,8 @@ export interface QueueServiceContext {
   readonly queue: TargetQueueStore; readonly bounds: TargetQueueBounds; readonly app: TargetQueueApplication;
   accepted(identity: AttemptIdentity): Promise<{ acceptedRevision: number; outputDigest: string }>;
   describeCandidate(record: TargetQueueRecord): Promise<{ readonly changes: readonly string[] }>;
+  /** K09 R9: the ticket Run's exit-evidence state, read only for a repeat-work reason; absent = none missing. */
+  exitReconciliation?(identity: AttemptIdentity): Promise<QueueExitReconciliation | undefined>;
 }
 interface QueueServicePeer { readonly pid: number; readonly uid: number }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface QueueServicePorts<C extends QueueServiceContext, Peer extends QueueServicePeer> {
@@ -90,6 +92,17 @@ function reattemptScheduler<C extends QueueServiceContext, Peer extends QueueSer
 }
 /** OTONOM-TESLIM shadow: a failed advice record is reported after every queue step of the turn ran; it never blocked or altered a ticket. */
 const shadowDiagnosis = (cause: unknown) => cause ? ErrorRegistry.createError('AUTONOMY_SHADOW_NOT_RECORDED', { cause }) : null;
+// K09 R9: a repeat-work reason carries its Run's exit-evidence state, read only then (a failed read is 'unknown', never the repeat advice).
+const queueExitOf = async (c: QueueServiceContext, record: Pick<TargetQueueRecord, 'reason'> & { readonly request: { readonly identity: AttemptIdentity } }) =>
+  queueReasonRepeatsWork(record) ? c.exitReconciliation?.(record.request.identity).catch(() => 'unknown' as const) : undefined;
+/** The same state beside each confirmed batch item whose reason repeats the work, with the item's Run (the item itself names only its ticket). */
+async function withQueueExitStates(c: QueueServiceContext, scopeId: string, execution: TargetBatchExecution): Promise<TargetBatchExecution> {
+  return { ...execution, items: await Promise.all(execution.items.map(async item => {
+    if (!queueReasonRepeatsWork(item)) return item;
+    const record = await c.app.inspect(scopeId, item.commandId, c.principal), identity = record?.request.identity;
+    const exit = record && await queueExitOf(c, { reason: item.reason, request: record.request });
+    return identity && exit ? { ...item, exitReconciliation: exit, identity: { scopeId: identity.scopeId, runId: identity.runId } } : item; })) };
+}
 /** Service lifecycle, admission and batch authority; native custody, persistence and effect owners remain explicit ports. */
 export function createTargetQueueService<C extends QueueServiceContext, Peer extends QueueServicePeer>(ports: QueueServicePorts<C, Peer>) {
   const { config, instanceId } = ports;
@@ -165,7 +178,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
       const scopeId = 'identity' in input ? input.identity.scopeId : input.scopeId;
       return ports.withScope(scopeId, peer, readOnly, async c => {
         const display = await c.target.describe(), view = async (record: TargetQueueRecord) => projectTargetQueue(record, display, Date.now(), await c.app.position(record, c.principal),
-          record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax);
+          record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax, await queueExitOf(c, record));
         const result = await (async () => {
           if (request.operation === 'enqueueTargetQueueRollback') {
             const command = queueRollbackSchema.parse(input), original = await c.app.inspect(scopeId, command.sourceCommandId, c.principal), payloadDigest = queueDigest(command);
@@ -234,13 +247,13 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
               if (!rollback?.guard || rollback.peer !== peerKey || rollback.batch.operation !== 'rollback' || rollback.batch.items[0]?.commandId !== command.commandId) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
               challenges.delete(command.rollbackDigest);
               const consent = async () => rollback.guard!();
-              return new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: consent }, Date.now).rollback(rollback.batch);
+              return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: consent }, Date.now).rollback(rollback.batch));
             }
             const publish = challenges.get(command.publishDigest), adopt = challenges.get(command.adoptDigest);
             if (!publish?.guard || !adopt?.guard || publish.peer !== peerKey || adopt.peer !== peerKey || publish.batch.items[0]?.commandId !== command.commandId) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             challenges.delete(command.publishDigest); challenges.delete(command.adoptDigest);
             const consent = async (operation: TargetBatch['operation']) => (operation === 'publish' ? publish.guard! : adopt.guard!)();
-            return new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: batch => consent(batch.operation) }, Date.now).execute(publish.batch, adopt.batch);
+            return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: batch => consent(batch.operation) }, Date.now).execute(publish.batch, adopt.batch));
           }, 'request');
         })();
         if (Buffer.byteLength(JSON.stringify(result)) > runtimeServiceResultCapacity(request.requestId, responseMaxBytes, request.delivery!.maxResultBytes)) throw ErrorRegistry.createError('RUNTIME_SERVICE_RESPONSE_LIMIT');

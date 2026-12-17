@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { createTargetQueueService, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, assertRunDeliveryIntent, stepRunDelivery, stepDeliveryReattempt, reattemptCommandIds,
   selectQueueActor, projectTargetQueue, type QueueServiceContext, type TargetQueueView } from '#engine/index.js';
 import { mcpPrincipalRef, queueServiceActor, targetQueueRequestSchema, type RunSnapshot, type TargetQueueRecord, type TargetQueueRequest } from '#domain/index.js';
-import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { queueCommand, renderQueueList } from '#surfaces/core/delivery-queue/index.js';
+import { clearConfigCache } from '#platform/index.js';
+import { homeEnv } from '../support/host-platform.js';
 
 // alpha.47 R4-b (owner D2b, 2026-10-18). A human approves a Run whose proposal carries `delivery: { target, mode: 'enqueue-accepted' }`. The
 // service then submits the Run's accepted Attempts to that target as the human's service principal (delegation recorded), re-queues a ticket that
@@ -21,6 +27,7 @@ const criterion = { id: 'exit', version: 1, description: 'Zero exit', evaluator:
 const proposal = { schemaVersion: 1, proposalId: 'plan', digest: 'd'.repeat(64), budgetCeiling: { currency: 'USD', limitMinorUnits: 100 }, requiredPermissions: [], admission: null };
 const approved = { decision: { eventId: 'decision', sequence: 1 }, approval: { approvalId: 'card', actionDigest: 'a'.repeat(64), requestDigest: 'b'.repeat(64), commandId: 'allow' } };
 type Phase = 'pending' | 'active' | 'accepted' | 'failed';
+type ExitState = 'pending' | 'unknown' | null;
 function run(tasks: readonly { id: string; phase: Phase; delivery?: 'none' }[], options: { intent?: boolean; card?: boolean } = {}) {
   return { identity: { runId: 'r', scopeId: 's', layoutRevision: 'l' }, revision: 3, state: { kind: 'running' },
     proposal: { ...proposal, ...(options.intent === false ? {} : { delivery: { target: binding.target, mode: 'enqueue-accepted', grantedBy } }) },
@@ -32,19 +39,22 @@ function run(tasks: readonly { id: string; phase: Phase; delivery?: 'none' }[], 
       ...(task.delivery ? { workspaceDelivery: task.delivery } : {}) })), criteria: [] } } as unknown as RunSnapshot;
 }
 
-function fixture(initial: RunSnapshot = run([{ id: 'approve', phase: 'accepted' }, { id: 'invoice', phase: 'accepted' }, { id: 'report', phase: 'accepted', delivery: 'none' }, { id: 'ship', phase: 'active' }])) {
+function fixture(initial: RunSnapshot = run([{ id: 'approve', phase: 'accepted' }, { id: 'invoice', phase: 'accepted' }, { id: 'report', phase: 'accepted', delivery: 'none' }, { id: 'ship', phase: 'active' }]), exit: ExitState = null) {
   const db = new DatabaseSync(':memory:'); migrateLedger(db, 'allow');
   const runs = new Map<string, RunSnapshot>([['r', initial]]);
   const queue = new SqliteTargetQueue(db), app = new TargetQueueApplication(queue, { async authorize() {},
     async validate(request) { if (request.delegation) assertRunDeliveryIntent(runs.get(request.identity.runId) ?? null, request); } }, bounds, () => {});
-  let parkVerification = new Set<string>(), conflicting = new Set<string>(), mcp = false;
+  let parkVerification = new Set<string>(), conflicting = new Set<string>(), refusing = new Set<string>(), mcp = false;
   const context: QueueServiceContext = { principal: human, document: { revision: 'p' }, config: { targetQueue: { capacity: 8, ttlMs: 60000 } }, queue, bounds, app,
     target: { async binding() { return binding; }, async describe() { return display; } },
-    accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: ['order-42'] }; } };
+    accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: ['order-42'] }; },
+    // K09 R9: the composition reads the ticket's Run under the caller's inspect authority; here the fixture states its result.
+    exitReconciliation: async () => exit ?? undefined };
   const candidate = (record: TargetQueueRecord) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64),
     observedVersion: 'V2', effectiveVersion: 'V2', candidateVersion: 'V3', candidateDigest: 'e'.repeat(64), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)],
     profileFingerprint: '2'.repeat(64), replacesCommandId: null }) as const;
-  const preparation = { async prepare(record: TargetQueueRecord) { if (conflicting.has(record.request.identity.taskId)) throw Object.assign(new Error('x'), { code: 'PATCH_BASE_ADVANCED' }); return candidate(record); },
+  const preparation = { async prepare(record: TargetQueueRecord) { if (conflicting.has(record.request.identity.taskId)) throw Object.assign(new Error('x'), { code: 'PATCH_BASE_ADVANCED' });
+    if (refusing.has(record.request.identity.taskId)) throw Object.assign(new Error('x'), { code: 'PATCH_SCOPE_VIOLATION' }); return candidate(record); },
     async admitVerification(record: TargetQueueRecord) { if (parkVerification.has(record.request.identity.taskId)) throw Object.assign(new Error('x'), { code: 'QUEUE_VERIFICATION_NOT_ADMITTED' }); },
     effectIds: () => ['x1', 'x2', 'x3', 'x4'],
     async evidence(record: TargetQueueRecord) { const c = candidate(record); return { schemaVersion: 1, candidateDigest: c.candidateDigest, custodyReceipt: c.custodyReceipt,
@@ -69,9 +79,39 @@ function fixture(initial: RunSnapshot = run([{ id: 'approve', phase: 'accepted' 
   const tick = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await service.tick(); };
   const tickets = () => queue.forRun('s', 'r', 8);
   return { db, queue, app, runs, ports, reattemptPorts, service, call, inspect, tick, tickets, withActor,
-    park: (...tasks: string[]) => { parkVerification = new Set(tasks); }, conflict: (...tasks: string[]) => { conflicting = new Set(tasks); }, mcp: (value: boolean) => { mcp = value; }, close: () => db.close() };
+    park: (...tasks: string[]) => { parkVerification = new Set(tasks); }, conflict: (...tasks: string[]) => { conflicting = new Set(tasks); }, refuse: (...tasks: string[]) => { refusing = new Set(tasks); }, mcp: (value: boolean) => { mcp = value; }, close: () => db.close() };
 }
 const ticketOf = (records: readonly TargetQueueRecord[], taskId: string) => records.filter(row => row.request.identity.taskId === taskId);
+/** The shipped `task integration-queue-inspect` ticket view of one service view (its queue client stands in). */
+async function ticketText(view: TargetQueueView, locale: 'en' | 'tr') {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-queue-reason-')); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}'); clearConfigCache();
+  const output: string[] = [];
+  await queueCommand(['task', 'integration-queue-inspect', '--scope', 's', '--command-id', view.commandId, '--lang', locale], { root, env: homeEnv(join(root, 'home')),
+    stdout: { write: (text: string) => { output.push(text); } }, stderr: { write() {} }, deliveryQueue: { inspectTargetQueue: async () => ({ schemaVersion: 1, record: view }) } } as never);
+  return output.join('');
+}
+/** K09 R9: a delegated ticket refused with a repeat-work reason while its sibling task's worker exit awaits reconciliation (or is unchecked). */
+async function verifyQueueReason(exit: ExitState) {
+  const f = fixture(run([{ id: 'approve', phase: 'accepted' }, { id: 'ship', phase: 'failed' }]), exit);
+  try {
+    f.refuse('approve');
+    for (let turn = 0; turn < 4; turn++) await f.tick();
+    const ticket = ticketOf(f.tickets(), 'approve')[0]!;
+    expect(ticket).toMatchObject({ state: 'settled', outcome: 'stale-refused', reason: 'PATCH_SCOPE_VIOLATION' });
+    const view = await f.inspect(ticket.request.commandId), page = await f.call<{ records: TargetQueueView[] }>('listTargetQueue', { schemaVersion: 1, scopeId: 's', after: null, limit: 8 });
+    const clause = { en: 'Start a new Run whose work input declares the needed paths', tr: 'Gerekli yolları bildiren bir iş girdisiyle yeni bir iş başlatın' } as const;
+    const step = exit === 'pending' ? { en: 'Do not rerun', tr: 'Yeniden çalıştırmayın' } : { en: 'deckent run inspect --scope s --id r', tr: 'deckent run inspect --scope s --id r' };
+    expect(view).toMatchObject(exit === null ? { schemaVersion: 1 } : { schemaVersion: 2, exitReconciliation: exit });
+    // A confirmed batch item carries the same state beside the same reason (the service adds it from the ticket's Run).
+    const item = { commandId: view.commandId, published: false, state: 'refused' as const, reason: 'PATCH_SCOPE_VIOLATION', ...(exit ? { exitReconciliation: exit, identity: { scopeId: 's', runId: 'r' } } : {}) };
+    for (const locale of ['en', 'tr'] as const) for (const text of [renderQueueStatus(view, locale), renderQueueList(page, 's', 8, locale), await ticketText(view, locale),
+      renderQueueExecution({ settledPrefix: 0, items: [item] }, locale)]) {
+      expect.soft(text).toContain(locale === 'en' ? 'This step wrote nothing.' : 'Bu adım hiçbir şey yazmadı.');
+      if (exit === null) { expect.soft(text).toContain(clause[locale]); continue; }
+      expect.soft(text).not.toContain(clause[locale]); expect.soft(text).toContain(step[locale]);
+    }
+  } finally { f.close(); }
+}
 
 describe('Run delivery intent (D2b): the service enqueues accepted work for the human\'s cards', () => {
   it('submits each accepted, delivering Attempt once as the granting human\'s service principal, then waits for the two human cards', async () => {
@@ -105,9 +145,13 @@ describe('Run delivery intent (D2b): the service enqueues accepted work for the 
   });
 
   it.each([
-    ['no intent on the approved proposal', { intent: false }],
-    ['no approved Run-create card (no human approved the intent)', { card: false }],
-  ])('enqueues nothing with %s', async (_name, options) => {
+    ['enqueues nothing with no intent on the approved proposal', { intent: false }],
+    ['enqueues nothing with no approved Run-create card (no human approved the intent)', { card: false }],
+    ['a refused ticket whose sibling task awaits exit reconciliation names the reconcile step, not a new Run', { exit: 'pending' as const }],
+    ['a refused ticket whose Run could not be checked names run inspect, not a new Run', { exit: 'unknown' as const }],
+    ['a refused ticket of an ordinary Run keeps its new-Run advice', { exit: null }],
+  ])('%s', async (_name, options) => {
+    if ('exit' in options) return verifyQueueReason(options.exit);
     const f = fixture(run([{ id: 'approve', phase: 'accepted' }], options));
     try {
       expect(await stepRunDelivery(f.ports, f.runs.get('r')!)).toEqual([]);

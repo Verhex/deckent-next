@@ -34,7 +34,7 @@ export function renderQueueList(page: { readonly records: readonly TargetQueueVi
     t('queue.cli.list.column.ticket', {}, locale)];
   const sizes = header.map((title, column) => Math.max(width(title), ...rows.map(row => width(row.cells[column]!))));
   const line = (cells: readonly string[]) => cells.map((value, column) => column === cells.length - 1 ? value : value + ' '.repeat(sizes[column]! - width(value))).join('  ');
-  const body = rows.flatMap(({ view, cells }) => [line(cells), ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale }).message }, locale)] : [])]);
+  const body = rows.flatMap(({ view, cells }) => [line(cells), ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message }, locale)] : [])]);
   const last = page.records.at(-1)!.commandId;
   return [t('queue.cli.list.title', { scope: cell(scopeId), count: page.records.length }, locale), line(header), ...body,
     ...(page.records.length >= limit ? [t('queue.cli.list.more', { after: cell(last) }, locale)] : [])].join('\n');

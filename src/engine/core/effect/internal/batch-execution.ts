@@ -27,7 +27,9 @@ export interface TargetBatchEffects {
   /** Checks a service-issued, operation-bound capability; this is not a client boolean or a general EffectConfirmation bypass. */
   assert(batch: TargetBatch): Promise<void>;
 }
-type ExecutedItem = Readonly<{ commandId: string; published: boolean; state: 'settled' | 'refused' | 'unknown'; reason?: string | undefined }>;
+/** K09 R9: `exitReconciliation` and the ticket's Run `identity` ride on an item only when its reason repeats the work and the Run's exit evidence is not settled. */
+type ExecutedItem = Readonly<{ commandId: string; published: boolean; state: 'settled' | 'refused' | 'unknown'; reason?: string | undefined;
+  exitReconciliation?: 'pending' | 'unknown' | undefined; identity?: Readonly<{ scopeId: string; runId: string }> | undefined }>;
 export interface TargetBatchExecution { readonly settledPrefix: number; readonly items: readonly ExecutedItem[] }
 /** Ordered, non-atomic prefix execution. Any failure stops the suffix; already settled items remain adopted. */
 export class TargetBatchExecutor {

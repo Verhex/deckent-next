@@ -1,5 +1,7 @@
 import { expectRecordedEvaluation } from '../support/run-cost-observation.js';
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -19,9 +21,12 @@ import { createMcpServer } from '#surfaces/core/mcp/index.js';
 // Exercise the production runtime operation map without opening a service or broadening its public API.
 // eslint-disable-next-line no-restricted-imports
 import { createConfiguredRuntimeOperations } from '#composition/core/runtime-service/internal/operations.js';
+import { withQueueContext } from '#composition/core/runtime-service/index.js';
 import { applyConfiguredRunLifecycle, parkConfiguredRunProgression, advanceConfiguredRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { FileArtifactStore, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
+import { FileArtifactStore, GitWorkspaceBroker, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
+import { checkConfiguredWorkspaceIntegration } from '#composition/core/workspace-patch/index.js';
+import { executeConfiguredTask } from '#composition/core/execution/index.js';
 import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -197,10 +202,10 @@ async function verifyHungExit() {
   } finally { controller.abort(); drain.resolve(); await running; store.close(); }
 }
 
-async function verifyParkJournal(mode: 'journal-rejected' | 'journal-ordinary' | 'journal-unreadable') {
-  const rejected = mode !== 'journal-ordinary', readable = mode !== 'journal-unreadable';
-  const { project, options, command, reopen, policy, snapshot } = await fixture(0, [0], '', false, true, undefined, rejected, rejected ? 'reject' : 'other');
-  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+/** Revision 4: the first task rejected after its worker exit details went missing, its independent task pending; else an accepted first task. */
+async function exitRun(rejected: boolean) {
+  const f = await fixture(0, [0], '', false, true, undefined, rejected, rejected ? 'reject' : 'other');
+  const { project, options, command, reopen } = f, query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
   let deadline: number | undefined;
   if (rejected) {
     const store = await reopen(), clock = vi.spyOn(Date, 'now');
@@ -213,6 +218,81 @@ async function verifyParkJournal(mode: 'journal-rejected' | 'journal-ordinary' |
       await applyConfiguredRunLifecycle(project, { ...query, commandId: 'reject', action: 'reject', taskId: 't', expectedRevision: 3 }, options);
     } finally { clock.mockRestore(); witness.mockRestore(); store.close(); }
   } else await evaluateConfiguredTask(project, command, options);
+  return { ...f, query, deadline };
+}
+const repeatAgain = { en: 'run the request again', tr: 'isteği yeniden çalıştırın' } as const;
+const reconcileStep = { en: 'Do not rerun', tr: 'Yeniden çalıştırmayın' } as const;
+/** K09 R8: a Run-bound Git operation whose next step repeats the work (WORK_TARGET_CHANGED), in the CLI's person-facing words. */
+async function verifyRepeatAdvice(mode: 'repeat-rejected' | 'repeat-ordinary' | 'repeat-unreadable') {
+  const rejected = mode !== 'repeat-ordinary', readable = mode !== 'repeat-unreadable';
+  const { project, data, configPath, options, command, policy, snapshot } = await exitRun(rejected);
+  if (!readable) await policy(true, true, false);
+  const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { encoding: 'utf8' }).trim();
+  git('init', '--quiet', '-b', 'main');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'base');
+  const clone = join(project, '..', 'clone'), gitSettings = { gitExecutable: realpathSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()), timeoutMs: 10_000, outputBytes: 65_536 };
+  git('clone', '--quiet', project, clone);
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.execution = { git: gitSettings, workTargets: { schemaVersion: 2, targets: [{ id: 'clone', kind: 'git', path: clone, baseRef: 'refs/heads/main' }] } };
+  await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
+  const workspaceRoot = await prepareProductDirectory((await loadConfig(project, options)).productLayout, 'workspaces');
+  const base = await new GitWorkspaceBroker({ ...gitSettings, sourceRoot: project, workspaceRoot }).captureSourceBase();
+  const store = await openConfiguredAttemptStore(project, options);
+  try { await store.store.resolveRunWorkspaceCustody({ schemaVersion: 1, scopeId: 's', runId: 'r', baseRevision: base.baseCommit,
+    source: { schemaVersion: 1, adapter: base.adapter, sourceFingerprint: base.sourceFingerprint } }); } finally { store.store.close(); }
+  const policyPath = join(data, 'policy.json'), document = JSON.parse(await readFile(policyPath, 'utf8'));
+  document.grants.push({ id: 'target', effect: 'allow', actions: ['use'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }],
+    resource: { kind: 'work-target', ids: ['clone'] } });
+  await writeFile(policyPath, JSON.stringify(document));
+  const persisted = await snapshot(), { identity } = command;
+  for (const locale of ['en', 'tr'] as const) {
+    let errorText = '';
+    expect(await main(['task', 'integration-check', '--scope', 's', '--run', 'r', '--task', 't', '--attempt', 'a', '--generation', '1',
+      '--layout-revision', identity.layoutRevision, '--lang', locale], { stdout: { write() {} }, stderr: { write(value: string) { errorText += value; } },
+      checkWorkspaceIntegration: (_root, input) => checkConfiguredWorkspaceIntegration(project, input, options) })).not.toBe(0);
+    expect(errorText).toContain('WORK_TARGET_CHANGED');
+    // The step that finishes this result where it was made stays; only the repeat clause depends on the Run's exit evidence.
+    expect.soft(errorText).toContain(locale === 'en' ? 'To finish it in the project' : 'Projede bitirmek için');
+    if (!rejected) { expect.soft(errorText).toContain(repeatAgain[locale]); continue; }
+    expect.soft(errorText).not.toContain(repeatAgain[locale]);
+    expect.soft(errorText).toContain(readable ? reconcileStep[locale] : 'deckent run inspect --scope s --id r');
+  }
+  // K09 R9: the delivery queue reads the same state for a ticket of this Run through its configured context, under the caller's Run read.
+  expect(await withQueueContext(project, 's', options, undefined, true, context => context.exitReconciliation({ scopeId: 's', runId: 'r' })))
+    .toBe(rejected ? readable ? 'pending' : 'unknown' : undefined);
+  expect(await snapshot()).toEqual(persisted);
+}
+/** K09 R8: a pre-launch refusal of the Run's independent task whose sentence repeats the work, as task execution reports it. */
+async function verifyLaunchAdvice() {
+  const { project, data, options, reopen, query } = await exitRun(true);
+  const policyPath = join(data, 'policy.json'), document = JSON.parse(await readFile(policyPath, 'utf8'));
+  document.grants.push({ id: 'execute', effect: 'allow', actions: ['execute'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }],
+    resource: { kind: 'attempt', ids: ['b'] } });
+  await writeFile(policyPath, JSON.stringify(document));
+  const store = await reopen(), layoutRevision = (await store.loadRun('s', 'r'))!.identity.layoutRevision;
+  const identity = { scopeId: 's', runId: 'r', taskId: 'unbound', attemptId: 'b', generation: 1, layoutRevision };
+  try { await store.reserveRunTasks({ commandId: 'reserve-unbound', actor: { id: 'fixture', issuer: 'test', subject: 'service' }, scopeId: 's', runId: 'r', expectedRevision: 4, now: Date.now(), identities: [identity] }); }
+  finally { store.close(); }
+  const { TaskStartApplication } = await import('#engine/index.js'), { ErrorRegistry } = await import('#platform/index.js');
+  const open = vi.spyOn(TaskStartApplication.prototype, 'open').mockRejectedValue(ErrorRegistry.createError('HUB_SKILL_FILES_UNAVAILABLE'));
+  let refused: unknown;
+  try { refused = await executeConfiguredTask(project, identity, options).then(() => null, (error: unknown) => error); } finally { open.mockRestore(); }
+  expect(refused).toMatchObject({ code: 'HUB_SKILL_FILES_UNAVAILABLE' });
+  const inspected = await inspectRun(project, query, options);
+  expect(inspected.run?.tasks[0]).toMatchObject({ phase: 'failed', unreconciledExitDeadline: expect.any(Number) });
+  for (const locale of ['en', 'tr'] as const) {
+    // The recorded refusal is shown later by `run inspect` without the Run's state: it must not carry the repeat clause either.
+    expect.soft(renderRunInspect(inspected, locale, false)).not.toMatch(locale === 'en' ? /start a new Run/u : /yeni bir iş başlatın/u);
+    const shown = (refused as { localize(locale: string): { message: string; suggestion?: string } }).localize(locale), text = `${shown.message} ${shown.suggestion ?? ''}`;
+    expect.soft(text).toContain('SKILL.md');
+    expect.soft(text).not.toMatch(locale === 'en' ? /start a new Run/u : /yeni bir iş başlatın/u);
+    expect.soft(text).toContain(reconcileStep[locale]);
+  }
+}
+
+async function verifyParkJournal(mode: 'journal-rejected' | 'journal-ordinary' | 'journal-unreadable') {
+  const rejected = mode !== 'journal-ordinary', readable = mode !== 'journal-unreadable';
+  const { project, options, policy, snapshot, query, deadline } = await exitRun(rejected);
   const before = await inspectRun(project, query, options), persisted = await snapshot();
   expect(before.run).toMatchObject({ revision: rejected ? 4 : 3, state: { kind: 'running' }, tasks: [
     rejected ? { id: 't', phase: 'failed', unreconciledExitDeadline: deadline } : { id: 't', phase: 'accepted' },
@@ -659,9 +739,12 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
 
   });
   it.each([[0, 'accepted', [0], null], [7, 'failed', [0], null], [7, 'accepted', [7], null],
-    ...([...lateExits, 'hung', 'journal-rejected', 'journal-ordinary', 'journal-unreadable'] as const).map(mode => [mode === 'plain' || mode.startsWith('journal-') ? 0 : 1, mode, [0], mode] as const)] as const)(
+    ...([...lateExits, 'hung', 'journal-rejected', 'journal-ordinary', 'journal-unreadable', 'repeat-rejected', 'repeat-ordinary', 'repeat-unreadable', 'launch-rejected'] as const)
+      .map(mode => [mode === 'plain' || /^(journal|repeat|launch)-/u.test(mode) ? 0 : 1, mode, [0], mode] as const)] as const)(
     'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes, scenario) => {
     if (scenario === 'journal-rejected' || scenario === 'journal-ordinary' || scenario === 'journal-unreadable') return verifyParkJournal(scenario);
+    if (scenario === 'repeat-rejected' || scenario === 'repeat-ordinary' || scenario === 'repeat-unreadable') return verifyRepeatAdvice(scenario);
+    if (scenario === 'launch-rejected') return verifyLaunchAdvice();
     if (scenario) return scenario === 'hung' ? verifyHungExit() : verifyLateExit(scenario);
     if (exitCode === 0) {
       for (const mode of ['unsafe', 'legacy', 'other', 'lost', 'no-output', 'race'] as const)

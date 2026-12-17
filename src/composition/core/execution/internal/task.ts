@@ -13,7 +13,7 @@ import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/cor
 import { bindWorkerRestart, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
 import { configuredWorkerPackagePorts } from '#composition/core/workspace-patch/index.js';
 import { loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
-import { queryFailure } from '#composition/core/query-errors/index.js';
+import { queryFailure, runBoundFailure } from '#composition/core/query-errors/index.js';
 import { configuredResourceCollector } from '#composition/core/resource-observation/index.js';
 import { openConfiguredSiwcWorker } from '#composition/core/siwc/index.js';
 import { NATIVE_CLI_WORKER_ADAPTER, isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNativeCliWorker, prepareNativeCliWorker, validateExecutionSupervisorProfile, nativeCliWorkerFence,
@@ -354,5 +354,9 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       }
       throw error;
     } finally { if (!kept) await preparation.settle(); store.close(); }
-  } catch (error) { throw queryFailure(error); }
+  } catch (error) {
+    // K09 R8: a refusal whose next step repeats the work reads the Run's exit evidence first (CLI, MCP and the service journal see the same).
+    const run = attemptIdentitySchema.safeParse(input);
+    throw await runBoundFailure(error, run.success ? run.data : undefined, scopeId => loadConfiguredScopeContext(projectRoot, scopeId, options, 'read'));
+  }
 }
