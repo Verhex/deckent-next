@@ -6,6 +6,33 @@ export function activityBinding({current,binding}) {
   return current?.root?JSON.stringify([current.root,current.projectId,current.scopeId]):binding;
 }
 
+// Ordinary updates belong to one subscription. A pending inspection can
+// revoke access on any later subscription to the same project and scope.
+export function activitySource(publish){
+  let active;
+  return (scopeId,binding)=>{
+    const matches=()=>active?.scopeId===scopeId && active.binding===binding;
+    const stream={
+      scopeId,binding,current:matches()?active.current:initial,
+      emit(value){
+        if(active!==stream) return;
+        stream.current={...value,scopeId,binding};
+        publish(stream.current);
+      },
+      refuse(id,denialKey){
+        if(!matches()) return;
+        active.emit(advance(active.current,{type:'runDenied',id,denialKey}));
+        const marker=active.current.runs.find(run=>run.id===id);
+        active.loaded.set(id,marker);
+        return marker;
+      },
+    };
+    stream.loaded=new Map(stream.current.runs.map(run=>[run.id,run]));
+    active=stream;
+    return stream;
+  };
+}
+
 export function advance(state,event) {
   if(event.type==='runDenied'){
     // Both lists can count a Run even when it isn't on the visible page.

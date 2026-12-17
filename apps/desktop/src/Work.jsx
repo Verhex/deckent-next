@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -12,40 +12,35 @@ const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error)
 const merge=(previous,rows)=>[...new Map([...previous,...rows].map(row=>[row.id,row])).values()];
 
 // Coalesce invalidations while a read is in flight. A heartbeat never rereads all run details.
-function follow(request,seed,publish,visible,selected){
+function follow(request,stream,visible,selected){
   const channel=new Channel();
-  let current=seed,closed=false,reading=false;
+  let closed=false,reading=false;
   const dirty=new Set(),runIds=new Set();
   let refreshDetail=null;
-  const emit=value=>{current=value;publish(current);};
+  const {emit}=stream;
   function lost(error){
     if(closed) return;
     closed=true;
-    emit(advance(current,{type:'disconnected',error:denied(error)?'denied':String(error)}));
+    emit(advance(stream.current,{type:'disconnected',error:denied(error)?'denied':String(error)}));
   }
-  const needsView=()=>[...visible].some(id=>!loaded.has(id));
-  let loaded=new Map(seed.runs.map(r=>[r.id,r]));
+  const needsView=()=>[...visible].some(id=>!stream.loaded.has(id));
   async function read(){
-    if(reading || closed || !current.live) return;
+    if(reading || closed || !stream.current.live) return;
     reading=true;
     try{
-      while(current.live && !closed && (dirty.size || runIds.size || refreshDetail || needsView())){
+      while(stream.current.live && !closed && (dirty.size || runIds.size || refreshDetail || needsView())){
+        const {current}=stream;
         const {generation}=current;
-        const valid=()=>current.live && generation===current.generation && !closed;
+        const valid=()=>stream.current.live && generation===stream.current.generation && !closed;
         const next={...current,cursors:{...current.cursors},loading:false,refused:false,readError:false,limited:false};
         const runs=new Map(current.runs.map(run=>[run.id,run]));
         emit({...current,loading:true});
         async function query(name,args){
           try{return await request(name,args);}
           catch(error){
-            // A closed stream can still have a pending inspection. Its binding
-            // owns the refusal until the effect disposes the publisher.
             if(name==='run_view' && isRunInspectionRefusal(error)){
               next.refused=true;
-              emit(advance(current,{type:'runDenied',id:args.runId,denialKey:readFailure(error)}));
-              const marker=current.runs.find(run=>run.id===args.runId);
-              loaded.set(args.runId,marker);
-              return marker;
+              return stream.refuse(args.runId,readFailure(error));
             }
             if(!valid()) return null;
             if(versionMismatch(error)){lost(error);return null;}
@@ -74,15 +69,17 @@ function follow(request,seed,publish,visible,selected){
         await readRuns(runs,visible,runIds,runId=>query('run_view',{runId}),valid);
         if(!valid()) continue;
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
-        loaded=runs;
         next.changedRuns=new Set(runIds);
         dirty.clear();runIds.clear();
-        emit(advance(current,{...next,position:current.position,last:current.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
+        const latest=stream.current;
+        emit(advance(latest,{...next,position:latest.position,last:latest.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
+        stream.loaded=new Map(stream.current.runs.map(run=>[run.id,run]));
       }
     } finally {reading=false;}
   }
   channel.onmessage=({receipt,events})=>{
     if(!closed){
+      let {current}=stream;
       for(const event of events){
         current=advance(current,{...event,at:Date.now()});
         if(event.type==='snapshot' || event.type==='resumed'){
@@ -93,12 +90,12 @@ function follow(request,seed,publish,visible,selected){
           }
           runIds.clear();
           if(selected.current) runIds.add(selected.current);
-          loaded.clear();
+          stream.loaded.clear();
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
         } else if(event.type==='heartbeat' && !reading && selected.current){
           // A journal update need not advance the run revision. Refresh only the open pending detail.
-          const run=loaded.get(selected.current);
+          const run=stream.loaded.get(selected.current);
           if(awaitingDelivery(run)) runIds.add(run.id);
         } else if(event.type==='change'){
           if(event.kind==='run') runIds.add(event.id);
@@ -112,18 +109,18 @@ function follow(request,seed,publish,visible,selected){
           }
         }
       }
-      publish(current);
+      emit(current);
       void read();
     }
     void invoke('acknowledge',{receipt}).catch(lost);
   };
-  void request('follow',{position:seed.position,channel}).then(lost,lost);
+  void request('follow',{position:stream.current.position,channel}).then(lost,lost);
   return {
     read,
     inspect(id,revision){
-      if(loaded.get(id)?.revision!==revision) refreshDetail=id;
+      if(stream.loaded.get(id)?.revision!==revision) refreshDetail=id;
     },
-    more(){if(!reading && current.live){for(const [key,v] of Object.entries(current.cursors)) if(v) dirty.add(key);void read();}},
+    more(){if(!reading && stream.current.live){for(const [key,v] of Object.entries(stream.current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
   };
 }
@@ -149,7 +146,7 @@ export function useActivity(scopeId,request,service){
     update();
     return ()=>{if(detail && selected.current===ids[0]) selected.current=null;sources.current.delete(key);update();};
   },[]);
-  const last=useRef(initial);
+  const [connect]=useState(()=>activitySource(setState));
   useEffect(()=>{
     if(!state.readAt) return;
     const frame=globalThis.requestAnimationFrame(()=>{
@@ -160,19 +157,14 @@ export function useActivity(scopeId,request,service){
   },[state.readAt]);
   useEffect(()=>{
     if(!scopeId) return;
+    const stream=connect(scopeId,binding);
     let live=true;
     // Defer opening until after StrictMode's disposable mount.
     globalThis.queueMicrotask(()=>{
-      if(!live) return;
-      const seed=last.current.scopeId===scopeId && last.current.binding===binding?last.current:initial;
-      connection.current=follow(request,seed,value=>{
-        if(!live) return;
-        last.current={...value,scopeId,binding};
-        setState(last.current);
-      },visible.current,selected);
+      if(live) connection.current=follow(request,stream,visible.current,selected);
     });
-    return ()=>{live=false;connection.current?.dispose();};
-  },[scopeId,request,binding]);
+    return ()=>{live=false;connection.current?.dispose();connection.current=null;};
+  },[scopeId,request,binding,connect]);
   return [scopeId===state.scopeId && state.binding===binding?state:initial,()=>connection.current?.more(),observe];
 }
 

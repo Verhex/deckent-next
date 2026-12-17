@@ -253,10 +253,58 @@ async function checkBusyRefresh(pageQueue,page){
   assert.equal(waiting.length,0);
 }
 
+async function checkReconnectedRefusals(project){
+  const {activityBinding,activitySource,advance,records}=await import('../src/activity.js');
+  const {readFailure}=await import('../src/status.js');
+  const visible={id:'x',phase:'running',revision:1,tasks:[{title:'private'}]};
+  const other={id:'y',phase:'running',tasks:[]};
+  for(const [code,key] of [['POLICY_DENIED','desktop.list.denied'],['POLICY_APPROVAL_UNSUPPORTED','desktop.list.approvalUnsupported']]){
+    let shown;
+    const connect=activitySource(value=>{shown=value;});
+    const bind=(binding,current=project)=>connect(current.scopeId,activityBinding({current,binding}));
+    const first=bind('first');
+    first.emit(advance(first.current,{type:'snapshot',items:{run:['x']},position:'p'}));
+    first.emit(advance(shown,{type:'read',generation:shown.generation,runs:[visible]}));
+    const pending=Promise.withResolvers();
+    const delayed=pending.promise.catch(error=>first.refuse('x',readFailure(error)));
+    first.emit(advance(shown,{type:'disconnected',error:'LOCAL_RUNTIME_TRANSPORT'}));
+    const next=bind('next');
+    assert.equal(next.current.position,'p');
+    next.emit(advance(next.current,{type:'snapshot',reason:'gap',items:{run:['x','y']},position:'q'}));
+    next.emit(advance(shown,{type:'read',generation:shown.generation,runs:[{id:'x',phase:'unknown',tasks:[]},other]}));
+    const counted=shown;
+    assert.deepEqual(records(counted,[]).runs.map(run=>run.id),['x','y']);
+    pending.reject(code);
+    await delayed;
+    assert.equal(shown,next.current);
+    assert.equal(shown.live,true);
+    assert.equal(shown.position,'q');
+    assert.equal(shown.pageEpoch,counted.pageEpoch+1);
+    assert.equal(shown.runs.find(run=>run.id==='x').denialKey,key);
+    assert.deepEqual(records(shown,[]).runs.map(run=>run.id),['y']);
+    const refused=shown;
+    first.emit({...first.current,runs:[visible]});
+    assert.equal(shown,refused);
+    const success={type:'read',generation:shown.generation,runs:[visible,other]};
+    next.emit(advance(shown,{...success,pageEpoch:counted.pageEpoch}));
+    assert.deepEqual(records(shown,[]).runs.map(run=>run.id),['y']);
+    next.emit(advance(shown,{...success,pageEpoch:shown.pageEpoch}));
+    assert.deepEqual(records(shown,[]).runs.map(run=>run.id),['x','y']);
+    for(const change of [{root:'/other'},{projectId:'other'},{scopeId:'other'}]){
+      const foreign=bind('other',{...project,...change});
+      foreign.emit(advance(foreign.current,{type:'snapshot',items:{run:['x']}}));
+      const before=shown;
+      first.refuse('x',readFailure(code));
+      assert.equal(shown,before);
+    }
+  }
+}
+
 async function checkRunPages(){
   const {cardFailure}=await import('../src/status.js');
   const {advance,initial,records,runAnnouncement,activityBinding}=await import('../src/activity.js');
   const project={root:'/studio',projectId:'p',scopeId:'s'};
+  await checkReconnectedRefusals(project);
   const bound=activityBinding({current:project,binding:'a'});
   assert.equal(activityBinding({current:{...project},binding:'b'}),bound);
   for(const change of [{root:'/other'},{projectId:'other'},{scopeId:'other'}]){
