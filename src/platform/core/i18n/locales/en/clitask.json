@@ -35,6 +35,7 @@
   "queue.cli.list.column.next": "Next step",
   "queue.cli.list.column.ticket": "Ticket",
   "queue.cli.list.reason": "    Reason: {reason}",
+  "queue.cli.list.exitStep": "    Note: {step}",
   "queue.cli.list.more": "More tickets exist: rerun with --after {after}.",
   "cli.task.patch.neutralised": "control characters in the line above were neutralised (shown, not executed)",
   "cli.task.inspect.exclusions": "Secret gate: {count} path(s) passed by an exception (every path: --verbose).",

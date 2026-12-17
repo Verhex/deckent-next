@@ -28,9 +28,15 @@ export function renderError(definition: ErrorDefinition, params: Params, locale:
   const key = definition.repeat?.(params), held = params['exitReconciliation'];
   if (key === undefined) return definition.render(params, locale);
   if (held !== 'pending' && held !== 'unknown') return definition.render({ ...params, repeat: t(key, params, locale) }, locale);
-  const entry = definition.render({ ...params, repeat: '' }, locale), step = held === 'pending' ? t('run.exitEvidence.journalReconcile', {}, locale)
-    : t('run.exitEvidence.inspectFirst', { command: ['deckent', 'run', 'inspect', '--scope', String(params['exitScope']), '--id', String(params['exitRun'])].map(shellWord).join(' ') }, locale);
+  const entry = definition.render({ ...params, repeat: '' }, locale), step = exitStepText(params, locale);
   return entry.suggestion === undefined ? { ...entry, message: `${entry.message} ${step}` } : { ...entry, suggestion: `${entry.suggestion} ${step}` };
+}
+/** K09 R10: the step that replaces repeat-work advice for a Run whose worker exit is unsettled (`exitReconciliation`); none otherwise. */
+export function exitStepText(params: Params, locale: Locale): string | undefined {
+  const held = params['exitReconciliation'];
+  return held === 'pending' ? t('run.exitEvidence.journalReconcile', {}, locale) : held === 'unknown'
+    ? t('run.exitEvidence.inspectFirst', { command: ['deckent', 'run', 'inspect', '--scope', String(params['exitScope']), '--id', String(params['exitRun'])].map(shellWord).join(' ') }, locale)
+    : undefined;
 }
 const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 /** One table from its parts in source order; a code defined in two parts fails closed (ERROR_REGISTRY_DUPLICATE), as across fragments. */

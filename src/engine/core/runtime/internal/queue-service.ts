@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ErrorRegistry } from '#platform/index.js';
 import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
-import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueReasonRepeatsWork,
+import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueAdvisesRepeat,
   queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
   type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution } from '#engine/core/effect/index.js';
@@ -92,15 +92,21 @@ function reattemptScheduler<C extends QueueServiceContext, Peer extends QueueSer
 }
 /** OTONOM-TESLIM shadow: a failed advice record is reported after every queue step of the turn ran; it never blocked or altered a ticket. */
 const shadowDiagnosis = (cause: unknown) => cause ? ErrorRegistry.createError('AUTONOMY_SHADOW_NOT_RECORDED', { cause }) : null;
-// K09 R9: a repeat-work reason carries its Run's exit-evidence state, read only then (a failed read is 'unknown', never the repeat advice).
-const queueExitOf = async (c: QueueServiceContext, record: Pick<TargetQueueRecord, 'reason'> & { readonly request: { readonly identity: AttemptIdentity } }) =>
-  queueReasonRepeatsWork(record) ? c.exitReconciliation?.(record.request.identity).catch(() => 'unknown' as const) : undefined;
+// K09 R9/R10: guidance that would repeat the work (`queueAdvisesRepeat`) carries its Run's exit-evidence state, read only then (a failed read
+// is 'unknown', never the repeat advice).
+const queueExitOf = async (c: QueueServiceContext, identity: AttemptIdentity) => c.exitReconciliation?.(identity).catch(() => 'unknown' as const);
+/** A ticket's view; when its plain step or reason would repeat the work, projected again with its Run's exit-evidence state. */
+async function projectQueueView(c: QueueServiceContext, ...input: Parameters<typeof projectTargetQueue>) {
+  const plain = projectTargetQueue(...input);
+  if (!queueAdvisesRepeat(plain)) return plain;
+  const [record, display, observedAt, position, live, requeueMax] = input;
+  return projectTargetQueue(record, display, observedAt, position, live, requeueMax, await queueExitOf(c, record.request.identity));
+}
 /** The same state beside each confirmed batch item whose reason repeats the work, with the item's Run (the item itself names only its ticket). */
 async function withQueueExitStates(c: QueueServiceContext, scopeId: string, execution: TargetBatchExecution): Promise<TargetBatchExecution> {
   return { ...execution, items: await Promise.all(execution.items.map(async item => {
-    if (!queueReasonRepeatsWork(item)) return item;
-    const record = await c.app.inspect(scopeId, item.commandId, c.principal), identity = record?.request.identity;
-    const exit = record && await queueExitOf(c, { reason: item.reason, request: record.request });
+    if (!queueAdvisesRepeat(item)) return item;
+    const identity = (await c.app.inspect(scopeId, item.commandId, c.principal))?.request.identity, exit = identity && await queueExitOf(c, identity);
     return identity && exit ? { ...item, exitReconciliation: exit, identity: { scopeId: identity.scopeId, runId: identity.runId } } : item; })) };
 }
 /** Service lifecycle, admission and batch authority; native custody, persistence and effect owners remain explicit ports. */
@@ -177,8 +183,8 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
         : request.operation === 'executeTargetQueue' ? queueExecuteSchema.parse(request.input) : queueQuerySchema.parse(request.input);
       const scopeId = 'identity' in input ? input.identity.scopeId : input.scopeId;
       return ports.withScope(scopeId, peer, readOnly, async c => {
-        const display = await c.target.describe(), view = async (record: TargetQueueRecord) => projectTargetQueue(record, display, Date.now(), await c.app.position(record, c.principal),
-          record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax, await queueExitOf(c, record));
+        const display = await c.target.describe(), view = async (record: TargetQueueRecord) => projectQueueView(c, record, display, Date.now(), await c.app.position(record, c.principal),
+          record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax);
         const result = await (async () => {
           if (request.operation === 'enqueueTargetQueueRollback') {
             const command = queueRollbackSchema.parse(input), original = await c.app.inspect(scopeId, command.sourceCommandId, c.principal), payloadDigest = queueDigest(command);

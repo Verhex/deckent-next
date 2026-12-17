@@ -58,10 +58,9 @@ const identity = (taskId: string) => ({ scopeId: 's', runId: 'r', taskId, attemp
 
 describe('delivery queue wire, protocol v29 (Astra 2661 R2)', () => {
   it('the current view schema has exactly the alpha.47 keys: a new view field needs a protocol bump', () => {
-    // K09 R9: v1 stays the alpha.47 view; the only new field rides on schemaVersion 2, sent only for a repeat-work reason with a Run exit state.
-    const [exitView, plainView] = targetQueueViewSchema.options;
-    expect(Object.keys(plainView.unwrap().shape)).toEqual(ALPHA47_VIEW_KEYS);
-    expect(Object.keys(exitView.unwrap().shape)).toEqual([...ALPHA47_VIEW_KEYS, 'exitReconciliation']);
+    // K09 R10 (Astra KD-R9): the single current view adds one optional field, `exitReconciliation`, within protocol v33, which is not yet
+    // released; v32 and older clients reach describe/shutdown only, so no further bump. alpha.47 still parses every view without it (below).
+    expect(Object.keys(targetQueueViewSchema.unwrap().shape)).toEqual([...ALPHA47_VIEW_KEYS, 'exitReconciliation']);
     expect(Object.keys(alpha47ViewSchema.unwrap().shape)).toEqual(ALPHA47_VIEW_KEYS);
   });
 
@@ -78,12 +77,12 @@ describe('delivery queue wire, protocol v29 (Astra 2661 R2)', () => {
       expect(alpha47InspectionSchema.parse(await s.call('inspectTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: 'missing' })).record).toBeNull();
       const page = alpha47PageSchema.parse(await s.call('listTargetQueue', { schemaVersion: 1, scopeId: 's', after: null, limit: 8 }));
       expect(page.records.map(view => view.commandId)).toEqual(['q-1', 'q-2']);
-      // K09 R9 (lead decision): a repeat-work reason whose Run awaits exit reconciliation travels as view v2. The current client reads it; an
-      // alpha.47 client refuses that view and any page or inspection holding it (strict schemas), never showing it the repeat advice.
-      const v2 = { ...(enqueued as object), schemaVersion: 2, reason: 'PATCH_SCOPE_VIOLATION', exitReconciliation: 'pending' };
-      expect(targetQueueViewSchema.parse(v2)).toMatchObject({ schemaVersion: 2, exitReconciliation: 'pending' });
-      expect([alpha47ViewSchema.safeParse(v2).success, alpha47PageSchema.safeParse({ schemaVersion: 1, records: [enqueued, v2] }).success,
-        alpha47InspectionSchema.safeParse({ schemaVersion: 1, record: v2 }).success]).toEqual([false, false, false]);
+      // K09 R10: a ticket whose guidance would repeat the work while its Run awaits exit reconciliation carries the state and the reconcile step.
+      // The current client reads it; an alpha.47 strict client refuses that view and any page or inspection holding it, never showing a new attempt.
+      const held = { ...(enqueued as object), reason: 'PATCH_SCOPE_VIOLATION', nextAction: 'reconcile-exit', exitReconciliation: 'pending' };
+      expect(targetQueueViewSchema.parse(held)).toMatchObject({ schemaVersion: 1, nextAction: 'reconcile-exit', exitReconciliation: 'pending' });
+      expect([alpha47ViewSchema.safeParse(held).success, alpha47PageSchema.safeParse({ schemaVersion: 1, records: [enqueued, held] }).success,
+        alpha47InspectionSchema.safeParse({ schemaVersion: 1, record: held }).success]).toEqual([false, false, false]);
       // The confirm reply: an ordinary item stays the alpha.47 shape; an item carrying the Run's exit state is refused by an alpha.47 client
       // after the batch already ran (its tickets stay inspectable). The current client reads both.
       const plainItem = { commandId: 'q-1', published: false, state: 'refused', reason: 'PATCH_SCOPE_VIOLATION' };

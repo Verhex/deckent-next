@@ -3,7 +3,7 @@ import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
 import { DeckentError } from './error.js';
-import { errorTable, plainErrors, renderError, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
+import { errorTable, exitStepText, plainErrors, renderError, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
 import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
@@ -774,6 +774,11 @@ export const ErrorRegistry = Object.freeze({
   /** K09 R9: the render params of a recorded reason whose Run state travels beside it (a delivery queue view v2); none without a state. */
   exitParams(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined }): Params {
     return source.exitReconciliation && source.identity ? { exitReconciliation: source.exitReconciliation, exitScope: source.identity.scopeId, exitRun: source.identity.runId } : {};
+  },
+  /** K09 R10: the reconcile or inspect step for a view whose Run's worker exit is unsettled, when no repeat-work reason already names it. */
+  exitStep(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined;
+    readonly reason?: string | null | undefined }, locale: Locale): string | undefined {
+    return typeof source.reason === 'string' && this.repeatsWork(source.reason) ? undefined : exitStepText(this.exitParams(source), locale);
   },
   /** K09 R8: the same failure carrying its Run's exit-evidence state (first, so a bounded wire keeps it); a failure whose next step does not repeat the work, or a Run with none
    * missing (`pending` false), is returned unchanged. `pending` undefined = the Run could not be read. */

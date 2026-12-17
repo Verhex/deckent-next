@@ -11,10 +11,11 @@ export const queueReattemptViewSchema = z.strictObject({ state: z.enum(['waiting
   count: counterSchema, bound: counterSchema.optional(), cause: queueReasonSchema,
   runId: identitySchema.optional(), commandId: identitySchema.optional(), reason: queueReasonSchema.optional() }).readonly();
 export type QueueReattemptView = z.infer<typeof queueReattemptViewSchema>;
-const targetQueueViewShape = { commandId: identitySchema, identity: attemptIdentitySchema,
+export const targetQueueViewSchema = z.strictObject({ schemaVersion: z.literal(1), commandId: identitySchema, identity: attemptIdentitySchema,
   operation: z.enum(['delivery', 'rollback']), target: effectTargetRefSchema, display: targetDisplaySchema, state: targetQueueStateSchema, outcome: targetQueueOutcomeSchema.nullable(), revision: counterSchema,
   observedAt: counterSchema, freshness: z.literal('last-known'), position: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).nullable(),
-  nextAction: z.enum(['wait-service', 'confirm-batch', 'watch-reconciliation', 'new-attempt', 'select-target', 'prepare-current', 'inspect-receipt', 'approve-run']),
+  nextAction: z.enum(['wait-service', 'confirm-batch', 'watch-reconciliation', 'new-attempt', 'select-target', 'prepare-current', 'inspect-receipt', 'approve-run',
+    'reconcile-exit', 'inspect-run']),
   responsibility: z.enum(['human', 'reconciler', 'service']), basis: z.strictObject({ observed: z.string(), effective: z.string(), candidate: z.string() }).nullable(),
   verification: z.strictObject({ phase: z.enum(['accepted', 'failed', 'pending', 'cancelled', 'unknown']), receipt: digest }).nullable(), evidenceRefs: z.array(digest),
   reason: queueReasonSchema.nullable().optional(),
@@ -22,18 +23,18 @@ const targetQueueViewShape = { commandId: identitySchema, identity: attemptIdent
   reattempt: queueReattemptViewSchema.optional(),
   /** D2b: submitted by the service for this human under the Run's delivery intent; `requeues` used so far of the bound. */
   delegation: z.strictObject({ grantedBy: z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema }), runId: identitySchema,
-    requeues: counterSchema }).optional() };
-/** K09 R9: v2 adds `exitReconciliation`, the ticket Run's worker exit-evidence state, set only when `reason` is a repeat-work code
- * (`ErrorRegistry.repeatsWork`): 'pending' (a task awaits reconciliation) or 'unknown' (the Run could not be checked). Readers accept v1 and v2.
- * The service sends v2 only for such a ticket and v1 otherwise (queue calls have no build handshake, Astra 2661 R2): an alpha.47 strict client
- * keeps reading every page without one and refuses any view, page or inspection that holds one, rather than show advice to repeat the work. */
-const plainTargetQueueViewSchema = z.strictObject({ schemaVersion: z.literal(1), ...targetQueueViewShape }).readonly();
-const exitTargetQueueViewSchema = z.strictObject({ schemaVersion: z.literal(2), ...targetQueueViewShape, exitReconciliation: z.enum(['pending', 'unknown']).optional() }).readonly();
-export const targetQueueViewSchema = z.union([exitTargetQueueViewSchema, plainTargetQueueViewSchema]);
+    requeues: counterSchema }).optional(),
+  /** K09 R10: the ticket Run's worker exit-evidence state, present only when the ticket's next step or reason would repeat the work
+   * (`queueAdvisesRepeat`): 'pending' (a task of the Run awaits exit reconciliation) or 'unknown' (the Run could not be checked). The next step
+   * is then `reconcile-exit` or `inspect-run`; outcome and reason stay the real result. Added within protocol v33 (not yet released). */
+  exitReconciliation: z.enum(['pending', 'unknown']).optional() }).readonly();
 export type QueueExitReconciliation = 'pending' | 'unknown';
-/** Whether a ticket's typed reason is a repeat-work sentence, so its view needs the Run's exit-evidence state (read only then). */
-export const queueReasonRepeatsWork = (record: Pick<TargetQueueRecord, 'reason'>) => typeof record.reason === 'string' && ErrorRegistry.repeatsWork(record.reason);
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type QueueNextAction = 'wait-service' | 'confirm-batch' | 'watch-reconciliation' | 'new-attempt' | 'select-target' | 'prepare-current' | 'inspect-receipt' | 'approve-run';
+/** K09 R10: the one queue decision whether a ticket's guidance would repeat the work: a new attempt, a re-attempt Run to approve, or a reason
+ * whose sentence repeats the work (`ErrorRegistry.repeatsWork`). Such a ticket needs its Run's exit-evidence state before it is shown. */
+export const queueAdvisesRepeat = (view: { readonly nextAction?: QueueNextAction | undefined; readonly reason?: string | null | undefined }) =>
+  view.nextAction === 'new-attempt' || view.nextAction === 'approve-run' || typeof view.reason === 'string' && ErrorRegistry.repeatsWork(view.reason);
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type QueueNextAction = 'wait-service' | 'confirm-batch' | 'watch-reconciliation' | 'new-attempt' | 'select-target' | 'prepare-current' | 'inspect-receipt' | 'approve-run'
+  | 'reconcile-exit' | 'inspect-run';
 /** The authorized own-ticket projection never leaks physical ordinals, other scopes or an installation-wide backlog count. */
 export function projectTargetQueue(input: TargetQueueRecord, descriptor: TargetDisplay, observedAt: number, position: number | null = null, live?: QueueReattemptView, requeueMax?: number,
   exitReconciliation?: QueueExitReconciliation) {
@@ -56,17 +57,19 @@ export function projectTargetQueue(input: TargetQueueRecord, descriptor: TargetD
   else if (requeue === 'service') nextAction = 'wait-service';
   else if (record.outcome === 'stale-refused' || ['parked', 'cancelled', 'expired'].includes(record.state)) nextAction = 'prepare-current';
   else if (record.state === 'settled') nextAction = 'inspect-receipt';
-  const reason = requeue === 'exhausted' ? 'QUEUE_REQUEUE_EXHAUSTED' : record.reason ?? null, exit = exitReconciliation && queueReasonRepeatsWork({ reason }) ? exitReconciliation : undefined;
+  const reason = requeue === 'exhausted' ? 'QUEUE_REQUEUE_EXHAUSTED' : record.reason ?? null, exit = exitReconciliation && queueAdvisesRepeat({ nextAction, reason }) ? exitReconciliation : undefined;
+  // K09 R10: while the Run's worker exit is unsettled, the step that would repeat the work becomes the reconcile or inspect step.
+  if (exit) nextAction = exit === 'pending' ? 'reconcile-exit' : 'inspect-run';
   const view = { commandId: record.request.commandId, identity: record.request.identity,
     operation: record.request.operation ?? 'delivery', target: record.request.target.target, display, state: record.state, outcome: record.outcome, revision: record.revision,
     observedAt, freshness: 'last-known' as const, position, nextAction,
-    responsibility: record.state === 'awaiting-confirmation' || (reattempt && !serviceOwned) || requeue === 'exhausted' ? 'human' as const : record.state === 'reconciling' ? 'reconciler' as const : 'service' as const,
+    responsibility: exit || record.state === 'awaiting-confirmation' || (reattempt && !serviceOwned) || requeue === 'exhausted' ? 'human' as const : record.state === 'reconciling' ? 'reconciler' as const : 'service' as const,
     basis: record.candidate ? { observed: record.candidate.observedVersion, effective: record.candidate.effectiveVersion,
       candidate: record.candidate.candidateVersion } : null,
     verification: record.verification ? { phase: record.verification.phase, receipt: record.verification.evidenceReceipt } : null,
     evidenceRefs: record.evidenceRefs, reason, ...(reattempt ? { reattempt } : {}),
     ...(delegation ? { delegation: { grantedBy: delegation.grantedBy, runId: delegation.intentRef.runId, requeues: delegation.requeue?.count ?? 0 } } : {}),
-  };
-  return Object.freeze(exit ? { schemaVersion: 2 as const, ...view, exitReconciliation: exit } : { schemaVersion: 1 as const, ...view });
+    ...(exit ? { exitReconciliation: exit } : {}) };
+  return Object.freeze({ schemaVersion: 1 as const, ...view });
 }
 export type TargetQueueView = z.infer<typeof targetQueueViewSchema>;

@@ -10,7 +10,8 @@ import { GitQueueTarget, type GitWorkspaceOptions } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { createTargetQueueService, targetQueueKey, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, GitQueueTargetApplication, adoptionRepositoryIdentity,
-  queueGenerationRef, type QueueServiceContext, type TargetBatchEffects, type TargetQueuePreparation } from '#engine/index.js';
+  queueGenerationRef, type QueueServiceContext, type TargetBatchEffects, type TargetBatchExecution, type TargetQueuePreparation } from '#engine/index.js';
+import { renderQueueExecution } from '#surfaces/core/effect-confirmation/index.js';
 import { candidateBindingSchema, candidateEvidenceSchema, type TargetQueueRecord } from '#domain/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { queueConfigRefusal } from '#surfaces/core/delivery-port/index.js';
@@ -58,6 +59,8 @@ async function fixture() {
   const reconciliation: { calls: number; result: 'unknown' | 'not-applied' } = { calls: 0, result: 'unknown' };
   /** What verification admission throws for each ticket (none: admitted). */
   const admission = new Map<string, Error>();
+  /** K09 R10: tickets whose adoption is proven not applied, and each Run's worker exit-evidence state as the composition would read it. */
+  const adoptRefusals = new Set<string>(), exits = new Map<string, 'pending' | 'unknown'>();
   /** One service process: its own instance id and ledger connection, like a restart of the runtime service. */
   /** `failAudit` makes the audit of the first write entering that state fail inside its ledger transaction (an audit/storage error). */
   const service = (instanceId: string, failAudit?: { state: TargetQueueRecord['state'] }, windowMs = 1) => {
@@ -66,7 +69,8 @@ async function fixture() {
       if (failAudit && written.state === failAudit.state) { failAudit = undefined; throw new Error('audit-storage-failure'); } });
     const context = (): QueueServiceContext => ({ principal, document: { revision: 'p' }, config: { targetQueue: { capacity: 8, ttlMs: ttl.ms } }, queue, bounds, app,
       target: { binding: ref => gitTarget.resolveTarget(ref), describe: () => gitTarget.describe() },
-      async accepted() { return { acceptedRevision: 1, outputDigest: 'c'.repeat(64) }; }, async describeCandidate() { return { changes: ['note.txt'] }; } });
+      async accepted() { return { acceptedRevision: 1, outputDigest: 'c'.repeat(64) }; }, async describeCandidate() { return { changes: ['note.txt'] }; },
+      async exitReconciliation(run) { return exits.get(run.runId); } });
     const preparation: TargetQueuePreparation = {
       async prepare(record, predecessor) {
         if (conflicts.has(record.request.commandId)) throw Object.assign(new Error('overlap'), { code: 'PATCH_BASE_ADVANCED' });
@@ -95,6 +99,7 @@ async function fixture() {
         return { state: 'settled', evidenceRefs: ['1'.repeat(64)] };
       },
       async adopt(record, fence) {
+        if (adoptRefusals.has(record.request.commandId)) throw ErrorRegistry.createError('ADOPTION_NOT_APPLIED');
         const { ref, value } = fenced(fence);
         await runTransaction(`verify ${ref} ${value}\nupdate ${TARGET} ${record.candidate!.candidateVersion} ${record.candidate!.effectiveVersion}\n`);
         return { state: 'settled', evidenceRefs: ['2'.repeat(64)] };
@@ -127,7 +132,7 @@ async function fixture() {
     const child = execFile('/usr/bin/git', ['-C', sourceRoot, 'update-ref', '--stdin'], error => error ? reject(error) : resolve());
     child.stdin!.end(`start\noption no-deref\n${body}prepare\ncommit\n`);
   });
-  return { git, base, commit, target, generation, service, candidates, conflicts, refusals, ttl, gitTarget, reconciliation, sourceRoot, options, admission };
+  return { git, base, commit, target, generation, service, candidates, conflicts, refusals, ttl, gitTarget, reconciliation, sourceRoot, options, admission, adoptRefusals, exits };
 }
 
 describe.skipIf(process.platform !== 'linux')('queue generation fence: no target write before consent, durable ownership across restart (Astra 2607 F1/F2)', () => {
@@ -197,6 +202,16 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       const key = targetQueueKey(c.record('q2').request.target);
       await expect(f.gitTarget.fence(key, 'service-b', 1)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
       await expect(f.gitTarget.fence(key, 'service-b', 2)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
+      // K09 R10: the real confirm reply of a ticket whose adoption failed with a new-attempt reason, while another task of its Run awaits exit
+      // reconciliation, carries that state and the Run beside the reason; the batch result then names the reconcile step, never a new attempt.
+      f.candidates.set('q3', await f.commit(f.candidates.get('q2')!, 'candidate-3')); f.adoptRefusals.add('q3'); f.exits.set('r3', 'pending');
+      expect(await c.enqueue('q3', 3)).toMatchObject({ state: 'queued' });
+      await c.advance();
+      const result = await c.confirm('q3') as TargetBatchExecution;
+      expect(result.items).toEqual([expect.objectContaining({ commandId: 'q3', reason: 'ADOPTION_NOT_APPLIED', exitReconciliation: 'pending', identity: { scopeId: SCOPE, runId: 'r3' } })]);
+      for (const [locale, step, repeat] of [['en', 'Do not rerun', /new attempt/iu], ['tr', 'Yeniden çalıştırmayın', /yeni (bir )?deneme/iu]] as const) {
+        expect.soft(renderQueueExecution(result, locale)).toContain(step); expect.soft(renderQueueExecution(result, locale)).not.toMatch(repeat);
+      }
     } finally { c.close(); }
   });
 
