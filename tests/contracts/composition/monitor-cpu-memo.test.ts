@@ -88,8 +88,10 @@ describe('monitor memo (MON-CPU-FIX)', () => {
     console.log('monitor-memo-measurement:', JSON.stringify({ cold: { computed: cold, ms: Math.round(coldMs) }, idle: { computed: memo.computed.length, ms: Math.round(idleMs) } }));
     expect(memo.computed).toEqual([]);
     expect(runIds(second)).toEqual(['q1', 'r1']);
-    // Equal except the observation clock (`observedAtMs`, `ageMs` are projected against each read's own time).
-    const timeless = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field: unknown) => key === 'observedAtMs' || key === 'ageMs' ? undefined : field)) as unknown;
+    // Equal except the observation clock (`observedAtMs`, `ageMs` and the Run observation's `observedAt` are projected against each read's own time).
+    const timeless = (value: unknown) => JSON.parse(JSON.stringify(value, function (this: object, key, field: unknown) {
+      return key === 'observedAtMs' || key === 'ageMs' || (key === 'observedAt' && 'attempts' in this) ? undefined : field;
+    })) as unknown;
     expect(timeless(second.runs)).toEqual(timeless(first.runs));
     expect(second.workers.map(value => value.identity?.attemptId)).toEqual(['r1-t']);
     expect(second.pools).toEqual(first.pools);

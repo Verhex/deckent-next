@@ -243,6 +243,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+      # The chat walks run the native agent in the product's bubblewrap realm, as the test and journey jobs do before their sandbox proof.
+      - name: Allow unprivileged user namespaces for the product sandbox
+        run: if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
       - name: Build and check apps/desktop
         working-directory: apps/desktop
         run: |
