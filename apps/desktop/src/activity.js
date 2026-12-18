@@ -234,6 +234,16 @@ export function deliveryApplies(run,row){
   return run.cancelling && row.current && !row.ended && !row.prevented && row.launch!=='prevented-before-launch';
 }
 
+// D8 F6 (C7): what ran and what did not after a cancel, from the Run's own task phases.
+export function cancelCounts(run){
+  const count=match=>run.tasks.filter(match).length;
+  return {done:count(task=>task.phase==='accepted'),prevented:count(task=>task.phase==='cancelled'&&task.cancelled==='prevented-before-launch'),
+    exited:count(task=>task.phase==='cancelled'&&task.cancelled==='exited-under-cancellation'),
+    unknown:count(task=>task.unknown||task.phase==='reconciling'||(task.phase==='cancelled'&&!task.cancelled))};
+}
+const RUN_OPEN=new Set(['running','parked']);
+export const cancellable=run=>RUN_OPEN.has(run.phase);
+
 // D8 F10: a detail opened at a list row's revision waits for an older read to refresh, and shows a newer one with one note.
 export const revisionMove=(run,revision)=>revision==null||run.revision===revision?null:run.revision<revision?'older':'newer';
 

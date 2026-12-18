@@ -58,7 +58,11 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
   assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
   // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
-  const {modelMissing,reasonCommand,revisionMove}=await import('../src/activity.js');
+  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable}=await import('../src/activity.js');
+  // D8 F6 (C7): a cancel's result counts finished, prevented, exited and unknown tasks; only an open Run offers the cancel step.
+  assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
+    {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'active',unknown:true}]}),{done:1,prevented:1,exited:1,unknown:3});
+  assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
   assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);
   for(const failure of ['TERMINAL_CHAT_NOT_CONFIGURED','TERMINAL_CHAT_MODEL_NOT_DECLARED']){
@@ -147,7 +151,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
     for(const [family,values] of Object.entries({
-      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',
+      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
       delivery:'claimed queued terminal prevented exhausted unknown count last until next',
       outcome:'terminal prevented unresolved unavailable denied',

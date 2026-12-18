@@ -37,13 +37,41 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
             v @ ("pending"|"active"|"evaluating"|"accepted"|"failed"|"cancelled"|"reconciling"|"skipped"|"awaiting-decision")=>v,
             _=>return None
         };
+        // D8 F6 (C7): a cancelled task says whether it stopped before launch or exited under the cancel.
+        let cancelled=task["cancellation"]["reason"].as_str().filter(|r| matches!(*r,"prevented-before-launch"|"exited-under-cancellation"));
         Some(json!({"id":identity(&task["id"])?,"title":task["taskBrief"]["title"].as_str(),
-            "kind":identity(&task["kind"])?,"phase":phase,"unknown":task["unresolvedEffects"].as_bool()?}))
+            "kind":identity(&task["kind"])?,"phase":phase,"unknown":task["unresolvedEffects"].as_bool()?,"cancelled":cancelled}))
     }).collect::<Option<Vec<_>>>()?;
     Some(
         json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
         "commands":operation::commands(run)?,"cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str(),"failureCode":failure}),
     )
+}
+
+/// D8 F6 (C3-C9): the person's cancel of one Run at the revision they reviewed. Only the intent is recorded here; the
+/// service delivers it to the workers. The answer must name this command and the same Run.
+fn cancelled(result: &Value, scope: &str, id: &str, command: &str) -> Option<Value> {
+    let cancellation = &result["cancellation"];
+    if result["schemaVersion"] != 1 || cancellation["schemaVersion"] != 1 || cancellation["commandId"] != command {
+        return None;
+    }
+    project(&cancellation["run"], scope, id)
+}
+
+#[tauri::command(async)]
+pub(crate) fn cancel_run(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    binding: String,
+    scope_id: String,
+    run_id: String,
+    expected_revision: u64,
+) -> Result<Value, String> {
+    let location = cache.scoped(&app, &binding, &scope_id)?;
+    let command = format!("desktop-cancel-{}", crate::service::request_id());
+    let result = cache.read(&app, &location, "requestRunCancellation", json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id,
+        "commandId":command,"action":"cancel","expectedRevision":expected_revision}))?;
+    cancelled(&result, &scope_id, &run_id, &command).ok_or_else(invalid)
 }
 
 #[tauri::command(async)]
@@ -242,6 +270,15 @@ fn check_run_projection() {
         "cancellationRequested":false,"tasks":[]});
     let view = project(&run, "s", "r").unwrap();
     assert_eq!(view["failureCode"], "WORKER_MODEL_NOT_ACTIVE");
+    // D8 F6: a cancel answer is accepted only for this command and Run; a task's cancel reason is a closed set.
+    let mut done = run.clone();
+    done["tasks"] = json!([{"id":"t","kind":"k","phase":"cancelled","unresolvedEffects":false,"cancellation":{"reason":"exited-under-cancellation"}},
+        {"id":"u","kind":"k","phase":"cancelled","unresolvedEffects":false,"cancellation":{"reason":"private"}}]);
+    let answer = json!({"schemaVersion":1,"layout":{},"cancellation":{"schemaVersion":1,"commandId":"c","run":done}});
+    let view = cancelled(&answer, "s", "r", "c").unwrap();
+    assert_eq!(view["tasks"][0]["cancelled"], "exited-under-cancellation");
+    assert!(view["tasks"][1]["cancelled"].is_null());
+    assert!(cancelled(&answer, "s", "r", "other").is_none() && cancelled(&answer, "s", "x", "c").is_none());
     assert!(!view.to_string().contains("private"));
     assert!(project(&run, "other", "r").is_none());
     run["state"]["reason"] = json!("environment-not-ready");

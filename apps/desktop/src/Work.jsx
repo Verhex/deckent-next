@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,cancelCounts,cancellable,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -208,6 +208,34 @@ function Reason({code,run,t}){
       <p>{t('desktop.reason.closeNext')}</p>}</>;
 }
 
+// D8 F6 (C3-C10): cancelling a Run is its own step. It shows the scope, tasks, unresolved effects and revision first; Keep running has
+// the first focus. Desktop records the intent only; delivery to workers and the slot release stay the service's and the terminal's.
+function CancelRun({run,request,t,scopeId}){
+  const [step,setStep]=useState(null);
+  async function confirm(){
+    setStep({pending:true});
+    try { setStep({view:await request('cancel_run',{runId:run.id,expectedRevision:run.revision})}); }
+    catch(error){ setStep({error:String(error)}); }
+  }
+  if(step?.view) return <Notice tone="a"><span role="status">{t('desktop.cancel.recorded',{revision:step.view.revision})}</span></Notice>;
+  if(!step || step.error) return <section className="state cancel">
+    {step?.error && <Notice tone={step.error==='RUN_STORE_CONFLICT'?'b':'e'}>
+      {step.error==='RUN_STORE_CONFLICT'?t('desktop.cancel.conflict'):t('desktop.service.refused',{code:step.error})}</Notice>}
+    {cancellable(run) && <Button className="outline" onClick={()=>setStep({confirm:true})}>{t('desktop.cancel.open')}</Button>}</section>;
+  return <section className="state cancel" role="alertdialog" aria-labelledby={'cancel-'+run.id}>
+    <strong id={'cancel-'+run.id}>{t('desktop.cancel.title',{run:runName(run,t)})}</strong>
+    <p>{t('desktop.cancel.scope',{scope:scopeId,revision:run.revision})}</p>
+    <ul>{run.tasks.map(task=><li key={task.id}>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}</li>)}</ul>
+    {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
+    {run.cancelling && <p>{t('desktop.cancel.already')}</p>}
+    <p>{t('desktop.cancel.consequence')}</p>
+    <p>{t('desktop.cancel.view')}</p>
+    <div className="actions">
+      <Button autoFocus disabled={step.pending} onClick={()=>setStep(null)}>{t('desktop.cancel.keep')}</Button>
+      <Button className="danger" disabled={step.pending} onClick={confirm}>{step.pending?t('desktop.cancel.pending'):t('desktop.cancel.confirm')}</Button>
+    </div></section>;
+}
+
 export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,request}){
   useEffect(()=>kind==='run'?observe?.([id],true,revision):undefined,[kind,id,observe,revision]);
   if(kind==='card'){
@@ -252,6 +280,9 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       {run.progression.reason!==(run.failureCode??run.reason) && <Reason code={run.progression.reason} t={t} run={run}/>}
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
+    {run.cancelling && <><p>{t('desktop.cancel.result',cancelCounts(run))}</p><p>{t('desktop.cancel.delivery')}</p>
+      <Command t={t}>{`deckent run cancel --scope ${state.scopeId} --id ${id}`}</Command></>}
+    {state.live && cancellable(run) && <CancelRun key={id} {...{run,request,t}} scopeId={state.scopeId}/>}
     {state.live && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><p key={task.id}>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}</p>)}

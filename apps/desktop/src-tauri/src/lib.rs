@@ -318,6 +318,7 @@ pub fn run() {
             work::inventory,
             operation::operation_detail,
             work::run_view,
+            work::cancel_run,
             run_list::run_list,
             work::workers,
             stream::chat_turn,
