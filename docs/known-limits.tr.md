@@ -1213,8 +1213,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   uygulanmış bir yazı bile doğrulanamaz. Bu protokolde sonradan reddi kesinleştiren bir sorgu sonucu yoktur.
   Aynı anahtara ait `applied` kaydı olmadan sonuç `unknown` kalır ve aynı kayda başka yazılar engellenir.
   Her yeni ERP entegrasyonunda bu sınırı devreye almadan önce ilgili ekibe bildirin.
-- **M4 öncesinde HTTP 202 döndüren müşteri hedefine kademeli devreye alma yoktur (owner, 2026-12-17).** M4 dış kanıt işi
-  gelene kadar 202 döndüren müşteri hizmetlerini yalnız test ortamlarında kullanın.
+- **M4 öncesinde HTTP 202 döndüren müşteri hedefine kademeli devreye alma yoktur (owner, 2026-12-17).** 202 kabul edildi
+  ama henüz uygulanmadı demektir: böyle bir yazının sonucu uzlaştırmaya kadar bilinmez ve her kurulum kendi anahtarlarını
+  gönderir. M4 dış kanıt işi gelene kadar 202 döndüren müşteri hizmetlerini yalnız test ortamlarında kullanın.
 - **Her kurulum ve proje kendi dış etki anahtarlarını kullanır (beta.2.3).** Yeni yapılandırılmış bir işlem; kurulum
   kimliğinden, proje kimliğinden, kapsamdan, hedeften, işlemden ve çağıranın anahtarından türetilen bir anahtar gönderir.
   Aynı kayıt hizmetinde aynı kapsam adını ve çağıran anahtarını kullanan iki kurulum ya da iki proje artık birbirinin
@@ -1237,8 +1238,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   gönderilmeden, genellikle `OPERATION_CONTEXT_CHANGED` ile durur; taşınmış bir veri kökü onu daha önce kurulum
   kimliğinin kendi taşıma reddiyle durdurabilir. İşlemi güncel ayarlarla yeniden gönderin. Tamamlanmış bir kurulumdan
   sonra yeniden çalıştırılan `deckent init` kurulum kimliğini yalnız okur: kimlik yoksa
-  `INSTALLATION_IDENTITY_UNAVAILABLE` ile durur ve yenisini oluşturmaz; kimliği tam bir yedek setinden
-  `deckent backup restore` ile geri yükleyin ya da yeni bir klasörde taze bir kurulum başlatın. Yükseltmeden önce
+  `INSTALLATION_IDENTITY_UNAVAILABLE` ile durur ve yenisini oluşturmaz. Kurtarmak için her yazıcıyı durdurun, proje ve
+  veri klasörlerini bir kenara kopyalayın, tam bir seti `deckent backup restore` ile boş bir klasöre geri yükleyin,
+  orada kimliği bir terminalde `deckent init identity --keep` ile koruyun ve yedekten sonra yapılan her işlemi uzlaştırın; ya da açık işleri devralmayan taze bir kurulumu yeni bir klasörde başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı

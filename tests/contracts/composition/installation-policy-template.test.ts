@@ -12,7 +12,7 @@ import * as adapterModule from '#adapters/index.js';
 import { FileInstallationIdentityStore, readLocalOsIdentity } from '#adapters/index.js';
 
 import { FIRST_RUN_TOOL_NAMES, PermissionModeApplication, type SetupStage } from '#engine/index.js';
-import { clearConfigCache, resolveProductLayout, sha256 } from '#platform/index.js';
+import { ErrorRegistry, clearConfigCache, resolveProductLayout, sha256 } from '#platform/index.js';
 import { installationBindingNotRunReason } from '../support/binding-capability.js';
 import { FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION, POLICY_CHANGE_MAX, firstRunExecutionRules, firstRunPolicyTemplate, policyFileSchema } from '#domain/index.js';
 import { FIRST_RUN_V15_RULE_IDS } from '../support/first-run-v15.js';
@@ -105,6 +105,24 @@ it('previews without touching disk, then a real apply journals and writes policy
   await rm(identityDir, { recursive: true, force: true }); await rename(`${identityDir}.lost`, identityDir);
   await chmod(identityDir, 0o000); const unreadable = await replayText(); await chmod(identityDir, 0o700);
   expect.soft(unreadable).toBe('INSTALLATION_IDENTITY_UNAVAILABLE|access');
+  // KC-R8 (Astra R7): an installation over an existing ledger journals no ledger target; its committed replay only reads the installation
+  // identity too: a lost directory refuses and is not re-created, and the original directory replays.
+  const prior = await project(), priorData = join(prior, '.deckent'), priorIdentity = join(priorData, 'installation-identity');
+  await mkdir(join(priorData, 'state'), { recursive: true, mode: 0o700 }); await writeFile(join(priorData, 'state/ledger.db'), '', { mode: 0o600 });
+  const priorRun = () => applyPolicyTemplateInstallation(prior, 'installation').then(result => result.status, (error: { code?: string; message?: string }) =>
+    `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message}`);
+  const priorInstall = await priorRun(), priorJournal = JSON.parse(await readFile(join(priorData, 'installation/journal.json'), 'utf8')) as { phase: string; resources: { resource: string }[] };
+  const priorId = await readFile(join(priorIdentity, 'identity.json'), 'utf8'); await rename(priorIdentity, `${priorIdentity}.lost`);
+  const priorLost = await priorRun(), priorCreated = await stat(priorIdentity).then(() => 'present', () => 'absent');
+  await rm(priorIdentity, { recursive: true, force: true }); await rename(`${priorIdentity}.lost`, priorIdentity);
+  expect.soft({ priorInstall, phase: priorJournal.phase, ledgerTarget: priorJournal.resources.some(item => item.resource === 'ledger'), priorLost, priorCreated,
+    priorBack: await priorRun(), sameId: await readFile(join(priorIdentity, 'identity.json'), 'utf8') === priorId })
+    .toEqual({ priorInstall: 'installed', phase: 'committed', ledgerTarget: false, priorLost: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', priorCreated: 'absent', priorBack: 'replayed', sameId: true });
+  // KC-R8: the missing-identity text names every recovery step in both languages: all writers stopped, the project and data folders kept,
+  // an empty target, reconciliation after the backup; it never confirms the occupied root.
+  const recovery = (['en', 'tr'] as const).map(locale => ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE', { locale, params: { state: 'missing', root: '/r', data: '/d' } }).message);
+  expect.soft(recovery.map(text => [/everything that writes|yazan her şeyi/u, /\(\/r\)[^.]*\(\/d\)[^.]*(aside|bir kenara)/u, /--target <(empty-folder|boş-klasör)>/u, /reconcile|uzlaştırın/u]
+    .map(pattern => pattern.test(text)).concat(text.includes('--confirm-target')))).toEqual(Array(2).fill([true, true, true, true, false]));
   expect(await applyPolicyTemplateInstallation(root, 'installation')).toMatchObject({ status: 'replayed' });
   // A failed binding write before commit is an explicit refusal that leaves the journal pending; the resume binds one project, the same one.
   const second = await project(), secondLayout = resolveProductLayout({ projectRoot: second });

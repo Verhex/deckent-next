@@ -1215,8 +1215,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   cannot be confirmed. A later rejection has no terminal lookup result in this protocol. Without an `applied`
   record for that key, the outcome stays `unknown` and blocks other writes to the record. Explain this limit
   to each new ERP integration team before rollout.
-- **No staged rollout to a customer target that returns HTTP 202 before M4 (owner, 2026-12-17).** Until the M4
-  external evidence work lands, keep 202-returning customer services in test environments only.
+- **No staged rollout to a customer target that returns HTTP 202 before M4 (owner, 2026-12-17).** A 202 means
+  accepted, not yet applied: the outcome of such a write stays unknown until reconciliation, and each installation sends
+  its own keys. Until the M4 external evidence work lands, keep 202-returning customer services in test environments
+  only.
 - **Each installation and project has its own external effect keys (beta.2.3).** A new configured operation sends a key
   derived from the installation ID, the project ID, the scope, the target, the operation and the caller key. Two
   installations or two projects that reuse a scope name and caller key on the same record service no longer settle each
@@ -1241,8 +1243,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `OPERATION_CONTEXT_CHANGED`; a moved data root can stop it earlier with the installation identity's own relocation
   refusal. Submit it again under the current settings. Running `deckent init` again after a completed installation
   only reads the installation identity: if it is missing, init stops with `INSTALLATION_IDENTITY_UNAVAILABLE` and
-  creates none; restore it from a complete backup set with `deckent backup restore`, or start a fresh installation in
-  a new folder. Quiesce older writers before the upgrade: an older binary creates
+  creates none. To recover, stop every writer, copy the project and data folders aside, restore a complete set into an
+  empty folder with `deckent backup restore`, keep its identity there with `deckent init identity --keep` at a terminal
+  and reconcile every operation made after the backup; or start a fresh installation in a new folder, which does not
+  take over open work. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).

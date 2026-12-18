@@ -11,7 +11,8 @@ export const createsFirstLedger = (record: JournalRecord) => record.resources.so
 
 /**
  * KC-R5: the plain installation's project binding, run by the engine before the journal commits (`replayed` false) and on a committed replay
- * (`replayed` true), only for a transaction that created the first ledger (`fresh` records that it ran). It reserves P in the installation's
+ * (`replayed` true). Any replay only reads the installation identity (KC-R8); the project binding runs only for a transaction that created
+ * the first ledger (`fresh` records that it ran). It reserves P in the installation's
  * catalog guard first (KC-R6: an existing unflagged project, such as a cloned folder, is adopted; the new ledger holds no effects), then
  * creates exactly that project, and commits only when guard, record and the absent flag agree; an interrupted run resumes the same P. A replay only verifies: a lost or substituted project fails, never a new UUID; a committed pre-guard pair (a project and
  * no guard) stays as before. Every unverifiable state fails with `PROJECT_IDENTITY_UNAVAILABLE` (binding: install). Any other transaction
@@ -19,17 +20,18 @@ export const createsFirstLedger = (record: JournalRecord) => record.resources.so
  */
 export function installationProjectBinding(projectRoot: string, layout: ProductLayout,
   installation: { loadOrCreate(): Promise<unknown>; read(): Promise<{ readonly status: 'available' } | { readonly status: 'unavailable'; readonly reason: string }> }, timeoutMs: number) {
-  const binding = { fresh: false, async bindProject(record: JournalRecord, replayed: boolean): Promise<void> {
-    if (!createsFirstLedger(record)) return;
-    binding.fresh = true;
-    // KC-R7: a committed replay only reads the installation identity; a lost one stops typed and is never re-created here.
-    // KC-R7b: a missing identity (never created here) names the restore; an unreadable one keeps the access text.
+  const binding = { fresh: false, replayed: false, async bindProject(record: JournalRecord, replayed: boolean): Promise<void> {
+    // KC-R7/R8: every committed replay (first ledger or not) only reads the installation identity; a lost one stops typed and is never
+    // re-created, here or by the caller afterwards (`replayed`). KC-R7b: a missing identity names the restore; an unreadable one keeps the access text.
     if (replayed) {
+      binding.replayed = true;
       const read = await installation.read();
       if (read.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
-        read.reason === 'not-created' ? { params: { state: 'missing', root: resolve(projectRoot) } } : {});
+        read.reason === 'not-created' ? { params: { state: 'missing', root: resolve(projectRoot), data: layout.root } } : {});
     }
-    else await installation.loadOrCreate();
+    if (!createsFirstLedger(record)) return;
+    binding.fresh = true;
+    if (!replayed) await installation.loadOrCreate();
     let reserved: string | null = null, state: Awaited<ReturnType<typeof verifyCatalogProjectBinding>>;
     try {
       if (!replayed) reserved = await reserveCatalogProject(layout, projectRoot, timeoutMs);
