@@ -58,11 +58,18 @@ async function askLine(locale: Locale, input: Readable, output: Writable, contro
   } finally { clearTimeout(timer); control.signal?.removeEventListener('abort', abort); reader.close(); }
 }
 
+/** K09 R10: a ticket's outcome word; while its Run's worker exit is unsettled the conflict names the fact, not the new attempt it would need. */
+export const queueOutcomeWord = (view: Pick<TargetQueueView, 'outcome' | 'exitReconciliation'>, locale: Locale) => view.outcome
+  ? word(`queue.outcome.${view.exitReconciliation && view.outcome === 'conflict-needs-reattempt' ? 'held.' : ''}${view.outcome}`, locale) : '';
+/** A ticket's next-step word (the adapter names its own re-preparation step). */
+export const queueNextWord = (view: Pick<TargetQueueView, 'nextAction' | 'display'>, locale: Locale) =>
+  word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale);
 export function renderQueueStatus(view: TargetQueueView, locale: Locale): string {
+  const step = ErrorRegistry.exitStep(view, locale);
   return t('queue.window.status', { targetLabel: word(view.display.labelKey, locale), target: text(view.target.id), basisLabel: word(view.display.basisKey, locale), basis: view.basis?.effective ?? '—', versionLabel: word(view.display.versionKey, locale), version: view.basis?.candidate ?? '—', command: view.commandId, position: view.position ?? '—', state: word(`queue.state.${view.state}`, locale),
     // The typed cause stands next to the outcome (a settled refusal is not only "stale-refused"); rendered through the shared error registry.
-    outcome: [view.outcome ? word(`queue.outcome.${view.outcome}`, locale) : '', view.reason ? ErrorRegistry.createError(view.reason, { locale }).message : ''].filter(Boolean).join(' · ') || '—',
-    owner: word(`queue.owner.${view.responsibility}`, locale), next: word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale) }, locale)
+    outcome: [queueOutcomeWord(view, locale), view.reason ? ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message : ''].filter(Boolean).join(' · ') || '—',
+    owner: word(`queue.owner.${view.responsibility}`, locale), next: queueNextWord(view, locale) }, locale) + (step ? '\n' + step : '')
     + (view.delegation ? '\n' + t('queue.delegation.submittedFor', { human: text(view.delegation.grantedBy.id), run: text(view.delegation.runId), requeues: view.delegation.requeues }, locale) : '');
 }
 /** One batch line per ticket: its settlement, whether its publication happened and the typed reason a refusal or an unknown outcome carries. `unpublished`:
@@ -70,7 +77,7 @@ export function renderQueueStatus(view: TargetQueueView, locale: Locale): string
 type ItemParams = Readonly<{ ticket: string; published: string; reason: string }>;
 const itemLine = (item: TargetBatchExecution['items'][number], locale: Locale, unpublished: string, settledReason?: (params: ItemParams) => string) => {
   const params = { ticket: text(item.commandId), published: item.published ? t('queue.cli.confirm.published.yes', {}, locale) : unpublished,
-    reason: item.reason ? ErrorRegistry.createError(item.reason, { locale }).message : '' };
+    reason: item.reason ? ErrorRegistry.createError(item.reason, { locale, params: ErrorRegistry.exitParams(item) }).message : '' };
   return item.state === 'settled' ? item.reason && settledReason ? settledReason(params) : t('queue.cli.confirm.item.settled', params, locale) : item.state === 'refused' ? t('queue.cli.confirm.item.refused', params, locale)
     : t('queue.cli.confirm.item.unknown', params, locale);
 };

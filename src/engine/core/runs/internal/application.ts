@@ -62,7 +62,7 @@ export class RunInspectionApplication {
     const pool = evidence ? observeRunPool(evidence, Date.now(), this.poolConfig?.admission, this.poolConfig?.ceiling) : undefined;
     const evaluations = await this.readStore.loadRunEvaluations?.(parsed) ?? [];
     const channelWaits = evidence?.quotaHolds?.filter(wait => wait.deadline > Date.now());
-    const view = { ...projectRunView(parsed, receipts, evaluations, exclusions), ...(channelWaits?.length ? { channelWaits } : {}), ...(pool ? { pool } : {}) };
+    const view = { ...projectRunView(parsed, receipts, evaluations, exclusions), ...(evidence?.exitEvidenceWaits?.length ? { exitEvidenceWaits: evidence.exitEvidenceWaits } : {}), ...(channelWaits?.length ? { channelWaits } : {}), ...(pool ? { pool } : {}) };
     if (view.scopeId !== query.scopeId || view.runId !== query.runId) throw new RunStoreError('RUN_STORE_CORRUPT');
     return { run: view, snapshot: parsed, principal, evaluations };
   }

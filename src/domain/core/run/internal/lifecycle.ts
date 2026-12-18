@@ -8,6 +8,7 @@ export type RunLifecycleTiming = Readonly<{ now: number; timeoutMs: number }>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TaskDecisionReason = 'evaluation-unknown' | 'evaluation-not-ready' | 'worker-check-unknown';
 /** A waiting task that ends without a person's accept (reject, expiry, operator close) fails; an unconfirmed worker check keeps its typed cause (266). */
 const declined = (task: TaskProgress): TaskProgress => ({ ...task, decision: undefined, phase: 'failed',
+  ...(task.decision?.exitEvidenceDeadline === undefined ? {} : { unreconciledExitDeadline: task.decision.exitEvidenceDeadline }),
   ...(task.decision?.reason === 'worker-check-unknown' ? { notAcceptedReason: 'worker-check-unknown' as const } : {}) });
 /** Owner 266: what the ledger read for a person's accept of an unconfirmed worker check. Every field comes from the trusted write and the
  * ledger's own evaluation record, never from the caller: the attempt the person saw, who decided, and the host evidence of that attempt. */
@@ -128,7 +129,11 @@ export function resumeParkedRun(input: unknown, expectedRevision: number, now: n
     const state = { ...run.state }; delete state.operatorHold;
     return runSnapshotSchema.parse({ ...run, revision: run.revision + 1, state });
   }
-  if (RUN_PARKS.resume.has(run.state.reason) && run.state.deadline > now) {
+  // Older releases could archive the last quota binding without clearing its question. Only an explicit resume
+  // can reconcile that history, never a timer or a resume with a still-bound quota decision.
+  const releasedAsk = run.state.reason === 'quota-ask' && !run.cancelRequested && !run.bindings.some(b => b.observedKind === 'quota-exhausted')
+    && run.quotaWaits?.some(wait => wait.releasedAtMs !== undefined && run.previousBindings?.some(b => b.identity.attemptId === wait.identity.attemptId));
+  if ((RUN_PARKS.resume.has(run.state.reason) || releasedAsk) && run.state.deadline > now) {
     return reconcileRunLifecycle({ ...run, revision: run.revision + 1, state: { kind: 'running' } }, now, timeoutMs);
   }
   // PRE-7: the operator fixed the environment. The refused attempts move aside, so the next turn reserves a NEW generation whose preflight runs again.
@@ -142,10 +147,10 @@ export function resumeParkedRun(input: unknown, expectedRevision: number, now: n
   // Dependency/decision barriers survive resume; neither reset deadlines nor revive never-run work.
   return advanceRunLifecycle(run, expectedRevision, now, timeoutMs);
 }
-export function parkTaskAwaitingDecision(input: unknown, expectedRevision: number, taskId: string, reason: TaskDecisionReason, now: number, timeoutMs: number, evaluationId?: string, evidenceDigests?: readonly string[]): RunSnapshot {
+export function parkTaskAwaitingDecision(input: unknown, expectedRevision: number, taskId: string, reason: TaskDecisionReason, now: number, timeoutMs: number, evaluationId?: string, evidenceDigests?: readonly string[], exitEvidenceDeadline?: number): RunSnapshot {
   const run = checkedRun(input, expectedRevision); const task = run.progress.find(value => value.taskId === taskId);
   if (!task || task.phase !== 'evaluating' || task.unresolvedEffects || run.cancelRequested || run.state.kind === 'terminal') throw new RunError('RUN_DECISION_NOT_READY');
-  const decision = { reason, since: now, deadline: deadlineAt(now, timeoutMs), ...(evaluationId === undefined ? {} : { evaluationId }), ...(evidenceDigests ? { evidenceDigests } : {}) };
+  const decision = { reason, ...(exitEvidenceDeadline === undefined ? {} : { exitEvidenceDeadline }), since: now, deadline: deadlineAt(now, timeoutMs), ...(evaluationId === undefined ? {} : { evaluationId }), ...(evidenceDigests ? { evidenceDigests } : {}) };
   return reconcileRunLifecycle({ ...run, revision: run.revision + 1, progress: run.progress.map(value => value === task ? { ...value, phase: 'awaiting-decision', decision } : value) }, now, timeoutMs);
 }
 /** Application must authorize a HUMAN principal and persist its immutable decision audit in the same transaction. Owner 266: the accept of an

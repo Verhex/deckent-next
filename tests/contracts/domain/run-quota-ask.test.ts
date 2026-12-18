@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { advanceRunLifecycle, answerRunQuota, createRun, parkRunProgression, runSnapshotSchema, type RunSnapshot } from '#domain/index.js';
+import { advanceRunLifecycle, answerRunQuota, releaseRunQuota, resumeParkedRun, createRun, parkRunProgression, runSnapshotSchema, type RunSnapshot } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 
 // S9 (owner L-A 2026-10-14): a quota wait that runs out asks a person; it never cancels. Existing parks keep their sealed deadline.
@@ -52,6 +52,25 @@ it('next-candidate releases the quota wait and frees the task for a new attempt;
   expect(next.bindings).toHaveLength(0); expect(next.previousBindings).toHaveLength(1);
   expect(next.quotaWaits![0]).toMatchObject({ releasedAtMs: 2000 });
   expect(next.progress.map(task => task.phase)).toEqual(['pending']);
+  // A release only ends matching, still-active waits. Another channel's question remains answerable.
+  expect(releaseRunQuota(ask, 'channel', 2000)).toBeNull();
+  const pair = { ...graph, tasks: [...graph.tasks, { ...graph.tasks[0]!, id: 'u' }] };
+  const base = createRun(ask.identity, pair, 0, fixtureExecution(pair));
+  const second = { ...ask.bindings[0]!.identity, taskId: 'u', attemptId: 'quota-b' };
+  const both = runSnapshotSchema.parse({ ...base, state: ask.state,
+    execution: { ...base.execution, tasks: base.execution.tasks.map(task => ({ ...task, profile: { ...task.profile, parameters: {
+      nativeSubscription: { schemaVersion: 2, provider: 'codex', model: { channelId: task.taskId, modelId: 'fixture-model', auxiliaryModelIds: [] }, modelUsageEvidence: 'none' } } } })) },
+    bindings: [...ask.bindings, { ...ask.bindings[0], identity: second }],
+    quotaWaits: [{ ...ask.quotaWaits![0], channelId: 't' }, { ...ask.quotaWaits![0], identity: second, channelId: 'u', deadline: 3010 }] });
+  const partial = releaseRunQuota(both, 'u', 2000)!;
+  expect(partial.state).toEqual(ask.state);
+  expect(partial.bindings).toEqual(ask.bindings);
+  expect(answerRunQuota(partial, partial.revision, 'wait', 2000, policy).state).toMatchObject({ reason: 'quota-exhausted', deadline: 7000 });
+  expect(answerRunQuota(partial, partial.revision, 'next-candidate', 2000, policy).state).toEqual({ kind: 'running' });
+  // Older ledgers may already have released the last wait while keeping an open question.
+  const stranded = runSnapshotSchema.parse({ ...next, state: ask.state });
+  expect(resumeParkedRun(stranded, stranded.revision, 2001, 1000).state).toEqual({ kind: 'running' });
+  expect(resumeParkedRun(ask, ask.revision, 2001, 1000)).toEqual(ask);
 });
 it('only a Run that is asking can be answered', () => {
   const run = quotaRun();

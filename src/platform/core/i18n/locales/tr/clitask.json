@@ -35,6 +35,7 @@
   "queue.cli.list.column.next": "Sonraki adım",
   "queue.cli.list.column.ticket": "Bilet",
   "queue.cli.list.reason": "    Neden: {reason}",
+  "queue.cli.list.exitStep": "    Not: {step}",
   "queue.cli.list.more": "Daha fazla bilet var: --after {after} ile yeniden çalıştırın.",
   "cli.task.patch.neutralised": "üstteki satırdaki kontrol karakterleri etkisizleştirildi (gösterildi, çalıştırılmadı)",
   "cli.task.inspect.exclusions": "Gizli bilgi kapısı: {count} yol istisnayla geçti (tüm yollar: --verbose).",

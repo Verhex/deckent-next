@@ -14,8 +14,15 @@ import { adminInteractive, adminSinks, askAdminCard, confirmOptions, reportCance
 const ENVIRONMENT_NOT_READY: typeof ENVIRONMENT_NOT_READY_CODE = 'EXECUTION_ENVIRONMENT_NOT_READY', ENVIRONMENT_UNCERTAIN: typeof ENVIRONMENT_UNCERTAIN_CODE = 'EXECUTION_ENVIRONMENT_UNCERTAIN',
   ENVIRONMENT_TIMED_OUT: typeof ENVIRONMENT_TIMED_OUT_CODE = 'EXECUTION_ENVIRONMENT_TIMED_OUT';
 export function runProgressionErrorText(query: Readonly<{ scopeId: string; runId: string }> | null | undefined,
-  error: Pick<DeckentError, 'code'> & Partial<Pick<DeckentError, 'params' | 'localize' | 'message'>>, locale: Locale): string {
+  error: Pick<DeckentError, 'code'> & Partial<Pick<DeckentError, 'params' | 'localize' | 'message'>>, locale: Locale, needsExitReconciliation?: boolean): string {
   const prefix = query ? `${query.scopeId}/${query.runId}: ` : '', requirement = error.params?.['requirement'];
+  // Only an authorized observation without outstanding exit evidence permits the generic re-proposal advice.
+  if (needsExitReconciliation !== false && (error.code === 'RUN_PROGRESSION_PARK_UNAVAILABLE' || error.code === 'RUN_PROGRESSION_REPROPOSE_REQUIRED')) {
+    const reason = error.code === 'RUN_PROGRESSION_PARK_UNAVAILABLE' ? t('run.progression.parkUnavailable', {}, locale)
+      : t('run.progression.noAutomaticStart', {}, locale);
+    const next = needsExitReconciliation ? t('run.exitEvidence.journalReconcile', {}, locale) : t('run.progression.journalInspect', {}, locale);
+    return `${prefix}${reason} ${next}`;
+  }
   if (error.code === ENVIRONMENT_NOT_READY && typeof requirement === 'string') return prefix + t('cli.runtime.runParkedEnvironment', { requirement }, locale);
   if (error.code === ENVIRONMENT_UNCERTAIN && typeof requirement === 'string') return prefix + t('cli.runtime.runParkedEnvironmentUncertain', { requirement, probe: String(error.params?.['probe'] ?? '—') }, locale);
   // E1: a timed-out probe held the Run for an explicit re-run (no answer, not an installation defect).
@@ -44,7 +51,7 @@ export interface RuntimeServiceObserver extends BackupScheduleObserver {
   onPreflightProbesSwept?(result: PreflightSweep): void | Promise<void>;
   onSameTurnRefused?(event: Readonly<{ turnId: string; invocationId: string | null; reason: string | null }>): void | Promise<void>;
   onRunProgression?(query: ProgressionCursor, result: Readonly<{ run: RunView; attempted: number; stopped: boolean; waitedForSlotMs?: number }>): void | Promise<void>;
-  onRunProgressionError?(query: ProgressionCursor | null, error: Pick<DeckentError, 'code'> & Partial<Pick<DeckentError, 'params' | 'localize' | 'message'>>): void | Promise<void>;
+  onRunProgressionError?(query: ProgressionCursor | null, error: Pick<DeckentError, 'code'> & Partial<Pick<DeckentError, 'params' | 'localize' | 'message'>>, needsExitReconciliation?: boolean): void | Promise<void>;
   onReconciliationPage?(command: ReconciliationRecoveryCommand, result: ReconciliationRecoveryPage): void | Promise<void>;
   onReconciliationError?(command: ReconciliationRecoveryCommand, error: { readonly code: string }): void | Promise<void>;
   onPage(command: CancellationRecoveryCommand, result: CancellationRecoveryPageResult): void | Promise<void>;
@@ -215,8 +222,8 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
       invocationId: event.invocationId ?? '-', reason: event.reason ?? '-' }, locale), 'error'); },
     onPreflightProbesSwept: async result => { const failed = result.unlisted || result.unsettled.length > 0 || !!result.held?.length || !!result.settlementFailed?.length;
       output({ schemaVersion: 1, event: 'preflight-probes-swept', result }, () => preflightSweptText(result, locale), failed ? 'error' : 'info'); },
-    onRunProgressionError: async (query, error) => {
-      output({ schemaVersion: 1, event: 'run-progression-failed', query, code: error.code, params: error.params }, () => runProgressionErrorText(query, error, locale), 'error');
+    onRunProgressionError: async (query, error, reconcile) => {
+      output({ schemaVersion: 1, event: 'run-progression-failed', query, code: error.code, params: error.params }, () => runProgressionErrorText(query, error, locale, reconcile), 'error');
     },
     onReconciliationPage: async (command, result) => {
       const changed = result.outcomes.filter(outcome => outcome.status !== 'skipped');

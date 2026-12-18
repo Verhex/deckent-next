@@ -19,7 +19,7 @@ export interface RunProgressionOperations {
   reserve(command: RunReservationCommand): Promise<'reserved' | 'waiting' | 'changed'>;
   canExecute?(identity: AttemptIdentity): Promise<boolean>;
   execute(identity: AttemptIdentity): Promise<void>;
-  evaluate(command: TaskEvaluationCommand): Promise<'recorded' | 'changed'>;
+  evaluate(command: TaskEvaluationCommand): Promise<'recorded' | 'changed' | 'waiting'>;
   evaluationRecorded(identity: AttemptIdentity, revision: number): Promise<boolean>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface RunProgressionRuntime { commandId(): string }
@@ -49,6 +49,12 @@ export class RunProgressionTurn {
     const run = parseRun(await this.operations.read(query));
     if (run.identity.scopeId !== query.scopeId || run.identity.runId !== query.runId) throw new RunStoreError('RUN_STORE_CORRUPT');
     return run;
+  }
+  /** Select only observer exits of a still-open turn. The authorized write checks all custody again. */
+  static pendingExits(run: RunSnapshot) {
+    if (stops(run)) return [];
+    const pending = new Set(run.progress.filter(task => task.phase === 'evaluating' && !task.unresolvedEffects).map(task => task.taskId));
+    return run.bindings.filter(row => row.observedKind === 'exited' && row.observedRevision !== null && pending.has(row.identity.taskId));
   }
   private async evaluateReady(query: RunQuery, signal: AbortSignal, read: (query: RunQuery) => Promise<RunSnapshot>, initial: RunSnapshot) {
     for (const binding of initial.bindings) {
@@ -99,7 +105,7 @@ export class RunProgressionTurn {
         throwIfFailed();
         if (stops(run)) break;
         // One serial acceptance pass per completion; concurrently finishing workers may change revision.
-        // A typed changed outcome is deferred, never retried in a tight loop.
+        // Changed or waiting evaluations are deferred to a later pass, never retried in a tight loop.
         await this.evaluateReady(query, signal, read, run);
         run = await read(query);
         throwIfFailed();

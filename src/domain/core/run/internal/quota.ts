@@ -46,12 +46,18 @@ export function releaseRunQuota(run: RunSnapshot, channelId: string, now: number
   const ids = new Set(selected.map(wait => wait.identity.attemptId));
   const held = run.bindings.filter(row => ids.has(row.identity.attemptId) && run.progress.some(task => task.taskId === row.identity.taskId && task.phase === 'pending'));
   const movable = !run.cancelRequested && run.state.kind !== 'terminal';
-  const resume = !run.cancelRequested && run.state.kind === 'parked' && run.state.reason === 'quota-exhausted';
-  const remaining = (run.quotaWaits ?? []).filter(wait => !ids.has(wait.identity.attemptId) && run.bindings.some(row => row.identity.attemptId === wait.identity.attemptId));
+  let state = run.state;
+  if (movable && state.kind === 'parked' && (state.reason === 'quota-exhausted' || state.reason === 'quota-ask')) {
+    // Expired waits still need an answer. A partial release must not replace their open question with a timer.
+    const remaining = run.quotaWaits!.filter(wait => wait.releasedAtMs === undefined && !ids.has(wait.identity.attemptId)
+      && run.bindings.some(row => row.identity.attemptId === wait.identity.attemptId));
+    if (!remaining.length) state = state.operatorHold ? heldRunState(readRunHold(state)!, state.since, state.deadline) : { kind: 'running' };
+    else if (state.reason === 'quota-exhausted') state = { ...state, since: Math.min(...remaining.map(wait => wait.since)), deadline: Math.max(...remaining.map(wait => wait.deadline)) };
+  }
   return runSnapshotSchema.parse({ ...run, revision: run.revision + 1,
     quotaWaits: run.quotaWaits!.map(wait => ids.has(wait.identity.attemptId) ? { ...wait, releasedAtMs: now } : wait),
     ...(movable ? { bindings: run.bindings.filter(row => !held.includes(row)), previousBindings: [...(run.previousBindings ?? []), ...held] } : {}),
-    ...(resume ? { state: remaining.length ? { kind: 'parked', reason: 'quota-exhausted', ...(run.state.kind === 'parked' && run.state.operatorHold ? { operatorHold: run.state.operatorHold } : {}), since: Math.min(...remaining.map(wait => wait.since)), deadline: Math.max(...remaining.map(wait => wait.deadline)) } : run.state.kind === 'parked' && run.state.operatorHold ? heldRunState(readRunHold(run.state)!, run.state.since, run.state.deadline) : { kind: 'running' } } : {}) });
+    state });
 }
 
 /** S9: an expired quota wait becomes a question for a person. The Run keeps its tasks, bindings and waits; only a person's answer or an explicit close changes it. */
@@ -74,11 +80,12 @@ export function answerRunQuota(input: unknown, expectedRevision: number, choice:
   const overlay = run.state.operatorHold ? { operatorHold: run.state.operatorHold } : {};
   if (choice === 'wait') {
     if (open.some(wait => (wait.rewaits ?? 0) >= policy.maxRewaits)) throw new RunError('RUN_QUOTA_WAIT_LIMIT');
+    // A person's wait changes the Run deadline only. Keep the provider's original reset classification.
     const known = open.map(wait => wait.quota.resetsAtMs).filter((reset): reset is number => reset !== null && reset > now);
     const deadline = known.length === open.length ? Math.max(...known) : now + policy.maxWaitMs;
     const ids = new Set(open.map(wait => wait.identity.attemptId));
     return runSnapshotSchema.parse({ ...run, revision: run.revision + 1,
-      quotaWaits: run.quotaWaits!.map(wait => ids.has(wait.identity.attemptId) ? { ...wait, deadline, rewaits: (wait.rewaits ?? 0) + 1, resetBoundExceeded: undefined } : wait),
+      quotaWaits: run.quotaWaits!.map(wait => ids.has(wait.identity.attemptId) ? { ...wait, deadline, rewaits: (wait.rewaits ?? 0) + 1 } : wait),
       state: { kind: 'parked', reason: 'quota-exhausted', ...overlay, since: run.state.since, deadline } });
   }
   const ids = new Set(open.map(wait => wait.identity.attemptId));

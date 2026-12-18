@@ -65,8 +65,10 @@ export type TaskNotAcceptedReason = typeof TASK_NOT_ACCEPTED_REASONS[number];
 export const taskProgressSchema = z.strictObject({
   taskId: identity,
   get phase() { return z.enum(['pending', 'active', 'evaluating', 'accepted', 'failed', 'cancelled', 'reconciling', 'skipped', 'awaiting-decision']); },
+  // A closed decision is no longer actionable, but closure alone cannot reconcile an uncertain exit.
+  get unreconciledExitDeadline() { return counterSchema.optional(); },
   get skippedReason() { return z.enum(['dependency-failed', 'dependency-cancelled']).optional(); },
-  get decision() { return z.strictObject({ reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'needs-input', 'worker-check-unknown']), since: counterSchema, deadline: counterSchema, evaluationId: identity.optional(),
+  get decision() { return z.strictObject({ reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'needs-input', 'worker-check-unknown']), since: counterSchema, deadline: counterSchema, exitEvidenceDeadline: counterSchema.optional(), evaluationId: identity.optional(),
     question: workerNeedsInputSchema.unwrap().shape.question.optional(),
     evidenceDigests: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(4).readonly().optional() }).readonly().optional(); },
   get notAcceptedReason() { return z.enum(TASK_NOT_ACCEPTED_REASONS).optional(); },
@@ -85,6 +87,10 @@ export const taskProgressSchema = z.strictObject({
   get unresolvedEffects() { return z.boolean(); },
   eligibility: taskEligibilitySchema,
 }).superRefine((state, context) => {
+  if (state.unreconciledExitDeadline !== undefined && state.phase !== 'failed')
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });
+  if (state.decision?.exitEvidenceDeadline !== undefined && (state.decision.reason !== 'evaluation-not-ready' || state.decision.exitEvidenceDeadline > state.decision.since))
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });
   if (state.decision && ((state.decision.reason === 'needs-input') !== (state.decision.question !== undefined))) context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });
   if ((state.notAcceptedReason !== undefined && state.phase !== 'failed') || (state.phase === 'skipped') !== (state.skippedReason !== undefined) || (state.phase === 'awaiting-decision') !== (state.decision !== undefined) || ((state.acceptedEvidence !== undefined || state.acceptedCause !== undefined) && state.phase !== 'accepted') || (state.acceptedEvidence === 'verified' && state.acceptedCause === undefined) || (state.decision && state.decision.deadline <= state.decision.since)) context.addIssue({ code: z.ZodIssueCode.custom, message: 'TASK_PROGRESS_STATE_INCONSISTENT' });
   if (['accepted', 'skipped', 'awaiting-decision'].includes(state.phase) && state.unresolvedEffects) {

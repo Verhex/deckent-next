@@ -10,6 +10,8 @@ interface RunLifecycleRuntimeOperations {
   advance(query: ProgressionCursor, signal: AbortSignal): ReturnType<RunProgressionTurn['advance']>;
   /** Read-only selection of the same session admission; never retries a policy denial or starts work. */
   canResume?(query: ProgressionCursor): Promise<boolean>;
+  /** Maintenance for a still-open turn. May only enforce observer exit evidence deadlines. */
+  checkExitDeadlines?(query: ProgressionCursor, signal: AbortSignal): Promise<void>;
   expire(query: ProgressionCursor): Promise<void>;
   park?(query: ProgressionCursor, error: unknown): Promise<'parked' | 'changed'>;
 }
@@ -26,7 +28,7 @@ interface RunLifecycleRuntimeObserver {
 export class RunLifecycleRuntimeLoop {
   private running = false;
   private readonly concurrency: number;
-  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly inFlight = new Map<string, { query: ProgressionCursor; work: Promise<void> }>();
   private readonly retryNotBefore = new Map<string, number>();
   private readonly failures = new Map<string, { revision: number | null; count: number }>();
   private readonly suspended = new Set<string>();
@@ -98,6 +100,13 @@ export class RunLifecycleRuntimeLoop {
           // The page cursor advances only past Runs this poll actually visited: a page met with a full bound is re-read next poll (Fable R1).
           const previous: ProgressionCursor | null = cursor;
           cursor = page.next; dueCursor = due.next;
+          // A full page or a full turn bound must not hide a stuck executor. Visit the bounded open set
+          // serially on the existing poll, without starting a second turn or dropping the original drain.
+          if (this.operations.checkExitDeadlines) for (const { query } of this.inFlight.values()) {
+            if (signal.aborted) break;
+            try { await this.operations.checkExitDeadlines(query, signal); }
+            catch (error) { await this.report(query, error); }
+          }
           for (const query of due.items) {
             if (signal.aborted) break;
             if (this.inFlight.has(this.key(query))) continue;
@@ -137,7 +146,7 @@ export class RunLifecycleRuntimeLoop {
                 this.inFlight.delete(key);
               }
             });
-            this.inFlight.set(key, work);
+            this.inFlight.set(key, { query, work });
           }
         } catch (error) {
           cursor = null; dueCursor = null;
@@ -146,7 +155,7 @@ export class RunLifecycleRuntimeLoop {
         }
         if (!signal.aborted) await wait(Math.max(this.settings.pollIntervalMs, backoffUntil - this.now()), signal);
       }
-    } finally { await Promise.allSettled(this.inFlight.values()); this.running = false; this.failures.clear(); this.suspended.clear(); this.retryNotBefore.clear(); this.parkUnavailable.clear(); }
+    } finally { await Promise.allSettled([...this.inFlight.values()].map(entry => entry.work)); this.running = false; this.failures.clear(); this.suspended.clear(); this.retryNotBefore.clear(); this.parkUnavailable.clear(); }
   }
 }
 function wait(milliseconds: number, signal: AbortSignal): Promise<void> {

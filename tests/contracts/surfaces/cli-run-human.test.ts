@@ -190,6 +190,16 @@ it('TTY cancel, close and resume show a named Run they cannot act on without a c
     expect.soft(cards.asked, action).toHaveLength(0);
     expect.soft(s.calls, action).toEqual(['ids:s', 'inspect:a1b2c3']);
     expect.soft(printed, action).toEqual(notice);
+    if (state === failed) {
+      const unresolved = store([view([{ phase: 'failed' }, { phase: 'failed', unreconciledExitDeadline: 1 }], failed)]);
+      const lines: string[] = [];
+      expect(await runControlFlow(action, unresolved.context as never, { locale, root, options: { env: {} }, ask: cards.ask as never,
+        print: text => lines.push(text) }, { scopeId: 's', runId: LONG })).toBe(1);
+      expect.soft(lines.join(' ')).toContain('deckent run close --scope s --id a1b2c3d4');
+      expect.soft(lines.join(' ')).toContain(locale === 'en' ? 'target system' : 'hedef sistem');
+      expect.soft(lines.join(' ')).not.toMatch(/ask for the work again|işi yeniden iste/u);
+      expect(unresolved.calls).toEqual(['ids:s', 'inspect:a1b2c3']);
+    }
   }
 });
 

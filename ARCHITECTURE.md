@@ -213,6 +213,7 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   registered under start custody, `runRuntime` polling/backoff/page limits, `inspection.maxPageSize` and service execution concurrency.
   It does not inherit cancellation scopes. Inventory and each attempt freshly authorize current policy and restore the recorded
   supervisor profile. A supervisor-observed exit also invokes the same `DispatchApplication.reconcile` and atomic terminal writer.
+  Missing worker exit details (observer-only exits, their deadline, the `awaiting-decision` park and reconciliation guidance): [full text](.deckent/docs/architecture/approval-and-delivery.md#worker-exit-evidence-k07k09-beta23).
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
   `unresolved` recovery, dispatch custody and occupied slots: the persistent unknown hold and release decision remain with
   MARK-LOST-ATOMIC / KARAR 12 in PLAN. No retry launch or automatic release. Author proof and unperformed real Docker/service,
@@ -242,7 +243,8 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   `runRuntime.parking` v1 defaults to 24 hours: conservative, unmeasured and lead-adjustable. Resume rechecks
   dependencies and preserves the deadline; close never reports incomplete work as success.
   Fable REVISE 2026-10-02, owner/lead typed return decision (Jev a8e582fe): the same evaluation owner may
-  return an awaiting task only on a new exact-attempt retained output digest or verified host model seal.
+  return an awaiting task for criterion evaluation only on a new exact-attempt retained output digest or verified host model seal.
+  The observer timeout above permits only the separate worker approval transition.
   Return is explicitly triggered by `deckent task evaluate` or SDK `evaluateTask`; progression turns have no automatic
   producer to re-evaluate awaiting-decision tasks.
   Park captures the immutable output/seal digest baseline; application verifies artifacts and ledger commit rechecks custody.
@@ -255,7 +257,7 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   in the existing sealed audit transaction. Acceptance remains “accepted — model evidence unverified”. Token/workload
   assurance alone cannot prove a human; MCP exposes no decision operation. Trusted policy may fail unknown immediately,
   preserving its original unknown evidence; it cannot auto-accept. Rule A substitution and Codex/Cursor evidence stay unchanged.
-  Host-proven exited execution without ready output (including exit 137) parks visibly as `evaluation-not-ready`,
+  A confirmed supervisor exit without ready output (including exit 137) parks visibly as `evaluation-not-ready`,
   cannot be accepted without evidence, and fails at the deadline. Historical evaluated unknowns park on the first
   authorized maintenance turn without evidence-less re-evaluation. Maintenance reads and computes deadlines with Run inspect;
   only immediately before committing due Run/task expiry does it require Run cancel (the existing close authority).
@@ -278,6 +280,7 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   contracts remain readable through additive fields, with new payloads explicitly versioned. Author verification is
   external `proof/RUN-NEEDS-INPUT-2026-10-10/`; independent, hosted, packaged and live acceptance remain open.
   Store open requires the configured clock/parking timeout; pure transitions and terminal-dispatch cancellation settlement require explicit timing.
+  Quota re-waits keep the original reset classification and shared holds end by the provider reset: [full text](.deckent/docs/architecture/modules/run-planning.md#subscription-quota-recovery-kota-d1).
   Monitor treats parked Runs as open/stuck, projects decision reason/deadline and shows not-ready evaluation as pending.
   Its legacy v3 snapshot compatibility is a read-only projection; ledger45 owns durable conversion. Ledger v45 explicitly migrates snapshot/receipt v3 to v4,
   preserving revisions/history; existing service-start private v44 backup remains required for rollback.

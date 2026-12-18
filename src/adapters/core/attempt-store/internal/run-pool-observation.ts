@@ -1,8 +1,8 @@
 import { resourceTaskWaits } from '#adapters/core/sqlite-model-invocation/index.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { identitySchema } from '#domain/index.js';
-import { RunStoreError, runExecutionPolicySchema, type RunPoolEvidence } from '#engine/index.js';
-import { readQuotaHolds, ledgerTransaction, requireLedgerVersion, POOL_HOLD_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { identitySchema, sameAttemptIdentity } from '#domain/index.js';
+import { dispatchRecordSchema, RunStoreError, runExecutionPolicySchema, type RunPoolEvidence } from '#engine/index.js';
+import { decodeStored, readQuotaHolds, ledgerTransaction, requireLedgerVersion, POOL_HOLD_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { readRunSnapshot, SqliteExecutionPools } from '#adapters/core/run-store/index.js';
 /** Run, policy, pool and occupancy from a single deferred read transaction. Never persist a per-poll wait. */
 export async function readRunPoolEvidence(db: DatabaseSync, scopeId: string, runId: string): Promise<RunPoolEvidence> {
@@ -26,6 +26,17 @@ export async function readRunPoolEvidence(db: DatabaseSync, scopeId: string, run
     const activeDispatch = dispatched && current ? active.some(({ taskId }) => {
       const id = current.get(taskId); return id !== undefined && !!dispatched.get(scopeId, id);
     }) : undefined;
-    return { snapshot, pool, ...(activeDispatch !== undefined && { activeDispatch }), ...(snapshot ? { workerWaits: resourceTaskWaits(snapshot), quotaHolds: readQuotaHolds(db, snapshot, Date.now()) } : {}) };
+    const exitEvidenceWaits = [];
+    if (snapshot && !snapshot.cancelRequested) {
+      const evaluating = new Set(snapshot.progress.filter(t => t.phase === 'evaluating').map(t => t.taskId));
+      for (const { identity, observedKind } of snapshot.bindings) {
+        if (observedKind !== 'exited' || !evaluating.has(identity.taskId)) continue;
+        const row = db.prepare('SELECT record FROM dispatches WHERE scope_id=? AND attempt_id=?').get(scopeId, identity.attemptId);
+        if (!row) continue;
+        const dispatch = decodeStored(dispatchRecordSchema, row.record, () => new RunStoreError('RUN_STORE_CORRUPT'), value => sameAttemptIdentity(value.request.identity, identity));
+        if (dispatch.exitEvidenceWait) exitEvidenceWaits.push({ taskId: identity.taskId, attemptId: identity.attemptId, ...dispatch.exitEvidenceWait });
+      }
+    }
+    return { snapshot, pool, ...(exitEvidenceWaits.length ? { exitEvidenceWaits } : {}), ...(activeDispatch !== undefined && { activeDispatch }), ...(snapshot ? { workerWaits: resourceTaskWaits(snapshot), quotaHolds: readQuotaHolds(db, snapshot, Date.now()) } : {}) };
   }, { mode: 'read' });
 }

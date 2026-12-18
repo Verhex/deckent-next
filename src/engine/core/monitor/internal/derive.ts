@@ -55,6 +55,7 @@ function boundBlocker(taskId: string, phase: string, attempt: MonitorLedgerAttem
   if (phase === 'evaluating') {
     if (attempt?.evaluationObserved) return blocker('evaluation-unknown', taskId);
     if (!terminal) return blocker('evaluation-not-ready', taskId, null, 'terminal-missing');
+    if (dispatch?.exitEvidenceWait) return { ...blocker('worker-exited-unevaluated', taskId, dispatch.exitEvidenceWait.since, 'worker-exit-details-missing'), deadlineMs: dispatch.exitEvidenceWait.deadline };
     if (terminal.interrupted === true) return blocker('evaluation-not-ready', taskId, endOf(attempt), terminal.interruptCause === 'inactivity'
       ? attempt?.firstFailure === 'NATIVE_WORKER_READ_CALL_UNANSWERED' ? attempt.firstFailure : 'WORKER_INACTIVITY_STOPPED' : 'interrupted');
     if (!dispatch?.outputRecorded) return blocker('evaluation-not-ready', taskId, endOf(attempt), 'output-missing');
@@ -115,6 +116,10 @@ function pendingBlocker(task: TaskReadiness, e: MonitorRunEvidence, conflicting:
 export function deriveRunBlocker(e: MonitorRunEvidence): MonitorBlocker | null {
   const snapshot = e.run.snapshot;
   if (snapshot.state.kind === 'terminal') return null;
+  if (snapshot.state.kind === 'parked' && snapshot.state.reason === 'evaluation-not-ready') {
+    const task = snapshot.progress.find(row => row.decision?.exitEvidenceDeadline !== undefined);
+    if (task) return { ...blocker('parked', task.taskId, task.decision!.since, 'worker-exit-reconciliation'), deadlineMs: task.decision!.deadline };
+  }
   if (snapshot.state.kind === 'parked') return { ...blocker('parked', null, snapshot.state.since, snapshot.state.reason === 'quota-ask' ? 'quota-ask' : snapshot.state.reason === 'quota-exhausted' ? (snapshot.quotaWaits ?? []).some(wait => (snapshot.quotaWaits ?? []).filter(row => row.identity.taskId === wait.identity.taskId).length > wait.maxResumes) ? 'quota-retry-limit' : (snapshot.quotaWaits ?? []).some(wait => wait.resetBoundExceeded || wait.quota.resetsAtMs === null || wait.quota.resetsAtMs <= wait.since) ? 'quota-reset-unknown' : 'quota-exhausted' : snapshot.state.reason === 'environment-not-ready' ? MONITOR_ENVIRONMENT_DETAIL + snapshot.state.failureCode : snapshot.state.reason === 'operator-hold' && snapshot.state.holdSource === 'nervous' && snapshot.state.note ? snapshot.state.note : snapshot.state.failureCode ?? (snapshot.state.reason === 'dependency-failed' && snapshot.progress.some(task => task.notAcceptedReason === 'worker-stalled') ? 'TASK_STALL_RETRY_EXHAUSTED' : snapshot.state.reason)), ...(snapshot.state.reason === 'quota-ask' ? {} : { deadlineMs: snapshot.state.deadline }) };
   if (!snapshot.progress.some(task => RUN_OPEN_PHASES.has(task.phase))) return null;
   if (snapshot.cancelRequested) return blocker('cancellation-pending', null);
@@ -125,7 +130,7 @@ export function deriveRunBlocker(e: MonitorRunEvidence): MonitorBlocker | null {
     const attempt = attemptOf(e.run, task.taskId);
     if (task.unresolvedEffects || task.phase === 'reconciling') candidates.push(blocker('unresolved-effect', task.taskId, null, attempt?.observedKind ?? null));
     else if (task.phase === 'active' || task.phase === 'evaluating') candidates.push(boundBlocker(task.taskId, task.phase, attempt, attempt ? e.workers.get(attempt.attemptId) : undefined, e));
-    else if (task.phase === 'awaiting-decision') candidates.push({ ...blocker('awaiting-decision', task.taskId, task.decision!.since, task.decision!.reason), deadlineMs: task.decision!.deadline });
+    else if (task.phase === 'awaiting-decision') candidates.push({ ...blocker('awaiting-decision', task.taskId, task.decision!.since, task.decision!.exitEvidenceDeadline !== undefined ? 'worker-exit-reconciliation' : task.decision!.reason), deadlineMs: task.decision!.deadline });
     else if (task.phase === 'pending') candidates.push(pendingBlocker(ready.get(task.taskId)!, e, conflicting));
   }
   const rank = (value: MonitorBlocker) => MONITOR_BLOCKER_PRECEDENCE.indexOf(value.code);
@@ -201,12 +206,16 @@ export function projectMonitorRun(e: MonitorRunEvidence): MonitorRun {
     phaseCounts[progress.phase] = (phaseCounts[progress.phase] ?? 0) + 1;
     push(attempt?.reservedAtMs, attempt?.dispatch?.grantedAtMs, endOf(attempt), heartbeatAt(worker, e.observedAt), worker?.files?.activity?.receivedAt);
     const wait = progress.phase === 'pending' ? pendingBlocker(ready.get(definition.id)!, e).pool : undefined;
+    const reconciliation = progress.decision?.exitEvidenceDeadline ?? progress.unreconciledExitDeadline;
     const provider = worker && worker.provider !== 'unknown' ? worker.provider : attempt?.provider ?? null;
     return Object.freeze({ billingAxis: profile ? workerBillingAxis(profile) : null, ...(progress.phase === 'reconciling' ? { custodyDisposition: progress.workerCustody?.state === 'released' ? 'released' as const : 'hold-manual' as const } : {}), acceptance: deriveAcceptanceView(snapshot, definition.id, e.run.evaluations?.find(row => row.identity.taskId === definition.id)), taskId: definition.id, kind: definition.kind, phase: progress.phase, ...(wait ? { waiting: wait } : {}), profile: profile ? { id: profile.id, version: profile.version } : null,
+      ...(reconciliation !== undefined ? { exitEvidence: { state: 'reconciliation-required' as const, deadline: reconciliation } }
+        : progress.phase === 'evaluating' && !snapshot.cancelRequested && attempt?.dispatch?.exitEvidenceWait
+          ? { exitEvidence: { state: 'waiting' as const, deadline: attempt.dispatch.exitEvidenceWait.deadline } } : {}),
       ...(progress.decision ? { decision: { reason: progress.decision.reason, ...(progress.decision.question ? { question: progress.decision.question } : {}), sinceMs: progress.decision.since, deadlineMs: progress.decision.deadline } } : {}),
       attempts: attempt ? 1 : 0, dependencies: taskDependencyIds(definition),
       ...(attempt?.handoffStart ? { handoffs: projectTaskHandoffs(snapshot, definition.id, [attempt.handoffStart]) } : {}),
-      ...(attempt?.treeExclusions ? { configExclusions: { count: attempt.treeExclusions.count, entries: attempt.treeExclusions.entries } } : {}), evaluation: { verdict: acceptedUnverified(progress) ? 'accepted-unverified' : verdict(progress.phase, attempt, progress.decision?.reason), observedAtMs: null, ...(progress.notAcceptedReason ? { reason: progress.notAcceptedReason } : {}) },
+      ...(attempt?.treeExclusions ? { configExclusions: { count: attempt.treeExclusions.count, entries: attempt.treeExclusions.entries } } : {}), evaluation: { verdict: reconciliation !== undefined ? 'unknown' : acceptedUnverified(progress) ? 'accepted-unverified' : verdict(progress.phase, attempt, progress.decision?.reason), observedAtMs: null, ...(progress.notAcceptedReason ? { reason: progress.notAcceptedReason } : {}) },
       lastAttempt: attempt ? Object.freeze({ ...(attempt.dispatch?.terminal?.container ? { container: attempt.dispatch.terminal.container } : {}), attemptId: attempt.attemptId, generation: attempt.generation, launch: attempt.dispatch?.launch ?? null,
         exitCode: attempt.dispatch?.terminal?.exitCode ?? null, startedAtMs: attempt.dispatch?.grantedAtMs ?? null, endedAtMs: endOf(attempt),
         endedAtSource: attempt.sealedAtMs !== null ? 'sealed' as const : endOf(attempt) !== null ? 'observed' as const : null,

@@ -4,8 +4,8 @@ import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
-import { acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
-import { workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
+import { runExitLines, workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import type { RunCommandContext } from './context.js';
@@ -134,6 +134,8 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
         : w.invalidated === 'changed' ? t('approval.restart.changed', {}, locale) : t('approval.restart.wait', {}, locale) }, locale)),
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
     ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
+    ...(run.exitEvidenceWaits ?? []).map(wait => `${wait.taskId}: ${exitEvidenceText({ state: 'waiting', deadline: wait.deadline }, locale)}`),
+    ...runExitLines(run, locale, runNeedsClose(run) ? 'cli' : undefined, runShown),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-exhausted' ? [quotaWaitText(run.state.deadline, (run.quotaWaits ?? []).every(wait => wait.resetsAtMs !== null), locale, (run.quotaWaits ?? []).some(wait => wait.retryLimitReached))] : []),
     ...(run.state.kind === 'parked' && run.state.reason === 'quota-ask' ? quotaAskLines((run.quotaWaits ?? []).map(wait => wait.resetsAtMs), locale) : []),
@@ -148,8 +150,6 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
     ...(run.state.kind === 'parked' && run.state.failureCode === 'EXECUTION_NOT_CONFIGURED' ? [t('error.EXECUTION_NOT_CONFIGURED.next', { run: runShown, scope: run.scopeId, revision: run.revision }, locale)] : []),
     // S6R-6: the hold (own park or overlay) in words — a system note is its catalog text with the case reference and next step, never the raw code.
     ...holdLines(run, locale),
-    // L3: a dependency-failed park cannot resume; its next step is close, then a new /do.
-    ...(runNeedsClose(run) ? [t('run.control.closeNext', { scope: run.scopeId, run: runShown }, locale)] : []),
     ...(resume ? [resume] : []),
     // B3: "parked" next to "running 1": the attempt's outcome is unknown and it keeps the pool slot; said plainly, no invented step.
     ...(runHoldsUnknownAttempt(run) ? [t('run.control.heldUnknown', { scope: run.scopeId, run: runShown }, locale)] : []),

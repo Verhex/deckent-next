@@ -1,3 +1,4 @@
+import { runViewToLedgerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
 import { expect, it } from 'vitest';
@@ -143,6 +144,14 @@ it('119-C4: EN/TR inspect preserves missing reserve and cancel, the person previ
     expect(text).toContain(locale === 'en' ? 'AI execution permission is missing' : 'Yapay zekâ yürütme izni eksik');
     for (const value of ['run/r/reserve', 'run/r/cancel', 'ai', 's', 'RUN_PROGRESSION_PARK_UNAVAILABLE',
       'deckent policy upgrade --template current --only ai-execution --scope s --preview', 'deckent run hold --scope s --id r', 'deckent run cancel --scope s --id r']) expect(text).toContain(value);
+    const unresolved = { ...observedRun, tasks: [{ id: 't', phase: 'failed', unreconciledExitDeadline: 1 }] };
+    const blocked = { ...progression, session: 'ineligible', missing: [] };
+    const card = runViewToLedgerEntry({ ...unresolved, progression: blocked } as never, 'card');
+    for (const view of [unresolved, card]) {
+      const advice = runProgressionLines(view as never, blocked, locale === 'en' ? 'en' : 'tr').join(' ');
+      expect.soft(advice).not.toMatch(/propose again|propose it again|yeniden önerin/iu);
+      expect.soft(advice).toContain('RUN_PROGRESSION_PARK_UNAVAILABLE');
+    }
     out.length = 0; progression.revision = 0;
     await main(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', locale], context as never);
     expect(out.join('')).toContain(locale === 'en' ? 'Current service diagnosis is unavailable' : 'Güncel servis tanısı okunamadı');

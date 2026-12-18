@@ -49,3 +49,4 @@ export { runProposalSchema, /** @deprecated No importer in Core; barrel name kep
 export type { RunProposal, ProposalPermission, RunProposalBinding, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunDeliveryIntent, ProposalPermissionCatalog } from './internal/proposal.js';
 export { brainPlanCommandSchema, brainPlanCommandInputSchema, brainContributionSchema, brainQuotaWaitRecordSchema } from './internal/brain.js';
 export type { BrainPlanCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BrainContribution, BrainAttemptLink, BrainPlanObserver, BrainPlanProgress, BrainQuotaWaitRecord, BrainQuotaWaitStore } from './internal/brain.js';
+export { taskExitEvidenceDeadline, runAwaitsExitReconciliation, type ExitEvidenceTask } from './internal/exit-evidence.js';
