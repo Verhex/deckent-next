@@ -1873,3 +1873,67 @@ Source: the Core / Team / Enterprise layering analysis (v5), which passed a clea
   No new Team- or Enterprise-shaped code (paid profile rows, paid features) enters `src/`. The 255 shared installation design and the 247 per-login worker count, which is designed with it, start after these records land. Desktop S1 and the other beta.2.3 work (266, 248, 252, 267) continue.
   - Planned mechanism: an F1 card adds a `lint-arch` rule. Acceptance: a new team or enterprise profile row or paid feature code under `src/` is refused; today's leftovers sit in an allow list that can only shrink; the allowed schema values (such as the manifest tier names) stay accepted. Until that card lands, the hold is a review rule and no machine check enforces it.
   - Not in this decision: the private repository's name, prices and the paid package release schedule.
+
+<a id="owner-kararlari-2026-12-14-masaustu-tasarim"></a>
+## Owner kararları — 2026-12-14: Masaüstü tasarımı ve S1 kararları
+
+Source: the Desktop design phase (information architecture, 170 screen states, design system and clickable prototype), which passed a clean-context law audit and two independent reviews (design and accessibility), and the S1 implementation card draft, whose questions were corrected by a second law audit. The owner chose every recommended option. Planned, not built: everything below except the prototype, which lives in the lead's external proof folder.
+
+- **280: Desktop is designed in full before more screens are built (2026-12-14)**
+
+  Desktop serves one person, teams and the largest companies with the same product, so its design is planned up front instead of fixed later. The order is: information architecture and states, design system and a clickable prototype for S1–S2 with the skeleton of S3–S6, independent design and accessibility review, owner test, then the S1 card is rewritten from the approved prototype. Reviews of the design stay independent of its author.
+
+- **281: Desktop navigation and scope (2026-12-14)**
+
+  - The sidebar keeps two permanent entries next to chat: Attention (what waits for the person, with a count) and Runs (background work).
+  - The scope picker can show an optional level between company and project, named "unit" (for example a factory, branch or department); it stays hidden until used and is not the paid Team package.
+  - A large table, policy editor or multi-step admin screen opens as a full page that replaces the main view, with a breadcrumb and Back.
+  - Paid Team and Enterprise features that are not installed appear only under Settings › Packages and in the command palette, never as locked rows on daily screens.
+
+- **282: real causes reach Desktop and Terminal in S1 through protocol v34 (2026-12-14)**
+
+  One protocol v34 package carries a typed, closed worker stop reason, the stall warning threshold frozen with the Run, a provider-independent closed turn diagnosis and the cancellation delivery and pool place summary, each from one producer over the existing typed sources. Unknown values show as unknown. In S1 Desktop also sends a message into a running turn (steer, which the service already supports), shows a broken worker seal with its cause and `deckent doctor`, and shows one `/do` line when the model proposes no work plan. Cost: S1 grows by about two to three days.
+
+- **283: S2 direction — Desktop approves its own turn (2026-12-14)**
+
+  When Desktop started a turn, a turn-bound card that needs a strong approval is decided in Desktop. The one-use authority stays in the app's trusted side and never reaches the page, and the record states the decision's real verification level. This is a direction only: the security review must first show that neither the page nor another program under the same OS user can trigger the decision, after decision 254 and its prerequisites, a walk that proves the decision stays in the same Desktop process, and a versioned change of the architecture rule that a Desktop label produces no witness. Until then such cards are decided in the terminal.
+
+- **284: one window in S1–S2; OS notifications and the embedded terminal in S3 (2026-12-14)**
+
+  S1 and S2 run in one window with in-app notifications. OS notifications and opening the app from a link come in S3 with an owner-approved dependency. An embedded terminal panel comes in S3 after a security review of whether it counts as the person's own terminal.
+
+- **285: Desktop reads an operation's result, read-only, through a new masked path (2026-12-14)**
+
+  Desktop shows an operation's result detail (for example in an ERP) read-only, under the same authority checks as the terminal. Today's read path returns the raw command input and can create a key on first use, so a new read path is built that writes nothing and masks inputs; if masking or the write-free read cannot be shown, the item stops and returns to the owner. The generic effect contract records only the outcome today, not a business result such as how many invoices matched; a separate card adds a typed, masked, versioned result summary to the generic operation contract, with no ERP-specific field in Core, and the S1 part that shows business results closes on that card. That card's cost is measured and brought to the owner before it starts.
+
+- **286: protocol v34 keeps the existing version window rule (2026-12-14)**
+
+  As with every bump, the older version in the [34,33] window is lifecycle-only: an older client sees and stops the newer service and is asked to upgrade for everything else. No compatibility layer is built. No published release carries v33; only development installations from main are affected.
+
+- **287: code changes in S1 Desktop show the worker's claim and the terminal command (2026-12-14)**
+
+  The changed files list is labelled as the worker's claim, next to the fact that the patch was retained and a copyable `deckent task patch-preview` command. The line-by-line diff is read in the terminal in S1.
+
+- **288: budgets are measured before the S1 code starts (2026-12-14)**
+
+  The test count and two core units are full (`engine/core/runs` and `engine/core/agent-turn`). Before the S1 code starts the lead measures the real need and brings one proposal: a named increase with its reason, or a split of a unit along a responsibility seam. Code starts after the owner's approval.
+
+- **289: the two full core units are split along responsibility seams (2026-12-14)**
+
+  The cancellation delivery contract (its port and pure transitions) moves from `engine/core/runs` into its own unit, and the inline reasoning parser moves from `engine/core/agent-turn` into its own unit. Behaviour does not change; the unit line limit stays 2,200 and the test count stays 9,600, so S1 adds example rows to existing tests and no new test declarations. A split was chosen over raising the shared limit to keep every unit small; the remaining room in both units is narrow, so an overrun comes back to the owner.
+
+- **290: the operation result summary card follows the first S1 part (2026-12-14)**
+
+  The separate card for a generic result summary starts after the first S1 part closes, and the S1 part that shows business results closes with it. The visible Desktop work (design system, shell, chat and lists) starts at once on today's protocol, while the protocol v34 work runs in parallel after the split.
+
+- **291: "write-free" in the operation result read means durable ledger content never changes (2026-12-14)**
+
+  The masked operation result read (285) runs over a separate, persistent read-only SQLite connection inside the service, independent of the writer, so the engine itself refuses a write. The ledger, its WAL frames, keys and directories never change; only SQLite's transient reader marks and lock slots in the `-shm` index may change, as every WAL reader's do. The earlier byte-level reading, which required an image copy and a child process per read, made reads fail under a busy writer and grew memory with ledger size. Reading through the writer's own connection is ruled out because an open transaction could expose uncommitted data. A ledger the service does not hold open is read read-only without creating side files.
+
+- **292: v34 raises the ledger version for the new worker failure code (2026-12-14)**
+
+  v34 adds the worker failure code to the dispatch record, which an older binary cannot parse. The ledger version is raised so an older binary refuses the ledger with a typed version error instead of showing sound runs as corrupt. Rollback stays a restore of the pre-switch ledger backup, which loses records written after the switch and leaves external effects for reconciliation; today only development installations from main are affected.
+
+- **293: the monitor's attention read becomes one scoped, paged service read in v34 (2026-12-14)**
+
+  Desktop receives only the newest runs in its subscription snapshot and has no cursor for older run identities, so an older blocked or uncertain run never reaches Attention; `deckent run list` and `/runs` also read runs one by one. The monitor reader already classifies run states and orders open runs first. Its derivation is exposed as one scoped, paged runtime-service read added to v34, raising the Desktop allow list from 18 to 19 operations; Desktop uses it for Attention and Runs, and the terminal can move to it, so no further classifier is written. Totals are for the caller's own readable scope; aggregation across scopes is not Core. A ledger index needed for terminal attention states joins the ledger version raise of 292. The cost is an estimate and is reported back if a budget is exceeded.
