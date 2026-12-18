@@ -93,14 +93,21 @@ async function ticketText(view: TargetQueueView, locale: 'en' | 'tr') {
 }
 /** K09 R9: a delegated ticket refused with a repeat-work reason while its sibling task's worker exit awaits reconciliation (or is unchecked). */
 /** K09 R10: a ticket whose next step (not only its reason) would repeat the work, while its sibling task's worker exit is unsettled. */
-type HoldKind = 'verification-failed' | 'exhausted' | 'parked';
+/** K09 R11: a conflict whose bounded re-attempt the service still owns (`waiting-base`, `running`, `enqueued`) keeps the service's step; only its
+ * outcome label stops naming a new attempt. */
+type HoldKind = 'verification-failed' | 'exhausted' | 'parked' | 'waiting-base' | 'running' | 'enqueued';
 async function verifyQueueHold(kind: HoldKind, exit: ExitState) {
   const f = fixture(run([{ id: 'approve', phase: 'accepted' }, { id: 'ship', phase: 'failed' }]), exit, kind === 'exhausted' ? { ...bounds, reattempts: 0 } : bounds);
+  const serviceOwned = kind === 'waiting-base' || kind === 'running' || kind === 'enqueued';
   try {
     if (kind === 'verification-failed') f.fail('approve');
-    if (kind === 'exhausted') f.conflict('approve');
+    if (kind === 'exhausted' || serviceOwned) f.conflict('approve');
     for (let turn = 0; turn < 4; turn++) await f.tick();
     let ticket = ticketOf(f.tickets(), 'approve')[0]!;
+    // The re-attempt's own facts: its Run works (not yet accepted), or its ticket already waits in the queue.
+    const ids = reattemptCommandIds(ticket);
+    if (kind === 'running') f.runs.set(ids.run, run([{ id: 'approve', phase: 'active' }]));
+    if (kind === 'enqueued') { const load = f.reattemptPorts.load; f.reattemptPorts.load = (scopeId, commandId) => commandId === ids.ticket ? ticket : load(scopeId, commandId); }
     if (kind === 'parked') {
       // A started effect (publication under a consented batch) proven not applied: the batch-executor transitions, through the application's guards.
       expect(ticket.state).toBe('awaiting-confirmation');
@@ -109,19 +116,26 @@ async function verifyQueueHold(kind: HoldKind, exit: ExitState) {
       f.app.transition(ticket, { state: 'parked', reason: 'ADOPTION_NOT_APPLIED', evidenceRefs: ['8'.repeat(64)] });
     }
     expect(ticketOf(f.tickets(), 'approve')[0]).toMatchObject(kind === 'verification-failed' ? { state: 'settled', outcome: 'verification-failed' }
-      : kind === 'exhausted' ? { state: 'settled', outcome: 'conflict-needs-reattempt', reason: 'DELIVERY_REATTEMPT_EXHAUSTED' } : { state: 'parked', reason: 'ADOPTION_NOT_APPLIED' });
+      : kind === 'exhausted' ? { state: 'settled', outcome: 'conflict-needs-reattempt', reason: 'DELIVERY_REATTEMPT_EXHAUSTED' }
+      : serviceOwned ? { state: 'settled', outcome: 'conflict-needs-reattempt', reason: 'PATCH_BASE_ADVANCED' } : { state: 'parked', reason: 'ADOPTION_NOT_APPLIED' });
     const view = await f.inspect(ticket.request.commandId), page = await f.call<{ records: TargetQueueView[] }>('listTargetQueue', { schemaVersion: 1, scopeId: 's', after: null, limit: 8 });
     // The structured step (JSON reply) and the Run view's queue summary (run inspect, which passes 'pending' from the Run it read) agree.
     const held = exit === 'pending' ? 'reconcile-exit' : exit === 'unknown' ? 'inspect-run' : 'new-attempt';
-    expect(view).toMatchObject({ schemaVersion: 1, nextAction: held, ...(exit ? { exitReconciliation: exit, responsibility: 'human' } : {}) });
+    // Soft: the person-visible lines below are checked even when the structured view is wrong.
+    expect.soft(view).toMatchObject(serviceOwned ? { schemaVersion: 1, nextAction: 'wait-service', responsibility: 'service', reattempt: { state: kind }, ...(exit ? { exitReconciliation: exit } : {}) }
+      : { schemaVersion: 1, nextAction: held, ...(exit ? { exitReconciliation: exit, responsibility: 'human' } : {}) });
     if (exit === null) expect(view).not.toHaveProperty('exitReconciliation');
-    if (exit !== 'unknown') expect((await observeRunQueue(f.tickets(), f.queue, 8, human, { async authorizeIdentity() {} } as never, display, exit ?? undefined)).records[0])
+    if (exit !== 'unknown' && !serviceOwned) expect((await observeRunQueue(f.tickets(), f.queue, 8, human, { async authorizeIdentity() {} } as never, display, exit ?? undefined)).records[0])
       .toMatchObject({ nextAction: held });
     const repeat = { en: /new attempt|Start a new Run|rerun with/iu, tr: /yeni (bir )?deneme|yeni bir iş başlat/iu } as const;
     const step = exit === 'pending' ? { en: 'Do not rerun', tr: 'Yeniden çalıştırmayın' } : { en: 'deckent run inspect --scope s --id r', tr: 'deckent run inspect --scope s --id r' };
+    const conflict = { en: 'Conflict: the target base advanced', tr: 'Çakışma: hedef tabanı ilerledi' } as const, wait = { en: 'Wait for service', tr: 'Servisi bekle' } as const;
     for (const locale of ['en', 'tr'] as const) for (const text of [renderQueueStatus(view, locale), renderQueueList(page, 's', 8, locale), await ticketText(view, locale)]) {
+      if (serviceOwned) expect.soft(text).toContain(wait[locale]);
       if (exit === null) { expect.soft(text).toMatch(repeat[locale]); continue; }
-      expect.soft(text).not.toMatch(repeat[locale]); expect.soft(text).toContain(step[locale]);
+      expect.soft(text).not.toMatch(repeat[locale]);
+      // The service's step stays the only step: no reconcile or inspect step beside it, the conflict worded as the fact.
+      if (serviceOwned) { expect.soft(text).toContain(conflict[locale]); expect.soft(text).not.toContain(step[locale]); } else expect.soft(text).toContain(step[locale]);
     }
   } finally { f.close(); }
 }
@@ -186,6 +200,9 @@ describe('Run delivery intent (D2b): the service enqueues accepted work for the 
     ['a refused ticket of an ordinary Run keeps its new-Run advice', { exit: null }],
     ...(['verification-failed', 'exhausted', 'parked'] as const).flatMap(kind => ([['pending', 'names the reconcile step'], ['unknown', 'names run inspect'],
       [null, 'keeps its new-attempt step']] as const).map(([exit, says]) => [`${kind === 'exhausted' ? 'an' : 'a'} ${kind} ticket of a Run whose exit is ${exit ?? 'settled'} ${says}`, { hold: kind, exit }] as const)),
+    ...(['waiting-base', 'running', 'enqueued'] as const).flatMap(kind => ([['pending', 'keeps the service step and words the conflict as a fact'],
+      ['unknown', 'keeps the service step and words the conflict as a fact'], [null, 'keeps its new-attempt label']] as const)
+      .map(([exit, says]) => [`a conflict whose re-attempt is ${kind}, of a Run whose exit is ${exit ?? 'settled'}, ${says}`, { hold: kind, exit }] as const)),
   ])('%s', async (_name, options) => {
     if ('hold' in options) return verifyQueueHold(options.hold, options.exit);
     if ('exit' in options) return verifyQueueReason(options.exit);

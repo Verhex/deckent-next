@@ -92,10 +92,10 @@ function reattemptScheduler<C extends QueueServiceContext, Peer extends QueueSer
 }
 /** OTONOM-TESLIM shadow: a failed advice record is reported after every queue step of the turn ran; it never blocked or altered a ticket. */
 const shadowDiagnosis = (cause: unknown) => cause ? ErrorRegistry.createError('AUTONOMY_SHADOW_NOT_RECORDED', { cause }) : null;
-// K09 R9/R10: guidance that would repeat the work (`queueAdvisesRepeat`) carries its Run's exit-evidence state, read only then (a failed read
+// K09 R9/R10/R11: guidance that would repeat the work (`queueAdvisesRepeat`: step, reason or conflict label) carries its Run's exit-evidence state, read only then (a failed read
 // is 'unknown', never the repeat advice).
 const queueExitOf = async (c: QueueServiceContext, identity: AttemptIdentity) => c.exitReconciliation?.(identity).catch(() => 'unknown' as const);
-/** A ticket's view; when its plain step or reason would repeat the work, projected again with its Run's exit-evidence state. */
+/** A ticket's view; when its plain step, reason or outcome label would repeat the work, projected again with its Run's exit-evidence state. */
 async function projectQueueView(c: QueueServiceContext, ...input: Parameters<typeof projectTargetQueue>) {
   const plain = projectTargetQueue(...input);
   if (!queueAdvisesRepeat(plain)) return plain;

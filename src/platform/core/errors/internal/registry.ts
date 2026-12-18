@@ -775,10 +775,12 @@ export const ErrorRegistry = Object.freeze({
   exitParams(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined }): Params {
     return source.exitReconciliation && source.identity ? { exitReconciliation: source.exitReconciliation, exitScope: source.identity.scopeId, exitRun: source.identity.runId } : {};
   },
-  /** K09 R10: the reconcile or inspect step for a view whose Run's worker exit is unsettled, when no repeat-work reason already names it. */
+  /** K09 R10: the reconcile or inspect step for a view whose Run's worker exit is unsettled, when no repeat-work reason already names it.
+   * K09 R11: none while the service owns the step (`responsibility` 'service': its bounded re-attempt); the person is given no second step. */
   exitStep(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined;
-    readonly reason?: string | null | undefined }, locale: Locale): string | undefined {
-    return typeof source.reason === 'string' && this.repeatsWork(source.reason) ? undefined : exitStepText(this.exitParams(source), locale);
+    readonly reason?: string | null | undefined; readonly responsibility?: string | undefined }, locale: Locale): string | undefined {
+    return source.responsibility === 'service' || typeof source.reason === 'string' && this.repeatsWork(source.reason) ? undefined
+      : exitStepText(this.exitParams(source), locale);
   },
   /** K09 R8: the same failure carrying its Run's exit-evidence state (first, so a bounded wire keeps it); a failure whose next step does not repeat the work, or a Run with none
    * missing (`pending` false), is returned unchanged. `pending` undefined = the Run could not be read. */
