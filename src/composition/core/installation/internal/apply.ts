@@ -1,6 +1,6 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, productResourcePath, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
-import { lstat, realpath } from 'node:fs/promises';
+import { agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
+import { realpath } from 'node:fs/promises';
 import { defaultSecretStore } from './secret-default.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
@@ -12,6 +12,7 @@ import { prepareSuppliedInstallation } from './preview.js';
 import { inspectPreparedInstallation } from './evidence.js';
 import { installationPublicationPorts } from './publication.js';
 import { loadConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
+import { installationProjectBinding } from './project-binding.js';
 const choicesSchema = z.strictObject({ allowShutdown: z.boolean(), dockerExecutable: persistedString(z.string().min(1)).refine(isAbsolute),
   proposalDigest: z.string().regex(/^[a-f0-9]{64}$/), acceptCustom: z.literal(true) }).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type InstallationApplyChoices = z.infer<typeof choicesSchema>;
@@ -101,7 +102,8 @@ async function approvedEvidence(prepared: PreparedInstallation, operator: Instal
 function identityStores(projectRoot: string, prepared: PreparedInstallation, timeoutMs: number) {
   const config = validateConfig(versionedConfig(prepared.material.configuration)).config;
   const layout = resolveProductLayout({ projectRoot, root: prepared.material.layout.root, resources: config.layout.resources });
-  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation), project: new FileProjectIdentityStore(projectRoot, timeoutMs) };
+  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation),
+    project: new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: 'incidental' }) };
 }
 function lockTimeout(prepared: PreparedInstallation) {
   return Math.min(getConfigFieldDefault('installation').writeLockTimeoutMs, validateConfig(versionedConfig(prepared.material.configuration)).config.installation.writeLockTimeoutMs);
@@ -116,15 +118,18 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
     const evidence = await approvedEvidence(prepared, operator);
     if (await assertSuppliedAuthority(projectRoot, prepared, observed) !== authority) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     const { layout, installation: installationIdentity, project: projectIdentity } = identityStores(projectRoot, prepared, timeoutMs);
-    await installationIdentity.admitWrite(); await projectIdentity.read(); // re-admitted under the journal lock, before any target is published
+    await installationIdentity.admitWrite(); // re-admitted under the journal lock, before any target is published
     const consent: InstallationConsent = recovery?.consent ?? Object.freeze({ schemaVersion: 1, mode: 'operator-custom',
       id: randomUUID(), atMs: Date.now(), proposalDigest: operator.proposalDigest, principal: prepared.preview.principal });
-    const fresh = await lstat(productResourcePath(layout, 'policy')).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+    // KC-R5: the project binding is decided from this transaction's journal record (its first ledger), inside the transaction, before commit.
+    const binding = installationProjectBinding(projectRoot, layout, installationIdentity, projectIdentity, timeoutMs);
     const result = await new InstallationPublicationApplication({ journal, ...installationPublicationPorts(projectRoot, prepared),
-      revalidateEvidence: () => inspectPreparedInstallation(prepared, operator.dockerExecutable), now: () => clock.sample().wallMs }).apply(prepared, evidence, consent);
-    await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate();
+      revalidateEvidence: () => inspectPreparedInstallation(prepared, operator.dockerExecutable), now: () => clock.sample().wallMs,
+      bindProject: binding.bindProject }).apply(prepared, evidence, consent);
+    // The default secret store follows a first policy publication, read from the journal record (its absent pre-image), also after a resume.
+    const policyAbsent = (await journal.observe()).record?.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null) ?? false;
     await ensureLocalPrefixCacheSaltKey(layout); // VLLM-CACHE-SALT: the installation's salt secret exists from init (older installations: first use)
-    return { result, fresh, scopeId: prepared.preview.scopeId };
-  }).then(async ({ result, fresh, scopeId }) => fresh && result.status === 'installed'
+    return { result, policyAbsent, scopeId: prepared.preview.scopeId };
+  }).then(async ({ result, policyAbsent, scopeId }) => policyAbsent && result.status === 'installed'
     ? Object.freeze({ ...result, secretStore: await defaultSecretStore(projectRoot, scopeId, {}) }) : result);
 }

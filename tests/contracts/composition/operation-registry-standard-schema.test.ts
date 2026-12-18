@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { operationsConfigSchema, registerOperationAdapterModule, registerProviderConfig } from '#adapters/index.js';
 import { AdapterRegistry, type EffectTarget, type EffectApplyRequest, type AdapterModuleRegistration } from '#engine/index.js';
 import { CORE_API_VERSION, type AdapterModuleManifest, type EffectTargetRef } from '#domain/index.js';
@@ -67,7 +67,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   const operations = { catalog: [{ schemaVersion: 1, operation: { id: 'post-order', version: 1 }, targetKind: 'order', effectClass: 'write', approval: 'policy',
     precondition: 'none', compensation: null, inputMaxBytes: 4096 }], targets: [{ adapter: 'erp.record', options: { kind: 'order' } }] };
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') }, operations }));
-  const opened = await openConfiguredAttemptStore(project, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, options); await publishConfiguredIdentities(project, options); // KC-R4: an initialized installation opened.store.close();
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'standard-schema', restrictions: [], grants: [
     { id: 'ops', effect: 'allow', actions: ['execute'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'operation', ids: 'all' } }] }), { mode: 0o600 });
   const result = await executeConfiguredOperation(project, { schemaVersion: 1, commandId: 'c1', scopeId: 's', operation: { id: 'post-order', version: 1 },

@@ -229,12 +229,19 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
   INSTALLATION_IDENTITY_REBIND_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['platform'] === 'darwin'
     ? t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED.macos', p, l) : t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED', p, l) }) },
+  // KC-R4: a configured catalog write names the project recovery path (stop writers, complete set to an empty destination; never `--new`).
+  PROJECT_IDENTITY_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['catalog'] ? t('error.PROJECT_IDENTITY_UNAVAILABLE.catalog', p, l)
+    : p['binding'] === 'install' ? (p['reason'] === 'unproven' ? t('error.PROJECT_IDENTITY_UNAVAILABLE.install.unproven', p, l) : t('error.PROJECT_IDENTITY_UNAVAILABLE.install', p, l))
+    : t('error.PROJECT_IDENTITY_UNAVAILABLE', p, l) }) },
+  // KC-R7b: a committed init replay whose installation identity is missing names the way back (complete set restore, or a new folder).
+  INSTALLATION_IDENTITY_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['state'] === 'missing'
+    ? t('error.INSTALLATION_IDENTITY_UNAVAILABLE.missing', p, l) : t('error.INSTALLATION_IDENTITY_UNAVAILABLE', p, l) }) },
 }, plainErrors('error.', {
   INSTALLATION_IDENTITY_RELOCATED: 'config', INSTALLATION_IDENTITY_RESOLUTION_INVALID: 'config', INSTALLATION_IDENTITY_INVALID: 'config',
   PROJECT_ATTACHMENT_NEWER_RECORD: 'config', PROJECT_ATTACHMENT_INVALID: 'config', PROJECT_ATTACHMENT_READ_LIMIT: 'config',
   PROJECT_ATTACHMENT_PERSON_MISMATCH: 'config', MODEL_USE_NOT_ACTIVE: 'config',
   MODEL_USE_BINDING_CHANGED: 'config', PROJECT_ATTACHMENT_REVOKED: 'config', PROJECT_ATTACHMENT_INCOMPLETE: 'config', PROJECT_ATTACHMENT_LIFECYCLE_BLOCKED: 'config',
-  INSTALLATION_IDENTITY_UNAVAILABLE: 'config', INSTALLATION_IDENTITY_MASKED: 'config', INSTALLATION_IDENTITY_LOCKED: 'config',
+  INSTALLATION_IDENTITY_MASKED: 'config', INSTALLATION_IDENTITY_LOCKED: 'config',
   INSTALLATION_IDENTITY_UNSUPPORTED: 'config', INSTALLATION_IDENTITY_SOURCE_INVALID: 'config', INSTALLATION_IDENTITY_MACHINE_BINDING_REQUIRED: 'config', INSTALLATION_IDENTITY_NEWER_BINDING: 'config',
   IDENTITY_PROFILE_INVALID: 'usage', IDENTITY_PROFILE_NAMESPACE_UNKNOWN: 'usage', IDENTITY_PROFILE_VERSION_UNKNOWN: 'usage', IDENTITY_PROFILE_UNKNOWN: 'usage',
   IDENTITY_PROFILE_SHADOW: 'usage', IDENTITY_PROFILE_DIGEST_MISMATCH: 'usage', IDENTITY_PREVIEW_INVALID: 'usage', IDENTITY_PREVIEW_SCOPE_DENIED: 'usage',
@@ -242,7 +249,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   IDENTITY_PREVIEW_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.IDENTITY_PREVIEW_UNAVAILABLE', p, l), p, l) }) },
 }, plainErrors('error.', {
-  PROJECT_IDENTITY_INVALID: 'config', PROJECT_IDENTITY_UNAVAILABLE: 'config', PROJECT_IDENTITY_MASKED: 'config', PROJECT_IDENTITY_INCOMPLETE: 'config',
+  PROJECT_IDENTITY_INVALID: 'config', PROJECT_IDENTITY_MASKED: 'config', PROJECT_IDENTITY_INCOMPLETE: 'config',
   PROJECT_IDENTITY_LOCKED: 'config',
 
   CONFIG_SECRET_SECTION_REFUSED: 'config', CONFIG_LAYER_INVALID: 'config', CONFIG_DIGEST_INVALID: 'config', CONFIG_ARRAY_INDEX_INVALID: 'config',
@@ -467,6 +474,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   EFFECT_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_OUTCOME_UNKNOWN', p, l), suggestion: effectNextStep('unknown', p, l) }) },
 }, plainErrors('error.', {
   EFFECT_NOT_COMPENSABLE: 'error', EFFECT_REJECTED: 'error', EFFECT_TARGET_CHANGED: 'error',
+  // KC-R5: the authorized context reopened after an approval wait differs from the one the request was admitted in.
+  OPERATION_CONTEXT_CHANGED: 'error',
+  OPERATION_COMPENSATION_TARGET_KIND_MISMATCH: 'config',
   // POLICY-ADMIN I5-i: a generic producer refused an authority operation before any policy, ledger or target access.
   OPERATION_SURFACE_RESTRICTED: 'error',
   // POLICY-HARDEN K3: only the authority surface may allow an approval of an authority operation; a deny stays open everywhere.

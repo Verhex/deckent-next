@@ -757,7 +757,7 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   `identity()`); a resume against a changed binding — or an older intent without one — stops with `EFFECT_TARGET_CHANGED`
   before any send or lookup (operator recovery). A compare-and-swap loser of a concurrent identical replay reloads and
   returns the settled record. The HTTP target bounds the whole exchange, not only socket idleness. One target kind maps
-  to one endpoint per installation (config rejects duplicate kinds), which is what makes kind+id busy scoping sound.
+  to one endpoint per installation (config rejects duplicate kinds), which is what makes kind+id busy scoping sound. HTTP 202, compensation binding and `effect-key:2` (beta.2.3): [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md#external-effect-keys-beta23).
 - **Batch G M5 foundations (batch G, landed in alpha.28):** (1) WorkClass registry `schemaVersion` 1|2 in
   `src/domain/core/run/internal/work-class.ts`: v1 stays readable; v2 adds `acceptanceProfile`, closed criterion and evidence type enums,
   weighted rubric and score ceilings, and merges over Core add-only with a composite revision. The enums are deliberately closed in code;

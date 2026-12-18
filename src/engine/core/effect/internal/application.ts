@@ -1,7 +1,7 @@
-import { CodedError } from '#platform/index.js';
+import { CodedError, ErrorRegistry } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { encodeEffectBinding, describeOperationInput, effectCommandSchema, effectIntentSchema, effectProducerSchema, encodeCommandProjection, EffectError, settleEffect, markEffectUnknown, refuseEffect, assertCompensation,
-  evaluatePolicy, policyResources, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
+  evaluatePolicy, policyResources, isEffectOpen, installationIdSchema, projectIdSchema, type EffectCommand, type EffectIntentApproval, type EffectRecord, type EffectTargetRef, type OperationDescriptor, type OperationRef,
   type OperationInspection, type EffectProducer, type VerifiedPrincipal } from '#domain/index.js';
 import type { TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
@@ -42,7 +42,13 @@ export interface EffectTarget {
   /** The target's own idempotency record for the key: applied (with version), absent, or null when the target cannot tell. */
   lookup(target: EffectTargetRef, idempotencyKey: string): Promise<{ readonly status: 'applied'; readonly version: string | null } | { readonly status: 'absent' } | null>;
 }
-export interface EffectTargets { resolve(kind: string): EffectTarget | null }
+/** `requiresInstallationKey` (KC-R4, code-owned: the adapter registry sets it on configured catalog targets): a new effect is keyed by the
+ * verified installation + project pair, and a write without that pair is refused before approval or any target I/O. */
+export interface EffectTargets { resolve(kind: string): EffectTarget | null; readonly requiresInstallationKey?: true }
+/** KC-R4: the verified pair of the context that supplies this application's ledger, policy and principal (trusted composition data, never the
+ * command). `admit` runs once the operation policy permitted the request, before any approval or target I/O (project eligibility and its
+ * one-time enrollment); `revalidate` runs before the first claim and before the external write (the admitted context still holds). */
+export interface EffectInstallation { readonly pair: Readonly<{ installationId: string; projectId: string }> | null; admit?(): Promise<void>; revalidate?(): Promise<void> }
 export interface EffectStore {
   loadEffect(scopeId: string, commandId: string): Promise<EffectRecord | null>;
   /** Records the intent before any effect: the scoped idempotency key maps to one command, and a target with a claimed or unknown
@@ -67,7 +73,9 @@ export class OperationPolicyAuthorization {
 export type EffectApprovalPendingRequest = Readonly<{ approvalId: string; revision: number; expiresAt: number; summary: string }>;
 /** What the gate asks against (C12 G2): the command's stored record (null before the first claim), the descriptor + endpoint binding the
  * intent pins, and the canonical input digest the intent records. A terminal record is replayed, never re-approved. */
-export interface EffectApprovalContext { readonly record: EffectRecord | null; readonly targetBinding: string; readonly inputDigest: string }
+export interface EffectApprovalContext { readonly record: EffectRecord | null; readonly targetBinding: string; readonly inputDigest: string;
+  /** KC-R4, configured targets only: the pair and the exact wire key the claim pins (`stored`: the version of an existing record's key). */
+  readonly key?: Readonly<{ installationId: string; projectId: string; wireKey: string; stored: 'v1' | 'v2' | null }> }
 export type EffectAdmission = { readonly approval: EffectIntentApproval } | { readonly pending: EffectApprovalPendingRequest };
 /**
  * Approval gate. Admits (void, or the approval reference the intent will carry), reports the open request as `pending` (nothing is
@@ -95,6 +103,14 @@ const scopedKeyHash = (command: EffectCommand) => digest(`${command.scopeId}\0${
 export const effectInputDigest = (input: unknown) => digest(encodeCommandProjection('effect-input', input ?? null));
 export const effectWireKey = (command: EffectCommand) => digest(['effect-key:1', command.scopeId, command.target.kind, command.target.id,
   `${command.operation.id}@${command.operation.version}`, command.idempotencyKey].join('\0'));
+/** KC-R4: a configured catalog effect's first claim adds the installation and project namespace; the caller's deduplication contract and the input stay out. */
+const effectWireKeyV2 = (command: EffectCommand, pair: NonNullable<EffectInstallation['pair']>) => digest(['effect-key:2', pair.installationId, pair.projectId, command.scopeId,
+  command.target.kind, command.target.id, `${command.operation.id}@${command.operation.version}`, command.idempotencyKey].join('\0'));
+const verifiedPair = (pair: EffectInstallation['pair'] | undefined) => {
+  if (!pair || !installationIdSchema.safeParse(pair.installationId).success) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+  if (!projectIdSchema.safeParse(pair.projectId).success) throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
+  return Object.freeze({ installationId: pair.installationId, projectId: pair.projectId });
+};
 /**
  * S6R-4 (lead note on the S6R design re-audit): the one derivation of a task-scoped idempotency key — from the task, the operation and the target
  * only, never the Attempt — for an operation whose catalog entry declares `idempotencyScope: 'task'`. A new Attempt of a continued task produces the
@@ -124,19 +140,21 @@ async function authorizedRecord(ports: InspectionPorts, scopeId: string, command
   return { record, session: verified.session };
 }
 
-/** Inspection only. An absent command and an unreadable one share the same external refusal. */
+/** Inspection only. An absent command and an unreadable one share the same external refusal. KC-R4: the record is addressed by its stored key, the
+ * frozen v1 derivation or v2 for the verified pair of the reading context; `verifyReference` gets that key when it is v2 (approval D2), else none (D1). */
 export async function inspectMaskedOperation(ports: InspectionPorts & { readonly store: RunBoundDispatchStore }, scopeId: string, commandId: string,
-  verifyReference: (intent: EffectRecord['intent']) => void): Promise<OperationInspection> {
+  pair: EffectInstallation['pair'], verifyReference: (intent: EffectRecord['intent'], key: EffectApprovalContext['key']) => void): Promise<OperationInspection> {
   const found = await authorizedRecord(ports, scopeId, commandId);
   if (!found) throw new EffectError('EFFECT_INVALID');
   const { intent, state, evidence } = found.record;
-  const { command, descriptor, producer } = intent, { id, version } = command.operation;
+  const { command, descriptor, producer } = intent, { id, version } = command.operation, verified = verifiedPair(pair);
+  const v2 = intent.wireKey !== effectWireKey(command) && intent.wireKey === effectWireKeyV2(command, verified);
   if (!producer || (producer.kind === 'attempt' && producer.identity.scopeId !== scopeId)
     || descriptor.operation.id !== id || descriptor.operation.version !== version || descriptor.targetKind !== command.target.kind
-    || intent.inputDigest !== effectInputDigest(command.input) || intent.wireKey !== effectWireKey(command)
+    || intent.inputDigest !== effectInputDigest(command.input) || (intent.wireKey !== effectWireKey(command) && !v2)
     || intent.idempotencyKeyHash !== scopedKeyHash(command)) throw new EffectError('EFFECT_CORRUPT');
   if (producer.kind === 'attempt' && !await ports.store.loadBoundDispatch(producer.identity)) throw new EffectError('EFFECT_CORRUPT');
-  verifyReference(intent);
+  verifyReference(intent, v2 ? { ...verified, wireKey: intent.wireKey!, stored: 'v2' } : undefined);
   await assertSessionActive(found.session, ports.sessions, ports.clock);
   return Object.freeze({ schemaVersion: 1, record: Object.freeze({ scopeId, commandId, operation: Object.freeze({ id, version }), state,
     evidence: evidence && Object.freeze({ kind: evidence.kind, observedAt: evidence.observedAt }) }) });
@@ -153,7 +171,7 @@ export class EffectApplication {
     /** `surface`: the producer's surface class (POLICY-ADMIN I5-i); absent = a generic producer, which refuses `surface: 'authority'`
      * operations. `producer` (S6R-1, mandatory): the Attempt this composition executes for, or `principal` for a direct command; trusted
      * composition input, never read from the command. */
-    private readonly options: { readonly surface?: 'authority'; readonly producer: EffectProducer }) {
+    private readonly options: { readonly surface?: 'authority'; readonly producer: EffectProducer; readonly installation?: EffectInstallation }) {
     this.producer = effectProducerSchema.parse(options.producer);
   }
 
@@ -184,16 +202,25 @@ export class EffectApplication {
     if (descriptor?.surface === 'authority' && this.options.surface !== 'authority') throw new EffectError('OPERATION_SURFACE_RESTRICTED');
     const target = descriptor ? this.targets.resolve(descriptor.targetKind) : null;
     if (!descriptor || !target || descriptor.targetKind !== command.target.kind || target.kind !== descriptor.targetKind) throw new EffectError('EFFECT_OPERATION_UNKNOWN');
-    const current = digest(encodeEffectBinding(descriptor, target.identity()));
+    const identity = target.identity();
+    const current = digest(encodeEffectBinding(descriptor, identity));
     // Policy before any ledger access (no grant → POLICY_DENIED, never a conflict probe); the gate follows once the record is known.
     const policy = () => this.authorization.authorize(action, command.scopeId, command.operation, verified.principal);
     const decision = await policy();
+    const keyed = this.targets.requiresInstallationKey === true, pair = keyed ? verifiedPair(this.options.installation?.pair) : null;
+    if (keyed) await this.options.installation?.admit?.();
     const previous = await this.store.loadEffect(command.scopeId, command.commandId);
     // A recorded intent resumes only under the producer that claimed it (an older intent without one stays resumable by its actor).
     if (previous && (JSON.stringify(previous.intent.command) !== JSON.stringify(command) || JSON.stringify(previous.intent.actor) !== JSON.stringify(verified.session.principalRef)
       || (previous.intent.producer && JSON.stringify(previous.intent.producer) !== JSON.stringify(this.producer)))) {
       throw new EffectError('EFFECT_CONFLICT');
     }
+    // KC-R4: an open record is addressed only by its stored key, which must be the frozen v1 derivation or v2 for this pair; never another version.
+    const keys = { v1: effectWireKey(command), v2: pair && effectWireKeyV2(command, pair) }, namespaced = (record: EffectRecord) =>
+      !keyed || record.intent.wireKey === effectWireKey(record.intent.command) || record.intent.wireKey === effectWireKeyV2(record.intent.command, pair!);
+    if (previous && isEffectOpen(previous.state) && !namespaced(previous)) throw new EffectError('EFFECT_TARGET_CHANGED');
+    const wireKey = previous?.intent.wireKey ?? keys.v2 ?? keys.v1;
+    const key = pair ? { key: { ...pair, wireKey, stored: !previous ? null : wireKey === keys.v1 ? 'v1' as const : wireKey === keys.v2 ? 'v2' as const : null } } : {};
     // A new command fixes its canonical input before any approval is asked: the subject and the intent bind the same digest, and an input
     // the catalog refuses never opens a request. A recorded command keeps the digest its intent pinned (a terminal record replays as is).
     let inputDigest: string;
@@ -206,18 +233,22 @@ export class EffectApplication {
     }
     // The approval gate: a pending approval ends the submission here (or before the effect, see `settle`); nothing is sent.
     const gate = async (decided: Decision, record: EffectRecord | null) => {
-      const admission = await this.approvals.admit(descriptor, decided, command, verified.principal, { record, targetBinding: current, inputDigest });
+      const admission = await this.approvals.admit(descriptor, decided, command, verified.principal, { record, targetBinding: current, inputDigest, ...key });
       if (admission && 'pending' in admission) throw new PendingSignal(this.pending(command, admission.pending));
       return admission?.approval;
     };
     await gate(decision, previous);
-    const settle = async (record: EffectRecord) => { await gate(await policy(), record); await assertSessionActive(verified.session, this.sessions, this.clock); };
-    if (previous) return this.resume(previous, target, settle, current);
-    if (action === 'compensate') {
+    const revalidate = async () => { if (keyed) await this.options.installation?.revalidate?.(); };
+    const settle = async (record: EffectRecord) => { await gate(await policy(), record); await revalidate(); await assertSessionActive(verified.session, this.sessions, this.clock); };
+    if (action === 'compensate' && (!previous || isEffectOpen(previous.state))) {
       const original = await this.store.loadEffect(command.scopeId, command.compensates!);
       if (!original) throw new EffectError('EFFECT_NOT_COMPENSABLE');
       assertCompensation(original, command);
+      // The reverse operation has its own descriptor. Rebind the original's stored descriptor to this endpoint
+      // before observing, looking up or writing, including for open compensations claimed by older versions.
+      if (original.intent.targetBinding !== digest(encodeEffectBinding(original.intent.descriptor, identity)) || !namespaced(original)) throw new EffectError('EFFECT_TARGET_CHANGED');
     }
+    if (previous) return this.resume(previous, target, settle, current);
     if (descriptor.precondition === 'record-version') {
       if (command.expectedVersion === null) throw new EffectError('EFFECT_INVALID');
       // A stale decision is refused before any intent: the target changed since the caller read it.
@@ -229,10 +260,13 @@ export class EffectApplication {
     // measured at the claim, after the target observation, so an allow that expired meanwhile claims nothing and sends nothing. The
     // claim carries the approval it consumed; every later pass of this command verifies that record, not a window.
     const approval = await gate(await policy(), null);
+    await revalidate();
     const intent = effectIntentSchema.parse({ schemaVersion: 1, command, descriptor, actor: verified.session.principalRef,
-      idempotencyKeyHash: scopedKeyHash(command), inputDigest, wireKey: effectWireKey(command), targetBinding: current,
+      idempotencyKeyHash: scopedKeyHash(command), inputDigest, wireKey, targetBinding: current,
       ...(approval ? { approval } : {}), producer: this.producer });
-    return this.apply(await this.store.claimEffect(intent), target, settle);
+    // The claim rule returns an existing exact intent: only a fresh claim applies; a stored winner takes the stored-state path.
+    const claimed = await this.store.claimEffect(intent);
+    return claimed.state === 'claimed' ? this.apply(claimed, target, settle) : this.resume(claimed, target, settle, current);
   }
 
   /** Crash/replay settlement from target evidence: applied → settle; absent → the idempotent write is (re)sent; the target cannot tell →
@@ -245,7 +279,8 @@ export class EffectApplication {
     if (!record.intent.wireKey || record.intent.targetBinding !== current) throw new EffectError('EFFECT_TARGET_CHANGED');
     const found = await this.lookup(target, record);
     if (found?.status === 'applied') return this.result(await this.save(record, settleEffect(record, this.evidence(found.version))));
-    if (!found) {
+    // Only an explicit absence reaches the ordinary send with the recorded key; anything else (null, malformed) stays unknown.
+    if (found?.status !== 'absent') {
       if (record.state !== 'unknown') await this.save(record, markEffectUnknown(record));
       throw new EffectError('EFFECT_OUTCOME_UNKNOWN');
     }

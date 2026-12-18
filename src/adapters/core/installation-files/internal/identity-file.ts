@@ -25,7 +25,9 @@ async function maskedDirectory(directory: string): Promise<boolean> {
 }
 class IdentityFileError extends CodedError { constructor(readonly reason: Failure) { super(reason); } }
 /** `prepare` runs under the writer lock before the record directory is created, so its refusal leaves no retained (lost-looking) directory. */
-interface IdentityCodec<T, P = undefined> { parse(value: unknown): T; prepare?(): Promise<P>; create(prepared: P | undefined): T | Promise<T>; error(reason: Failure): Error; isError?(error: unknown): boolean }
+/** `beforePublish` runs in a fresh record directory before the record is written: its failure publishes no record (KC-R4 unproven flag). */
+interface IdentityCodec<T, P = undefined> { parse(value: unknown): T; prepare?(): Promise<P>; create(prepared: P | undefined): T | Promise<T>; error(reason: Failure): Error; isError?(error: unknown): boolean;
+  beforePublish?(directory: string): Promise<void> }
 export const IDENTITY_FIRST_COPY = 'identity.pre-v3.json';
 interface IdentityPreimage<T> { readonly record: T; readonly bytes: Buffer }
 interface IdentityEdit<T> {
@@ -185,6 +187,7 @@ export class IdentityFile<T, P = undefined> {
         await inspectProductDirectory(layout, resource);
         const path = join(directory, 'identity.json');
         if (fresh) {
+          await this.codec.beforePublish?.(directory);
           const record = await this.codec.create(prepared);
           await writeJsonAtomic(path, record);
           return record;

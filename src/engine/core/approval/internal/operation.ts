@@ -11,10 +11,11 @@ import { CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION } from './config-change.js';
 import { RUN_CREATE_SUBJECT_PROTOCOL_VERSION } from './run-create.js';
 
 type OperationSubject = Extract<ApprovalSubject, { kind: 'operation' }>;
-/** The action an operation approval authorizes (C12 G1): this scope, this requester and exactly this command — operation id@version, target
- * record, canonical input digest, descriptor + endpoint binding, expected version and compensation reference. */
-export const operationApprovalActionDigest = (scopeId: string, subject: OperationSubject, requester: ApprovalActor) =>
-  sha256(encodeCommandProjection('operation-approval:1', { scopeId, subject, requester }));
+/** The action an operation approval authorizes (C12 G1): this scope, this requester and exactly this command — operation id@version, target record, canonical input
+ * digest, descriptor + endpoint binding, expected version and compensation reference. KC-R4 D2 (configured targets): also the installation, project and exact wire key. */
+export const operationApprovalActionDigest = (scopeId: string, subject: OperationSubject, requester: ApprovalActor, key?: EffectApprovalContext['key']) => sha256(key
+  ? encodeCommandProjection('operation-approval:2', { scopeId, subject, requester, installationId: key.installationId, projectId: key.projectId, wireKey: key.wireKey })
+  : encodeCommandProjection('operation-approval:1', { scopeId, subject, requester }));
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface OperationApprovalBrokerOptions {
   /** Pending request lifetime (`approvals.requestTtlMs`). */
@@ -44,37 +45,38 @@ export class OperationApprovalBroker implements EffectApprovalGate {
     if (descriptor.approval !== 'required' && decision === 'allow') return;
     const { record } = context;
     if (record && !isEffectOpen(record.state)) return;
-    if (record?.intent.approval) return { approval: this.consumed(record.intent.approval, command) };
+    if (record?.intent.approval) return { approval: this.consumed(record.intent.approval, command, context.key) };
     const requester: ApprovalActor = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
     const subject: OperationSubject = { kind: 'operation', operation: command.operation, target: command.target, commandId: command.commandId,
       inputDigest: context.inputDigest, targetBinding: context.targetBinding, expectedVersion: command.expectedVersion, compensates: command.compensates ?? null };
-    const actionDigest = operationApprovalActionDigest(command.scopeId, subject, requester);
+    const actionDigest = operationApprovalActionDigest(command.scopeId, subject, requester, context.key);
     const now = this.clock.sample().wallMs;
     const found = this.store.findOperation(command.scopeId, actionDigest);
-    if (!found) return { pending: this.pending(await this.open(descriptor, command, subject, requester, actionDigest, now)) };
+    if (!found) return { pending: this.pending(await this.open(descriptor, command, subject, requester, actionDigest, now, context.key)) };
     const current = expireDue(this.store, this.integrity, verifyApproval(found, this.integrity), now);
     if (current.status === 'pending') return { pending: this.pending(current) };
     admitDecided(current, { now, window: descriptor.admitWithinMs ?? this.options.defaultAdmitWithinMs });
     return { approval: { approvalId: current.request.approvalId, actionDigest } };
   }
 
-  /** The approval an intent already consumed: still the sealed `allow` of exactly this command, or a typed refusal. */
-  private consumed(reference: EffectIntentApproval, command: EffectCommand): EffectIntentApproval {
+  /** The approval an intent already consumed: still the sealed `allow` of exactly this command, or a typed refusal (a stored v2 key also recomputes D2; v1 keeps D1). */
+  private consumed(reference: EffectIntentApproval, command: EffectCommand, key: EffectApprovalContext['key']): EffectIntentApproval {
     const loaded = this.store.load(command.scopeId, reference.approvalId);
     if (!loaded) throw new ApprovalError('APPROVAL_MISSING');
     const record = verifyApproval(loaded, this.integrity), subject = approvalSubject(record.request);
     if (record.status !== 'decided' || record.decision?.decision !== 'allow' || record.request.actionDigest !== reference.actionDigest
-      || subject.kind !== 'operation' || subject.commandId !== command.commandId || record.decision.requestDigest !== approvalRequestDigest(record.request)) {
+      || subject.kind !== 'operation' || subject.commandId !== command.commandId || record.decision.requestDigest !== approvalRequestDigest(record.request)
+      || (key?.stored === 'v2' && reference.actionDigest !== operationApprovalActionDigest(command.scopeId, subject, record.request.requester, key))) {
       throw new ApprovalError('APPROVAL_CONFLICT');
     }
     return reference;
   }
 
-  private async open(descriptor: OperationDescriptor, command: EffectCommand, subject: OperationSubject, requester: ApprovalActor, actionDigest: string, now: number): Promise<ApprovalRecord> {
+  private async open(descriptor: OperationDescriptor, command: EffectCommand, subject: OperationSubject, requester: ApprovalActor, actionDigest: string, now: number, key: EffectApprovalContext['key']): Promise<ApprovalRecord> {
     let policy: Policy;
     try { policy = await this.policy.load(); } catch { throw new ApprovalError('APPROVAL_INVALID'); }
     const scopeId = command.scopeId;
-    const binding = `${subject.operation.id}@${subject.operation.version} · ${subject.target.kind}/${subject.target.id} · ${subject.inputDigest.slice(0, 12)}`.slice(0, 2048);
+    const binding = `${subject.operation.id}@${subject.operation.version} · ${subject.target.kind}/${subject.target.id} · ${subject.inputDigest.slice(0, 12)}${key ? ` · ${key.installationId.slice(0, 8)}/${key.projectId.slice(0, 8)}` : ''}`.slice(0, 2048); // KC-R4: installation/project hint (informational)
     let described: string | null = null;
     try { described = await this.options.describe?.(command, 2048 - binding.length - 1) ?? null; } catch { /* the card shows the binding line only */ }
     // APPROVAL-SURFACE §B: the binding line (operation · target · digest) comes first, so no description can push it off a card.

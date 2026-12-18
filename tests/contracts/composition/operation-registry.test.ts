@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { operationsConfigSchema, registerOperationAdapterModule, registerSecretGrantStore, httpConditionalAdapterModule } from '#adapters/index.js';
 import { composeCore } from '#composition/core/root/index.js';
 import { AdapterRegistry, EffectTargetError, type EffectTarget, type EffectApplyRequest, type AdapterModuleRegistration } from '#engine/index.js';
@@ -56,7 +56,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(issues({ catalog: [], targets: [{ adapter: 'test.memory-record', options: { kind: 'x', extra: 1 } }] })).toEqual(['OPERATION_TARGET_OPTIONS_INVALID']);
   expect(issues({ catalog: [], targets: [{ adapter: 'test.memory-record', options: { kind: 'x' } }, { adapter: 'test.memory-record', options: { kind: 'x' } }] })).toEqual(['OPERATION_TARGET_DUPLICATE']);
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') }, operations: config }));
-  const opened = await openConfiguredAttemptStore(project, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, options); await publishConfiguredIdentities(project, options); // KC-R4: an initialized installation opened.store.close();
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'registry', restrictions: [], grants: [
     { id: 'ops', effect: 'allow', actions: ['execute'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'operation', ids: 'all' } }] }), { mode: 0o600 });
   const command = { schemaVersion: 1 as const, commandId: 'c1', scopeId: 's', operation: { id: 'post-memo', version: 1 }, target: { kind: 'memo', id: 'M-1' },

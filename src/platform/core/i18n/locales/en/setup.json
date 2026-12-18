@@ -7,6 +7,7 @@
   "cli.identity.basis.macos-plain": "Basis: plain-project exception on macOS.",
   "cli.identity.attachmentsUnreconciled": "Attachment records were not reconciled. Run deckent terminal attach --relocate to reconcile them.",
   "cli.identity.resolved": "{choice}\nPrevious installationId: {previous}\nCurrent installationId: {current}",
+  "cli.identity.catalog": "Keep is only for replacing the original installation; a parallel installation needs a new ID. Reconcile outstanding external writes on the original first. Approvals decided before this change do not admit new external operations: they need a fresh decision.",
   "cli.init.previewOnly": "Preview only: package/image trust and availability remain unverified; nothing was installed.",
   "cli.init.evidenceOnly": "Read-only observations: package bytes and local image availability measured; no operator approval, publisher verification or installation.",
   "cli.init.applied": "Installation result (explicit local trust; publisher verification remains unavailable):",

@@ -1358,3 +1358,41 @@ Rollback checks the delivered permissions and restores the original ones, includ
 evidence of the original permissions, it refuses rollback of a deletion or mode change even when the original
 content and Git mode already match. A legacy lock directory blocks both delivery and rollback with
 `PATCH_WORKING_TREE_LEGACY_LOCK` before pending writes are settled. A refusal records no rollback success event.
+
+## External effect keys (beta.2.3)
+
+Moved from ARCHITECTURE.md (2026-12-18, line budget); the effect section there keeps a pointer to this section, and the restore
+section none (the KC-R4 restore guard is below).
+
+HTTP 202 acknowledges a queued request. Even with an ETag, it follows the uncertain-outcome path. Only an
+`applied` record for the wire key proves completion. A pending key must remain visible to lookup because 404
+declares absence and permits resubmission with the same key. An unsupported rejection reply leaves the effect open.
+The unified catalog rejects a missing compensation with `OPERATION_COMPENSATION_UNKNOWN` and an existing
+compensation on a different target kind with `OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`. Before target access, a new or open
+compensation must reproduce the original binding using the stored original descriptor and the current endpoint
+identity. A missing or mismatched binding stops it with `EFFECT_TARGET_CHANGED`. The compensation retains its own
+descriptor, approval and binding.
+
+**KC-R4 installation-scoped effect keys (beta.2.3, KC-R4-DESIGN rev. 2).** A first claim through the configured resolver
+(`EffectTargets.requiresInstallationKey`, set by the adapter registry) stores `effect-key:2` = SHA-256 over the NUL-joined
+installation ID, project ID and the v1 fields; the input never enters the key. The pair comes from the scoped context that
+supplies the ledger, policy and principal (`firstUse: 'require'`, no identity creation on a configured write) and is
+revalidated before the claim and before the external write. An open record is addressed only by its stored key: the frozen
+v1 derivation or v2 for the current pair, otherwise `EFFECT_TARGET_CHANGED`; only an explicit `absent` lookup permits the
+ordinary resend. The operation approval broker binds configured requests with D2 = `operation-approval:2` over the
+subject, requester, pair and exact wire key, so an allow decided under another pair (or an unused pre-upgrade D1 allow)
+admits nothing; a consumed v1 pin keeps D1. A plain project's catalog eligibility is a private guard
+(`catalog-project.v1.json`, `{projectId: P | null}`) under the installation identity directory, pinned by a verified fresh
+installation or enrolled once on the first policy-permitted write of an unflagged pre-upgrade pair. A project identity
+published elsewhere carries `catalog-unproven.v1.json`, never eligible; a missing project under a positive guard is never re-created.
+A committed `deckent init` replay (either init path, with or without a ledger of its own) only reads the installation identity
+(KC-R7/R8): a missing one stops with `INSTALLATION_IDENTITY_UNAVAILABLE` and the recovery text, and nothing re-creates it.
+When that replay bound no project (its ledger predates the installation), the project identity is only read as well (KC-R9): a
+lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-created. Such an installation publishes both
+identities before its commit (KC-R10; the project one incidental and flagged unproven, no guard), so an interrupted run resumes
+with the same command and keeps the identity it already published.
+
+**KC-R4 project guard at restore.** Under ledger custody, before staging, restore compares the authenticated set's project
+identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a
+quarantined target or a positive archived guard without its project refuse; a set without the project stages a null guard (data
+recovery only), an unflagged complete legacy set stages its project's guard.

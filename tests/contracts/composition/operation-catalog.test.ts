@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { main as cli } from '#surfaces/core/cli/index.js';
 import { operationsConfigSchema, registerOperationAdapterModule, registerProviderConfig, HOST_SHELL_RUN_OPERATION, WORKSPACE_FILE_WRITE_OPERATION } from '#adapters/index.js';
 import { composeCore } from '#composition/core/root/index.js';
@@ -43,6 +43,8 @@ const optionsSchema = z.object({ kind: z.string().min(1) }).strict();
 const module: AdapterModuleRegistration = { manifest, factories: { 'test.memory-record': { optionsSchema,
   create: (options: unknown) => { const t = new MemoryRecordTarget(optionsSchema.parse(options).kind); targets.set(t.kind, t); return t; } } } };
 const target = { adapter: 'test.memory-record', options: { kind: 'memo' } };
+const original = descriptor('send', 'memo', { compensation: { id: 'undo', version: 1 } });
+const mismatched = { catalog: [original, descriptor('undo', 'other')], targets: [target, { ...target, options: { kind: 'other' } }] };
 const issues = (value: unknown) => { const r = operationsConfigSchema.safeParse(value); return r.success ? [] : r.error.issues.map(i => i.message); };
 // One process-wide registry per test file: the module registers before composing Core seals it.
 registerOperationAdapterModule(module);
@@ -54,7 +56,7 @@ async function project(operations: unknown, open = true) {
   const options = { env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') } };
   await writeFile(join(dir, '.deckent/config.json'), JSON.stringify({ layout: { root: join(root, 'data') }, operations }));
   if (!open) return { dir, root, options };
-  const opened = await openConfiguredAttemptStore(dir, options); opened.store.close();
+  const opened = await openConfiguredAttemptStore(dir, options); await publishConfiguredIdentities(dir, options); // KC-R4: an initialized installation opened.store.close();
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'catalog', restrictions: [], grants: [
     { id: 'ops', effect: 'allow', actions: ['execute', 'compensate'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'operation', ids: 'all' } }] }), { mode: 0o600 });
   return { dir, root, options };
@@ -92,6 +94,20 @@ it.skipIf(process.platform === 'win32')('requires POSIX private policy custody: 
   const p = await project({ catalog: [descriptor('test.post', 'memo', { inputMaxBytes: 1 })], targets: [target] }, false);
   const before = allWrites.length;
   await expect(executeConfiguredOperation(p.dir, command('x', { id: 'test.post', version: 1 }), p.options)).rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'operations', reason: 'OPERATIONS_INVALID' }] });
+  // An existing installation can contain both definitions and both targets. Keep the specific refusal through config loading.
+  const old = await project(mismatched, false);
+  const send = command('send', { id: 'send', version: 1 });
+  await expect.soft(executeConfiguredOperation(old.dir, send, old.options)).rejects.toMatchObject({
+    code: 'CONFIG_VALIDATION', issues: [{ path: 'operations', reason: 'OPERATION_COMPENSATION_TARGET_KIND_MISMATCH' }] });
+  const input = join(old.root, 'send.json'); await writeFile(input, JSON.stringify(send));
+  for (const [lang, reason] of [['en', 'existing compensation definition because its target kind differs'],
+    ['tr', 'mevcut telafi tanımını hedef türü farklı olduğu için reddetti']] as const) {
+    const stderr: string[] = [];
+    const exit = await cli(['operation', 'execute', '--input', input, '--lang', lang], { root: old.dir, env: old.options.env,
+      initialize: registerProviderConfig, executeOperation: executeConfiguredOperation, stderr: { write: (text: string) => { stderr.push(text); return true; } } });
+    expect(exit).not.toBe(0);
+    expect.soft(stderr.join('')).toContain(reason);
+  }
   expect(allWrites).toHaveLength(before);
 });
 
@@ -152,6 +168,9 @@ it('unifies with provenance from the registry\'s own admission record: root modu
   // A module operation whose compensation is nowhere in the unified catalog is refused (config compensations were checked by config already).
   const dangling = AdapterRegistry.create([core('core.x', 'cx', [descriptor('cx.do', 'k', { compensation: { id: 'cx.undo', version: 1 } })])]);
   expect(() => unifyOperationCatalog(dangling.operations(), [], [], [])).toThrow(expect.objectContaining({ code: 'OPERATION_COMPENSATION_UNKNOWN', subject: 'cx.do@1' }));
+  // A compensation must be reachable on the original target kind, even when both kinds are configured.
+  expect(issues(mismatched)).toEqual(['OPERATION_COMPENSATION_TARGET_KIND_MISMATCH']);
+  expect(issues({ catalog: [original, descriptor('undo', 'memo')], targets: [target] })).toEqual([]);
   // The unified catalog resolves every source through one port; unknown refs are null.
   const catalog = registry.catalog([descriptor('mine', 'memo')], ['memo']);
   expect(catalog.entries().map(entry => `${entry.provenance.source}:${entry.descriptor.operation.id}`)).toEqual(['core:host.shell.run', 'core:corens.op', 'module:test.post', 'module:test.cancel', 'config:mine']);

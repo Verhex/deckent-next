@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { composeCore } from '#composition/core/root/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { cliChildEnv } from '../support/child-env.js';
 
 // ENTERPRISE-EXT-1 acceptance (owner K7 = A): tests/fixtures/overlay-package is a non-Core package that imports only `deckent/extensions`
@@ -44,7 +44,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session and a b
   const configPath = join(project, '.deckent/config.json'), layout = { root: join(root, 'data') };
   await writeFile(configPath, JSON.stringify({ layout }));
   composeCore();
-  const opened = await openConfiguredAttemptStore(project, { env }); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation opened.store.close();
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'overlay', restrictions: [], grants: [
     { id: 'ops', effect: 'allow', actions: ['execute'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'operation', ids: 'all' } }] }), { mode: 0o600 });
   // The installation selects the module's adapter by registry id; the operation itself comes from the module's manifest, not from config.

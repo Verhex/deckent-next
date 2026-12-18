@@ -95,7 +95,8 @@ export class AdapterRegistry {
       const target = adapter.factory.create(options.value);
       targets.set(target.kind, target);
     }
-    return { resolve: kind => targets.get(kind) ?? null };
+    // KC-R4: configured catalog targets key new effects by installation + project; the adapter cannot opt out.
+    return { resolve: kind => targets.get(kind) ?? null, requiresInstallationKey: true };
   }
   /** Admission keeps registry-owned state only: the manifest is the validated (deep-frozen) parse, never the registrant's object, and
    * each factory is a frozen snapshot of its `optionsSchema` and `create` taken now, so reassigning the registrant's fields after

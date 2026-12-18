@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -51,6 +51,43 @@ it.skipIf(unsupported || userInfo().uid === 0)('resumes a real pending publicati
     await expect(marked(marker, () => applyInstallation(g.project, g.profile, choices))).rejects.toThrow('SIMULATED_CRASH');
     await writeFile(proposal.preview.paths.config, `${JSON.stringify(immutableJsonObjectSchema.parse(validateConfig(versionedConfig(g.profile.configuration)).config))}\n`, { mode: 0o600 });
     await expect(marked(defaultMarker, () => resumeInstallation(g.project, choices))).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+    // KC-R5 P1: the policy reached disk before the crash, yet this is still the fresh transaction (its journal recorded the absent ledger). A
+    // binding that cannot be written is an explicit refusal with the journal pending; the resume binds the project before commit; a committed
+    // replay whose project folder is lost refuses and creates no new project.
+    const identityDir = join(g.data, 'installation-identity'), guardPath = join(identityDir, 'catalog-project.v1.json'), projectDir = join(g.project, '.deckent/project-identity');
+    const loadOrCreate = adapters.FileInstallationIdentityStore.prototype.loadOrCreate;
+    const locked = vi.spyOn(adapters.FileInstallationIdentityStore.prototype, 'loadOrCreate')
+      .mockImplementationOnce(async function (this: adapters.FileInstallationIdentityStore) { const value = await loadOrCreate.call(this); await chmod(identityDir, 0o500); return value; });
+    const outcome = () => resumeInstallation(g.project, choices).then(result => result.status, (error: { code?: string }) => error.code);
+    const journal = async () => JSON.parse(await readFile(join(g.project, '.deckent/installation/journal.json'), 'utf8')).phase;
+    const refused = await outcome(); locked.mockRestore(); await chmod(identityDir, 0o700);
+    expect.soft({ refused, journal: await journal() }).toEqual({ refused: 'PROJECT_IDENTITY_UNAVAILABLE', journal: 'pending' });
+    expect.soft(await outcome()).toBe('installed');
+    const projectId = JSON.parse(await readFile(join(projectDir, 'identity.json'), 'utf8')).projectId;
+    expect.soft({ guard: await readFile(guardPath, 'utf8').then(JSON.parse, () => null), flag: await readFile(join(projectDir, 'catalog-unproven.v1.json')).then(() => true, () => false) })
+      .toEqual({ guard: { schemaVersion: 1, projectId }, flag: false });
+    await rename(projectDir, `${projectDir}.lost`);
+    expect.soft({ lost: await outcome(), created: await readdir(projectDir).then(() => 'present', () => 'absent') }).toEqual({ lost: 'PROJECT_IDENTITY_UNAVAILABLE', created: 'absent' });
+    await rm(projectDir, { recursive: true, force: true }); await rename(`${projectDir}.lost`, projectDir);
+    expect(await outcome()).toBe('replayed');
+    // KC-R7 (Astra R6): an unguarded project with a valid or corrupt unproven flag is no pre-R4 pair, and a lost installation identity directory
+    // is only read on the replay: both refuse typed and create nothing; with the guard and the directory back the replay passes.
+    const guardBytes = await readFile(guardPath), flagPath = join(projectDir, 'catalog-unproven.v1.json'); await rm(guardPath);
+    const flagged = [];
+    for (const bytes of ['{"schemaVersion":1}\n', '{corrupt']) {
+      await writeFile(flagPath, bytes, { mode: 0o600 });
+      flagged.push({ replay: await outcome(), kept: await readFile(flagPath, 'utf8') === bytes, guard: await readFile(guardPath).then(() => 'present', () => 'absent') }); await rm(flagPath);
+    }
+    await writeFile(guardPath, guardBytes, { mode: 0o600 }); await rename(identityDir, `${identityDir}.lost`);
+    // KC-R7b: the missing directory names the complete-set restore; an unreadable one keeps the access text.
+    const text = () => resumeInstallation(g.project, choices).then(result => result.status, (error: { code?: string; message?: string }) =>
+      `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message?.includes('Check access') ? 'access' : error.message}`);
+    const lostIdentity = { replay: await text(), created: await readdir(identityDir).then(() => 'present', () => 'absent') };
+    await rm(identityDir, { recursive: true, force: true }); await rename(`${identityDir}.lost`, identityDir);
+    await chmod(identityDir, 0o000); const unreadable = await text(); await chmod(identityDir, 0o700);
+    expect.soft({ flagged, lostIdentity, unreadable }).toEqual({ flagged: Array(2).fill({ replay: 'PROJECT_IDENTITY_UNAVAILABLE', kept: true, guard: 'absent' }),
+      lostIdentity: { replay: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', created: 'absent' }, unreadable: 'INSTALLATION_IDENTITY_UNAVAILABLE|access' });
+    expect(await outcome()).toBe('replayed');
   } finally { vi.restoreAllMocks(); vi.unstubAllEnvs(); }
 // Two real installation passes plus a compiled CLI resume: measured 27-31 s on the WSL host (2026-09-25/26); with the absent-file case 73 s (2026-11-29).
 }, 90_000);

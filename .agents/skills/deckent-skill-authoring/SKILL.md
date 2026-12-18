@@ -1,6 +1,6 @@
 ---
 name: deckent-skill-authoring
-description: Write or edit deckent agent instructions - a SKILL.md, its agents/openai.yaml, a rule file under .claude/.codex/.cursor rules, or a doc an agent reaches by a pointer. Covers trigger-first descriptions, user- vs model-invocation, pruning and router upkeep.
+description: Edit agent skills, openai.yaml, routing rules or linked instructions. Maintain triggers, invocation and mirrors.
 ---
 
 # deckent skill authoring

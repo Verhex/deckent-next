@@ -69,7 +69,7 @@ it('PROOF: a new model added only as data (catalog row + role row + activation) 
   expect(task.assignment).toEqual({ schemaVersion: 2, workClass: 'feature', workClassRevision: 'work-classes-2026-12-06', candidatePolicy: { id: 'standard', version: 3 },
     candidateIndex: 4, channelId: CHANNEL, modelId: id, catalogRevision: packaged.revision, modelRevision: 7, activationRevision: 5,
     effort: { level: null, source: 'cli-default' },
-    selector: { roleRevision: JSON.stringify(['model-roles-2026-12-12', 'acme-roles-1']), expanded: 1, position: 0, expansionDigest },
+    selector: { roleRevision: JSON.stringify(['model-roles-2026-12-18', 'acme-roles-1']), expanded: 1, position: 0, expansionDigest },
     skipped: [{ index: 0, channelId: CHANNEL, modelId: 'claude-opus-5-5', reason: 'WORKER_MODEL_NOT_ACTIVE' },
       { index: 1, channelId: 'codex-cli-subscription', modelId: 'gpt-6.2-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },
       { index: 2, channelId: 'codex-cli-subscription', modelId: 'gpt-6.1-sol', reason: 'WORKER_CHANNEL_NOT_ACTIVE' },

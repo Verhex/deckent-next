@@ -3125,7 +3125,8 @@
         "src/engine/core/runtime",
         "src/composition/core/root",
         "src/platform/core/redaction",
-        "src/platform/core/i18n"
+        "src/platform/core/i18n",
+        "src/platform/core/errors"
       ],
       "plan": "EXECUTION"
     },
@@ -5944,7 +5945,7 @@
       "domain": 12400,
       "capabilities": 25000,
       "engine": 60000,
-      "adapters": 48000,
+      "adapters": 48400,
       "surfaces": 45000,
       "composition": 18000
     },

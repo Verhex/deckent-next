@@ -5,13 +5,18 @@ import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
-import { resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
+import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
 // selects the encrypted secret store through `deckent init policy --apply`; an existing installation, a replay or a config that already names a store is
 // left as it is, and native Windows keeps the environment store until the OS keyring backend.
 const roots: string[] = [], cli = resolve('dist/composition/core/cli/internal/entry.js');
 const SEALED = 'core.secret-store.encrypted-file@1';
+// KC-R11: the CLI process kills itself (a real process loss) right before it creates the identity directory named by KC_R11_KILL_AT.
+const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const mkdir = fs.promises.mkdir; fs.promises.mkdir = async function (path, ...rest) {
+  if (String(path).endsWith('/' + process.env.KC_R11_KILL_AT)) process.kill(process.pid, 'SIGKILL'); return mkdir.call(this, path, ...rest); };
+syncBuiltinESMExports();`)}`;
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 async function fixture() {
@@ -19,12 +24,13 @@ async function fixture() {
   const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '' };
   const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
-  async function run(args: string[]) {
+  async function run(args: string[], killAt?: string) {
     const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');
     await writeFile(stdin, '');
     const handles = await Promise.all([open(stdin, 'r'), open(output, 'w'), open(error, 'w')]);
     try {
-      const child = spawn(process.execPath, [cli, ...args], { cwd: project, env, stdio: handles.map(handle => handle.fd) });
+      const child = spawn(process.execPath, [...(killAt ? ['--import', KILL_AT] : []), cli, ...args], { cwd: project, env: { ...env, ...(killAt ? { KC_R11_KILL_AT: killAt } : {}) },
+        stdio: handles.map(handle => handle.fd) });
       const code = await new Promise<number | null>((accept, reject) => {
         const timer = setTimeout(() => { child.kill(); reject(new Error('SECRET_DEFAULT_PROCESS_TIMEOUT')); }, 20_000);
         child.once('error', failure => { clearTimeout(timer); reject(failure); });
@@ -56,7 +62,22 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   // The installation directory the switch created is owner-only, so the selected store is usable right away (not refused as not private).
   expect(doctor.stdout).toContain(`Secret store: ${SEALED} (ready)`);
   expect(doctor.stdout).toContain('other programs running as your user can');
-}, 60_000);
+  // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
+  // identity, stays pending; the same command resumes it with the fresh steps of an uninterrupted run: the encrypted default and, with no
+  // installation identity yet, the registration attempt (off a terminal it needs the witness).
+  const resumed = async (killAt: string, ledger: boolean) => {
+    const r = await fixture(), init = ['init', 'policy', '--scope', 'installation', '--apply', '--json'];
+    if (ledger) {
+      const path = productResourcePath(resolveProductLayout({ projectRoot: r.project }), 'ledger');
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, '', { mode: 0o600 });
+    }
+    const killed = await r.run(init, killAt), resume = await r.run(init), result = JSON.parse(resume.stdout || '{}') as { status?: string; secretStore?: { status: string }; registration?: { status: string } };
+    return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status, store: (await r.globalConfig()).secrets?.store };
+  };
+  const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED };
+  expect.soft({ ledgerFirst: await resumed('installation-identity', true), ledgerSecond: await resumed('project-identity', true), first: await resumed('installation-identity', false) })
+    .toMatchObject({ ledgerFirst: { ...done, registration: 'witness-required' }, ledgerSecond: done, first: { ...done, registration: 'witness-required' } });
+}, 180_000);
 
 it.skipIf(process.platform !== 'linux')('a store the installation config already names is kept; an existing installation is never switched', async () => {
   const f = await fixture();

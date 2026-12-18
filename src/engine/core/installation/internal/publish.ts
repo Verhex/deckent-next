@@ -20,6 +20,8 @@ export interface InstallationPublishTarget {
   verify(target: InstallationPublishTarget, transactionId: string): Promise<void>;
   revalidateEvidence(): Promise<InstallationEvidencePreview>;
   now(): number;
+  /** KC-R5: binds (pending, before commit) or verifies (committed replay) the installation's project from this transaction's record; throws to refuse. */
+  bindProject?(record: NonNullable<BootstrapObservation['record']>, replayed: boolean): Promise<void>;
 }
 export class InstallationPublicationError extends CodedError {
   constructor(override readonly code: 'INSTALLATION_PUBLICATION_INVALID' | 'INSTALLATION_PUBLICATION_CONFLICT'
@@ -93,6 +95,7 @@ export class InstallationPublicationApplication {
     if (observed.record.phase === 'committed') {
       for (const target of targets) await this.ports.verify(target, consent.id);
       await this.assertEvidence(evidence);
+      await this.ports.bindProject?.(observed.record, true);
       return this.result(prepared, evidence, consent.id, 'replayed');
     }
     for (const target of targets) {
@@ -105,6 +108,7 @@ export class InstallationPublicationApplication {
     }
     for (const target of targets) await this.ports.verify(target, consent.id);
     await this.assertEvidence(evidence);
+    await this.ports.bindProject?.(observed.record!, false); // committed means the project binding is durable
     const { checksum: ignored, ...current } = observed.record!; void ignored;
     await this.ports.journal.write(observed, { ...current, phase: 'committed', blockers: [], updatedAtMs: Math.max(current.updatedAtMs, timestamp(this.ports.now())) });
     return this.result(prepared, evidence, consent.id, 'installed');

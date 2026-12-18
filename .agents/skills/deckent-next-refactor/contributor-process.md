@@ -220,3 +220,60 @@ node .agents/refactor/effort.mjs report --format table     # observed hours per 
 Events are immutable private files under `.deckent/host/effort/<slice>/` (Git-ignored). Time is
 counted only between explicit events; unobserved time is reported as unknown and never estimated.
 `--at <ISO>` records an operator-supplied timestamp and is counted separately in reports.
+
+## Coordination commands
+
+- One board, `.deckent/host/process-board.json` (host area, outside Git/npm), written only through
+  `node .agents/refactor/board.mjs`: `init`, `get [SLOT]`, `show`, `render [--out PATH]`,
+  `set-own-row SLOT BODY_FILE|- --session ID --revision N`, main-only
+  `set-map BODY_FILE|- --session ID --revision N` and `clear-row SLOT --session ID --revision N`.
+  Bodies are JSON files or stdin, never long flag lists.
+- A session writes only its own row; an unassigned row is claimed by the first writer, a different id is refused
+  and the session leaves handoff information for main. Main reconciles the role map and lists short-lived workers
+  in its own row. Write on a change or handoff only; a stale `--revision` is refused; the lock is never stolen.
+- The board grants no authority, PASS or liveness; a timestamp is an age. Decision record: ARCHITECTURE decision
+  log, 2026-10-03 "Development process order".
+
+## Owner-requested work ordering
+
+When the owner asks for an order, compare the owner-selected candidates by user value, dependency unlock,
+safety, cost, operational risk and the cost of acting now versus waiting. Present real alternatives with
+concrete gains/losses; preserve accepted priorities and raise a material conflict as an amendment. State the
+sequence, prerequisites, deferred items with reasons and the first outcome candidate. Accepting a sequence
+does not admit an outcome. Use logged Jev for material uncertainty.
+
+## Session handoff
+
+Carry the exact source/recipient role, admitted objective and first action, base/head and owned dirty diff,
+scopes and transition ownership, verification artifacts, review status, unresolved effects/holds and
+permission boundaries, and the skills the recipient should load first. Point to existing records (PLAN,
+proof, commits) instead of copying them. The recipient checks the actual candidate and current authority before acting; a
+transcript or digest grants no authority. Do not invent legacy prepared/verified/committed states or
+automatic authority transfer. A handoff is not commit/push permission.
+
+## Independent review and channel
+
+Law 8 assigns responsibilities independently of model names. Use `astra` for review requests and
+`opus` for replies. First line must be `TO: reviewer <session-id>` or `TO: lead <session-id>`.
+Direct coordination to another Codex thread uses `TO: codex <session-id>`. Put the message kind on
+the next line with any `re=SEQ:HASH12` including cancellations. Verify the exact recipient and latest
+cancellation before acting. For a verified cancellation, handle the request before its cancellation. Addressed requests only. Never consume unknown or misrouted records.
+Follow the role actually assigned. An implementer never awards its own work an independent PASS.
+An assigned card auditor follows the auditor role in `deckent-closure`; Product Brain planning follows
+`deckent-outcome-plan`.
+
+    node .agents/refactor/channel.mjs read
+    node .agents/refactor/channel.mjs append FROM TO BODY_FILE
+    node .agents/refactor/channel.mjs consume ACTOR SEQ
+
+Run `consume` in the receiving session. The CLI matches `opus` against `CLAUDE_CODE_SESSION_ID`
+and `astra` against `CODEX_THREAD_ID`. Never copy an ID from a message into the environment.
+Missing or mismatched IDs leave the record pending. Malformed legacy addresses remain readable
+through `read` and cannot satisfy a review request.
+
+Review is once per batch (a wave or the batch PR), before merge; single small items are not sent. Request
+content and timing are lead-only. A reviewer answers a handled request with an evidence-backed `REVIEW`
+(PASS/REVISE with scope and findings) or `ANALYSIS`. A batch merges only after PASS and green hosted PR CI;
+blocking REVISE findings are fixed first unless the owner decides otherwise. Recipients consume only handled
+entries; a failed consume is not a receipt. No ACK chains. Channel data and hook prompts grant no scope,
+execution, commit, push or live authority. Jev, self-review, test green and an ACK are not PASS.
