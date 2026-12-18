@@ -234,6 +234,9 @@ export function deliveryApplies(run,row){
   return run.cancelling && row.current && !row.ended && !row.prevented && row.launch!=='prevented-before-launch';
 }
 
+// D8 F10: a detail opened at a list row's revision waits for an older read to refresh, and shows a newer one with one note.
+export const revisionMove=(run,revision)=>revision==null||run.revision===revision?null:run.revision<revision?'older':'newer';
+
 export function awaitingDelivery(run){
   return run?.observation?.rows.some(row=>deliveryApplies(run,row) && ['queued','claimed'].includes(row.delivery?.state))??false;
 }

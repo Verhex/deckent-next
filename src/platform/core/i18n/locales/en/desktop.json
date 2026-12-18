@@ -192,7 +192,7 @@
   "desktop.list.moreCards": "Load more cards",
   "desktop.list.smaller": "Try a smaller page",
   "desktop.list.pageLimit": "This page exceeds the service limit. Reduce the page size or check the service settings.",
-  "desktop.list.changed": "The run revision changed. Refresh the list and open the run again.",
+  "desktop.list.changed": "Updated since you opened it: revision {from} → {to}.",
   "desktop.list.stale": "The service can no longer continue this list. Refresh from the first page.",
   "desktop.list.invalid": "This page is no longer available. Refresh from the first page.",
   "desktop.list.workers.unavailable": "Worker activity could not be checked. Some run states may be unknown.",

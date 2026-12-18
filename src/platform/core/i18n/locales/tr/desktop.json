@@ -192,7 +192,7 @@
   "desktop.list.moreCards": "Daha fazla kart yükle",
   "desktop.list.smaller": "Daha küçük sayfayla dene",
   "desktop.list.pageLimit": "Sayfa, servis sınırını aşıyor. Sayfayı küçültün veya servis ayarlarını kontrol edin.",
-  "desktop.list.changed": "Çalışmanın sürümü değişti. Listeyi yenileyip çalışmayı yeniden açın.",
+  "desktop.list.changed": "Açtığınızdan beri güncellendi: sürüm {from} → {to}.",
   "desktop.list.stale": "Servis bu listeyi kaldığı yerden sürdüremiyor. İlk sayfadan yenileyin.",
   "desktop.list.invalid": "Bu sayfa artık kullanılamıyor. İlk sayfadan yenileyin.",
   "desktop.list.workers.unavailable": "İşçi etkinliği kontrol edilemedi. Bazı çalışma durumları bilinmiyor olabilir.",

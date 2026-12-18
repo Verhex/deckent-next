@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -233,12 +233,12 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
   if(!run || run.phase==='unknown') return <>
     <Notice tone="u">{run?.limited?t('desktop.service.limit'):<>{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</>}</Notice>
     <Command t={t}>{'/run '+id}</Command></>;
-  if(revision!=null && run.revision!==revision) return <>
-    <Notice tone="b">{t('desktop.list.changed')}</Notice>
-    <Command t={t}>{'/run '+id}</Command></>;
+  const moved=revisionMove(run,revision);
+  if(moved==='older') return <p role="status">{t('desktop.list.pending')}</p>;
   const workers=state.workers?.filter(w=>w.run===id);
   const attempts=attemptsFor(run,state.inventory);
   return <>
+    {moved==='newer' && <Notice tone="b">{t('desktop.list.changed',{from:revision,to:run.revision})}</Notice>}
     {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
     <strong><bdi>{revision!=null && !run.tasks[0]?.title?.trim()?run.id:runName(run,t)}</bdi> ·&nbsp;{t(statusKey(run.phase))}</strong>
     {phase(run)!==run.phase && !['effect','cancelling'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}

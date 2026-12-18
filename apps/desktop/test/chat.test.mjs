@@ -58,7 +58,9 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
   assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
   // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
-  const {modelMissing,reasonCommand}=await import('../src/activity.js');
+  const {modelMissing,reasonCommand,revisionMove}=await import('../src/activity.js');
+  // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
+  assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);
   for(const failure of ['TERMINAL_CHAT_NOT_CONFIGURED','TERMINAL_CHAT_MODEL_NOT_DECLARED']){
     const refused=[{kind:'user',text:'hi'},{kind:'done',finish:'unknown',failure}];
     assert.equal(modelBand(refused,modelMissing),failure);
