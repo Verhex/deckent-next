@@ -233,12 +233,15 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PROJECT_IDENTITY_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['catalog'] ? t('error.PROJECT_IDENTITY_UNAVAILABLE.catalog', p, l)
     : p['binding'] === 'install' ? (p['reason'] === 'unproven' ? t('error.PROJECT_IDENTITY_UNAVAILABLE.install.unproven', p, l) : t('error.PROJECT_IDENTITY_UNAVAILABLE.install', p, l))
     : t('error.PROJECT_IDENTITY_UNAVAILABLE', p, l) }) },
+  // KC-R7b: a committed init replay whose installation identity is missing names the way back (complete set restore, or a new folder).
+  INSTALLATION_IDENTITY_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['state'] === 'missing'
+    ? t('error.INSTALLATION_IDENTITY_UNAVAILABLE.missing', p, l) : t('error.INSTALLATION_IDENTITY_UNAVAILABLE', p, l) }) },
 }, plainErrors('error.', {
   INSTALLATION_IDENTITY_RELOCATED: 'config', INSTALLATION_IDENTITY_RESOLUTION_INVALID: 'config', INSTALLATION_IDENTITY_INVALID: 'config',
   PROJECT_ATTACHMENT_NEWER_RECORD: 'config', PROJECT_ATTACHMENT_INVALID: 'config', PROJECT_ATTACHMENT_READ_LIMIT: 'config',
   PROJECT_ATTACHMENT_PERSON_MISMATCH: 'config', MODEL_USE_NOT_ACTIVE: 'config',
   MODEL_USE_BINDING_CHANGED: 'config', PROJECT_ATTACHMENT_REVOKED: 'config', PROJECT_ATTACHMENT_INCOMPLETE: 'config', PROJECT_ATTACHMENT_LIFECYCLE_BLOCKED: 'config',
-  INSTALLATION_IDENTITY_UNAVAILABLE: 'config', INSTALLATION_IDENTITY_MASKED: 'config', INSTALLATION_IDENTITY_LOCKED: 'config',
+  INSTALLATION_IDENTITY_MASKED: 'config', INSTALLATION_IDENTITY_LOCKED: 'config',
   INSTALLATION_IDENTITY_UNSUPPORTED: 'config', INSTALLATION_IDENTITY_SOURCE_INVALID: 'config', INSTALLATION_IDENTITY_MACHINE_BINDING_REQUIRED: 'config', INSTALLATION_IDENTITY_NEWER_BINDING: 'config',
   IDENTITY_PROFILE_INVALID: 'usage', IDENTITY_PROFILE_NAMESPACE_UNKNOWN: 'usage', IDENTITY_PROFILE_VERSION_UNKNOWN: 'usage', IDENTITY_PROFILE_UNKNOWN: 'usage',
   IDENTITY_PROFILE_SHADOW: 'usage', IDENTITY_PROFILE_DIGEST_MISMATCH: 'usage', IDENTITY_PREVIEW_INVALID: 'usage', IDENTITY_PREVIEW_SCOPE_DENIED: 'usage',

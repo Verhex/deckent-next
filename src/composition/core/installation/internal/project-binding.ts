@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { FileProjectIdentityStore, reserveCatalogProject, verifyCatalogProjectBinding } from '#adapters/index.js';
 import { ErrorRegistry, type BootstrapObservation, type ProductLayout } from '#platform/index.js';
 
@@ -16,11 +17,19 @@ export const createsFirstLedger = (record: JournalRecord) => record.resources.so
  * no guard) stays as before. Every unverifiable state fails with `PROJECT_IDENTITY_UNAVAILABLE` (binding: install). Any other transaction
  * keeps the caller's incidental project identity.
  */
-export function installationProjectBinding(projectRoot: string, layout: ProductLayout, installation: { loadOrCreate(): Promise<unknown> }, timeoutMs: number) {
+export function installationProjectBinding(projectRoot: string, layout: ProductLayout,
+  installation: { loadOrCreate(): Promise<unknown>; read(): Promise<{ readonly status: 'available' } | { readonly status: 'unavailable'; readonly reason: string }> }, timeoutMs: number) {
   const binding = { fresh: false, async bindProject(record: JournalRecord, replayed: boolean): Promise<void> {
     if (!createsFirstLedger(record)) return;
     binding.fresh = true;
-    await installation.loadOrCreate();
+    // KC-R7: a committed replay only reads the installation identity; a lost one stops typed and is never re-created here.
+    // KC-R7b: a missing identity (never created here) names the restore; an unreadable one keeps the access text.
+    if (replayed) {
+      const read = await installation.read();
+      if (read.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
+        read.reason === 'not-created' ? { params: { state: 'missing', root: resolve(projectRoot) } } : {});
+    }
+    else await installation.loadOrCreate();
     let reserved: string | null = null, state: Awaited<ReturnType<typeof verifyCatalogProjectBinding>>;
     try {
       if (!replayed) reserved = await reserveCatalogProject(layout, projectRoot, timeoutMs);

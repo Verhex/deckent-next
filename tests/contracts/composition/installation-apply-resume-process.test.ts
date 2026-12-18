@@ -70,6 +70,24 @@ it.skipIf(unsupported || userInfo().uid === 0)('resumes a real pending publicati
     expect.soft({ lost: await outcome(), created: await readdir(projectDir).then(() => 'present', () => 'absent') }).toEqual({ lost: 'PROJECT_IDENTITY_UNAVAILABLE', created: 'absent' });
     await rm(projectDir, { recursive: true, force: true }); await rename(`${projectDir}.lost`, projectDir);
     expect(await outcome()).toBe('replayed');
+    // KC-R7 (Astra R6): an unguarded project with a valid or corrupt unproven flag is no pre-R4 pair, and a lost installation identity directory
+    // is only read on the replay: both refuse typed and create nothing; with the guard and the directory back the replay passes.
+    const guardBytes = await readFile(guardPath), flagPath = join(projectDir, 'catalog-unproven.v1.json'); await rm(guardPath);
+    const flagged = [];
+    for (const bytes of ['{"schemaVersion":1}\n', '{corrupt']) {
+      await writeFile(flagPath, bytes, { mode: 0o600 });
+      flagged.push({ replay: await outcome(), kept: await readFile(flagPath, 'utf8') === bytes, guard: await readFile(guardPath).then(() => 'present', () => 'absent') }); await rm(flagPath);
+    }
+    await writeFile(guardPath, guardBytes, { mode: 0o600 }); await rename(identityDir, `${identityDir}.lost`);
+    // KC-R7b: the missing directory names the complete-set restore; an unreadable one keeps the access text.
+    const text = () => resumeInstallation(g.project, choices).then(result => result.status, (error: { code?: string; message?: string }) =>
+      `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message?.includes('Check access') ? 'access' : error.message}`);
+    const lostIdentity = { replay: await text(), created: await readdir(identityDir).then(() => 'present', () => 'absent') };
+    await rm(identityDir, { recursive: true, force: true }); await rename(`${identityDir}.lost`, identityDir);
+    await chmod(identityDir, 0o000); const unreadable = await text(); await chmod(identityDir, 0o700);
+    expect.soft({ flagged, lostIdentity, unreadable }).toEqual({ flagged: Array(2).fill({ replay: 'PROJECT_IDENTITY_UNAVAILABLE', kept: true, guard: 'absent' }),
+      lostIdentity: { replay: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', created: 'absent' }, unreadable: 'INSTALLATION_IDENTITY_UNAVAILABLE|access' });
+    expect(await outcome()).toBe('replayed');
   } finally { vi.restoreAllMocks(); vi.unstubAllEnvs(); }
 // Two real installation passes plus a compiled CLI resume: measured 27-31 s on the WSL host (2026-09-25/26); with the absent-file case 73 s (2026-11-29).
 }, 90_000);

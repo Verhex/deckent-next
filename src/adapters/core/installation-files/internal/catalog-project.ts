@@ -90,12 +90,13 @@ export async function reserveCatalogProject(layout: ProductLayout, projectRoot: 
     return (await readCatalogProjectGuard(layout))?.projectId === projectId ? projectId : null;
   }, lockTimeoutMs);
 }
-/** KC-R5, read-only: `bound` (guard, record and no flag agree), `legacy` (no guard, an existing project: a pre-R4 pair) or `unverifiable`. */
+/** KC-R5, read-only: `bound` (guard, record and no flag agree), `legacy` (no guard, an existing unflagged project: a pre-R4 pair; KC-R7: a
+ * valid or corrupt unproven flag is no such pair) or `unverifiable`. */
 export async function verifyCatalogProjectBinding(layout: ProductLayout, projectRoot: string): Promise<'bound' | 'legacy' | 'unverifiable'> {
   try {
     const guard = await readCatalogProjectGuard(layout), current = await readPrivateInstallationBytes(request(projectDirectory(projectRoot), 'identity.json'));
     const projectId = current ? parseProjectIdentityRecord(current) : null;
-    if (!guard) return projectId ? 'legacy' : 'unverifiable';
+    if (!guard) return projectId && !await hasCatalogUnprovenFlag(projectDirectory(projectRoot)) ? 'legacy' : 'unverifiable';
     return guard.projectId !== null && projectId === guard.projectId && !await hasCatalogUnprovenFlag(projectDirectory(projectRoot)) ? 'bound' : 'unverifiable';
   } catch { return 'unverifiable'; }
 }

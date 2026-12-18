@@ -1234,7 +1234,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   klonlanmış bir proje klasöründe) benimser; her kurulum yine kendi anahtarlarını gönderir. Doğrulanmış bir kurulum
   dışında yayımlanmış proje kimliği init'i aynı biçimde durdurur; o kurulumu yeni bir klasörde başlatın. Onay bekleyen bir SDK çağrısı karardan sonra kurulumu yeniden açar; beklerken
   kurulum, proje, defter konumu ya da dosyası veya işlemin hedefi değiştiyse hiçbir şey kaydedilmeden ve
-  gönderilmeden `OPERATION_CONTEXT_CHANGED` ile durur. İşlemi güncel ayarlarla yeniden gönderin. Yükseltmeden önce
+  gönderilmeden, genellikle `OPERATION_CONTEXT_CHANGED` ile durur; taşınmış bir veri kökü onu daha önce kurulum
+  kimliğinin kendi taşıma reddiyle durdurabilir. İşlemi güncel ayarlarla yeniden gönderin. Tamamlanmış bir kurulumdan
+  sonra yeniden çalıştırılan `deckent init` kurulum kimliğini yalnız okur: kimlik yoksa
+  `INSTALLATION_IDENTITY_UNAVAILABLE` ile durur ve yenisini oluşturmaz; kimliği tam bir yedek setinden
+  `deckent backup restore` ile geri yükleyin ya da yeni bir klasörde taze bir kurulum başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı

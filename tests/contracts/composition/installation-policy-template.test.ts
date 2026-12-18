@@ -83,7 +83,29 @@ it('previews without touching disk, then a real apply journals and writes policy
   expect(await stat(projectDir).then(() => 'present', () => 'absent')).toBe('absent');
   await rename(`${projectDir}.lost`, projectDir); const guardBytes = await readFile(guardPath); await rm(guardPath);
   expect(await applyPolicyTemplateInstallation(root, 'installation')).toMatchObject({ status: 'replayed' });
-  expect(await stat(guardPath).then(() => 'present', () => 'absent')).toBe('absent'); await writeFile(guardPath, guardBytes, { mode: 0o600 });
+  expect(await stat(guardPath).then(() => 'present', () => 'absent')).toBe('absent');
+  // KC-R7 (Astra R6 item 2): an unguarded project with a valid or a corrupt unproven flag is no pre-R4 pair: the replay refuses, keeps the flag
+  // and writes no guard.
+  const flagPath = join(projectDir, 'catalog-unproven.v1.json'), unguarded = async () => ({ replay: await applyPolicyTemplateInstallation(root, 'installation')
+    .then(result => result.status, (error: { code?: string }) => error.code), flag: await readFile(flagPath, 'utf8').catch(() => null), guard: await stat(guardPath).then(() => 'present', () => 'absent') });
+  const flagged = [];
+  for (const bytes of ['{"schemaVersion":1}\n', '{corrupt']) { await writeFile(flagPath, bytes, { mode: 0o600 }); flagged.push({ ...await unguarded(), written: bytes }); await rm(flagPath); }
+  expect.soft(flagged.map(({ replay, flag, guard, written }) => ({ replay, kept: flag === written, guard })))
+    .toEqual(Array(2).fill({ replay: 'PROJECT_IDENTITY_UNAVAILABLE', kept: true, guard: 'absent' }));
+  await writeFile(guardPath, guardBytes, { mode: 0o600 });
+  // KC-R7 (Astra R6 item 1): the whole installation identity directory is gone: the replay only reads it, refuses typed and creates no identity
+  // and no guard; with the original directory back the replay passes.
+  const identityDir = dirname(identityPaths[0]!);
+  await rename(identityDir, `${identityDir}.lost`);
+  // KC-R7b: the missing directory names the complete-set restore; an unreadable one keeps the access text.
+  const replayText = () => applyPolicyTemplateInstallation(root, 'installation').then(result => result.status, (error: { code?: string; message?: string }) =>
+    `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message?.includes('Check access') ? 'access' : error.message}`);
+  const lostIdentity = await replayText();
+  expect.soft({ lostIdentity, created: await stat(identityDir).then(() => 'present', () => 'absent') }).toEqual({ lostIdentity: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', created: 'absent' });
+  await rm(identityDir, { recursive: true, force: true }); await rename(`${identityDir}.lost`, identityDir);
+  await chmod(identityDir, 0o000); const unreadable = await replayText(); await chmod(identityDir, 0o700);
+  expect.soft(unreadable).toBe('INSTALLATION_IDENTITY_UNAVAILABLE|access');
+  expect(await applyPolicyTemplateInstallation(root, 'installation')).toMatchObject({ status: 'replayed' });
   // A failed binding write before commit is an explicit refusal that leaves the journal pending; the resume binds one project, the same one.
   const second = await project(), secondLayout = resolveProductLayout({ projectRoot: second });
   const loadOrCreate = FileInstallationIdentityStore.prototype.loadOrCreate, locked = vi.spyOn(FileInstallationIdentityStore.prototype, 'loadOrCreate')

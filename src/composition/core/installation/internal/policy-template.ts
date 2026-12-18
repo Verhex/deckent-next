@@ -74,12 +74,13 @@ export async function verifiedFirstPublicationPolicy(projectRoot: string, scopeI
 }
 export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall) {
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
-  const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options)),
+  const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options));
+  const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
     projectIdentity = new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, shared ? undefined : { installationLayout: layout, provenance: 'incidental' });
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.
   await installationIdentity.admitWrite();
   // KC-R5: a plain installation binds its project from the journal record (first ledger) inside the transaction, before commit.
-  const binding = shared ? undefined : installationProjectBinding(projectRoot, layout, installationIdentity, timeoutMs);
+  const binding = plainIdentity && installationProjectBinding(projectRoot, layout, plainIdentity, timeoutMs);
   // The first-session config is the project's bootstrap file: its own directory is its root, also when the data root moved.
   const file = (target: PolicyTemplatePublishTarget) => ({ root: target.resource === 'config' ? dirname(target.path) : layout.root, path: target.path, maxBytes });
   const firstSession = firstSessionPublication(layout, maxBytes), config = await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', globalOnly: bootstrapPublishesConfig(await observeBootstrapState(projectRoot), projectRoot), heal: false, force: true });

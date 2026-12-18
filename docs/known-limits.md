@@ -1237,8 +1237,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   keys. A project identity published outside a verified installation stops it the same way; start that installation in
   a new folder. An SDK call that waits for an approval reopens the
   installation after the decision; if the installation, the project, the ledger location or file, or the operation's
-  target changed while it waited, it stops with `OPERATION_CONTEXT_CHANGED` before anything is recorded or sent.
-  Submit it again under the current settings. Quiesce older writers before the upgrade: an older binary creates
+  target changed while it waited, it stops before anything is recorded or sent, usually with
+  `OPERATION_CONTEXT_CHANGED`; a moved data root can stop it earlier with the installation identity's own relocation
+  refusal. Submit it again under the current settings. Running `deckent init` again after a completed installation
+  only reads the installation identity: if it is missing, init stops with `INSTALLATION_IDENTITY_UNAVAILABLE` and
+  creates none; restore it from a complete backup set with `deckent backup restore`, or start a fresh installation in
+  a new folder. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
