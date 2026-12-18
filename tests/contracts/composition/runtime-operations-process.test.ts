@@ -1,4 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createConfiguredRuntimeClient, inspectConfiguredOperation } from '../../../src/index.js';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { DatabaseSync } from 'node:sqlite';
@@ -88,7 +90,7 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
     expect(tools.find(tool => tool.name === 'execute_operation')?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true });
     expect(tools.find(tool => tool.name === 'inspect_operation')?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     const command = { schemaVersion: 1, commandId: 'mcp-gated', scopeId: 's', operation: ref('post-order'), target: { kind: 'records', id: 'PO-1' },
-      idempotencyKey: 'mcp-key', input: { amount: 10 }, expectedVersion: '"v1"' };
+      idempotencyKey: 'mcp-key', input: { amount: 10, note: 'inspect-marker' }, expectedVersion: '"v1"' };
     const call = async (name: string, args: Record<string, unknown>) => {
       const result = await bounded(client.callTool({ name, arguments: args }), `MCP_${name}_TIMEOUT`);
       if (result.isError) throw new Error(`${name}:${JSON.stringify(result.content)}:${serviceError}`);
@@ -120,6 +122,46 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
     const refused = await bounded(client.callTool({ name: 'execute_operation', arguments: { ...command, commandId: 'x', scopeId: 'elsewhere' } }), 'MCP_REFUSED_TIMEOUT');
     expect(refused.isError).toBe(true); expect(JSON.parse((refused.content as { text: string }[])[0]!.text)).toEqual({ schemaVersion: 1, code: 'POLICY_DENIED', message: expect.any(String) });
     expect(records.operations).toHaveLength(1);
+    // Same settled intent and scope. The MCP peer keeps its own identity, with the same inspect rule as the person.
+    const runtime = createConfiguredRuntimeClient(project, { env });
+    for (const decision of ['allow', 'deny', 'require-approval', 'no-grant', 'missing']) {
+      const query = { schemaVersion: 1 as const, scopeId: 's', commandId: decision === 'missing' ? 'absent' : command.commandId };
+      await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: `inspect-${decision}`, restrictions: [], grants: [
+        { id: 'scope', effect: 'allow', actions: ['execute'], scopes: ['s'], principals: [...principals, ...mcpPrincipals], resource: { kind: 'operation', ids: 'all' } },
+        ...decision === 'no-grant' ? [] : [{ id: 'view', effect: decision === 'missing' ? 'allow' : decision, actions: ['inspect'], scopes: ['s'],
+          principals: [...principals, ...mcpPrincipals], resource: { kind: 'operation', ids: ['post-order'] } }],
+      ] }));
+      const refusedRead = decision !== 'allow' && decision !== 'missing';
+      const details = /inspect-marker|post-order|PO-1|mcp-gated|settled|idempotency-record|"record"|"intent"|"evidence"/u;
+      const surfaces = {
+        sdk: () => inspectConfiguredOperation(project, query, { env }),
+        service: () => runtime.inspectOperation(query),
+        cli: async () => {
+          const result = await promisify(execFile)(process.execPath, [cli, 'operation', 'inspect', '--scope', 's', '--command-id', query.commandId, '--json'],
+            { cwd: project, env }).catch((error: { stdout: string; stderr: string }) => error);
+          if (refusedRead) expect.soft(result.stdout + result.stderr, `cli ${decision}`).not.toMatch(details);
+          return JSON.parse(result.stdout || result.stderr);
+        },
+        mcp: async () => {
+          const result = await bounded(client.callTool({ name: 'inspect_operation', arguments: query }), 'MCP_INSPECT_TIMEOUT');
+          expect.soft(Boolean(result.isError), `mcp ${decision}`).toBe(refusedRead);
+          if (refusedRead) expect.soft(JSON.stringify(result), `mcp ${decision}`).not.toMatch(details);
+          return JSON.parse((result.content as { text: string }[])[0]!.text);
+        },
+      };
+      for (const [surface, inspect] of Object.entries(surfaces)) {
+        const writes = records.operations.length;
+        const result = await inspect().catch((error: unknown) => error);
+        const label = `${surface} ${decision}`;
+        expect.soft(records.operations.length - writes, label).toBe(0);
+        if (decision === 'allow') expect.soft(result, label).toMatchObject({ record: { state: 'settled', intent: { command: { input: command.input } } } });
+        else if (decision === 'missing') expect.soft(result, label).toEqual({ schemaVersion: 1, record: null });
+        else {
+          expect.soft(result.code, label).toBe(decision === 'require-approval' ? 'POLICY_APPROVAL_UNSUPPORTED' : 'POLICY_DENIED');
+          expect.soft(`${result.message} ${JSON.stringify(result)}`, label).not.toMatch(details);
+        }
+      }
+    }
     const db = new DatabaseSync(ledger, { readOnly: true });
     try {
       expect(db.prepare('SELECT command_id,state,sequence FROM effect_intents').all()).toEqual([{ command_id: 'mcp-gated', state: 'settled', sequence: 1 }]);

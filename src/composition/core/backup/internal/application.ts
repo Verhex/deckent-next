@@ -4,8 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { policyFileSchema, bindingsFileSchema, verifiedPrincipalSchema } from '#domain/index.js';
 import { BackupApplication, EffectTargetError, policyBackupAuthorization, resolveBackupPolicyDocuments, backupCommandSchema, type BackupCommand, type BackupAuthority, type BackupStoragePort } from '#engine/index.js';
 import { PolicyFileError, FileBackupStorage, attachmentGuardedBackupStorage, attachmentLifecycle, archivedConfigDocument, readBackupConfig, verifyBackupSet, recordBackupAudit, type VerifiedBackup, verifySharedProjectRestore, BACKUP_AUDIT_LOCATIONS } from '#adapters/index.js';
-import { readLocalOsIdentity, openLocalIntegrityAuthority, FileInstallationIdentityStore, uninstallRestoreRelease, uninstallRecoveryDirectory, restoreUninstallArchive, uninstallArchiveRoots } from '#adapters/index.js';
-import { isCodedError, PRODUCT_LAYOUT_REGISTRY, ErrorRegistry, resolveGlobalConfigReadPath, productResourcePath, validateConfig, resolveProductLayout, restoreHoldPath, type ResolvedConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { readLocalOsIdentity, openLocalIntegrityAuthority, FileInstallationIdentityStore, uninstallRestoreRelease, uninstallRecoveryDirectory, prepareUninstallArchive, uninstallArchiveRoots } from '#adapters/index.js';
+import { isCodedError, readPrivateFile, PRODUCT_LAYOUT_REGISTRY, ErrorRegistry, resolveGlobalConfigReadPath, productResourcePath, validateConfig, resolveProductLayout, restoreHoldPath, type ResolvedConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 
@@ -38,7 +38,6 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
     const layout = config.productLayout, limits = config.installation.packageMeasurement;
     const existingPolicy = await lstat(productResourcePath(layout, 'policy')).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
     const identity = readLocalOsIdentity();
-    const release = command.action === 'restore' ? await uninstallRestoreRelease(uninstallRecoveryDirectory(config, options.env ?? process.env), layout.root, { ...identity, scopeIds: [] }, config.installation.profileMaxBytes, command.set) : null;
     let document, authority: BackupAuthority;
     // Astra 2471 R1: a held installation's policy pair is what the interrupted restore left; only then may restore fall back to the set's policy.
     const current = existingPolicy && await contextPolicySource({ layout, config }).load().catch(async error => {
@@ -84,7 +83,22 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
     const auditDirectory = auditNextToSet ? join(dirname(resolve(command.set)), BACKUP_AUDIT_LOCATIONS.recovery) : join(productResourcePath(layout, 'audit'), BACKUP_AUDIT_LOCATIONS.installation);
     const globalConfigPath = await resolveGlobalConfigReadPath(options.env, options.platform);
     const configDocument = command.action === 'create' ? async () => readBackupConfig(layout.bootstrapConfigPath, globalConfigPath, limits) : undefined;
-    const source = { layout, projectRoot: resolve(projectRoot), installationId: authority.installationId, keyFile: config.approvals.keyFile, globalConfigPath, ...(configDocument ? { configDocument } : {}) };
+    const prepareArchive = (base: VerifiedBackup, target: string, digest?: string) =>
+      prepareUninstallArchive(base, uninstallArchiveRoots(target, dirname(globalConfigPath), options.env), passphrase, limits, digest);
+    const verifyCoverage = async (base: VerifiedBackup) => {
+      (await prepareArchive(base, base.state.projectRoot))?.close();
+    };
+    const prepareRestore = async (base: VerifiedBackup, target: string) => {
+      const held = await uninstallRestoreRelease(uninstallRecoveryDirectory(config, options.env ?? process.env), layout.root,
+        { ...identity, scopeIds: [] }, config.installation.profileMaxBytes, base, target);
+      const archive = await prepareArchive(base, target, held?.archiveDigest);
+      return { close: () => archive?.close(), publish: async () => {
+        await archive?.restore();
+        if (sharedRestore) await relocateConfiguredProjectAttachment(target, command.scopeId, { ...options, restoreHold: 'admit' }, true);
+        await held?.release();
+      } };
+    };
+    const source = { verifyCoverage, prepareRestore, layout, projectRoot: resolve(projectRoot), installationId: authority.installationId, keyFile: config.approvals.keyFile, globalConfigPath, ...(configDocument ? { configDocument } : {}) };
     const rawStorage = new FileBackupStorage(source, limits), storage = sharedRestore ? rawStorage : attachmentGuardedBackupStorage(rawStorage, config, options);
     // C-PRIO J1: a recovery audit lives next to the set, so a set that does not exist is refused before that audit is written (no stray
     // audit folder, never AUDIT_UNAVAILABLE for a mistyped path). Any other refusal of an existing set (unsafe, modified) is audited as before.
@@ -96,27 +110,36 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
       await FileInstallationIdentityStore.assertTransferAllowed(layout);
       // A completed purge may leave an identity directory containing foreign files. Restore owns that retained loss;
       // a missing record is not a new identity. Genesis/raw markers are refused before this observation and by storage.
-      const record = await lstat(join(productResourcePath(layout, 'installationIdentity'), 'identity.json'))
+      const path = join(productResourcePath(layout, 'installationIdentity'), 'identity.json');
+      const record = await lstat(path)
         .catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
       if (!record) return undefined;
-      const identity = await new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read();
-      return identity.status === 'available' ? identity.value : undefined;
+      try {
+        const identity = await new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read();
+        return identity.status === 'available' ? identity.value : undefined;
+      } catch (error) {
+        // A purge can remove the layout directory. Its replacement has a new inode even at the original path.
+        // Only resume a held publication of this exact authenticated identity. Rebinding remains a separate decision.
+        if (command.action !== 'restore' || !isCodedError(error, 'INSTALLATION_IDENTITY_RELOCATED')
+          || resolve(command.target) !== resolve(projectRoot) || !await lstat(restoreHoldPath(projectRoot)).catch(() => null)) throw error;
+        const base = await recover(limits);
+        if (base.state.projectRoot !== resolve(projectRoot) || base.state.layoutRoot !== layout.root) throw error;
+        const bytes = await readPrivateFile(path, limits.maxFileBytes, { mode: 'exact0600' });
+        if (!bytes || !base.holds({ resourceId: 'installationIdentity', path, archivePath: 'identity.json' }, bytes)) throw error;
+        return JSON.parse(bytes.toString('utf8')) as unknown;
+      }
     });
-    // Lead 2026-10-27: a set an uninstall archived files beside also brings those files back (never over a file that exists again).
-    const result = await app.execute(command, passphrase);
-    if (command.action === 'restore') await restoreUninstallArchive(command.set, uninstallArchiveRoots(resolve(projectRoot), dirname(globalConfigPath), options.env), passphrase, limits);
-    if (sharedRestore && command.action === 'restore') await relocateConfiguredProjectAttachment(command.target, command.scopeId, options, true);
-    await release?.(); return result;
+    return await app.execute(command, passphrase);
   } finally { recovered?.close(); }
 }
 
 /** KG11 F3: an uninstall set through the governed backup application (policy, audit beside the sets): created, then verified once with audit,
  * and that verify's handle is what `work` gets (R2: the set is not verified again). The handle is closed after `work`. */
 export async function withVerifiedUninstallSet<T>(config: ResolvedConfig, request: { readonly set: string; readonly scopeId: string; readonly policy: unknown;
-  readonly authority: BackupAuthority; readonly passphrase: string; readonly globalPath: string }, work: (verified: VerifiedBackup) => Promise<T>): Promise<T> {
+  readonly authority: BackupAuthority; readonly passphrase: string; readonly globalPath: string; readonly coverageRequired: boolean }, work: (verified: VerifiedBackup) => Promise<T>): Promise<T> {
   const { set, scopeId, authority, passphrase } = request, limits = config.installation.packageMeasurement, layout = config.productLayout;
   const unbound = (): never => { throw new EffectTargetError('EFFECT_TARGET_PRECONDITION'); };
-  const storage = new FileBackupStorage({ layout, projectRoot: config.projectRoot, installationId: authority.installationId, keyFile: config.approvals.keyFile,
+  const storage = new FileBackupStorage({ coverageRequired: request.coverageRequired, layout, projectRoot: config.projectRoot, installationId: authority.installationId, keyFile: config.approvals.keyFile,
     configDocument: () => readBackupConfig(layout.bootstrapConfigPath, request.globalPath, limits) }, limits);
   let held: VerifiedBackup | undefined;
   const retaining: BackupStoragePort = { locate: path => storage.locate(path),

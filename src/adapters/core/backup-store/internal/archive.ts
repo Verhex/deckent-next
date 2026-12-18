@@ -6,7 +6,7 @@ import { lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPrivate, refuse } from './files.js';
 export async function archiveState(layout: ProductLayout, projectRoot: string, installationId: string, keyFile: string,
-  limits: BackupLimits, createdAt: string, config?: BackupConfigLayers): Promise<Buffer> {
+  limits: BackupLimits, createdAt: string, config?: BackupConfigLayers, coverageRequired = false): Promise<Buffer> {
   const entries: BackupState['entries'] = []; let total = 0, visited = 0;
   async function collect(resource: typeof BACKUP_RESOURCES[number], file: string, path: string, depth: number) {
     if (++visited > limits.maxFiles || depth > limits.maxDepth || entries.length >= limits.maxFiles) return refuse('BACKUP_LIMIT');
@@ -27,7 +27,8 @@ export async function archiveState(layout: ProductLayout, projectRoot: string, i
     }
   }
   for (const resource of BACKUP_RESOURCES) await collect(resource, productResourcePath(layout, resource), '', 0);
-  return packBackupState({ createdAt, installationId, projectRoot, layoutRoot: layout.root, resources: layout.resources, keyFile }, entries, config?.global ?? null, total, limits.maxTotalBytes);
+  return packBackupState({ createdAt, installationId, projectRoot, layoutRoot: layout.root, resources: layout.resources, keyFile,
+    ...(coverageRequired ? { coverage: { schemaVersion: 1, required: true } } : {}) }, entries, config?.global ?? null, total, limits.maxTotalBytes);
 }
 export const directoryResources = new Set<ProductResource>(['installationIdentity', 'projectIdentity', 'audit', 'artifacts']);
 export interface BackupConfigLayers { readonly project: Buffer; readonly global: Buffer | null }

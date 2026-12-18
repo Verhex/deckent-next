@@ -148,7 +148,7 @@ export type ModelPanelChoice = Readonly<{ reference: ModelPanelReference; label:
   /** Shown dimmed under the list for the focused row only (owner 2026-10-08: human labels first, exact ids and digests never in front): the exact
    * reference, and for a locked row the governed command that would fix it. */
   exact: string; command: string | null; stateToken?: string;
-  fixes?: readonly Readonly<{ id: 'activate' | 'deactivate' | 'reconcile' | 'budget' | 'provider' | 'brain-global' | 'brain-project' | 'brain-off' | 'brain-on'; label: string }>[];
+  fixes?: readonly Readonly<{ id: 'activate' | 'deactivate' | 'reconcile' | 'price' | 'budget' | 'provider' | 'brain-global' | 'brain-project' | 'brain-off' | 'brain-on'; label: string }>[];
   /** R2c: the exact scoped profile's billing axis (absent: not declared, read as metered). */
   billing?: 'subscription' | 'local' | 'metered';
   /** The configured default (`terminal.chat.reference`). */
@@ -165,6 +165,8 @@ export interface ModelPanelSource {
   inspect(progress?: (view: ModelPanelView) => void | Promise<void>, signal?: AbortSignal): Promise<ModelPanelView>;
   readonly provider?: ProviderPanelPort;
   fix?(choice: ModelPanelChoice, action: 'activate' | 'deactivate' | 'reconcile'): Promise<void>;
+  /** Explicit governed preview only. No activation change, pin, reservation or model request. */
+  checkPrice?(choice: ModelPanelChoice): Promise<void>;
   /** Rechecks runnability and refreshes an eligible stale activation through its governed owner before any session pin. */
   prepare?(choice: ModelPanelChoice, reasoning?: 'off'): Promise<void>;
   /** Stage 1: create or change the scope budget from this window (absent: not offered). */

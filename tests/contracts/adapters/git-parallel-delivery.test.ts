@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, symlink, mkdtemp, mkdir, open, readFile, readdir, rename, rm, utimes, writeFile, type FileHandle } from 'node:fs/promises';
+import { chmod, lstat, symlink, mkdtemp, mkdir, open, readFile, readdir, rename, rm, utimes, writeFile, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,7 +26,7 @@ vi.mock('node:fs/promises', async importOriginal => {
     open: (async (path: string, ...rest: unknown[]) => { await fsHook.open?.(String(path), ''); return (actual.open as (...args: unknown[]) => unknown)(path, ...rest); }) as typeof actual.open };
 });
 const exec = promisify(execFile), roots: string[] = [], json = async (path: string) => JSON.parse(await readFile(new URL(`../../../src/adapters/core/${path}`, import.meta.url), 'utf8'));
-const format = await json('git-patch/internal/working-tree-format.json') as Record<'locks' | 'pending' | 'deliveries' | 'journal' | 'rollback' | 'lockOwner', string> & { journalVersion: number };
+const format = await json('git-patch/internal/working-tree-format.json') as Record<'locks' | 'pending' | 'deliveries' | 'journal' | 'rollback' | 'lockOwner', string> & { journalVersion: number; legacyJournalVersion: number };
 const removal = await json('installation-removal/internal/paths.json') as { archive: { members: string[] } };
 const once = (kind: 'link' | 'rename' | 'open', match: (from: string, to: string) => boolean, run: () => Promise<void>) => { fsHook[kind] = async (from, to) => { if (match(from, to)) { fsHook[kind] = null; await run(); } }; };
 afterEach(async () => { vi.restoreAllMocks(); fsHook.link = fsHook.rename = fsHook.open = null; for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -412,6 +412,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery (owner 2026
   it('writes the accepted change into the files only; other WIP, index, HEAD, refs and the object store stay; originals and permissions are kept', async () => {
     const f = await fixture(false, 'sha1', true);
     await exec('chmod', ['600', join(f.sourceRoot, 'a.txt')]); await writeFile(join(f.sourceRoot, 'b.txt'), 'b person WIP\n'); await writeFile(join(f.sourceRoot, 'notes.txt'), 'untracked\n');
+    await chmod(join(f.sourceRoot, 'old.txt'), 0o600);
     const p = f.patch('wt', 'a.txt', 'a before\n', 'a after\n');
     p.changes.push(f.patch('wt', 'dir/new.txt', null, 'added\n').changes[0]!, f.patch('wt', 'old.txt', 'remove\n', null).changes[0]!);
     const before = await f.state(), index = await readFile(join(f.sourceRoot, '.git/index')), stored = await objects(f.sourceRoot), { plan } = await f.deliver(p);
@@ -425,6 +426,48 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery (owner 2026
     const journal = join(f.workspaceRoot, 'working-tree-deliveries', plan.ref.split('/').pop()!);
     expect(JSON.parse(await readFile(join(journal, 'journal.json'), 'utf8'))).toMatchObject({ state: 'written', written: ['a.txt', 'dir/new.txt', 'old.txt'] });
     expect([await readFile(join(journal, 'original-0'), 'utf8'), await readFile(join(journal, 'original-2'), 'utf8')]).toEqual(['a before\n', 'remove\n']);
+    const path = join(journal, format.journal), raw = await readFile(path, 'utf8'), saved = JSON.parse(raw);
+    expect(saved.changes[2]).toMatchObject({ path: 'old.txt', before: { permissions: 0o600 }, after: null });
+    const restart = new GitWorkingTreeDelivery(f.options, limits);
+    // An invalid, mismatched or legacy record cannot supply a deleted file's permissions. Refuse before restoring any path.
+    for (const invalid of [0o4600, 0o700, 'path', 'legacy', 'missing']) {
+      const copy = JSON.parse(raw);
+      if (invalid === 'legacy') {
+        copy.schemaVersion = format.legacyJournalVersion;
+        for (const change of copy.changes) { delete change.before?.permissions; delete change.after?.permissions; }
+      } else if (invalid === 'path') copy.changes[2].path = 'other.txt';
+      else if (invalid === 'missing') delete copy.changes[2].before.permissions;
+      else copy.changes[2].before.permissions = invalid;
+      await writeFile(path, JSON.stringify(copy));
+      await expect(restart.rollback(plan, p)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
+      expect(await readFile(join(f.sourceRoot, 'a.txt'), 'utf8')).toBe('a after\n');
+      await expect(lstat(join(f.sourceRoot, 'old.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    await writeFile(path, raw);
+    const edited = join(f.sourceRoot, 'a.txt');
+    await chmod(edited, 0o640);
+    await expect(restart.rollback(plan, p)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_CHANGED' });
+    expect((await lstat(edited)).mode & 0o777).toBe(0o640);
+    await chmod(edited, 0o600); await restart.rollback(plan, p);
+    expect((await lstat(join(f.sourceRoot, 'old.txt'))).mode & 0o777).toBe(0o600);
+    // A deliberate Git mode change with identical bytes is distinct from a content edit.
+    const toggleFixture = await fixture(false, 'sha1', true), script = join(toggleFixture.sourceRoot, 'a.txt');
+    await chmod(script, 0o644);
+    const mode = toggleFixture.patch('wt', 'a.txt', 'a before\n', 'a after\n');
+    mode.changes[0] = { ...mode.changes[0]!, after: patchFile(Buffer.from('a before\n'), '100755') };
+    const toggle = await toggleFixture.deliver(mode);
+    expect((await lstat(script)).mode & 0o777).toBe(0o755);
+    // An apparently reversed mode is no more evidence of the original permission bits than a recreated file.
+    const togglePath = join(toggleFixture.workspaceRoot, format.deliveries, toggle.plan.ref.split('/').pop()!, format.journal);
+    const current = await readFile(togglePath, 'utf8'), legacy = JSON.parse(current);
+    legacy.schemaVersion = format.legacyJournalVersion;
+    delete legacy.changes[0].before.permissions; delete legacy.changes[0].after.permissions;
+    await writeFile(togglePath, JSON.stringify(legacy)); await chmod(script, 0o600);
+    await expect(toggleFixture.files.rollback(toggle.plan, mode)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED' });
+    expect((await lstat(script)).mode & 0o777).toBe(0o600);
+    await writeFile(togglePath, current); await chmod(script, 0o755);
+    await toggleFixture.files.rollback(toggle.plan, mode);
+    expect((await lstat(script)).mode & 0o777).toBe(0o644);
   });
   it('R9n: the base is the current files in a private Run repository; secrets, links and hard links stay out, nothing enters the person\'s repository, the yes writes onto the WIP line', async () => {
     const f = await fixture(false, 'sha1', true), s = f.sourceRoot, withheld = ['TOKEN=synthetic\n', 'synthetic-key\n', 'hard\n'];
@@ -509,7 +552,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery (owner 2026
     expect(['PATCH_WORKING_TREE_FILTER', 'PATCH_WORKING_TREE_GIT_VERSION'].map(code => classifyLaunchRefusal(new WorkspacePatchError(code as never)).disposition)).toEqual(['permanent', 'permanent']);
   });
 });
-describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, crash recovery and rollback (R9p, L1c, Astra 3015)', () => {
+describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts (R9p, Astra 3015)', () => {
   it('one touched path differing from its base writes nothing (PATCH_CONFLICT before any write)', async () => {
     const f = await fixture(false, 'sha1', true), p = f.patch('wt', 'a.txt', 'a before\n', 'a after\n');
     p.changes.push(f.patch('wt', 'b.txt', 'b before\n', 'b after\n').changes[0]!);
@@ -528,6 +571,10 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, 
     let handle: FileHandle | undefined;
     // (a) saved after the last read, right before the take (the reported window): the taken file is the person's and goes straight back.
     await reset(); once('rename', taking('a.txt'), () => save('a.txt', 'person A\n')); await conflict('person A\n'); await clean();
+    // A chmod between preflight and the take is also a conflict, even when the Git mode is unchanged.
+    await reset(); await chmod(join(s, 'a.txt'), 0o640);
+    once('rename', taking('a.txt'), () => chmod(join(s, 'a.txt'), 0o600)); await conflict('a before\n'); await clean();
+    expect((await lstat(join(s, 'a.txt'))).mode & 0o777).toBe(0o600);
     // (b) card i: saved by rename right after the taken file compared equal: the no-clobber link leaves the person's file in place.
     await reset(); once('link', placing, () => save('a.txt', 'person B\n')); await conflict('person B\n'); await clean();
     // (c) card ii: written in place right after that compare, through a handle the editor opened before the take: the person's file returns over ours.
@@ -569,6 +616,8 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, 
     p.changes.pop(); for (const bits of ['4644', '2644', '1644']) { await exec('chmod', [bits, join(f.sourceRoot, 'a.txt')]); await expect(f.files.publish(plan, manifest, p)).rejects.toMatchObject({ code: 'PATCH_UNSAFE' });
       expect([(await exec('stat', ['-c', '%a', join(f.sourceRoot, 'a.txt')])).stdout.trim(), await readFile(join(f.sourceRoot, 'a.txt'), 'utf8')]).toEqual([bits, 'a before\n']); }
   });
+});
+describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recovery and rollback (R9p, L1c, Astra 3015)', () => {
   it('serializes deliveries into one checkout: a held lock is waited for, and still held at the bound it is a typed refusal', async () => {
     const f = await fixture(false, 'sha1', true), p = f.patch('wt', 'a.txt', 'a before\n', 'a after\n'), { manifest, plan } = await planned(f, p);
     // B1-12 (owner 2026-11-09): the shared kernel lock; held by another description it is waited for, and still held at the bound it is BUSY.
@@ -584,7 +633,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, 
     const crashed = join(f.workspaceRoot, format.deliveries, 'c'.repeat(64)); await mkdir(crashed, { recursive: true });
     // F2/F3 (Astra 3015): the journal keeps each path's full state (existence, digest, Git mode).
     const seen = (text: string, mode = '100644') => ({ digest: patchDigest(text), mode }), journal = async () => JSON.parse(await readFile(join(crashed, format.journal), 'utf8'));
-    const died = async (changes: object[], version = format.journalVersion) => { await mkdir(custody, { recursive: true }); await writeFile(join(custody, 'c'.repeat(64)), '');
+    const died = async (changes: object[], version = format.legacyJournalVersion) => { await mkdir(custody, { recursive: true }); await writeFile(join(custody, 'c'.repeat(64)), '');
       await writeFile(join(crashed, format.journal), JSON.stringify({ schemaVersion: version, state: 'writing', written: [], changes }), { mode: 0o600 }); };
     const crash = async (changes: object[]) => { await died(changes); return f.files.publish(second.plan, second.manifest, other); };
     await writeFile(join(f.sourceRoot, 'a.txt'), 'a third\n'); // the crashed delivery wrote a.txt, not yet old.txt: mixed
@@ -595,6 +644,12 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, 
     await f.files.publish(second.plan, second.manifest, other); expect(await readFile(join(f.sourceRoot, 'b.txt'), 'utf8')).toBe('b after\n'); // the lock is free again
     // F2: a mode-only change (same digest) whose holder died before its replace is not written: interrupted, not a false `written`.
     await crash([{ path: 'b.txt', before: seen('b after\n'), after: seen('b after\n', '100755') }]); expect(await journal()).toMatchObject({ state: 'interrupted', written: [] });
+    // The bytes have landed, but a person's subsequent chmod is neither the original nor the intended state.
+    await chmod(join(f.sourceRoot, 'b.txt'), 0o600);
+    await died([{ path: 'b.txt', before: { ...seen('b before\n'), permissions: 0o640 }, after: { ...seen('b after\n'), permissions: 0o640 } }], format.journalVersion);
+    await expect(f.files.publish(second.plan, second.manifest, other)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_PARTIAL' });
+    expect(await journal()).toMatchObject({ state: 'partial', written: [] });
+    expect((await lstat(join(f.sourceRoot, 'b.txt'))).mode & 0o777).toBe(0o600);
     // F2 + F1 crash: content written (died between its link and the temporary file's unlink: two names, one inode) and a mode change taken aside, not
     // yet replaced (its name empty): the temporary name goes, the taken file returns, and the mix is PARTIAL.
     const token = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -614,16 +669,25 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, 
     await writeFile(join(f.sourceRoot, 'b.txt'), 'b before\n'); const late = f.patch('wt5', 'b.txt', 'b before\n', 'b fifth\n'), third = await planned(f, late);
     await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_PARTIAL', params: { written: 'a.txt', pending: 'old.txt' } });
     expect([await readFile(join(f.sourceRoot, 'b.txt'), 'utf8'), (await journal()).state, await readdir(custody)]).toEqual(['b before\n', 'partial', []]);
-    // R3017: a journal of another version, an earlier version's lock directory, and (F3, A6-5) a journal path outside the patch form are
-    // an explicit typed refusal naming what to check and remove: nothing settled, walked or written.
+    // R3017: refuse an unsupported journal version or path (F3, A6-5) before walking any of its entries.
     await died([], 1);
     await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED', params: { path: crashed } });
     const escape = join(f.sourceRoot, '..', `.deckent-${token(3)}.aside`); await writeFile(escape, 'outside\n'); await died([{ path: '../escape.txt', token: token(3), before: seen('outside\n'), after: null }]);
     await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED', params: { path: crashed } });
     await expect(readFile(join(f.sourceRoot, '..', 'escape.txt'))).rejects.toMatchObject({ code: 'ENOENT' }); expect(await readFile(escape, 'utf8')).toBe('outside\n');
-    await rm(crashed, { recursive: true }); await rm(lock); await mkdir(lock); await writeFile(join(lock, `${format.lockOwner}${token(4)}.json`), '{}');
-    await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_RECORD_UNSUPPORTED', params: { path: lock } });
-    await rm(lock, { recursive: true }); await f.files.publish(third.plan, third.manifest, late);
+    // A legacy writer may still own this directory. Even a repeat must leave its marker, pending work and files alone.
+    await died([{ path: 'a.txt', before: seen('a after\n'), after: seen('a third\n') }, { path: 'old.txt', before: seen('remove\n'), after: null }]);
+    const owner = join(lock, `${format.lockOwner}${token(4)}.json`);
+    await rm(lock); await mkdir(lock); await writeFile(owner, '{}');
+    const refusal = { code: 'PATCH_WORKING_TREE_LEGACY_LOCK', params: { path: lock } };
+    await expect.soft(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject(refusal);
+    await expect.soft(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject(refusal);
+    await expect.soft(f.files.rollback(plan, p)).rejects.toMatchObject(refusal);
+    expect([await readFile(owner, 'utf8'), await readdir(custody), (await journal()).state]).toEqual(['{}', ['c'.repeat(64)], 'writing']);
+    expect([await readFile(join(f.sourceRoot, 'a.txt'), 'utf8'), await readFile(join(f.sourceRoot, 'b.txt'), 'utf8')]).toEqual(['a third\n', 'b before\n']);
+    await rm(lock, { recursive: true });
+    await expect(f.files.publish(third.plan, third.manifest, late)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_PARTIAL', params: { written: 'a.txt', pending: 'old.txt' } });
+    await f.files.publish(third.plan, third.manifest, late);
     expect([await readFile(join(f.sourceRoot, 'b.txt'), 'utf8'), await readdir(custody)]).toEqual(['b fifth\n', []]);
     // R3019: custody that cannot be read (anything but absent) is a typed refusal before any work; nothing is written.
     await writeFile(join(f.sourceRoot, 'b.txt'), 'b before\n'); const sixth = f.patch('wt6', 'b.txt', 'b before\n', 'b sixth\n');
@@ -669,10 +733,12 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery conflicts, 
     // rollback's own journal (mixed: PARTIAL and stops; all before: interrupted; all after: written), never the delivery's written one.
     await captureWorkingTreeBase(f.options, { scopeId: 's', runId: 'wt3' }, limits, workerTreeDenied);
     const other = f.patch('wt3', 'b.txt', 'b before\n', 'b after\n'), next = await planned(f, other), custody = join(f.workspaceRoot, format.pending, patchDigest(f.sourceRoot));
-    const seen = (text: string) => ({ digest: patchDigest(text), mode: '100644' }), id = record.intent.plan.ref.split('/').pop()!;
+    const seen = (text: string) => ({ digest: patchDigest(text), mode: '100644', permissions: 0o600 }), id = record.intent.plan.ref.split('/').pop()!;
     const journal = async (suffix: string) => JSON.parse(await readFile(join(f.workspaceRoot, format.deliveries, id + suffix, format.journal), 'utf8'));
     for (const [a, added, state] of [['a before\n', 'added\n', 'partial'], ['a after\n', 'added\n', 'interrupted'], ['a before\n', null, 'written']] as const) {
       await writeFile(join(f.sourceRoot, 'a.txt'), a); await (added ? writeFile(join(f.sourceRoot, 'dir/new.txt'), added) : rm(join(f.sourceRoot, 'dir/new.txt'), { force: true }));
+      await chmod(join(f.sourceRoot, 'a.txt'), 0o600);
+      if (added) await chmod(join(f.sourceRoot, 'dir/new.txt'), 0o600);
       await mkdir(custody, { recursive: true }); await writeFile(join(custody, id + format.rollback), '');
       await writeFile(join(f.workspaceRoot, format.deliveries, id + format.rollback, format.journal), JSON.stringify({ schemaVersion: format.journalVersion, state: 'writing', written: [],
         changes: [{ path: 'a.txt', before: seen('a after\n'), after: seen('a before\n') }, { path: 'dir/new.txt', before: seen('added\n'), after: null }] }), { mode: 0o600 });

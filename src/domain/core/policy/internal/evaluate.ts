@@ -10,8 +10,8 @@ export const policyRequestSchema = z.strictObject({ principal: verifiedPrincipal
   resource: z.strictObject({ kind: identitySchema, id: identitySchema }).readonly() }).readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type PolicyRequest = z.infer<typeof policyRequestSchema>;
 export type PolicyDecision = Readonly<{ decision: 'allow' | 'deny' | 'require-approval'; revision: string; reason: 'GRANTED' | 'NO_GRANT' | 'DENIED' | 'SCOPE' | 'APPROVAL_REQUIRED' | 'AI_NON_DELEGABLE'; ruleId?: string }>;
-function matches(rule: PolicyRule, request: PolicyRequest) {
-  return includes(rule.actions, request.action) && includes(rule.scopes, request.scopeId) && rule.resource.kind === request.resource.kind
+function matches(rule: PolicyRule, request: PolicyRequest, everyScope = false) {
+  return includes(rule.actions, request.action) && (everyScope || includes(rule.scopes, request.scopeId)) && rule.resource.kind === request.resource.kind
     && includes(rule.resource.ids, request.resource.id) && (rule.principals === 'all' ? !('effect' in rule && rule.effect === 'allow' && isMcpPrincipal(request.principal)) : rule.principals.some(principal =>
       principal.issuer === request.principal.issuer && principal.subject === request.principal.subject));
 }
@@ -30,20 +30,27 @@ export function asPolicy(input: unknown): Policy {
   const parsed = safePolicy(input); if (!parsed.success) throw parsed.error; return parsed.data;
 }
 /** Order is fixed and version-independent: scope → deny/restriction → require-approval → allow → NO_GRANT. Roles only add candidates. */
-export function evaluatePolicy(input: Policy, requestInput: unknown): PolicyDecision {
+export function evaluatePolicy(input: Policy, requestInput: unknown, coverage: 'scope' | 'installation' = 'scope'): PolicyDecision {
   const parsed = safePolicy(input); const checked = policyRequestSchema.safeParse(requestInput);
   if (!parsed.success || !checked.success) throw new PolicyError();
   const policy = parsed.data; const request = checked.data;
   if (!request.principal.scopeIds.includes(request.scopeId)) return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'SCOPE' });
   if (aiAuthorityFloor(request.principal, request.resource, request.action)) return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'AI_NON_DELEGABLE' });
   const grants = principalGrants(policy, request.principal);
-  const denied = grants.find(rule => rule.effect === 'deny' && matches(rule, request)) ?? policy.restrictions.find(rule => matches(rule, request));
+  // Every nonempty scope selection intersects an installation-wide effect. Never extend the principal's membership or an allow.
+  const blocks = (rule: PolicyRule) => matches(rule, request, coverage === 'installation');
+  const denied = grants.find(rule => rule.effect === 'deny' && blocks(rule)) ?? policy.restrictions.find(blocks);
   if (denied) return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'DENIED', ruleId: denied.id });
-  const required = grants.find(rule => rule.effect === 'require-approval' && matches(rule, request));
+  const required = grants.find(rule => rule.effect === 'require-approval' && blocks(rule));
   if (required) return Object.freeze({ decision: 'require-approval', revision: policy.revision, reason: 'APPROVAL_REQUIRED', ruleId: required.id });
-  const allowed = grants.find(rule => rule.effect === 'allow' && matches(rule, request));
-  return allowed ? Object.freeze({ decision: 'allow', revision: policy.revision, reason: 'GRANTED', ruleId: allowed.id })
-    : Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'NO_GRANT' });
+  let scopedRuleId: string | undefined;
+  for (const rule of grants) {
+    if (rule.effect !== 'allow' || !matches(rule, request)) continue;
+    // Keep the first insufficient grant for a refusal receipt, but never let it mask a full grant.
+    if (coverage === 'installation' && rule.scopes !== 'all') { scopedRuleId ??= rule.id; continue; }
+    return Object.freeze({ decision: 'allow', revision: policy.revision, reason: 'GRANTED', ruleId: rule.id });
+  }
+  return Object.freeze({ decision: 'deny', revision: policy.revision, reason: 'NO_GRANT', ...(scopedRuleId ? { ruleId: scopedRuleId } : {}) });
 }
 
 /** PRE-9: the ids of every rule of this effect that matches the request (direct and role rules, evaluation order), so a caller can name each rule

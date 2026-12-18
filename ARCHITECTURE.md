@@ -529,6 +529,18 @@ refresh, usage and dogfood closure remain open.
   manifest, authenticated key, ledger fingerprint and archive bounds. Regenerating SHA hashes alone cannot authenticate modified contents.
 - Whole-installation `backup/create|verify|restore` requires an all-scopes policy grant for the verified principal. Template v8 adds the
   installing owner's grant; `init policy --upgrade` uses the existing add-only plan/conflict rules. Existing denies remain effective.
+  The starting scope identifies the request. A matching deny, restriction or approval requirement in any scope applies to
+  the whole operation, including role bindings. Denial precedes approval. The sealed refusal records the effective rule and returned code.
+  An earlier scoped grant cannot mask an all-scopes grant. If only scoped grants match, the refusal names the first one.
+- A removal set that needs a companion carries an authenticated `coverage` marker (v1) in its state archive.
+  For marked sets, `backup verify` validates the companion manifest and encrypted members against the authenticated set
+  and discards the decoded bytes without publishing files or releasing holds.
+  Restore validates the original project, the companion manifest and the encrypted members against the same verified set
+  before publication. A pending removal also requires the recorded final set path, manifest digest, installation and actor.
+  The ledger lock and restore hold cover companion writes, shared project reconciliation and release of that removal hold.
+  If release stops after archiving the signed intent, only restore can reuse that receipt for the same held plan and verified
+  final set. It repeats the checks and syncs the archive directory before releasing the hold. The receipt cannot resume deletion.
+  Success follows all of them. A failed publication leaves the restore held and the outcome uncertain.
 - Each admitted operation first persists a sealed, immutable `backup-operation` audit receipt (principal/scope/policy, resource/path digests,
   operation id/phase); successful outcomes bind the ledger digest. These portable one-record streams reuse the existing audit seal and
   live under `audit/backup-operations`; restore receipts stay beside the set in `.deckent-backup-audit`, outside replaced state.
@@ -757,8 +769,9 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   `require-approval` distinct from deny), `effect_intents` table (per-scope idempotency key, per-record sequence, a claimed
   or unknown intent blocks the record), config section `operations` (catalog + targets, empty by default), Core generic
   adapter `http-conditional-effect` (ETag/If-Match, Idempotency-Key, idempotency lookup; loopback http or https, no
-  credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. A required approval goes
-  through the operation approval broker (C12 G1/G2, below). Not claimed: any ERP adapter, credentials, registry
+  credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. The approval broker handles execution and
+  compensation (C12 G1/G2). Inspecting an existing record requires an explicit allow. A required inspection approval
+  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record on every surface. Not claimed: any ERP adapter, credentials, registry
   resolution of targets (A04-1/A04-2 done, see below), migration of the five existing flows.
 - **C11-1 REVISE (Astra 2041, Jev 2bfd2ee9, 2026-09-24).** The target never sees the caller's key: the intent stores a wire
   key derived from scope, target kind+id, operation id@version and caller key, so two scopes or operations reusing a key
@@ -875,6 +888,11 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   account still refuses it. Monitor `active` now means scoped invocability, with the scope/reason included; the raw ledger reader provides metadata only. Config rows
   remain visible with blocked reasons; ready rows can be selected. Future prompts, concurrent changes and remote availability remain invocation gates.
   Local proof: `proof/MODEL-STATE-PARITY-2026-10-10/`; independent review, integration and live acceptance remain separate.
+- **First-call readiness.** Without a fresh OpenRouter price in this process the model stays locked; only an explicit **Verify price**
+  in `/model` runs the scoped switch preview (grant, profile and quote budget checked; no activation repair, model request, reservation
+  or selection). Failures keep temporary unavailability, invalid pricing, unmatched endpoint and privacy refusals distinct, and selection
+  rechecks an expired price before pinning. OAuth preflight never mutates the saved session; an expired token passes only if renewal is
+  possible now, and the lease still owns renewal and the final expiration check.
 - **`/model` (MODEL-SWITCH):** lists the declared catalog models by exact reference (provider id@version / model id@version) from the shared
   invocation read model, with the exact `deckent models activate` command for inactive or stale rows; discovered models are never added or activated. A pick pins the model for this session: the
   next and later turns carry it as `chatTurn.reference` (protocol v23, lifecycle [23, 22]); the service uses exactly it for binding, profile,
@@ -1232,6 +1250,8 @@ Full table: [decisions.md](.deckent/docs/architecture/decisions.md). Accepted de
 ## Task approval, live sessions and isolated delivery
 
 Contract summary (full text: [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md)):
+
+- Working-tree delivery keeps local permission bits (private v3 journal); rollback without evidence of the original permissions refuses (full text).
 - Task admission approval is an additional restriction before capacity-limited selection and is rechecked in the reservation transaction; absence of a rule is not an execution grant.
 - Requests, decisions and receipts live in the shared ledger with scoped MAC custody, explicit expiry renewal and one application across SDK/CLI/MCP; old receipts never expand.
 - A verified principal, a live session and an interactive terminal witness are different contracts. Decisions are policy-governed, floor in code; TTY evidence never proves human identity. New approval decisions are v4 with human-tty/ai-policy/system class; legacy sealed records read as unknown without re-sealing.

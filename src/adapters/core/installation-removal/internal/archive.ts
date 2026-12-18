@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { createBackupCoverage, verifyBackupCoverage, verifyBackupSet, type BackupLimits, type VerifiedBackup } from '#adapters/core/backup-store/index.js';
-import { pathWithin, sha256, readPinnedFile, restorePinnedFile, lineCut, ErrorRegistry, type BoundMember } from '#platform/index.js';
+import { pathWithin, sha256, readPrivateFile, readPinnedFile, restorePinnedFile, lineCut, ErrorRegistry, type BoundMember } from '#platform/index.js';
 import { PROJECT_VAULT, type BackupContributionOwner, type BackupCoverageManifest } from '#engine/index.js';
 import { memberStat, type DataRemovalMember } from './data.js';
 import { removalRegistry } from './inventory.js';
@@ -27,7 +27,11 @@ function owner(roots: readonly string[], members: ReadonlyMap<string, BoundMembe
     async restore(resource, bytes) {
       const { path, content, mode, after, standard } = open(resource.resourceId, bytes);
       // A file the standard set restored first (config) is that restore's own: it is not reported as kept.
-      if (await restorePinnedFile(path, content, mode, roots.find(root => pathWithin(root, path) && root !== path)!, after || undefined) === 'kept' && !(standard && await readPinnedFile(path).catch(() => null))) kept.push(path); } };
+      if (await restorePinnedFile(path, content, mode, roots.find(root => pathWithin(root, path) && root !== path)!, after || undefined) === 'kept') {
+        // A retry may already have published this exact member before an interruption.
+        const current = await readPinnedFile(path).catch(() => null);
+        if (!current || !standard && current.identity.digest !== resource.version) kept.push(path);
+      } } };
 }
 /** K7 uninstall archive (lead 2026-10-27): every file a tier deletes outside the semantic set goes into the backup owner's encrypted coverage
  * companion of the set (same passphrase and envelope), bound to D0, verified by re-reading and decrypting it with each file's digest checked;
@@ -57,14 +61,32 @@ export async function verifyUninstallArchive(base: VerifiedBackup, archive: { re
   if (!manifest || members.some(member => member.archived && !manifest.resources.some(item => item.resourceId === sha256(member.path) && item.version === member.digest))) throw ErrorRegistry.createError('UNINSTALL_ARCHIVE_INVALID');
   (await verifyBackupCoverage(base, { companion: set + companionSuffix, manifest, deletionRoots: archive.roots }, passphrase, limits, [owner(archive.roots, new Map())])).close();
 }
-/** `deckent backup restore <set>` brings back the archive written beside that set: only files that do not exist again are written. */
+// Validate against the same authenticated set that will publish the ledger. Keep the decoded bytes until publication or abort.
+export async function prepareUninstallArchive(base: VerifiedBackup, roots: readonly string[], passphrase: string, limits: BackupLimits, expectedDigest?: string) {
+  const invalid = (): never => { throw ErrorRegistry.createError('BACKUP_COVERAGE_INCOMPLETE'); };
+  const companion = base.set + companionSuffix, kept: string[] = [];
+  try {
+    const text = await readPrivateFile(base.set + manifestSuffix, limits.maxTotalBytes, { mode: 'mask' });
+    if (!text) {
+      if (base.state.coverage || expectedDigest || await lstat(companion).catch(absent)) return invalid();
+      return null;
+    }
+    if (roots[0] !== base.state.projectRoot || expectedDigest && sha256(text) !== expectedDigest) return invalid();
+    const input = { companion, manifest: JSON.parse(text.toString('utf8')) as BackupCoverageManifest, deletionRoots: roots };
+    const coverage = await verifyBackupCoverage(base, input, passphrase, limits, [owner(roots, new Map(), kept)]);
+    return { close: coverage.close, async restore() {
+      await coverage.restore();
+      if (kept.length) throw ErrorRegistry.createError('UNINSTALL_RESTORE_KEPT', { params: { paths: kept.join(', ') } });
+    } };
+  } catch { return invalid(); }
+}
 export async function restoreUninstallArchive(set: string, roots: readonly string[], passphrase: string, limits: BackupLimits) {
-  const text = await readFile(set + manifestSuffix, 'utf8').catch(absent); if (text === null) return false;
-  const input = { companion: set + companionSuffix, manifest: JSON.parse(text) as BackupCoverageManifest, deletionRoots: roots }, kept: string[] = [];
-  // The audited restore closed its handle: this custody boundary verifies the set once more for the companion.
   const base = await verifyBackupSet(set, passphrase, limits);
-  try { await (await verifyBackupCoverage(base, input, passphrase, limits, [owner(roots, new Map(), kept)])).restore(); } finally { base.close(); }
-  if (kept.length) throw ErrorRegistry.createError('UNINSTALL_RESTORE_KEPT', { params: { paths: kept.join(', ') } }); return true;
+  try {
+    const prepared = await prepareUninstallArchive(base, roots, passphrase, limits);
+    if (!prepared) return false;
+    await prepared.restore(); return true;
+  } finally { base.close(); }
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const hasUninstallArchive = (set: string) => existsSync(set + manifestSuffix);
 /** The folders an uninstall archive may write back into: the project folder, the vault folder of the person's global home and the trust store. */

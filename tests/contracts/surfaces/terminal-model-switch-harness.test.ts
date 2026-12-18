@@ -24,7 +24,7 @@ registerProviderConfig();
 async function fixture(locale: 'en' | 'tr' = 'tr') {
   const root = await mkdtemp(join(tmpdir(), 'deckent-w6-switch-')); close.push(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'ledger.db'); await mkdir(join(root, '.deckent'));
-  let revision = 'catalog-1', allowed = true, price = true, insufficient = false, holding = false, changedBinding = false, sequence = 0;
+  let revision = 'catalog-1', allowed = true, price = true, cold = false, insufficient = false, holding = false, changedBinding = false, sequence = 0;
   const catalog = () => ({ schemaVersion: 1, revision, providers: refs.map(ref => ({ id: ref.providerId, version: 1, models: [{ id: ref.modelId,
     version: 1, nativeId: `native-${ref.providerId}${changedBinding ? '-changed' : ''}`, protocols: [{ family: 'openai-chat-completions', version: 'v1', capabilities: ref.providerId === 'local'
       ? [{ id: 'chat-template-enable-thinking', version: 1, state: 'supported' }] : [] }] }] })) });
@@ -64,6 +64,7 @@ async function fixture(locale: 'en' | 'tr' = 'tr') {
     }; } }, () => openSqliteModelInvocationStore(path, sqlite, 'forbid'),
     { invocationId: () => `invocation-${++sequence}`, ownerId: () => 'fixture-runtime', now: Date.now }, {
       async authorize(input) {
+        if (cold && input.command.reference.providerId === 'local') throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_UNCACHED');
         if (!price && input.command.reference.providerId === 'local') throw new ProviderSpendError('PROVIDER_SPEND_TARIFF_UNVERIFIED');
         const pricing = { schemaVersion: 1, kind: 'synthetic-price' }, evidence = { schemaVersion: 1, kind: 'synthetic-meter' };
         return { budget, quote: { schemaVersion: 1 as const, scopeId: 'scope', requestDigest: input.requestDigest, profileDigest: input.profileDigest,
@@ -85,7 +86,7 @@ async function fixture(locale: 'en' | 'tr' = 'tr') {
       if (binding.status !== 'declared') throw new Error('fixture binding');
       return { reference, label: reference.modelId, nativeId: binding.definition.model.nativeId, catalogRevision: binding.catalogRevision, bindingDigest: binding.binding.digest };
     }))),
-    inspectModelReadiness: (_root, scope, reference) => inspectModelSwitch(scope, reference, ports),
+    inspectModelReadiness: (_root, scope, reference) => { cold = false; return inspectModelSwitch(scope, reference, ports); },
     prepareModelSwitch: (_root, scope, reference, _options, reasoning) => { preparations.push(reference.providerId); return prepareModelSwitch(scope, reference, ports, reasoning); },
   }, options, locale);
   const view = mountWorkline({ model: 'local', labels: { ...WORKLINE_TEST_LABELS, render: terminalRenderLabels(locale), reasoning: { on: 'ON', off: 'OFF', usage: 'USAGE', unsupported: t('tui.model.reason.reasoningOff', {}, locale) } }, panels: { ports: { model: source }, labels: terminalPanelLabels(locale) },
@@ -121,7 +122,7 @@ async function fixture(locale: 'en' | 'tr' = 'tr') {
     try { return (await reader.loadRecord('scope', reference))!; } finally { reader.close(); } };
   return { view, source, ports, app, sends, preparations, turnReferences, press, choose, turn, activation, profiles, activations, bindings,
     revise: () => { revision = 'catalog-2'; }, changeBinding: () => { changedBinding = true; }, deny: () => { allowed = false; },
-    unprice: () => { price = false; }, exhaust: () => { insufficient = true; }, hold: () => { holding = true; } };
+    clearPrice: () => { cold = true; }, unprice: () => { price = false; }, exhaust: () => { insufficient = true; }, hold: () => { holding = true; } };
 }
 
 describe('W6: in-process terminal model switch with governed owners', () => {
@@ -147,6 +148,18 @@ describe('W6: in-process terminal model switch with governed owners', () => {
 
   for (const locale of ['en', 'tr'] as const) it.each(['protocol', 'price', 'budget'] as const)(`${locale}: refuses %s before switching and preserves the serving pin`, async kind => {
     const f = await fixture(locale); await f.choose(1);
+    if (kind === 'price') {
+      f.clearPrice();
+      await f.press('/model', ENTER); await until(() => f.view.stdout.frame.includes('local'), 'cold provider');
+      await f.press('local', ENTER, ENTER);
+      await until(() => f.view.stdout.frame.includes(t('tui.model.fix.price', {}, locale)), 'explicit price check');
+      expect(f.view.stdout.frame).not.toContain(t('tui.model.fix.budget', {}, locale));
+      await f.press(ENTER);
+      await until(() => f.view.stdout.frame.includes('local ›') && !f.view.stdout.frame.includes(t('tui.model.checking', {}, locale)), 'refreshed list');
+      expect((await f.source.inspect()).choices.find(choice => choice.group === 'local')?.blocked).toBeNull();
+      expect(f.preparations).toEqual(['claude']); expect(f.sends).toHaveLength(0);
+      await f.press(ESC);
+    }
     if (kind === 'protocol') { const profile = f.profiles.get('local')!; f.profiles.set('local', { ...profile, adapter: { ...profile.adapter, id: 'unsupported' } }); }
     else if (kind === 'price') f.unprice(); else f.exhaust();
     const local = (await f.source.inspect()).choices.find(choice => choice.group === 'local')!;
@@ -155,8 +168,8 @@ describe('W6: in-process terminal model switch with governed owners', () => {
     if (kind === 'budget') expect(local.blocked).toMatch(new RegExp(`^${locale === 'en' ? 'Required reservation' : 'Gerekli rezervasyon'}: \\d+[.,]\\d{2} USD\\. .+ ${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     else expect(local.blocked).toBe(words);
     await f.press('/model', ENTER); await until(() => f.view.stdout.frame.includes('local'), 'blocked provider'); await f.press('local', ENTER, ENTER);
-    // U2: a money refusal opens the row's fix list (create budget) instead of the model; nothing is switched or sent from it.
-    if (kind !== 'protocol') { await until(() => f.view.stdout.frame.includes(t('tui.model.fix.budget', {}, locale)), 'budget fix'); await f.press(ESC); }
+    if (kind === 'budget') { await until(() => f.view.stdout.frame.includes(t('tui.model.fix.budget', {}, locale)), 'budget fix'); await f.press(ESC); }
+    if (kind === 'price') expect(local.fixes).toEqual([]); // A static tariff cannot be fetched.
     expect(f.sends).toHaveLength(0); await f.press(ESC, ESC); await f.turn(); expect(f.sends[0]!.provider).toBe('claude');
   });
 

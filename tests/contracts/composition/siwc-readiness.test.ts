@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { OAuthConnectionError, PolicyAuthorizationError } from '#engine/index.js';
+import { OAuthConnectionError, PolicyAuthorizationError, modelInvocabilityText } from '#engine/index.js';
 import { SystemTrustedClock } from '#platform/index.js';
 const state = vi.hoisted(() => ({ config: {} as Record<string, unknown>, ready: true, preflights: 0, policyAvailable: true, inspectStore: vi.fn() }));
 vi.mock('#composition/core/model-use/index.js', async original => ({ ...await original<object>(), resolveConfiguredModelUse: vi.fn() }));
@@ -47,6 +47,14 @@ it('lets SIWC readiness reach its local native custody check and never reports a
     owner: { issuer: 'fixture', subject: 'person' }, rawUse: 'person', delegatedUse: null, apiContinuation: null } } } as never;
   state.inspectStore.mockRejectedValueOnce(new OAuthConnectionError('SIWC_STORE_NOT_PERSONAL', 'binding-changed'));
   await expect(natives.admit(profile)).rejects.toMatchObject({ code: 'SIWC_STORE_NOT_PERSONAL', params: { reason: 'binding-changed' } });
+  const early = 'OAUTH_CONNECTION_REFRESH_TOO_EARLY';
+  state.inspectStore.mockRejectedValueOnce(new OAuthConnectionError(early));
+  await expect(natives.admit(profile)).rejects.toMatchObject({ code: early, localize: expect.any(Function) });
+  for (const locale of ['en', 'tr'] as const) {
+    const text = modelInvocabilityText({ invocable: false, reason: { kind: 'unavailable', code: early } }, locale);
+    expect(text).toContain(locale === 'en' ? 'Wait' : 'bekleyip');
+    expect(text).not.toContain('/provider');
+  }
   const ambiguous = new OAuthConnectionError('SIWC_STORE_NOT_PERSONAL', 'unbound-store');
   state.inspectStore.mockRejectedValueOnce(ambiguous);
   await expect(natives.admit(profile)).rejects.toBe(ambiguous);

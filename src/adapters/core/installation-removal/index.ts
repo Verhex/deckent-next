@@ -9,4 +9,4 @@ export { uninstallBackupSet, archiveUninstallMembers, bindFinalSnapshot } from '
 export { observeUninstallInventory } from './internal/observed-inventory.js';
 export { observeUninstallWork, installationScopes, attemptRecords } from './internal/quiescence.js';
 export { projectTracking } from './internal/vcs.js';
-export { createUninstallArchive, restoreUninstallArchive, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ hasUninstallArchive, uninstallArchiveRoots } from './internal/archive.js';
+export { createUninstallArchive, prepareUninstallArchive, restoreUninstallArchive, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ hasUninstallArchive, uninstallArchiveRoots } from './internal/archive.js';
