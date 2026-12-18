@@ -1,6 +1,6 @@
 ---
 name: deckent-outcome-plan
-description: Plan a deckent Next package, wave, card or lane brief - one owner-admitted outcome as a bounded dependency DAG with ownership, law check, proof contract and owner question rounds, before implementation.
+description: Plan an admitted package, wave, card or handoff. Map dependencies, ownership, laws, proof and owner decisions.
 ---
 
 # deckent Next Outcome Plan

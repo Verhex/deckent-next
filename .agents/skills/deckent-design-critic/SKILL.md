@@ -1,6 +1,6 @@
 ---
 name: deckent-design-critic
-description: Review deckent design output (product, interaction, visual, component, accessibility, enterprise surfaces) with evidence and a verdict. An independent verdict needs a separate reviewer; implementer self-review reports findings.
+description: Review product design, interaction, accessibility and enterprise UX. Independent verdicts require a separate reviewer.
 ---
 
 
