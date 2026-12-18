@@ -80,7 +80,7 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.
   await installationIdentity.admitWrite();
   // KC-R5: a plain installation binds its project from the journal record (first ledger) inside the transaction, before commit.
-  const binding = plainIdentity && installationProjectBinding(projectRoot, layout, plainIdentity, timeoutMs);
+  const binding = plainIdentity && installationProjectBinding(projectRoot, layout, plainIdentity, projectIdentity, timeoutMs);
   // The first-session config is the project's bootstrap file: its own directory is its root, also when the data root moved.
   const file = (target: PolicyTemplatePublishTarget) => ({ root: target.resource === 'config' ? dirname(target.path) : layout.root, path: target.path, maxBytes });
   const firstSession = firstSessionPublication(layout, maxBytes), config = await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', globalOnly: bootstrapPublishesConfig(await observeBootstrapState(projectRoot), projectRoot), heal: false, force: true });
@@ -170,8 +170,7 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     now: () => clock.sample().wallMs,
     ...(binding ? { bindProject: binding.bindProject } : {}),
   }).apply(prepared); });
-  if (binding?.replayed && !binding.fresh) await binding.readReplayedProject(projectIdentity); // KC-R8/R9: a replay only reads both identities
-  else if (!binding?.fresh) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); }
+  if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit
   const journaled = result.status === 'installed' && prepared.targets.some(target => target.resource === 'config' && (JSON.parse(target.content) as { service?: unknown }).service);
   return Object.freeze({ ...result, systemRows: { status: result.status === 'installed' ? 'applied' as const : 'replayed' as const, key: prepared.preview.systemRows?.key }, serviceIdentity: journaled ? Object.freeze({ status: 'written' as const, identity: service }) : await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, true, configured) });
 }

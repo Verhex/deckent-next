@@ -111,8 +111,25 @@ it('previews without touching disk, then a real apply journals and writes policy
   await mkdir(join(priorData, 'state'), { recursive: true, mode: 0o700 }); await writeFile(join(priorData, 'state/ledger.db'), '', { mode: 0o600 });
   const priorRun = () => applyPolicyTemplateInstallation(prior, 'installation').then(result => result.status, (error: { code?: string; message?: string }) =>
     `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message}`);
+  // KC-R10 (Astra R8): both identities are published before the commit. A write failure or process loss between the journal and the first
+  // identity, or between the first and the second, leaves the journal pending; the same command resumes and keeps the first identity.
+  const present = (path: string) => stat(path).then(() => 'present', () => 'absent');
+  const ownership = async () => ({ guard: await readFile(join(priorIdentity, 'catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null),
+    flag: await present(join(priorData, 'project-identity/catalog-unproven.v1.json')) });
+  const interrupt = async (store: { prototype: { loadOrCreate(): Promise<unknown> } }) => {
+    const failed = vi.spyOn(store.prototype, 'loadOrCreate').mockRejectedValueOnce(new Error('KC_R10_INTERRUPTED'));
+    try {
+      return { run: await priorRun(), phase: JSON.parse(await readFile(join(priorData, 'installation/journal.json'), 'utf8')).phase,
+        installation: await present(priorIdentity), project: await present(join(priorData, 'project-identity')), ...await ownership() };
+    } finally { failed.mockRestore(); }
+  };
+  const beforeFirst = await interrupt(FileInstallationIdentityStore), beforeSecond = await interrupt(adapterModule.FileProjectIdentityStore);
+  const firstId = await readFile(join(priorIdentity, 'identity.json'), 'utf8').catch(() => null);
+  expect.soft({ beforeFirst, beforeSecond }).toEqual({ beforeFirst: { run: 'undefined|KC_R10_INTERRUPTED', phase: 'pending', installation: 'absent', project: 'absent', guard: null, flag: 'absent' },
+    beforeSecond: { run: 'undefined|KC_R10_INTERRUPTED', phase: 'pending', installation: 'present', project: 'absent', guard: null, flag: 'absent' } });
   const priorInstall = await priorRun(), priorJournal = JSON.parse(await readFile(join(priorData, 'installation/journal.json'), 'utf8')) as { phase: string; resources: { resource: string }[] };
-  const priorId = await readFile(join(priorIdentity, 'identity.json'), 'utf8'); await rename(priorIdentity, `${priorIdentity}.lost`);
+  const priorId = await readFile(join(priorIdentity, 'identity.json'), 'utf8'); expect.soft({ firstKept: priorId === firstId, ...await ownership() }).toEqual({ firstKept: true, guard: null, flag: 'present' });
+  await rename(priorIdentity, `${priorIdentity}.lost`);
   const priorLost = await priorRun(), priorCreated = await stat(priorIdentity).then(() => 'present', () => 'absent');
   await rm(priorIdentity, { recursive: true, force: true }); await rename(`${priorIdentity}.lost`, priorIdentity);
   expect.soft({ priorInstall, phase: priorJournal.phase, ledgerTarget: priorJournal.resources.some(item => item.resource === 'ledger'), priorLost, priorCreated,

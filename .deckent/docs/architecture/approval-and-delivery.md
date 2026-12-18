@@ -1367,7 +1367,9 @@ published elsewhere carries `catalog-unproven.v1.json`, never eligible; a missin
 A committed `deckent init` replay (either init path, with or without a ledger of its own) only reads the installation identity
 (KC-R7/R8): a missing one stops with `INSTALLATION_IDENTITY_UNAVAILABLE` and the recovery text, and nothing re-creates it.
 When that replay bound no project (its ledger predates the installation), the project identity is only read as well (KC-R9): a
-lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-created.
+lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-created. Such an installation publishes both
+identities before its commit (KC-R10; the project one incidental and flagged unproven, no guard), so an interrupted run resumes
+with the same command and keeps the identity it already published.
 
 **KC-R4 project guard at restore.** Under ledger custody, before staging, restore compares the authenticated set's project
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a
