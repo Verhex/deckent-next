@@ -885,17 +885,11 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   account still refuses it. Monitor `active` now means scoped invocability, with the scope/reason included; the raw ledger reader provides metadata only. Config rows
   remain visible with blocked reasons; ready rows can be selected. Future prompts, concurrent changes and remote availability remain invocation gates.
   Local proof: `proof/MODEL-STATE-PARITY-2026-10-10/`; independent review, integration and live acceptance remain separate.
-- **First-call readiness.** When OpenRouter has no fresh price in this process, the model stays locked.
-  Only an explicit **Verify price** action in `/model` runs the scoped switch preview and reloads the list.
-  Metadata acquisition checks the current invocation grant and profile, then the same scope budget as the quote
-  (including a ledger-created account). It fetches pricing and privacy evidence without activation repair,
-  a model request, a reservation or a selection. Only a read-only cache miss suggests **Verify price**.
-  A failed acquisition distinguishes temporary unavailability from invalid pricing or an unmatched endpoint.
-  The latter names the caller's exact catalog reference without disclosing remote data. Privacy refusals stay separate.
-  If the price expires while the picker is open, selection rechecks it before pinning and preserves the same
-  registered pricing errors and catalog reference. The service rechecks its own prerequisites.
-  OAuth inspection leaves the saved session untouched. An expired access token can pass preflight only if renewal
-  is possible now. The lease still owns renewal and the final expiration check.
+- **First-call readiness.** Without a fresh OpenRouter price in this process the model stays locked; only an explicit **Verify price**
+  in `/model` runs the scoped switch preview (grant, profile and quote budget checked; no activation repair, model request, reservation
+  or selection). Failures keep temporary unavailability, invalid pricing, unmatched endpoint and privacy refusals distinct, and selection
+  rechecks an expired price before pinning. OAuth preflight never mutates the saved session; an expired token passes only if renewal is
+  possible now, and the lease still owns renewal and the final expiration check.
 - **`/model` (MODEL-SWITCH):** lists the declared catalog models by exact reference (provider id@version / model id@version) from the shared
   invocation read model, with the exact `deckent models activate` command for inactive or stale rows; discovered models are never added or activated. A pick pins the model for this session: the
   next and later turns carry it as `chatTurn.reference` (protocol v23, lifecycle [23, 22]); the service uses exactly it for binding, profile,
@@ -1254,11 +1248,7 @@ Full table: [decisions.md](.deckent/docs/architecture/decisions.md). Accepted de
 
 Contract summary (full text: [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md)):
 
-- Working-tree delivery records local permission bits in its private v3 journal. Content edits preserve those bits.
-  Rollback checks the delivered permissions and restores the original ones, including on deleted files. Without
-  evidence of the original permissions, it refuses rollback of a deletion or mode change even when the original
-  content and Git mode already match. A legacy lock directory blocks both delivery and rollback with
-  `PATCH_WORKING_TREE_LEGACY_LOCK` before pending writes are settled. A refusal records no rollback success event.
+- Working-tree delivery keeps local permission bits (private v3 journal); rollback without evidence of the original permissions refuses (full text).
 - Task admission approval is an additional restriction before capacity-limited selection and is rechecked in the reservation transaction; absence of a rule is not an execution grant.
 - Requests, decisions and receipts live in the shared ledger with scoped MAC custody, explicit expiry renewal and one application across SDK/CLI/MCP; old receipts never expand.
 - A verified principal, a live session and an interactive terminal witness are different contracts. Decisions are policy-governed, floor in code; TTY evidence never proves human identity. New approval decisions are v4 with human-tty/ai-policy/system class; legacy sealed records read as unknown without re-sealing.
