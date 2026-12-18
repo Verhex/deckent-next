@@ -52,7 +52,8 @@ bounds and stop conditions, and the law check and two perspectives (full templat
   `VITEST_MAX_FORKS=2` (law 7). Never build while a Vitest suite runs.
 - Seed a new worktree's `node_modules` with `cp -al` from a worktree with the same lockfile.
 - Match work to verified tool and sandbox capabilities. If a required PTY, socket or loopback test
-  is unavailable, record the missing check in `OWNER-VERIFY.md` for a capable host. A read-only Git
+  is unavailable, record it in `OWNER-VERIFY.md`. The lead runs those targeted checks on a capable host
+  immediately after the lane. A read-only Git
   directory gets `OWNER-COMMIT.md` for the lead. State the actual limit, regardless of client name.
 - A lane report without host test evidence is not verification; feed real failures back as a new card.
 - Resolve product providers, models, realms, capability and concurrency from admitted current

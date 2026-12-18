@@ -15,7 +15,7 @@ once per session and again when it changes.
   Within a session reuse verified reads by path and content identity. Refresh changed inputs, including dirty files.
 - Locate the applicable PLAN item and architecture contract by heading or symbol. Read those sections and
   their dependencies. Expand for unclear ownership, cross-cutting effects, secrets, security or authority.
-  For a scoped question report the answer, evidence and limits. Keep the full law table and both perspectives
+  Check all laws for every task, plan, decision and delivery. For scoped questions report evidence and limits. Keep the full law table and both perspectives
   in plans, briefs and deliveries. Surface conflicts and blockers immediately at any size.
 - Live owner instructions take precedence. Preserve accepted decisions; bring a material new conflict or
   an architecture, contract or authority amendment to the owner before changing it.
@@ -59,7 +59,7 @@ once per session and again when it changes.
    owner-admitted objective and PLAN workstream; findings alone do not create work. Record the intended user
    result, read/write scope, dependencies, invariants, known defects and required proof.
 2. **Choose the method.** Load the smallest sufficient specialist skill set (`.claude/rules/deckent-route.md`).
-   For decisions depending on external API, library, protocol, standard or vendor behavior, verify current
+   Before design, code or advice touching an API, SDK, library, protocol, standard or vendor, verify current
    official documentation and context7/registry evidence; record date, sources and unavailable evidence.
 3. **Make the slice visible.** Explain in plain Turkish the behavior, why it is next, evidence, write boundary
    and proof scope. Separate facts, proposals, assumptions and unknowns; report material findings early.

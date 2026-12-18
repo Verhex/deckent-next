@@ -28,7 +28,7 @@ The complete stable contract for Next work. Dated owner rules live in the laws
   machine gates (`arch.json`, `scripts/lint-arch.mjs`) for language, package, file-size, version and migration limits.
 
 ## Working rules
-- For work relying on external API, SDK, library, protocol, standard or vendor behavior, verify it from official sources and
+- Verify the current state of any API, SDK, library, protocol, standard or vendor from official sources and
   context7/registries before design, code or advice; record date, source, established practice and current state.
 - Reconcile affected documents at task start, when accepted scope changes and before delivery (law 4).
 - Preserve concurrent edits, other contributors' WIP and accepted authority; never promote analysis into a decision

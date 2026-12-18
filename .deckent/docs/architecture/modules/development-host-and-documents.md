@@ -28,7 +28,10 @@ The host channel preserves the `astra` and `opus` mailboxes. First lines are `TO
 for a review, `TO: codex <session-id>` for direct coordination or `TO: lead <session-id>` for the lead.
 Use the exact session, followed on the next line by the message kind and any `re=SEQ:HASH12` reference.
 The timer and file watcher target only the assigned review session when idle. Legacy records stay readable.
-No message grants permission to run work. Never consume another session's records.
+Unaddressed legacy review records remain visible in raw reads. They neither wake a session nor qualify
+for consumption by a session. Ask the lead to reissue work still needed with an exact address.
+This host watcher coordinates development only. It cannot schedule product tasks, recover product state
+or authorize runtime work. Never consume another session's records.
 
 ## Host kit, skills and documents
 

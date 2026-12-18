@@ -35,6 +35,24 @@ it('the Core seed names exactly the owner Brain list as frontier Brain rows, and
       expect(decideRoleModel(policy, role, target, { today, active: none })).toEqual({ state: 'refused', reason: 'not-active' });
       expect(decideRoleModel(policy, role, target, { today, active: new Set([roleModelKey(target)]) })).toEqual({ state: 'eligible', basis: 'tier', tier: 'frontier' });
     }
+    // An installation pinning Astra to worker must explicitly review and target the new Core row.
+    const workerOnly = (previousVersion: number) => overlay({ models: [{ ...target, tier: 'frontier', roles: ['worker'],
+      version: previousVersion + 1, override: { previousVersion } }] });
+    expect(() => mergeModelRoleRegistries(CORE_MODEL_ROLES, [workerOnly(1)])).toThrow(expect.objectContaining({ code: 'MODEL_ROLE_OVERRIDE_DENIED' }));
+    const restricted = mergeModelRoleRegistries(CORE_MODEL_ROLES, [workerOnly(2)]);
+    const scope = { today, active: new Set([roleModelKey(target)]) };
+    expect(decideRoleModel(restricted, 'worker', target, scope)).toMatchObject({ state: 'eligible' });
+    for (const role of ['brain', 'recovery-decision', 'memory-evaluator']) {
+      expect(decideRoleModel(restricted, role, target, scope)).toEqual({ state: 'refused', reason: 'role-not-held' });
+    }
+  }
+  // Recovery and same-billing memory evaluation consume this order when both candidates are callable and otherwise eligible.
+  const apiKey = (modelId: string) => roleModelKey({ channelId: 'openai-api', modelId });
+  const apiOrder = (role: string, ...models: string[]) => eligibleRoleModels(policy, role, { today: '2026-12-18', active: new Set(models.map(apiKey)) })
+    .filter(row => row.active).map(row => row.modelId);
+  for (const role of ['recovery-decision', 'memory-evaluator']) {
+    expect(apiOrder(role, 'gpt-6.1-sol')).toEqual(['gpt-6.1-sol']);
+    expect(apiOrder(role, 'gpt-6.1-sol', 'gpt-6.3-astra')).toEqual(['gpt-6.3-astra', 'gpt-6.1-sol']);
   }
   expect(CORE_MODEL_ROLES.exceptions).toEqual([]);
   // FABLE52: the old id stays selectable in the catalog, but no longer receives the shipped role defaults.
