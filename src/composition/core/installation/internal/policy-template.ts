@@ -170,7 +170,8 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     now: () => clock.sample().wallMs,
     ...(binding ? { bindProject: binding.bindProject } : {}),
   }).apply(prepared); });
-  if (!binding?.fresh) { if (!binding?.replayed) await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R8: a replay only read it
+  if (binding?.replayed && !binding.fresh) await binding.readReplayedProject(projectIdentity); // KC-R8/R9: a replay only reads both identities
+  else if (!binding?.fresh) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); }
   const journaled = result.status === 'installed' && prepared.targets.some(target => target.resource === 'config' && (JSON.parse(target.content) as { service?: unknown }).service);
   return Object.freeze({ ...result, systemRows: { status: result.status === 'installed' ? 'applied' as const : 'replayed' as const, key: prepared.preview.systemRows?.key }, serviceIdentity: journaled ? Object.freeze({ status: 'written' as const, identity: service }) : await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, true, configured) });
 }

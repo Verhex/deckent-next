@@ -126,7 +126,8 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
     const result = await new InstallationPublicationApplication({ journal, ...installationPublicationPorts(projectRoot, prepared),
       revalidateEvidence: () => inspectPreparedInstallation(prepared, operator.dockerExecutable), now: () => clock.sample().wallMs,
       bindProject: binding.bindProject }).apply(prepared, evidence, consent);
-    if (!binding.fresh) { if (!binding.replayed) await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R8: a replay only read it
+    if (binding.replayed && !binding.fresh) await binding.readReplayedProject(projectIdentity); // KC-R8/R9: a replay only reads both identities
+    else if (!binding.fresh) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); }
     // The default secret store follows a first policy publication, read from the journal record (its absent pre-image), also after a resume.
     const policyAbsent = (await journal.observe()).record?.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null) ?? false;
     await ensureLocalPrefixCacheSaltKey(layout); // VLLM-CACHE-SALT: the installation's salt secret exists from init (older installations: first use)

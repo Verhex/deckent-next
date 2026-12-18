@@ -118,6 +118,13 @@ it('previews without touching disk, then a real apply journals and writes policy
   expect.soft({ priorInstall, phase: priorJournal.phase, ledgerTarget: priorJournal.resources.some(item => item.resource === 'ledger'), priorLost, priorCreated,
     priorBack: await priorRun(), sameId: await readFile(join(priorIdentity, 'identity.json'), 'utf8') === priorId })
     .toEqual({ priorInstall: 'installed', phase: 'committed', ledgerTarget: false, priorLost: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', priorCreated: 'absent', priorBack: 'replayed', sameId: true });
+  // KC-R9: the same replay only reads the project identity too: a lost project folder refuses, none is re-created; the original replays.
+  const priorProject = join(prior, '.deckent', 'project-identity'), priorProjectId = await readFile(join(priorProject, 'identity.json'), 'utf8');
+  await rename(priorProject, `${priorProject}.lost`);
+  const projectLost = (await priorRun()).split('|')[0], projectCreated = await stat(priorProject).then(() => 'present', () => 'absent');
+  await rm(priorProject, { recursive: true, force: true }); await rename(`${priorProject}.lost`, priorProject);
+  expect.soft({ projectLost, projectCreated, projectBack: await priorRun(), sameProject: await readFile(join(priorProject, 'identity.json'), 'utf8') === priorProjectId })
+    .toEqual({ projectLost: 'PROJECT_IDENTITY_UNAVAILABLE', projectCreated: 'absent', projectBack: 'replayed', sameProject: true });
   // KC-R8: the missing-identity text names every recovery step in both languages: all writers stopped, the project and data folders kept,
   // an empty target, reconciliation after the backup; it never confirms the occupied root.
   const recovery = (['en', 'tr'] as const).map(locale => ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE', { locale, params: { state: 'missing', root: '/r', data: '/d' } }).message);

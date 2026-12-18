@@ -39,6 +39,14 @@ export function installationProjectBinding(projectRoot: string, layout: ProductL
       state = await verifyCatalogProjectBinding(layout, projectRoot);
     } catch (error) { throw unavailable('write', error); }
     if (replayed ? state !== 'bound' && state !== 'legacy' : reserved === null || state !== 'bound') throw unavailable('unproven');
+  },
+  /** KC-R9: a committed replay that bound no project (its ledger predates the installation) only reads the project identity too; a lost one
+   * fails as unproven and is never re-created. A platform without the storage contract keeps the caller's incidental identity. */
+  async readReplayedProject(project: { read(): Promise<{ readonly status: 'available' } | { readonly status: 'unavailable'; readonly reason: string }>; loadOrCreate(): Promise<unknown> }) {
+    const read = await project.read();
+    if (read.status === 'available') return;
+    if (read.reason === 'not-created') throw unavailable('unproven');
+    await project.loadOrCreate();
   } };
   return binding;
 }
