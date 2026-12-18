@@ -1873,3 +1873,27 @@ Source: the Core / Team / Enterprise layering analysis (v5), which passed a clea
   No new Team- or Enterprise-shaped code (paid profile rows, paid features) enters `src/`. The 255 shared installation design and the 247 per-login worker count, which is designed with it, start after these records land. Desktop S1 and the other beta.2.3 work (266, 248, 252, 267) continue.
   - Planned mechanism: an F1 card adds a `lint-arch` rule. Acceptance: a new team or enterprise profile row or paid feature code under `src/` is refused; today's leftovers sit in an allow list that can only shrink; the allowed schema values (such as the manifest tier names) stay accepted. Until that card lands, the hold is a review rule and no machine check enforces it.
   - Not in this decision: the private repository's name, prices and the paid package release schedule.
+
+<a id="owner-kararlari-2026-12-19"></a>
+## Owner kararları — 2026-12-18/19: beta.2.3 order, installation cards and merge evidence
+
+Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser walk D8 on main `5b0602a61` (lead's external proof `proof/DESKTOP-ENT/beuser/`) and the Desktop fix lane audit (L13). The owner answered each question with the recommended option.
+
+- **294: a person-facing surface merges with a card coverage table, after its walk (2026-12-19)**
+
+  #263 merged on an independent PASS of its last delta and green hosted CI, yet three S1a card steps (Run cancellation, the pending delivery view and the copyable `patch-preview` command) were never written; only the D8 walk found them. A delta review and CI cannot see a feature that was never written.
+  - A pull request that adds or changes a person- or company-facing surface asks for merge with a table: each card step, the code that serves it and its walk verdict on that exact head (GREEN, FRICTION, RED or UNWALKED). An unwalked step is stated, not implied.
+  - The BeUser walk (`deckent-beuser`) runs on that head before the merge request, not after it.
+  - The card auditor's Contract axis covers every card step for such a surface, not only the delta since the last PASS.
+
+- **295: beta.2.3 order — 267, then Desktop D1b, then copyable-command quoting (2026-12-19)**
+
+  Desktop S1a acceptance keeps chat text only in the open window. To give Desktop shared chat history soon, the 267 attachment marker comes next in the beta.2.3 lane and Desktop D1b (the service-side session store) follows it in the Desktop lane, right after the D8 walk. P1, P2, 248, 252 and D6 move back by these cards.
+  - Right after 267 a separate card makes every copyable terminal command quote the values it embeds through one helper. The L13 audit found 62 of 87 call sites unquoted; ids may contain spaces, `;`, `$(` and quotes. Desktop was fixed in its own lane.
+
+- **296: an interrupted first installation completes its final steps (2026-12-18/19)**
+
+  - K05 merged with a known-limits line for a first installation interrupted between its two identities; a separate card makes the resumed installation register itself. Origin must be proven for this transaction; an older installation never registers automatically (ONCE D2).
+  - The committed installation record carries its pending final steps (secret-store default, shared-installation registration) as separate step states; a replayed run completes each pending step once after checking its effect. A step that needs the person's witness is reported as attempted, not registered.
+  - Running `init` again after a restore refuses with `INSTALLATION_FILE_UNSAFE` today; a separate beta.2.3 card handles it, and known limits say so until then.
+  - The adapters line budget is 48400 (was 48000) for the Desktop and K05 merge.
