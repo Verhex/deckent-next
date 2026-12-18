@@ -12,18 +12,23 @@ The [OpenAI API](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
 uses a 1,050,000-token window with up to 922,000 input and 128,000 output tokens. New OpenAI connections use
 `/v1/responses` with `medium` reasoning (deckent default, same as the other OpenAI routes).
 [OpenRouter](https://openrouter.ai/api/v1/models/openai/gpt-6.3-astra/endpoints) uses `openai/gpt-6.3-astra`.
-All three entries are worker options. Existing assignments and recommended activations stay unchanged.
+Owner 2026-12-18 expanded the three role rows to worker, Brain, recovery decision and memory evaluator.
+The shipped Brain row signals a recommendation. The [role policy](core-layers.md#system-assignment-and-model-roles-s0-s1-s2-m2m5)
+still requires activation and respects explicit exclusions and organization policy. An overlay written against
+a replaced row version needs explicit reconciliation. No activation or assignment changes automatically.
 
 ## Roles and review channel
 
-**Owner 2026-10-05 — rol uzlaştırması:** Main Opus (`opus`), bağımsız inceleyen Astra (`gpt-6-astra`, `01a10b4c-23ad-7730-b492-9c81e1eeab98`, `astra`); Sol yalnız analiz, Codex lane’leri `gpt-6-astra`. 2026-10-04 Sol-main devri tarihseldir (COMPLETED-PLAN 2026-10-05); pano kaydı tek başına yetki/liveness kanıtı değildir. Uygulayıcı kendi değişikliğine bağımsız PASS vermez; commit, push ve canlı geçiş ayrı yetki sınırlarıdır.
+Owner 2026-12-18 supersedes named development assignments. Choose planning, implementation, integration,
+user journeys and review by responsibility, capability, access and available capacity. Combine compatible
+responsibilities when useful. Keep the author's work separate from independent acceptance on the exact revision.
+A model name grants no authority. The board records ownership and cannot establish liveness.
 
-Owner 2026-10-01 Sol-review ataması tarihseldir; 2026-10-05 bağımsız inceleyen Astra, modelden bağımsız kanal adresi `astra`. A host-only user-systemd
-timer checks recipient-pending channel entries every 45 minutes and admits a wake prompt to the existing Codex thread
-only when idle; no model call on an empty channel, no interruption of an active turn, no authority from message bodies.
-The ignored `.deckent/host/channel/watch` kit reconciles its own queued submissions and preserves other clients' prompts.
-Polling persists through logout with user linger; machine/WSL downtime, authentication and daemon availability bound operation.
-This is development coordination, not a deckent scheduler, product recovery mechanism or continuous product-runtime admission.
+The host channel preserves the `astra` and `opus` mailboxes. First lines are `TO: reviewer <session-id>`
+for a review, `TO: codex <session-id>` for direct coordination or `TO: lead <session-id>` for the lead.
+Use the exact session, followed on the next line by the message kind and any `re=SEQ:HASH12` reference.
+The timer and file watcher target only the assigned review session when idle. Legacy records stay readable.
+No message grants permission to run work. Never consume another session's records.
 
 ## Host kit, skills and documents
 

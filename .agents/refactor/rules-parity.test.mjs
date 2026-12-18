@@ -243,3 +243,13 @@ test('the reference extractor follows links and repository paths, not prose, URL
     { line: 2, target: 'scripts/lint-docs.mjs' },
   ]);
 });
+
+test('skill discovery metadata agrees on explicit invocation across clients', () => {
+  for (const file of TRACKED) {
+    if (!/^\.agents\/skills\/[^/]+\/SKILL\.md$/u.test(file)) continue;
+    const yaml = file.replace('SKILL.md', 'agents/openai.yaml');
+    const header = read(file).toString('utf8').split('---', 2)[1];
+    const explicit = /^disable-model-invocation: true$/mu.test(header);
+    assert.equal(/^ {2}allow_implicit_invocation: (true|false)$/mu.exec(read(yaml).toString('utf8'))?.[1], String(!explicit), file);
+  }
+});

@@ -18,7 +18,7 @@ it('the Core seed names exactly the owner Brain list as frontier Brain rows, and
     'recovery-decision': 'frontier', 'memory-evaluator': 'frontier', 'beuser-walker': 'connected', 'beuser-evaluator': 'connected' });
   const brain = eligibleRoleModels(policy, 'brain', { today: '2026-10-23', active: none });
   expect(new Set(brain.map(row => row.modelId))).toEqual(new Set(['claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.1-sol', 'gpt-6.2-sol', 'anthropic/claude-opus-5.5',
-    'anthropic/claude-fable-5.1', 'openai/gpt-6.1-sol']));
+    'anthropic/claude-fable-5.1', 'openai/gpt-6.1-sol', 'gpt-6.3-astra', 'openai/gpt-6.3-astra']));
   expect(brain.every(row => row.tier === 'frontier' && row.basis === 'tier' && row.active === false)).toBe(true);
   // gpt-6-astra stays a reviewing worker by owner decision (ANALIZ-ATAMA-TIER :71): frontier tier, no Brain role.
   expect(policy.models.find(row => row.modelId === 'gpt-6-astra' && row.channelId === 'codex-cli-subscription')).toMatchObject({ tier: 'frontier', roles: ['worker'] });
@@ -28,7 +28,13 @@ it('the Core seed names exactly the owner Brain list as frontier Brain rows, and
     tier: 'frontier', roles: ['worker'] }]);
   for (const channelId of ['codex-cli-subscription', 'openai-api', 'openrouter-api']) {
     const id = channelId === 'openrouter-api' ? 'openai/gpt-6.3-astra' : 'gpt-6.3-astra';
-    expect(policy.models.find(row => row.channelId === channelId && row.modelId === id)).toMatchObject({ tier: 'frontier', roles: ['worker'] });
+    const target = { channelId, modelId: id }, today = '2026-12-18';
+    const roles = ['brain', 'worker', 'recovery-decision', 'memory-evaluator'];
+    expect(policy.models.find(row => roleModelKey(row) === roleModelKey(target))).toEqual({ ...target, version: 2, tier: 'frontier', roles });
+    for (const role of roles) {
+      expect(decideRoleModel(policy, role, target, { today, active: none })).toEqual({ state: 'refused', reason: 'not-active' });
+      expect(decideRoleModel(policy, role, target, { today, active: new Set([roleModelKey(target)]) })).toEqual({ state: 'eligible', basis: 'tier', tier: 'frontier' });
+    }
   }
   expect(CORE_MODEL_ROLES.exceptions).toEqual([]);
   // FABLE52: the old id stays selectable in the catalog, but no longer receives the shipped role defaults.

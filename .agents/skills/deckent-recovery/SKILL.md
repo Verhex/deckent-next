@@ -1,6 +1,6 @@
 ---
 name: deckent-recovery
-description: Recover from a deckent Next incident - plan or perform one authorized recovery through existing typed ports, with exact affected identities, bounded effects and reconciliation proof.
+description: Plan or perform one authorized recovery through typed ports, with exact identities and reconciliation evidence.
 ---
 
 # deckent Next Recovery

@@ -1,6 +1,6 @@
 ---
 name: deckent-readonly-audit
-description: Investigate a bounded deckent Next repository, wiring, runtime or incident question through read-only evidence and report coverage, findings and proof limits; fixes, tests and state changes stay outside it.
+description: Investigate a repository, runtime or incident question using read-only evidence. Report coverage and limits.
 ---
 
 # deckent Next read-only audit

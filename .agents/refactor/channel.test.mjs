@@ -133,3 +133,66 @@ test('consume refuses lock contention and leaves the channel unchanged', t => {
   fs.mkdirSync(`${file}.lock`); assert.throws(() => consume(file, 'astra', sent.seq)); assert.equal(safeRead(file), before);
   fs.rmdirSync(`${file}.lock`);
 });
+
+test('only exact role and session wake, addressed replies and cancellations respect the reference', t => {
+  const { file } = fixture(t);
+  const reviewer = '11111111-2222-3333-4444-555555555555', other = '11111111-2222-3333-4444-555555555556';
+  const send = body => append(file, 'opus', 'astra', body);
+  const input = { session_id: reviewer, hook_event_name: 'Stop' };
+  const queue = () => parse(safeRead(file));
+  send('TO: astra\nREVIEW REQUEST');
+  send('TO: reviewer ' + reviewer + ' extra\nREQUEST_REVIEW');
+  send('TO: reviewer ' + other + '\nREQUEST_REVIEW');
+  send('TO: lead ' + reviewer + '\nREQUEST_REVIEW');
+  const coord = send('TO: codex ' + reviewer + '\nCOORD');
+  assert.deepEqual(pending(queue(), 'astra', reviewer, 'reviewer'), []);
+  assert.deepEqual(pending(queue(), 'astra', reviewer).map(e => e.seq), [coord.seq]);
+  const addressed = 'TO: reviewer ' + reviewer + '\n';
+  const request = send(addressed + 'FROM: lead\nREVIEW REQUEST\nlook here');
+  const ref = 're=' + request.seq + ':' + request.hash.slice(0, 12);
+  const result = hookOutput('codex', input, queue());
+  assert.equal(result.state.reviewDebt.length, 1);
+  assert.equal(result.output.decision, 'block');
+  assert.deepEqual(hookOutput('codex', { ...input, session_id: 'other' }, queue()).output, {});
+  const debt = () => pending(queue(), 'astra', reviewer, 'reviewer').map(e => e.seq);
+  append(file, 'astra', 'opus', 'TO: lead ' + other + '\nACK ' + ref);
+  send(addressed + 'CANCEL ' + ref + 'xx');
+  append(file, 'cursor', 'astra', addressed + 'CANCEL ' + ref);
+  assert.ok(debt().includes(request.seq));
+  const cancellation = send(addressed + 'CANCEL ' + ref);
+  assert.ok(!debt().includes(request.seq));
+  assert.throws(() => consume(file, 'astra', cancellation.seq, null, 1286, reviewer), /cancelled request/);
+  consume(file, 'astra', request.seq, null, 1286, reviewer);
+  consume(file, 'astra', cancellation.seq, null, 1286, reviewer);
+  assert.ok(!debt().includes(request.seq));
+  const next = send(addressed + 'REQUEST_REVIEW');
+  append(file, 'astra', 'opus', 'TO: lead ' + other + '\nREVIEW re=' + next.seq + ':' + next.hash.slice(0, 12));
+  assert.ok(!debt().includes(next.seq));
+  assert.throws(() => consume(file, 'astra', next.seq, null, 1286, other), /session/);
+  assert.ok(queue().some(e => e.seq === next.seq));
+});
+
+test('a receipt path that cannot be opened leaves the verified record intact', t => {
+  const { file, dir } = fixture(t);
+  const sent = append(file, 'astra', 'opus', 'COORD');
+  const before = safeRead(file);
+  assert.throws(() => consume(file, 'opus', sent.seq, dir));
+  assert.equal(safeRead(file), before);
+});
+
+test('CLI rejects ambiguous new requests before writing and accepts the exact reviewer address', async t => {
+  const { dir, file } = fixture(t);
+  const { spawnSync } = await import('node:child_process');
+  const cli = path.join(dir, 'channel.mjs'), body = path.join(dir, 'request.md');
+  fs.copyFileSync(new URL('./channel.mjs', import.meta.url), cli);
+  fs.writeFileSync(path.join(dir, 'workspace.json'), JSON.stringify({version:1, channel:file}));
+  const submit = header => {
+    fs.writeFileSync(body, header + '\nREVIEW REQUEST\nfixture');
+    return spawnSync(process.execPath, [cli, 'append', 'opus', 'astra', body], { encoding:'utf8' });
+  };
+  assert.match(submit('TO: astra').stderr, /First line/);
+  assert.match(submit('TO: codex wrong').stderr, /First line/);
+  assert.deepEqual(parse(safeRead(file)), []);
+  assert.equal(submit('TO: reviewer exact-session').status, 0);
+  assert.equal(pending(parse(safeRead(file)), 'astra', 'exact-session', 'reviewer').length, 1);
+});

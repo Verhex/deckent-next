@@ -1,6 +1,6 @@
 ---
 name: deckent-authority-bootstrap
-description: Session start, after compaction or an authority change - take a read-only snapshot of deckent Next owner authority, repository scope, work ownership and evidence freshness. Reads runtime only when the task needs it and admits no work.
+description: At session start, after compaction or on authority changes, check ownership, source revision and evidence freshness read-only.
 ---
 
 # deckent Next authority bootstrap
