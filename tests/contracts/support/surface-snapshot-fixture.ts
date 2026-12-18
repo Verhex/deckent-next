@@ -1,7 +1,7 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { createWorklineLedgerPorts } from './cli-ledger-ports.js';
 import { openConfiguredAttemptStore } from './configured-open.js';
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
@@ -71,8 +71,8 @@ export async function surfaceSnapshotFixture(initialWorker = true) {
     listApprovals: input => configuredApproval(folder, 'list', input, options), decideApproval: async () => { throw new Error('observation only'); }, followEvents: follow })!;
   // Advance the durable revision and its snapshot atomically, like multiple commits between tail reads; no fabricated stream sequence.
   const advanceRun = (revision: number) => {
-    const db = new DatabaseSync(opened.path);
-    try { db.prepare("UPDATE runs SET revision=?,snapshot=json_set(snapshot,'$.revision',?) WHERE scope_id=? AND run_id=?").run(revision, revision, 's', identity.runId); }
+    const db = openLedgerDatabase(opened.path);
+    try { db.prepare("UPDATE runs SET list_v1=NULL,revision=?,snapshot=json_set(snapshot,'$.revision',?) WHERE scope_id=? AND run_id=?").run(revision, revision, 's', identity.runId); }
     finally { db.close(); }
   };
   const publishWorker = async (attemptId = identity.attemptId) => {

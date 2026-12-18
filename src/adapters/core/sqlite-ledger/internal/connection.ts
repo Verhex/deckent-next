@@ -1,3 +1,4 @@
+import { registerRunListWriter } from './run-list.js';
 import type { DatabaseSync, DatabaseSyncOptions } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
@@ -7,12 +8,21 @@ import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/inde
 import { CURRENT_LEDGER_VERSION, migrateLedger } from './schema.js';
 import { sqliteLedgerOptionsSchema, sqliteFailure, assertSqliteEngineSupported, type SqliteLedgerOptions } from './options.js';
 
+// A service can start before installation creates the ledger. Attach while its first writer
+// is still open, so a masked read never has to create a WAL or shared-memory index.
+const pendingAnchors = new Map<string, () => void>();
+export function deferLedgerAnchor(path: string, attach: () => void) {
+  if (pendingAnchors.has(path)) throw new AttemptStoreError('ATTEMPT_STORE_READ_UNAVAILABLE');
+  pendingAnchors.set(path, attach);
+  return () => { if (pendingAnchors.get(path) === attach) pendingAnchors.delete(path); };
+}
+
 /** The ledger open every store unit moves to under SQL-M (contract: `new DatabaseSync(` only here): the DEPS-P0 floor check before any native
  * touch, the lazy `node:sqlite` load (reached only through a selected adapter's lazy import) and validated options. The caller owns close and path custody.
  * `write`: the existing product ledger for normal writes. `read`: never migrates or takes the write lock; the runtime service remains the writer.
  * `anchor` (R6): the runtime service's lifetime connection. While any connection is open no client's close is SQLite's last one, so concurrent
  * client opens never meet -wal/-shm being checkpointed, unlinked and recreated. Read-only; one read maps the WAL index; no transaction is
- * ever held, so it blocks no writer and no checkpoint. Installer and inventory readers retain their distinct precheck/transaction protocols. */
+ * ever held across an await, so it blocks no writer and no checkpoint while leased. Only the final synchronous evidence check uses BEGIN. */
 export function openLedgerStore(path: string, options: SqliteLedgerOptions, mode: 'write' | 'read' | 'anchor',
   migration: 'allow' | 'forbid' = 'allow', profiles?: SupervisorProfileValidator, companyId?: string): DatabaseSync {
   const parsed = sqliteLedgerOptionsSchema.safeParse(options);
@@ -34,6 +44,7 @@ export function openLedgerStore(path: string, options: SqliteLedgerOptions, mode
     const selected = db.prepare(journal[parsed.data.journalMode]).get()?.journal_mode;
     if (selected !== parsed.data.journalMode) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
     db.exec(durability[parsed.data.durability]);
+    pendingAnchors.get(path)?.();
     return db;
   } catch (error) {
     if (mode === 'write') try { db.exec('ROLLBACK'); } catch { /* Transaction may not have started. */ }
@@ -45,7 +56,9 @@ export function openLedgerStore(path: string, options: SqliteLedgerOptions, mode
 export function openLedgerDatabase(path: ConstructorParameters<typeof DatabaseSync>[0], options: DatabaseSyncOptions = {}): DatabaseSync {
   assertSqliteEngineSupported(process.versions.sqlite);
   const { DatabaseSync: NativeDatabase } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-  return new NativeDatabase(path, options);
+  const db = new NativeDatabase(path, options);
+  if (!options.readOnly) registerRunListWriter(db);
+  return db;
 }
 /** Kept for the store units that SQL-M has not yet moved to `openLedgerStore`. */
 export const openSqliteLedger = (path: string, options: SqliteLedgerOptions, migration: 'allow' | 'forbid' = 'allow', profiles?: SupervisorProfileValidator,

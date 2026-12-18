@@ -589,10 +589,10 @@ async function checkReadWatch(scenario: 'race' | 'lost' | 'parallel' | 'write' |
       const host = fixture(); host.run.mockResolvedValueOnce(result);
       const plain = fixture(); plain.run.mockResolvedValueOnce(result);
       const normal = await prepared(plain);
-      expect(await normal.supervisor.execute(request)).toMatchObject({ interrupted: false, result: { kind: 'exited', exitCode: 1 }, stderr: result.failureCode });
+      expect(await normal.supervisor.execute(request)).toMatchObject({ interrupted: false, result: { kind: 'exited', exitCode: 1 }, stderr: result.failureCode, failureCode: result.failureCode });
       await normal.supervisor.release(request);
       const { supervisor } = await prepared(host, undefined, { stallRecovery: true });
-      expect(await supervisor.execute(request)).toMatchObject({ interrupted: true, interruptCause: 'inactivity', stderr: result.failureCode });
+      expect(await supervisor.execute(request)).toMatchObject({ interrupted: true, interruptCause: 'inactivity', failureCode: result.failureCode, stderr: result.failureCode });
       await supervisor.release(request);
       const uncertain = fixture(); uncertain.run.mockResolvedValueOnce(result);
       vi.mocked(uncertain.tools.cancel).mockResolvedValueOnce({ ...closure, kind: 'cancelled', effects: 'unknown' });
@@ -961,7 +961,7 @@ it('K22: first Attempt verifies once, retains F08 only after terminal custody, t
       const attempt = { ...scoped, identity: { ...scoped.identity, attemptId: variant } };
       const interrupted = await prepareNativeCliWorker({ ...options, request: attempt });
       if (interrupted.state !== 'ready') throw Error('not-ready');
-      expect(await interrupted.supervisor.execute(attempt)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, stderr: 'NATIVE_WORKER_ITEM_ERROR' });
+      expect(await interrupted.supervisor.execute(attempt)).toMatchObject({ result: { kind: 'exited', exitCode: 1 }, stderr: 'NATIVE_WORKER_ITEM_ERROR', failureCode: 'NATIVE_WORKER_ITEM_ERROR' });
       await interrupted.supervisor.release(attempt);
       expect(await file.read()).toEqual(sealed);
     }

@@ -685,37 +685,13 @@ refresh, usage and dogfood closure remain open.
   FA-TRACKED-WARN adds no
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
-- **v33 (the Desktop channel, owner Desktop S1 card v5).** Lifecycle window [33, 32]. Additions, one writer (`engine/core/runtime/internal/service-protocol.ts`
-  and the composition dispatch):
-  - *Version refusal.* A well-formed envelope of another version is answered, never dispatched, with `RUNTIME_SERVICE_VERSION_UNSUPPORTED {service, client}`
-    in the caller's own envelope version (EN/TR next step: reopen the terminal or app on the installed build); anything malformed is still closed.
-    Lifecycle retries treat it like a closed connection. *v32 boundary:* an unchanged v32 client still describes a v33 service in its window
-    (the describe result drops the v33 `startedAt` and `limits`, so the strict v32 descriptor parses and the v32 terminal shows its `terminal.service.buildSkew`
-    line); its other requests get the refusal, whose code it does not know, so it prints its generic `RUNTIME_SERVICE_TRANSPORT` text and no run state.
-  - *`describeService`* carries `startedAt` (epoch ms, optional for descriptors written before v33) and `limits` (the configured
-    `service.responseMaxBytes`, `headerTimeoutMs`, `responseTimeoutMs`): a Desktop client reads only that first describe with a bounded bootstrap cap.
-  - *`desktop` label.* `channel: 'desktop'` is a label, not an actor: the request runs as the person's own host actor (the MCP actor is never selected
-    by it), a closed server-side allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, the same list as the Desktop client) refuses anything else first
-    with `RUNTIME_SERVICE_CHANNEL_REFUSED`, and under the label `captureLocalInteractiveTerminal` yields no terminal witness for any process, nested
-    principal contexts (a `chatTurn`'s sub-tools) included, so witness-requiring operations and person-witness grades never pass and every sub-tool
-    keeps its policy. Plan, approval and other authority decisions stay in the terminal. The label is not persisted in audit records.
-  - *`listProjects`* (bounded): this service's project (scope = configured terminal default, null when none) and active attached projects whose
-    scope the caller may read; others are counted as `hidden`. *`inspectWorkers`* (bounded): the existing authorized worker/attempt snapshot.
-  - *`followSurfaceEvents`* `{scopeId, position|null}`: one long-lived subscription per connection, `surface` frames of id-only events
-    (`snapshot` start|gap|overflow, `resumed`, `change` of kind approval|run|worker|delivery|operation, `heartbeat`), ended by one response
-    `{end: stopping|denied, position}`. Capacity is a separate share of the connection limit, `service.maxConnections - service.maxConcurrentRequests`
-    (no new key; full: `RUNTIME_SERVICE_SUBSCRIPTIONS_FULL`), so ordinary requests keep their slots. Authorization (the in-process follower's scope
-    read decision) runs before any ledger read, again on every reconnect and before every delivered batch or heartbeat; a narrowed grant ends it
-    `denied`. Positions are `epoch.seq.bindingTag` of a bounded journal per opened source (company, ledger as resolved for the caller at
-    subscribe time, scope; `inspection.workers.maxEntries`, ledger tail paced by `inspection.workers.heartbeatMs`); a source that resolves
-    differently later ends the subscriptions held on the earlier one `denied` and never reuses its tail. When its last subscriber leaves, the
-    tail closes and the journal is dropped. An unknown, expired, evicted, other-instance or other-principal position gets an explicit `gap`
-    snapshot; a consumer that falls behind the ring gets an `overflow` snapshot and its position, never silently lost rows; a publication whose
-    run skipped revisions is a `gap` snapshot, never a seamless change. A required frame that cannot fit (even an empty snapshot, or one change)
-    ends the request with `RUNTIME_SERVICE_RESPONSE_LIMIT`, never `stopping`.
-    Snapshots hold the newest ids per kind (`inspection.maxPageSize`) that fit one frame, `truncated` otherwise. Shutdown never waits for a
-    subscription (it ends `stopping`); a closed peer frees its slot at the next heartbeat write. An open subscription keeps an auto-started
-    service from idling out. Wire field names avoid one vendor-slug word (lint rule), hence `position`.
+- **v34 (Desktop inspection) and v33 (the Desktop channel).** Full text: [desktop-channel.md](.deckent/docs/architecture/modules/desktop-channel.md).
+  v34 has lifecycle window [34, 33]: only `describeService` and authorized `shutdownService` admit v33, and ordinary requests never downgrade.
+  v33 (window [33, 32]) answers a well-formed envelope of another version with `RUNTIME_SERVICE_VERSION_UNSUPPORTED` in the caller's version and closes malformed ones.
+  `channel: 'desktop'` is a label, not an actor: requests run as the person's host actor, under a closed 19-operation allow list
+  (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, otherwise `RUNTIME_SERVICE_CHANNEL_REFUSED`), with no shutdown and no terminal witness. Plan, approval
+  and other authority decisions stay in the terminal. Desktop reads (`listRuns`, `inspectRun.observation`, masked `inspectOperation`,
+  `followSurfaceEvents`) are bounded, authorized per request and read-only; ledger v79–80 add the terminal and list indexes.
 - Schema evolution has backup/restore, exclusive migration ownership, expand/contract where applicable and an
   explicit rollback floor. Installing an older binary is not a rollback after an incompatible data migration.
 - Legacy successes and known bugs are separate acceptance inputs. HMAC authenticity is not an asymmetric
@@ -773,7 +749,7 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   adapter `http-conditional-effect` (ETag/If-Match, Idempotency-Key, idempotency lookup; loopback http or https, no
   credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. The approval broker handles execution and
   compensation (C12 G1/G2). Inspecting an existing record requires an explicit allow. A required inspection approval
-  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record on every surface. Not claimed: any ERP adapter, credentials, registry
+  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record (Desktop's masked read shows `INVENTORY_UNAVAILABLE`). Not claimed: any ERP adapter, credentials, registry
   resolution of targets (A04-1/A04-2 done, see below), migration of the five existing flows.
 - **C11-1 REVISE (Astra 2041, Jev 2bfd2ee9, 2026-09-24).** The target never sees the caller's key: the intent stores a wire
   key derived from scope, target kind+id, operation id@version and caller key, so two scopes or operations reusing a key
@@ -1270,7 +1246,7 @@ CI-SPEED (owner-approved CI stability, 2026-10-06; landed in alpha.8): local int
 
 **W3-AUTHORITY (owner 2026-10-09; released in alpha.22):** `deckent-mcp` uses the same verified OS UID with a distinct actor
 (`issuer = <host>/mcp`, actor id suffixed `/mcp`). All handlers, including direct model-connect/activation writes, enter that code-only context;
-service-bound calls carry `channel: mcp` (current local protocol v32 since beta.2.2; lifecycle-only v31 compatibility; historical alpha.64 v31 `[31,30]`, alpha.60 v30 `[30,29]`, earlier v29 `[29,28]`), current-only mutations. This metadata delegates no
+service-bound calls carry `channel: mcp` (current local protocol v34 with lifecycle-only v33 compatibility, beta.2.2 v32 [32,31], historical alpha.64 v31 `[31,30]`, alpha.60 v30 `[30,29]`, earlier v29 `[29,28]`), current-only mutations. This metadata delegates no
 other OS identity and only narrows the actor. **SEC-1 (owner A48-D5, 2026-10-19):** the socket admits a same-UID peer only in the service's own PID, mount and user namespaces (a sandboxed peer is refused at accept, before any frame); the full-access bubblewrap view hides every bound runtime socket directory; `setPermissionMode`, `setSecret`, `deleteSecret` and `switchSecretStore` need the service-attested terminal witness of the peer on every surface (an engine `AuthorityWitness` port; the MCP actor is always refused; `AUTHORITY_WITNESS_REQUIRED`, nothing decided, audited or written); protocol v29 bytes are unchanged. A same-account process outside a sandbox remains an OS trust boundary. Owner grants and `principals: all` allow rules cannot grant
 MCP authority; an explicit rule or role binding must name the MCP actor. Denies/restrictions still apply. Template v9 added named observation rules only; v19 (R4a, owner 2026-11-05 option 3) adds the person's first-run tool rules for the MCP actor in the installed scope (`model-invocation` invoke only, never another principal's content or cancel; read and scratch tools allow, edit/shell tools require-approval `modeEligible`,
 `workspace.file.write`/`host.shell.run`/`workspace.scratch.write` execute). The native agent and external MCP clients share that actor, so an external client may invoke models within budget, quota and `ai` consent; native chat and worker calls follow the mode of the person who owns the AI actor (`AgentToolCallRequest.person`); without that person an AI actor gets no mode relaxation. R9 (owner 2026-11-05): a Run worker's mode is the lower of the plan-card ceiling (`execution.workerMode`, never above full-auto) and the person's current mode, and its read-only shell commands are lowered under the eligible rule (audit cell `shell-read`); terminal turns are unchanged ([permission-modes](.deckent/docs/architecture/modules/permission-modes.md) R9). Config, secret, policy, approval-decide, backup and uninstall authority stay absent. Budget creation/revision/unfreeze/reconciliation, activation and invocation require an explicit MCP-specific grant;

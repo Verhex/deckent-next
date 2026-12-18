@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
@@ -25,7 +26,7 @@ async function fixture() {
   const run = (await store.loadRun('s', 'r'))!, identity = { ...run.identity, taskId: 'task', attemptId: 'attempt', generation: 1 };
   const evaluating = runSnapshotSchema.parse({ ...run, progress: run.progress.map(task => ({ ...task, phase: 'evaluating' })),
     bindings: [{ identity, observedRevision: 1, observedKind: 'exited' }] });
-  const raw = new DatabaseSync(path); raw.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify(evaluating)); raw.close();
+  const raw = openLedgerDatabase(path); raw.prepare('UPDATE runs SET list_v1=NULL,snapshot=?').run(JSON.stringify(evaluating)); raw.close();
   const write = (action: RunLifecycleWrite['action'], extra: object = {}): RunLifecycleWrite => ({ schemaVersion: 1, commandId: action,
     scopeId: 's', runId: 'r', expectedRevision: 0, action, actor, now: 10, timeoutMs: 100, ...extra });
   const lookup = { actor: { id: actor.id, issuer: actor.issuer, subject: actor.subject }, after: null, limit: 1 };
@@ -110,8 +111,8 @@ it('refuses agent/workload decisions and unaudited acceptance at the durable bou
   // Owner 266, the ledger floor whatever the broker returned: an unconfirmed worker check is accepted only by a witnessed person, for the
   // attempt they saw, with its retained patch as host evidence. An AI with a cell, a card decision, a missing or other attempt, or no
   // retained patch writes nothing; reject stays open and fails the task typed.
-  const raw = new DatabaseSync(f.path), parked = (await f.store.loadRun('s', 'r'))!;
-  raw.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify({ ...parked, progress: parked.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) })); raw.close();
+  const raw = openLedgerDatabase(f.path), parked = (await f.store.loadRun('s', 'r'))!;
+  raw.prepare('UPDATE runs SET list_v1=NULL,snapshot=?').run(JSON.stringify({ ...parked, progress: parked.progress.map(task => ({ ...task, decision: { ...task.decision!, reason: 'worker-check-unknown' } })) })); raw.close();
   const person = { schemaVersion: 1, deciderClass: 'human-tty', policyRevision: 'policy' } as const, audited = () => undefined;
   for (const [extra, code] of [[{ actor: { ...actor, assurance: 'workload-verified' }, decision: { ...person, deciderClass: 'ai-policy', ruleId: 'cell' } }, 'TASK_ACCEPT_PERSON_REQUIRED'],
     [{ decision: { ...person, deciderClass: 'ai-policy', approvalId: 'card' } }, 'TASK_ACCEPT_PERSON_REQUIRED'], [{ decision: person }, 'RUN_DECISION_ATTEMPT_STALE'],
@@ -176,7 +177,7 @@ it('dual reader replays an old lifecycle receipt without adding decision evidenc
 });
 
 async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input' | 'plan' | 'effects' | 'expired' | 'deny' | 'cancel' | 'stale' | 'settled' | 'unknown') {
-  const f = await fixture(), db = new DatabaseSync(f.path);
+  const f = await fixture(), db = openLedgerDatabase(f.path);
   const { SqliteApprovalStore, WORKSPACE_FILE_WRITE_OPERATION, HOST_SHELL_RUN_OPERATION } = await import('#adapters/index.js');
   const { requestAgentToolApproval, approvalRequestDigest, expireApproval, sealApproval } = await import('#engine/core/approval/index.js');
   const { WorkerRestartAuthority, dispatchRecordSchema } = await import('#engine/index.js');
@@ -206,10 +207,10 @@ async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input'
     const expanded = { ...graph, tasks: [{ ...graph.tasks[0]!, id: 'first' }, ...graph.tasks] };
     const source = variant === 'trim' ? runSnapshotSchema.parse({ ...run, graph: expanded, execution: fixtureExecution(expanded),
       progress: [{ ...run.progress[0], taskId: 'first', phase: 'pending' }, ...run.progress] }) : run;
-    if (variant === 'trim') db.prepare('UPDATE runs SET policy=?').run(JSON.stringify({ schemaVersion: 2, poolId: 'pool',
+    if (variant === 'trim') db.prepare('UPDATE runs SET list_v1=NULL,policy=?').run(JSON.stringify({ schemaVersion: 2, poolId: 'pool',
       capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: ['first', 'task'] }));
     const waiting = parkWorkerApproval(source, 0, proof, sha256(JSON.stringify(proof)), now, context.timeout);
-    db.prepare('UPDATE runs SET revision=?,snapshot=?').run(waiting.revision, JSON.stringify(waiting));
+    db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=?').run(waiting.revision, JSON.stringify(waiting));
     const bind = (store: SqliteAttemptStore, current = authority) => store.setWorkerRestart({
       source: (connection, expiry) => current.source(new SqliteApprovalStore(connection), expiry),
       open: (connection, snapshot, expiry, evidence, write) => current.open(new SqliteApprovalStore(connection), snapshot, expiry, evidence, write.actor, write.now),
@@ -259,7 +260,7 @@ async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input'
     expect((await f.store.listRunLifecycleDue({ ...f.lookup, now: renewal.expiresAt })).items).toHaveLength(1);
     if (variant === 'admit') write('unknown', `worker-sandbox:${tmpdir()}`, true);
     if (variant === 'stale') {
-      db.prepare("UPDATE runs SET revision=3,snapshot=json_set(snapshot,'$.revision',3)").run();
+      db.prepare("UPDATE runs SET list_v1=NULL,revision=3,snapshot=json_set(snapshot,'$.revision',3)").run();
       const maintained = await f.store.commitRunLifecycle(f.write('expire', { expectedRevision: 3, now: now + 2 }));
       const replaced = await f.store.commitRunLifecycle({ ...request, commandId: 'again', expectedRevision: maintained.snapshot.revision }, () => {});
       expect(replaced.snapshot.workerApprovalWaits![0]!.renewal!.approvalId).not.toBe(renewal.approvalId);
@@ -315,8 +316,8 @@ async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input'
     }
     if (variant !== 'admit') {
       if (variant === 'policy') bind(peer, new WorkerRestartAuthority(integrity, { ...context, document: { revision: 'changed' } }));
-      if (variant === 'plan') db.prepare("UPDATE runs SET snapshot=json_set(snapshot,'$.execution.registryRevision','new')").run();
-      if (variant === 'input') db.prepare("UPDATE runs SET snapshot=json_set(snapshot,'$.graph.tasks[0].kind','other')").run();
+      if (variant === 'plan') db.prepare("UPDATE runs SET list_v1=NULL,snapshot=json_set(snapshot,'$.execution.registryRevision','new')").run();
+      if (variant === 'input') db.prepare("UPDATE runs SET list_v1=NULL,snapshot=json_set(snapshot,'$.graph.tasks[0].kind','other')").run();
       if (variant === 'effects') db.prepare("UPDATE dispatches SET record=json_set(record,'$.output.digest',?)").run('b'.repeat(64));
       const stopped = await peer.reserveRunTasks(reservation);
       expect(stopped.snapshot.workerApprovalWaits?.[0]).toMatchObject({ status: 'awaiting-decision', deadline: now + context.timeout,
@@ -333,7 +334,7 @@ async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input'
     expect((await peer.loadRun('s', 'r'))?.workerApprovalWaits?.[0]?.restartGrant).toEqual(authorized.workerApprovalWaits![0]!.restartGrant);
     db.prepare("DELETE FROM effect_intents WHERE command_id='delivery'").run();
     const busy = { ...run, identity: { ...run.identity, runId: 'busy' }, bindings: [{ ...run.bindings[0], identity: { ...identity, runId: 'busy', attemptId: 'busy' } }] };
-    db.prepare("INSERT INTO runs SELECT scope_id,'busy',0,?,policy FROM runs WHERE run_id='r'").run(JSON.stringify(busy));
+    db.prepare("INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) SELECT scope_id,'busy',0,?,policy FROM runs WHERE run_id='r'").run(JSON.stringify(busy));
     await expect(peer.reserveRunTasks(reservation)).rejects.toMatchObject({ code: 'RUN_POOL_FULL' });
     expect(await peer.loadRun('s', 'r')).toEqual(authorized);
     db.prepare("DELETE FROM runs WHERE run_id='busy'").run();
@@ -361,11 +362,11 @@ async function restartReservation(variant: 'admit' | 'trim' | 'policy' | 'input'
     expect(await nativeCliWorkerFence(reader, id, consumed)).toBe(true);
     expect(await nativeCliWorkerFence(reader, id, { ...consumed, proofDigest: argsDigest })).toBe(false);
     const parked = { ...admitted.snapshot, state: { kind: 'parked', reason: 'operator-hold', note: 'wait', since: time, deadline: time + 1000 } };
-    db.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify(parked));
+    db.prepare('UPDATE runs SET list_v1=NULL,snapshot=?').run(JSON.stringify(parked));
     expect(await nativeCliWorkerFence(reader, id, consumed)).toBe(false);
     expect(await nativeCliWorkerFence(reader, id)).toBe(false);
     expect(await nativeCliWorkerFence({ ...reader, loadRun: async () => ({ ...admitted.snapshot, cancelRequested: true }) }, id, consumed)).toBe(false);
-    db.prepare('UPDATE runs SET snapshot=?').run(JSON.stringify(admitted.snapshot));
+    db.prepare('UPDATE runs SET list_v1=NULL,snapshot=?').run(JSON.stringify(admitted.snapshot));
     peer.setRestartLaunchLock(work => work());
     const claim = { request: { ...dispatch.request, identity: id }, profile: dispatch.profile, owner: dispatch.owner };
     await expect(peer.claimDispatch(claim)).rejects.toMatchObject({ code: 'RUN_RESTART_NOT_LAUNCHED' });

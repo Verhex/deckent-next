@@ -2418,7 +2418,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-turn/index.ts`: `a1855b1e86d68766c3d98e99dfd2bfff76172da0d2d40249ea8fe937373d05db`
 - `src/domain/core/agent-turn/internal/card-facts.ts`: `e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979`
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
-- `src/domain/core/agent-turn/internal/contract.ts`: `71ee3d4819431203d9ae770096101f4a87154ddcc8bb0e270053352bc0b4e0be`
+- `src/domain/core/agent-turn/internal/contract.ts`: `765cc9f0fc7c3deb3e306b761c6e7d530f97a0e67ca95c55cfe796caed25a31b`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
 - `src/domain/core/approval/index.ts`: `5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b`
@@ -2446,7 +2446,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/model-invocation/internal/observation.ts`: `eab4e9d2941b02af9abfcadb5751a91a06c3a52bb1cc54a028410592a92e0fad`
 - `src/domain/core/model-invocation/internal/plan-usage.ts`: `c378dd7ca5231a8d874f8aa7a5a06ac5a0d7e172b67dc86ff8e4810c65ba5d3b`
 - `src/domain/core/model-invocation/internal/response-evidence.ts`: `29119cf5487a24b78bbec35915149903cfa3c25f8242db9c00ab563ccd048045`
-- `src/domain/core/policy/index.ts`: `c63cbcc6d2509ce992318503688ac67614e3e37fe5104525a493ddfc11ff4b30`
+- `src/domain/core/policy/index.ts`: `a49ec65a8db82dc58cac83c508f67e9d28d096e44ab5c725095fc041e00ff36f`
 - `src/domain/core/policy/internal/administer.ts`: `dd4c879dab610bf6fe3479bef0075f1401310133fda48a967cd0bc01ae98d5d6`
 - `src/domain/core/policy/internal/administration.ts`: `1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9`
 - `src/domain/core/policy/internal/ai-floor.ts`: `8864a9a4b7ba41ed343ab6bdee052b71fdca4d001db1eca0a693c42144930e5f`
@@ -2454,6 +2454,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/delegations.ts`: `6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0`
 - `src/domain/core/policy/internal/describe.ts`: `c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568`
 - `src/domain/core/policy/internal/evaluate.ts`: `da0fd5a456979a8b21c34bd301d7bcf0c51a0502a9048ee9b986f5cd72094995`
+- `src/domain/core/policy/internal/inspection.ts`: `4e8c79a2df063009d786be242126a8a9c8dbcbc61182925999e1d5b4c0f50236`
 - `src/domain/core/policy/internal/mcp-capabilities.ts`: `786b00828728799abfa6543043ab9dcdded8866f5c1b17a097a9ee63d5b3b20c`
 - `src/domain/core/policy/internal/mcp-grant.ts`: `a05b34671f9dd88b6c0b6ebbb9d7b05d81b9fc0a6c49675ff25946fdc29f6d23`
 - `src/domain/core/policy/internal/mode.ts`: `c3e88a117c928df28ba8305b7f766f59c91f158cd01d2e051ad491967048d9dc`

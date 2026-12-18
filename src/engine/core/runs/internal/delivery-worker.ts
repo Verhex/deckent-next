@@ -3,7 +3,7 @@ import type { DispatchApplication } from '#engine/core/dispatch/index.js';
 import { AuthenticationError } from '#engine/core/authentication/index.js';
 import { isAuthorizationRefusal } from '#platform/index.js';
 import { PolicyAuthorizationError } from '#engine/core/policy/index.js';
-import { cancellationDeliveryLimitsSchema, type CancellationDeliveryStore, type CancellationDeliveryLimits } from './delivery-port.js';
+import { cancellationDeliveryLimitsSchema, type CancellationDeliveryStore, type CancellationDeliveryLimits } from '#engine/core/cancellation-delivery/index.js';
 import type { RunCancellationDispatchStore, RunCancellationOutcome } from './cancellation.js';
 import type { RunCancellationSettlementStore } from './settlement.js';
 

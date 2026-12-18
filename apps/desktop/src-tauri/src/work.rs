@@ -1,0 +1,262 @@
+use super::{
+    code, observation::{attempt, observation, stop}, operation,
+    service::{count, identity},
+    Cache, ServiceError,
+};
+use serde_json::{json, Value};
+use tauri::{AppHandle, State};
+
+fn invalid() -> String {
+    code(ServiceError::InvalidAnswer)
+}
+
+fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
+    if run["schemaVersion"] != 3 || run["runId"] != id || run["scopeId"] != scope {
+        return None;
+    }
+    let state = &run["state"];
+    let phase = match state["kind"].as_str()? {
+        "terminal" => match state["outcome"].as_str()? {
+            v @ ("completed" | "incomplete" | "failed" | "cancelled") => v,
+            _ => return None,
+        },
+        v @ ("running" | "parked") => v,
+        _ => return None,
+    };
+    // A malformed optional diagnostic must not hide a validated run. Environment
+    // parks carry a requirement id here, never a diagnostic for the renderer.
+    let failure = if phase == "parked" && state["reason"] == "progression-failed" {
+        identity(&state["failureCode"]).filter(|code| {
+            code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        })
+    } else {
+        None
+    };
+    let tasks=run["tasks"].as_array()?.iter().map(|task|{
+        let phase=match task["phase"].as_str()? {
+            v @ ("pending"|"active"|"evaluating"|"accepted"|"failed"|"cancelled"|"reconciling"|"skipped"|"awaiting-decision")=>v,
+            _=>return None
+        };
+        Some(json!({"id":identity(&task["id"])?,"title":task["taskBrief"]["title"].as_str(),
+            "kind":identity(&task["kind"])?,"phase":phase,"unknown":task["unresolvedEffects"].as_bool()?}))
+    }).collect::<Option<Vec<_>>>()?;
+    Some(
+        json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
+        "commands":operation::commands(run)?,"cancelling":run["cancellationRequested"].as_bool()?,"reason":state["reason"].as_str(),"failureCode":failure}),
+    )
+}
+
+#[tauri::command(async)]
+pub(crate) fn run_view(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    binding: String,
+    scope_id: String,
+    run_id: String,
+) -> Result<Value, String> {
+    let location = cache.scoped(&app, &binding, &scope_id)?;
+    let result = cache.read(
+        &app,
+        &location,
+        "inspectRun",
+        json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id}),
+    )?;
+    if result["schemaVersion"] != 1 { return Err(invalid()); }
+    let mut view = project(&result["run"], &scope_id, &run_id).ok_or_else(invalid)?;
+    // An absent or uncorrelated annex never destroys the independently verified run.
+    view["observation"] = json!(observation(&result["observation"], &result["run"]));
+    if let Some(d) = result.get("progression") {
+        if d["scopeId"] != scope_id || d["runId"] != run_id || d["revision"] != view["revision"] {
+            return Err(invalid());
+        }
+        let state = match d["state"].as_str() {
+            Some(v @ ("eligible" | "blocked" | "maintenance-only" | "unknown")) => v,
+            _ => return Err(invalid()),
+        };
+        let reason = identity(&d["reason"]).ok_or_else(invalid)?;
+        view["progression"] = json!({"state":state,"reason":reason,
+            "observedAt":count(&d["observedAtMs"]).ok_or_else(invalid)?});
+    }
+    Ok(view)
+}
+
+#[tauri::command(async)]
+pub(crate) fn workers(
+    after: Option<String>,
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    binding: String,
+    scope_id: String,
+) -> Result<Value, String> {
+    let location = cache.scoped(&app, &binding, &scope_id)?;
+    let result = cache.read(
+        &app,
+        &location,
+        "inspectWorkers",
+        json!({"schemaVersion":1,"scopeId":scope_id,"source":"current","after":after}),
+    )?;
+    if result["schemaVersion"] != 1 || result["scopeId"] != scope_id {
+        return Err(invalid());
+    }
+    let source = &result["sources"][0];
+    if source["status"] == "denied" {
+        return Err("POLICY_DENIED".into());
+    }
+    if source["id"] != "current" || source["status"] != "available" {
+        return Err(invalid());
+    }
+    let mut rows = vec![];
+    let mut previous = after.as_deref();
+    for w in source["workers"].as_array().ok_or_else(invalid)? {
+        let key = &w["identity"];
+        let id = identity(&key["attemptId"]).ok_or_else(invalid)?;
+        if previous.is_some_and(|prev| prev >= id) {
+            return Err(invalid());
+        }
+        previous = Some(id);
+        if key["scopeId"] != scope_id || key["taskId"] != w["taskId"] {
+            return Err(invalid());
+        }
+        let process =
+            if w["custody"] == "released" || w.get("terminal").is_some_and(|v| v.is_object()) {
+                "finished"
+            } else {
+                match w["process"].as_str() {
+                    Some(v @ ("running" | "paused" | "created")) => v,
+                    Some("exited") => "finished",
+                    Some("missing" | "absent-unverified") => "lost",
+                    _ => "unknown",
+                }
+            };
+        let mut row = attempt(key, &scope_id).ok_or_else(invalid)?;
+        row["process"] = json!(process);
+        row["age"] = json!(count(&w["files"]["heartbeat"]["ageMs"]));
+        row["stopReason"] = match w.get("stopReason") {
+            None => Value::Null,
+            Some(value) => json!(stop(value).ok_or_else(invalid)?),
+        };
+        rows.push(row);
+    }
+    let next = cursor(source, previous, rows.is_empty())?;
+    if source["truncated"] != next.is_some() {
+        return Err(invalid());
+    }
+    Ok(
+        json!({"rows":rows,"partial":next.is_some(),"after":next,"at":count(&result["observedAt"]).ok_or_else(invalid)?}),
+    )
+}
+
+fn cursor<'a>(page: &'a Value, last: Option<&str>, empty: bool) -> Result<Option<&'a str>, String> {
+    match page.get("nextAfter") {
+        Some(Value::Null) => Ok(None),
+        Some(value) if !empty && last.is_some() && identity(value) == last => Ok(identity(value)),
+        _ => Err(invalid()),
+    }
+}
+
+#[tauri::command(async)]
+pub(crate) fn inventory(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    binding: String,
+    scope_id: String,
+    after: Option<String>,
+) -> Result<Value, String> {
+    let location = cache.scoped(&app, &binding, &scope_id)?;
+    let result = cache.read(
+        &app,
+        &location,
+        "inspectInventory",
+        json!({"schemaVersion":1,"scopeId":scope_id,"after":after}),
+    )?;
+    if result["schemaVersion"] != 1 {
+        return Err(invalid());
+    }
+    let page = &result["page"];
+    let mut previous = after.as_deref();
+    let mut rows = vec![];
+    for row in page["entries"].as_array().ok_or_else(invalid)? {
+        let key = &row["identity"];
+        let id = identity(&key["attemptId"]).ok_or_else(invalid)?;
+        if key["scopeId"] != scope_id
+            || previous.is_some_and(|p| p >= id)
+            || !matches!(
+                row["launch"].as_str(),
+                Some("pending" | "granted" | "prevented-before-launch")
+            )
+        {
+            return Err(invalid());
+        }
+        previous = Some(id);
+        let ended = match row.get("terminal") {
+            Some(Value::Null) => false,
+            Some(Value::Object(_)) => true,
+            _ => return Err(invalid()),
+        };
+        let mut item = attempt(key, &scope_id).ok_or_else(invalid)?;
+        item["ended"] = json!(ended);
+        item["launch"] = row["launch"].clone();
+        rows.push(item);
+    }
+    Ok(json!({"rows":rows,"after":cursor(page,previous,rows.is_empty())?}))
+}
+
+#[test]
+fn check_run_projection() {
+    operation::check_projection();
+    let bound = json!({"scopeId":"s","runId":"r","revision":0,"layoutRevision":"l","cancellationRequested":true,
+        "tasks":[{"id":"t","resultBrief":{"attemptId":"new"}}]});
+    let row = json!({"identity":{"scopeId":"s","runId":"r","layoutRevision":"l","taskId":"t","attemptId":"new","generation":2},
+        "current":true,"reservedAtMs":0,"slot":"held","terminalRecorded":false,"prevented":false,"stopReason":"unknown",
+        "grantedAtMs":1,"warnAfterMs":100,"receivedAt":null,"freshness":"fresh","silent":true,
+        "delivery":{"state":"queued","attempts":1,"claimUntil":null,"nextEligibleAt":102,"lastOutcome":"unresolved"}});
+    let mut old = row.clone();
+    old["identity"]["attemptId"] = json!("old");
+    old["identity"]["generation"] = json!(1);
+    old["current"] = json!(false);
+    old["stopReason"] = json!("deadline");
+    old["terminalRecorded"] = json!(true);
+    old["delivery"] = Value::Null;
+    let annex = json!({"schemaVersion":1,"scopeId":"s","runId":"r","revision":0,"observedAt":101,
+        "stopReason":"seal-refused","attempts":[row,old]});
+    let observed = observation(&annex, &bound).unwrap();
+    assert_eq!(observed["rows"][0]["delivery"]["state"], "queued");
+    assert_eq!(observed["rows"][0]["ended"], false);
+    assert_eq!(observed["rows"][1]["stopReason"], "deadline");
+    assert!(observed["rows"][1]["delivery"].is_null());
+    for (path,value) in [("/revision",json!(1)),("/scopeId",json!("x")),("/attempts/0/identity/runId",json!("x")),
+        ("/attempts/0/identity/taskId",json!("x")),("/attempts/0/identity/attemptId",json!("old")),
+        ("/attempts/0/identity/layoutRevision",json!("x")),("/attempts/0/identity/generation",json!(0)),
+        ("/attempts/0/delivery/claimUntil",json!(3)),("/attempts/0/stopReason",json!(123))] {
+        let mut bad = annex.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(observation(&bad,&bound).is_none(), "{path}");
+    }
+    let mut future = annex.clone();
+    future["attempts"][0]["stopReason"] = json!("private");
+    let view = observation(&future, &bound).unwrap();
+    assert_eq!(view["rows"][0]["stopReason"], "unknown");
+    assert!(!view.to_string().contains("private"));
+    let mut run = json!({"schemaVersion":3,"scopeId":"s","runId":"r","revision":0,
+        "state":{"kind":"parked","reason":"progression-failed","failureCode":"WORKER_MODEL_NOT_ACTIVE","note":"private"},
+        "cancellationRequested":false,"tasks":[]});
+    let view = project(&run, "s", "r").unwrap();
+    assert_eq!(view["failureCode"], "WORKER_MODEL_NOT_ACTIVE");
+    assert!(!view.to_string().contains("private"));
+    assert!(project(&run, "other", "r").is_none());
+    run["state"]["reason"] = json!("environment-not-ready");
+    assert!(project(&run, "s", "r").unwrap()["failureCode"].is_null());
+    run["state"]["reason"] = json!("progression-failed");
+    for invalid in [json!("not a code"), json!(""), json!("A".repeat(257)), json!(42), Value::Null] {
+        run["state"]["failureCode"] = invalid;
+        let view = project(&run, "s", "r").unwrap();
+        assert!(view["failureCode"].is_null());
+        assert_eq!(view["reason"], "progression-failed");
+        assert_eq!(view["phase"], "parked");
+    }
+    assert!(project(&run, "s", "other").is_none());
+    run["state"] = json!({"kind":"running","failureCode":"POLICY_DENIED"});
+    assert!(project(&run, "s", "r").unwrap()["failureCode"].is_null());
+    run["state"]["kind"] = json!("invalid");
+    assert!(project(&run, "s", "r").is_none());
+}

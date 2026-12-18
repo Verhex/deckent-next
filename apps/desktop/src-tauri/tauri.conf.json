@@ -12,7 +12,7 @@
   "app": {
     "windows": [{ "label": "main", "title": "deckent", "width": 960, "height": 640 }],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self'; style-src 'self'",
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self'; style-src 'self'; font-src 'self'",
       "capabilities": ["default"]
     }
   },

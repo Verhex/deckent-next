@@ -1,4 +1,9 @@
 {
+  "agent.turn.reason.offline": "The provider reported a network error.",
+  "agent.turn.reason.provider-quota": "Provider limit reached.",
+  "agent.turn.reason.provider-error": "Provider error.",
+  "agent.turn.reason.login-required": "Sign-in required.",
+  "agent.turn.reason.unknown": "The cause is unknown.",
   "agent.turn.failure.toolSettlementUnknown": "Tool settlement is unknown.",
   "agent.turn.failure.processExit": "The launched isolation command exited with code {code}.",
   "agent.turn.failure.processSignal": "A signal was observed for the launched isolation command. The invocation outcome is unknown.",

@@ -1,4 +1,4 @@
-import { CURRENT_LEDGER_VERSION, readAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, CURRENT_LEDGER_VERSION, readAttemptResourceReceipt } from '#adapters/core/sqlite-ledger/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -222,12 +222,12 @@ it('refuses a real attempt row without a Run reservation', async () => {
 });
 it.each(['cancelled-run', 'missing-pool'])('refuses fresh dispatch with %s despite an existing attempt', async reason => {
   const f = await fixture(); const store = await f.open(); await admit(store);
-  const db = new DatabaseSync(f.path);
+  const db = openLedgerDatabase(f.path);
   try {
     if (reason === 'missing-pool') db.exec('DELETE FROM execution_pools');
     else {
       const run = (await store.loadRun('s', 'r'))!; const cancelled = requestRunCancellation(run, run.revision, { now: 100, timeoutMs: 1000 });
-      db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(cancelled.revision, JSON.stringify(cancelled), 's', 'r');
+      db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(cancelled.revision, JSON.stringify(cancelled), 's', 'r');
     }
   } finally { db.close(); }
   await expect(store.claimDispatch(dispatchAdmission(claim))).rejects.toThrow('DISPATCH_NOT_ADMITTED');
@@ -235,12 +235,12 @@ it.each(['cancelled-run', 'missing-pool'])('refuses fresh dispatch with %s despi
 });
 it('rolls back attempt terminal evidence if Run binding projection fails, then settles all three records together', async () => {
   const f = await fixture(); const store = await f.open(); await admit(store); await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
-  const run = (await store.loadRun('s', 'r'))!; const db = new DatabaseSync(f.path);
+  const run = (await store.loadRun('s', 'r'))!; const db = openLedgerDatabase(f.path);
   try {
-    db.prepare('UPDATE runs SET snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify({ ...run, bindings: run.bindings.map(binding => ({ ...binding, identity: { ...binding.identity, generation: 2 } })) }), 's', 'r');
+    db.prepare('UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify({ ...run, bindings: run.bindings.map(binding => ({ ...binding, identity: { ...binding.identity, generation: 2 } })) }), 's', 'r');
     await expect(store.finishDispatch(claim, terminal)).rejects.toThrow('DISPATCH_NOT_ADMITTED');
     expect((await store.load('s', 'a'))!.lastObservation).toBeNull(); expect((await store.readDispatch(claim.request))!.terminal).toBeNull();
-    db.prepare('UPDATE runs SET snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(run), 's', 'r');
+    db.prepare('UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(run), 's', 'r');
     await store.finishDispatch(claim, terminal);
     expect((await store.load('s', 'a'))!.lastObservation!.result.kind).toBe('exited');
     expect((await store.readDispatch(claim.request))!.terminal!.exitCode).toBe(0);

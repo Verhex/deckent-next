@@ -63,6 +63,7 @@ export class DispatchApplication {
     const output = await retainOutput(this.artifacts, request, result, await this.supervisor.collectOutputFiles?.(request) ?? []);
     await this.store.retainDispatchOutput(claim, output);
     const record = await this.finishDispatch(claim, { handle: result.handle, ...(result.container ? { container: result.container } : {}), exitCode: result.result.exitCode, ...(result.result.signal === undefined ? {} : { signal: result.result.signal }), interrupted: result.interrupted,
+      ...(result.failureCode ? { failureCode: result.failureCode } : {}),
       ...(result.workerApprovalExpiry ? { workerApprovalExpiry: result.workerApprovalExpiry } : {}),
       // The cause the supervisor fixed when it stopped (Astra 2642 F1); the signal is never re-read after these awaits.
       ...(result.interrupted && result.interruptCause ? { interruptCause: result.interruptCause } : {}) });

@@ -224,10 +224,10 @@ jobs:
           name: build-node26-${{ github.run_attempt }}
           path: .pack/download
       - run: tar -xzf .pack/download/ci-build.tar.gz
-      # The previous protocol (v32): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
+      # The previous protocol (v33): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
       # Move the pin to the last main commit of the protocol before this one whenever RUNTIME_SERVICE_SCHEMA_VERSION changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: f2300ea6776f81673c5b9129b7b340fe2f3c3a43, path: .pack/previous-protocol, persist-credentials: false }
+        with: { ref: fa56145e9c919af3b003e548dd33e64560803c4e, path: .pack/previous-protocol, persist-credentials: false }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .pack/bwrap/cache
@@ -243,6 +243,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+      # The chat walks run the native agent in the product's bubblewrap realm, as the test and journey jobs do before their sandbox proof.
+      - name: Allow unprivileged user namespaces for the product sandbox
+        run: if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
       - name: Build and check apps/desktop
         working-directory: apps/desktop
         run: |
@@ -253,7 +256,10 @@ jobs:
           npm run build:release
           npm run build:e2e
           xvfb-run -a npm run check:release
-          DECKENT_SMOKE_V32="$GITHUB_WORKSPACE/.pack/previous-protocol/dist/composition/core/cli/internal/entry.js" xvfb-run -a npm run e2e
+          DECKENT_SMOKE_V33="$GITHUB_WORKSPACE/.pack/previous-protocol/dist/composition/core/cli/internal/entry.js" xvfb-run -a npm run e2e
+          xvfb-run -a node e2e/chat.mjs
+          xvfb-run -a node e2e/chat.mjs tool
+          xvfb-run -a node e2e/chat.mjs plan
   weights:
     # Main push, nightly and manual runs only (owner 2026-11-02): report drift as a warning, then refresh the weights from this
     # run's receipts into the cache every later run's prepare restores. Never commits; not a required check.

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION, bindCapacityResource, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_CHECK_DECISION_LEDGER_VERSION, bindCapacityResource, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, migrateLedger, openSqliteLedger, readCapacityOccupancy, upgradeExistingLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V77_LEDGER_SQL, DOWNGRADE_TO_V76_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 const roots: string[] = [];
@@ -11,7 +11,7 @@ const options = { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full'
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 function rows(db: DatabaseSync) {
   const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  return Object.fromEntries(tables.map(({ name }) => [String(name), db.prepare(`SELECT * FROM "${String(name)}"`).all()]));
+  return Object.fromEntries(tables.map(({ name }) => [String(name), db.prepare(`SELECT ${name === 'runs' ? 'scope_id,run_id,revision,snapshot,policy' : '*'} FROM "${String(name)}"`).all()]));
 }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'dn-index-migration-')); roots.push(root);
@@ -50,6 +50,7 @@ it('migrates malformed JSON in every v75 indexed column unchanged and keeps subs
       const write = (id: string, sequence: number) => {
         if (table === 'hub_client_receipts') f.db.prepare('INSERT INTO hub_client_receipts VALUES(?,?,?)').run('scope_id', id, 'not-json');
         else if (table === 'memory_entry_support') f.db.prepare('INSERT INTO memory_entry_support VALUES(?,?,?,?,?)').run('scope_id', 'entry_id', id, sequence, 'not-json');
+        else if (table === 'runs' && sequence === 3) f.db.exec(`UPDATE runs SET list_v1=NULL,${column}='not-json'`);
         else f.db.exec(`UPDATE ${table} SET ${column}='not-json'`);
       };
       write('corrupt', 2);
@@ -90,14 +91,14 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
       if (version !== versions.at(-1)) versions.push(version);
     });
     try { migrateLedger(predecessor.db, 'allow'); } finally { trace.mockRestore(); }
-    expect(versions).toEqual([WORKER_CHECK_DECISION_LEDGER_VERSION, ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_RESTART_LEDGER_VERSION]);
+    expect(versions).toEqual([WORKER_CHECK_DECISION_LEDGER_VERSION, ATTEMPT_RESOURCE_LEDGER_VERSION, WORKER_RESTART_LEDGER_VERSION, DISPATCH_FAILURE_LEDGER_VERSION, RUN_LIST_LEDGER_VERSION]);
     predecessor.db.exec('COMMIT');
     const next = rows(predecessor.db);
     expect(next.attempt_resource_receipts).toEqual([]);
     delete next.attempt_resource_receipts;
     expect(next).toEqual(previous);
     const db = predecessor.db;
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_RESTART_LEDGER_VERSION);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(RUN_LIST_LEDGER_VERSION);
     db.exec(DOWNGRADE_TO_V77_LEDGER_SQL);
     db.exec(`INSERT INTO attempt_resource_receipts(scope_id,attempt_id,identity,ended_at_ms,record)
       SELECT scope_id,attempt_id,'{}',100,'{"retained":true}' FROM dispatches LIMIT 1`);
@@ -110,12 +111,12 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
     migrateLedger(db, 'allow');
     db.exec('COMMIT');
     expect(rows(db)).toEqual(populated);
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(WORKER_RESTART_LEDGER_VERSION);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(RUN_LIST_LEDGER_VERSION);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     db.exec("INSERT INTO approvals VALUES('s','new','worker-restart',NULL,NULL,'digest',1,'{}',1)");
   } finally { predecessor.db.close(); }
   const f = await fixture(), before = rows(f.db); f.db.close();
-  expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
+  expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
   const upgrade = upgradeExistingLedger(f.path, options, f.backups, new Date('2026-11-09T00:00:00Z'))!;
   expect(upgrade).toMatchObject({ from: 74, to: CURRENT_LEDGER_VERSION });
@@ -131,7 +132,10 @@ it('upgrades every populated v74 table once, uses the lookup indexes, preserves 
     const plans: [string, string][] = [
       ['model_invocations_resource_claimed', "SELECT record FROM model_invocations WHERE state='claimed' AND resource_key='resource_key' UNION ALL SELECT record FROM model_invocations WHERE state='claimed' AND resource_key IS NULL"],
       ['run_capacity_resources_key', "SELECT task_id FROM run_capacity_resources WHERE resource_key='resource_key'"],
+      ['runs_list', "SELECT list_order,run_id,substr(list_v1,1,instr(list_v1,':')-1) FROM runs WHERE scope_id='s' AND list_order<=100 ORDER BY list_order DESC LIMIT 64"],
       ['runs_nonterminal', "SELECT scope_id,run_id FROM runs WHERE (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)!='terminal'"],
+      ['runs_terminal_attention', "SELECT count(*) FROM runs WHERE scope_id='s' AND (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)='terminal' AND (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.outcome') END) IN ('failed','incomplete')"],
+      ['runs_terminal', "SELECT run_id FROM runs WHERE scope_id='s' AND (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)='terminal' ORDER BY rowid DESC LIMIT 1"],
       ['runs_pool', "SELECT snapshot FROM runs WHERE (CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END)='pool_id' OR (CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END) IS NULL"],
       ['effect_intents_compensates', "SELECT command_id FROM effect_intents WHERE scope_id='scope_id' AND (CASE WHEN json_valid(record) THEN json_extract(record,'$.intent.command.compensates') END)='original' AND state!='refused' ORDER BY CASE state WHEN 'settled' THEN 0 ELSE 1 END,sequence DESC LIMIT 1"],
       ['run_receipts_evaluation', "SELECT command FROM run_receipts WHERE scope_id='scope_id' AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)='apply-task-evaluation' AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.evaluation.identity.runId') END)='run_id' AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.evaluation.identity.attemptId') END)='attempt_id' ORDER BY (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.revision') END) DESC LIMIT 1"],

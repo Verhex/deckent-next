@@ -29,7 +29,18 @@ export interface WorkerSidecars {
   readonly activity: (WorkerActivityPhase & { readonly receivedAt: number | null }) | null; readonly usage: WorkerEventSummary | null; readonly eventsTruncated: boolean;
 }
 export type WorkerUsageEvidence = 'sealed' | 'live' | 'none' | 'invalid' | 'unavailable';
+export const workerStopReasonSchema = z.enum(['read-call-unanswered', 'item-error', 'inactivity', 'deadline', 'cancelled', 'seal-refused', 'unknown']);
+/** Only host evidence. An explicit interruption wins a race with a failure except the read watchdog's own inactivity stop. */
+export function deriveWorkerStopReason(code?: string | null, cause?: string | null, cancelled = false): z.infer<typeof workerStopReasonSchema> {
+  if (cancelled || cause === 'cancel') return 'cancelled';
+  if (cause === 'deadline') return 'deadline';
+  if (code === 'NATIVE_WORKER_READ_CALL_UNANSWERED') return 'read-call-unanswered';
+  if (code === 'NATIVE_WORKER_ITEM_ERROR') return 'item-error';
+  if (code === 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED' || code === 'NATIVE_WORKER_PLUGIN_UNEXPECTED') return 'seal-refused';
+  return cause === 'inactivity' ? 'inactivity' : 'unknown';
+}
 export interface WorkerObservation {
+  readonly stopReason?: ReturnType<typeof deriveWorkerStopReason>;
   readonly resources?: import('#engine/core/resource-observation/index.js').ResourceView;
   readonly taskId: string; readonly identity: AttemptIdentity | null; readonly authority: 'next-ledger' | 'legacy-activity';
   readonly provider: string; readonly workspace: string | null; readonly process: WorkerProcessState;

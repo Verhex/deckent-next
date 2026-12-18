@@ -1,9 +1,11 @@
 /** Each typed failure the Rust client (or the service) can return, and the catalog line that says what to do next. */
 export const FAILURES = Object.freeze({
+  DESKTOP_PROJECT_CHANGED: 'desktop.project.changed',
   DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_NODE_NOT_FOUND: 'desktop.service.node_missing',
   DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
+  RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
 });
 
@@ -32,4 +34,55 @@ export const languageAfter = (known, outcome) => languageOf(outcome) ?? known;
 export function languageOf(outcome) {
   if (!('answer' in outcome)) return undefined;
   try { const { language } = JSON.parse(outcome.answer) ?? {}; return typeof language === 'string' && /^[a-z]{2}$/u.test(language) ? language : undefined; } catch { return undefined; }
+}
+
+export const versionMismatch=error=>FAILURES[error]==='desktop.service.version';
+export const responseLimit=error=>error==='RUNTIME_SERVICE_RESPONSE_LIMIT';
+
+const readErrors=new Map(Object.entries({
+  ATTEMPT_STORE_VERSION:'ledgerVersion',ATTEMPT_STORE_READ_UNAVAILABLE:'storage',
+  MANAGED_FILE_UNSAFE:'unsafeStorage',MANAGED_FILE_OUTSIDE_ROOT:'outsideStorage',MANAGED_FILE_MISSING:'missingStorage',
+  POLICY_APPROVAL_UNSUPPORTED:'approvalUnsupported',POLICY_UNAVAILABLE:'policyUnavailable',
+  RUNTIME_SERVICE_BUSY:'busy',ATTEMPT_STORE_BUSY:'ledgerBusy',INTEGRITY_KEY_UNAVAILABLE:'keyUnavailable',
+  APPROVAL_INTEGRITY:'integrity',INVENTORY_QUERY_INVALID:'query',
+}));
+
+export function readFailure(code){
+  if(readErrors.has(code)) return 'desktop.list.'+readErrors.get(code);
+  if(/DENIED|FORBIDDEN|UNAUTHORIZED|CHANNEL_REFUSED/u.test(code)) return 'desktop.list.denied';
+  return Object.hasOwn(FAILURES,code)?FAILURES[code]:null;
+}
+
+export function cardFailure(code){
+  if(responseLimit(code)) return 'desktop.plan.limit';
+  if(code==='DESKTOP_APPROVAL_CHANGED'||code==='APPROVAL_STALE') return 'desktop.plan.changed';
+  if(code==='APPROVAL_MISSING') return 'desktop.plan.missing';
+  if(code==='RUNTIME_SERVICE_BUSY') return 'desktop.plan.busy';
+  return readFailure(code)??'desktop.plan.unreadable';
+}
+
+export function operationFailure(code){
+  if(Object.hasOwn(FAILURES,code)) return FAILURES[code];
+  if(code==='POLICY_DENIED') return 'desktop.operation.access';
+  if(code==='EFFECT_INVALID') return 'desktop.operation.missing';
+  if(code==='EFFECT_CORRUPT') return 'desktop.operation.corrupt';
+  return 'desktop.operation.refusedRead';
+}
+
+export function disconnectKey({error}) {
+  if(responseLimit(error) || error==='DESKTOP_PROJECT_CHANGED') return FAILURES[error];
+  if(versionMismatch(error)) return 'desktop.service.version';
+  return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
+}
+
+// Describe is a startup observation. A dropped subscription supersedes it
+// until the stream reconnects, without discarding the last known project.
+export function indicator(status,stream,t) {
+  if(responseLimit(status.code)) return {...status,label:t('desktop.service.limitLabel')};
+  if(versionMismatch(status.code) || status.state==='running' && !stream.live && versionMismatch(stream.error))
+    return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t('desktop.service.version')};
+  if(status.state==='running' && !stream.live && (stream.position || stream.error))
+    return {state:'disconnected',label:t('desktop.service.disconnected'),text:t(disconnectKey(stream))};
+  const key=status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.service.unreachableLabel';
+  return {...status,label:t(key)};
 }

@@ -100,7 +100,7 @@ export function createWorklineLedgerPorts(input: {
     ...(input.inspectRunControl ? { inspectRunControl: (runId: string) => input.inspectRunControl!(root, { schemaVersion: 1, scopeId, runId }, options) } : {}),
     async inspectRunObservation(runId: string) {
       const data = await inspectRun(root, { schemaVersion: 1, scopeId, runId }, options);
-      return data.run ? { ...data.run, progression: readRunProgressionDiagnostic(data.run, data.progression) } : null;
+      return data.run ? { ...data.run, ...optionalField('observation', data.observation), progression: readRunProgressionDiagnostic(data.run, data.progression) } : null;
     },
     ...(input.describeQueueSummaries ? { async queueSummaryLines(views) {
       const read = await input.describeQueueSummaries!(root, views.map(view => queueSummaryRequest(view, DELIVERY_RENDER_LIMITS.cardTopPaths)), options).catch(() => null);

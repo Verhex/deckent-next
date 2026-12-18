@@ -3,6 +3,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { AttemptStoreError } from '#engine/index.js';
 
+import inspectionLimits from './inspection-limits.json' with { type: 'json' };
+
+/** Read projections only. Never limit ledger size or alter stored records. */
+export const LEDGER_INSPECTION_LIMITS = Object.freeze(inspectionLimits);
 export const sqliteLedgerOptionsSchema = SQLITE_STORAGE_OPTIONS;
 export type SqliteLedgerOptions = z.infer<typeof sqliteLedgerOptionsSchema>;
 /** Minimum bundled SQLite engine version the ledger requires: 3.51.3 fixed the WAL-reset corruption bug present

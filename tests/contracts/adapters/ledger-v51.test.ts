@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
-import { migrateLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, requireLedgerVersion } from '#adapters/core/sqlite-ledger/index.js';
+import { migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, requireLedgerVersion } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_PREVIOUS_LEDGER_SQL, PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 
 it('v50 upgrades through metrics and later additive migrations; old Run and receipt bytes do not change', () => {
@@ -11,7 +11,7 @@ it('v50 upgrades through metrics and later additive migrations; old Run and rece
     db.prepare("INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES('s','r',0,?,'{}')").run(bytes);
     db.prepare("INSERT INTO run_receipts(scope_id,command_id,command,snapshot) VALUES('s','legacy','{}',?)").run(bytes);
     migrateLedger(db, 'allow');
-    expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
+    expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION);
     expect(db.prepare('SELECT snapshot FROM runs').get()?.snapshot).toBe(bytes);
     expect(db.prepare('SELECT snapshot FROM run_receipts').get()?.snapshot).toBe(bytes);

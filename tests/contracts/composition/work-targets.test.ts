@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -377,13 +378,13 @@ describe.skipIf(process.platform !== 'linux' || !docker)('work target scope mode
       // Test-only stand-in for a template Run (its native CLI does not run in the test image): the stored Run graph becomes v3 with a work input,
       // exactly the shape admission freezes for a template task. Execution, patch, integration and delivery read it through the real ledger.
       const { path, store } = await openConfiguredAttemptStore(f.project, f.options); store.close();
-      const db = new DatabaseSync(path);
+      const db = openLedgerDatabase(path);
       try {
         const row = db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?').get('s', runId) as { snapshot: string };
         const snapshot = JSON.parse(row.snapshot);
         snapshot.graph.schemaVersion = 3; snapshot.graph.tasks[0].workInput = { schemaVersion: 1, task: 'Append to note.txt and remove removed.txt.',
           scope: { paths: scopePaths }, acceptance: 'Zero exit.', model: { channelId: 'c', modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] } };
-        db.prepare('UPDATE runs SET snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(snapshot), 's', runId);
+        db.prepare('UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(snapshot), 's', runId);
       } finally { db.close(); }
     }
     expect((await executeConfiguredTask(f.project, identity, f.options)).execution.terminal?.exitCode).toBe(0);

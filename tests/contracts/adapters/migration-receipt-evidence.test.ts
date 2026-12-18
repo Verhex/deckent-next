@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
 import { applyAttemptObservation, applyTaskEvaluation, createAttempt, createRun, observeRunAttempt,
   requestRunCancellation, reserveRunTasks, type RunSnapshot } from '#domain/index.js';
-import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { CURRENT_LEDGER_VERSION, migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 
 const actor = { id: 'operator', issuer: 'local', subject: 'operator' };
@@ -52,7 +52,13 @@ it('migrates strict projection and evaluation receipt evidence', () => {
   }) };
   const evaluate = { id: 'evaluation', snapshot: evaluated, command: command('apply-task-evaluation',
     { commandId: 'evaluation', actor, expectedRevision: 2, evaluation, dispatch }) };
-  const db = database(evaluated, [create, project, evaluate]); migrate(db);
+  const db = database(evaluated, [create, project, evaluate]);
+  db.exec('UPDATE runs SET rowid=17');
+  migrate(db);
+  expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION);
+  expect(db.prepare('SELECT list_order,list_v1 FROM runs').get()).toEqual({ list_order: 17, list_v1: expect.stringMatching(/^bound:[0-9a-f]{64}$/u) });
+  expect(db.prepare('PRAGMA table_xinfo(runs)').all().slice(0, 5).map(c => c.notnull)).toEqual([1, 1, 1, 1, 1]);
+  expect(() => db.exec('UPDATE runs SET policy=NULL,list_v1=NULL')).toThrow('NOT NULL');
   expect(db.prepare('SELECT snapshot FROM run_receipts').all().every(row => JSON.parse(String(row.snapshot)).schemaVersion === 4)).toBe(true); db.close();
 });
 
@@ -60,7 +66,9 @@ it('accepts cancellation no-op and rejects a false cancellation postcondition', 
   const create = creation(), cancelled = requestRunCancellation(create.snapshot, 0, { now: 100, timeoutMs: 1000 });
   const noOp = { id: 'cancel-again', snapshot: cancelled, command: command('cancel-run',
     { commandId: 'cancel-again', actor, scopeId: 'scope', runId: 'run', expectedRevision: 1 }) };
-  const db = database(cancelled, [create, noOp]); migrate(db); db.close();
+  const db = database(cancelled, [create, noOp]); migrate(db);
+  expect(db.prepare('SELECT list_v1 FROM runs').get()?.list_v1).toMatch(/^live:[0-9a-f]{64}$/u);
+  db.close();
   const bad = database(create.snapshot, [create, { ...noOp, snapshot: create.snapshot }]);
   expect(() => migrate(bad)).toThrow('LEDGER_MIGRATION_EVIDENCE_REQUIRED'); expect(bad.prepare('PRAGMA user_version').get()?.user_version).toBe(11); bad.close();
 });
@@ -71,6 +79,25 @@ it('rolls back malformed action identity, revision and duplicate reservation evi
     command('reserve-run-tasks', { commandId: 'reserve', actor, scopeId: 'other', runId: 'run', expectedRevision: 0, now: 1000, identities: [attemptIdentity] }),
     command('reserve-run-tasks', { commandId: 'reserve', actor, scopeId: 'scope', runId: 'run', expectedRevision: 1, now: 1000, identities: [attemptIdentity] }),
     command('reserve-run-tasks', { commandId: 'reserve', actor, scopeId: 'scope', runId: 'run', expectedRevision: 0, now: 1000, identities: [attemptIdentity, attemptIdentity] })];
+  // A legacy table can omit all five NOT NULL declarations. Reject partial or incompatible layouts.
+  const source = 'revision INTEGER,snapshot TEXT,policy TEXT';
+  for (const [columns, key, value] of [
+    ['revision INTEGER NOT NULL,snapshot TEXT,policy TEXT', 'scope_id,run_id', '{}'],
+    ['revision TEXT,snapshot TEXT,policy TEXT', 'scope_id,run_id', '{}'],
+    [source + " DEFAULT '{}'", 'scope_id,run_id', '{}'],
+    [source + ',list_order INTEGER', 'scope_id,run_id', '{}'],
+    [source, 'run_id,scope_id', '{}'],
+    [source, 'scope_id,run_id', null],
+  ] as const) {
+    const bad = new DatabaseSync(':memory:');
+    bad.exec(`CREATE TABLE runs(scope_id TEXT,run_id TEXT,${columns},PRIMARY KEY(${key})); PRAGMA user_version=79;`);
+    bad.prepare("INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES('s','r',1,'{}',?)").run(value);
+    const before = bad.prepare('PRAGMA table_xinfo(runs)').all();
+    expect(() => migrate(bad)).toThrow('ATTEMPT_STORE_VERSION');
+    expect(bad.prepare('PRAGMA user_version').get()?.user_version).toBe(79);
+    expect(bad.prepare('PRAGMA table_xinfo(runs)').all()).toEqual(before);
+    bad.close();
+  }
   for (const raw of invalid) { const db = database(reserved, [create, { id: 'reserve', command: raw, snapshot: reserved }]);
     expect(() => migrate(db)).toThrow('LEDGER_MIGRATION_EVIDENCE_REQUIRED'); expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(11); db.close(); }
 });

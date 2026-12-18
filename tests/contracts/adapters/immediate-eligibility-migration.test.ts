@@ -1,5 +1,5 @@
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
-import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,7 @@ async function seed(path: string, version = 11) {
   await store.cancelRun({ commandId: 'cancel', actor, scopeId: 's', runId: 'r', expectedRevision: 1 });
   await store.cancelRun({ commandId: 'cancel-again', actor, scopeId: 's', runId: 'r', expectedRevision: 2 });
   const expected = await store.loadRun('s', 'r'); store.close();
-  const db = new DatabaseSync(path);
+  const db = openLedgerDatabase(path);
   downgradeRunEligibilityFixtures(db);
   db.exec(DOWNGRADE_TO_V51_LEDGER_SQL);
   if (version < 14) db.exec(`DROP INDEX acceptance_metrics_attempt; DROP TABLE acceptance_metrics; DROP INDEX IF EXISTS model_invocation_spend_unreconciled_holds; DROP TABLE IF EXISTS provider_spend_management; DROP TABLE provider_spend_audits; DROP TABLE model_invocation_spend_reservations; DROP TABLE provider_spend_accounts; DROP TABLE model_invocation_allocation_checkpoints; DROP INDEX model_invocations_allocation_identity; DROP TABLE model_invocation_cancellations; DROP TABLE model_invocation_controls; DROP INDEX model_invocations_allocation_state; DROP TABLE model_invocation_contents; DROP TABLE model_invocation_content_purges; DROP TABLE model_invocations; DROP TABLE model_invocation_allocations`);

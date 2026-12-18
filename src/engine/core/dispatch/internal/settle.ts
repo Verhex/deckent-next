@@ -23,18 +23,22 @@ export function projectDispatchTerminal(current: AttemptSnapshot, claim: Dispatc
 export function mergeDispatchTerminal(existing: DispatchTerminal, incoming: DispatchTerminal): DispatchTerminal {
   if (existing.handle !== incoming.handle || existing.exitCode !== incoming.exitCode || existing.signal !== incoming.signal ||
     (existing.interrupted !== null && incoming.interrupted !== null && existing.interrupted !== incoming.interrupted) ||
+    (existing.failureCode && incoming.failureCode && existing.failureCode !== incoming.failureCode) ||
     (existing.interruptCause && incoming.interruptCause && existing.interruptCause !== incoming.interruptCause) ||
     (existing.workerApprovalExpiry && incoming.workerApprovalExpiry && JSON.stringify(existing.workerApprovalExpiry) !== JSON.stringify(incoming.workerApprovalExpiry)) ||
     (existing.container && incoming.container && JSON.stringify(existing.container) !== JSON.stringify(incoming.container))) {
     throw new DispatchError('DISPATCH_CONFLICT');
   }
   const interrupted = existing.interrupted ?? incoming.interrupted, container = existing.container ?? incoming.container;
+  // Late inspection metadata must not replace the original interruption decision or make a task retryable: a known cause or code
+  // is never replaced (a different one conflicts above); only a missing one is filled.
+  const failureCode = existing.failureCode ?? incoming.failureCode;
   const interruptCause = existing.interruptCause ?? incoming.interruptCause;
   const workerApprovalExpiry = existing.workerApprovalExpiry ?? incoming.workerApprovalExpiry;
   if (workerApprovalExpiry && interrupted === true) throw new DispatchError('DISPATCH_CONFLICT');
   if (interrupted === existing.interrupted && container === existing.container && workerApprovalExpiry === existing.workerApprovalExpiry
-    && (!interruptCause || interruptCause === existing.interruptCause)) return existing;
-  return { ...existing, interrupted, ...(container ? { container } : {}), ...(interruptCause ? { interruptCause } : {}),
+    && failureCode === existing.failureCode && (!interruptCause || interruptCause === existing.interruptCause)) return existing;
+  return { ...existing, interrupted, ...(failureCode ? { failureCode } : {}), ...(container ? { container } : {}), ...(interruptCause ? { interruptCause } : {}),
     ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
 }
 

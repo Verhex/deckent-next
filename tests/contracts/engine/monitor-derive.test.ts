@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRun, parkTaskAwaitingDecision, resolveTaskDecision, expireParkedRun, type RunSnapshot, type TaskProgress } from '#domain/index.js';
-import { deriveRunBlocker, deriveRunState, MONITOR_FINISHED_WORKERS, MonitorApplication, projectMonitorRun, type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerPool,
+import { summarizeMonitorRun, deriveRunBlocker, deriveRunState, MONITOR_FINISHED_WORKERS, MonitorApplication, projectMonitorRun, type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerPool,
   type MonitorRunEvidence, type WorkerObservation } from '#engine/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 
@@ -72,11 +72,33 @@ describe('monitor run blocker and state derivation (pure)', () => {
     const interrupted = evidence(snapshot([{ id: 'a', phase: 'evaluating' }]), [exited('a', {
       dispatch: { launch: 'granted', grantedAtMs: 200, terminal: { exitCode: null, signal: 'SIGKILL', interrupted: true }, outputRecorded: true } })]);
     expect(blocker(interrupted)?.detail).toBe('interrupted');
+    for (const [failureCode, interruptCause, stopReason] of [
+      [undefined, 'inactivity', 'inactivity'], ['NATIVE_WORKER_READ_CALL_UNANSWERED', 'inactivity', 'read-call-unanswered'],
+      ['NATIVE_WORKER_ITEM_ERROR', undefined, 'item-error'], [undefined, 'deadline', 'deadline'], [undefined, 'cancel', 'cancelled'],
+      [undefined, undefined, 'unknown'],
+    ] as const) {
+      const view = evidence(interrupted.run.snapshot, [exited('a', { firstFailure: 'NATIVE_WORKER_READ_CALL_UNANSWERED',
+        dispatch: { launch: 'granted', grantedAtMs: 200, terminal: { exitCode: 1, signal: null, interrupted: !!interruptCause, interruptCause, failureCode }, outputRecorded: true } })]);
+      expect(projectMonitorRun(view).observation?.attempts[0]).toMatchObject({ stopReason, slot: 'released', grantedAtMs: 200 });
+      if (stopReason === 'inactivity') expect(blocker(view)?.detail).toBe('WORKER_INACTIVITY_STOPPED');
+    }
     expect(blocker(evidence(snapshot([{ id: 'a', phase: 'evaluating' }]), [exited('a', { dispatch: null })]))?.detail).toBe('terminal-missing');
   });
   it('worker-running only with a fresh heartbeat; since = launch grant; detail = live worker phase', () => {
     const value = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'fresh')) });
     expect(blocker(value)).toEqual({ code: 'worker-running', taskId: 'a', sinceMs: 200, detail: 'editing' }); expect(state(value)).toBe('progressing');
+    const fresh = worker('a', 'fresh');
+    for (const receivedAt of [NOW, NOW + 1]) {
+      const racing = { ...fresh, files: { ...fresh.files!, activity: { ...fresh.files!.activity!, receivedAt } } };
+      const sample = { ...value, workers: workers(racing) };
+      expect(blocker(sample)?.code).toBe('worker-running');
+      expect(projectMonitorRun(sample).observation?.attempts[0]).toMatchObject({ receivedAt, freshness: 'fresh' });
+    }
+    const corrupt = attempt('a', { reservedAtMs: -1 });
+    const projected = projectMonitorRun({ ...value, run: { ...value.run, attempts: [corrupt] } });
+    expect(projected.observation).toBeUndefined();
+    expect(projected.tasks).toHaveLength(1);
+    expect(projectMonitorRun({ ...value, run: { ...value.run, observationUnavailable: true } }).observation).toBeUndefined();
     // Without worker events the phase is unknown (null), never the heartbeat's process state.
     const quiet = worker('a', 'fresh'); const silent = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers({ ...quiet, files: { ...quiet.files!, activity: null } }) });
     expect(blocker(silent)?.detail).toBeNull(); expect(projectMonitorRun(silent).tasks[0]!.lastAttempt?.workerPhase).toBeNull();
@@ -384,11 +406,25 @@ it('projects parked and awaiting decision truth with incomplete and accepted-unv
   expect(state(evidence(closed))).toBe('incomplete'); expect(blocker(evidence(closed))).toBeNull();
   const parallel = parkTaskAwaitingDecision(snapshot([{ id: 'a', phase: 'evaluating' }, { id: 'b', phase: 'active' }]), 0, 'a', 'evaluation-unknown', 100, 1000);
   expect(blocker(evidence(parallel))?.code).toBe('awaiting-decision');
+  for (const [input, attention] of [
+    [value, true], [evidence(closed), true], [evidence(parallel), true], [evidence(accepted), false],
+    [evidence(snapshot([{ id: 'a', phase: 'failed' }])), true],
+    [evidence(snapshot([{ id: 'a' }]), [], { approvals: [approval('a')] }), true],
+    [evidence(snapshot([{ id: 'a' }]), [], { pool: pool({ execution: 2 }) }), false],
+    [evidence(snapshot([{ id: 'a' }], true)), false],
+    [evidence(snapshot([{ id: 'a', unresolved: true }], true)), true],
+    [evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'fresh')) }), false],
+  ] as const) {
+    const projected = projectMonitorRun(input);
+    expect(summarizeMonitorRun(input)).toMatchObject({ attention, state: projected.state, blocker: projected.blocker?.code ?? null });
+  }
 });
 
 it('does not label pending work as a pool wait when its own Run wave has no room', () => {
   const s = snapshot([{ id: 'a', phase: 'active' }, { id: 'b' }]);
   const e = evidence(s, [attempt('a')], { pool: pool({ execution: 2 }), workers: workers(worker('a', 'fresh')) });
+  expect(summarizeMonitorRun({ ...e, pool: null }, { scoped: true })).toMatchObject({ state: 'unknown', blocker: 'unknown', attention: false });
+  expect(summarizeMonitorRun({ ...e, workers: new Map() })).toMatchObject({ state: 'waiting', blocker: 'waiting-pool-slot', attention: false });
   const constrained = { ...e, run: { ...e.run, capacity: { executionSlots: 1, inFlightSlots: 1 } } };
   expect(projectMonitorRun(constrained).tasks.find(task => task.taskId === 'b')?.waiting).toBeUndefined();
   expect(blocker(constrained)?.code).toBe('worker-running');

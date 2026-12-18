@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RECOVERY_POLICY_SEED, freezeRecoveryPolicy, loadRecoveryPolicy, applyAttemptObservation, createAttempt, createRun, executionRegistrySchema, observeRunAttempt, recoverStalledTask, reserveRunTasks, resolveTaskDecision, runSnapshotSchema, advanceRunLifecycle, closeParkedRun,
   type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { proposeTaskEvaluationCommit } from '#engine/core/task-evaluation/index.js';
-import { DispatchApplication, RunReservationApplication, TaskEvaluationApplication, deriveRunBlocker, projectRunView, reservationRefusalOutcome, inactivityVerdict, inactivityWatch, resolveExecutionRegistry, sandboxInterruptCause, type ExecutionSupervisor } from '#engine/index.js';
-import { FileArtifactStore, classifyDockerTaskEffects, inventoryReadsPerCall, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
+import { DispatchApplication, RunReservationApplication, TaskEvaluationApplication, deriveRunBlocker, projectMonitorRun, projectRunView, reservationRefusalOutcome, inactivityVerdict, inactivityWatch, resolveExecutionRegistry, sandboxInterruptCause, type ExecutionSupervisor } from '#engine/index.js';
+import { FileArtifactStore, classifyDockerTaskEffects, inventoryReadsPerCall, readMonitorLedger, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
 import { fixtureDockerRegistry, fixtureExecution } from '../support/execution-registry.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { custodyProfile, custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -56,7 +56,10 @@ describe('admission freezes the silence policy per watchable task', () => {
     expect(admit(180_001)).toBeUndefined();
     expect(admit(300_000)).toEqual({ ...policy, stopAfterMs: 240_000 });
     expect(admit(600_000)).toEqual({ ...policy, stopAfterMs: 420_000 });
-    const frozen = admit(1_200_000, undefined, { ...policy, stopAfterMs: 3_600_000 });
+    const installation = { ...policy, stopAfterMs: 3_600_000 };
+    const frozen = admit(1_200_000, undefined, installation);
+    installation.warnAfterMs = 60_000;
+    expect(admit(1_200_000, undefined, installation)?.warnAfterMs).toBe(60_000);
     expect(frozen).toEqual({ ...policy, stopAfterMs: 1_020_000 });
     const watch = inactivityWatch(frozen!, 0), idle = { events: 0, eventsDropped: 0, eventsUnreported: 0, bytes: 0 };
     expect([179_999, 180_000, 1_019_999, 1_020_000].map(now => watch(now, idle))).toEqual(['active', 'warn', 'warn', 'stop']);
@@ -267,6 +270,12 @@ describe.skipIf(process.platform === 'win32')('composed through the SQLite ledge
     const early = await f.reserve().then(() => null, (error: { code?: string; params?: { reason?: string } }) => error);
     expect(early).toMatchObject({ code: 'RUN_CAPACITY_OR_ORDER' }); expect(reservationRefusalOutcome(early!.code!)).toBe('waiting');
     f.setNow(1050); const second = await f.reserve(); expect(second).toMatchObject({ generation: 2 }); expect(second.attemptId).not.toBe(first.attemptId);
+    const sampled = await readMonitorLedger(join(f.root, 'ledger.db'), { busyTimeoutMs: 100, maxRuns: 1, run: { scopeId: 's', runId: 'r' } });
+    const projection = projectMonitorRun({ run: sampled.runs[0]!, workers: new Map(), approvals: [], pool: null, observedAt: 1050 });
+    expect(projection.observation?.attempts).toMatchObject([
+      { identity: second, current: true, stopReason: 'unknown', slot: 'held', terminalRecorded: false, delivery: null },
+      { identity: first, current: false, stopReason: 'inactivity', slot: 'released', terminalRecorded: true, delivery: null },
+    ]);
     await f.stop(second); const exhausted = await f.evaluate(second);
     expect(exhausted.snapshot.progress[0]).toMatchObject({ phase: 'failed', notAcceptedReason: 'worker-stalled' });
     expect(f.evaluator.evaluate).not.toHaveBeenCalled();
@@ -312,13 +321,18 @@ describe.skipIf(process.platform === 'win32')('dispatch records why the supervis
         // Cleanup after the decision: a watchdog abort now (after a deadline) must not change the recorded cause.
         if (reason === null) controller.abort('inactivity');
         await new Promise(resolve => setTimeout(resolve, 20));
-        return { handle: 'h', result: { kind: 'exited', exitCode: 137 }, outputCompleteness: 'partial', stdout: '', stderr: '', interrupted: true, interruptCause: stop };
+        return { handle: 'h', result: { kind: 'exited', exitCode: reason === 'inactivity' ? 1 : 137 }, outputCompleteness: 'partial', stdout: '', stderr: '', interrupted: true, interruptCause: stop,
+          ...(reason === 'inactivity' ? { failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED' as const } : {}) };
       } };
     const app = new DispatchApplication(store, supervisor, verifier, { async authorize() {} }, 'p', new FileArtifactStore({ root: join(root, 'artifacts'), maxBytes: 65536 }));
     const running = app.execute(request, undefined, controller.signal);
     if (reason !== null) setTimeout(() => controller.abort(reason), 10);
     const outcome = await running;
     expect(outcome.record.terminal).toMatchObject({ interrupted: true, interruptCause: cause });
+    const ledger = await readMonitorLedger(join(root, 'ledger.db'), { busyTimeoutMs: 100, maxRuns: 1 });
+    const observed = projectMonitorRun({ run: ledger.runs[0]!, pool: null, workers: new Map(), approvals: [], observedAt: Date.now() }).observation;
+    expect(observed?.attempts[0]).toMatchObject({ identity, terminalRecorded: true,
+      stopReason: reason === 'inactivity' ? 'read-call-unanswered' : reason === null ? 'deadline' : 'cancelled' });
     // The supervisor receives exactly the authorized request: the watchdog adds a signal, never argv, env, credentials or paths.
     expect(seen).toEqual([request]);
   });
@@ -330,10 +344,13 @@ describe.skipIf(process.platform === 'win32')('dispatch records why the supervis
     const controller = new AbortController();
     const supervisor: ExecutionSupervisor & { captureProfile(): Promise<typeof custodyProfile> } = { async captureProfile() { return custodyProfile; },
       async cancel() { throw new Error('not cancelled'); }, async recoverOutput() { throw new Error('not recovered'); }, async observe() { throw new Error('not observed'); }, async release() { return 'absent' as const; },
-      async execute() { controller.abort('inactivity'); return { handle: 'h', result: { kind: 'exited', exitCode: 137 }, outputCompleteness: 'partial', stdout: '', stderr: '', interrupted: true }; } };
+      async execute() { controller.abort('inactivity'); return { handle: 'h', result: { kind: 'exited', exitCode: 1 }, failureCode: 'NATIVE_WORKER_ITEM_ERROR', outputCompleteness: 'partial', stdout: '', stderr: '', interrupted: true }; } };
     const app = new DispatchApplication(store, supervisor, verifier, { async authorize() {} }, 'p', new FileArtifactStore({ root: join(root, 'artifacts'), maxBytes: 65536 }));
     const outcome = await app.execute({ protocolVersion: 1 as const, identity, workspace: join(root, 'workspace'), argv: ['worker'] }, undefined, controller.signal);
     expect(outcome.record.terminal).toMatchObject({ interrupted: true }); expect(outcome.record.terminal!.interruptCause).toBeUndefined();
+    const ledger = await readMonitorLedger(join(root, 'ledger.db'), { busyTimeoutMs: 100, maxRuns: 1 });
+    const observed = projectMonitorRun({ run: ledger.runs[0]!, pool: null, workers: new Map(), approvals: [], observedAt: Date.now() }).observation;
+    expect(observed?.attempts[0]).toMatchObject({ identity, terminalRecorded: true, stopReason: 'item-error' });
   });
 });
 
@@ -356,11 +373,20 @@ describe('monitor: worker-silent warns, the fresh-heartbeat running derivation i
     expect(derive(true, null)).toMatchObject({ code: 'worker-silent', sinceMs: 200 });
     expect(derive(true, NOW - 1000)).toMatchObject({ code: 'worker-running', detail: 'editing' });
     expect(derive(false, null)).toMatchObject({ code: 'worker-running', sinceMs: 200 });
+    const snapshot = run(true);
+    const observe = (receivedAt: number | null, freshness: 'fresh' | 'stale' | 'unknown' = 'fresh') =>
+      projectMonitorRun({ run: { snapshot, poolId: 'p', admitted: true, createdAtMs: 50, attempts: [{ ...attempt, signal: { receivedAt, freshness } }] },
+        approvals: [], pool: null, workers: new Map(), observedAt: NOW }).observation!.attempts[0];
+    expect(observe(null)).toMatchObject({ grantedAtMs: 200, warnAfterMs: 180_000, silent: true });
+    expect(observe(NOW - 179_999)).toMatchObject({ silent: false, receivedAt: NOW - 179_999 });
+    expect(observe(NOW - 180_000)).toMatchObject({ silent: true });
+    expect(observe(NOW + 1)).toMatchObject({ silent: null, freshness: 'future' });
+    for (const kind of ['stale', 'unknown'] as const) expect(observe(null, kind)).toMatchObject({ silent: null, freshness: kind });
   });
   it('typed details: a watchdog stop awaiting evaluation and a Run parked by an exhausted stall', () => {
     const stopped = evaluated();
-    expect(deriveRunBlocker({ run: { snapshot: stopped.run, poolId: 'p', admitted: true, createdAtMs: 50, attempts: [{ ...attempt, firstFailure: 'NATIVE_WORKER_READ_CALL_UNANSWERED', observedKind: 'exited', observedRevision: 1,
-      dispatch: { ...attempt.dispatch, terminal: { exitCode: 1, signal: null, interrupted: true, interruptCause: 'inactivity' }, outputRecorded: true } }] },
+    expect(deriveRunBlocker({ run: { snapshot: stopped.run, poolId: 'p', admitted: true, createdAtMs: 50, attempts: [{ ...attempt, firstFailure: 'unrelated output', observedKind: 'exited', observedRevision: 1,
+      dispatch: { ...attempt.dispatch, terminal: { exitCode: 1, signal: null, interrupted: true, interruptCause: 'inactivity', failureCode: 'NATIVE_WORKER_READ_CALL_UNANSWERED' }, outputRecorded: true } }] },
     approvals: [], pool: null, workers: new Map(), observedAt: NOW })).toMatchObject({ code: 'evaluation-not-ready', detail: 'NATIVE_WORKER_READ_CALL_UNANSWERED' });
     expect(deriveRunBlocker({ run: { snapshot: stopped.run, poolId: 'p', admitted: true, createdAtMs: 50, attempts: [{ ...attempt, observedKind: 'exited', observedRevision: 1,
       dispatch: { ...attempt.dispatch, terminal: { exitCode: 137, signal: null, interrupted: true, interruptCause: 'inactivity' }, outputRecorded: true } }] },

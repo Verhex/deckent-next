@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteAttemptStore, upgradeExistingProductLedger, type SqliteAttemptStore } from '#adapters/index.js';
 import { openSqliteAuditStore } from '#adapters/core/audit-store/index.js';
-import { WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, POOL_HOLD_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { AuditApplication, ExecutionPoolHoldApplication, PoolControlPolicyAuthorization, RunProgressionTurn, RunReservationApplication, reservationRefusalOutcome,
   RunStoreError, type RunProgressionOperations } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
@@ -84,7 +84,7 @@ async function fixture() {
 async function interleaved<T>(path: string, sql: readonly (readonly [string, ...unknown[]])[], read: () => Promise<T>): Promise<T> {
   const prepare = DatabaseSync.prototype.prepare; let done = false;
   const commit = () => {
-    const other = new DatabaseSync(path, { timeout: 1_000 });
+    const other = openLedgerDatabase(path, { timeout: 1_000 });
     try { other.exec('BEGIN IMMEDIATE'); for (const [text, ...params] of sql) prepare.call(other, text).run(...(params as never[])); other.exec('COMMIT'); } finally { other.close(); }
   };
   DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string) {
@@ -229,7 +229,7 @@ describe.skipIf(process.platform === 'win32')('ledger v44 pool hold tables', () 
   }
   const read = (path: string, sql: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(); } finally { db.close(); } };
   it('upgrades a v43 ledger losslessly: 0600 backup at v43, every existing table unchanged, two empty hold tables; a v43 open refuses v44', async () => {
-    expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(POOL_HOLD_LEDGER_VERSION).toBe(44); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
+    expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(POOL_HOLD_LEDGER_VERSION).toBe(44); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
     const { path, backups } = await ledger();
     const db = new DatabaseSync(path); db.exec(DOWNGRADE_TO_V43_LEDGER_SQL);
     db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run('p', '{"kept":true}');
@@ -270,7 +270,7 @@ describe.skipIf(process.platform === 'win32')('ledger v44 pool hold tables', () 
     await f.control().apply(hold('h1'));
     // Another connection resumes and the Run's last in-flight work ends (occupancy 0), both after the hold row was read.
     const view = await interleaved(f.path, [['DELETE FROM execution_pool_holds WHERE pool_id=?', 'p'],
-      ["UPDATE runs SET snapshot=?, revision=? WHERE scope_id='s' AND run_id='r'", empty.snapshot, empty.revision]], () => f.control().inspect(status));
+      ["UPDATE runs SET list_v1=NULL,snapshot=?, revision=? WHERE scope_id='s' AND run_id='r'", empty.snapshot, empty.revision]], () => f.control().inspect(status));
     expect(view).toMatchObject({ state: 'held', occupancy: { execution: 2, inFlight: 2 }, drained: false }); // the real earlier moment
     expect(await f.control().inspect(status)).toMatchObject({ state: 'open', occupancy: { execution: 0, inFlight: 0 }, drained: false }); // the later one
   });
@@ -279,11 +279,11 @@ describe.skipIf(process.platform === 'win32')('ledger v44 pool hold tables', () 
     const f = await fixture(), empty = runRow(f);
     await f.reservation.reserve({ ...query, commandId: 'reserve', expectedRevision: 0 });
     const reserved = runRow(f);
-    const db = new DatabaseSync(f.path); try { db.prepare("UPDATE runs SET snapshot=?, revision=? WHERE scope_id='s' AND run_id='r'").run(empty.snapshot, empty.revision); } finally { db.close(); }
+    const db = openLedgerDatabase(f.path); try { db.prepare("UPDATE runs SET list_v1=NULL,snapshot=?, revision=? WHERE scope_id='s' AND run_id='r'").run(empty.snapshot, empty.revision); } finally { db.close(); }
     await f.control().apply(hold('h1'));
     expect(await f.control().inspect(status)).toMatchObject({ state: 'held', occupancy: { execution: 0, inFlight: 0 }, drained: true });
     const view = await interleaved(f.path, [['DELETE FROM execution_pool_holds WHERE pool_id=?', 'p'],
-      ["UPDATE runs SET snapshot=?, revision=? WHERE scope_id='s' AND run_id='r'", reserved.snapshot, reserved.revision]], () => f.control().inspect(status));
+      ["UPDATE runs SET list_v1=NULL,snapshot=?, revision=? WHERE scope_id='s' AND run_id='r'", reserved.snapshot, reserved.revision]], () => f.control().inspect(status));
     expect(view).toMatchObject({ state: 'held', occupancy: { execution: 0, inFlight: 0 }, drained: true });
   });
 

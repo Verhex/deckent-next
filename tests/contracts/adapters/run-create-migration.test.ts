@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteApprovalStore, openSqliteAttemptStore } from '#adapters/index.js';
-import { openSqliteLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { requestTaskApproval, verifyApproval } from '#engine/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
@@ -36,7 +36,7 @@ it('v51 refuses the new subject and forbid admission; v52 preserves every old se
     .run('s', 'new', 'run-create', 'b'.repeat(64), 0, '{}')).toThrow(/CHECK/); before.close();
   expect(() => openSqliteLedger(f.path, options, 'forbid')).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_VERSION' }));
   const upgraded = openSqliteLedger(f.path, options, 'allow');
-  expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(upgraded.prepare('PRAGMA user_version').get()!.user_version).toBe(CURRENT_LEDGER_VERSION);
+  expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(upgraded.prepare('PRAGMA user_version').get()!.user_version).toBe(CURRENT_LEDGER_VERSION);
   expect(upgraded.prepare('SELECT snapshot FROM runs').get()!.snapshot).toBe(oldRun);
   expect(upgraded.prepare('SELECT command,snapshot FROM run_receipts').get()).toEqual(receipt);
   expect(JSON.parse(String(oldRun))).not.toHaveProperty('authority'); expect(upgraded.prepare('SELECT count(*) AS n FROM audit_events').get()!.n).toBe(0); upgraded.close();

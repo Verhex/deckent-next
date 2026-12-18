@@ -3,7 +3,7 @@ import { runtimeTargetQueueMethods, runtimeTargetQueueSubmission } from './queue
 import type { QueueSubmitClient } from '#engine/core/effect/index.js';
 import type { AgentTurnStreamEvent, ModelInvocationDeltaSink } from '#domain/index.js';
 import { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods, type RuntimeFailureMapper } from './client-validation.js';
-import { runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods,
+import { runtimeRunListMethod, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods,
   runtimeProviderSpendMethods, runtimeScratchMethods, runtimeSecretMethods, type RuntimeStreamingCall } from './client-methods.js';
 import { RUNTIME_SERVICE_LIFECYCLE_VERSIONS, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
   type RuntimeServiceOperation, type RuntimeServiceDelivery, type RuntimeServiceLifecycleVersion, type RuntimeServiceRequest, type RuntimeServiceResponse } from './service-protocol.js';
@@ -63,6 +63,7 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
     && (!isRuntimeServiceBoundedResultOperation(operation) || operation === 'renewApproval' || operation === 'listApprovals' || operation === 'inspectApproval' || operation === 'decideApproval')).map(operation =>
     [operation, (input: unknown, delivery?: RuntimeServiceDelivery) => call(operation, input, delivery)])) as Operations;
   return Object.freeze({ ...operations,
+    listRuns: runtimeRunListMethod(call, ports.mapFailure),
     ...runtimeTargetQueueMethods(call, ports.mapFailure),
     ...runtimeApprovalMethods(call),
     ...runtimeChatTurnMethods(call, ports.mapFailure),

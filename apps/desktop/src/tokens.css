@@ -1,0 +1,23 @@
+@import "@fontsource-variable/atkinson-hyperlegible-next/index.css";
+@import "@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css";
+@import "@fontsource-variable/atkinson-hyperlegible-mono/index.css";
+:root, :root[data-theme="light"] {
+ color-scheme:light;
+ --canvas:#f6f2ea; --sheet:#fcfaf5; --raised:#efe9de; --line:#e2dbce; --control:#857d70;
+ --ink:#24211c; --secondary:#5c564c; --muted:#6e675b; --accent:#2e4a68; --on:#fcfaf5;
+ --success:#3b6638; --attention:#875c0e; --error:#9c3b2b; --running:#2e4a68;
+ --unknown:#654867; --stale:#6e675b; --scrim:rgb(36 33 28 / 24%);
+}
+:root[data-theme="dark"] {
+ color-scheme:dark;
+ --canvas:#191b1a; --sheet:#202322; --raised:#272b29; --line:#323734; --control:#7a766b;
+ --ink:#e7e3d9; --secondary:#b4aea2; --muted:#9a9588; --accent:#a9bfd6; --on:#191b1a;
+ --success:#94bc86; --attention:#d8ae62; --error:#e08d77; --running:#a9bfd6;
+ --unknown:#d0acd2; --stale:#9a9588; --scrim:rgb(25 27 26 / 72%);
+}
+:root {
+ --ui:'Atkinson Hyperlegible Next Variable',sans-serif;
+ --mono:'Atkinson Hyperlegible Mono Variable',monospace;
+ --nav:240px;--inspector:420px;--ring:var(--accent);--read:720px;
+ --r:8px;--sm:.84375rem;--gutter:clamp(16px,3vw,40px)
+}

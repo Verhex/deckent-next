@@ -1,3 +1,4 @@
+export { isRunInspectionRefusal, policyRefusals } from './internal/inspection.js';
 export { policySchema, asPolicy, safePolicy, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ policyRequestSchema, evaluatePolicy, matchingRuleIds, modeEligibleApproval, PolicyError } from './internal/evaluate.js';
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ INSTALLER_PERMISSION_MODE_RULE_PREFIX, INSTALLER_PERMISSION_MODES_COMMAND_PREFIX, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ OPENABLE_PERMISSION_MODES, installerPermissionModeRuleId, planInstallerPermissionModes,
   type OpenablePermissionMode, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PermissionModeGrantPlan, type PermissionModeGrantState } from './internal/permission-mode-grant.js';

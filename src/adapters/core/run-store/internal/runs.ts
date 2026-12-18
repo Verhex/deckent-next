@@ -98,7 +98,7 @@ export class SqliteRunJournal {
     const run = readRunSnapshot(db, scope, id), wait = run && nextWorkerApproval(run);
     if (!run || !wait) throw new RunStoreError('RUN_STORE_CONFLICT');
     const next = decide(run, restartEvidence(db, run, wait));
-    if (db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+    if (db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
       .run(next.revision, JSON.stringify(next), scope, id, run.revision).changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
   }
   constructor(private readonly db: DatabaseSync, private readonly admission: Pick<RunAdmissionFilter, 'excluded'> | undefined,
@@ -134,7 +134,7 @@ export class SqliteRunJournal {
       const updated = this.db.prepare('UPDATE attempts SET revision=?,snapshot=? WHERE scope_id=? AND attempt_id=? AND revision=?')
         .run(attempt.revision, encoded, scopeId, attemptId, write.expectedAttemptRevision);
       if (updated.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');
-      const projected = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const projected = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, write.expectedRunRevision);
       if (projected.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');
       const sealed = assertLostDispatchAudit(audit(new SqliteAuditStore(this.db), snapshot), snapshot, command, write);
@@ -158,7 +158,7 @@ export class SqliteRunJournal {
       if (replay) { assertLostDispatchReleaseReplay(replay, write, dispatch, { identity: write.identity, owner: write.owner, receiptId: fence.receiptId }, this.db.prepare('SELECT record FROM audit_events WHERE scope_id=? AND event_id=?').get(scopeId, commandId)?.record); return replay; }
       const snapshot = releaseWorkerCustody(run, write.expectedRunRevision, { identity: write.identity, owner: write.owner, launch: dispatch.launch, lost: fence.snapshot.lastObservation?.result.kind === 'unknown', worker: dispatch.worker ?? null, containerId: dispatch.containerId ?? null },
         { identity: write.identity, owner: write.owner, receiptId: fence.receiptId }, write.proof);
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?').run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, write.expectedRunRevision);
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?').run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, write.expectedRunRevision);
       if (updated.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');
       const sealed = assertLostDispatchReleaseAudit(audit(new SqliteAuditStore(this.db), snapshot), snapshot, command, write);
       if (this.db.prepare('SELECT record FROM audit_events WHERE scope_id=? AND event_id=?').get(scopeId, commandId)?.record !== JSON.stringify(sealed)) throw new DispatchError('DISPATCH_CORRUPT');
@@ -192,7 +192,7 @@ export class SqliteRunJournal {
       // A closing refusal is projected with its timing (PRE-7: an environment refusal parks the Run instead of failing the task).
       const snapshot = closesAttemptWithoutExit(attempt.lastObservation?.result.kind) ? observeRunAttemptClosure(current, parsed.expectedRevision, attempt, this.timing.now(), this.timing.timeoutMs)
         : observeRunAttempt(current, parsed.expectedRevision, attempt);
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, parsed.expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       return this.record({ commandId: parsed.commandId, command, snapshot });
@@ -221,7 +221,7 @@ export class SqliteRunJournal {
       const proposed = proposeTaskEvaluationCommit(run, attempt, dispatch, parsed.expectedRevision, evaluation,
         { now: parsed.now ?? this.timing.now(), timeoutMs: parsed.timeoutMs ?? this.timing.timeoutMs, ...(parsed.unknownDisposition ? { unknownDisposition: parsed.unknownDisposition } : {}) });
       if (proposed.attempt) persistQuotaAttempt(this.db, attempt, proposed.attempt);
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(proposed.snapshot.revision, JSON.stringify(proposed.snapshot), scopeId, runId, parsed.expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       this.db.prepare('INSERT OR IGNORE INTO task_evaluation_observations(scope_id,run_id,attempt_id,attempt_revision) VALUES(?,?,?,?)')
@@ -289,7 +289,7 @@ export class SqliteRunJournal {
       }
       // Runtime checks that found no transition write neither a revision nor a replay receipt on every poll.
       if (parsed.action === 'expire' && snapshot.revision === current.revision) return Object.freeze({ commandId, command, snapshot });
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       audit?.(new SqliteAuditStore(this.db), snapshot, write.now);
@@ -311,7 +311,7 @@ export class SqliteRunJournal {
       // Unlaunched attempts are prevented and already-exited unevaluated ones settled in the same transaction; running ones await delivery.
       const timing = { now: this.timing.now(), timeoutMs: this.timing.timeoutMs };
       const snapshot = settleRunCancellation(this.db, requestRunCancellation(current, parsed.expectedRevision, timing), timing);
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, parsed.expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       return this.record({ commandId: parsed.commandId, command, snapshot });
@@ -372,7 +372,7 @@ export class SqliteRunJournal {
         if (!this.restart.check(this.db, current, wait, basis, now)) {
           const next = updateWorkerApproval(current, wait, { ...wait, status: 'awaiting-decision', restartGrant: undefined, renewal: undefined,
             invalidated: now >= wait.renewal.expiresAt ? 'expired' : 'changed' }, now, this.timing.timeoutMs);
-          if (this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+          if (this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
             .run(next.revision, JSON.stringify(next), scopeId, runId, current.revision).changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
           return this.record({ commandId: parsed.commandId, command, snapshot: next });
         }
@@ -392,7 +392,7 @@ export class SqliteRunJournal {
           .run(scopeId, identity.attemptId, attempt.revision, JSON.stringify(attempt));
         if (inserted.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       }
-      const updated = this.db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+      const updated = this.db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
         .run(snapshot.revision, JSON.stringify(snapshot), scopeId, runId, parsed.expectedRevision);
       if (updated.changes !== 1) throw new RunStoreError('RUN_STORE_CONFLICT');
       return this.record({ commandId: parsed.commandId, command, snapshot });

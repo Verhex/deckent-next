@@ -19,6 +19,7 @@ export async function verifyInstallationLedger(path: string, ownership: unknown,
   return implementation.verifyInstallationLedger(path, ownership, pool);
 }
 export type { SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+export { openServiceLedgerAnchor, withOperationInventory, type OperationInventory } from './internal/operation-inventory.js';
 export type { SqliteInventoryReader, SqliteInventoryOptions } from './internal/inventory-reader.js';
 export async function openSqliteInventoryReader(path: string, options: import('./internal/inventory-reader.js').SqliteInventoryOptions) {
   const { SqliteInventoryReader } = await import('./internal/inventory-reader.js');

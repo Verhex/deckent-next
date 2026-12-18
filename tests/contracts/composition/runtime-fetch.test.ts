@@ -122,7 +122,7 @@ describe.skipIf(process.platform !== 'linux')('fetch_url through the runtime ser
     expect(control.result.note).toBeTruthy();
     expect(lost.result).toEqual({ ...control.result, turnId: 'audit-lost',
       note: `${control.result.note} This turn’s access-refusal audit summary could not be saved.` });
-    expect(repeated.result).toEqual({ ...control.result, turnId: 'audit-lost', replayed: true });
+    expect(repeated.result).toEqual({ ...control.result, turnId: 'audit-lost', replayed: true, reason: 'unknown' }); // a replay keeps no provider classification
     expect(finished(lost.events)).toEqual(finished(control.events));
     expect(JSON.stringify(lost.events)).not.toContain('access-refusal audit summary');
     expect(t.seen.map(row => row.path)).toEqual(['/ok', '/ok']);

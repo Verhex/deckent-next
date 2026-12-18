@@ -1,3 +1,4 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -372,9 +373,9 @@ it.skipIf(process.platform === 'win32').each(['codex-text', 'exit-text', 'unknow
     await f.lifecycle.execute(quotaAnswer(parked.revision, 'wait'));
     f.store.close(); stores.splice(stores.indexOf(f.store), 1);
     // Reproduce the old writer: the answer removed the Run flag but left the original Attempt intact.
-    const ledger = new DatabaseSync(f.path);
+    const ledger = openLedgerDatabase(f.path);
     try {
-      ledger.exec(`UPDATE runs SET snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND run_id='r';
+      ledger.exec(`UPDATE runs SET list_v1=NULL,snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND run_id='r';
         UPDATE run_receipts SET snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND command_id='answer-wait';`);
       expect(ledger.prepare('SELECT channel_held,deadline_ms FROM run_quota_waits').get()).toEqual({ channel_held: 1, deadline_ms: 50000 });
     } finally { ledger.close(); }
@@ -491,7 +492,7 @@ it.skipIf(process.platform === 'win32')('release keeps cancelled Runs terminal a
   for (const resetsAtMs of [6000, 50000]) {
     const g = await fixture('claude-rate-limit', { resetsAtMs }); const quota = (await g.evaluate()).snapshot;
     const held = holdRun(quota, quota.revision, 'manual intervention', 1500, 10000);
-    const db = new DatabaseSync(g.path); try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(held.revision, JSON.stringify(held), 's', 'r'); } finally { db.close(); }
+    const db = openLedgerDatabase(g.path); try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(held.revision, JSON.stringify(held), 's', 'r'); } finally { db.close(); }
     const heldState = held.state; if (heldState.kind !== 'parked') throw new Error('FIXTURE_HOLD_REQUIRED');
     await release(g).apply(releaseCommand); expect((await g.store.loadRun('s', 'r'))!.state).toEqual({
       kind: 'parked', reason: 'operator-hold', note: 'manual intervention', since: heldState.since, deadline: heldState.deadline });

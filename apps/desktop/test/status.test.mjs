@@ -18,7 +18,28 @@ test('every typed failure names a line that exists in both catalogs, and each ba
   assert.equal(FAILURES.RUNTIME_SERVICE_VERSION_UNSUPPORTED, FAILURES.DESKTOP_VERSION_MISMATCH);
 });
 
-test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', () => {
+test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', async () => {
+  const {indicator,operationFailure,disconnectKey}=await import('../src/status.js');
+  for(const [error,key] of Object.entries({
+    POLICY_DENIED:'desktop.operation.access',EFFECT_INVALID:'desktop.operation.missing',
+    EFFECT_CORRUPT:'desktop.operation.corrupt',LOCAL_RUNTIME_TRANSPORT:'desktop.service.unreachable',
+    DESKTOP_SERVICE_ANSWER_INVALID:'desktop.service.invalid',RUNTIME_SERVICE_VERSION_UNSUPPORTED:'desktop.service.version',
+    RUNTIME_SERVICE_RESPONSE_LIMIT:'desktop.service.limit',INVENTORY_UNAVAILABLE:'desktop.operation.refusedRead',
+    OTHER_DENIED:'desktop.operation.refusedRead'})){
+    assert.equal(operationFailure(error),key);
+    for(const locale of ['en','tr']) assert.ok(catalog(locale)[key]);
+  }
+  assert.equal(disconnectKey({error:'DESKTOP_PROJECT_CHANGED'}),'desktop.project.changed');
+  assert.equal(disconnectKey({error:'RUNTIME_SERVICE_RESPONSE_LIMIT'}),'desktop.service.limit');
+  for(const state of ['refused','unavailable']) assert.equal(indicator({state},{},t).label,'desktop.service.unreachableLabel');
+  for(const error of ['RUNTIME_SERVICE_VERSION_UNSUPPORTED','DESKTOP_VERSION_MISMATCH'])
+    assert.equal(indicator({state:'running'},{live:false,error},t).text,'desktop.service.version');
+  assert.equal(indicator(statusFrom({error:'DESKTOP_VERSION_MISMATCH'},t,'en'),{},t).label,'desktop.service.versionLabel');
+  const online={state:'running',text:'online',detail:'build'};
+  assert.deepEqual(indicator(online,{live:false,error:'stopping'},t),
+    {state:'disconnected',label:'desktop.service.disconnected',text:'desktop.run.stopping'});
+  assert.equal(indicator(online,{live:false,position:'p'},t).label,'desktop.service.disconnected');
+  assert.equal(indicator(online,{live:true},t).label,'desktop.run.running');
   assert.deepEqual(statusFrom({ error: 'RUNTIME_SERVICE_BUSY' }, t, 'en'), { state: 'refused', code: 'RUNTIME_SERVICE_BUSY', text: 'desktop.service.refused {"code":"RUNTIME_SERVICE_BUSY"}' });
   const invalid = { state: 'unavailable', text: 'desktop.service.invalid' };
   for (const outcome of [{ error: 'not a code' }, { error: '' }, { answer: 'not json' }, answer(null), answer({ ...real, instanceId: '' }), answer({ ...real, startedAt: -1 }),

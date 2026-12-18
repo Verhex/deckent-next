@@ -7,6 +7,7 @@ import { evaluatePolicy, policyDeclaredScopes, policyHasResourceRules, policySco
 import { FilePolicySource } from '#adapters/index.js';
 import { DispatchInventoryPolicyAuthorization, RunPolicyAuthorization, resolvePolicyScopeMembership, type ScopeRegistry } from '#engine/index.js';
 import { resolveProductLayout } from '#platform/index.js';
+import { isRunInspectionRefusal } from '../../../src/surfaces/desktop.js';
 import { createLayoutPolicySource } from '../../../src/composition/core/policy/index.js';
 
 // H34 S2: policy v2 roles (data) + a separate bindings resource (principal → roles, scope-bounded). v1 stays byte-identical.
@@ -64,7 +65,7 @@ describe('policy v2 evaluation (domain)', () => {
     expect(evaluatePolicy(group, inspectRun(bob)).decision).toBe('allow');
     expect(evaluatePolicy(group, inspectRun(alice)).decision).toBe('allow');
   });
-  it('keeps v1 order over explicit and role rules: deny/restriction > require-approval > allow', () => {
+  it('keeps v1 order over explicit and role rules: deny/restriction > require-approval > allow', async () => {
     const explicitAllow = { id: 'explicit', effect: 'allow', actions: ['inspect'], scopes: 'all', principals: [alice], resource: { kind: 'run', ids: 'all' } };
     const denied = effective(policyV2({ grants: [explicitAllow] }), bindings(binding('audit', ['auditor'])));
     expect(evaluatePolicy(denied, inspectRun())).toMatchObject({ decision: 'deny', reason: 'DENIED', ruleId: 'audit/auditor/no-cancel' });
@@ -74,6 +75,18 @@ describe('policy v2 evaluation (domain)', () => {
     expect(evaluatePolicy(effective(gated), inspectRun())).toMatchObject({ decision: 'require-approval', ruleId: 'devs/viewer/gate' });
     const explicitDeny = effective(policyV2({ grants: [{ ...explicitAllow, id: 'no', effect: 'deny' }] }));
     expect(evaluatePolicy(explicitDeny, inspectRun())).toMatchObject({ decision: 'deny', ruleId: 'no' });
+    for (const [effect, code] of [['deny', 'POLICY_DENIED'], ['require-approval', 'POLICY_APPROVAL_UNSUPPORTED']] as const) {
+      const document = effective(policyV2({ roles: [role('viewer', permission('read', 'allow', ['inspect']),
+        permission('except', effect, ['inspect'], 'run', ['run-1']))] }));
+      const gate = new RunPolicyAuthorization({ async load() { return document; } });
+      const inspect = (runId: string) => gate.authorize('inspect', { scopeId: 'proj', runId }, principal(alice));
+      await expect(inspect('run-1')).rejects.toMatchObject({ code });
+      await expect(inspect('run-2')).resolves.toBeUndefined();
+      await expect(gate.inspectionSet('proj', principal(alice))).resolves.toEqual({ allowByDefault: true, exceptions: ['run-1'] });
+      expect(isRunInspectionRefusal(code)).toBe(true);
+    }
+    for (const code of ['POLICY_UNAVAILABLE', 'RUNTIME_SERVICE_BUSY', 'ATTEMPT_STORE_BUSY', 'NOT_POLICY_DENIED', null])
+      expect(isRunInspectionRefusal(code)).toBe(false);
   });
   it('a binding naming an unknown role is a typed refusal of the whole authority, never a partial one', () => {
     expect(() => effective(policyV2(), bindings(binding('devs', ['viewer']), binding('ops', ['admin'])))).toThrow(expect.objectContaining({ code: 'POLICY_ROLE_UNKNOWN' }));

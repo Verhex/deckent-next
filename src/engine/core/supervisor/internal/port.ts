@@ -26,8 +26,10 @@ const supervisorResultSchema = z.discriminatedUnion('kind', [
 });
 export const sandboxObservationSchema = z.strictObject({ handle: identitySchema, result: supervisorResultSchema, worker: workerIncarnationSchema.optional(), container: containerEvidenceSchema.optional() }).readonly();
 export const sandboxOutputSchema = z.strictObject({ stdout: z.string(), stderr: z.string(), completeness: z.literal('partial') }).readonly();
+// Host-classified worker failures, never parsed from the worker's output.
+export const workerFailureCodeSchema = z.enum(['NATIVE_WORKER_READ_CALL_UNANSWERED', 'NATIVE_WORKER_ITEM_ERROR']);
 export const sandboxResultSchema = z.strictObject({ handle: identitySchema, result: supervisorResultSchema, worker: workerIncarnationSchema.optional(), container: containerEvidenceSchema.optional(),
-  workerApprovalExpiry: workerApprovalExpirySchema.optional(),
+  workerApprovalExpiry: workerApprovalExpirySchema.optional(), failureCode: workerFailureCodeSchema.optional(),
   outputCompleteness: z.enum(['complete', 'partial', 'unavailable']), stdout: z.string(), stderr: z.string(), interrupted: z.boolean(),
   interruptCause: z.enum(['deadline', 'inactivity', 'cancel']).optional(),
 }).readonly();

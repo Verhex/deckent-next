@@ -18,7 +18,7 @@ export function grantDispatchLaunch(db: DatabaseSync, input: LaunchRequest, timi
   const transition = decideDispatchLaunch(request, { run, attempt, dispatch }, timing);
   if (transition.projectedRun) {
     const projected = transition.projectedRun;
-    const changed = db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
+    const changed = db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=? AND revision=?')
       .run(projected.revision, JSON.stringify(projected), identity.scopeId, identity.runId, run.revision);
     if (changed.changes !== 1) throw new DispatchError('DISPATCH_CONFLICT');
   }

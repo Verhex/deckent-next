@@ -1,10 +1,12 @@
-import { migrateCapacityResources, migrateWorkerRestartApprovals, migrateLedgerIndexes } from '#adapters/core/sqlite-ledger-migrations/index.js';
+import { registerRunListWriter } from './run-list.js';
+import { migrateRunList, migrateCapacityResources, migrateWorkerRestartApprovals, migrateLedgerIndexes } from '#adapters/core/sqlite-ledger-migrations/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { migrateProviderSpendPeriods, migrateAdoptionVerification, migrateAuditCheckpoints, migrateAuditEvents, migrateDecisionPort, migrateEffectProducerIndex, migrateExecutionPoolHolds, migrateImmediateEligibility, migrateMeasuredTariffSpend, migrateModelAllocationCheckpoints, migrateModelCatalog, migrateModelInvocationContents, migrateModelInvocationControl, migrateModelInvocationEvidence, migrateModelInvocationPurge, migratePoolCapacity, migrateProviderReportedSpend, migrateProviderSpend, migrateQuotaWaits, migrateRunCreateApprovals, migrateRunParking, migrateScopeRegistry, requireLedgerV5Custody, requireLedgerV6ProfileCompatibility, requireLedgerV8ExecutionRegistry } from '#adapters/core/sqlite-ledger-migrations/index.js';
 import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/index.js';
 import { getConfigFieldDefault } from '#platform/index.js';
 import { effectStateSchema, isEffectOpen } from '#domain/index.js';
 // Persisted Next schema history. Versions are protocol invariants, not customer configuration.
+export const CANCELLATION_DELIVERY_LEDGER_VERSION = 7;
 export const DISPATCH_LEDGER_VERSION = 8;
 // Minimum readable Run shape; earlier ledgers need the explicit writer migration.
 export const RUN_LEDGER_VERSION = 12;
@@ -23,7 +25,10 @@ export const LOOKUP_INDEX_LEDGER_VERSION = 75;
 export const WORKER_CHECK_DECISION_LEDGER_VERSION = 76;
 export const ATTEMPT_RESOURCE_LEDGER_VERSION = 77;
 export const WORKER_RESTART_LEDGER_VERSION = 78;
-export const CURRENT_LEDGER_VERSION = WORKER_RESTART_LEDGER_VERSION;
+// Protocol v34 adds an optional failureCode to the strict dispatch terminal. No old row needs rewriting.
+export const DISPATCH_FAILURE_LEDGER_VERSION = 79;
+export const RUN_LIST_LEDGER_VERSION = 80;
+export const CURRENT_LEDGER_VERSION = RUN_LIST_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -223,6 +228,12 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
     CREATE INDEX acceptance_metrics_attempt ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind);
     CREATE UNIQUE INDEX acceptance_metrics_current ON acceptance_metrics(scope_id,run_id,task_id,attempt_id,outcome_kind) WHERE superseded_by IS NULL;
     PRAGMA user_version=60;`,
+  [DISPATCH_FAILURE_LEDGER_VERSION]: `CREATE INDEX runs_terminal ON runs(scope_id)
+      WHERE (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)='terminal';
+    CREATE INDEX runs_terminal_attention ON runs(scope_id)
+      WHERE (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.kind') END)='terminal'
+        AND (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.state.outcome') END) IN ('failed','incomplete');
+    PRAGMA user_version=79;`,
   76: 'PRAGMA user_version=76;',
   [ATTEMPT_RESOURCE_LEDGER_VERSION]: `CREATE TABLE attempt_resource_receipts(
     scope_id TEXT NOT NULL, attempt_id TEXT NOT NULL, identity TEXT NOT NULL CHECK(json_valid(identity)),
@@ -385,7 +396,7 @@ const migrations: Readonly<Record<number, string>> = Object.freeze({
   3: `CREATE TABLE runs(scope_id TEXT NOT NULL, run_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot TEXT NOT NULL, policy TEXT NOT NULL, PRIMARY KEY(scope_id,run_id));
     CREATE TABLE run_receipts(scope_id TEXT NOT NULL, command_id TEXT NOT NULL, command TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(scope_id,command_id)); PRAGMA user_version=3;`,
   4: 'CREATE TABLE execution_pools(pool_id TEXT PRIMARY KEY NOT NULL, policy TEXT NOT NULL); PRAGMA user_version=4;',
-  7: 'CREATE TABLE cancellation_deliveries(scope_id TEXT NOT NULL,attempt_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,attempt_id)); PRAGMA user_version=7;',
+  [CANCELLATION_DELIVERY_LEDGER_VERSION]: 'CREATE TABLE cancellation_deliveries(scope_id TEXT NOT NULL,attempt_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,attempt_id)); PRAGMA user_version=7;',
   9: 'CREATE TABLE run_workspace_custody(scope_id TEXT NOT NULL,run_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,run_id)); PRAGMA user_version=9;',
   10: `CREATE TABLE service_shutdown_commands(scope_id TEXT NOT NULL,service_id TEXT NOT NULL,command_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,service_id,command_id));
     CREATE TABLE service_shutdown_outcomes(scope_id TEXT NOT NULL,service_id TEXT NOT NULL,command_id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope_id,service_id,command_id)); PRAGMA user_version=10;`,
@@ -426,7 +437,9 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
   // Older custody validators inspect the current Run shape. Prove and convert old eligibility
   // before those validators, inside the same transaction; never skip their independent checks.
   if (version >= 3 && version < IMMEDIATE_ELIGIBILITY_LEDGER_VERSION) migrateImmediateEligibility(db);
-  const codeSteps: Readonly<Record<number, () => void>> = { [WORKER_RESTART_LEDGER_VERSION]: () => migrateWorkerRestartApprovals(db), [LOOKUP_INDEX_LEDGER_VERSION]: () => migrateLedgerIndexes(db), [CAPACITY_RESOURCE_LEDGER_VERSION]: () => migrateCapacityResources(db), [PROVIDER_SPEND_PERIOD_LEDGER_VERSION]: () => migrateProviderSpendPeriods(db), 5: () => requireLedgerV5Custody(db), 6: () => requireLedgerV6ProfileCompatibility(db, profiles),
+  const codeSteps: Readonly<Record<number, () => void>> = {
+    [RUN_LIST_LEDGER_VERSION]: () => { registerRunListWriter(db); migrateRunList(db); },
+    [WORKER_RESTART_LEDGER_VERSION]: () => migrateWorkerRestartApprovals(db), [LOOKUP_INDEX_LEDGER_VERSION]: () => migrateLedgerIndexes(db), [CAPACITY_RESOURCE_LEDGER_VERSION]: () => migrateCapacityResources(db), [PROVIDER_SPEND_PERIOD_LEDGER_VERSION]: () => migrateProviderSpendPeriods(db), 5: () => requireLedgerV5Custody(db), 6: () => requireLedgerV6ProfileCompatibility(db, profiles),
     8: () => requireLedgerV8ExecutionRegistry(db), 15: () => migrateModelInvocationEvidence(db), 16: () => migrateModelInvocationContents(db),
     17: () => migrateModelInvocationPurge(db), 18: () => migrateModelInvocationControl(db), 19: () => migrateModelAllocationCheckpoints(db),
     20: () => migrateProviderSpend(db), 21: () => migrateProviderReportedSpend(db), [SCOPE_REGISTRY_LEDGER_VERSION]: () => migrateScopeRegistry(db, companyId),
@@ -446,7 +459,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
     const sql = migrations[next];
     if (!sql) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
     if (next === RUN_PROPOSAL_LEDGER_VERSION || next === MEMORY_AUTOMATION_LEDGER_VERSION || next === RECOVERY_CASES_LEDGER_VERSION || next === AGENT_STANDING_LEDGER_VERSION || next === SIGNER_KEY_LEDGER_VERSION || next === CATALOG_EVOLUTION_LEDGER_VERSION
-      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION) {
+      || next === CATALOG_SUGGESTION_LEDGER_VERSION || next === HUB_CLIENT_LEDGER_VERSION || next === ATTEMPT_RESOURCE_LEDGER_VERSION || next === DISPATCH_FAILURE_LEDGER_VERSION) {
       // A previous version cannot contain proposal objects. Refuse a contradictory
       // schema; never silently adopt an existing table or bypass append-only triggers.
       try { db.exec(sql); } catch { throw new AttemptStoreError('ATTEMPT_STORE_VERSION'); }

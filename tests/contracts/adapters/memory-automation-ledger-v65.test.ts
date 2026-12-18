@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, MEMORY_AUTOMATION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, MEMORY_AUTOMATION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteMemoryJournalStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { createHmacIntegrity } from '#platform/index.js';
 import { DOWNGRADE_TO_V64_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -29,7 +29,7 @@ const entry = { scopeId: 's', entryId: 'e1', revision: 1, content: { kind: 'fact
 
 describe('ledger v65 memory automation migration', () => {
   it('pins the step: v65 is the memory automation step and the current ledger', () => {
-    expect(MEMORY_AUTOMATION_LEDGER_VERSION).toBe(65); expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION);
+    expect(MEMORY_AUTOMATION_LEDGER_VERSION).toBe(65); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
   });
   it('backs up a v64 ledger and adds only the empty memory automation tables', async () => {
     const f = await v64();

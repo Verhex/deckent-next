@@ -1,4 +1,4 @@
-//! Client of the installed deckent runtime service over its existing Unix socket (protocol v33, `desktop` label).
+//! Client of the installed deckent runtime service over its existing Unix socket (protocol v34, `desktop` label).
 //! The socket path and every answer stay in Rust: an answer is parsed and checked here, and the renderer only receives checked values.
 
 use std::io::{Read, Write};
@@ -9,18 +9,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 /// The service's closed `desktop` allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`); the service enforces it again.
-pub const DESKTOP_OPERATIONS: [&str; 17] = [
+pub const DESKTOP_OPERATIONS: [&str; 19] = [
     "describeService", "listProjects", "chatTurn", "cancelChatTurn", "steerChatTurn", "listApprovals", "inspectApproval", "inspectRun",
     "inspectInventory", "inspectRunProposal", "inspectWorkers", "followSurfaceEvents", "inspectTargetQueue", "listTargetQueue",
-    "findWorkspaceFiles", "attachWorkspaceFile", "requestRunCancellation",
+    "findWorkspaceFiles", "attachWorkspaceFile", "requestRunCancellation", "inspectOperation", "listRuns",
 ];
 /// The socket limits a request is read with: the service's configured `service.responseMaxBytes`, `headerTimeoutMs` (connect and send)
 /// and `responseTimeoutMs` (each read), as `describeService` reports them in `limits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits { pub response_max_bytes: u32, pub header_timeout: Duration, pub response_timeout: Duration }
 impl Limits {
+    // Bound allocation even if the service permits a larger frame.
+    pub const LOCAL_MAX_BYTES: u32 = 1_048_576;
     /// Only the first `describeService` (which reports the real limits) is read with this bound: 64 KiB covers a descriptor many times
     /// over, and 10 s is the service's own default header and response timeout; every other request uses the described limits.
     pub const BOOTSTRAP: Limits = Limits { response_max_bytes: 65_536, header_timeout: Duration::from_millis(10_000), response_timeout: Duration::from_millis(10_000) };
@@ -29,6 +31,9 @@ impl Limits {
 /// Typed failures; the renderer maps each code to a catalog line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ServiceError {
+    ProjectChanged,
+    TurnUnknown,
+    ResponseLimit,
     /// No `deckent` command on PATH: nothing can name this person's service.
     DeckentMissing,
     /// The `deckent` on PATH could not start because its interpreter (`node`) is not on PATH (the command exited 127).
@@ -45,14 +50,17 @@ pub enum ServiceError {
     Absent,
     /// The service closed the connection before a byte of answer: how a service of an older protocol treats this window's envelope.
     Unanswered,
-    /// Any other socket fault: a timeout, a short, oversized or trailing frame, a full listener queue.
+    /// Any other socket fault: a timeout, a short or trailing frame, a full listener queue.
     Transport,
-    /// The answer is not a well-formed v33 response to this request (or not a usable result): never shown as status.
+    /// The answer is not a well-formed v34 response to this request (or not a usable result): never shown as status.
     InvalidAnswer,
 }
 impl ServiceError {
     pub fn code(&self) -> &'static str {
         match self {
+            ServiceError::ResponseLimit => "RUNTIME_SERVICE_RESPONSE_LIMIT",
+            ServiceError::ProjectChanged => "DESKTOP_PROJECT_CHANGED",
+            ServiceError::TurnUnknown => "DESKTOP_TURN_UNKNOWN",
             ServiceError::DeckentMissing => "DESKTOP_DECKENT_NOT_FOUND",
             ServiceError::NodeMissing => "DESKTOP_NODE_NOT_FOUND",
             ServiceError::InstallationMissing => "DESKTOP_INSTALLATION_MISSING",
@@ -84,18 +92,39 @@ pub fn endpoint_from(value: &str) -> Result<String, ServiceError> {
     if safe { Ok(value.to_string()) } else { Err(ServiceError::UnsafeEndpoint) }
 }
 
+// The path can be reused after a restart. Pin the socket discovered with the descriptor.
+pub(crate) type SocketId = (u64, u64, i64, i64);
+pub(crate) fn socket_id(endpoint: &str) -> Result<SocketId, ServiceError> {
+    let meta = std::fs::symlink_metadata(endpoint).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => ServiceError::Absent,
+        _ => ServiceError::Transport,
+    })?;
+    Ok((meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+}
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
-fn request_id() -> String {
+pub(crate) fn request_id() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or(0);
     format!("desktop-{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-/// The envelope of one allow-listed operation; `input` is already JSON. Bounded results are not sent from here yet (no caller).
-pub fn envelope(operation: &str, input: &str, request_id: &str) -> Result<String, ServiceError> {
-    if !DESKTOP_OPERATIONS.contains(&operation) || operation == "followSurfaceEvents" || operation == "chatTurn" {
-        return Err(ServiceError::OperationRefused);
+/// Only the intersection of the bounded operations and the desktop allow list.
+const BOUNDED: [&str; 14] = ["listProjects", "inspectWorkers", "followSurfaceEvents", "chatTurn", "cancelChatTurn",
+    "steerChatTurn", "listApprovals", "inspectApproval", "inspectTargetQueue", "listTargetQueue", "findWorkspaceFiles", "attachWorkspaceFile", "inspectOperation", "listRuns"];
+
+pub fn envelope(operation: &str, input: &str, request_id: &str, max: u32) -> Result<String, ServiceError> {
+    if !DESKTOP_OPERATIONS.contains(&operation) { return Err(ServiceError::OperationRefused); }
+    if identity(&Value::from(request_id)).is_none() { return Err(ServiceError::OperationRefused); }
+    let input: Value = serde_json::from_str(input).map_err(|_| ServiceError::OperationRefused)?;
+    let mut frame = serde_json::json!({"schemaVersion":PROTOCOL_VERSION,"requestId":request_id,"operation":operation,"channel":"desktop","input":input});
+    if BOUNDED.contains(&operation) {
+        // The limit covers the complete UTF-8 response, including the escaped correlation id.
+        let empty = serde_json::json!({"schemaVersion":PROTOCOL_VERSION,"requestId":request_id,"ok":true,"result":null});
+        let overhead = empty.to_string().len() - "null".len();
+        let capacity = (max as usize).checked_sub(overhead).filter(|n| *n > 0).ok_or(ServiceError::ResponseLimit)?;
+        frame["delivery"] = serde_json::json!({"maxResultBytes":capacity});
     }
-    Ok(format!(r#"{{"schemaVersion":{PROTOCOL_VERSION},"requestId":"{request_id}","operation":"{operation}","channel":"desktop","input":{input}}}"#))
+    Ok(frame.to_string())
 }
 
 /// A checked answer: the result of a successful request, or the service's typed refusal code.
@@ -103,10 +132,13 @@ pub fn envelope(operation: &str, input: &str, request_id: &str) -> Result<String
 pub enum Answer { Done(Value), Refused(String) }
 
 /// A non-negative JSON integer that a JavaScript number carries exactly.
-fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value| *value <= 9_007_199_254_740_991) }
+pub(crate) fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value| *value <= 9_007_199_254_740_991) }
 
-/// The answer frame must be one v33 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
+/// The answer frame must be one v34 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
 pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
+    operation_answer(text, request_id, false)
+}
+fn operation_answer(text: &str, request_id: &str, array: bool) -> Result<Answer, ServiceError> {
     let invalid = ServiceError::InvalidAnswer;
     // serde_json reads exactly one value (trailing content is an error), with its default nesting limit.
     let frame: Value = serde_json::from_str(text).map_err(|_| ServiceError::InvalidAnswer)?;
@@ -114,15 +146,32 @@ pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
         || frame.get("requestId").and_then(Value::as_str) != Some(request_id) {
         return Err(invalid);
     }
-    match frame.get("ok") {
-        Some(Value::Bool(true)) => match frame.get("result") { Some(result @ Value::Object(_)) => Ok(Answer::Done(result.clone())), _ => Err(invalid) },
-        Some(Value::Bool(false)) => {
-            let code = frame.get("error").and_then(|error| error.get("code")).and_then(Value::as_str).ok_or(ServiceError::InvalidAnswer)?;
-            let typed = !code.is_empty() && code.len() <= 128 && code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
-            if typed { Ok(Answer::Refused(code.to_string())) } else { Err(invalid) }
-        }
-        _ => Err(invalid),
+    let success = frame.get("ok").and_then(Value::as_bool).ok_or(ServiceError::InvalidAnswer)?;
+    let field = if success { "result" } else { "error" };
+    strict(&frame, &["schemaVersion","requestId","ok",field]).ok_or(ServiceError::InvalidAnswer)?;
+    let result = &frame[field];
+    if success {
+        return if (array && result.is_array()) || (!array && result.is_object()) {
+            Ok(Answer::Done(result.clone()))
+        } else { Err(invalid) };
     }
+    let code = result["code"].as_str().ok_or(ServiceError::InvalidAnswer)?;
+    if !matches!(result["category"].as_str(), Some("error" | "usage" | "config"))
+        || code.is_empty() || code.len() > 128 || !code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        || strict(result, if result.get("params").is_some() { &["code","category","params"] } else { &["code","category"] }).is_none()
+    { return Err(invalid); }
+    if let Some(params) = result.get("params") {
+        let entries = params.as_object().ok_or(ServiceError::InvalidAnswer)?;
+        if entries.len() > 8 || entries.iter().any(|(k,v)| k.encode_utf16().count() > 64
+            || !(v.is_number() || v.as_str().is_some_and(|s| s.encode_utf16().count() <= 512))) { return Err(invalid); }
+    }
+    if code == "RUNTIME_SERVICE_VERSION_UNSUPPORTED" {
+        let params = &result["params"];
+        if result["category"] != "error" || params["client"] != PROTOCOL_VERSION
+            || !count(&params["service"]).is_some_and(|n| n > 0 && n != u64::from(PROTOCOL_VERSION)) { return Err(invalid); }
+        return Err(ServiceError::VersionMismatch);
+    }
+    Ok(Answer::Refused(code.into()))
 }
 
 /// A `describeService` result checked against the service's descriptor contract (`runtimeServiceDescriptorSchema`, v1): strict members,
@@ -144,19 +193,19 @@ fn js_space(c: char) -> bool {
         | '\u{3000}' | '\u{feff}')
 }
 /// The domain `identitySchema` exactly: 1 to 256 UTF-16 units, `value.trim() === value`, no code below 32 and no 127.
-fn identity(value: &Value) -> Option<&str> {
+pub(crate) fn identity(value: &Value) -> Option<&str> {
     let text = value.as_str()?;
     let units = text.encode_utf16().count();
     let trimmed = text.trim_matches(js_space) == text;
     (units >= 1 && units <= 256 && trimmed && !text.chars().any(|c| (c as u32) < 32 || c as u32 == 127)).then_some(text)
 }
 /// Lowercase hex of `min..=max` characters.
-fn hex(value: &Value, min: usize, max: usize) -> Option<&str> {
+pub(super) fn hex(value: &Value, min: usize, max: usize) -> Option<&str> {
     let text = value.as_str()?;
     (text.len() >= min && text.len() <= max && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).then_some(text)
 }
 /// Exactly the named members, nothing else.
-fn strict<'a>(value: &'a Value, names: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
+pub(crate) fn strict<'a>(value: &'a Value, names: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
     let members = value.as_object()?;
     (members.keys().all(|key| names.contains(&key.as_str())) && names.iter().all(|name| members.contains_key(*name))).then_some(members)
 }
@@ -164,6 +213,24 @@ pub fn describe(result: &Value) -> Result<Described, ServiceError> {
     check_described(result).ok_or(ServiceError::InvalidAnswer)
 }
 fn check_described(result: &Value) -> Option<Described> {
+    let (instance_id, source_commit) = descriptor_identity(result)?;
+    let present = |name: &str| result.get(name);
+    let positive = |value: &Value| count(value).filter(|value| *value > 0);
+    let started_at = count(present("startedAt")?)?;
+    let limits = strict(present("limits")?, &["responseMaxBytes", "headerTimeoutMs", "responseTimeoutMs"])?;
+    // The service's own config bounds (`service.*`): responseMaxBytes up to 4294967295 bytes, each timeout up to 2147483647 ms.
+    let timeout = |name: &str| positive(&limits[name]).filter(|value| *value <= 2_147_483_647).map(Duration::from_millis);
+    let limits = Limits { response_max_bytes: u32::try_from(positive(&limits["responseMaxBytes"])?).ok()?,
+        header_timeout: timeout("headerTimeoutMs")?, response_timeout: timeout("responseTimeoutMs")? };
+    let limits = Limits {
+        response_max_bytes: limits.response_max_bytes.min(Limits::LOCAL_MAX_BYTES),
+        header_timeout: limits.header_timeout.min(Limits::BOOTSTRAP.header_timeout),
+        response_timeout: limits.response_timeout.min(Limits::BOOTSTRAP.response_timeout),
+    };
+    Some(Described { instance_id, started_at, source_commit, limits })
+}
+
+fn descriptor_identity(result: &Value) -> Option<(String, Option<String>)> {
     let members = result.as_object()?;
     if !members.keys().all(|key| DESCRIPTOR_MEMBERS.contains(&key.as_str())) || count(members.get("schemaVersion")?)? != 1 { return None; }
     let instance_id = identity(members.get("instanceId")?)?.to_string();
@@ -186,13 +253,7 @@ fn check_described(result: &Value) -> Option<Described> {
     if let Some(value) = present("configDigest") { hex(value, 64, 64)?; }
     if let Some(value) = present("autoStarted") { value.as_bool()?; }
     if let Some(value) = present("idleStopMs") { if !value.is_null() { positive(value)?; } }
-    let started_at = count(present("startedAt")?)?;
-    let limits = strict(present("limits")?, &["responseMaxBytes", "headerTimeoutMs", "responseTimeoutMs"])?;
-    // The service's own config bounds (`service.*`): responseMaxBytes up to 4294967295 bytes, each timeout up to 2147483647 ms.
-    let timeout = |name: &str| positive(&limits[name]).filter(|value| *value <= 2_147_483_647).map(Duration::from_millis);
-    let limits = Limits { response_max_bytes: u32::try_from(positive(&limits["responseMaxBytes"])?).ok()?,
-        header_timeout: timeout("headerTimeoutMs")?, response_timeout: timeout("responseTimeoutMs")? };
-    Some(Described { instance_id, started_at, source_commit, limits })
+    Some((instance_id, source_commit))
 }
 
 /// The `sockaddr_un` of `endpoint` and its length; `None` when the path and its terminating NUL do not fit `sun_path` (a longer path is
@@ -239,14 +300,22 @@ fn connect(endpoint: &str) -> Result<UnixStream, ServiceError> {
 
 /// One request per connection (the service's rule): one length-prefixed frame out, half-close, one frame back, then EOF. `None` when the
 /// service closed the connection without a byte of answer (how a service of an older protocol treats this window's envelope).
-fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>, ServiceError> {
+pub(crate) fn send(endpoint: &str, body: &str, limits: Limits, pin: Option<SocketId>) -> Result<UnixStream, ServiceError> {
     let transport = |_| ServiceError::Transport;
+    if pin.is_some() && pin != Some(socket_id(endpoint)?) { return Err(ServiceError::ProjectChanged); }
     let mut stream = connect(endpoint)?;
+    if pin.is_some() && pin != Some(socket_id(endpoint)?) { return Err(ServiceError::ProjectChanged); }
     stream.set_read_timeout(Some(limits.response_timeout)).map_err(transport)?;
     stream.set_write_timeout(Some(limits.header_timeout)).map_err(transport)?;
     let length = u32::try_from(body.len()).map_err(|_| ServiceError::Transport)?;
     stream.write_all(&length.to_be_bytes()).and_then(|()| stream.write_all(body.as_bytes())).map_err(transport)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(transport)?;
+    Ok(stream)
+}
+
+fn exchange(endpoint: &str, body: &str, limits: Limits, pin: Option<SocketId>) -> Result<Option<String>, ServiceError> {
+    let transport = |_| ServiceError::Transport;
+    let mut stream = send(endpoint, body, limits, pin)?;
     let mut prefix = [0u8; 4];
     let mut got = 0;
     while got < prefix.len() {
@@ -259,7 +328,8 @@ fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>
         }
     }
     let size = u32::from_be_bytes(prefix);
-    if size == 0 || size > limits.response_max_bytes { return Err(ServiceError::Transport); }
+    if size == 0 { return Err(ServiceError::Transport); }
+    if size > limits.response_max_bytes { return Err(ServiceError::ResponseLimit); }
     let mut frame = vec![0u8; size as usize];
     stream.read_exact(&mut frame).map_err(transport)?;
     // Exactly one frame: anything after it is a protocol fault, never a second answer.
@@ -267,33 +337,38 @@ fn exchange(endpoint: &str, body: &str, limits: Limits) -> Result<Option<String>
     String::from_utf8(frame).map(Some).map_err(|_| ServiceError::InvalidAnswer)
 }
 
-pub fn request(endpoint: &str, operation: &str, input: &str, limits: Limits) -> Result<Answer, ServiceError> {
+pub(crate) fn request(endpoint: &str, operation: &str, input: &str, limits: Limits, pin: Option<SocketId>) -> Result<Answer, ServiceError> {
     let id = request_id();
-    let body = envelope(operation, input, &id)?;
-    answer(&exchange(endpoint, &body, limits)?.ok_or(ServiceError::Unanswered)?, &id)
+    if matches!(operation, "chatTurn" | "followSurfaceEvents") { return Err(ServiceError::OperationRefused); }
+    let body = envelope(operation, input, &id, limits.response_max_bytes)?;
+    operation_answer(&exchange(endpoint, &body, limits, pin)?.ok_or(ServiceError::Unanswered)?, &id, operation == "listApprovals")
 }
 
-/// `describeService` at `endpoint`. A connection closed before any byte of answer is a version mismatch when the service answers the
-/// previous protocol's describe; a timeout or a broken frame never is (a busy v33 service answers that describe too).
+/// v33 and newer services return a typed version refusal. Only an unanswered
+/// describe warrants a probe for a pre-channel service, never a timeout or broken frame.
 pub fn describe_at(endpoint: &str, limits: Limits) -> Result<Answer, ServiceError> {
-    match request(endpoint, "describeService", "{}", limits) {
+    match request(endpoint, "describeService", "{}", limits, None) {
         Err(ServiceError::Unanswered) if speaks_older_protocol(endpoint) => Err(ServiceError::VersionMismatch),
         answered => answered,
     }
 }
 
-/// The protocol version before this window's; its service closes this window's envelope unanswered, but still answers a `describeService`
-/// in its own version without a channel label (the service's lifecycle window).
-pub const OLDER_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION - 1;
-/// After a connection closed unanswered: whether the service at `endpoint` is one of the previous protocol version (a version mismatch, not a service
-/// that is down). Only a well-formed successful describe answer of that version counts; its content is not used.
-pub fn speaks_older_protocol(endpoint: &str) -> bool {
+// The v34 service lifecycle window is [34, 33]. No operation is retried at either older version.
+#[cfg(test)]
+const OLDER_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION - 1;
+
+// v32 rejects the desktop label and lacks startedAt and limits. Use its descriptor
+// only to diagnose a mismatch, never as discovery data or for ordinary requests.
+fn speaks_older_protocol(endpoint: &str) -> bool {
     let id = request_id();
-    let body = format!(r#"{{"schemaVersion":{OLDER_PROTOCOL_VERSION},"requestId":"{id}","operation":"describeService","input":{{}}}}"#);
-    let Ok(Some(text)) = exchange(endpoint, &body, Limits::BOOTSTRAP) else { return false };
+    let body = serde_json::json!({"schemaVersion":32,"requestId":id,"operation":"describeService","input":{}});
+    let Ok(Some(text)) = exchange(endpoint, &body.to_string(), Limits::BOOTSTRAP, None) else { return false };
     let Ok(frame) = serde_json::from_str::<Value>(&text) else { return false };
-    frame.get("schemaVersion").and_then(count) == Some(u64::from(OLDER_PROTOCOL_VERSION)) && frame.get("requestId").and_then(Value::as_str) == Some(id.as_str())
-        && frame.get("ok") == Some(&Value::Bool(true)) && frame.get("result").is_some_and(Value::is_object)
+    let result = &frame["result"];
+    frame["schemaVersion"] == 32 && frame["requestId"] == id && frame["ok"] == true
+        && strict(&frame, &["schemaVersion","requestId","ok","result"]).is_some()
+        && result.get("startedAt").is_none() && result.get("limits").is_none()
+        && descriptor_identity(result).is_some()
 }
 
 #[cfg(test)]
@@ -302,19 +377,54 @@ mod tests {
 
     #[test]
     fn allow_list_matches_the_service_list() {
+        crate::run_list::check_pages();
         let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/core/runtime/internal/service-protocol.ts")).unwrap();
         let start = source.find("RUNTIME_SERVICE_DESKTOP_OPERATIONS: readonly RuntimeServiceOperation[] = Object.freeze([").unwrap();
         let list = &source[start..start + source[start..].find("]);").unwrap()];
         let names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
         assert_eq!(names, DESKTOP_OPERATIONS.to_vec());
+        let body = |function: &str| source.split_once(function).unwrap().1.split_once(';').unwrap().0;
+        assert!(source.contains(&format!("RUNTIME_SERVICE_SCHEMA_VERSION = {PROTOCOL_VERSION} as const")));
+        assert!(source.contains(&format!("RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, {OLDER_PROTOCOL_VERSION}]")));
+        let bounded = body("const isRuntimeServiceBoundedResultOperation =");
+        let families = ["Queue", "WorkspaceFile", "Effect"].map(|family| {
+            let name = format!("isRuntimeService{family}Operation(");
+            assert!(bounded.contains(&name));
+            body(&format!("function {name}")).split_once("return ").unwrap().1
+        });
+        for operation in names {
+            let quoted = format!("'{operation}'");
+            let expected = bounded.contains(&quoted) || families.iter().any(|family| family.contains(&quoted));
+            let frame: Value = serde_json::from_str(&envelope(operation, "{}", "r", 12345).unwrap()).unwrap();
+            assert_eq!(frame.get("delivery").cloned(), expected.then(|| serde_json::json!({"maxResultBytes": 12289})), "{operation}");
+        }
     }
 
     #[test]
     fn refuses_what_the_desktop_may_not_send_endpoints_of_another_shape_and_unchecked_answers() {
-        assert_eq!(envelope("setSecret", "{}", "r"), Err(ServiceError::OperationRefused));
-        assert_eq!(envelope("decideApproval", "{}", "r"), Err(ServiceError::OperationRefused));
-        assert_eq!(envelope("describeService", "{}", "r").unwrap(),
-            r#"{"schemaVersion":33,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}"#);
+        for op in ["shutdownService", "executeOperation", "compensateOperation", "deliverRunCancellation"] {
+            assert_eq!(envelope(op, "{}", "r", 12345), Err(ServiceError::OperationRefused));
+        }
+        let escaped = |max| envelope("inspectOperation", "{}", "ç\"\\", max);
+        let path = std::env::temp_dir().join(request_id());
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            stream.read_to_end(&mut request).unwrap();
+            stream.write_all(&(Limits::LOCAL_MAX_BYTES + 1).to_be_bytes()).unwrap();
+        });
+        let limits = Limits { response_max_bytes: Limits::LOCAL_MAX_BYTES, ..Limits::BOOTSTRAP };
+        let oversized = request(path.to_str().unwrap(), "inspectRun", "{}", limits, None);
+        server.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(oversized, Err(ServiceError::ResponseLimit));
+        assert_eq!(escaped(61), Err(ServiceError::ResponseLimit));
+        assert_eq!(serde_json::from_str::<Value>(&escaped(62).unwrap()).unwrap()["delivery"]["maxResultBytes"], 1);
+        assert_eq!(envelope("setSecret", "{}", "r", 12345), Err(ServiceError::OperationRefused));
+        assert_eq!(envelope("decideApproval", "{}", "r", 12345), Err(ServiceError::OperationRefused));
+        assert_eq!(serde_json::from_str::<Value>(&envelope("describeService", "{}", "r", 12345).unwrap()).unwrap(),
+            serde_json::json!({"schemaVersion":34,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}));
         for path in ["", "/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
             assert_eq!(endpoint_from(path), Err(ServiceError::UnsafeEndpoint));
         }
@@ -324,7 +434,13 @@ mod tests {
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
         // A real v33 descriptor, as a disposable service answered `describeService` on the desktop channel (no secret in it).
         let real = r#"{"schemaVersion":1,"instanceId":"653f62ff-96b1-43d9-ab84-f6df6c10bb52","shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"},"build":{"sourceTreeSha256":"7a1d45366e283efdd113fc772ae7eec1665720019c7d79d74d74532ba4f6f5a9","sourceCommit":"407faf6c71e7cb74a2201219d4edb74a14c428d8"},"processId":254335,"configDigest":"a6bf7a703633c870bd0ee0068fa18aca63a43740bce5b7c86dab84168ece178e","autoStarted":false,"idleStopMs":null,"startedAt":1797066743031,"limits":{"responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000}}"#;
-        let frame = |result: &str| format!(r#"{{"schemaVersion":33,"requestId":"r1","ok":true,"result":{result}}}"#);
+        let frame = |result: &str| format!(r#"{{"schemaVersion":34,"requestId":"r1","ok":true,"result":{result}}}"#);
+        for service in [33,35] {
+            let refusal = serde_json::json!({"schemaVersion":34,"requestId":"r1","ok":false,
+                "error":{"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED","category":"error","params":{"client":34,"service":service}}});
+            assert_eq!(answer(&refusal.to_string(), "r1"), Err(ServiceError::VersionMismatch));
+            assert_eq!(answer(&refusal.to_string(), "other"), Err(ServiceError::InvalidAnswer));
+        }
         let ok = frame(real);
         let Ok(Answer::Done(result)) = answer(&ok, "r1") else { panic!("valid answer refused") };
         let described = describe(&result).unwrap();
@@ -342,12 +458,16 @@ mod tests {
         assert!(describe(&parse(&real.replace(r#""serviceId":"s-runtime""#, r#""serviceId":"\u0085s-runtime""#))).is_ok());
         let largest = real.replace(r#""responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000"#,
             r#""responseMaxBytes":4294967295,"headerTimeoutMs":2147483647,"responseTimeoutMs":2147483647"#);
-        assert_eq!(describe(&parse(&largest)).unwrap().limits.header_timeout, Duration::from_millis(2_147_483_647));
+        assert_eq!(describe(&parse(&largest)).unwrap().limits.response_max_bytes, 1_048_576);
+        assert_eq!(describe(&parse(&largest)).unwrap().limits.header_timeout, Limits::BOOTSTRAP.header_timeout);
+        assert_eq!(describe(&parse(&largest)).unwrap().limits.response_timeout, Limits::BOOTSTRAP.response_timeout);
         assert_eq!(answer(&format!(" {ok}\n"), "r1"), Ok(Answer::Done(result)));
-        assert_eq!(answer(r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
-        for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":33,", ":32,"), ok.replace(":33,", ":33.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
-            r#"{"schemaVersion":33,"requestId":"r1","ok":true}"#.into(), frame("[]"), frame("null"),
-            r#"{"schemaVersion":33,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":33,"requestId":"r1","ok":false}"#.into(),
+        assert_eq!(answer(r#"{"schemaVersion":34,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY","category":"error"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
+        assert_eq!(operation_answer(&frame("[]"), "r1", true), Ok(Answer::Done(serde_json::json!([]))));
+        assert_eq!(operation_answer(&frame("{}"), "r1", true), Err(ServiceError::InvalidAnswer));
+        for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":34,", ":33,"), ok.replace(":34,", ":34.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
+            r#"{"schemaVersion":34,"requestId":"r1","ok":true}"#.into(), frame("[]"), frame("null"),
+            r#"{"schemaVersion":34,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":34,"requestId":"r1","ok":false}"#.into(),
             format!("{ok}{ok}"), format!("{ok}x"), "not json".into(), String::new(), format!("[{ok}]"), format!(r#"{{"x":{}}}"#, serde_json::to_string(&ok).unwrap()),
             // Malformed JSON anywhere in the frame: leading zero, bad escape, lone surrogate, raw control character, trailing comma, nesting
             // past the reader's limit.
@@ -379,7 +499,7 @@ mod tests {
             assert_eq!(describe(&parse(&result)), Err(ServiceError::InvalidAnswer), "{result}");
         }
         // Connecting never waits: nothing listening is an immediate absent service, a path longer than `sun_path` a transport failure.
-        assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP).err(), Some(ServiceError::Absent));
+        assert_eq!(request("/nonexistent/s", "describeService", "{}", Limits::BOOTSTRAP, None).err(), Some(ServiceError::Absent));
         assert_eq!(connect(&format!("/tmp/{}", "p".repeat(120))).err(), Some(ServiceError::Transport));
         // A real listener with backlog 0 that does not accept: once its queue is full the next connect fails at once (EAGAIN → transport)
         // and leaves no attempt behind; after one accept the next connect succeeds, and the stream is blocking again.
@@ -388,6 +508,7 @@ mod tests {
         // SAFETY: listen(2) on the listener's own descriptor, integer arguments only; it lowers the backlog of the bound socket to 0.
         assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
         let endpoint = path.to_str().unwrap();
+        assert_eq!(send(endpoint, "{}", Limits::BOOTSTRAP, Some((0,0,0,0))).err(), Some(ServiceError::ProjectChanged));
         let mut held = Vec::new();
         while let Ok(stream) = connect(endpoint) { held.push(stream); assert!(held.len() < 64, "the listener queue never filled"); }
         assert!(!held.is_empty());
@@ -400,6 +521,7 @@ mod tests {
         assert_eq!(unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) } & libc::O_NONBLOCK, 0);
         drop((accepted, stream, held, listener));
         std::fs::remove_file(&path).unwrap();
+        assert_eq!(socket_id(endpoint), Err(ServiceError::Absent));
         // The socket file a stopped service left behind: a socket bound at the path that nothing listens on.
         let (address, length) = socket_address(endpoint).unwrap();
         // SAFETY: socket(2) takes integer arguments only.
@@ -416,8 +538,7 @@ mod tests {
 
     #[test]
     fn tells_a_service_of_the_previous_protocol_from_one_that_is_down_or_slow() {
-        // Both stand-ins answer a v32 describe without a channel (a v33 service does too, in its lifecycle window). The older one closes
-        // this window's v33 envelope unanswered, as measured against a v32 service; the slow one holds it past the response timeout.
+        // Only an unanswered describe may probe v32. A timeout must not trigger another request.
         let serve = |hold: bool| {
             let path = std::env::temp_dir().join(format!("dk-desktop-older-{}-{}.s", std::process::id(), request_id()));
             let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -431,18 +552,25 @@ mod tests {
                     stream.read_exact(&mut body).unwrap();
                     let request: Value = serde_json::from_slice(&body).unwrap();
                     if request["operation"] == "stop" { return older; }
-                    if request["schemaVersion"] != 32 || request.get("channel").is_some() { if hold { held.push(stream); } continue; }
+                    assert_eq!(request["operation"], "describeService");
+                    if request["schemaVersion"] != 32 {
+                        assert_eq!(request["channel"], "desktop");
+                        if hold { held.push(stream); }
+                        continue;
+                    }
+                    assert!(request.get("channel").is_none());
                     older += 1;
-                    let answer = serde_json::json!({ "schemaVersion": 32, "requestId": request["requestId"], "ok": true, "result": {} }).to_string();
+                    let answer = serde_json::json!({ "schemaVersion": 32, "requestId": request["requestId"], "ok": true, "result": {
+                        "schemaVersion":1,"instanceId":"old","shutdownAvailable":false,"identity":null} }).to_string();
                     stream.write_all(&(answer.len() as u32).to_be_bytes()).and_then(|()| stream.write_all(answer.as_bytes())).unwrap();
                 }
             });
             (path, server)
         };
-        let stop = |endpoint: &str| { let _ = exchange(endpoint, r#"{"operation":"stop"}"#, Limits::BOOTSTRAP); };
+        let stop = |endpoint: &str| { let _ = exchange(endpoint, r#"{"operation":"stop"}"#, Limits::BOOTSTRAP, None); };
         let (path, server) = serve(false);
         let endpoint = path.to_str().unwrap().to_string();
-        assert_eq!(request(&endpoint, "describeService", "{}", Limits::BOOTSTRAP), Err(ServiceError::Unanswered));
+        assert_eq!(request(&endpoint, "describeService", "{}", Limits::BOOTSTRAP, None), Err(ServiceError::Unanswered));
         assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::VersionMismatch));
         stop(&endpoint);
         assert_eq!(server.join().unwrap(), 1);

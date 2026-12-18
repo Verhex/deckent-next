@@ -3,11 +3,16 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5 }));
+const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5, versions: [] as number[], skew: false }));
 vi.mock('#adapters/index.js', async importOriginal => {
   const actual = await importOriginal<typeof import('#adapters/index.js')>();
   return { ...actual, requestLocalRuntime: async (...args: Parameters<typeof actual.requestLocalRuntime>) => {
     mocked.calls++;
+    if (mocked.skew) {
+      mocked.versions.push(args[1].schemaVersion);
+      if (args[1].schemaVersion !== 33) return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
+        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { client: args[1].schemaVersion, service: 33 } } } as never;
+    }
     if (mocked.busy > 0) {
       mocked.busy--;
       return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
@@ -39,6 +44,13 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     mocked.busy = 2; mocked.calls = 0;
     await expect(createConfiguredRuntimeClient(f.project, { env: f.env }).describeService()).resolves.toMatchObject({ schemaVersion: 1 });
     expect(mocked.calls).toBe(3);
+    const client = createConfiguredRuntimeClient(f.project, { env: f.env });
+    mocked.skew = true;
+    try {
+      await expect(client.describeService()).resolves.toMatchObject({ schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) });
+      await expect(client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' })).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' });
+      expect(mocked.versions).toEqual([34, 33, 34]);
+    } finally { mocked.skew = false; mocked.versions = []; }
   } finally { await service.stop(); await service.done; }
 }, 10000);
 

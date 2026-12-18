@@ -116,6 +116,7 @@
     },
     "src/adapters/core/attempt-store": {
       "dependencies": [
+        "src/engine/core/cancellation-delivery",
         "src/adapters/core/quota-control-store",
         "src/adapters/core/service-shutdown-store",
         "src/adapters/core/audit-store",
@@ -527,6 +528,7 @@
     },
     "src/composition/core/query-errors": {
       "dependencies": [
+        "src/engine/core/cancellation-delivery",
         "src/domain/core/policy",
         "src/domain/core/primitives",
         "src/engine/core/supervisor",
@@ -951,8 +953,22 @@
       ],
       "plan": "SECURITY"
     },
+    "src/engine/core/cancellation-delivery": {
+      "dependencies": [
+        "src/domain/core/attempt",
+        "src/domain/core/primitives",
+        "src/platform/core/clock",
+        "src/platform/core/errors"
+      ],
+      "plan": "CONTRACT"
+    },
+    "src/engine/core/inline-reasoning": {
+      "dependencies": [],
+      "plan": "PROVIDERS"
+    },
     "src/engine/core/runs": {
       "dependencies": [
+        "src/engine/core/cancellation-delivery",
         "src/domain/core/agent-catalog",
         "src/domain/core/audit",
         "src/engine/core/audit",
@@ -3040,6 +3056,7 @@
     },
     "src/engine/core/agent-turn": {
       "dependencies": [
+        "src/engine/core/inline-reasoning",
         "src/capabilities/core/native-agent-execution",
         "src/domain/core/agent-tool",
         "src/domain/core/approval",
@@ -5928,7 +5945,7 @@
       "domain": 12400,
       "capabilities": 25000,
       "engine": 60000,
-      "adapters": 48000,
+      "adapters": 48400,
       "surfaces": 45000,
       "composition": 18000
     },
@@ -7099,8 +7116,8 @@
         "src/engine/core/model-invocation/internal/claim.ts",
         "src/engine/core/model-invocation/internal/delivery.ts",
         "src/engine/core/model-invocation/internal/profile-delivery.ts",
-        "src/engine/core/runs/internal/delivery-port.ts",
-        "src/engine/core/runs/internal/delivery-transition.ts",
+        "src/engine/core/cancellation-delivery/internal/delivery-port.ts",
+        "src/engine/core/cancellation-delivery/internal/delivery-transition.ts",
         "src/engine/core/runs/internal/delivery-worker.ts",
         "src/engine/core/workspace-patch-contract/internal/adoption-error.ts",
         "src/engine/core/workspace-adoption/internal/adoption.ts",

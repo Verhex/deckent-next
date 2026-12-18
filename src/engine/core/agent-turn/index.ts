@@ -1,6 +1,6 @@
 export { agentToolResult } from './internal/tool-error.js';
 export { AGENT_TURN_MECHANICAL_COMPACTION_NOTE, AGENT_TURN_NO_PROGRESS_NOTE, agentTurnNoProgressNote, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ agentTurnTruncatedCallResult, agentTurnTruncatedCallsNote, runAgentTurn,
-  agentToolArgumentsDigest } from './internal/loop.js';
+  turnReasonText, agentToolArgumentsDigest } from './internal/loop.js';
 export { projectModelIngressField } from './internal/model-ingress-project.js';
 export { checkModelIngressArguments, projectModelIngressSchema } from './internal/model-ingress-json.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelIngressRecorder, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelIngressArgumentsResult } from './internal/model-ingress-json.js';
@@ -23,5 +23,5 @@ export type { ProviderRejectionKind } from './internal/metadata.js';
 export { agentCompactionExpected, agentContextFailureNote, agentHistoryBytes, createAgentCompactionGuard, type AgentContextFailure } from './internal/pressure.js';
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AGENT_SESSION_CONTEXT_VERSION, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AGENT_SESSION_RULES, AGENT_SESSION_SURFACES, SESSION_STATE_TOOL_SPEC, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ agentSessionCells, agentSessionSnapshot, agentSessionStateText,
   renderAgentSessionContext, type AgentSessionCell, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type AgentSessionDecision, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type AgentSessionShellInput, type AgentSessionSnapshot } from './internal/session-context.js';
-export { createInlineReasoningRouter, splitInlineReasoning } from './internal/inline-reasoning.js';
+export { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
 export { AI_PROPOSAL_TOOL_SPECS, aiProposalRequester, aiProposalToolDecision, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ LIST_SETTING_CHOICES_TOOL_SPEC, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PROPOSE_SETTING_TOOL_SPEC, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PROPOSE_WORK_TOOL_SPEC, planAiProposal, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type AiProposalArgs } from './internal/proposals.js';

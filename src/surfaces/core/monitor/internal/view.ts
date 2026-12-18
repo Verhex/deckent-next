@@ -1,3 +1,4 @@
+import { renderRunObservation } from './observation.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { renderAcceptanceLine } from './acceptance.js';
 import { t, type Locale } from '#platform/index.js';
@@ -227,6 +228,7 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
       blockerRole(run.blocker))]] : []),
     ...(run.blocker?.deadlineMs !== undefined ? [[span(expiryText(now, run.blocker.deadlineMs, locale), 'warning')]] : []),
     ...(run.cancellationRequested ? [[span(t('monitor.detail.cancelRequested', {}, locale), 'warning')]] : []),
+    ...renderRunObservation(run, run.observation, locale).map(text => [span(text)]),
     ...run.tasks.flatMap(task => {
       const worker = w.workerOf(install, run, task);
       const state = projectHumanState({ kind: 'task', value: task, blocker: run.blocker, ...(worker ? { worker } : {}) });

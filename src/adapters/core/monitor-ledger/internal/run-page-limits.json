@@ -1,0 +1,5 @@
+{
+  "busyYieldMs": 0.2,
+  "busySliceMs": 3,
+  "maxCursorIds": 262144
+}

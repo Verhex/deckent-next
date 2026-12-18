@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { WORKER_RESTART_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger, readScopeCompanies, registerLedgerScopes } from '#adapters/core/sqlite-ledger/index.js';
+import { RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger, readScopeCompanies, registerLedgerScopes } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V38_LEDGER_SQL, PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { createRun } from '#domain/index.js';
@@ -24,7 +24,7 @@ const version = (path: string) => rows(path, 'PRAGMA user_version')[0]?.user_ver
 
 it('upgrades a real v38 ledger through v39 (scope registry) to the current version: versioned backup first, every row kept, every present scope pinned to the configured company', async () => {
   const { path, backups } = await ledger();
-  expect(CURRENT_LEDGER_VERSION).toBe(WORKER_RESTART_LEDGER_VERSION); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
+  expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(PREVIOUS_LEDGER_VERSION).toBe(50);
   const db = new DatabaseSync(path);
   db.exec(DOWNGRADE_TO_V38_LEDGER_SQL);
   db.prepare('INSERT INTO attempts VALUES(?,?,?,?)').run('alpha', 'a1', 1, '{"attempt":1}');
@@ -35,7 +35,7 @@ it('upgrades a real v38 ledger through v39 (scope registry) to the current versi
   db.prepare('INSERT INTO runs VALUES(?,?,?,?,?)').run('beta', 'r1', 0, JSON.stringify({ ...historical, schemaVersion: 3 }), '{}');
   db.prepare("INSERT INTO agent_turns VALUES(?,?,?,?,'finished',?)").run('gamma', 't1', 'p', 'd', '{"turn":1}');
   db.prepare('INSERT INTO worker_event_logs VALUES(?,?,?)').run('alpha', 'a1', '{"log":1}');
-  const before = { attempts: db.prepare('SELECT * FROM attempts').all(), runs: db.prepare('SELECT * FROM runs').all() };
+  const before = { attempts: db.prepare('SELECT * FROM attempts').all(), runs: db.prepare('SELECT scope_id,run_id,revision,snapshot,policy FROM runs').all() };
   db.close();
   expect(version(path)).toBe(38);
   expect(rows(path, "SELECT name FROM sqlite_schema WHERE name IN('scope_registry','companies')")).toEqual([]);
@@ -49,7 +49,7 @@ it('upgrades a real v38 ledger through v39 (scope registry) to the current versi
 
   expect(version(path)).toBe(CURRENT_LEDGER_VERSION);
   expect(rows(path, 'SELECT * FROM attempts')).toEqual(before.attempts);
-  expect(rows(path, 'SELECT * FROM runs').map(row => ({ ...row, snapshot: JSON.parse(String(row.snapshot)) })))
+  expect(rows(path, 'SELECT scope_id,run_id,revision,snapshot,policy FROM runs').map(row => ({ ...row, snapshot: JSON.parse(String(row.snapshot)) })))
     .toEqual(before.runs.map(row => ({ ...row, snapshot: { ...JSON.parse(String(row.snapshot)), schemaVersion: 4, state: { kind: 'running' } } })));
   expect(rows(path, 'SELECT company_id FROM companies')).toEqual([{ company_id: 'acme' }]);
   expect(rows(path, 'SELECT scope_id,company_id,origin FROM scope_registry ORDER BY scope_id')).toEqual([

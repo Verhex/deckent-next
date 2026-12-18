@@ -1,6 +1,6 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { execFile } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { readlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -133,7 +133,7 @@ it('K12: an explicitly retired projection parks the pinned queue with its reason
     const relayGraph = { schemaVersion: 4 as const, revision: 1, tasks: [{ id: 't', kind: 'relay', dependencies: [], acceptanceCriteria: ['exit'] }], criterionDefinitions: CRITERIA };
     await withMcpPrincipal(() => createConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'ai', commandId: 'create-ai', graph: relayGraph }, f.options));
     const other = (await reserveConfiguredRunTasks(f.project, { schemaVersion: 1, scopeId: 's', runId: 'ai', commandId: 'reserve-ai', expectedRevision: 0 }, f.options)).reservation.identities[0]!;
-    const ledger = (await openConfiguredAttemptStore(f.project, f.options)), intents = new DatabaseSync(ledger.path); ledger.store.close();
+    const ledger = (await openConfiguredAttemptStore(f.project, f.options)), intents = openLedgerDatabase(ledger.path); ledger.store.close();
     try { intents.prepare("UPDATE run_execution_intents SET subject=? WHERE scope_id='s' AND run_id='ai'").run(String(process.getuid!() + 1)); } finally { intents.close(); }
     expect((await executeConfiguredTask(f.project, other, f.options)).execution).toMatchObject({ status: 'unresolved', waiting: { reason: 'NATIVE_SUBSCRIPTION_OTHER_PERSON' } });
     expect(await f.store.loadBoundDispatch(other)).toBeNull(); expect(worker).not.toHaveBeenCalled(); expect(allocate).not.toHaveBeenCalled();
@@ -143,14 +143,14 @@ it('K12: an explicitly retired projection parks the pinned queue with its reason
     await createConfiguredRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'legacy', commandId: 'create-legacy', graph }, f.options);
     const legacy = (await reserveConfiguredRunTasks(f.project, { schemaVersion: 1, scopeId: 's', runId: 'legacy', commandId: 'reserve-legacy', expectedRevision: 0 }, f.options)).reservation.identities[0]!;
     const { path, store } = await openConfiguredAttemptStore(f.project, f.options); store.close();
-    const db = new DatabaseSync(path);
+    const db = openLedgerDatabase(path);
     try {
       const snapshot = JSON.parse((db.prepare('SELECT snapshot FROM runs WHERE scope_id=? AND run_id=?').get('s', 'legacy') as { snapshot: string }).snapshot);
       const frozen = snapshot.execution.tasks[0].profile, pin = frozen.parameters.nativeSubscription.model;
       snapshot.execution.tasks[0].profile = compileNativeCodingDockerProfile({ id: frozen.id, version: frozen.version, adapter: { id: 'docker', version: 2 }, parameters: { ...fixtureDockerRegistry(['x']).profiles[0]!.parameters, argv: ['unused'] } },
         { schemaVersion: 4, provider: 'claude', cliVersion: '2.1.293 (Claude Code)', discovery: { schemaVersion: 1, mode: 'repository' }, permissionMode: 'unattended',
           model: { channelId: pin.channelId, modelId: pin.modelId, auxiliaryModelIds: [] }, composition: { schemaVersion: 1, task: 'Edit note.txt', scope: 'note.txt', acceptance: 'Zero exit' } });
-      db.prepare('UPDATE runs SET snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(snapshot), 's', 'legacy');
+      db.prepare('UPDATE runs SET list_v1=NULL,snapshot=? WHERE scope_id=? AND run_id=?').run(JSON.stringify(snapshot), 's', 'legacy');
     } finally { db.close(); }
     expect((await executeConfiguredTask(f.project, legacy, f.options)).execution).toMatchObject({ status: 'unresolved', waiting: { reason: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE', legacy: true } });
     expect((await f.store.loadRun('s', 'legacy'))!.state).toMatchObject({ kind: 'parked', failureCode: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE' });

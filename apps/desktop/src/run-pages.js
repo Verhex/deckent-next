@@ -1,0 +1,94 @@
+import {useEffect,useMemo,useState} from 'react';
+import limits from './read-limits.json' with {type:'json'};
+import {readFailure,responseLimit} from './status.js';
+
+export function pageFailure(error){
+  if(error==='RUN_LIST_LIMIT') return 'desktop.list.pageLimit';
+  if(error==='RUN_LIST_CURSOR_STALE') return 'desktop.list.stale';
+  if(error==='RUN_LIST_CURSOR_INVALID') return 'desktop.list.invalid';
+  if(responseLimit(error)) return 'desktop.list.responseLimit';
+  if(error==='INVENTORY_UNAVAILABLE') return 'desktop.list.inventory';
+  return readFailure(error)??'desktop.list.readError';
+}
+
+export function pageRows(page,details){
+  const known=new Map(details.map(run=>[run.id,run]));
+  return page.runs.map(row=>{
+    const run=known.get(row.runId);
+    const title=run?.revision===row.revision && run.tasks?.[0]?.title?.trim();
+    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state};
+  });
+}
+
+// Only the service may issue a continuation. Hold a bounded trail for Back,
+// never a cumulative list or a reconstructed cursor.
+export function nextPosition(position,page){
+  const {after,trail,limit}=position;
+  return {after:page.nextAfter,limit,trail:[...trail,after].slice(-limits.previousPages)};
+}
+
+const first=limit=>({after:null,trail:[],limit});
+
+// One active read and one coalesced refresh. Only a new binding or an explicit
+// page selection supersedes an answer. Only explicit capacity refusals may
+// retain the same target's last observation and accept another event.
+export function pageQueue(publish){
+  let current=null,running=false,pending=false,refused=false,verified=null;
+  return async target=>{
+    if(target!==current){verified=null;refused=false;}
+    current=target;
+    pending=!!target && !refused;
+    if(running) return;
+    running=true;
+    try{
+      while(pending){
+        pending=false;
+        const read=current;
+        try{
+          const page=await read.request('run_list',read.query);
+          if(current!==read) continue;
+          verified={target:read,page,at:Date.now()};
+          publish(verified);
+        }catch(error){
+          if(current!==read) continue;
+          const code=String(error);
+          if(code!=='RUNTIME_SERVICE_BUSY' && code!=='ATTEMPT_STORE_BUSY'){
+            verified=null;
+            refused=true;
+            pending=false;
+          }
+          publish({target:read,...verified,error:code});
+        }
+      }
+    }finally{running=false;}
+  };
+}
+
+export function useRunPage(request,filter,state,enabled,visible=true){
+  const {generation,live,scopeId,pageEpoch}=state;
+  const [action,select]=useState(null);
+  const [answer,setAnswer]=useState(null);
+  const [refresh]=useState(()=>pageQueue(setAnswer));
+  const ready=enabled && live;
+  const binding=useMemo(()=>({request,scopeId,pageEpoch,filter,ready}),[request,scopeId,pageEpoch,filter,ready]);
+  const selection=action?.binding===binding?action.position:null;
+  const limit=selection?.limit??limits.runsPerPage;
+  const active=visible?selection:null;
+  const position=active??first(limit);
+  const target=useMemo(()=>binding.ready?{request:binding.request,
+    query:{filter:binding.filter,limit,after:active?.after??null}}:null,[binding,limit,active]);
+  useEffect(()=>{
+    if(!ready){setAnswer(null);select(null);}
+    else if(!visible && selection?.after) select({binding,position:first(limit)});
+  },[ready,visible,binding,selection,limit]);
+  useEffect(()=>()=>{void refresh(null);},[refresh,target]);
+  useEffect(()=>{void refresh(target);},[refresh,target,generation]);
+  const result=target && answer?.target===target?answer:null;
+  const page=result?.page,error=result?.error;
+  const move=position=>select({binding,position});
+  const smaller=(error==='RUN_LIST_LIMIT'||responseLimit(error)) && limit>1;
+  return {page,error,at:result?.at,ready,loading:ready && !result,pageKey:position.after?.openSet,smaller,
+    reset:()=>move(first(smaller?Math.floor(limit/2):limit)),
+    next:page?.nextAfter?()=>move(nextPosition(position,page)):null,
+    previous:page && position.trail.length?()=>move({...position,after:position.trail.at(-1),trail:position.trail.slice(0,-1)}):null};
+}

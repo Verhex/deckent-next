@@ -1,7 +1,7 @@
+import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteAttemptStore, openSqliteApprovalStore, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
 import { createRun, holdRun, parkRunProgression, policySchema, evaluatePolicy, explicitDecisionGrant, approvalDecisionClass,
@@ -36,8 +36,8 @@ async function fixture(snapshot: RunSnapshot, grants: unknown[] = [], person = a
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 } });
   await store.createRun({ commandId: 'create', actor: { id: human.id, issuer: human.issuer, subject: human.subject }, identity: snapshot.identity,
     graph, execution: snapshot.execution!, now: 0, policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
-  const db = new DatabaseSync(path);
-  try { db.prepare('UPDATE runs SET revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(snapshot.revision, JSON.stringify(snapshot), 's', 'r'); } finally { db.close(); }
+  const db = openLedgerDatabase(path);
+  try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(snapshot.revision, JSON.stringify(snapshot), 's', 'r'); } finally { db.close(); }
   const approvals = openSqliteApprovalStore(path, options); closers.push(() => approvals.close());
   let now = 100, witness = tty;
   let policy = policySchema.parse({ schemaVersion: 1, revision: 'p', restrictions: [], grants: [grant('run', ['reserve', 'cancel', 'inspect'], person),
@@ -297,10 +297,10 @@ async function workerRestartRequest(delegated: boolean) {
     grant: { generation: 1, grantedAt: 1, principal: requester },
     terminal: { handle: 'handle', exitCode: 1, interrupted: false, workerApprovalExpiry: proof },
     output: { schemaVersion: 1, scopeId: 's', digest: argsDigest, byteLength: 10 } });
-  const db = new DatabaseSync(f.path);
+  const db = openLedgerDatabase(f.path);
   try {
     db.prepare('INSERT INTO dispatches VALUES(?,?,?)').run('s', identity.attemptId, JSON.stringify(dispatch));
-    db.prepare('UPDATE runs SET revision=?,snapshot=?').run(waiting.revision, JSON.stringify(waiting));
+    db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=?').run(waiting.revision, JSON.stringify(waiting));
     const authority = new WorkerRestartAuthority(f.integrity, { document: await f.source.load(), companyId: 'company',
       location: ['project'], ttl: 500, timeout: 1000, summary: () => 'New attempt' });
     f.store.setWorkerRestart({ source: () => {}, check: () => false, open: (connection, snapshot, expiry, evidence, write) =>

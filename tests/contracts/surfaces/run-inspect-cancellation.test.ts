@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
 import { applyAttemptObservation, createAttempt, createRun, observeRunAttempt, preventRunAttempt, requestAttemptCancellation, requestRunCancellation, reserveRunTasks,
   settleCancelledRunAttempt } from '#domain/index.js';
-import { projectRunView } from '#engine/index.js';
+import { runDetailLines } from '#surfaces/core/terminal-work/index.js';
+import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
+import { projectRunView, type RunObservation } from '#engine/index.js';
 import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 // alpha.51 PRE7FU (c): `run inspect` tells the truth about a cancelled Run whose only attempt was never dispatched (e.g. cancelled during its
@@ -27,10 +29,35 @@ it('negative: a worker in flight or one that ran under the cancellation keeps th
   const started = applyAttemptObservation(createAttempt(attemptIdentity), { protocolVersion: 1, identity: attemptIdentity, sequence: 1, eventId: 's', result: { kind: 'started' } }, 0);
   const running = requestRunCancellation(observeRunAttempt(reserved(), 1, started), 2, timing);
   expect(inspect(running)).toContain(NOT_CONFIRMED);
+  const run = projectRunView(running);
+  const observation: RunObservation = { schemaVersion: 1, scopeId: 's', runId: 'r', revision: run.revision, observedAt: 200, stopReason: 'unknown',
+    attempts: [{ identity: attemptIdentity, current: true, reservedAtMs: 1, slot: 'held', terminalRecorded: false, prevented: false,
+      delivery: { state: 'queued', attempts: 2, lastOutcome: 'unresolved', claimUntil: null, nextEligibleAt: 300 },
+      stopReason: 'unknown', grantedAtMs: 10, receivedAt: 20, warnAfterMs: 100, freshness: 'fresh', silent: true }] };
+  for (const locale of ['en', 'tr'] as const) {
+    const cli = renderRunInspect({ run, observation }, locale, false);
+    const window = runDetailLines({ ...run, observation }, workSurfaceLabels(locale)).map(row => row.spans.map(part => part.text).join('')).join('\n');
+    for (const value of locale === 'tr' ? ['İşçi yeri tutuluyor', 'İptal iletimi sırada', 'sonuç belirsiz', 'Sessizlik uyarısı', 'eşik 0,1 sn', 'a1'] :
+      ['Worker slot held', 'Cancellation queued', 'outcome unresolved', 'Silence warning', 'threshold 0.1 s', 'a1']) {
+      expect(cli).toContain(value); expect(window).toContain(value);
+    }
+    expect(renderRunInspect({ run, observation: { ...observation, revision: 0 } }, locale, false)).not.toContain(locale === 'tr' ? 'İşçi yeri tutuluyor' : 'Worker slot held');
+  }
+  const live = observation.attempts[0]!;
+  for (const current of [false, true]) {
+    const other = { ...live, identity: { ...attemptIdentity, taskId: 'other', attemptId: 'old' }, current, terminalRecorded: true };
+    expect(renderRunInspect({ run, observation: { ...observation, attempts: [other, live] } }, 'en', false)).toContain(NOT_CONFIRMED);
+  }
   // A worker that exited and was settled under the cancellation.
   const attempt = applyAttemptObservation(requestAttemptCancellation(createAttempt(attemptIdentity), 0), { protocolVersion: 1, identity: attemptIdentity, sequence: 1, eventId: 'x', result: { kind: 'exited', exitCode: 137 } }, 1);
   const observed = observeRunAttempt(requestRunCancellation(reserved(), 1, timing), 2, attempt), settled = settleCancelledRunAttempt(observed, 3, attempt, 'exited', timing);
   expect(settled.progress[0]!.phase).toBe('cancelled'); expect(inspect(settled)).toContain(NOT_CONFIRMED);
+  const ended = projectRunView(settled);
+  const withExit = renderRunInspect({ run: ended, observation: { ...observation, revision: ended.revision,
+    attempts: [{ ...observation.attempts[0]!, slot: 'released', terminalRecorded: true, silent: null }] } }, 'en', false);
+  expect(withExit).toContain('worker ended');
+  expect(withExit).toContain('Worker slot released');
+  expect(withExit).not.toContain(NOT_CONFIRMED);
   // No cancellation: unchanged.
   expect(inspect(reserved())).toContain('Cancellation: no request recorded.');
 });

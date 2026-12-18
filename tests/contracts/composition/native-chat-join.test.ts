@@ -254,13 +254,13 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
     expect.soft(t('agent.turn.outcome.replaySavedNote', { note: '…' }, 'tr')).toBe('Kaydedilen not (önceki ifade): …');
     h.state.limitAfterTool = 'quota';
     const quota = await h.run('quota-after-tool');
-    expect(quota).toMatchObject({ finish: 'error', answer: null, toolCalls: 1, recorded: true });
+    expect(quota).toMatchObject({ finish: 'error', reason: 'provider-quota', answer: null, toolCalls: 1, recorded: true });
     expect(await readFile(join(h.f.project, 'quota-result.txt'), 'utf8')).toBe('retained before the refusal\n');
     expect.soft(quota.note).toContain(quotaDiagnosis);
     expect.soft(quota.note?.replace(quotaDiagnosis, '')).not.toMatch(/try again|choose another model/iu);
     expect.soft(t('headless.chat.quotaAfterTools', {}, 'tr')).toBe(checkEffectsTr);
     expect.soft(t('headless.chat.quotaFallback', {}, 'tr')).toBe('Aboneliğinizin kullanım sınırına ulaşıldı. Sıfırlanmasını bekleyin veya /model ile başka bir model seçin. Otomatik API çağrısı yapılmaz.');
-    expect.soft(await h.run('quota-after-tool')).toMatchObject({ replayed: true, note: quota.note });
+    expect.soft(await h.run('quota-after-tool')).toMatchObject({ replayed: true, reason: 'unknown', note: quota.note });
     replayHistoricalQuota = true;
     const replayedQuota = await h.run('quota-after-tool');
     expect.soft(replayedQuota.note).toBe(`Saved note (historical wording): ${historicalQuotaNote}\nCurrent correction: ${quotaDiagnosis}`);
@@ -379,12 +379,25 @@ it.each(['admission', 'send'] as const)('renders a path-free typed refusal at th
       let drawn = '';
       const line = await streamLineTurn((async function* () { yield* deltas; })(), { out: { write: text => { drawn += text; } }, err: { write: () => {} },
         cancel: () => {}, project: text => text, toolLine: () => '', approvalLine: () => '' });
-      expect.soft(drawn).toBe(`${note}\n`);
-      expect.soft(line).toMatchObject({ finish: 'error', answer: note, appended: [] });
+      const closure = note;
+      expect.soft(drawn).toBe(`${closure}\n`);
+      expect.soft(line).toMatchObject({ finish: 'error', answer: closure, appended: [] });
     } finally { view.instance.unmount(); }
     fault = headlessDiagnostic('HEADLESS_LOGIN_BUSY', { holder: 'guard' });
   }
 
+  for (const refusal of ['login-required', 'provider-error'] as const) {
+    const rejected = await fixture(), open = rejected.runtime.driver;
+    rejected.runtime.driver = async input => {
+      const opened = await open(input);
+      const body = Buffer.from(JSON.stringify({ schemaVersion: 5, refusal, errorClass: 'provider', errorText: 'PRIVATE-REJECTION' }));
+      return { ...opened, native: (...args) => ({ ...opened.native(...args), send: async () => ({ kind: 'rejected' as const,
+        evidence: createModelInvocationResponseEvidence(input.profile.adapter, 'invalid-response', null, body, true) }) }) };
+    };
+    const result = await rejected.run();
+    expect(result).toMatchObject({ finish: 'error', reason: refusal, recorded: true });
+    expect(JSON.stringify(result)).not.toContain('PRIVATE-REJECTION');
+  }
   // Y25/Y26: a model refusal returned as the turn's rejection whose receipt cannot be recorded still names its check in the final note.
   const h = await fixture(), driver = h.runtime.driver, open = adapters.openSqliteModelInvocationStore;
   Object.assign(h.f.options.env, { DECKENT_LANGUAGE: 'en' });

@@ -1,5 +1,6 @@
 import { PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,7 +26,7 @@ function downgrade(path: string) {
 }
 async function backups(data: string) { try { return await readdir(join(data, 'state/backups')); } catch { return []; } }
 
-async function project() {
+async function project(createWhileRunning = false) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-upgrade-custody-')); roots.push(root);
   const data = join(root, 'data'), env = { HOME: join(root, 'home') };
   await mkdir(join(root, '.deckent'), { recursive: true });
@@ -36,15 +37,22 @@ async function project() {
       headerTimeoutMs: 100, shutdownGraceMs: 100 } }));
   // A first start prepares the product layout; the current ledger is then created as an installed project has it.
   const first = await startConfiguredRuntimeService(root, observer, { env });
-  await first.stop(); await first.done;
   const ledger = join(data, 'state/ledger.db');
+  try {
+    if (createWhileRunning) {
+      await expect(lstat(ledger)).rejects.toMatchObject({ code: 'ENOENT' });
+      const opened = await openConfiguredAttemptStore(root, { env });
+      opened.store.close();
+      expect((await lstat(ledger + '-shm')).size).toBeGreaterThan(0);
+    }
+  } finally { await first.stop(); await first.done; }
   openSqliteLedger(ledger, { busyTimeoutMs: 1_000, journalMode: 'delete', durability: 'full' }).close();
   await chmod(ledger, 0o600);
   return { root, data, env, ledger };
 }
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a second start against a live host never backs up or migrates the schema that host is using (Astra 2054 R1)', async () => {
-  const f = await project();
+  const f = await project(true);
   const live = await startConfiguredRuntimeService(f.root, observer, { env: f.env }); services.push(live);
   downgrade(f.ledger); // the live host stands in for an older build whose schema is still the previous version
   await expect(startConfiguredRuntimeService(f.root, observer, { env: f.env })).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_ALREADY_RUNNING' });
