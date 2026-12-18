@@ -3,7 +3,7 @@ import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
 import { DeckentError } from './error.js';
-import { errorTable, plainErrors, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
+import { errorTable, exitStepText, plainErrors, renderError, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
 import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
@@ -441,9 +441,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // S6 (owner 2026-10-14): the pre-dispatch secret gate; params count, paths (first 16 as `path (rule)`), omitted — never a value. Without
   // params (a later view of the recorded code) the summary sentence stands. INCOMPLETE names the exhausted bound (limit, observed, bound).
   WORKER_TREE_SECRET_REFUSED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: p['paths'] === undefined ? t('error.WORKER_TREE_SECRET_REFUSED.summary', p, l) : t('error.WORKER_TREE_SECRET_REFUSED', p, l),
-    suggestion: t('remedy.WORKER_TREE_SECRET_REFUSED', p, l) }) },
+    suggestion: t('remedy.WORKER_TREE_SECRET_REFUSED', p, l) }), repeat: () => 'remedy.WORKER_TREE_SECRET_REFUSED.repeat' },
   WORKER_TREE_SCAN_INCOMPLETE: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: p['limit'] === undefined ? t('error.WORKER_TREE_SCAN_INCOMPLETE.summary', p, l) : t('error.WORKER_TREE_SCAN_INCOMPLETE', p, l),
-    suggestion: t('remedy.WORKER_TREE_SCAN_INCOMPLETE', p, l) }) },
+    suggestion: t('remedy.WORKER_TREE_SCAN_INCOMPLETE', p, l) }), repeat: () => 'remedy.WORKER_TREE_SCAN_INCOMPLETE.repeat' },
   // PRE-7 ORTAM-HAZIR: Deckent's own preflight found a declared environment requirement unmet; params requirement, kind, target, registered
   // (yes|no). Without params (a later view of the recorded refusal) the summary stands. An installation defect, never a task failure.
   EXECUTION_ENVIRONMENT_NOT_READY: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.EXECUTION_ENVIRONMENT_NOT_READY.summary', p, l)
@@ -461,7 +461,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', { WORK_TARGET_PATH_INVALID: 'config', WORK_TARGET_UNSAFE: 'config', WORK_TARGET_IN_DATA_ROOT: 'config', WORK_TARGET_IS_PROJECT: 'config' }), {
   // BeUser DR2-05: the work was made in another repository than the current work source; one rule sentence shared with the /config warning.
   WORK_TARGET_CHANGED: { category: 'config', render: (p, l) => ({ message: `${p['made'] ? t('error.WORK_TARGET_CHANGED', p, l) : t('error.WORK_TARGET_CHANGED.unknown', p, l)} ${t('workTarget.onlyWhereMade', {}, l)}`,
-    suggestion: p['made'] ? t('remedy.WORK_TARGET_CHANGED', p, l) : t('remedy.WORK_TARGET_CHANGED.unknown', p, l) }) },
+    suggestion: p['made'] ? t('remedy.WORK_TARGET_CHANGED', p, l) : t('remedy.WORK_TARGET_CHANGED.unknown', p, l) }),
+    repeat: p => p['made'] ? 'remedy.WORK_TARGET_CHANGED.repeat' : 'remedy.WORK_TARGET_CHANGED.unknown.repeat' },
 }, plainErrors('error.', {
   // BeUser D-03: a work target on an installation without coding execution would be written beside no execution settings; set coding up first.
   WORK_TARGET_EXECUTION_MISSING: 'config', WORK_TARGET_NOT_WORKTREE: 'config', WORK_TARGET_SHARES_PROJECT_REPOSITORY: 'config', WORK_TARGET_ALTERNATES: 'config',
@@ -756,7 +757,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   HUB_LIMIT_EXCEEDED: 'error', HUB_DIGEST_MISMATCH: 'error', HUB_SIGNATURE_INVALID: 'error', HUB_SIGNER_UNTRUSTED: 'error', HUB_IDENTITY_MISMATCH: 'error',
   HUB_FOREIGN_PACKAGE: 'error', HUB_FEED_REPLAYED: 'error', HUB_FEED_STALE: 'error',
 }), {
-  HUB_SKILL_FILES_UNAVAILABLE: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.HUB_SKILL_FILES_UNAVAILABLE', p, l) }) },
+  HUB_SKILL_FILES_UNAVAILABLE: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.HUB_SKILL_FILES_UNAVAILABLE', p, l) }),
+    repeat: () => 'error.HUB_SKILL_FILES_UNAVAILABLE.repeat' },
 }, plainErrors('error.', {
   HUB_SKILL_INVALID: 'error', HUB_FILE_UNSUPPORTED: 'error', HUB_SOURCE_INVALID: 'error', HUB_SOURCE_NOT_FOUND: 'error', HUB_AUTHORITY_REFUSED: 'error',
   HUB_INSTALL_CONFLICT: 'error', HUB_DEPENDENCY_REFUSED: 'error', HUB_DOWNGRADE_REFUSED: 'error', HUB_PACKAGE_REVOKED: 'error', HUB_STORE_CORRUPT: 'error',
@@ -779,9 +781,32 @@ export const launchRefusal = (code: unknown): 'permanent' | 'held' | null => reg
 export const ErrorRegistry = Object.freeze({
   retainHeadlessPaths, retainHeadlessFailedCheck, localHeadlessPathDetail,
   has(code: string): boolean { return Object.hasOwn(definitions, code); },
+  /** K09 R8: whether a registered code's next step repeats the work (its definition names a repeat clause). */
+  repeatsWork(code: unknown): boolean { return registered(code)?.repeat !== undefined; },
+  /** K09 R12: whether a registered code has a fact-only sentence for a Run whose worker exit is unsettled (`ErrorDefinition.held`). It is not
+   * repeat-work: a caller attaches the exit state so the sentence can drop its preparation step, never to change who owns the next step. */
+  hasHeldFact(code: unknown): boolean { return registered(code)?.held !== undefined; },
+  /** K09 R9: the render params of a recorded reason whose Run state travels beside it (a delivery queue view v2); none without a state. */
+  exitParams(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined }): Params {
+    return source.exitReconciliation && source.identity ? { exitReconciliation: source.exitReconciliation, exitScope: source.identity.scopeId, exitRun: source.identity.runId } : {};
+  },
+  /** K09 R10: the reconcile or inspect step for a view whose Run's worker exit is unsettled, when no repeat-work reason already names it.
+   * K09 R11/R13: none while the service or the reconciler owns the step (`responsibility` other than 'human'); the person is given no second step. */
+  exitStep(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined;
+    readonly reason?: string | null | undefined; readonly responsibility?: string | undefined }, locale: Locale): string | undefined {
+    return source.responsibility !== undefined && source.responsibility !== 'human' || typeof source.reason === 'string' && this.repeatsWork(source.reason) ? undefined
+      : exitStepText(this.exitParams(source), locale);
+  },
+  /** K09 R8: the same failure carrying its Run's exit-evidence state (first, so a bounded wire keeps it); a failure whose next step does not repeat the work, or a Run with none
+   * missing (`pending` false), is returned unchanged. `pending` undefined = the Run could not be read. */
+  withExitReconciliation(failure: DeckentError, pending: boolean | undefined, run: { readonly scopeId: string; readonly runId: string }): DeckentError {
+    if (pending === false || !this.repeatsWork(failure.code)) return failure;
+    return this.createError(failure.code, { params: { ...this.exitParams({ identity: run, exitReconciliation: pending ? 'pending' : 'unknown' }), ...failure.params },
+      ...(failure.cause !== undefined && { cause: failure.cause }) });
+  },
   get(code: string, locale: Locale = resolveLocale(), params: Params = {}): Readonly<ErrorEntry> | undefined {
     const definition = Object.hasOwn(definitions, code) ? definitions[code] : undefined;
-    return definition ? Object.freeze(definition.render({ floor: NODE_ENGINE_FLOOR_TEXT, major: NODE_ENGINE_RANGE.match(/\d+/)?.[0] ?? NODE_ENGINE_RANGE, ...params }, locale)) : undefined;
+    return definition ? Object.freeze(renderError(definition, { floor: NODE_ENGINE_FLOOR_TEXT, major: NODE_ENGINE_RANGE.match(/\d+/)?.[0] ?? NODE_ENGINE_RANGE, ...params }, locale)) : undefined;
   },
   getAll(locale: Locale = resolveLocale()): Map<string, Readonly<ErrorEntry>> {
     return new Map(ERROR_CODES.map(code => [code, this.get(code, locale)!]));

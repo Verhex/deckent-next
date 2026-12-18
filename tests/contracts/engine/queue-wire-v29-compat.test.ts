@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { createRuntimeQueueSubmission, createTargetQueueService, queueInspectionSchema, queuePageSchema, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication,
+import { createRuntimeQueueSubmission, createTargetQueueService, queueExecutionSchema, queueInspectionSchema, queuePageSchema, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication,
   targetQueueViewSchema, type QueueServiceContext } from '#engine/index.js';
 import { attemptIdentitySchema, effectTargetRefSchema, identitySchema, queueReasonSchema, targetDisplaySchema, targetQueueOutcomeSchema,
   targetQueueStateSchema } from '#domain/index.js';
@@ -29,6 +29,9 @@ const alpha47ViewSchema = z.object({ schemaVersion: z.literal(1), commandId: ide
   delegation: z.object({ grantedBy: z.object({ id: identitySchema, issuer: identitySchema, subject: identitySchema }).strict(), runId: identitySchema,
     requeues: z.number().int().nonnegative().safe() }).strict().optional() }).strict().readonly();
 const alpha47InspectionSchema = z.object({ schemaVersion: z.literal(1), record: alpha47ViewSchema.nullable() }).strict().readonly();
+// The `queueExecutionSchema` shape of `da84260eb` (byte-identical since alpha.47 per the note below; the counter as a plain safe integer).
+const alpha47ExecutionSchema = z.object({ settledPrefix: z.number().int().nonnegative().safe(), items: z.array(z.object({ commandId: identitySchema,
+  published: z.boolean(), state: z.enum(['settled', 'refused', 'unknown']), reason: queueReasonSchema.optional() }).strict()) }).strict().readonly();
 const alpha47PageSchema = z.object({ schemaVersion: z.literal(1), records: z.array(alpha47ViewSchema) }).strict().readonly();
 const ALPHA47_VIEW_KEYS = ['schemaVersion', 'commandId', 'identity', 'operation', 'target', 'display', 'state', 'outcome', 'revision', 'observedAt', 'freshness',
   'position', 'nextAction', 'responsibility', 'basis', 'verification', 'evidenceRefs', 'reason', 'reattempt', 'delegation'];
@@ -55,7 +58,9 @@ const identity = (taskId: string) => ({ scopeId: 's', runId: 'r', taskId, attemp
 
 describe('delivery queue wire, protocol v29 (Astra 2661 R2)', () => {
   it('the current view schema has exactly the alpha.47 keys: a new view field needs a protocol bump', () => {
-    expect(Object.keys(targetQueueViewSchema.unwrap().shape)).toEqual(ALPHA47_VIEW_KEYS);
+    // K09 R10 (Astra KD-R9): the single current view adds one optional field, `exitReconciliation`, within protocol v33, which is not yet
+    // released; v32 and older clients reach describe/shutdown only, so no further bump. alpha.47 still parses every view without it (below).
+    expect(Object.keys(targetQueueViewSchema.unwrap().shape)).toEqual([...ALPHA47_VIEW_KEYS, 'exitReconciliation']);
     expect(Object.keys(alpha47ViewSchema.unwrap().shape)).toEqual(ALPHA47_VIEW_KEYS);
   });
 
@@ -66,11 +71,24 @@ describe('delivery queue wire, protocol v29 (Astra 2661 R2)', () => {
       expect(Object.keys(enqueued as object).every(key => ALPHA47_VIEW_KEYS.includes(key))).toBe(true);
       expect(alpha47ViewSchema.parse(enqueued)).toMatchObject({ commandId: 'q-1', state: 'queued' });
       await s.call('enqueueTargetQueue', { schemaVersion: 1, commandId: 'q-2', identity: identity('t2'), target: s.target });
-      // Inspect is also the first call of an alpha.47 `integration-queue-confirm`; its consent and execution schemas are byte-identical since alpha.47.
+      // Inspect is also the first call of an alpha.47 `integration-queue-confirm`; its consent schema is byte-identical since alpha.47, and so is its
+      // execution reply except an item beside a repeat-work reason whose Run awaits exit reconciliation (K09 R9, pinned below).
       expect(alpha47InspectionSchema.parse(await s.call('inspectTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: 'q-1' })).record?.commandId).toBe('q-1');
       expect(alpha47InspectionSchema.parse(await s.call('inspectTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: 'missing' })).record).toBeNull();
       const page = alpha47PageSchema.parse(await s.call('listTargetQueue', { schemaVersion: 1, scopeId: 's', after: null, limit: 8 }));
       expect(page.records.map(view => view.commandId)).toEqual(['q-1', 'q-2']);
+      // K09 R10: a ticket whose guidance would repeat the work while its Run awaits exit reconciliation carries the state and the reconcile step.
+      // The current client reads it; an alpha.47 strict client refuses that view and any page or inspection holding it, never showing a new attempt.
+      const held = { ...(enqueued as object), reason: 'PATCH_SCOPE_VIOLATION', nextAction: 'reconcile-exit', exitReconciliation: 'pending' };
+      expect(targetQueueViewSchema.parse(held)).toMatchObject({ schemaVersion: 1, nextAction: 'reconcile-exit', exitReconciliation: 'pending' });
+      expect([alpha47ViewSchema.safeParse(held).success, alpha47PageSchema.safeParse({ schemaVersion: 1, records: [enqueued, held] }).success,
+        alpha47InspectionSchema.safeParse({ schemaVersion: 1, record: held }).success]).toEqual([false, false, false]);
+      // The confirm reply: an ordinary item stays the alpha.47 shape; an item carrying the Run's exit state is refused by an alpha.47 client
+      // after the batch already ran (its tickets stay inspectable). The current client reads both.
+      const plainItem = { commandId: 'q-1', published: false, state: 'refused', reason: 'PATCH_SCOPE_VIOLATION' };
+      const exitItem = { ...plainItem, exitReconciliation: 'pending', identity: { scopeId: 's', runId: 'r' } };
+      expect([alpha47ExecutionSchema.safeParse({ settledPrefix: 0, items: [plainItem] }).success, alpha47ExecutionSchema.safeParse({ settledPrefix: 0, items: [exitItem] }).success,
+        queueExecutionSchema.safeParse({ settledPrefix: 0, items: [plainItem, exitItem] }).success]).toEqual([true, false, true]);
     } finally { s.db.close(); }
   });
 

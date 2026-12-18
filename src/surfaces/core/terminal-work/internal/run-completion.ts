@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { workerCheckGuidance } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, workerCheckGuidance } from '#surfaces/core/recovery-text/index.js';
 import { readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
@@ -14,7 +14,7 @@ export function runParkText(run: RunView, labels: JobWindowLabels, denied: reado
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
   const guidance = workerCheckGuidance(run, params.run, locale), diagnosis = guidance && readFailureReasonText(guidance.code, locale);
-  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? t('run.control.closeNextChat', params, locale)
+  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? runExitLines(run, locale, 'chat', params.run).join('\n')
     : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report)] : []));
@@ -44,6 +44,7 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels, denied:
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
   return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
+    ...runExitLines(run, labels.locale),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),

@@ -65,6 +65,7 @@
   "config.field.runRuntime.quotaRecovery.maxResumes": "Sağlayıcı kotasıyla duran bir görevin kota sıfırlanınca kendiliğinden kaç kez sürdüğü (0: kendiliğinden hiç).",
   "config.field.runRuntime.quotaRecovery.maxWaitMs": "Kota sıfırlanması için en uzun bekleme (milisaniye). Daha uzaktaki bir sıfırlama ya da bu süre bitince hâlâ bilinmeyen bir sıfırlama size sorulur: yeniden bekle ya da sonrakine geç.",
   "config.field.runRuntime.quotaRecovery.maxRewaits": "Bir kota duruşunda \"yeniden bekle\" seçeneğini kaç kez seçebileceğiniz; sonrasında görev sonrakine geçmeli ya da durmalı.",
+  "config.field.runRuntime.exitEvidenceTimeoutMs": "Gözlenen çıkıştan sonra uzlaştırma gerekmeden önce işçinin kesilme ve onay kanıtı için beklenecek süre (milisaniye).",
   "config.field.runRuntime.readToolTimeoutMs": "Onay gerektirmeyen okumalar için yerel işçi köprüsünün milisaniye cinsinden bekleme süresi. Onay gereken çağrılarda onay süresi korunur.",
   "config.field.runRuntime.stallRecovery.warnAfterMs": "İşçi bu kadar milisaniye ses vermezse görev sessiz olarak gösterilir (yalnız uyarı; hiçbir şey durmaz). stopAfterMs değerinden küçük olmalı; bir iş türü bunu değiştirebilir.",
   "config.field.runRuntime.stallRecovery.stopAfterMs": "İşçi bu kadar milisaniye sessiz kalırsa durdurulur. Kurulum değeri son tarihe ulaşırsa en fazla bir uyarı aralığı kadar pay bırakılır. İş sınıfı bu değeri değiştirebilir.",

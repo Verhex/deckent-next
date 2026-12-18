@@ -23,11 +23,19 @@ export function projectDispatchTerminal(current: AttemptSnapshot, claim: Dispatc
 export function mergeDispatchTerminal(existing: DispatchTerminal, incoming: DispatchTerminal): DispatchTerminal {
   if (existing.handle !== incoming.handle || existing.exitCode !== incoming.exitCode || existing.signal !== incoming.signal ||
     (existing.interrupted !== null && incoming.interrupted !== null && existing.interrupted !== incoming.interrupted) ||
+    (existing.interruptCause && incoming.interruptCause && existing.interruptCause !== incoming.interruptCause) ||
+    (existing.workerApprovalExpiry && incoming.workerApprovalExpiry && JSON.stringify(existing.workerApprovalExpiry) !== JSON.stringify(incoming.workerApprovalExpiry)) ||
     (existing.container && incoming.container && JSON.stringify(existing.container) !== JSON.stringify(incoming.container))) {
     throw new DispatchError('DISPATCH_CONFLICT');
   }
   const interrupted = existing.interrupted ?? incoming.interrupted, container = existing.container ?? incoming.container;
-  return interrupted !== existing.interrupted || container !== existing.container ? { ...existing, interrupted, ...(container ? { container } : {}) } : existing;
+  const interruptCause = existing.interruptCause ?? incoming.interruptCause;
+  const workerApprovalExpiry = existing.workerApprovalExpiry ?? incoming.workerApprovalExpiry;
+  if (workerApprovalExpiry && interrupted === true) throw new DispatchError('DISPATCH_CONFLICT');
+  if (interrupted === existing.interrupted && container === existing.container && workerApprovalExpiry === existing.workerApprovalExpiry
+    && (!interruptCause || interruptCause === existing.interruptCause)) return existing;
+  return { ...existing, interrupted, ...(container ? { container } : {}), ...(interruptCause ? { interruptCause } : {}),
+    ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
 }
 
 export function projectDispatchCancellation(current: AttemptSnapshot, claim: DispatchClaim): AttemptSnapshot {

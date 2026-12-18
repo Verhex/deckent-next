@@ -4,11 +4,11 @@ import { sha256, ErrorRegistry, loadConfig, inspectProductFile, withBackgroundWr
 import { withLocalPrincipalChannel, openLocalIntegrityAuthority, readLocalOsIdentity } from '#adapters/index.js';
 import { selectRunProgression, mergeProgressionPages, RunSessionRegistry, verifyApproval, RunLifecycleRuntimeLoop, RunProgressionFailure, type ProgressionCursor } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
-import { advanceConfiguredRunLifecycle, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
-import { advanceConfiguredRun, type RunExecutionAdmission } from './advance.js';
+import { advanceConfiguredRunLifecycle, inspectConfiguredExitReconciliation, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
+import { advanceConfiguredRun, checkConfiguredExitDeadlines, type RunExecutionAdmission } from './advance.js';
 export interface RunProgressionObserver {
   onRun?(query: ProgressionCursor, result: Awaited<ReturnType<typeof advanceConfiguredRun>>): void | Promise<void>;
-  onError?(query: ProgressionCursor | null, error: DeckentError): void | Promise<void>;
+  onError?(query: ProgressionCursor | null, error: DeckentError, needsExitReconciliation?: boolean): void | Promise<void>;
   onScopeSkipped?(note: DeckentError): void | Promise<void>;
 }
 export async function prepareConfiguredRunRuntime(projectRoot: string, observer: RunProgressionObserver,
@@ -66,12 +66,22 @@ export async function prepareConfiguredRunRuntime(projectRoot: string, observer:
       try { await parkConfiguredRunProgression(projectRoot, { schemaVersion: 1, ...query, commandId: randomUUID(), expectedRevision: error.revision, failureCode: queryFailure(error.cause).code }, options); return 'parked' as const; }
       catch (failure) { if (queryFailure(failure).code === 'RUN_STORE_CONFLICT') return 'changed' as const; throw failure; }
     }, 'maintenance'),
+    checkExitDeadlines: (query, signal) => asActor(query, () =>
+      checkConfiguredExitDeadlines(projectRoot, { schemaVersion: 1, ...query }, signal, options), 'maintenance'),
     expire: query => asActor(query, async () => { await advanceConfiguredRunLifecycle(projectRoot, { schemaVersion: 1, ...query }, options); }, 'maintenance'),
     canResume: query => asActor(query, async (maintenance, channel) => channel === 'mcp' && !maintenance),
     advance: (query, signal) => asActor(query, maintenance => advanceConfiguredRun(projectRoot, { schemaVersion: 1, ...query }, signal, options, admitExecution, settings.maxReservationsPerTurn, maintenance, 'require', serviceStartedAt)),
   }, { ...(observer.onRun ? { onRun: observer.onRun } : {}),
     onScopeSkipped: note => observer.onScopeSkipped?.(ErrorRegistry.createError('RUN_PROGRESSION_SCOPE_SKIPPED', { params: { scopeId: note.scopeId, reason: note.reason } })),
-    onError: (query, error) => observer.onError?.(query, queryFailure(error)) }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });
+    onError: async (query, error) => {
+      if (!observer.onError) return;
+      const failure = queryFailure(error);
+      // K09 R8: only a message whose next step repeats the work needs a fresh observation, unless its Run-bound path already carries one
+      // (`exitReconciliation`). A refusal leaves the advice unknown.
+      const reconcile = query && ErrorRegistry.repeatsWork(failure.code) && failure.params?.['exitReconciliation'] === undefined
+        ? await inspectConfiguredExitReconciliation(projectRoot, { schemaVersion: 1, ...query }, options).catch(() => undefined) : undefined;
+      await observer.onError(query, failure, reconcile);
+    } }, { ...settings, maxConcurrentRuns: settings.maxConcurrentRuns ?? config.service.maxConcurrentExecutions });
 }
 /** Service-lifetime registry, created under custody before any admission listener. */
 export function createConfiguredRunSession(projectRoot: string, options: ConfigLoadOptions = {}) {

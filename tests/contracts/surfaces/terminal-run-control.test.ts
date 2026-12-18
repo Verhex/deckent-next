@@ -137,6 +137,18 @@ describe('Runs window control keys', () => {
     await press(h, DOWN); await press(h, 'h'); expect(h.stdout.frame).not.toContain('Hold run');
     await press(h, DOWN); for (const key of ['h', 'r', 'c']) await press(h, key);
     expect(h.stdout.frame).not.toMatch(/Hold run|Resume run|Close parked run/u); expect(control).not.toHaveBeenCalled();
+    // The selected Run failed between listing and the fresh read for resume.
+    for (const work of [EN, TR]) {
+      const held = runs[HELD]!, choices = ['resume:0', 'close'];
+      const pick = vi.fn<WorklinePanel['pick']>(async () => choices.shift() ?? null);
+      const summary = await runRunsControl({ pick } as WorklinePanel, { signal: new AbortController().signal } as LocalExecution,
+        { ...ports(control), listRunIds: async () => [HELD], inspectRunControl: async () => ({ run: { ...held,
+          state: { kind: 'parked', reason: 'dependency-failed', since: 1, deadline: 2 },
+          tasks: [{ ...held.tasks[0]!, phase: 'failed', unreconciledExitDeadline: 1 }] } }) }, work, String, () => undefined);
+      expect.soft(summary).toContain(work === EN ? 'target system' : 'hedef sistem');
+      expect.soft(summary).not.toMatch(/ask for the work again|işi yeniden iste/u);
+      expect(control).not.toHaveBeenCalled();
+    }
   });
 
   it('a policy refusal is the typed reason in the window and in the summary; the list stays open', async () => {

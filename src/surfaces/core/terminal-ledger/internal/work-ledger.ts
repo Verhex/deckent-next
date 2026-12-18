@@ -1,4 +1,4 @@
-import type { ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { needsExitReconciliation, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import type { RunProgressionDiagnostic, RunView, WorkerObservation, WorkerObservationReport, WorkerSidecars } from '#engine/index.js';
 import type { AssistantUnit, ModelProviderLabel } from '#surfaces/core/terminal-render/index.js';
 
@@ -48,6 +48,7 @@ export type WorkLedgerRunEntry = Readonly<{
   readonly cancellationRequested: boolean;
   readonly runState: RunView['state'];
   readonly taskPhases: string;
+  readonly needsExitReconciliation?: true;
   readonly progression?: RunProgressionDiagnostic | undefined;
   readonly observedAtMs?: number;
 }>;
@@ -103,6 +104,7 @@ export function runViewToLedgerEntry(run: ObservedRun, entryId: string): WorkLed
     cancellationRequested: run.cancellationRequested,
     runState: run.state,
     taskPhases: phaseSummary(run),
+    ...(needsExitReconciliation(run) ? { needsExitReconciliation: true as const } : {}),
     ...(run.progression ? { progression: run.progression } : {}),
   });
 }

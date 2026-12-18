@@ -22,6 +22,10 @@ describe('scheduler exclusion through excludedTaskIds', () => {
   });
   it('holds a ready task while intersecting work is in flight, then selects it once that work is terminal', () => {
     expect(wave(graph, [progress('approve', 'active'), progress('invoice'), progress('ship')]).selectedTaskIds).toEqual(['ship']);
+    // An exited worker awaiting reconciliation no longer occupies the pool, but its target stays excluded.
+    const waiting = { ...progress('approve', 'awaiting-decision'), decision: { reason: 'evaluation-not-ready' as const, since: 1, deadline: 2, exitEvidenceDeadline: 1 } };
+    expect(wave(graph, [waiting, progress('invoice'), progress('ship')])).toMatchObject({
+      selectedTaskIds: ['ship'], conflictTaskIds: ['invoice'], occupancy: { execution: 0, inFlight: 0 } });
     for (const phase of ['accepted', 'failed'] as const) expect(wave(graph, [progress('approve', phase), progress('invoice'), progress('ship', 'active')]).selectedTaskIds).toEqual(['invoice']);
   });
   it('a policy-excluded task does not hold back an intersecting one, and the result keeps its old shape without conflicts', () => {

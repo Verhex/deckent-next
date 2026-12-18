@@ -1,4 +1,4 @@
-import { workerCheckGuidance, runProgressionLines, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, workerCheckGuidance, runProgressionLines, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
@@ -93,6 +93,7 @@ export function runDetailLines(run: ObservedRun, work: WorkSurfaceLabels, summar
     ...(parked ? [{ spans: [span(reason ?? parked.reason, { role: 'warning' }), ...(parked.failureCode && labels.parkCode ? [span(` · ${fillTemplate(labels.parkCode, { code: parked.failureCode })}`, { role: 'muted' })] : []),
       ...(note && labels.parkNote ? [span(` · ${fillTemplate(labels.parkNote, { note })}`)] : [])] }] : []),
     ...[guidance && readFailureReasonText(guidance.code, labels.locale), guidance?.resume].flatMap(text => text ? [{ spans: [span(text)] }] : []),
+    ...runExitLines(run, labels.locale).map(text => ({ spans: [span(text, { role: 'warning' })] })),
     ...runProgressionLines(run, run.progression, labels.locale).map(text => ({ spans: [span(text)] })),
     section(labels.tasks), ...run.tasks.map((task, index) => ({ label: [span(taskLabel(index), { bold: true })], spans: [span(`[${fillTemplate(work.workerLine.card?.runPhases[task.phase] ?? task.phase, { count: 1 })}]`, { role: 'accent' }), span(` · ${displayId(task.id)}`, { role: 'muted' })] })),
     section(labels.attempts), ...run.tasks.map((task, index) => field(taskLabel(index), task.resultBrief?.attemptId ? displayId(task.resultBrief.attemptId) : labels.unknown, true)),

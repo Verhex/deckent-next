@@ -108,7 +108,13 @@ export function notAcceptedLabel(reason: NonNullable<MonitorTask['evaluation']['
 const ENVIRONMENT_DETAIL: typeof MONITOR_ENVIRONMENT_DETAIL = 'environment-not-ready:', ENVIRONMENT_TIMED_OUT: typeof ENVIRONMENT_TIMED_OUT_CODE = 'EXECUTION_ENVIRONMENT_TIMED_OUT';
 /** A blocker's detail in words where one is known (a missing patch; PRE-7: an environment park names its requirement); else the recorded detail. */
 const registeredDetail = (detail: string, sentence: string | undefined) => !sentence ? detail : sentence.includes(detail) ? sentence : `${sentence} (${detail})`;
+export function exitEvidenceText(value: NonNullable<MonitorTask['exitEvidence']>, locale: Locale) {
+  const deadline = new Date(value.deadline).toISOString();
+  return value.state === 'waiting' ? t('run.exitEvidence.wait', { deadline }, locale) : t('run.exitEvidence.reconcile', { deadline }, locale);
+}
 export function blockerDetailText(detail: string, locale: Locale): string {
+  if (detail === 'worker-exit-details-missing') return t('run.exitEvidence.missing', {}, locale);
+  if (detail === 'worker-exit-reconciliation') return t('run.exitEvidence.uncertain', {}, locale);
   if (detail === 'worker-stopped') return t('error.headless.loginRequired.workerStopped', {}, locale);
   if (detail.startsWith('deckent models login --connection ')) return t('headless.login.recovery', { command: detail }, locale);
   const diagnostic = readHeadlessDiagnosticIdentifier(detail, locale);

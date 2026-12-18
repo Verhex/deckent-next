@@ -13,7 +13,7 @@ import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/cor
 import { bindWorkerRestart, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
 import { configuredWorkerPackagePorts } from '#composition/core/workspace-patch/index.js';
 import { loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
-import { queryFailure } from '#composition/core/query-errors/index.js';
+import { queryFailure, runBoundFailure } from '#composition/core/query-errors/index.js';
 import { configuredResourceCollector } from '#composition/core/resource-observation/index.js';
 import { openConfiguredSiwcWorker } from '#composition/core/siwc/index.js';
 import { NATIVE_CLI_WORKER_ADAPTER, isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNativeCliWorker, prepareNativeCliWorker, validateExecutionSupervisorProfile, nativeCliWorkerFence,
@@ -68,7 +68,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
     const crashes = await prepareProductDirectory(layout, 'crashes'), preparation = new DispatchPreparationGuard(jsonRecordDirectory(join(crashes, 'dispatch-preparation')), { identity, principal, policyRevision: document.revision, bound: config.runRuntime.maxPreparationAborts,
       launchers: jsonRecordDirectory(join(crashes, 'dispatch-launcher')),
       now: Date.now, record: audit, parked: async commandId => !!await store.loadRunReceipt(identity.scopeId, commandId), loadRun: () => store.loadRun(identity.scopeId, identity.runId), park: command => parkConfiguredRunProgression(projectRoot, command, options) });
-    const store = await openSqliteAttemptStore(await path(), config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, 'forbid', {
+    const store = await openSqliteAttemptStore(await path(), config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs, exitEvidenceTimeoutMs: config.runRuntime.exitEvidenceTimeoutMs }, 'forbid', {
       validate: validateExecutionSupervisorProfile });
     // Set immediately before the dispatch application may claim; only the restart check inside claim can still prove a pre-launch refusal.
     let dispatching = false, kept = false;
@@ -354,5 +354,9 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       }
       throw error;
     } finally { if (!kept) await preparation.settle(); store.close(); }
-  } catch (error) { throw queryFailure(error); }
+  } catch (error) {
+    // K09 R8: a refusal whose next step repeats the work reads the Run's exit evidence first (CLI, MCP and the service journal see the same).
+    const run = attemptIdentitySchema.safeParse(input);
+    throw await runBoundFailure(error, run.success ? run.data : undefined, scopeId => loadConfiguredScopeContext(projectRoot, scopeId, options, 'read'));
+  }
 }

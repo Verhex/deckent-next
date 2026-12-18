@@ -65,6 +65,7 @@
   "config.field.runRuntime.quotaRecovery.maxResumes": "How many times a task stopped by a provider quota resumes by itself after the quota resets (0: never by itself).",
   "config.field.runRuntime.quotaRecovery.maxWaitMs": "Longest wait for a provider quota reset, in milliseconds. A reset further away, or an unknown one when this time ends, asks you: wait again or move on.",
   "config.field.runRuntime.quotaRecovery.maxRewaits": "How many times you may choose \"wait again\" for one quota stop; after that the task must move on or stop.",
+  "config.field.runRuntime.exitEvidenceTimeoutMs": "Milliseconds to wait after an observed exit for the worker’s interruption and approval evidence before requiring reconciliation.",
   "config.field.runRuntime.readToolTimeoutMs": "Native worker bridge timeout in milliseconds for reads without approval. Calls requiring approval keep the approval timeout.",
   "config.field.runRuntime.stallRecovery.warnAfterMs": "Worker silence, in milliseconds, after which the task is shown as silent (a warning only; nothing stops). Must be below stopAfterMs; a work class may override it.",
   "config.field.runRuntime.stallRecovery.stopAfterMs": "Stop after this many milliseconds of silence. If the installation value reaches the deadline, the worker reserves up to one warning interval before it. A work class can override this value.",

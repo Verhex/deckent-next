@@ -9,7 +9,7 @@ export function runControlActions(run: RunView): readonly RunControlAction[] {
   const held = run.state.reason === 'operator-hold' || run.state.operatorHold !== undefined;
   return [...(held ? [] : ['hold' as const]), ...(held || restart && !restart.blocked && !restart.renewalId || run.state.reason === 'progression-failed' || run.state.reason === 'environment-not-ready' ? ['resume' as const] : []), 'close'];
 }
-/** L3: a Run parked because a dependency failed cannot continue; its next step is close, then a new /do. */
+/** L3: a Run parked because a dependency failed cannot continue; closing it does not establish that retrying is safe. */
 export const runNeedsClose = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'dependency-failed' && !run.cancellationRequested;
 /** B3: a Run parked after a progression failure with a dispatch for an active task and a counted slot: the attempt's outcome is unknown and it
  * keeps a pool slot; 246a: only the person's cancel frees it, on a machine proof (an older Run without one keeps it, after a cancel too). Display only. */

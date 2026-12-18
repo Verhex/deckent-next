@@ -255,6 +255,7 @@
     "toolFirstSampleMs": 250
   },
   "runRuntime": {
+    "exitEvidenceTimeoutMs": 120000,
     "failureBackoffMs": 5000,
     "maxConcurrentRuns": 8,
     "maxConsecutiveFailures": 3,

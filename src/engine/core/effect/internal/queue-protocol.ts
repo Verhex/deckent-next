@@ -29,7 +29,9 @@ export const queueConsentSchema = z.strictObject({ schemaVersion: z.literal(1), 
   expiresAt: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), target: effectTargetRefSchema, display: targetDisplaySchema,
   items: z.array(z.strictObject({ commandId: identitySchema, from: persistedString(z.string().min(1)), to: persistedString(z.string().min(1)), candidateDigest: digest, verificationReceipt: digest, changes: z.array(z.string()) })).min(1) }).readonly();
 export const queueExecutionSchema = z.strictObject({ settledPrefix: counterSchema, items: z.array(z.strictObject({ commandId: identitySchema,
-  published: z.boolean(), state: z.enum(['settled', 'refused', 'unknown']), reason: queueReasonSchema.optional() })) }).readonly();
+  published: z.boolean(), state: z.enum(['settled', 'refused', 'unknown']), reason: queueReasonSchema.optional(),
+  // K09 R9: present only beside a repeat-work reason whose Run still awaits (or could not be checked for) worker exit reconciliation.
+  exitReconciliation: z.enum(['pending', 'unknown']).optional(), identity: z.strictObject({ scopeId: identitySchema, runId: identitySchema }).optional() })) }).readonly();
 export type QueueConsent = z.infer<typeof queueConsentSchema>;
 /** The SDK/MCP shape: inspect and list only (DESIGN §6). */
 export interface QueueReadClient {
