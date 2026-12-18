@@ -746,7 +746,7 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   adapter `http-conditional-effect` (ETag/If-Match, Idempotency-Key, idempotency lookup; loopback http or https, no
   credentials yet), SDK `execute|compensate|inspectConfiguredOperation`, CLI `deckent operation`. The approval broker handles execution and
   compensation (C12 G1/G2). Inspecting an existing record requires an explicit allow. A required inspection approval
-  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record on every surface. Not claimed: any ERP adapter, credentials, registry
+  has no workflow and returns `POLICY_APPROVAL_UNSUPPORTED` without the record (Desktop's masked read shows `INVENTORY_UNAVAILABLE`). Not claimed: any ERP adapter, credentials, registry
   resolution of targets (A04-1/A04-2 done, see below), migration of the five existing flows.
 - **C11-1 REVISE (Astra 2041, Jev 2bfd2ee9, 2026-09-24).** The target never sees the caller's key: the intent stores a wire
   key derived from scope, target kind+id, operation id@version and caller key, so two scopes or operations reusing a key

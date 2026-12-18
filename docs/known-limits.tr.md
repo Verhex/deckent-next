@@ -1233,8 +1233,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ayarda tanımlanır); kimlik bilgisi göndermez. *Etki:* kimlik doğrulama isteyen ERP'ler dahil, ERP etkilerini çalıştırmak
   için kendi adaptörünüzü yazmalısınız.
 - **İşlem kaydını görüntülemek için onay akışı yok.** Politika görüntüleme için onay gerektiriyorsa SDK, CLI,
-  MCP ve çalışma zamanı hizmeti kaydı göstermeden `POLICY_APPROVAL_UNSUPPORTED` döndürür. İşlemi yürütme
-  onayı, ayrıntılarını okuma izni vermez.
+  MCP ve çalışma zamanı hizmeti kaydı göstermeden `POLICY_APPROVAL_UNSUPPORTED` döndürür; Masaüstü kaydı gizler ve
+  `INVENTORY_UNAVAILABLE` gösterir. İşlemi yürütme onayı, ayrıntılarını okuma izni vermez.
 - **`deckent operation list` yok.** Tek bir operasyona `deckent operation inspect --scope <id> --command-id <id>` ile
   bakabilirsiniz, yani kullandığınız komut kimliklerini saklamalısınız. *Etki:* bekleyen ve belirsiz etkiler listelenemez.
   (Tek başına `deckent operation` yapılandırılmış işlem kataloğunu listeler, çalışmış komutları değil.)

@@ -1234,8 +1234,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `Idempotency-Key`; its operations are declared in config); it sends no credentials. *Impact:* you must write your own
   adapter to run ERP effects, including any ERP that requires authentication.
 - **Operation inspection has no approval workflow.** If policy requires approval to inspect a record, the SDK,
-  CLI, MCP and runtime service return `POLICY_APPROVAL_UNSUPPORTED` without showing the record. Approval to
-  execute the operation does not grant access to its details.
+  CLI, MCP and runtime service return `POLICY_APPROVAL_UNSUPPORTED` without showing the record; Desktop hides the record
+  and shows `INVENTORY_UNAVAILABLE`. Approval to execute the operation does not grant access to its details.
 - **There is no `deckent operation list`.** You can look up one operation with `deckent operation inspect --scope <id>
   --command-id <id>`, so you must keep the command ids you used. *Impact:* pending and uncertain effects cannot be listed.
   (`deckent operation` alone lists the configured operation catalog, not the commands that ran.)
