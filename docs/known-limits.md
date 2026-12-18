@@ -1277,6 +1277,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and reconcile every operation made after the backup; or start a fresh installation in a new folder, which does not
   take over open work. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
+- **Running init again after a restore.** In an installation restored into an empty folder whose identity was kept
+  with `deckent init identity --keep`, `deckent init policy --apply` is refused with `INSTALLATION_FILE_UNSAFE`, and plain
+  `deckent init` or `deckent init --yes` says that permission authority is pending. Work in that folder continues without
+  running init. *Workaround:* do not run init again after a restore.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
   Select a compensation definition with the same target kind before upgrading.

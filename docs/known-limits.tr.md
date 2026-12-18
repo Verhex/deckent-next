@@ -1273,6 +1273,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   veri klasörlerini bir kenara kopyalayın, tam bir seti `deckent backup restore` ile boş bir klasöre geri yükleyin,
   orada kimliği bir terminalde `deckent init identity --keep` ile koruyun ve yedekten sonra yapılan her işlemi uzlaştırın; ya da açık işleri devralmayan taze bir kurulumu yeni bir klasörde başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
+- **Geri yüklemeden sonra init'i yeniden çalıştırmak.** Boş bir klasöre geri yüklenen ve kimliği `deckent init identity --keep`
+  ile korunan kurulumda `deckent init policy --apply` `INSTALLATION_FILE_UNSAFE` ile reddedilir; düz `deckent init` ya da
+  `deckent init --yes` ise yetkinin beklemede olduğunu söyler. O klasördeki iş init çalıştırmadan sürer. *Geçici çözüm:*
+  geri yüklemeden sonra init'i yeniden çalıştırmayın.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.

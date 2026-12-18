@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { policySecretStoreSwitchAuthorization, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { normalizeGlobalScopePlatform, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
@@ -15,7 +15,10 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
   // Keep the installer's process environment and layout fallback; options select the secret-store default.
   const layout = await loadComposedConfig(projectRoot, { heal: false, force: true }).then(config => config.productLayout, () => resolveProductLayout({ projectRoot }));
   const absent = (resource: 'policy' | 'installationIdentity') => lstat(productResourcePath(layout, resource)).then(() => false, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return true; throw error; });
-  const fresh = await absent('policy'), newIdentity = fresh && await absent('installationIdentity');
+  // KC-R11: a resumed first installation (its pending journal record publishes the policy over no pre-image) is as fresh as an uninterrupted one.
+  const resumed = await observeBootstrapState(projectRoot).then(({ record }) => record?.phase === 'pending'
+    && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null), () => false);
+  const fresh = resumed || await absent('policy'), newIdentity = fresh && await absent('installationIdentity');
   if (newIdentity) await prepareConfiguredAttachmentDirectory(projectRoot, {}, confirm);
   const result = await applyPolicyTemplateInstallation(projectRoot, scopeId);
   if (!fresh || result.status !== 'installed') return result;
