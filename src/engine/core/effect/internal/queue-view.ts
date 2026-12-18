@@ -27,7 +27,8 @@ export const targetQueueViewSchema = z.strictObject({ schemaVersion: z.literal(1
   /** K09 R10/R11: the ticket Run's worker exit-evidence state, present only when the ticket's next step, reason or outcome label would repeat the
    * work (`queueAdvisesRepeat`): 'pending' (a task of the Run awaits exit reconciliation) or 'unknown' (the Run could not be checked). A step that
    * sends a person to repeat the work becomes `reconcile-exit` or `inspect-run`; a step the service owns (its bounded re-attempt) stays. Outcome
-   * and reason stay the real result; surfaces word the conflict as a fact. Added within protocol v33 (not yet released). */
+   * and reason stay the real result; surfaces word the conflict as a fact. K09 R12/R13: a reason with a fact-only sentence carries it too
+   * (`queueNeedsExitState`) without changing the step. Added within protocol v33 (not yet released). */
   exitReconciliation: z.enum(['pending', 'unknown']).optional() }).readonly();
 export type QueueExitReconciliation = 'pending' | 'unknown';
 /** K09 R10/R11: the one queue decision whether a ticket's guidance would repeat the work: a new attempt, a re-attempt Run to approve, a reason
@@ -36,6 +37,10 @@ export type QueueExitReconciliation = 'pending' | 'unknown';
 export const queueAdvisesRepeat = (view: { readonly nextAction?: QueueNextAction | undefined; readonly reason?: string | null | undefined;
   readonly outcome?: string | null | undefined }) => view.nextAction === 'new-attempt' || view.nextAction === 'approve-run'
   || view.outcome === 'conflict-needs-reattempt' || typeof view.reason === 'string' && ErrorRegistry.repeatsWork(view.reason);
+/** K09 R12/R13: whether a ticket's view or confirmed item needs its Run's exit-evidence state: its guidance would repeat the work
+ * (`queueAdvisesRepeat`), or its reason has a fact-only sentence (`ErrorRegistry.hasHeldFact`) that replaces a preparation step. Only the
+ * first can change the step; the second changes the wording alone, so a reconciler- or service-owned step stays. */
+export const queueNeedsExitState = (view: Parameters<typeof queueAdvisesRepeat>[0]) => queueAdvisesRepeat(view) || ErrorRegistry.hasHeldFact(view.reason);
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type QueueNextAction = 'wait-service' | 'confirm-batch' | 'watch-reconciliation' | 'new-attempt' | 'select-target' | 'prepare-current' | 'inspect-receipt' | 'approve-run'
   | 'reconcile-exit' | 'inspect-run';
 /** The authorized own-ticket projection never leaks physical ordinals, other scopes or an installation-wide backlog count. */
@@ -61,7 +66,7 @@ export function projectTargetQueue(input: TargetQueueRecord, descriptor: TargetD
   else if (record.outcome === 'stale-refused' || ['parked', 'cancelled', 'expired'].includes(record.state)) nextAction = 'prepare-current';
   else if (record.state === 'settled') nextAction = 'inspect-receipt';
   const reason = requeue === 'exhausted' ? 'QUEUE_REQUEUE_EXHAUSTED' : record.reason ?? null;
-  const held = exitReconciliation && queueAdvisesRepeat({ nextAction, reason, outcome: record.outcome }) ? exitReconciliation : undefined;
+  const held = exitReconciliation && queueNeedsExitState({ nextAction, reason, outcome: record.outcome }) ? exitReconciliation : undefined;
   // K09 R10: while the Run's worker exit is unsettled, a step that would send a person to repeat the work becomes the reconcile or inspect step.
   // K09 R11: a step the service owns (its bounded re-attempt waits, runs or is enqueued) stays the service's; only the conflict's wording is held.
   const exit = held && queueAdvisesRepeat({ nextAction, reason }) ? held : undefined;

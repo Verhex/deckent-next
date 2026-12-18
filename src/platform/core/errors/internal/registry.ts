@@ -779,10 +779,10 @@ export const ErrorRegistry = Object.freeze({
     return source.exitReconciliation && source.identity ? { exitReconciliation: source.exitReconciliation, exitScope: source.identity.scopeId, exitRun: source.identity.runId } : {};
   },
   /** K09 R10: the reconcile or inspect step for a view whose Run's worker exit is unsettled, when no repeat-work reason already names it.
-   * K09 R11: none while the service owns the step (`responsibility` 'service': its bounded re-attempt); the person is given no second step. */
+   * K09 R11/R13: none while the service or the reconciler owns the step (`responsibility` other than 'human'); the person is given no second step. */
   exitStep(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined;
     readonly reason?: string | null | undefined; readonly responsibility?: string | undefined }, locale: Locale): string | undefined {
-    return source.responsibility === 'service' || typeof source.reason === 'string' && this.repeatsWork(source.reason) ? undefined
+    return source.responsibility !== undefined && source.responsibility !== 'human' || typeof source.reason === 'string' && this.repeatsWork(source.reason) ? undefined
       : exitStepText(this.exitParams(source), locale);
   },
   /** K09 R8: the same failure carrying its Run's exit-evidence state (first, so a bounded wire keeps it); a failure whose next step does not repeat the work, or a Run with none

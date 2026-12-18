@@ -13,7 +13,7 @@ export { TargetBatchConfirmation } from './internal/batch-confirmation.js';
 export type { BatchPeer, BatchTerminalWitness, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BatchWitnessAuthority } from './internal/batch-confirmation.js';
 export { TargetBatchExecutor } from './internal/batch-execution.js';
 export type { TargetBatchEffects, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetBatchConsents, TargetBatchExecution, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEffectResult } from './internal/batch-execution.js';
-export { projectTargetQueue, queueAdvisesRepeat, targetQueueViewSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptViewSchema } from './internal/queue-view.js';
+export { projectTargetQueue, queueAdvisesRepeat, queueNeedsExitState, targetQueueViewSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ queueReattemptViewSchema } from './internal/queue-view.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueNextAction, TargetQueueView, QueueReattemptView, QueueExitReconciliation } from './internal/queue-view.js';
 export { TargetQueueDriver } from './internal/queue-driver.js';
 export type { TargetQueuePreparation } from './internal/queue-driver.js';

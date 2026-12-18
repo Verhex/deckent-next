@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,12 +11,14 @@ import { GitQueueTarget, type GitWorkspaceOptions } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { createTargetQueueService, targetQueueKey, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, GitQueueTargetApplication, adoptionRepositoryIdentity,
-  queueGenerationRef, type QueueServiceContext, type TargetBatchEffects, type TargetBatchExecution, type TargetQueuePreparation } from '#engine/index.js';
-import { renderQueueExecution } from '#surfaces/core/effect-confirmation/index.js';
+  queueGenerationRef, type QueueServiceContext, type TargetBatchEffects, type TargetBatchExecution, type TargetQueuePreparation, type TargetQueueView } from '#engine/index.js';
+import { renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { queueCommand, renderQueueList } from '#surfaces/core/delivery-queue/index.js';
 import { candidateBindingSchema, candidateEvidenceSchema, type TargetQueueRecord } from '#domain/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { queueConfigRefusal } from '#surfaces/core/delivery-port/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, clearConfigCache } from '#platform/index.js';
+import { homeEnv } from '../support/host-platform.js';
 
 // Astra 2607 F1/F2 at the real boundary: a real Git target repository with the shipped generation producer (GitQueueTarget) and a
 // file-backed ledger that survives a service restart. Preparation and verification are ports here (their Git/Run proofs live elsewhere);
@@ -30,6 +33,36 @@ const peer = () => ({ pid: process.pid, uid: process.getuid!() });
 const delivery = { maxResultBytes: 65_536 };
 const identity = (n: number) => ({ scopeId: SCOPE, runId: `r${n}`, taskId: 't', attemptId: `a${n}`, generation: 1, layoutRevision: 'l' });
 
+/** The shipped `task integration-queue-inspect` ticket text of one service view (its queue client stands in). */
+async function ticketText(view: TargetQueueView, locale: 'en' | 'tr') {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-queue-ticket-')); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}'); clearConfigCache();
+  roots.push(root); const output: string[] = [];
+  await queueCommand(['task', 'integration-queue-inspect', '--scope', SCOPE, '--command-id', view.commandId, '--lang', locale], { root, env: homeEnv(join(root, 'home')),
+    stdout: { write: (text: string) => { output.push(text); } }, stderr: { write() {} }, deliveryQueue: { inspectTargetQueue: async () => ({ schemaVersion: 1, record: view }) } } as never);
+  return output.join('');
+}
+/** K09 R13: q4 read again after its confirmation while its publication's observation is inconclusive (reconciling, PATCH_BASE_ADVANCED, no
+ * outcome). The reconciler keeps the step; while r4's exit is pending or unknown the reason states only the fact, and a settled Run keeps the
+ * ordinary sentence. Status line, list and ticket text, in both languages. */
+async function verifyUnsettledReread(call: (operation: string, input: unknown) => Promise<unknown>, exits: Map<string, 'pending' | 'unknown'>) {
+  const fact = { en: 'The delivery base changed. No merge is attempted.', tr: 'Teslim tabanı değişti. Merge denenmez.' };
+  const ordinary = { en: 'The delivery base changed. Check the patch on the current base and prepare a new candidate; if its paths changed, produce a new patch. No merge is attempted.',
+    tr: 'Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın; dokunduğu yollar değiştiyse yeni bir yama üretin. Merge denenmez.' };
+  const prepare = { en: /new candidate|new patch/iu, tr: /yeni (bir )?aday|yeni (bir )?yama/iu }, step = { en: /Do not rerun|deckent run inspect/u, tr: /Yeniden çalıştırmayın|deckent run inspect/u };
+  exits.delete('r3'); // q3's own held line stays out of the list
+  for (const exit of ['pending', 'unknown', undefined] as const) {
+    if (exit) exits.set('r4', exit); else exits.delete('r4');
+    const view = (await call('inspectTargetQueue', { schemaVersion: 1, scopeId: SCOPE, commandId: 'q4' }) as { record: TargetQueueView }).record;
+    const page = await call('listTargetQueue', { schemaVersion: 1, scopeId: SCOPE, after: null, limit: 8 }) as { records: TargetQueueView[] };
+    expect.soft(view).toMatchObject({ state: 'reconciling', outcome: null, reason: 'PATCH_BASE_ADVANCED', nextAction: 'watch-reconciliation', responsibility: 'reconciler' });
+    if (exit) expect.soft(view.exitReconciliation).toBe(exit); else expect.soft(view).not.toHaveProperty('exitReconciliation');
+    for (const locale of ['en', 'tr'] as const) for (const text of [renderQueueStatus(view, locale), renderQueueList(page, SCOPE, 8, locale), await ticketText(view, locale)]) {
+      expect.soft(text).not.toMatch(step[locale]);
+      if (!exit) { expect.soft(text).toContain(ordinary[locale]); continue; }
+      expect.soft(text).toContain(fact[locale]); expect.soft(text).not.toMatch(prepare[locale]);
+    }
+  }
+}
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-queue-generation-')); roots.push(root);
   const sourceRoot = join(root, 'target'), workspaceRoot = join(root, 'workspaces'), ledger = join(root, 'ledger.sqlite');
@@ -205,21 +238,21 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       // K09 R10: the real confirm reply of a ticket whose adoption failed with a new-attempt reason, while another task of its Run awaits exit
       // reconciliation, carries that state and the Run beside the reason; the batch result then names the reconcile step, never a new attempt.
       f.candidates.set('q3', await f.commit(f.candidates.get('q2')!, 'candidate-3')); f.adoptRefusals.set('q3', 'ADOPTION_NOT_APPLIED'); f.exits.set('r3', 'pending');
-      expect(await c.enqueue('q3', 3)).toMatchObject({ state: 'queued' });
-      await c.advance();
+      expect(await c.enqueue('q3', 3)).toMatchObject({ state: 'queued' }); await c.advance();
       const result = await c.confirm('q3') as TargetBatchExecution;
       expect(result.items).toEqual([expect.objectContaining({ commandId: 'q3', reason: 'ADOPTION_NOT_APPLIED', exitReconciliation: 'pending', identity: { scopeId: SCOPE, runId: 'r3' } })]);
       for (const [locale, step, repeat] of [['en', 'Do not rerun', /new attempt/iu], ['tr', 'Yeniden çalıştırmayın', /yeni (bir )?deneme/iu]] as const) {
         expect.soft(renderQueueExecution(result, locale)).toContain(step); expect.soft(renderQueueExecution(result, locale)).not.toMatch(repeat);
       }
       // K09 R12: a base move before adoption (PATCH_BASE_ADVANCED, fact-only sentence) carries the same state: the result asks for no new candidate or patch
-      // (q3's publication is first proven not applied, which parks it and frees the target).
-      f.reconciliation.result = 'not-applied'; await c.advance(); f.candidates.set('q4', await f.commit(f.candidates.get('q2')!, 'candidate-4')); f.adoptRefusals.set('q4', 'PATCH_BASE_ADVANCED'); f.exits.set('r4', 'pending');
+      // (q3's publication is first proven not applied, which parks it and frees the target). K09 R13: q4's own observation stays inconclusive.
+      f.reconciliation.result = 'not-applied'; await c.advance(); f.reconciliation.result = 'unknown'; f.candidates.set('q4', await f.commit(f.candidates.get('q2')!, 'candidate-4')); f.adoptRefusals.set('q4', 'PATCH_BASE_ADVANCED'); f.exits.set('r4', 'pending');
       expect(await c.enqueue('q4', 4)).toMatchObject({ state: 'queued' }); await c.advance();
       const moved = await c.confirm('q4') as TargetBatchExecution, fact = { en: 'The delivery base changed. No merge is attempted.', tr: 'Teslim tabanı değişti. Merge denenmez.' };
       expect.soft(moved.items).toEqual([expect.objectContaining({ commandId: 'q4', reason: 'PATCH_BASE_ADVANCED', exitReconciliation: 'pending', identity: { scopeId: SCOPE, runId: 'r4' } })]);
       for (const [locale, prepare] of [['en', /new candidate|new patch/iu], ['tr', /yeni (bir )?aday|yeni (bir )?yama/iu]] as const) {
         expect.soft(renderQueueExecution(moved, locale)).toContain(fact[locale]); expect.soft(renderQueueExecution(moved, locale)).not.toMatch(prepare); }
+      await verifyUnsettledReread(c.call, f.exits); // K09 R13: the same ticket read again while its observation is unsettled
     } finally { c.close(); }
   });
 

@@ -213,23 +213,7 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   registered under start custody, `runRuntime` polling/backoff/page limits, `inspection.maxPageSize` and service execution concurrency.
   It does not inherit cancellation scopes. Inventory and each attempt freshly authorize current policy and restore the recorded
   supervisor profile. A supervisor-observed exit also invokes the same `DispatchApplication.reconcile` and atomic terminal writer.
-  For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
-  An observer-only exit (`interrupted: null`) lacks interruption and approval details. The journal pins the deadline at observation
-  plus `runRuntime.exitEvidenceTimeoutMs` (default 120,000 ms). Older records start once at the first authorized check. Neither restart
-  nor duplicate observations extend it. Run inspection and the monitor show it without output access. Manual evaluation refuses with
-  `TASK_EVALUATION_NOT_READY` while details are missing. Progression checks inspection, evaluation and artifact directory safety.
-  Waiting consumes no failure budget. Turns reread unchanged revisions. Service polls also check open turns serially under fresh
-  maintenance authority, even at full capacity. These checks cannot launch, read output or apply criteria. The original call still drains.
-  At the first authorized check when due, `park-task` rechecks the same bound observer exit and deadline under lock. Enrichment
-  racing the write defers to a fresh read. Missing details yield `awaiting-decision` with `evaluation-not-ready` and `exitEvidenceDeadline`.
-  The binding, effect custody and same-Run resource exclusions remain during the decision. The unfinished-work slot is released.
-  Before the decision expires, explicit `task evaluate` with complete output and verified approval expiry on this attempt returns
-  the task to `worker-approval-expired` with its original decision deadline. No acceptance or retry. Expiry, rejection or close
-  retains `unreconciledExitDeadline` on the failed task. Late writes cannot clear it or reopen the task. CLI, Terminal and the service journal advise reconciling effects with the target. Authorized close remains available on a dependency failure.
-  After a failed park or missing automatic start record, the journal suggests a new proposal only if authorized Run inspection finds no exit reconciliation pending. An unavailable read directs the operator to inspect the Run. JSON stays unchanged.
-  Restart and `reconcile_attempt` cannot reconstruct missing details. An older `progression-failed` receipt identifies no individual
-  missing evidence. After verified approval evidence, use authorized resume to reclassify that park before its deadline.
-  Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
+  Missing worker exit details (observer-only exits, their deadline, the `awaiting-decision` park and reconciliation guidance): [full text](.deckent/docs/architecture/approval-and-delivery.md#worker-exit-evidence-k07k09-beta23).
   Recovered output remains partial; process exit is not business acceptance. Missing/unavailable/running workers keep typed
   `unresolved` recovery, dispatch custody and occupied slots: the persistent unknown hold and release decision remain with
   MARK-LOST-ATOMIC / KARAR 12 in PLAN. No retry launch or automatic release. Author proof and unperformed real Docker/service,
@@ -296,11 +280,7 @@ historical proof and current gates retain their measured scope. PLAN.md tracks t
   contracts remain readable through additive fields, with new payloads explicitly versioned. Author verification is
   external `proof/RUN-NEEDS-INPUT-2026-10-10/`; independent, hosted, packaged and live acceptance remain open.
   Store open requires the configured clock/parking timeout; pure transitions and terminal-dispatch cancellation settlement require explicit timing.
-  A personal quota re-wait preserves the original reset classification. Shared holds end no later than the provider reset,
-  even if the Run waits longer. For older answers that lost the over-limit flag, the shared hold query checks the original
-  Attempt classification before selecting a hold. The lifecycle writer restores that flag before deciding automatic recovery.
-  Historical receipts and deadlines stay intact. Releasing the last bound quota wait clears its question and preserves any independent hold.
-  An explicit resume can reconcile an older orphaned question with a recorded release and no remaining quota binding.
+  Quota re-waits keep the original reset classification and shared holds end by the provider reset: [full text](.deckent/docs/architecture/modules/run-planning.md#subscription-quota-recovery-kota-d1).
   Monitor treats parked Runs as open/stuck, projects decision reason/deadline and shows not-ready evaluation as pending.
   Its legacy v3 snapshot compatibility is a read-only projection; ledger45 owns durable conversion. Ledger v45 explicitly migrates snapshot/receipt v3 to v4,
   preserving revisions/history; existing service-start private v44 backup remains required for rollback.

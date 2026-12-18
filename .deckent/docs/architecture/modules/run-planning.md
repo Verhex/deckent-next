@@ -293,6 +293,13 @@ identity behind the details in a cancelled planning summary.
 Author evidence: external `proof/KUCUK-DUZELTMELER-2026-10-14/`; independent,
 hosted, built binary and live/N1 acceptance remain open.
 
+Quota re-waits and shared holds (K07–K08, beta.2.3):
+A personal quota re-wait preserves the original reset classification. Shared holds end no later than the provider reset,
+even if the Run waits longer. For older answers that lost the over-limit flag, the shared hold query checks the original
+Attempt classification before selecting a hold. The lifecycle writer restores that flag before deciding automatic recovery.
+Historical receipts and deadlines stay intact. Releasing the last bound quota wait clears its question and preserves any independent hold.
+An explicit resume can reconcile an older orphaned question with a recorded release and no remaining quota binding.
+
 ## alpha.55 additions
 
 alpha.55 adds four planning facts; [core layers](core-layers.md) holds the details. The Brain model must hold the `brain` role and be
