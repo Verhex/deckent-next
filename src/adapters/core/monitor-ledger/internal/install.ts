@@ -31,8 +31,7 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
   const layout = config.productLayout, locale = resolveLocale(undefined, env, config.language);
   const ledger = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
   const scan = scanMonitorLedger(ledger,
-    { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize,
-      maxObservationAttempts: config.inspection.workers.maxEntries, maxDeliveries: config.cancellation?.maxAttempts, ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
+    { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRuns: config.inspection.maxPageSize, maxObservationAttempts: config.inspection.workers.maxEntries, maxDeliveries: config.cancellation?.maxAttempts, ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
   // Reject stale/future result views before any output decision or read, including receipt observations.
   const scoped = expected ? { ...scan.reading, runs: scan.reading.runs.filter(value => value.snapshot.revision === expected.revision
     && value.snapshot.identity.layoutRevision === expected.layoutRevision) } : scan.reading;

@@ -8,10 +8,7 @@ const queries = new WeakMap<DatabaseSync, StatementSync>();
 export function readDispatchFence(db: DatabaseSync, record: DispatchRecord) {
   const scopeId = record.request.identity.scopeId, commandId = dispatchFenceReceiptId(record.request.identity, record.owner);
   let query = queries.get(db);
-  if (!query) {
-    query = db.prepare('SELECT r.command AS rc,r.snapshot AS rs,a.command AS ac,a.snapshot AS ats,e.record AS audit FROM (SELECT ? AS s,? AS c) q LEFT JOIN run_receipts r ON r.scope_id=q.s AND r.command_id=q.c LEFT JOIN attempt_receipts a ON a.scope_id=q.s AND a.command_id=q.c LEFT JOIN audit_events e ON e.scope_id=q.s AND e.event_id=q.c');
-    queries.set(db, query);
-  }
+  if (!query) queries.set(db, query = db.prepare('SELECT r.command AS rc,r.snapshot AS rs,a.command AS ac,a.snapshot AS ats,e.record AS audit FROM (SELECT ? AS s,? AS c) q LEFT JOIN run_receipts r ON r.scope_id=q.s AND r.command_id=q.c LEFT JOIN attempt_receipts a ON a.scope_id=q.s AND a.command_id=q.c LEFT JOIN audit_events e ON e.scope_id=q.s AND e.event_id=q.c'));
   const joined = query.get(scopeId, commandId)!;
   const run = joined.rc === null ? undefined : { command: joined.rc, snapshot: joined.rs };
   const attempt = joined.ac === null ? undefined : { command: joined.ac, snapshot: joined.ats };

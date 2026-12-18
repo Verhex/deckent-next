@@ -3,10 +3,8 @@ import { setImmediate as yieldRead, setTimeout as pause } from 'node:timers/prom
 import type { DatabaseSync } from 'node:sqlite';
 import { ErrorRegistry, getConfigFieldDefault } from '#platform/index.js';
 import { ApprovalError, type ApprovalRecord, approvalSubject, type RunSnapshot } from '#domain/index.js';
-import { MonitorApplication, RunStoreError, summarizeMonitorRun,
-  type MonitorLedgerApproval, type MonitorLedgerRun, type WorkerObservation } from '#engine/index.js';
-import { CURRENT_LEDGER_VERSION, decodeRunListRow, ledgerTransaction, openSqliteLedgerReadOnly, readQuotaHolds,
-  ledgerFileIdentity, requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+import { MonitorApplication, RunStoreError, summarizeMonitorRun, type MonitorLedgerApproval, type MonitorLedgerRun, type WorkerObservation } from '#engine/index.js';
+import { CURRENT_LEDGER_VERSION, decodeRunListRow, ledgerTransaction, openSqliteLedgerReadOnly, readQuotaHolds, ledgerFileIdentity, requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import limits from './run-page-limits.json' with { type: 'json' };
 import { blockerAttempt, CorruptDispatch } from './reader.js';
 
@@ -14,15 +12,12 @@ type Section = 'open' | 'terminal';
 type Cursor = { section: Section; runId: string; openSet: string };
 // Process-local authenticity distinguishes edits from drift. The tag grants no access.
 const cursorKey = randomBytes(32);
-const tag = (scopeId: string, filter: string, cursor: Cursor) => createHmac('sha256', cursorKey)
-  .update(JSON.stringify([scopeId, filter, cursor.section, cursor.runId, cursor.openSet])).digest();
+const tag = (scopeId: string, filter: string, cursor: Cursor) => createHmac('sha256', cursorKey).update(JSON.stringify([scopeId, filter, cursor.section, cursor.runId, cursor.openSet])).digest();
 interface Page {
   scopeId: string; filter: 'all' | 'attention'; limit: number; after: (Cursor & { tag: string }) | null;
   access: { allowByDefault: boolean; exceptions: readonly string[] };
-  batchSize: number; checkBudget(): void; giveWay?(): boolean;
-  workerStatus: 'complete' | 'truncated' | 'unavailable';
-  observedAt: number; approvals: false | ((input: unknown) => ApprovalRecord | null); workers: readonly WorkerObservation[];
-  waits(tasks: RunSnapshot['execution']['tasks']): MonitorLedgerRun['workerWaits'];
+  batchSize: number; checkBudget(): void; giveWay?(): boolean; workerStatus: 'complete' | 'truncated' | 'unavailable';
+  observedAt: number; approvals: false | ((input: unknown) => ApprovalRecord | null); workers: readonly WorkerObservation[]; waits(tasks: RunSnapshot['execution']['tasks']): MonitorLedgerRun['workerWaits'];
 }
 class CorruptRun extends Error {}
 const corrupt = () => new CorruptRun();
@@ -64,12 +59,9 @@ function continuation(page: Page, context: string, frontier: number) {
 function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
   const { scopeId, observedAt } = page;
   const workers = new Map(page.workers.flatMap(worker => worker.identity ? [[MonitorApplication.attemptKey(worker.identity), worker] as const] : []));
-  const intent = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?');
-  const verify = page.approvals;
-  const pending = verify && db.prepare(`SELECT approval_id,task_id,revision,action_digest,snapshot FROM approvals
-    WHERE scope_id=? AND run_id=? AND current=1 AND subject_kind='task'`);
-  const any = pending && db.prepare('SELECT 1 FROM approvals WHERE scope_id=? LIMIT 1');
-  const intents = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? LIMIT 1');
+  const intent = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? AND run_id=?'), verify = page.approvals;
+  const pending = verify && db.prepare(`SELECT approval_id,task_id,revision,action_digest,snapshot FROM approvals WHERE scope_id=? AND run_id=? AND current=1 AND subject_kind='task'`);
+  const any = pending && db.prepare('SELECT 1 FROM approvals WHERE scope_id=? LIMIT 1'), intents = db.prepare('SELECT 1 FROM run_execution_intents WHERE scope_id=? LIMIT 1');
   const empty = new Map<string, WorkerObservation>();
   const load = db.prepare('SELECT revision,snapshot,policy,list_v1 FROM runs WHERE scope_id=? AND run_id=? AND rowid=?');
   function readApprovals(runId: string) {
@@ -79,11 +71,9 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
       if (!record) throw corrupt();
       const { request, status, revision } = record;
       const subject = approvalSubject(request);
-      if (revision !== item.revision || request.actionDigest !== item.action_digest || request.scopeId !== scopeId || request.approvalId !== item.approval_id || subject.kind !== 'task'
-        || subject.runId !== runId || subject.taskId !== item.task_id) throw corrupt();
+      if (revision !== item.revision || request.actionDigest !== item.action_digest || request.scopeId !== scopeId || request.approvalId !== item.approval_id || subject.kind !== 'task' || subject.runId !== runId || subject.taskId !== item.task_id) throw corrupt();
       if (status !== 'pending') continue;
-      approvals.push({ scopeId, runId, taskId: subject.taskId, subjectKind: subject.kind, approvalId: request.approvalId,
-        createdAtMs: request.createdAt, expiresAtMs: request.expiresAt, summary: '' });
+      approvals.push({ scopeId, runId, taskId: subject.taskId, subjectKind: subject.kind, approvalId: request.approvalId, createdAtMs: request.createdAt, expiresAtMs: request.expiresAt, summary: '' });
     } catch (error) {
       if (!(error instanceof CorruptRun || error instanceof SyntaxError || error instanceof ApprovalError && error.code === 'APPROVAL_INTEGRITY')) throw error;
       unreadable.approvals++;
@@ -111,8 +101,7 @@ function summaries(db: DatabaseSync, page: Page, unreadable: Unreadable) {
     }
     if (damaged) throw damaged;
     const run: MonitorLedgerRun = { snapshot, attempts, poolId: null, createdAtMs: null, admitted,
-      ...(open ? { quotaHolds: readQuotaHolds(db, snapshot, observedAt), workerWaits: admitted ? page.waits(snapshot.execution.tasks) ?? [] : [],
-        capacity: capacity! } : {}) };
+      ...(open ? { quotaHolds: readQuotaHolds(db, snapshot, observedAt), workerWaits: admitted ? page.waits(snapshot.execution.tasks) ?? [] : [], capacity: capacity! } : {}) };
     return summarizeMonitorRun({ run, workers: own ?? empty, approvals, observedAt, pool: null }, { scoped: true });
   } };
 }
@@ -131,8 +120,7 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
     const visible = (id: string) => access.allowByDefault !== exceptions.has(id);
     if (cursor) {
       const expected = tag(scopeId, filter, cursor), supplied = Buffer.from(cursor.tag, 'hex');
-      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected) || !visible(cursor.runId)
-        || !db.prepare('SELECT 1 FROM runs WHERE scope_id=? AND run_id=?').get(scopeId, cursor.runId)) throw invalid();
+      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected) || !visible(cursor.runId) || !db.prepare('SELECT 1 FROM runs WHERE scope_id=? AND run_id=?').get(scopeId, cursor.runId)) throw invalid();
     }
     const context = createHmac('sha256', cursorKey).update(JSON.stringify([path, file, scopeId, access.allowByDefault, [...exceptions].sort(), !!page.approvals])).digest('hex');
     const initial = cursor ? 0 : Number(db.prepare('SELECT max(list_order) AS last FROM runs WHERE scope_id=?').get(scopeId)?.last ?? 0);
@@ -140,11 +128,9 @@ export async function readMonitorRunPage(path: string, options: SqliteLedgerOpti
     const unreadable = { runs: 0, approvals: 0, dispatches: 0 };
     const { summary, any, intents, intent, readApprovals } = summaries(db, page, unreadable);
     const runs: ReturnType<typeof summary>[] = [], closed: { id: string; row: number }[] = [];
-    const current = db.prepare(`SELECT list_order,run_id,substr(list_v1,1,instr(list_v1,':')-1)
-      FROM runs INDEXED BY runs_list WHERE scope_id=? AND list_order<=? ORDER BY list_order DESC LIMIT ?`);
+    const current = db.prepare(`SELECT list_order,run_id,substr(list_v1,1,instr(list_v1,':')-1) FROM runs INDEXED BY runs_list WHERE scope_id=? AND list_order<=? ORDER BY list_order DESC LIMIT ?`);
     current.setReturnArrays(true);
-    let total = 0, remaining = 0, key = frontier;
-    let slice = performance.now(), slowYield = false, busy = false;
+    let total = 0, remaining = 0, key = frontier, slice = performance.now(), slowYield = false, busy = false;
     for (;;) {
       page.checkBudget();
       const contested = page.giveWay?.(), quota = contested ? 1 : batchSize;

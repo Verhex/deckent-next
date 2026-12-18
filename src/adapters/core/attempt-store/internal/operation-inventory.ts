@@ -6,11 +6,9 @@ import { approvalRecordSchema, type AttemptIdentity } from '#domain/index.js';
 import { AttemptStoreError } from '#engine/index.js';
 import { decodeRunBoundDispatch } from '#adapters/core/run-store/index.js';
 import { SqliteEffectJournal } from '#adapters/core/sqlite-effect-store/index.js';
-import { LEDGER_INSPECTION_LIMITS, CURRENT_LEDGER_VERSION, decodeStored, deferLedgerAnchor, ledgerTransaction, openLedgerDatabase, openSqliteLedgerAnchor,
-  requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
-import { checkDetachedWal } from './detached-wal.js';
+import { LEDGER_INSPECTION_LIMITS, CURRENT_LEDGER_VERSION, decodeStored, deferLedgerAnchor, ledgerTransaction, openLedgerDatabase, openSqliteLedgerAnchor, requireLedgerVersion, sidecarFreeLedgerPath, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+import { checkDetachedWal, unavailable } from './detached-wal.js';
 
-function unavailable(): never { throw new AttemptStoreError('ATTEMPT_STORE_READ_UNAVAILABLE'); }
 function source(path: string, anchored = false) {
   const files = ['', '-wal', '-shm', '-journal'].map(suffix => {
     const file = lstatSync(path + suffix, { throwIfNoEntry: false, bigint: true });
@@ -66,11 +64,9 @@ function readSet(db: DatabaseSync) {
   function select(kind: keyof typeof queries, ...args: string[]) {
     const limit = remaining;
     const params = kind === 'company' ? [limit, ...args] : [...args, limit];
-    const query = () => db.prepare(queries[kind]).get(...params);
-    const row = query();
+    const query = () => db.prepare(queries[kind]).get(...params), row = query();
     if (!row && kind !== 'company') unavailable();
-    const encode = (value: unknown) => JSON.stringify(value ?? null);
-    const bytes = encode(row);
+    const encode = (value: unknown) => JSON.stringify(value ?? null), bytes = encode(row);
     remaining -= Buffer.byteLength(bytes);
     if (remaining < 0) unavailable();
     checks.push(() => { if (encode(query()) !== bytes) unavailable(); });
@@ -86,17 +82,13 @@ function readSet(db: DatabaseSync) {
       }
       return pins;
     },
-    async loadEffect(scope: string, command: string) {
-      return SqliteEffectJournal.decode(select('effect', scope, command), scope, command);
-    },
+    async loadEffect(scope: string, command: string) { return SqliteEffectJournal.decode(select('effect', scope, command), scope, command); },
     loadOperationApproval(scope: string, id: string) {
       const row = select('approval', scope, id);
-      return decodeStored(approvalRecordSchema, row.snapshot, () => new AttemptStoreError('ATTEMPT_STORE_CORRUPT'),
-        value => value.request.scopeId === scope && value.request.approvalId === id && value.revision === row.revision);
+      return decodeStored(approvalRecordSchema, row.snapshot, () => new AttemptStoreError('ATTEMPT_STORE_CORRUPT'), value => value.request.scopeId === scope && value.request.approvalId === id && value.revision === row.revision);
     },
     async loadBoundDispatch(identity: AttemptIdentity) {
-      return decodeRunBoundDispatch(identity, select('run', identity.scopeId, identity.runId),
-        () => select('dispatch', identity.scopeId, identity.attemptId)).dispatch;
+      return decodeRunBoundDispatch(identity, select('run', identity.scopeId, identity.runId), () => select('dispatch', identity.scopeId, identity.attemptId)).dispatch;
     },
   } };
 }
@@ -116,8 +108,7 @@ async function acquire(path: string, timeout: number, primary: boolean) {
     const { hot, key } = source(path, !!anchor);
     if (anchor && (anchor.key !== key || !anchor.db.isOpen)) unavailable();
     if (!anchor && hot) checkDetachedWal(path);
-    db = anchor?.db ?? openLedgerDatabase(hot ? pathToFileURL(path).href + '?mode=ro&readonly_shm=1' : sidecarFreeLedgerPath(path),
-      { readOnly: true, timeout });
+    db = anchor?.db ?? openLedgerDatabase(hot ? pathToFileURL(path).href + '?mode=ro&readonly_shm=1' : sidecarFreeLedgerPath(path), { readOnly: true, timeout });
     if (source(path, !!anchor).key !== key) unavailable();
     requireLedgerVersion(db, CURRENT_LEDGER_VERSION);
     // An external writer may get there first. Retain only a checked live WAL connection,
@@ -149,10 +140,7 @@ export async function withOperationInventory<T>(work: (open: (path: string, time
   try {
     const result = await work(async (path, timeout) => {
       let pending = opened.get(path);
-      if (!pending) {
-        pending = acquire(path, timeout, !opened.size);
-        opened.set(path, pending);
-      }
+      if (!pending) opened.set(path, pending = acquire(path, timeout, !opened.size));
       return (await pending).reader;
     });
     for (const lease of await Promise.all(opened.values())) lease.verify();

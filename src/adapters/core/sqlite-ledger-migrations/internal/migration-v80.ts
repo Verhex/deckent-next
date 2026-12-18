@@ -12,9 +12,7 @@ export function migrateRunList(db: DatabaseSync): void {
     const legacy = columns.every(c => c.notnull === 0);
     if (columns.length !== source.length || columns.some((c, i) =>
       c.name !== source[i] || c.hidden !== 0 || c.dflt_value !== null || (!legacy && c.notnull !== 1)
-      || c.type !== (i === 2 ? 'INTEGER' : 'TEXT') || c.pk !== (i < 2 ? i + 1 : 0))) {
-      throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
-    }
+      || c.type !== (i === 2 ? 'INTEGER' : 'TEXT') || c.pk !== (i < 2 ? i + 1 : 0))) throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
     // Earlier receipt migrations rewrite values in place. Restore missing constraints
     // without moving rowids or replacing indexes and triggers. Actual NULLs abort the upgrade.
     if (legacy) for (const name of source) db.exec(`ALTER TABLE runs ALTER COLUMN ${name} SET NOT NULL`);
