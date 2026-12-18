@@ -230,7 +230,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   INSTALLATION_IDENTITY_REBIND_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['platform'] === 'darwin'
     ? t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED.macos', p, l) : t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED', p, l) }) },
   // KC-R4: a configured catalog write names the project recovery path (stop writers, complete set to an empty destination; never `--new`).
-  PROJECT_IDENTITY_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['catalog'] ? t('error.PROJECT_IDENTITY_UNAVAILABLE.catalog', p, l) : t('error.PROJECT_IDENTITY_UNAVAILABLE', p, l) }) },
+  PROJECT_IDENTITY_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['catalog'] ? t('error.PROJECT_IDENTITY_UNAVAILABLE.catalog', p, l)
+    : p['binding'] === 'install' ? (p['reason'] === 'unproven' ? t('error.PROJECT_IDENTITY_UNAVAILABLE.install.unproven', p, l) : t('error.PROJECT_IDENTITY_UNAVAILABLE.install', p, l))
+    : t('error.PROJECT_IDENTITY_UNAVAILABLE', p, l) }) },
 }, plainErrors('error.', {
   INSTALLATION_IDENTITY_RELOCATED: 'config', INSTALLATION_IDENTITY_RESOLUTION_INVALID: 'config', INSTALLATION_IDENTITY_INVALID: 'config',
   PROJECT_ATTACHMENT_NEWER_RECORD: 'config', PROJECT_ATTACHMENT_INVALID: 'config', PROJECT_ATTACHMENT_READ_LIMIT: 'config',
@@ -466,6 +468,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   EFFECT_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_OUTCOME_UNKNOWN', p, l), suggestion: effectNextStep('unknown', p, l) }) },
 }, plainErrors('error.', {
   EFFECT_NOT_COMPENSABLE: 'error', EFFECT_REJECTED: 'error', EFFECT_TARGET_CHANGED: 'error',
+  // KC-R5: the authorized context reopened after an approval wait differs from the one the request was admitted in.
+  OPERATION_CONTEXT_CHANGED: 'error',
   OPERATION_COMPENSATION_TARGET_KIND_MISMATCH: 'config',
   // POLICY-ADMIN I5-i: a generic producer refused an authority operation before any policy, ledger or target access.
   OPERATION_SURFACE_RESTRICTED: 'error',

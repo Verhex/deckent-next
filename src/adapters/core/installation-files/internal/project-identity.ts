@@ -25,7 +25,9 @@ export class FileProjectIdentityStore implements ProjectIdentityStore {
       const file = new IdentityFile(resolveProductLayout({ projectRoot: this.projectRoot }), 'projectIdentity', {
         parse: value => projectIdentitySchema.parse(value),
         create: () => projectIdentitySchema.parse({ schemaVersion: 1, projectId: this.initialProjectId ?? randomUUID() }),
-        ...(this.catalog ? { prepare: async () => { if ((await readCatalogProjectGuard(this.catalog!.installationLayout).catch(() => ({ projectId: 'unreadable' })))?.projectId) throw new ProjectIdentityError('PROJECT_IDENTITY_UNAVAILABLE'); },
+        ...(this.catalog ? { prepare: async () => { // KC-R5: only the installation that reserved exactly this project under its guard creates it
+          const pinned = (await readCatalogProjectGuard(this.catalog!.installationLayout).catch(() => ({ projectId: 'unreadable' })))?.projectId;
+          if (pinned && !(this.catalog!.provenance === 'install' && pinned === this.initialProjectId)) throw new ProjectIdentityError('PROJECT_IDENTITY_UNAVAILABLE'); },
           beforePublish: async (directory: string) => { if (this.catalog!.provenance !== 'install') await publishCatalogUnprovenFlag(directory); } } : {}),
         isError: (error: unknown) => error instanceof ProjectIdentityError,
         error: reason => new ProjectIdentityError(({ INVALID: 'PROJECT_IDENTITY_INVALID', INCOMPLETE: 'PROJECT_IDENTITY_INCOMPLETE', UNAVAILABLE: 'PROJECT_IDENTITY_UNAVAILABLE',

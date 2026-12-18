@@ -1229,7 +1229,16 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   installation (for example by a service start), restored from a set that did not hold it, or replaced, stops configured
   writes with `PROJECT_IDENTITY_UNAVAILABLE`; inspection and other work continue. Recover with a verified complete set
   that holds the original project and ledger, restored into an empty folder with the earlier writer retired. Never use
-  `deckent init identity --new` to rebuild a project. Quiesce older writers before the upgrade: an older binary creates
+  `deckent init identity --new` to rebuild a project. A fresh `deckent init` reports success only after it has
+  recorded and verified its project: if that record cannot be written or checked, it stops with
+  `PROJECT_IDENTITY_UNAVAILABLE` and the same command resumes the same installation. Running `deckent init` again
+  never re-creates a project that was lost after installation. A fresh `deckent init` with a new ledger adopts a
+  project identity already in the folder (for example a cloned project folder); each installation still sends its own
+  keys. A project identity published outside a verified installation stops it the same way; start that installation in
+  a new folder. An SDK call that waits for an approval reopens the
+  installation after the decision; if the installation, the project, the ledger location or file, or the operation's
+  target changed while it waited, it stops with `OPERATION_CONTEXT_CHANGED` before anything is recorded or sent.
+  Submit it again under the current settings. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).

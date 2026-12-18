@@ -6,11 +6,15 @@ import { tmpdir, hostname, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as engine from '#engine/index.js';
+import * as adapterNs from '#adapters/index.js';
+import { resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
+import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation, configuredApproval } from '../../../src/index.js';
 import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { FileInstallationIdentityStore, FileProjectIdentityStore, HttpConditionalEffectTarget, registerProviderConfig } from '#adapters/index.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { SystemTrustedClock, clearConfigCache, productResourcePath } from '#platform/index.js';
+import { SystemTrustedClock, clearConfigCache, productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 
 const exec = promisify(execFile);
@@ -77,6 +81,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(await f.execute(f.command('post', { expectedVersion: '"v1"' }))).toEqual(first);
   expect(f.server.operations).toHaveLength(1);
   await expect(f.execute(f.command('other', { idempotencyKey: 'key-post', expectedVersion: '"v2"' }))).rejects.toMatchObject({ code: 'EFFECT_CONFLICT' });
+  // KC-R5 (Astra item 3): an amount change under the same command is a conflict too; one durable row and one send remain.
+  await expect(f.execute(f.command('post', { input: { amount: 11 }, expectedVersion: '"v2"' }))).rejects.toMatchObject({ code: 'EFFECT_CONFLICT' });
+  expect({ post: f.state('post'), other: f.state('other'), posts: f.server.requests.posts }).toEqual({ post: { state: 'settled', sequence: 1 }, other: undefined, posts: 1 });
   // KC-R4: the installation never comes from the command; a caller-supplied one fails strict parsing before any I/O.
   await expect(f.execute({ ...f.command('forged'), installationId: randomUUID() } as never)).rejects.toThrow(); expect(f.state('forged')).toBeUndefined();
   expect((await inspectConfiguredOperation(f.project, { scopeId: 's', commandId: 'post' }, f.options)).record).toMatchObject({ state: 'settled', sequence: 1 });
@@ -168,6 +175,73 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   expect(await run()).toMatchObject({ status: 'settled', commandId: 'copied', sequence: 1 });
   expect({ pinned: (await inspectConfiguredOperation(c.project, { scopeId: 's', commandId: 'copied' }, c.options)).record?.intent.approval?.approvalId,
     keys: c.server.operations.map(item => item.key) }).toEqual({ pinned: first.approval.approvalId, keys: [v2Key(c, copied)] });
+
+  // KC-R5 (Astra item 1), the real `--new`: a copy of the whole installation (the original stays live) takes a new installation ID and keeps P.
+  // Rotation sends nothing; the copied unused allow asks again; the inherited open v2 effect is blocked, never rekeyed; the inherited open v1
+  // effect keeps its stored key and asks for a new decision; fresh authorized work on a free record uses the new pair.
+  const n = await fixture(), on = (id: string, commandId: string, extra: Record<string, unknown> = {}) => n.command(commandId, { target: { kind: 'records', id }, expectedVersion: '"v1"', ...extra });
+  for (const id of ['PO-2', 'PO-3', 'PO-4', 'PO-5']) n.server.records.set(id, 1);
+  for (const [id, commandId] of [['PO-2', 'n-open'], ['PO-3', 'n-legacy']] as const) {
+    n.server.faults.dropAfterWrite = 1; n.server.faults.lookupDown = 1;
+    await expect(n.execute(on(id, commandId))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  }
+  const legacyOpen = on('PO-3', 'n-legacy'), legacySent = n.server.operations.at(-1)!.key;
+  n.server.idempotency.set(v1Key(legacyOpen), n.server.idempotency.get(legacySent)!); n.server.idempotency.delete(legacySent);
+  const ledgerDb = new DatabaseSync(n.ledger);
+  try { ledgerDb.prepare("UPDATE effect_intents SET record=json_set(record,'$.intent.wireKey',?) WHERE command_id='n-legacy'").run(v1Key(legacyOpen)); } finally { ledgerDb.close(); }
+  await n.policy('require-approval');
+  const unused = await n.execute(on('PO-4', 'n-unused')); if (unused.status !== 'approval-pending') throw new Error(unused.status);
+  await terminalApproval(n.project, 'decide', { schemaVersion: 1, scopeId: 's', approvalId: unused.approval.approvalId, commandId: 'n-unused-allow', expectedRevision: 0, decision: 'allow', reason: 'Reviewed' }, n.options);
+  const copyRoot = `${n.root}-clone`; cleanup.push(() => rm(copyRoot, { recursive: true, force: true })); await exec('cp', ['-a', n.root, copyRoot]);
+  const copy = { project: join(copyRoot, 'project'), options: { env: { HOME: join(copyRoot, 'home') } } }, copyConfig = join(copy.project, '.deckent/config.json');
+  await writeFile(copyConfig, JSON.stringify({ ...JSON.parse(await readFile(copyConfig, 'utf8')), layout: { root: join(copyRoot, 'data') } })); clearConfigCache();
+  vi.spyOn(adapterNs, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  const sentBefore = { ...n.server.requests }, rotated = await resolveConfiguredInstallationIdentity(copy.project, 'new', copy.options);
+  const copyProject = (await new FileProjectIdentityStore(copy.project).read() as { value: { projectId: string } }).value.projectId;
+  const copyExec = (input: unknown) => executeConfiguredOperation(copy.project, input as never, copy.options).then(result => result, (error: { code?: string }) => error.code);
+  const reasked = await copyExec(on('PO-4', 'n-unused')) as { status?: string; approval?: { approvalId: string } };
+  const inherited = { open: await copyExec(on('PO-2', 'n-open')), legacy: await copyExec(on('PO-3', 'n-legacy')),
+    legacyKey: (await inspectConfiguredOperation(copy.project, { scopeId: 's', commandId: 'n-legacy' }, copy.options)).record?.intent.wireKey };
+  expect({ rotated: rotated.installationId !== n.installationId && rotated.previousInstallationId === n.installationId, project: copyProject, sent: n.server.requests,
+    reasked: reasked.status === 'approval-pending' && reasked.approval?.approvalId !== unused.approval.approvalId, open: inherited.open, legacy: (inherited.legacy as { status?: string }).status, legacyKey: inherited.legacyKey })
+    .toEqual({ rotated: true, project: n.projectId, sent: sentBefore, reasked: true, open: 'EFFECT_TARGET_CHANGED', legacy: 'approval-pending', legacyKey: v1Key(legacyOpen) });
+  const freshWork = on('PO-5', 'n-fresh'), asked = await copyExec(freshWork) as { approval: { approvalId: string } };
+  await terminalApproval(copy.project, 'decide', { schemaVersion: 1, scopeId: 's', approvalId: asked.approval.approvalId, commandId: 'n-fresh-allow', expectedRevision: 0, decision: 'allow', reason: 'Reviewed' }, copy.options);
+  expect(await copyExec(freshWork)).toMatchObject({ status: 'settled', commandId: 'n-fresh' });
+  expect(n.server.operations.at(-1)!.key).toBe(v2Key({ installationId: rotated.installationId, projectId: n.projectId }, freshWork));
+
+  // KC-R6 (lead decision on W6): a cloned project folder (project identity only) and a fresh `init policy --apply` adopt that unflagged project
+  // into the guard; each clone writes under its own installation's v2 key. A flagged identity stays unproven, an existing ledger is refused.
+  const cloned = async (name: string, prepare?: (project: string, data: string) => Promise<void>) => {
+    const root = `${n.root}-${name}`, project = join(root, 'project'), data = join(root, 'data'), options = { env: { HOME: join(root, 'home') } };
+    cleanup.push(() => rm(root, { recursive: true, force: true })); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
+    await exec('cp', ['-a', join(n.project, '.deckent/project-identity'), join(project, '.deckent/project-identity')]);
+    await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ ...JSON.parse(await readFile(join(n.project, '.deckent/config.json'), 'utf8')), layout: { root: data } }), { mode: 0o600 });
+    await prepare?.(project, data); clearConfigCache();
+    const guardPath = join(productResourcePath(resolveProductLayout({ projectRoot: project, root: data }), 'installationIdentity'), 'catalog-project.v1.json');
+    const before = await readFile(guardPath, 'utf8').catch(() => null);
+    const installed = await applyPolicyTemplateInstallation(project, 's', options).then(result => result.status, (error: { code?: string; params?: { reason?: string } }) => `${error.code}:${error.params?.reason ?? ''}`);
+    const layout = resolveProductLayout({ projectRoot: project, root: data }), guard = await readFile(join(productResourcePath(layout, 'installationIdentity'), 'catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null);
+    return { project, options, layout, installed, guard, guardUnchanged: await readFile(guardPath, 'utf8').catch(() => null) === before };
+  };
+  const writeFrom = async (c: Awaited<ReturnType<typeof cloned>>, id: string) => {
+    await writeFile(productResourcePath(c.layout, 'policy'), await readFile(productResourcePath(n.layout, 'policy')), { mode: 0o600 }); clearConfigCache();
+    n.server.records.set(id, 1); const input = on(id, `clone-${id}`);
+    const result = await executeConfiguredOperation(c.project, input as never, c.options).then(value => value.status, (error: { code?: string }) => error.code);
+    const installationId = (await new FileInstallationIdentityStore(c.layout, 2000).read() as { value: { installationId: string } }).value.installationId;
+    return { result, key: n.server.operations.at(-1)?.key === v2Key({ installationId, projectId: n.projectId }, input) ? 'own-v2' : 'other', installationId };
+  };
+  await n.policy('allow');
+  const cloneA = await cloned('clone-a'), cloneB = await cloned('clone-b');
+  const writes = cloneA.installed === 'installed' && cloneB.installed === 'installed' ? [await writeFrom(cloneA, 'PO-6'), await writeFrom(cloneB, 'PO-7')] : [];
+  const flagged = await cloned('clone-flagged', async project => { await writeFile(join(project, '.deckent/project-identity/catalog-unproven.v1.json'), '{"schemaVersion":1}\n', { mode: 0o600 }); });
+  const withLedger = await cloned('clone-ledger', async (_project, data) => { await exec('cp', ['-a', join(n.root, 'data'), data]); });
+  expect({ clones: [cloneA, cloneB].map(c => ({ installed: c.installed, guard: c.guard })), writes: writes.map(w => ({ result: w.result, key: w.key })),
+    distinct: writes.length === 2 && writes[0]!.installationId !== writes[1]!.installationId, flagged: { installed: flagged.installed, guard: flagged.guard },
+    ledger: { refused: withLedger.installed !== 'installed', guardUnchanged: withLedger.guardUnchanged } })
+    .toEqual({ clones: Array(2).fill({ installed: 'installed', guard: { schemaVersion: 1, projectId: n.projectId } }),
+      writes: Array(2).fill({ result: 'settled', key: 'own-v2' }), distinct: true, flagged: { installed: 'PROJECT_IDENTITY_UNAVAILABLE:unproven', guard: null },
+      ledger: { refused: true, guardUnchanged: true } });
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] runs the approval flow end to end on the product CLI and through the SDK wait wrapper: pending, decided, the same command settles (C12 G2)', async () => {
@@ -207,6 +281,40 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await decide(opened.approval.approvalId, 'cli-deny', 'deny');
   await expect(waiting).rejects.toMatchObject({ stderr: expect.stringContaining('APPROVAL_DENIED') });
   expect(f.server.operations).toHaveLength(2); expect(f.state('cli-denied')).toBeUndefined();
+
+  // KC-R5 P2: after the decision the waiter opens one authorized context from the root again (unchanged: `sdk-gated` settled above). A change
+  // while it waits, with the old files still reachable, stops before any claim or send in any ledger: the data root moves (the fresh context's
+  // own identity admission refuses), the ledger moves inside the root, or the operation's owner (its target endpoint) changes.
+  const realWait = engine.awaitOperationApproval, configPath = join(f.project, '.deckent/config.json'), original = await readFile(configPath, 'utf8');
+  const moved = join(f.root, 'moved-data'), copiedLedger = join(f.root, 'data/state/moved.db');
+  const drifts = { root: async () => { await exec('cp', ['-a', join(f.root, 'data'), moved]);
+    await writeFile(configPath, JSON.stringify({ ...JSON.parse(original), layout: { root: moved } })); },
+  ledger: async () => { const db = new DatabaseSync(f.ledger); try { db.exec(`VACUUM INTO '${copiedLedger}'`); } finally { db.close(); } await exec('chmod', ['600', copiedLedger]);
+    await writeFile(configPath, JSON.stringify({ ...JSON.parse(original), layout: { root: join(f.root, 'data'), resources: { ledger: 'state/moved.db' } } })); },
+  owner: () => f.redirect('http://127.0.0.1:9') };
+  const intent = (path: string, commandId: string) => { let db: DatabaseSync; try { db = new DatabaseSync(path, { readOnly: true }); } catch { return null; } try { return db.prepare('SELECT state FROM effect_intents WHERE command_id=?').get(commandId); } finally { db.close(); } };
+  const outcomes: Record<string, unknown> = {};
+  for (const [name, drift] of Object.entries(drifts)) {
+    const commandId = `sdk-${name}`;
+    vi.spyOn(engine, 'awaitOperationApproval').mockImplementationOnce(async (...args) => { const decided = await realWait(...args); await drift(); clearConfigCache(); return decided; });
+    const drifting = executeConfiguredOperation(f.project, f.command(commandId) as never, f.options, { awaitApproval: { timeoutMs: 5_000, pollMs: 5 } })
+      .catch((error: { code?: string }) => error.code);
+    let requested: string | undefined;
+    for (let tries = 0; !requested && tries < 200; tries += 1) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      requested = (await configuredApproval(f.project, 'list', { schemaVersion: 1, scopeId: 's', afterId: null, limit: 50 }, f.options) as { request: { approvalId: string; subject?: { commandId?: string } } }[])
+        .find(item => item.request.subject?.commandId === commandId)?.request.approvalId;
+    }
+    await decide(requested!, `${commandId}-allow`, 'allow');
+    outcomes[name] = { result: await drifting, intents: [f.ledger, join(moved, f.ledger.slice(join(f.root, 'data').length)), copiedLedger].map(path => intent(path, commandId) ?? null) };
+    await writeFile(configPath, original); clearConfigCache();
+  }
+  const none = { intents: [null, null, null] };
+  // The root move stops in the fresh context's own identity admission where the host binds the installation (every Linux root with an inode),
+  // else in the comparison: either refusal is before the claim and the write.
+  const rootStop = ['INSTALLATION_IDENTITY_RELOCATED', 'OPERATION_CONTEXT_CHANGED'].includes((outcomes.root as { result: string }).result) ? 'stopped' : outcomes.root;
+  expect({ outcomes: { ...outcomes, root: { result: rootStop, intents: (outcomes.root as { intents: unknown }).intents } }, posts: f.server.requests.posts }).toEqual({ posts: 2, outcomes: { root: { result: 'stopped', ...none },
+    ledger: { result: 'OPERATION_CONTEXT_CHANGED', ...none }, owner: { result: 'OPERATION_CONTEXT_CHANGED', ...none } } });
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] recovers interrupted effects from target evidence and never retries an unknown outcome blindly', async () => {
@@ -342,6 +450,30 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await expect(undo()).rejects.toMatchObject({ code: 'EFFECT_TARGET_CHANGED' });
   expect(old.server.requests).toEqual(before);
   expect(old.state('cancel')).toEqual({ state: 'unknown', sequence: 2 });
+
+  // KC-R5 (Astra item 2): an original settled under v1 before the upgrade is compensated by a new v2 compensation; the original key stays
+  // byte-identical. An open compensation recorded under v1 settles from its own stored key: one lookup of that key, no further write.
+  const rekey = (who: typeof f, commandId: string, key: string) => {
+    const db = new DatabaseSync(who.ledger);
+    try { expect(db.prepare("UPDATE effect_intents SET record=json_set(record,'$.intent.wireKey',?) WHERE command_id=?").run(key, commandId).changes).toBe(1); } finally { db.close(); }
+  };
+  const wireKeyOf = async (who: typeof f, commandId: string) => (await inspectConfiguredOperation(who.project, { scopeId: 's', commandId }, who.options)).record?.intent.wireKey;
+  const legacy = await fixture(), legacyPost = legacy.command('post');
+  await legacy.execute(legacyPost); rekey(legacy, 'post', v1Key(legacyPost));
+  const legacyUndo = { ...legacy.command('cancel'), operation: ref('cancel-order'), compensates: 'post', idempotencyKey: 'cancel-post' };
+  expect(await compensateConfiguredOperation(legacy.project, legacyUndo as never, legacy.options)).toMatchObject({ status: 'settled', compensates: 'post' });
+  expect({ original: await wireKeyOf(legacy, 'post'), compensation: await wireKeyOf(legacy, 'cancel'), sent: legacy.server.operations.at(-1)!.key })
+    .toEqual({ original: v1Key(legacyPost), compensation: v2Key(legacy, legacyUndo), sent: v2Key(legacy, legacyUndo) });
+  const opened = await fixture(); await opened.execute(opened.command('post'));
+  const openUndo = { ...opened.command('cancel'), operation: ref('cancel-order'), compensates: 'post', idempotencyKey: 'cancel-post' };
+  opened.server.faults.dropAfterWrite = 1; opened.server.faults.lookupDown = 1;
+  await expect(compensateConfiguredOperation(opened.project, openUndo as never, opened.options)).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  const sent = opened.server.operations.at(-1)!.key;
+  opened.server.idempotency.set(v1Key(openUndo), opened.server.idempotency.get(sent)!); opened.server.idempotency.delete(sent); rekey(opened, 'cancel', v1Key(openUndo));
+  const looked = vi.spyOn(HttpConditionalEffectTarget.prototype, 'lookup'), posts = opened.server.requests.posts;
+  expect(await compensateConfiguredOperation(opened.project, openUndo as never, opened.options)).toMatchObject({ status: 'settled', compensates: 'post' });
+  expect({ keys: looked.mock.calls.map(call => call[1]), posts: opened.server.requests.posts - posts, stored: await wireKeyOf(opened, 'cancel') })
+    .toEqual({ keys: [v1Key(openUndo)], posts: 0, stored: v1Key(openUndo) });
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] namespaces target keys, never resumes against a changed endpoint and lets a losing concurrent replay return the settled outcome (Astra 2041)', async () => {
@@ -367,6 +499,30 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
   await f.redirect(other.baseUrl);
   await expect(f.execute(f.command('moved', { expectedVersion: '"v3"' }))).rejects.toMatchObject({ code: 'EFFECT_TARGET_CHANGED' });
   expect(other.operations).toHaveLength(0); expect(f.state('moved')).toMatchObject({ state: 'unknown' });
+
+  // KC-R5 (Astra item 3): a winner lands between this submission's first read and its claim. Terminal winner: the claim returns the stored
+  // record and settles from it; uncertain winner: one lookup of the stored key settles it; one send each. A winner stored under the other key
+  // version is a conflict: no second key is tried, nothing is looked up or sent.
+  const w = await fixture(), observe = HttpConditionalEffectTarget.prototype.observe, lookups = vi.spyOn(HttpConditionalEffectTarget.prototype, 'lookup');
+  const between = (winner: () => Promise<unknown>) => vi.spyOn(HttpConditionalEffectTarget.prototype, 'observe').mockImplementationOnce(async function (this: HttpConditionalEffectTarget, ...args) {
+    const seen = await observe.apply(this, args); await winner().catch(() => undefined); return seen;
+  });
+  between(() => w.execute(w.command('terminal')));
+  expect({ outcome: await w.execute(w.command('terminal')), posts: w.server.requests.posts }).toEqual({ outcome: expect.objectContaining({ status: 'settled', sequence: 1 }), posts: 1 });
+  between(async () => { w.server.faults.dropAfterWrite = 1; w.server.faults.lookupDown = 1; await w.execute(w.command('uncertain', { expectedVersion: '"v2"' })); });
+  lookups.mockClear();
+  expect({ outcome: await w.execute(w.command('uncertain', { expectedVersion: '"v2"' })), posts: w.server.requests.posts, keys: [...new Set(lookups.mock.calls.map(call => call[1]))] })
+    .toEqual({ outcome: expect.objectContaining({ status: 'settled', sequence: 2 }), posts: 2, keys: [v2Key(w, w.command('uncertain'))] });
+  const mixed = w.command('mixed', { expectedVersion: '"v3"' });
+  between(async () => {
+    vi.spyOn(HttpConditionalEffectTarget.prototype, 'apply').mockImplementationOnce(async () => { throw new Error('process died before write'); });
+    await w.execute(mixed).catch(() => undefined);
+    const db = new DatabaseSync(w.ledger);
+    try { db.prepare("UPDATE effect_intents SET record=json_set(record,'$.intent.wireKey',?) WHERE command_id='mixed'").run(v1Key(mixed)); } finally { db.close(); }
+  });
+  lookups.mockClear();
+  expect({ outcome: await w.execute(mixed).catch((error: { code: string }) => error.code), posts: w.server.requests.posts, lookups: lookups.mock.calls.length, state: w.state('mixed') })
+    .toEqual({ outcome: 'EFFECT_CONFLICT', posts: 2, lookups: 0, state: { state: 'claimed', sequence: 3 } });
 
   // KC-R4 (KC-R3 probe as a contract row): two installations, the same operator-chosen scope and caller key, one record service. B read the record
   // after A's write and posts its own invoice: it is written under B's own installation + project key, never settled as A's repeat.

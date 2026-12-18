@@ -1,0 +1,33 @@
+import { FileProjectIdentityStore, reserveCatalogProject, verifyCatalogProjectBinding } from '#adapters/index.js';
+import { ErrorRegistry, type BootstrapObservation, type ProductLayout } from '#platform/index.js';
+
+type JournalRecord = NonNullable<BootstrapObservation['record']>;
+/** `write`: the binding could not be written or read (retry resumes); `unproven`: an existing or missing project this transaction cannot prove. */
+const unavailable = (reason: 'write' | 'unproven', cause?: unknown) => ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE',
+  { params: { binding: 'install', reason }, ...(cause === undefined ? {} : { cause }) });
+/** The transaction's origin, from its own first journal entry: it published the first ledger (recorded absent pre-image). Never current files. */
+export const createsFirstLedger = (record: JournalRecord) => record.resources.some(resource => resource.resource === 'ledger' && resource.preimageDigest === null);
+
+/**
+ * KC-R5: the plain installation's project binding, run by the engine before the journal commits (`replayed` false) and on a committed replay
+ * (`replayed` true), only for a transaction that created the first ledger (`fresh` records that it ran). It reserves P in the installation's
+ * catalog guard first (KC-R6: an existing unflagged project, such as a cloned folder, is adopted; the new ledger holds no effects), then
+ * creates exactly that project, and commits only when guard, record and the absent flag agree; an interrupted run resumes the same P. A replay only verifies: a lost or substituted project fails, never a new UUID; a committed pre-guard pair (a project and
+ * no guard) stays as before. Every unverifiable state fails with `PROJECT_IDENTITY_UNAVAILABLE` (binding: install). Any other transaction
+ * keeps the caller's incidental project identity.
+ */
+export function installationProjectBinding(projectRoot: string, layout: ProductLayout, installation: { loadOrCreate(): Promise<unknown> }, timeoutMs: number) {
+  const binding = { fresh: false, async bindProject(record: JournalRecord, replayed: boolean): Promise<void> {
+    if (!createsFirstLedger(record)) return;
+    binding.fresh = true;
+    await installation.loadOrCreate();
+    let reserved: string | null = null, state: Awaited<ReturnType<typeof verifyCatalogProjectBinding>>;
+    try {
+      if (!replayed) reserved = await reserveCatalogProject(layout, projectRoot, timeoutMs);
+      if (reserved !== null) await new FileProjectIdentityStore(projectRoot, timeoutMs, reserved, { installationLayout: layout, provenance: 'install' }).loadOrCreate();
+      state = await verifyCatalogProjectBinding(layout, projectRoot);
+    } catch (error) { throw unavailable('write', error); }
+    if (replayed ? state !== 'bound' && state !== 'legacy' : reserved === null || state !== 'bound') throw unavailable('unproven');
+  } };
+  return binding;
+}

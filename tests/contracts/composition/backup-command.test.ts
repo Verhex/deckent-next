@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { FileBackupStorage, registerProviderConfig } from '#adapters/index.js';
 import { readFileSync } from 'node:fs';
 import { executeBackup, executeConfiguredOperation, clearConfigCache, configuredApproval, loadConfig, resolveProductLayout, productResourcePath, startConfiguredRuntimeService } from '../../../src/index.js';
-import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
+import { catalogProjectEligibility, FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject } from '#adapters/core/installation-files/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
@@ -73,6 +73,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const upgraded = await readFile(join(identityDirectory, 'identity.json'));
   expect(JSON.parse(upgraded.toString()).binding).toMatchObject({ schemaVersion: 3 });
   expect(await readFile(join(identityDirectory, 'identity.pre-v3.json'))).toEqual(original);
+  const bound = await new FileProjectIdentityStore(f.root, 2000, undefined, { installationLayout: f.layout, provenance: 'install' }).loadOrCreate();
+  expect(await pinCatalogProject(f.layout, f.root, bound.projectId, 2000)).toBe(true); // KC-R5: a positively bound pair before the set
   const worker = new Worker(`const { parentPort, workerData } = require('node:worker_threads'); const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(workerData, { timeout: 1000 }); db.exec('PRAGMA journal_mode=WAL');
     let count = 0; function batch() { db.exec('BEGIN IMMEDIATE'); for (let i=0;i<100;i++) db.prepare('INSERT INTO backup_load(value) VALUES(?)').run('value-'+(++count));
@@ -107,6 +109,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   await expect(new FileInstallationIdentityStore(restored, 2000).read()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_RELOCATED' });
   await new FileInstallationIdentityStore(restored, 2000).resolvePlainRelocation({ choice: 'keep', admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } }, { issuer: readLocalOsIdentity().issuer, subject: readLocalOsIdentity().subject });
   expect((await new FileInstallationIdentityStore(restored, 2000).read())).toMatchObject({ value: { installationId: f.installationId } });
+  // KC-R5 (Astra item 1): the complete set restores P and its guard into the empty target, and keep preserves the pair and its eligibility.
+  expect({ project: await new FileProjectIdentityStore(f.target).read(), eligibility: await catalogProjectEligibility(restored, f.target, bound.projectId) })
+    .toMatchObject({ project: { status: 'available', value: { projectId: bound.projectId } }, eligibility: 'pinned' });
   expect(await readFile(join(restoredIdentity, 'identity.pre-v3.json'))).toEqual(original);
   for (const name of ['MANIFEST.sha256','ledger.db','ledger.fingerprint.json','state.archive.json.gz','authority.key.enc']) expect((await stat(join(f.set,name))).mode & 0o777).toBe(0o600);
   // S1 O6: create, verify and restore leave no SQLite sidecar in the set.

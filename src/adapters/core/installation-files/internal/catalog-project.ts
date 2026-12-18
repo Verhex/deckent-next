@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { projectIdSchema, projectIdentitySchema } from '#domain/index.js';
@@ -69,4 +70,32 @@ export async function pinCatalogProject(layout: ProductLayout, projectRoot: stri
       return (await readCatalogProjectGuard(layout))?.projectId === projectId;
     } catch { return false; }
   }, lockTimeoutMs);
+}
+/**
+ * KC-R5: the project a fresh installation transaction binds, reserved before its identity exists (guard first, so an interrupted transaction
+ * resumes with the same P). KC-R6 (lead decision): an existing unflagged project identity (for example a cloned project folder) is adopted;
+ * only a caller whose new ledger holds no effects calls this. Null when it cannot be verified: no installation record, a null or malformed
+ * guard, a flagged project identity, or a guard naming another project. Never overwrites a guard.
+ */
+export async function reserveCatalogProject(layout: ProductLayout, projectRoot: string, lockTimeoutMs?: number): Promise<string | null> {
+  const directory = guardDirectory(layout);
+  await prepareProductCompanionPath(layout, 'installationIdentity', '-lock');
+  return withConfigWriteLock(directory, async () => {
+    if (!await readPrivateInstallationBytes(request(directory, 'identity.json'))) return null;
+    const guard = await readCatalogProjectGuard(layout), current = await readPrivateInstallationBytes(request(projectDirectory(projectRoot), 'identity.json'));
+    if (guard) return guard.projectId !== null && (!current || parseProjectIdentityRecord(current) === guard.projectId) ? guard.projectId : null;
+    if (current && await hasCatalogUnprovenFlag(projectDirectory(projectRoot))) return null;
+    const projectId = current ? parseProjectIdentityRecord(current) : randomUUID();
+    await publishInstallationFile({ ...request(directory, CATALOG_PROJECT_GUARD), transactionId: CATALOG_PROJECT_GUARD }, catalogProjectGuardBytes({ projectId }), true);
+    return (await readCatalogProjectGuard(layout))?.projectId === projectId ? projectId : null;
+  }, lockTimeoutMs);
+}
+/** KC-R5, read-only: `bound` (guard, record and no flag agree), `legacy` (no guard, an existing project: a pre-R4 pair) or `unverifiable`. */
+export async function verifyCatalogProjectBinding(layout: ProductLayout, projectRoot: string): Promise<'bound' | 'legacy' | 'unverifiable'> {
+  try {
+    const guard = await readCatalogProjectGuard(layout), current = await readPrivateInstallationBytes(request(projectDirectory(projectRoot), 'identity.json'));
+    const projectId = current ? parseProjectIdentityRecord(current) : null;
+    if (!guard) return projectId ? 'legacy' : 'unverifiable';
+    return guard.projectId !== null && projectId === guard.projectId && !await hasCatalogUnprovenFlag(projectDirectory(projectRoot)) ? 'bound' : 'unverifiable';
+  } catch { return 'unverifiable'; }
 }

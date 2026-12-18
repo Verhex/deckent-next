@@ -1,7 +1,7 @@
 import { createTerminalRuntimeClient } from '../support/terminal-runtime-client.js';
 import { once } from 'node:events';
 import { Socket } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -102,6 +102,24 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] e
     const compensated = await f.client.compensateOperation({ ...f.command('cancel', { expectedVersion: '"v2"' }), operation: ref('cancel-order'), compensates: 'gated' });
     expect(compensated).toMatchObject({ status: 'settled', compensates: 'gated', operation: ref('cancel-order'), sequence: 2 });
     await expect(f.client.executeOperation({ ...f.command('bad', { expectedVersion: '"v3"' }), compensates: 'gated' })).rejects.toMatchObject({ code: 'EFFECT_INVALID' });
+    // KC-R5 (Astra item 1): after the positive binding the whole project identity folder is lost. New and open configured operations refuse typed
+    // through the runtime peer and in this process; nothing is sent and nothing re-creates the project, also across a service restart. With the
+    // folder back, the open operation settles from its own key without a second write.
+    await f.policy('allow'); f.server.records.set('PO-2', 1);
+    f.server.faults.dropAfterWrite = 1; f.server.faults.lookupDown = 1;
+    await expect(f.client.executeOperation(f.command('open', { expectedVersion: '"v3"' }))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+    const projectDir = join(f.project, '.deckent/project-identity'); await rename(projectDir, `${projectDir}.lost`);
+    const before = { ...f.server.requests }, fresh = f.command('fresh', { target: { kind: 'records', id: 'PO-2' }, expectedVersion: '"v1"' });
+    const code = (promise: Promise<unknown>) => promise.then(() => 'accepted', (error: { code?: string }) => error.code);
+    const refusals = [await code(f.client.executeOperation(fresh)), await code(f.client.executeOperation(f.command('open', { expectedVersion: '"v3"' }))),
+      await code(executeConfiguredOperation(f.project, fresh as never, { env: f.env })), await code(executeConfiguredOperation(f.project, f.command('open', { expectedVersion: '"v3"' }) as never, { env: f.env }))];
+    await stopTestRuntimeService(f.service);
+    const restarted = await startTestRuntimeService(f.project, f.env).then(async service => { await stopTestRuntimeService(service); return 'started'; }, (error: { code?: string }) => error.code ?? String(error));
+    expect({ refusals, requests: f.server.requests, project: await stat(projectDir).then(() => 'present', () => 'absent'), restarted })
+      .toEqual({ refusals: Array(4).fill('PROJECT_IDENTITY_UNAVAILABLE'), requests: before, project: 'absent', restarted: 'PROJECT_IDENTITY_UNAVAILABLE' });
+    await rename(`${projectDir}.lost`, projectDir);
+    expect(await executeConfiguredOperation(f.project, f.command('open', { expectedVersion: '"v3"' }) as never, { env: f.env })).toMatchObject({ status: 'settled', commandId: 'open' });
+    expect(f.server.requests.posts).toBe(before.posts);
   } finally { await stopTestRuntimeService(f.service); }
 });
 

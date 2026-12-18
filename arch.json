@@ -3108,7 +3108,8 @@
         "src/engine/core/runtime",
         "src/composition/core/root",
         "src/platform/core/redaction",
-        "src/platform/core/i18n"
+        "src/platform/core/i18n",
+        "src/platform/core/errors"
       ],
       "plan": "EXECUTION"
     },

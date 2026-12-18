@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -123,5 +124,19 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
       expect(db.prepare('SELECT command_id,state,sequence FROM effect_intents').all()).toEqual([{ command_id: 'mcp-gated', state: 'settled', sequence: 1 }]);
       expect(db.prepare('SELECT approval_id FROM approvals').all()).toEqual([{ approval_id: pending.approval!.approvalId }]);
     } finally { db.close(); }
+    // KC-R5 (Astra item 2): the independent MCP peer process under D2. An allow decided while the installation read A, still unused, admits
+    // nothing once the installation identity reads B: the peer gets its own new pending request and nothing is sent; back under A it settles once.
+    const copied = { ...command, commandId: 'mcp-copied', idempotencyKey: 'mcp-copied', expectedVersion: '"v2"' };
+    const first = await call('execute_operation', copied); expect(first).toMatchObject({ status: 'approval-pending' });
+    const copiedPath = join(root, 'copied-decision.json');
+    await writeFile(copiedPath, JSON.stringify({ ...decision, approvalId: first.approval!.approvalId, commandId: 'cli-allow-copied' }));
+    expect((await bounded(terminalProgram([process.execPath, cli, 'approval', 'decide', '--input', copiedPath, '--json'], env, project, 'tty', '', true), 'CLI_DECIDE_TIMEOUT')).status).toBe(0);
+    const identityFile = join(productResourcePath(opened.layout, 'installationIdentity'), 'identity.json'), original = await readFile(identityFile, 'utf8');
+    await writeFile(identityFile, original.replace(JSON.parse(original).installationId, randomUUID()));
+    const underB = await call('execute_operation', copied);
+    expect({ status: underB.status, other: underB.approval?.approvalId !== first.approval!.approvalId, posts: records.requests.posts }).toEqual({ status: 'approval-pending', other: true, posts: 1 });
+    await writeFile(identityFile, original);
+    expect(await call('execute_operation', copied)).toMatchObject({ status: 'settled', commandId: 'mcp-copied', sequence: 2 });
+    expect(records.requests.posts).toBe(2);
   } finally { await client.close().catch(() => undefined); await transport.close().catch(() => undefined); }
 });

@@ -1227,8 +1227,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   başlangıcında) yayımlanan, onu içermeyen bir setten geri yüklenen ya da değiştirilen proje kimliği yapılandırılmış
   yazıları `PROJECT_IDENTITY_UNAVAILABLE` ile durdurur; inceleme ve diğer işler sürer. Kurtarma için özgün projeyi ve
   defteri içeren doğrulanmış tam bir seti, önceki yazıcıyı emekliye ayırarak boş bir klasöre geri yükleyin. Projeyi
-  yeniden kurmak için `deckent init identity --new` kullanmayın. Yükseltmeden önce eski yazıcıları durdurun: eski
-  sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
+  yeniden kurmak için `deckent init identity --new` kullanmayın. Taze `deckent init` projesini kaydedip doğruladıktan
+  sonra başarı bildirir: bu kayıt yazılamaz ya da denetlenemezse `PROJECT_IDENTITY_UNAVAILABLE` ile durur ve aynı
+  komut aynı kurulumu kaldığı yerden sürdürür. `deckent init` yeniden çalıştırıldığında kurulumdan sonra kaybolan bir
+  projeyi asla yeniden oluşturmaz. Yeni defterli taze `deckent init` klasörde zaten bulunan proje kimliğini (örneğin
+  klonlanmış bir proje klasöründe) benimser; her kurulum yine kendi anahtarlarını gönderir. Doğrulanmış bir kurulum
+  dışında yayımlanmış proje kimliği init'i aynı biçimde durdurur; o kurulumu yeni bir klasörde başlatın. Onay bekleyen bir SDK çağrısı karardan sonra kurulumu yeniden açar; beklerken
+  kurulum, proje, defter konumu ya da dosyası veya işlemin hedefi değiştiyse hiçbir şey kaydedilmeden ve
+  gönderilmeden `OPERATION_CONTEXT_CHANGED` ile durur. İşlemi güncel ayarlarla yeniden gönderin. Yükseltmeden önce
+  eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.

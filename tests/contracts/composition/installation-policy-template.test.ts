@@ -1,13 +1,14 @@
 import { FIRST_RUN_V16_RULE_IDS, FIRST_RUN_V18_RULE_IDS, FIRST_RUN_V19_RULE_IDS } from '../support/first-run-v16.js';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, inspectPolicyTemplate, previewPolicyTemplateInstallation, upgradePolicyTemplateInstallation as upgradeInstallation } from '#composition/core/installation/index.js';
 import { applySetupPermissions, configuredSetup, observeSetupPermissions } from '#composition/core/setup/index.js';
 import { main as cliMain } from '#composition/core/cli/index.js';
 import { main } from '#surfaces/index.js';
+import * as adapterModule from '#adapters/index.js';
 import { FileInstallationIdentityStore, readLocalOsIdentity } from '#adapters/index.js';
 
 import { FIRST_RUN_TOOL_NAMES, PermissionModeApplication, type SetupStage } from '#engine/index.js';
@@ -72,6 +73,39 @@ it('previews without touching disk, then a real apply journals and writes policy
   expect(await readFile(policyPath, 'utf8')).toBe(policyBytes);
   expect(await readFile(bindingsPath, 'utf8')).toBe(bindingsBytes);
   expect(await Promise.all(identityPaths.map(path => readFile(path, 'utf8')))).toEqual(identities);
+  // KC-R5 P1: the fresh first publication bound its project before commit (guard names P, no unproven flag). A committed replay never re-creates a
+  // lost project or reports success without its binding; a pre-R4 pair (no guard) still replays and stays enrollable.
+  const guardPath = join(dirname(identityPaths[0]!), 'catalog-project.v1.json'), projectDir = dirname(identityPaths[1]!);
+  const bound = { guard: JSON.parse(await readFile(guardPath, 'utf8')), flag: await stat(join(projectDir, 'catalog-unproven.v1.json')).then(() => true, () => false) };
+  expect(bound).toEqual({ guard: { schemaVersion: 1, projectId: JSON.parse(identities[1]!).projectId }, flag: false });
+  await rename(projectDir, `${projectDir}.lost`);
+  await expect(applyPolicyTemplateInstallation(root, 'installation')).rejects.toMatchObject({ code: 'PROJECT_IDENTITY_UNAVAILABLE' });
+  expect(await stat(projectDir).then(() => 'present', () => 'absent')).toBe('absent');
+  await rename(`${projectDir}.lost`, projectDir); const guardBytes = await readFile(guardPath); await rm(guardPath);
+  expect(await applyPolicyTemplateInstallation(root, 'installation')).toMatchObject({ status: 'replayed' });
+  expect(await stat(guardPath).then(() => 'present', () => 'absent')).toBe('absent'); await writeFile(guardPath, guardBytes, { mode: 0o600 });
+  // A failed binding write before commit is an explicit refusal that leaves the journal pending; the resume binds one project, the same one.
+  const second = await project(), secondLayout = resolveProductLayout({ projectRoot: second });
+  const loadOrCreate = FileInstallationIdentityStore.prototype.loadOrCreate, locked = vi.spyOn(FileInstallationIdentityStore.prototype, 'loadOrCreate')
+    .mockImplementationOnce(async function (this: FileInstallationIdentityStore) { const value = await loadOrCreate.call(this); await chmod(join(secondLayout.root, 'installation-identity'), 0o500); return value; });
+  const refused = await applyPolicyTemplateInstallation(second, 'installation').then(result => result.status, (error: { code?: string }) => error.code);
+  locked.mockRestore(); await chmod(join(secondLayout.root, 'installation-identity'), 0o700);
+  expect.soft({ refused, journal: JSON.parse(await readFile(join(second, '.deckent/installation/journal.json'), 'utf8')).phase }).toEqual({ refused: 'PROJECT_IDENTITY_UNAVAILABLE', journal: 'pending' });
+  expect.soft((await applyPolicyTemplateInstallation(second, 'installation')).status).toBe('installed');
+  const secondProject = JSON.parse(await readFile(join(second, '.deckent/project-identity/identity.json'), 'utf8')).projectId;
+  expect(await readFile(join(secondLayout.root, 'installation-identity/catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null)).toEqual({ schemaVersion: 1, projectId: secondProject });
+
+  // An interruption after the policy reached disk and before the bindings: the resume is the same fresh transaction and binds its project.
+  const third = await project(), publish = adapterModule.publishInstallationFile;
+  const crash = vi.spyOn(adapterModule, 'publishInstallationFile').mockImplementation(async (request, ...rest) => {
+    if (request.path.endsWith('bindings.json')) { crash.mockRestore(); throw new Error('SIMULATED_CRASH'); }
+    return publish(request, ...rest);
+  });
+  await expect(applyPolicyTemplateInstallation(third, 'installation')).rejects.toThrow('SIMULATED_CRASH'); crash.mockRestore();
+  expect(await stat(join(third, '.deckent/policy.json')).then(() => 'present', () => 'absent')).toBe('present');
+  expect((await applyPolicyTemplateInstallation(third, 'installation')).status).toBe('installed');
+  expect(await readFile(join(third, '.deckent/installation-identity/catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null))
+    .toEqual({ schemaVersion: 1, projectId: JSON.parse(await readFile(join(third, '.deckent/project-identity/identity.json'), 'utf8')).projectId });
 
   // F7: setup's language write advances config after the first publication; replay must retain that audited progress.
   const configPath = join(root, '.deckent/config.json'), journalPath = join(root, '.deckent/installation/journal.json');

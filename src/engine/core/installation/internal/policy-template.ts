@@ -114,6 +114,8 @@ export interface PreparedPolicyTemplateInstallation { readonly resolvedPolicy: P
   publish(target: PolicyTemplatePublishTarget, transactionId: string): Promise<void>;
   verify(target: PolicyTemplatePublishTarget, transactionId: string): Promise<void>;
   now(): number;
+  /** KC-R5: binds (pending, before commit) or verifies (committed replay) the installation's project from this transaction's record; throws to refuse. */
+  bindProject?(record: NonNullable<BootstrapObservation['record']>, replayed: boolean): Promise<void>;
 }
 
 function canonical(input: unknown): string {
@@ -205,6 +207,7 @@ export class PolicyTemplateInstallationApplication {
     if (!observed.record) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     if (observed.record.phase === 'committed') {
       for (const target of targets) await this.ports.verify(target, preview.transactionId);
+      await this.ports.bindProject?.(observed.record, true);
       return this.result(preview, 'replayed');
     }
     for (const target of targets) {
@@ -218,6 +221,7 @@ export class PolicyTemplateInstallationApplication {
     // per-target verify above only confirms that one target immediately after its own publish, not that it is
     // still correct once every target has finished.
     for (const target of targets) await this.ports.verify(target, preview.transactionId);
+    await this.ports.bindProject?.(observed.record!, false); // committed means the project binding is durable
     const { checksum: ignored, ...current } = observed.record!; void ignored;
     await this.ports.journal.write(observed, { ...current, phase: 'committed', blockers: [], updatedAtMs: Math.max(current.updatedAtMs, this.ports.now()) });
     return this.result(preview, 'installed');

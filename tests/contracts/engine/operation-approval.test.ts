@@ -93,6 +93,22 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
     const d2 = digest(encodeCommandProjection('operation-approval:2', { scopeId: 'scope', subject: { kind: 'operation', operation: descriptor.operation, target: { kind: 'records', id: 'PO-1' },
       commandId: 'cmd-1', inputDigest: digest('input'), targetBinding: digest('binding'), expectedVersion: '"v1"', compensates: null }, requester, installationId: A, projectId: P, wireKey: digest('wire') }));
     expect(await f.broker.admit(descriptor, 'require-approval', command(), f.principal, tuples[0]!)).toEqual({ approval: { approvalId: pending[0], actionDigest: d2 } });
+    // KC-R5 (Astra items 2 and 4): an unused D1 allow decided before the upgrade and still inside its window never admits the keyed command; it
+    // opens its own request (the same allow still admits the unkeyed form, so it is live). A consumed D1 pin past its window keeps the stored
+    // v1 record resumable without any new request; a stored v2 key pinned under D1 is a conflict.
+    f.time.wallMs = 600_000;
+    const legacy = await f.broker.admit(descriptor, 'require-approval', command('cmd-legacy'), f.principal, context());
+    if (!legacy || !('pending' in legacy)) throw new Error('expected pending');
+    await f.decide(legacy.pending.approvalId, 'allow');
+    const legacyKeyed = { key: { installationId: A, projectId: P, wireKey: digest('legacy-wire'), stored: null } } as const;
+    const reasked = await f.broker.admit(descriptor, 'require-approval', command('cmd-legacy'), f.principal, context(null, legacyKeyed));
+    expect(reasked && 'pending' in reasked && reasked.pending.approvalId !== legacy.pending.approvalId).toBe(true);
+    expect(await f.broker.admit(descriptor, 'require-approval', command('cmd-legacy'), f.principal, context())).toMatchObject({ approval: { approvalId: legacy.pending.approvalId } });
+    const created = vi.spyOn(f.journal.store, 'create');
+    const v1Pinned = (stored: 'v1' | 'v2') => context(f.record(admitted.approval, 'unknown'), { key: { installationId: A, projectId: P, wireKey: digest('w'), stored } });
+    expect(await f.broker.admit(descriptor, 'require-approval', command(), f.principal, v1Pinned('v1'))).toEqual(admitted);
+    await expect(f.broker.admit(descriptor, 'require-approval', command(), f.principal, v1Pinned('v2'))).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });
+    expect(created).not.toHaveBeenCalled();
   } finally { f.close(); }
 });
 
