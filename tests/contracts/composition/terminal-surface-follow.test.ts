@@ -89,10 +89,12 @@ it('binds the production follow to the ledger publications and skips another sco
     db.prepare('UPDATE runs SET list_v1=NULL,revision=? WHERE scope_id=? AND run_id=?').run(4, 's', 'run-1');
     const jumped = await live.iterator.next();
     expect(jumped.value).toMatchObject({ kind: 'run', sequence: 4, id: 'run-1' });
-    // D8 F8: a dispatch (the worker's slot grant) is a worker change although the run revision stays.
-    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('other', 'foreign-dispatch', '{}');
-    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('s', 'attempt-2', '{}');
+    // D8 F8: a dispatch (the worker's slot) and its launch grant are worker changes although the run revision stays.
+    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('other', 'foreign-dispatch', '{"launch":"pending","terminal":null}');
+    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('s', 'attempt-2', '{"launch":"pending","terminal":null}');
     expect((await live.iterator.next()).value).toMatchObject({ kind: 'worker', scopeId: 's', sequence: 2, id: 'attempt-2' });
+    db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run('{"launch":"granted","terminal":null}', 's', 'attempt-2');
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'worker', scopeId: 's', sequence: 3, id: 'attempt-2' });
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
 });
 
@@ -363,7 +365,7 @@ it('refuses a different principal before any publication SQL or ready notificati
         .toMatchObject({ ok: true, result: { schemaVersion: 1, end: 'denied', position: null } });
       expect(events).toEqual([]);
       // The service runs its own maintenance reads meanwhile; none of the subscription's tail or snapshot statements ran.
-      expect(publications(sql.mock.calls).filter(text => /coalesce\(max\(rowid\),0\) AS n FROM|SELECT run_id, revision FROM runs|AS id(, state)? FROM \w+ WHERE scope_id=\?/.test(text))).toEqual([]);
+      expect(publications(sql.mock.calls).filter(text => /coalesce\(max\(rowid\),0\) AS n FROM|SELECT run_id, revision FROM runs|AS state FROM dispatches|AS id(, state)? FROM \w+ WHERE scope_id=\?/.test(text))).toEqual([]);
     } finally { await stopTestRuntimeService(service); }
   }
   // Every reconnect is authorized afresh: a position issued to another principal never resumes (a gap and a fresh snapshot), and a refused
