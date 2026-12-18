@@ -1,4 +1,4 @@
-import type { AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
+import { isAttachmentMessage, type AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate } from './status-row.js';
 
 /** The last automatic summary the workline saw in this conversation (`compacted` delta). */
@@ -50,7 +50,8 @@ export function contextBreakdown(history: readonly AgentChatMessage[]): ContextB
   for (const message of history) {
     if (message.role === 'system') { system += bytes(message.content); continue; }
     if (message.role === 'user') {
-      const at = message.content.indexOf(ATTACHED);
+      // 267: an attachment message is all files; a combined message from before it has them after its typed text.
+      const at = isAttachmentMessage(message) ? 0 : message.content.indexOf(ATTACHED);
       const typed = at >= 0 ? message.content.slice(0, at) : message.content, files = at >= 0 ? message.content.slice(at) : '';
       user += bytes(typed); attachments += bytes(files);
       if (files) items.push({ name: 'attachments', size: bytes(files) });

@@ -63,7 +63,8 @@ describe('workspace @file index, ranking and bounded attachment (T-L5)', () => {
     expect(asked).toEqual([32_768, 32_768, 32_768, 32_768, 32_768]);
     expect(result.notes.map(note => note.status === 'refused' ? `${note.path}:${note.reason}` : `${note.path}:${note.bytes}`)).toEqual(['no:not-found',
       'f0:32768', 'f1:32768', 'f2:32768', 'f3:32768', 'f4:limit', 'f5:limit', 'f6:limit', 'f7:limit', 'f8:limit']);
-    expect(Buffer.byteLength(result.content, 'utf8')).toBeLessThan(131_072 + 2_000);
-    expect(result.content).toContain('--- attached file f0 (first 32768 of 40000 bytes; the rest was not attached) ---');
+    expect(Buffer.byteLength(result.attachments!, 'utf8')).toBeLessThan(131_072 + 2_000);
+    // 267: the result is the file blocks alone (the line's attachment message), never the typed text.
+    expect(result.attachments!.startsWith('--- attached file f0 (first 32768 of 40000 bytes; the rest was not attached) ---')).toBe(true);
   });
 });

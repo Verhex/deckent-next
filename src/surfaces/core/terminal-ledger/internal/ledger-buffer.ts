@@ -31,7 +31,7 @@ export function compactLedger(buffer: LedgerBuffer, printed: number, compactAt =
   return Object.freeze({ ...buffer, epoch: buffer.epoch + 1, pending: Object.freeze(buffer.pending.slice(printed)) });
 }
 
-import type { AgentChatMessage, ChatTurnMessage } from '#surfaces/core/terminal-kit/index.js';
+import { isAttachmentMessage, type AgentChatMessage, type ChatTurnMessage } from '#surfaces/core/terminal-kit/index.js';
 export type { AgentChatMessage, ChatTurnMessage };
 
 /** Keeps the system instruction and the newest messages; `limit` counts every message including the system one. */
@@ -54,12 +54,20 @@ export function boundAgentHistory(system: AgentChatMessage, history: readonly Ag
     while (start > 0 && recent[start - 1]!.role !== 'user') start -= 1;
     start = Math.max(0, start - 1);
   }
+  // 267: an exchange that starts with the person's line keeps the `@file` attachment message sent just before it.
+  if (isAttachmentMessage(recent[start - 1])) start -= 1;
   return Object.freeze([system, ...recent.slice(start)]);
 }
 
 /** The whole agent history behind the system instruction: its lifecycle is the runtime's measurement and compaction, not a count. */
 export function agentHistory(system: AgentChatMessage, history: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
   return Object.freeze([system, ...history.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length))]);
+}
+
+/** 267: a runtime compaction returns wire messages; an attachment message it kept verbatim gets its mark back from the history the turn started from. */
+export function remarkAttachments(before: readonly AgentChatMessage[], after: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
+  const marked = new Set(before.filter(isAttachmentMessage).map(message => message.content));
+  return Object.freeze(after.map(message => message.role === 'user' && marked.has(message.content) ? { ...message, attachment: true as const } : message));
 }
 
 /** The plain (tool-less) form of an agent history, for the non-streaming path. */

@@ -1,4 +1,4 @@
-import type { AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
+import { isAttachmentMessage, type AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate, humanRecordText } from '#surfaces/core/terminal-render/index.js';
 import type { KnownSecretSnapshot } from '#platform/index.js';
 import { notice, type WorkLedgerEntry, WORK_LEDGER_SCHEMA_VERSION } from '#surfaces/core/terminal-ledger/index.js';
@@ -34,8 +34,10 @@ export function resumedHistoryEntries(messages: readonly AgentChatMessage[], lab
     if (message.role === 'tool') { tools++; continue; }
     flush();
     if (message.role === 'user') {
+      if (isAttachmentMessage(message)) continue; // 267: the attachment's body is not replayed; the person's line follows it
       if ([SUMMARY_MARK, EXCERPT_MARK, RENDER_MARK].some(mark => message.content.startsWith(mark))) { rows.push(notice('info', labels.summarized)); continue; }
-      // NATIVE-BAGLAM: the terminal's own active-work note is model context, never shown as what the person typed.
+      // NATIVE-BAGLAM: the terminal's own active-work note is model context, never shown as what the person typed. A combined message from before 267
+      // (typed text, then its file blocks) still shows only its typed text.
       const safe = humanRecordText(withoutActiveWorkNote(message.content), known);
       const attached = safe.indexOf(ATTACHED);
       const text = (attached >= 0 ? safe.slice(0, attached) : safe).trim();
@@ -54,7 +56,7 @@ export function resumedHistoryEntries(messages: readonly AgentChatMessage[], lab
 export function freshContextHistory(history: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
   const [system, ...rest] = history;
   const kept = rest.flatMap(message => {
-    if (message.role !== 'user') return [];
+    if (message.role !== 'user' || isAttachmentMessage(message)) return [];
     if ([SUMMARY_MARK, EXCERPT_MARK, RENDER_MARK].some(mark => message.content.startsWith(mark))) return [message];
     const typed = withoutActiveWorkNote(message.content), attached = typed.indexOf(ATTACHED), text = (attached >= 0 ? typed.slice(0, attached) : typed).trim();
     return text ? [{ ...message, content: text }] : [];

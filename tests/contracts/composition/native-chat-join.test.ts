@@ -209,6 +209,14 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
   await r.run('k11-routed-2', [{ role: 'user', content: 'Rename a.txt' }, { role: 'assistant', content: 'Work started.', toolCalls: [] }, { role: 'user', content: 'Add a README.md' }]);
   const user = JSON.parse(r.state.prompt).messages[1].content as string;
   expect(user).toMatch(/^Earlier messages of this chat, as JSON \(context only\):\n\[\{"role":"user","content":"Rename a\.txt"\},\{"role":"assistant","content":"Work started\."\}\]\n\nThe person's new message \(this turn's request\):\nAdd a README\.md$/u);
+  // 267 (Astra 4029): an `@file` request's files, sent as their own message just before the typed line, are labelled context and the request is
+  // only the line, on the first turn and on a later one.
+  const files = { role: 'user' as const, content: '--- attached file a.txt (4 bytes) ---\nBODY\n--- end of a.txt ---' }, frame = (context: string, line: string) =>
+    `Earlier messages of this chat, as JSON (context only):\n${context}\n\nThe person's new message (this turn's request):\n${line}`;
+  await r.run('k11-routed-3', [files, { role: 'user', content: 'Summarize @a.txt' }]);
+  expect(JSON.parse(r.state.prompt).messages[1].content).toBe(frame(JSON.stringify([files]), 'Summarize @a.txt'));
+  await r.run('k11-routed-4', [files, { role: 'user', content: 'Summarize @a.txt' }, { role: 'assistant', content: 'Done.', toolCalls: [] }, files, { role: 'user', content: 'Compare @a.txt' }]);
+  expect(JSON.parse(r.state.prompt).messages[1].content).toBe(frame(JSON.stringify([files, { role: 'user', content: 'Summarize @a.txt' }, { role: 'assistant', content: 'Done.' }, files]), 'Compare @a.txt'));
   Object.assign(h.f.options.env, { DECKENT_LANGUAGE: 'en' });
   h.state.limitAfterTool = 'credits-required';
   const failed = await h.run('credits-after-tool');

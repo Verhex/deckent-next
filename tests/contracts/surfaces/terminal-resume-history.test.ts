@@ -8,7 +8,7 @@ import { bindSessionScope, type AgentChatMessage } from '#surfaces/core/terminal
 import { terminalRenderLabels, terminalSessionLabels } from '#surfaces/core/terminal-labels/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORKLINE_TEST_LABELS, mountWorkline, settle, until } from '../support/workline-harness.js';
-import { resumedHistoryEntries, RESUME_SHOWN_MESSAGES, RESUME_USER_TEXT_CHARS } from '#surfaces/core/terminal/index.js';
+import { boundAgentHistory, resumedHistoryEntries, RESUME_SHOWN_MESSAGES, RESUME_USER_TEXT_CHARS } from '#surfaces/core/terminal/index.js';
 
 const user = (content: string) => ({ role: 'user' as const, content });
 const assistant = (content: string) => ({ role: 'assistant' as const, content, toolCalls: [] });
@@ -86,9 +86,23 @@ describe('markers shared with the engine and the mention composition', () => {
     const attached = await attachTerminalMentions({ projectRoot: '/p', scopeId: 's', text: 'look', paths: ['a.ts'], options: {} }, {
       find: async () => ({ schemaVersion: 1, paths: [], truncated: false, incomplete: false }),
       attach: async () => ({ schemaVersion: 1, path: 'a.ts', status: 'attached', content: 'BODY-OF-A', bytes: 9, totalBytes: 9, truncated: false }) });
-    const message = user(attached.content);
-    expect(texts(resumedHistoryEntries([message]))).toEqual(['user:look']);
+    // 267: the files go as their own message, marked as the attachment, just before the typed line; a combined message from before 267 still
+    // shows and counts its typed text first. Resume shows the line, /context counts the files, a fresh context keeps only the line.
+    const blocks = attached.attachments!, message = user(`look\n\n${blocks}`), split = [{ ...user(blocks), attachment: true as const }, user('look')];
+    expect(texts(resumedHistoryEntries([message]))).toEqual(['user:look']); expect(texts(resumedHistoryEntries(split))).toEqual(['user:look']);
     expect(contextBreakdown([message]).attachments).toBeGreaterThan(9);
+    expect(contextBreakdown(split)).toMatchObject({ attachments: contextBreakdown([message]).attachments - 2, user: 4 });
+    expect(freshContextHistory([{ role: 'system', content: 's' }, ...split])).toEqual([{ role: 'system', content: 's' }, user('look')]);
+    // Astra 4027: a typed line that only starts like a file block has no mark: it is the person's text in resume, /context and a fresh context.
+    expect(texts(resumedHistoryEntries([user(blocks)]))).toEqual([`user:${blocks.trim()}`]);
+    expect(contextBreakdown([user(blocks)])).toMatchObject({ attachments: 0, user: Buffer.byteLength(blocks) });
+    expect(freshContextHistory([{ role: 'system', content: 's' }, user(blocks)])).toEqual([{ role: 'system', content: 's' }, user(blocks.trim())]);
+    // 267: the plain-turn window keeps the marked attachment with the line after it, at the smallest window too; an unmarked user message is a turn
+    // of its own.
+    const files = { ...user('FILES'), attachment: true as const }, system = { role: 'system' as const, content: 's' }, reply = { role: 'assistant' as const, content: 'a', toolCalls: [] };
+    expect(boundAgentHistory(system, [user('u1'), reply, files, user('u2'), reply], 2)).toEqual([system, files, user('u2'), reply]);
+    expect(boundAgentHistory(system, [user('u1'), reply, files, user('u2')], 2)).toEqual([system, files, user('u2')]);
+    expect(boundAgentHistory(system, [user('u1'), reply, user('FILES'), user('u2'), reply], 2)).toEqual([system, user('u2'), reply]);
   });
 });
 
