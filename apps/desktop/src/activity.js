@@ -235,7 +235,10 @@ export function deliveryApplies(run,row){
 }
 
 // D8 F6 (C7): what ran and what did not after a cancel, from the Run's own task phases.
+// Shown once no task is still pending, active, evaluating or awaiting a decision: before that the counts are not the result.
+const TASK_OPEN=new Set(['pending','active','evaluating','awaiting-decision']);
 export function cancelCounts(run){
+  if(run.tasks.some(task=>TASK_OPEN.has(task.phase))) return null;
   const count=match=>run.tasks.filter(match).length;
   return {done:count(task=>task.phase==='accepted'),prevented:count(task=>task.phase==='cancelled'&&task.cancelled==='prevented-before-launch'),
     exited:count(task=>task.phase==='cancelled'&&task.cancelled==='exited-under-cancellation'),

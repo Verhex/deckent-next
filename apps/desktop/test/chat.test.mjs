@@ -61,7 +61,8 @@ test('planning replaces quota waits by call and preserves the approval and the a
   const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable}=await import('../src/activity.js');
   // D8 F6 (C7): a cancel's result counts finished, prevented, exited and unknown tasks; only an open Run offers the cancel step.
   assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
-    {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'active',unknown:true}]}),{done:1,prevented:1,exited:1,unknown:3});
+    {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true}]}),{done:1,prevented:1,exited:1,unknown:3});
+  assert.equal(cancelCounts({tasks:[{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'active'}]}),null);
   assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
   assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);

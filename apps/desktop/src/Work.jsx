@@ -213,18 +213,18 @@ function Reason({code,run,t}){
 function CancelRun({run,request,t,scopeId}){
   const [step,setStep]=useState(null);
   async function confirm(){
-    setStep({pending:true});
-    try { setStep({view:await request('cancel_run',{runId:run.id,expectedRevision:run.revision})}); }
+    setStep({...step,pending:true});
+    try { setStep({view:await request('cancel_run',{runId:run.id,expectedRevision:step.revision})}); }
     catch(error){ setStep({error:String(error)}); }
   }
   if(step?.view) return <Notice tone="a"><span role="status">{t('desktop.cancel.recorded',{revision:step.view.revision})}</span></Notice>;
   if(!step || step.error) return <section className="state cancel">
     {step?.error && <Notice tone={step.error==='RUN_STORE_CONFLICT'?'b':'e'}>
       {step.error==='RUN_STORE_CONFLICT'?t('desktop.cancel.conflict'):t('desktop.service.refused',{code:step.error})}</Notice>}
-    {cancellable(run) && <Button className="outline" onClick={()=>setStep({confirm:true})}>{t('desktop.cancel.open')}</Button>}</section>;
+    {cancellable(run) && <Button className="outline" onClick={()=>setStep({revision:run.revision})}>{t('desktop.cancel.open')}</Button>}</section>;
   return <section className="state cancel" role="alertdialog" aria-labelledby={'cancel-'+run.id}>
     <strong id={'cancel-'+run.id}>{t('desktop.cancel.title',{run:runName(run,t)})}</strong>
-    <p>{t('desktop.cancel.scope',{scope:scopeId,revision:run.revision})}</p>
+    <p>{t('desktop.cancel.scope',{scope:scopeId,revision:step.revision})}</p>
     <ul>{run.tasks.map(task=><li key={task.id}>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}</li>)}</ul>
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
     {run.cancelling && <p>{t('desktop.cancel.already')}</p>}
@@ -280,7 +280,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       {run.progression.reason!==(run.failureCode??run.reason) && <Reason code={run.progression.reason} t={t} run={run}/>}
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
-    {run.cancelling && <><p>{t('desktop.cancel.result',cancelCounts(run))}</p><p>{t('desktop.cancel.delivery')}</p>
+    {run.cancelling && <>{cancelCounts(run) && <p>{t('desktop.cancel.result',cancelCounts(run))}</p>}<p>{t('desktop.cancel.delivery')}</p>
       <Command t={t}>{`deckent run cancel --scope ${state.scopeId} --id ${id}`}</Command></>}
     {state.live && cancellable(run) && <CancelRun key={id} {...{run,request,t}} scopeId={state.scopeId}/>}
     {state.live && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
