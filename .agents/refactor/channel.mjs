@@ -42,17 +42,23 @@ export function parse(text, cutoff = 1286) {
 }
 // The transport address is a mailbox. Only the first line selects a session.
 const target = body => /^TO: (reviewer|codex|lead) ([a-zA-Z0-9_-]+)$/.exec(body.split('\n', 1)[0]);
-function routed(entry, session, role) {
-  const match = target(entry.body);
-  if (!match) return entry.to !== 'astra' && !entry.body.startsWith('TO:');
-  return match[2] === session && (!role || match[1] === role) &&
-    (entry.to === 'astra' ? match[1] !== 'lead' : match[1] === 'lead');
-}
 const command = body => body.replace(/^(?:TO: [^\n]*\n)?(?:FROM: [^\n]*\n)?/, '').split('\n', 1)[0];
 const reviewRequest = body => /^(?:REQUEST_REVIEW|REVIEW REQUEST)(?:\s|$)/.test(command(body));
+const sessionMailbox = to => to === 'astra' || to === 'opus';
+function addressed(to, body, match = target(body)) {
+  if (to === 'opus') return match?.[1] === 'lead';
+  if (to === 'astra') return match?.[1] === 'reviewer' || (match?.[1] === 'codex' && !reviewRequest(body));
+  return true;
+}
+function routed(entry, session, role) {
+  const match = target(entry.body);
+  if (!match) return !sessionMailbox(entry.to) && !entry.body.startsWith('TO:');
+  if (match[2] !== session || (role && match[1] !== role)) return false;
+  return sessionMailbox(entry.to) ? addressed(entry.to, entry.body, match) : match[1] === 'lead';
+}
 function hasReply(entries, entry, kinds) {
   return entries.some(reply => reply.seq > entry.seq && reply.from === entry.to && reply.to === entry.from &&
-    kinds.includes(command(reply.body).split(/\s+/)[0]) &&
+    addressed(reply.to, reply.body) && kinds.includes(command(reply.body).split(/\s+/)[0]) &&
     command(reply.body).split(/\s+/).includes(`re=${entry.seq}:${entry.hash.slice(0, 12)}`));
 }
 function cancelled(entries, entry) {
@@ -61,7 +67,7 @@ function cancelled(entries, entry) {
     command(other.body).split(/\s+/, 2).join(' ') === `CANCEL re=${entry.seq}:${entry.hash.slice(0, 12)}`);
 }
 export function pending(entries, recipient, session, role) {
-  return entries.filter(entry => entry.to === recipient && (session === undefined || routed(entry, session, role)) &&
+  return entries.filter(entry => entry.to === recipient && routed(entry, session, role) &&
     !/^ACK(?:\s|$)/.test(command(entry.body)) && !cancelled(entries, entry) &&
     !hasReply(entries, entry, reviewRequest(entry.body) ? ['REVIEW'] : ['ACK', 'REVIEW']));
 }
@@ -86,11 +92,15 @@ function withSeq(text, next) {
 export function append(file, from, to, body, cutoff = 1286) {
   if (!names[from] || !names[to]) throw new Error('Unknown channel address');
   if (/^## ENTRY |<!-- (body:(start|end)|channel )/m.test(body) || Buffer.byteLength(body) > 32768) throw new Error('Invalid/oversize body');
+  body = body.replace(/\r\n/g, '\n').replace(/\n*$/, '\n');
+  if (!addressed(canonical(to), body)) {
+    throw new Error(canonical(to) === 'opus' ? 'First line required: TO: lead <session-id>' :
+      'First line required: TO: reviewer <session-id> or TO: codex <session-id>');
+  }
   return locked(file, () => {
     const prior = safeRead(file); parse(prior, cutoff);
     const recorded = Number(SEQ_HEADER.exec(prior)?.[1] ?? 0);
     const seq = Math.max(cutoff + 1, recorded, ...[...prior.matchAll(/^## ENTRY (\d+) /gm)].map(m => Number(m[1]) + 1));
-    body = body.replace(/\r\n/g, '\n').replace(/\n*$/, '\n');
     const hash = digest(body);
     const record = `\n## ENTRY ${seq} · from=${from} · to=${to} · at=${new Date().toISOString()} · sha256=${hash}\n<!-- body:start seq=${seq} -->\n${body}<!-- body:end seq=${seq} -->\n`;
     const next = withSeq(prior, seq + 1) + record;
@@ -108,7 +118,7 @@ export function consume(file, actor, seq, log, cutoff = 1286, session) {
     const entry = entries.find(item => item.seq === seq);
     if (!entry) throw new Error(`No pending entry ${seq}`);
     if (entry.to !== canonical(actor)) throw new Error('Only the recipient consumes an entry');
-    if (session !== undefined && !routed(entry, session)) throw new Error('Recipient session mismatch');
+    if ((sessionMailbox(entry.to) || session !== undefined) && !routed(entry, session)) throw new Error('Recipient session mismatch');
     // Keep a cancellation until its request is handled, otherwise the next wake resurrects it.
     if (command(entry.body).startsWith('CANCEL ') && entries.some(request => cancelled([entry], request))) {
       throw new Error('Handle the cancelled request before its cancellation');
@@ -167,17 +177,14 @@ async function main() {
   if (command === 'consume') {
     if (args.length !== 2) throw new Error('Usage: consume ACTOR SEQ');
     fs.mkdirSync(cfg.state, { recursive: true, mode: 0o700 });
-    const session = canonical(args[0]) === 'astra' ? process.env.CODEX_THREAD_ID ?? null : undefined;
+    const actor = canonical(args[0]);
+    const session = actor === 'astra' ? process.env.CODEX_THREAD_ID :
+      actor === 'opus' ? process.env.CLAUDE_CODE_SESSION_ID : undefined;
     console.log(JSON.stringify(consume(cfg.channel, args[0], Number(args[1]), path.join(cfg.state, 'consumed.jsonl'), cfg.historicalThrough, session))); return;
   }
   if (command === 'append') {
     if (args.length !== 3) throw new Error('Usage: append FROM TO BODY_FILE');
-    const body = safeRead(args[2], 32768).replace(/\r\n/g, '\n');
-    const address = target(body);
-    if (canonical(args[1]) === 'astra' && (!['codex', 'reviewer'].includes(address?.[1]) ||
-        (reviewRequest(body) && address[1] !== 'reviewer'))) {
-      throw new Error('First line required: TO: reviewer <session-id> or TO: codex <session-id>');
-    }
+    const body = safeRead(args[2], 32768);
     console.log(JSON.stringify(append(cfg.channel, args[0], args[1], body, cfg.historicalThrough))); return;
   }
   if (command !== 'hook') throw new Error('Usage: read | append FROM TO BODY_FILE | consume ACTOR SEQ | hook HOST EVENT');

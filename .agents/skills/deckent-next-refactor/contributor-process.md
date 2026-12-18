@@ -266,6 +266,11 @@ An assigned card auditor follows the auditor role in `deckent-closure`; Product 
     node .agents/refactor/channel.mjs append FROM TO BODY_FILE
     node .agents/refactor/channel.mjs consume ACTOR SEQ
 
+Run `consume` in the receiving session. The CLI matches `opus` against `CLAUDE_CODE_SESSION_ID`
+and `astra` against `CODEX_THREAD_ID`. Never copy an ID from a message into the environment.
+Missing or mismatched IDs leave the record pending. Malformed legacy addresses remain readable
+through `read` and cannot satisfy a review request.
+
 Review is once per batch (a wave or the batch PR), before merge; single small items are not sent. Request
 content and timing are lead-only. A reviewer answers a handled request with an evidence-backed `REVIEW`
 (PASS/REVISE with scope and findings) or `ANALYSIS`. A batch merges only after PASS and green hosted PR CI;
