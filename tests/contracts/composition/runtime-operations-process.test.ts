@@ -63,7 +63,7 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
   const env = { ...process.env, HOME: join(root, 'home') };
   registerProviderConfig(); // as every composed entry does before loading configuration
   const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation
-  await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'ops-process', restrictions: [], grants: [
+  const gatedPolicy = JSON.stringify({ schemaVersion: 1, revision: 'ops-process', restrictions: [], grants: [
     { id: 'operations', effect: 'allow', actions: ['execute', 'inspect'], scopes: ['s'], principals, resource: { kind: 'operation', ids: 'all' } },
     { id: 'approvals', effect: 'allow', actions: 'all', scopes: ['s'], principals, resource: { kind: 'approval', ids: 'all' } },
     { id: 'gate', effect: 'require-approval', actions: ['execute'], scopes: ['s'], principals, resource: { kind: 'operation', ids: ['post-order'] } },
@@ -72,7 +72,8 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
     { id: 'mcp-approvals', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals: mcpPrincipals,
       resource: { kind: 'approval', ids: 'all' } },
     { id: 'mcp-gate', effect: 'require-approval', actions: ['execute'], scopes: ['s'], principals: mcpPrincipals,
-      resource: { kind: 'operation', ids: ['post-order'] } }] }), { mode: 0o600 });
+      resource: { kind: 'operation', ids: ['post-order'] } }] });
+  await writeFile(productResourcePath(opened.layout, 'policy'), gatedPolicy, { mode: 0o600 });
   const ledger = opened.path; opened.store.close(); clearConfigCache(); records.records.set('PO-1', 1);
 
   const service = spawn(process.execPath, [cli, 'runtime', 'serve', '--json'], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] }) as Child;
@@ -126,6 +127,8 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
     } finally { db.close(); }
     // KC-R5 (Astra item 2): the independent MCP peer process under D2. An allow decided while the installation read A, still unused, admits
     // nothing once the installation identity reads B: the peer gets its own new pending request and nothing is sent; back under A it settles once.
+    // These rows need the approval gate: earlier rows of this body may leave another policy behind, so the gated policy is restored first.
+    await writeFile(productResourcePath(opened.layout, 'policy'), gatedPolicy, { mode: 0o600 });
     const copied = { ...command, commandId: 'mcp-copied', idempotencyKey: 'mcp-copied', expectedVersion: '"v2"' };
     const first = await call('execute_operation', copied); expect(first).toMatchObject({ status: 'approval-pending' });
     const copiedPath = join(root, 'copied-decision.json');

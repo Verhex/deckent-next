@@ -541,10 +541,8 @@ refresh, usage and dogfood closure remain open.
   reports the existing identity check and leaves `init identity --keep` to the operator. Scheduling resets to off. Publication spans
   several files: `BACKUP_RESTORE_INCOMPLETE` records uncertainty and retains the stage (`<target>/.deckent/.backup-restore-<uuid>`, 0700,
   never the decrypted key: it is decrypted at publication next to its final name) and damaged copies after partial
-  publication. A confirmed target with a different retained installationId is refused. No cross-file atomicity claim. KC-R4: under ledger custody, before
-  staging, restore compares the authenticated set's project identity and guard with the target's retained project and guard (same
-  root and confirmed targets too): another project, a quarantined target or a positive archived guard without its project refuse;
-  a set without the project stages a null guard (data recovery only), an unflagged complete legacy set stages its project's guard. Astra 2471:
+  publication. A confirmed target with a different retained installationId is refused. No cross-file atomicity claim. KC-R4 project
+  guard checks at restore: [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md#external-effect-keys-beta23). Astra 2471:
   a durable, fsync'd `.deckent/restore-hold.json` precedes the first replacement and is removed only after the last; config admission
   (`inspectInstallationBootstrap`, before the config cache) refuses it as `BACKUP_RESTORE_HOLD`, so service start and every configured
   command stay closed after a failure or process loss; only restore (`restoreHold: 'admit'`) proceeds and, while held, may fall back to
@@ -769,26 +767,8 @@ Core contracts, never require editing Core and alone verify a license. Core-memo
   before any send or lookup (operator recovery). A compare-and-swap loser of a concurrent identical replay reloads and
   returns the settled record. The HTTP target bounds the whole exchange, not only socket idleness. One target kind maps
   to one endpoint per installation (config rejects duplicate kinds), which is what makes kind+id busy scoping sound.
-  HTTP 202 acknowledges a queued request. Even with an ETag, it follows the uncertain-outcome path. Only an
-  `applied` record for the wire key proves completion. A pending key must remain visible to lookup because 404
-  declares absence and permits resubmission with the same key. An unsupported rejection reply leaves the effect open.
-  The unified catalog rejects a missing compensation with `OPERATION_COMPENSATION_UNKNOWN` and an existing
-  compensation on a different target kind with `OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`. Before target access, a new or open
-  compensation must reproduce the original binding using the stored original descriptor and the current endpoint
-  identity. A missing or mismatched binding stops it with `EFFECT_TARGET_CHANGED`. The compensation retains its own
-  descriptor, approval and binding.
-- **KC-R4 installation-scoped effect keys (beta.2.3, KC-R4-DESIGN rev. 2).** A first claim through the configured resolver
-  (`EffectTargets.requiresInstallationKey`, set by the adapter registry) stores `effect-key:2` = SHA-256 over the NUL-joined
-  installation ID, project ID and the v1 fields; the input never enters the key. The pair comes from the scoped context that
-  supplies the ledger, policy and principal (`firstUse: 'require'`, no identity creation on a configured write) and is
-  revalidated before the claim and before the external write. An open record is addressed only by its stored key: the frozen
-  v1 derivation or v2 for the current pair, otherwise `EFFECT_TARGET_CHANGED`; only an explicit `absent` lookup permits the
-  ordinary resend. The operation approval broker binds configured requests with D2 = `operation-approval:2` over the
-  subject, requester, pair and exact wire key, so an allow decided under another pair (or an unused pre-upgrade D1 allow)
-  admits nothing; a consumed v1 pin keeps D1. A plain project's catalog eligibility is a private guard
-  (`catalog-project.v1.json`, `{projectId: P | null}`) under the installation identity directory, pinned by a verified fresh
-  installation or enrolled once on the first policy-permitted write of an unflagged pre-upgrade pair. A project identity
-  published elsewhere carries `catalog-unproven.v1.json`, never eligible; a missing project under a positive guard is never re-created.
+- **HTTP 202, compensation binding and KC-R4 installation-scoped effect keys (beta.2.3).** 202 follows the uncertain-outcome path; the
+  wire key is `effect-key:2` over installation, project and the v1 fields; full text: [approval-and-delivery.md](.deckent/docs/architecture/approval-and-delivery.md#external-effect-keys-beta23).
 - **Batch G M5 foundations (batch G, landed in alpha.28):** (1) WorkClass registry `schemaVersion` 1|2 in
   `src/domain/core/run/internal/work-class.ts`: v1 stays readable; v2 adds `acceptanceProfile`, closed criterion and evidence type enums,
   weighted rubric and score ceilings, and merges over Core add-only with a composite revision. The enums are deliberately closed in code;
