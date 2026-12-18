@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
-import {reasonKey,reasonCommand,workerCount} from './activity.js';
+import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
 import { append, guidance, turnError } from './chat.js';
-import {cardFailure,responseLimit,versionMismatch} from './status.js';
+import {FAILURES,cardFailure,responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
@@ -78,14 +78,15 @@ export function useChat(scope,announce,t,request){
 function finishText(row,t){
   if(row.finish==='error') return turnError(row,t);
   if(responseLimit(row.failure)) return t('desktop.chat.unknown')+' '+t('desktop.service.limit');
-  if(versionMismatch(row.failure)) return t('desktop.service.version');
+  if(versionMismatch(row.failure)) return t(FAILURES[row.failure]);
+  if(modelMissing(row.failure)) return t('desktop.model.notConnected');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));
 }
 
 function workerCommand(row,t){
-  const command=row.failure?.startsWith('WORKER_MODEL_') && reasonCommand(row.failure);
+  const command=(row.failure?.startsWith('WORKER_MODEL_')||modelMissing(row.failure)) && reasonCommand(row.failure);
   return command && <Command t={t}>{command}</Command>;
 }
 

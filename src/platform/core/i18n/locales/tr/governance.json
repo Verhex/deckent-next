@@ -659,6 +659,7 @@
   "error.OPENAI_CHAT_TIMEOUT": "Native isteğin süresi doldu; karşı taraftaki etkiler belirsiz.",
   "error.OPENAI_CHAT_CANCELLED": "Yerel native aktarım iptal edildi; karşı taraftaki etkiler belirsiz.",
   "error.OPENAI_CHAT_TRANSPORT_UNKNOWN": "Native aktarım kesin yanıt kanıtı olmadan sona erdi.",
+  "error.OPENAI_CHAT_UNREACHABLE": "Model sağlayıcısına yapılandırılmış adresinden ulaşılamadı: bağlantı kurulamadı, bu yüzden ona hiçbir şey gönderilmedi. Sağlayıcının ya da yerel sunucunun çalıştığını denetleyin, sonra iletinizi yeniden gönderin.",
   "error.OPENAI_CHAT_MODEL_MISMATCH": "Native model kimliği kesin bağ ile eşleşmiyor.",
   "error.OPENAI_CHAT_CACHE_SALT_UNAVAILABLE": "Model önek önbelleği tuzu bildiriyor ama bu kapsam için gizli bir tuz yok; istek gönderilmedi.",
   "error.CLI_INVOCATION_INPUT_LIMIT": "{subject} girdisi cli.invocationInputMaxBytes sınırını aşıyor: {limit} bayt.",

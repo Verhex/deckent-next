@@ -5,8 +5,8 @@ import { Chat, TurnDetails, useChat } from './Chat.jsx';
 import { WorkDetails, Notices, useActivity } from './Work.jsx';
 import { useRunPage } from './run-pages.js';
 import { Lists } from './Lists.jsx';
-import {escapeAction} from './chat.js';
-import { activity, records, runAnnouncement } from './activity.js';
+import {escapeAction,modelBand} from './chat.js';
+import { activity, modelMissing, records, runAnnouncement } from './activity.js';
 import {indicator,disconnectKey,versionMismatch} from './status.js';
 
 const doc=globalThis.document;
@@ -192,7 +192,8 @@ export function Shell(props){
         {...{kind,state,lists,locale,t,go,scope,more,announce}}/>;
     }
   }
-  const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':null;
+  const noModel=modelBand(rows,modelMissing);
+  const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':noModel?'model.notConnected':null;
   const running=status.state==='running';
   const alert=service.changed?t('desktop.project.changed'):!running && status.state!=='checking'?status.text:problem?t('desktop.'+problem):state.error?t(disconnectKey(state)):announcement.alert;
   return <div className="shell" style={{'--nav':widths.side+'px','--inspector':widths.drawer+'px'}}>
@@ -209,7 +210,7 @@ export function Shell(props){
         <Button id="details" className="icon" symbol="panel" label={t('desktop.chat.details')} onClick={e=>detail?inspect(null):go('details',null,e.currentTarget)}/>
       </header>
       {(!running||problem) && <div className="band">
-        <Notice tone={status.state==='checking'?'n':'a'}><span id="service-status" data-code={service.changed?'DESKTOP_PROJECT_CHANGED':status.code} data-state={serviceStatus.state}>
+        <Notice tone={status.state==='checking'?'n':'a'}><span id="service-status" data-code={service.changed?'DESKTOP_PROJECT_CHANGED':problem==='model.notConnected'?noModel:status.code} data-state={serviceStatus.state}>
           {problem?t('desktop.'+problem):status.text}</span></Notice>
         {status.state!=='checking' && <Button onClick={refresh} disabled={service.checking||chat.busy}>{service.changed&&project?t('desktop.project.reconnect',{name:project.name}):t('desktop.service.retry')}</Button>}</div>}
       {!service.changed && <Notices {...{state,t}} reconnect={refresh} disabled={service.checking||chat.busy}/>}

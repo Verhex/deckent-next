@@ -367,8 +367,9 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
 });
 
 it.skipIf(process.platform !== 'linux')('keeps the original command visible if the admission response is lost after commit', async () => {
-  let commandId = '';
+  let commandId = '', setup = false;
   const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: async (...args) => {
+    if (setup) throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED');
     const result = await realPlan(...args);
     if (result.run) {
       commandId = args[1].commandId;
@@ -385,6 +386,12 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(response.text).not.toContain('nothing was changed');
   expect(response.events.filter(event => event.kind === 'approval.requested')).toHaveLength(1);
   expect(runsOf(f)).toHaveLength(1);
+  // D8 F1: setup the person must finish reaches the person (its catalog text names /setup), not only the model.
+  setup = true;
+  const refused = await f.call('propose_work', { request: 'Prepare a report' }, 'allow');
+  expect(refused.status).toBe('error');
+  expect(refused.events.filter(event => event.kind === 'text').map(event => event.text).join('')).toContain('/setup');
+  expect(refused.text).toContain('/setup');
 }, 180_000);
 
 it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person applies v21 → a new proposal advances; chat approval advances from configured discovery as AI through launch and evaluation; person control', async () => {

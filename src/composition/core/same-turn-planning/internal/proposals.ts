@@ -21,6 +21,9 @@ export interface AgentProposalViews {
 const said = { deny: 'the person declined; nothing was changed', expired: 'the card expired unanswered; nothing was changed', cancelled: 'the turn ended before the person answered; nothing was changed' } as const;
 const codeOf = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? 'failed');
 const packageChatRefusal = (code: string) => code === 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE' || code === 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT';
+// D8 F1: setup the person must finish is a definite refusal shown to the person (its catalog text names /setup), not only to the model.
+const setupRefusal = (code: string) => code === 'RUN_ADMISSION_NOT_CONFIGURED' || code === 'WORKER_SETUP_PENDING';
+type Params = Readonly<Record<string, string | number>> | undefined;
 
 /**
  * alpha.64 B + C (owner S4/S5/S6 2026-11-09): the chat turn's `propose_work`, `propose_setting` and `list_setting_choices`. Every decision and
@@ -36,9 +39,9 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
   const ai = () => withMcpPrincipal(() => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'));
   const tag = (tool: string, text: string, kind: ToolErrorClass = 'ordinary'): AgentToolOutcome => agentToolResult({ status: 'error' as const, text: `[deckent] ${tool}: ${text}` }, kind);
   const origin = t('agent.proposal.origin', {}, input.locale);
-  const refusal = (code: string) => ErrorRegistry.createError(code, { locale: input.locale });
-  const showRefusal = (name: string, code: string) => {
-    const { message } = refusal(code);
+  const refusal = (code: string, params?: Params) => ErrorRegistry.createError(code, { locale: input.locale, ...(params ? { params } : {}) });
+  const showRefusal = (name: string, code: string, params?: Params) => {
+    const { message } = refusal(code, params);
     input.emit({ kind: 'text', text: message });
     return tag(name, message);
   };
@@ -134,15 +137,16 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       input.emit({ kind: 'work', callId, phase: 'admitted', runId: result.run.runId });
       return { status: 'ok', text: `[deckent] ${name}: Run ${result.run.runId} was admitted and is listed in /tasks.` };
     }
+    if (isRunIntentResult(result)) return showRefusal(name, result.intent.fact.reason, result.intent.fact.params);
     // The durable proposal can contain any registered failure. Only known business refusal codes are ordinary.
-    const reason = isRunIntentResult(result) ? 'work-parked' : result.proposal.reason ?? result.proposal.status;
+    const reason = result.proposal.reason ?? result.proposal.status;
     if (packageChatRefusal(reason)) return showRefusal(name, reason);
     let kind: ToolErrorClass = 'uncertain';
     switch (reason) {
       case 'RUN_PROPOSAL_BUDGET_EXCEEDED': kind = 'limit'; break;
       case 'RUN_PROPOSAL_SOURCE_INVALID': case 'RUN_PROPOSAL_ACTOR_MISMATCH': case 'RUN_PROPOSAL_BUDGET_SCOPE':
       case 'APPROVAL_CONFLICT': case 'APPROVAL_STALE': kind = 'session'; break;
-      case 'work-parked': case 'RUN_PROPOSAL_GRAPH_INVALID': case 'RUN_PROPOSAL_WORK_CLASS_REQUIRED':
+      case 'RUN_PROPOSAL_GRAPH_INVALID': case 'RUN_PROPOSAL_WORK_CLASS_REQUIRED':
       case 'RUN_PROPOSAL_BASIS_STALE': case 'RUN_PROPOSAL_BUDGET_MISSING': case 'RUN_PROPOSAL_BUDGET_CURRENCY':
       case 'RUN_PROPOSAL_PERMISSION_UNKNOWN': case 'RUN_APPROVAL_REQUIRED': kind = 'ordinary'; break;
     }
@@ -220,7 +224,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       } catch (error) {
         const code = codeOf(error);
         if (planned.tool === 'work') {
-          if (packageChatRefusal(code)) return showRefusal(name, code);
+          if (packageChatRefusal(code) || setupRefusal(code)) return showRefusal(name, code, (error as { params?: Params }).params);
           const detail = code === 'RUN_PROPOSAL_OUTCOME_UNKNOWN' ? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.locale) : '';
           return tag(name, [`error=${code}`, detail, t('cli.do.command', { command: workCommandId(callId) }, input.locale)].filter(Boolean).join(' '), 'uncertain');
         }

@@ -123,8 +123,12 @@ const commands=new Map([
   ['WORKER_MODEL_NOT_ACTIVE','/provider'],
   ['WORKER_MODEL_UNPINNED','deckent coding prepare'],
   ['WORKER_MODEL_BINDING_MISMATCH','deckent coding prepare'],
+  ['TERMINAL_CHAT_NOT_CONFIGURED','/model'],
+  ['TERMINAL_CHAT_MODEL_NOT_DECLARED','/model'],
 ]);
 export const reasonCommand=code=>commands.get(code);
+// S12 (D8 F2): no chat model is a system state; the terminal's own way out is /model, else /provider.
+export const modelMissing=code=>code==='TERMINAL_CHAT_NOT_CONFIGURED'||code==='TERMINAL_CHAT_MODEL_NOT_DECLARED';
 
 export function reasonText(code,run,t){
   const key=reasonKey(code);

@@ -1,4 +1,6 @@
 export const escapeAction = (drawer,busy,page,repeat) => repeat?null:drawer?'close':page?'back':busy?'cancel':null;
+// S12 (D8 F2): the band names a missing chat model until the person sends the next turn.
+export const modelBand=(rows,missing)=>{const last=rows.findLast(r=>r.kind==='done'||r.kind==='user'); return last?.kind==='done'&&missing(last.failure)?last.failure:null;};
 
 // Only an open slot in this turn can receive a delta. A reused call id cannot reopen history.
 export function append(rows,event){
@@ -19,8 +21,11 @@ export function append(rows,event){
       : row.kind==='tool.started' && !row.status && row.callId===event.callId);
     if(at<0) return rows;
     const row=rows[at];
-    return rows.with(at,kind==='tool.output'?{...row,output:(row.output??'')+event.text}
+    const next=rows.with(at,kind==='tool.output'?{...row,output:(row.output??'')+event.text}
       :{...row,...event,kind:row.kind,id:row.id});
+    // D8 F1: a plan call that failed is no longer preparing; its error and the service's refusal text stand instead.
+    return kind==='tool.finished' && event.status!=='ok'
+      ? next.filter(r=>!(r.kind==='work' && r.phase!=='admitted' && !r.closed && r.callId===event.callId)) : next;
   }
   if(kind==='work' && event.phase!=='admitted'){
     const at=open(row=>row.kind==='work' && row.phase!=='admitted' && row.callId===event.callId && !row.closed);

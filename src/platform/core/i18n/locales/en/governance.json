@@ -659,6 +659,7 @@
   "error.OPENAI_CHAT_TIMEOUT": "The native request timed out; remote effects are unknown.",
   "error.OPENAI_CHAT_CANCELLED": "The local native transport was cancelled; remote effects are unknown.",
   "error.OPENAI_CHAT_TRANSPORT_UNKNOWN": "The native transport ended without definitive response evidence.",
+  "error.OPENAI_CHAT_UNREACHABLE": "The model provider could not be reached at its configured address: no connection was made, so nothing was sent to it. Check that the provider or local server is running, then send your message again.",
   "error.OPENAI_CHAT_MODEL_MISMATCH": "The native model identity does not match the exact binding.",
   "error.OPENAI_CHAT_CACHE_SALT_UNAVAILABLE": "The model declares a prefix-cache salt but no secret salt is available for this scope; the request was not sent.",
   "error.CLI_INVOCATION_INPUT_LIMIT": "{subject} input exceeds cli.invocationInputMaxBytes: {limit} bytes.",

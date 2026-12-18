@@ -170,6 +170,7 @@ impl Cache {
             Err(ServiceError::Absent
                 | ServiceError::Transport
                 | ServiceError::VersionMismatch
+                | ServiceError::AppOutdated
                 | ServiceError::UnsafeEndpoint
                 | ServiceError::Unanswered
                 | ServiceError::TurnUnknown)

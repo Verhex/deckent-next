@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { turnError, append, escapeAction, blocks, guidance } from '../src/chat.js';
+import { turnError, append, escapeAction, blocks, guidance, modelBand } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -43,7 +43,7 @@ test('markup stays text, incomplete fences are safe and headings and lists keep 
   assert.deepEqual(parsed.map(b=>b.type),['heading','list','code']);
   assert.equal(parsed[2].text,'<script>alert(1)</script>');
 });
-test('planning replaces quota waits by call and preserves the approval and the admitted run', () => {
+test('planning replaces quota waits by call and preserves the approval and the admitted run', async () => {
   const rows = [{kind:'work',phase:'planning',callId:'p'}, {kind:'work',phase:'quota-wait',callId:'p'},
     {kind:'approval.requested',approvalId:'a',callId:'p'}, {kind:'approval.settled',callId:'p',approvalId:'a',outcome:'allow'},
     {kind:'work',phase:'admitted',callId:'p',runId:'r'}].reduce(append,[]);
@@ -53,6 +53,19 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(rows[2].runId,'r');
   assert.equal(rows[1].plan,true);
   assert.equal(rows[1].outcome,'allow');
+  const failed=[{kind:'tool.started',callId:'q',name:'propose_work'},{kind:'work',phase:'planning',callId:'q',attempt:1},
+    {kind:'tool.finished',callId:'q',status:'error'}].reduce(append,[]);
+  assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
+  assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
+  // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
+  const {modelMissing,reasonCommand}=await import('../src/activity.js');
+  for(const failure of ['TERMINAL_CHAT_NOT_CONFIGURED','TERMINAL_CHAT_MODEL_NOT_DECLARED']){
+    const refused=[{kind:'user',text:'hi'},{kind:'done',finish:'unknown',failure}];
+    assert.equal(modelBand(refused,modelMissing),failure);
+    assert.equal(modelBand([...refused,{kind:'user',text:'again'}],modelMissing),null);
+    assert.equal(reasonCommand(failure),'/model');
+  }
+  assert.equal(modelBand([{kind:'done',finish:'unknown',failure:'POLICY_DENIED'}],modelMissing),null);
   const key=k=>k;
   assert.equal(guidance('turn-bound',key),'desktop.chat.turnBound');
   assert.equal(guidance('peer-session',key),'desktop.chat.waiting');
@@ -132,7 +145,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
     for(const [family,values] of Object.entries({
-      turn:'offline provider-error provider-quota login-required unknown',
+      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
       delivery:'claimed queued terminal prevented exhausted unknown count last until next',
       outcome:'terminal prevented unresolved unavailable denied',
