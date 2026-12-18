@@ -1,17 +1,18 @@
 import { FIRST_RUN_V16_RULE_IDS, FIRST_RUN_V18_RULE_IDS, FIRST_RUN_V19_RULE_IDS } from '../support/first-run-v16.js';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, inspectPolicyTemplate, previewPolicyTemplateInstallation, upgradePolicyTemplateInstallation as upgradeInstallation } from '#composition/core/installation/index.js';
 import { applySetupPermissions, configuredSetup, observeSetupPermissions } from '#composition/core/setup/index.js';
 import { main as cliMain } from '#composition/core/cli/index.js';
 import { main } from '#surfaces/index.js';
+import * as adapterModule from '#adapters/index.js';
 import { FileInstallationIdentityStore, readLocalOsIdentity } from '#adapters/index.js';
 
 import { FIRST_RUN_TOOL_NAMES, PermissionModeApplication, type SetupStage } from '#engine/index.js';
-import { clearConfigCache, resolveProductLayout, sha256 } from '#platform/index.js';
+import { ErrorRegistry, clearConfigCache, resolveProductLayout, sha256 } from '#platform/index.js';
 import { installationBindingNotRunReason } from '../support/binding-capability.js';
 import { FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION, POLICY_CHANGE_MAX, firstRunExecutionRules, firstRunPolicyTemplate, policyFileSchema } from '#domain/index.js';
 import { FIRST_RUN_V15_RULE_IDS } from '../support/first-run-v15.js';
@@ -72,6 +73,103 @@ it('previews without touching disk, then a real apply journals and writes policy
   expect(await readFile(policyPath, 'utf8')).toBe(policyBytes);
   expect(await readFile(bindingsPath, 'utf8')).toBe(bindingsBytes);
   expect(await Promise.all(identityPaths.map(path => readFile(path, 'utf8')))).toEqual(identities);
+  // KC-R5 P1: the fresh first publication bound its project before commit (guard names P, no unproven flag). A committed replay never re-creates a
+  // lost project or reports success without its binding; a pre-R4 pair (no guard) still replays and stays enrollable.
+  const guardPath = join(dirname(identityPaths[0]!), 'catalog-project.v1.json'), projectDir = dirname(identityPaths[1]!);
+  const bound = { guard: JSON.parse(await readFile(guardPath, 'utf8')), flag: await stat(join(projectDir, 'catalog-unproven.v1.json')).then(() => true, () => false) };
+  expect(bound).toEqual({ guard: { schemaVersion: 1, projectId: JSON.parse(identities[1]!).projectId }, flag: false });
+  await rename(projectDir, `${projectDir}.lost`);
+  await expect(applyPolicyTemplateInstallation(root, 'installation')).rejects.toMatchObject({ code: 'PROJECT_IDENTITY_UNAVAILABLE' });
+  expect(await stat(projectDir).then(() => 'present', () => 'absent')).toBe('absent');
+  await rename(`${projectDir}.lost`, projectDir); const guardBytes = await readFile(guardPath); await rm(guardPath);
+  expect(await applyPolicyTemplateInstallation(root, 'installation')).toMatchObject({ status: 'replayed' });
+  expect(await stat(guardPath).then(() => 'present', () => 'absent')).toBe('absent');
+  // KC-R7 (Astra R6 item 2): an unguarded project with a valid or a corrupt unproven flag is no pre-R4 pair: the replay refuses, keeps the flag
+  // and writes no guard.
+  const flagPath = join(projectDir, 'catalog-unproven.v1.json'), unguarded = async () => ({ replay: await applyPolicyTemplateInstallation(root, 'installation')
+    .then(result => result.status, (error: { code?: string }) => error.code), flag: await readFile(flagPath, 'utf8').catch(() => null), guard: await stat(guardPath).then(() => 'present', () => 'absent') });
+  const flagged = [];
+  for (const bytes of ['{"schemaVersion":1}\n', '{corrupt']) { await writeFile(flagPath, bytes, { mode: 0o600 }); flagged.push({ ...await unguarded(), written: bytes }); await rm(flagPath); }
+  expect.soft(flagged.map(({ replay, flag, guard, written }) => ({ replay, kept: flag === written, guard })))
+    .toEqual(Array(2).fill({ replay: 'PROJECT_IDENTITY_UNAVAILABLE', kept: true, guard: 'absent' }));
+  await writeFile(guardPath, guardBytes, { mode: 0o600 });
+  // KC-R7 (Astra R6 item 1): the whole installation identity directory is gone: the replay only reads it, refuses typed and creates no identity
+  // and no guard; with the original directory back the replay passes.
+  const identityDir = dirname(identityPaths[0]!);
+  await rename(identityDir, `${identityDir}.lost`);
+  // KC-R7b: the missing directory names the complete-set restore; an unreadable one keeps the access text.
+  const replayText = () => applyPolicyTemplateInstallation(root, 'installation').then(result => result.status, (error: { code?: string; message?: string }) =>
+    `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message?.includes('Check access') ? 'access' : error.message}`);
+  const lostIdentity = await replayText();
+  expect.soft({ lostIdentity, created: await stat(identityDir).then(() => 'present', () => 'absent') }).toEqual({ lostIdentity: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', created: 'absent' });
+  await rm(identityDir, { recursive: true, force: true }); await rename(`${identityDir}.lost`, identityDir);
+  await chmod(identityDir, 0o000); const unreadable = await replayText(); await chmod(identityDir, 0o700);
+  expect.soft(unreadable).toBe('INSTALLATION_IDENTITY_UNAVAILABLE|access');
+  // KC-R8 (Astra R7): an installation over an existing ledger journals no ledger target; its committed replay only reads the installation
+  // identity too: a lost directory refuses and is not re-created, and the original directory replays.
+  const prior = await project(), priorData = join(prior, '.deckent'), priorIdentity = join(priorData, 'installation-identity');
+  await mkdir(join(priorData, 'state'), { recursive: true, mode: 0o700 }); await writeFile(join(priorData, 'state/ledger.db'), '', { mode: 0o600 });
+  const priorRun = () => applyPolicyTemplateInstallation(prior, 'installation').then(result => result.status, (error: { code?: string; message?: string }) =>
+    `${error.code}|${error.message?.includes('deckent backup restore --scope') ? 'restore' : error.message}`);
+  // KC-R10 (Astra R8): both identities are published before the commit. A write failure or process loss between the journal and the first
+  // identity, or between the first and the second, leaves the journal pending; the same command resumes and keeps the first identity.
+  const present = (path: string) => stat(path).then(() => 'present', () => 'absent');
+  const ownership = async () => ({ guard: await readFile(join(priorIdentity, 'catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null),
+    flag: await present(join(priorData, 'project-identity/catalog-unproven.v1.json')) });
+  const interrupt = async (store: { prototype: { loadOrCreate(): Promise<unknown> } }) => {
+    const failed = vi.spyOn(store.prototype, 'loadOrCreate').mockRejectedValueOnce(new Error('KC_R10_INTERRUPTED'));
+    try {
+      return { run: await priorRun(), phase: JSON.parse(await readFile(join(priorData, 'installation/journal.json'), 'utf8')).phase,
+        installation: await present(priorIdentity), project: await present(join(priorData, 'project-identity')), ...await ownership() };
+    } finally { failed.mockRestore(); }
+  };
+  const beforeFirst = await interrupt(FileInstallationIdentityStore), beforeSecond = await interrupt(adapterModule.FileProjectIdentityStore);
+  const firstId = await readFile(join(priorIdentity, 'identity.json'), 'utf8').catch(() => null);
+  expect.soft({ beforeFirst, beforeSecond }).toEqual({ beforeFirst: { run: 'undefined|KC_R10_INTERRUPTED', phase: 'pending', installation: 'absent', project: 'absent', guard: null, flag: 'absent' },
+    beforeSecond: { run: 'undefined|KC_R10_INTERRUPTED', phase: 'pending', installation: 'present', project: 'absent', guard: null, flag: 'absent' } });
+  const priorInstall = await priorRun(), priorJournal = JSON.parse(await readFile(join(priorData, 'installation/journal.json'), 'utf8')) as { phase: string; resources: { resource: string }[] };
+  const priorId = await readFile(join(priorIdentity, 'identity.json'), 'utf8'); expect.soft({ firstKept: priorId === firstId, ...await ownership() }).toEqual({ firstKept: true, guard: null, flag: 'present' });
+  await rename(priorIdentity, `${priorIdentity}.lost`);
+  const priorLost = await priorRun(), priorCreated = await stat(priorIdentity).then(() => 'present', () => 'absent');
+  await rm(priorIdentity, { recursive: true, force: true }); await rename(`${priorIdentity}.lost`, priorIdentity);
+  expect.soft({ priorInstall, phase: priorJournal.phase, ledgerTarget: priorJournal.resources.some(item => item.resource === 'ledger'), priorLost, priorCreated,
+    priorBack: await priorRun(), sameId: await readFile(join(priorIdentity, 'identity.json'), 'utf8') === priorId })
+    .toEqual({ priorInstall: 'installed', phase: 'committed', ledgerTarget: false, priorLost: 'INSTALLATION_IDENTITY_UNAVAILABLE|restore', priorCreated: 'absent', priorBack: 'replayed', sameId: true });
+  // KC-R9: the same replay only reads the project identity too: a lost project folder refuses, none is re-created; the original replays.
+  const priorProject = join(prior, '.deckent', 'project-identity'), priorProjectId = await readFile(join(priorProject, 'identity.json'), 'utf8');
+  await rename(priorProject, `${priorProject}.lost`);
+  const projectLost = (await priorRun()).split('|')[0], projectCreated = await stat(priorProject).then(() => 'present', () => 'absent');
+  await rm(priorProject, { recursive: true, force: true }); await rename(`${priorProject}.lost`, priorProject);
+  expect.soft({ projectLost, projectCreated, projectBack: await priorRun(), sameProject: await readFile(join(priorProject, 'identity.json'), 'utf8') === priorProjectId })
+    .toEqual({ projectLost: 'PROJECT_IDENTITY_UNAVAILABLE', projectCreated: 'absent', projectBack: 'replayed', sameProject: true });
+  // KC-R8: the missing-identity text names every recovery step in both languages: all writers stopped, the project and data folders kept,
+  // an empty target, reconciliation after the backup; it never confirms the occupied root.
+  const recovery = (['en', 'tr'] as const).map(locale => ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE', { locale, params: { state: 'missing', root: '/r', data: '/d' } }).message);
+  expect.soft(recovery.map(text => [/everything that writes|yazan her şeyi/u, /\(\/r\)[^.]*\(\/d\)[^.]*(aside|bir kenara)/u, /--target <(empty-folder|boş-klasör)>/u, /reconcile|uzlaştırın/u]
+    .map(pattern => pattern.test(text)).concat(text.includes('--confirm-target')))).toEqual(Array(2).fill([true, true, true, true, false]));
+  expect(await applyPolicyTemplateInstallation(root, 'installation')).toMatchObject({ status: 'replayed' });
+  // A failed binding write before commit is an explicit refusal that leaves the journal pending; the resume binds one project, the same one.
+  const second = await project(), secondLayout = resolveProductLayout({ projectRoot: second });
+  const loadOrCreate = FileInstallationIdentityStore.prototype.loadOrCreate, locked = vi.spyOn(FileInstallationIdentityStore.prototype, 'loadOrCreate')
+    .mockImplementationOnce(async function (this: FileInstallationIdentityStore) { const value = await loadOrCreate.call(this); await chmod(join(secondLayout.root, 'installation-identity'), 0o500); return value; });
+  const refused = await applyPolicyTemplateInstallation(second, 'installation').then(result => result.status, (error: { code?: string }) => error.code);
+  locked.mockRestore(); await chmod(join(secondLayout.root, 'installation-identity'), 0o700);
+  expect.soft({ refused, journal: JSON.parse(await readFile(join(second, '.deckent/installation/journal.json'), 'utf8')).phase }).toEqual({ refused: 'PROJECT_IDENTITY_UNAVAILABLE', journal: 'pending' });
+  expect.soft((await applyPolicyTemplateInstallation(second, 'installation')).status).toBe('installed');
+  const secondProject = JSON.parse(await readFile(join(second, '.deckent/project-identity/identity.json'), 'utf8')).projectId;
+  expect(await readFile(join(secondLayout.root, 'installation-identity/catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null)).toEqual({ schemaVersion: 1, projectId: secondProject });
+
+  // An interruption after the policy reached disk and before the bindings: the resume is the same fresh transaction and binds its project.
+  const third = await project(), publish = adapterModule.publishInstallationFile;
+  const crash = vi.spyOn(adapterModule, 'publishInstallationFile').mockImplementation(async (request, ...rest) => {
+    if (request.path.endsWith('bindings.json')) { crash.mockRestore(); throw new Error('SIMULATED_CRASH'); }
+    return publish(request, ...rest);
+  });
+  await expect(applyPolicyTemplateInstallation(third, 'installation')).rejects.toThrow('SIMULATED_CRASH'); crash.mockRestore();
+  expect(await stat(join(third, '.deckent/policy.json')).then(() => 'present', () => 'absent')).toBe('present');
+  expect((await applyPolicyTemplateInstallation(third, 'installation')).status).toBe('installed');
+  expect(await readFile(join(third, '.deckent/installation-identity/catalog-project.v1.json'), 'utf8').then(JSON.parse, () => null))
+    .toEqual({ schemaVersion: 1, projectId: JSON.parse(await readFile(join(third, '.deckent/project-identity/identity.json'), 'utf8')).projectId });
 
   // F7: setup's language write advances config after the first publication; replay must retain that audited progress.
   const configPath = join(root, '.deckent/config.json'), journalPath = join(root, '.deckent/installation/journal.json');

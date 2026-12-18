@@ -1,11 +1,13 @@
 import { loadConfig, prepareProductDirectory, prepareProductFile, type ConfigLoadOptions } from '#platform/index.js';
-import { FileArtifactStore, FileInstallationIdentityStore, FileProjectIdentityStore, GitWorkspaceBroker, openSqliteAttemptStore, resolveGitWorkTarget, validateExecutionSupervisorProfile, type GitWorkspaceOptions } from '#adapters/index.js';
+import { FileArtifactStore, FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject, GitWorkspaceBroker, openSqliteAttemptStore, resolveGitWorkTarget, validateExecutionSupervisorProfile, type GitWorkspaceOptions } from '#adapters/index.js';
 
-/** The installation and project identities `deckent init` and the service start publish: the service's background passes create neither. */
+/** The installation and project identities `deckent init` publishes: the service's background passes create neither. KC-R4: this models a verified
+ * fresh installation (install provenance, pinned catalog guard), so configured catalog writes are admitted; incidental publication is not. */
 export async function publishConfiguredIdentities(projectRoot: string, options: ConfigLoadOptions = {}) {
-  const config = await loadConfig(projectRoot, { ...options, heal: false });
-  await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).loadOrCreate();
-  await new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs).loadOrCreate();
+  const config = await loadConfig(projectRoot, { ...options, heal: false }), timeout = config.configFile.writeLockTimeoutMs;
+  await new FileInstallationIdentityStore(config.productLayout, timeout, undefined, config.installation).loadOrCreate();
+  const project = await new FileProjectIdentityStore(config.projectRoot, timeout, undefined, { installationLayout: config.productLayout, provenance: 'install' }).loadOrCreate();
+  if (!config.installation.sharedRegistrationId) await pinCatalogProject(config.productLayout, config.projectRoot, project.projectId, timeout);
 }
 
 /** Test opener. The configured adapter is chosen here; application and domain never branch on database brand.

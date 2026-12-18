@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FileBackupStorage } from '#adapters/index.js';
+import { FileBackupStorage, registerProviderConfig } from '#adapters/index.js';
 import { readFileSync } from 'node:fs';
-import { executeBackup, clearConfigCache, configuredApproval, loadConfig, resolveProductLayout, productResourcePath, startConfiguredRuntimeService } from '../../../src/index.js';
-import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
+import { executeBackup, executeConfiguredOperation, clearConfigCache, configuredApproval, loadConfig, resolveProductLayout, productResourcePath, startConfiguredRuntimeService } from '../../../src/index.js';
+import { catalogProjectEligibility, FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject } from '#adapters/core/installation-files/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
@@ -24,6 +24,7 @@ import { loadConfiguredProjectIdentity } from '#composition/core/scoped-request/
 import { restoreHoldPath } from '#platform/index.js';
 import { startBackupSchedule } from '#composition/core/backup/index.js';
 import type { BackupScheduleEvent } from '#engine/index.js';
+import { conditionalRecordServer } from '../support/conditional-record-server.js';
 const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
 const roots: string[] = [], workers: Worker[] = [], services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [];
 const phrase = 'CANARY-backup-operator-secret-🐦';
@@ -72,6 +73,8 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const upgraded = await readFile(join(identityDirectory, 'identity.json'));
   expect(JSON.parse(upgraded.toString()).binding).toMatchObject({ schemaVersion: 3 });
   expect(await readFile(join(identityDirectory, 'identity.pre-v3.json'))).toEqual(original);
+  const bound = await new FileProjectIdentityStore(f.root, 2000, undefined, { installationLayout: f.layout, provenance: 'install' }).loadOrCreate();
+  expect(await pinCatalogProject(f.layout, f.root, bound.projectId, 2000)).toBe(true); // KC-R5: a positively bound pair before the set
   const worker = new Worker(`const { parentPort, workerData } = require('node:worker_threads'); const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(workerData, { timeout: 1000 }); db.exec('PRAGMA journal_mode=WAL');
     let count = 0; function batch() { db.exec('BEGIN IMMEDIATE'); for (let i=0;i<100;i++) db.prepare('INSERT INTO backup_load(value) VALUES(?)').run('value-'+(++count));
@@ -106,6 +109,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   await expect(new FileInstallationIdentityStore(restored, 2000).read()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_RELOCATED' });
   await new FileInstallationIdentityStore(restored, 2000).resolvePlainRelocation({ choice: 'keep', admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } }, { issuer: readLocalOsIdentity().issuer, subject: readLocalOsIdentity().subject });
   expect((await new FileInstallationIdentityStore(restored, 2000).read())).toMatchObject({ value: { installationId: f.installationId } });
+  // KC-R5 (Astra item 1): the complete set restores P and its guard into the empty target, and keep preserves the pair and its eligibility.
+  expect({ project: await new FileProjectIdentityStore(f.target).read(), eligibility: await catalogProjectEligibility(restored, f.target, bound.projectId) })
+    .toMatchObject({ project: { status: 'available', value: { projectId: bound.projectId } }, eligibility: 'pinned' });
   expect(await readFile(join(restoredIdentity, 'identity.pre-v3.json'))).toEqual(original);
   for (const name of ['MANIFEST.sha256','ledger.db','ledger.fingerprint.json','state.archive.json.gz','authority.key.enc']) expect((await stat(join(f.set,name))).mode & 0o777).toBe(0o600);
   // S1 O6: create, verify and restore leave no SQLite sidecar in the set.
@@ -271,8 +277,38 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   clearConfigCache();const config=await loadConfig(f.root,{env:f.env});expect((config as unknown as Record<string, unknown>).secrets).toEqual({store:SELECTED_STORE});expect(config.language).toBe('tr');
   // The set was taken before the project identity existed: restore publishes no empty identity directory (it would read as a lost record).
   await expect(stat(join(f.root,'.deckent/project-identity'))).rejects.toMatchObject({code:'ENOENT'});
-  if(process.platform==='linux'){const service=await startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){}},{env:f.env});await service.stop();await service.done;
-    expect(await new FileProjectIdentityStore(f.root).read()).toMatchObject({status:'available'});}
+  // KC-R4 P2: a set without the project identity recovers data only. The installation keeps a null catalog guard; a configured write refuses typed
+  // before any project identity, approval, intent or request, also after the non-catalog service start published an (unproven) project identity.
+  const guardFile=join(productResourcePath(f.layout,'installationIdentity'),'catalog-project.v1.json');
+  expect.soft(JSON.parse(await readFile(guardFile,'utf8').catch(()=>'null'))).toEqual({schemaVersion:1,projectId:null});
+  const records=await conditionalRecordServer();registerProviderConfig();
+  try {
+    const configPath=join(f.root,'.deckent/config.json'),restoredConfig=JSON.parse(await readFile(configPath,'utf8'));
+    await writeFile(configPath,JSON.stringify({...restoredConfig,operations:{catalog:[{schemaVersion:1,operation:{id:'invoice.post',version:1},targetKind:'erp',effectClass:'write',approval:'policy',
+      precondition:'none',compensation:null,inputMaxBytes:4096}],targets:[{adapter:'http-conditional',options:{kind:'erp',baseUrl:records.baseUrl,timeoutMs:2000,responseMaxBytes:65536,idempotencyLookup:true}}]}}),{mode:0o600});clearConfigCache();
+    const submit=()=>executeConfiguredOperation(f.root,{schemaVersion:1,commandId:'after-restore',scopeId:'scope',operation:{id:'invoice.post',version:1},target:{kind:'erp',id:'INV-1'},
+      idempotencyKey:'invoice.post-1',input:{amount:1},expectedVersion:null},{env:f.env}).catch((error:{code?:string})=>error.code);
+    expect.soft(await submit()).toBe('PROJECT_IDENTITY_UNAVAILABLE');
+    await expect.soft(stat(join(f.root,'.deckent/project-identity'))).rejects.toMatchObject({code:'ENOENT'});
+    if(process.platform==='linux'){const service=await startConfiguredRuntimeService(f.root,{async onPage(){},async onError(){}},{env:f.env});await service.stop();await service.done;
+      expect.soft(await new FileProjectIdentityStore(f.root).read()).toMatchObject({status:'available'});
+      expect.soft(JSON.parse(await readFile(join(f.root,'.deckent/project-identity/catalog-unproven.v1.json'),'utf8').catch(()=>'null'))).toEqual({schemaVersion:1});
+      expect.soft(await submit()).toBe('PROJECT_IDENTITY_UNAVAILABLE');}
+    expect.soft({requests:records.requests,guard:JSON.parse(await readFile(guardFile,'utf8').catch(()=>'null'))}).toEqual({requests:{posts:0,observations:0,lookups:0},guard:{schemaVersion:1,projectId:null}});
+  } finally { await records.close(); }
+  // KC-R4 P2, foreign target: the same set without P never adopts a destination that holds a project identity, and a complete set never replaces
+  // another project's identity, even with the installation ID and the target confirmed. Nothing in the target changes.
+  const projectFile=join(f.root,'.deckent/project-identity/identity.json');
+  const fingerprint=async()=>[await readFile(projectFile).catch(()=>null),await readFile(f.ledger),await readFile(guardFile).catch(()=>null)].map(item=>item&&item.toString('base64'));
+  if(!await stat(projectFile).catch(()=>null)) await new FileProjectIdentityStore(f.root,2000).loadOrCreate();
+  const held=await fingerprint();
+  expect.soft(await call(f,'restore',phrase,{target:f.root,confirmTarget:f.root}).catch((error:{code?:string})=>error.code)).toBe('BACKUP_TARGET_IDENTITY_MISMATCH');
+  expect.soft(await fingerprint()).toEqual(held);
+  const complete={...f,set:join(f.base,'set-complete')};await call(complete,'create');
+  await rename(join(f.root,'.deckent/project-identity'),join(f.base,'project-identity-P'));await new FileProjectIdentityStore(f.root,2000).loadOrCreate();
+  const foreign=await fingerprint();
+  expect.soft(await call(complete,'restore',phrase,{target:f.root,confirmTarget:f.root}).catch((error:{code?:string})=>error.code)).toBe('BACKUP_TARGET_IDENTITY_MISMATCH');
+  expect.soft(await fingerprint()).toEqual(foreign);
 });
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] whole machine lost: the empty global home receives the archived global layer, the project config stays project-only (S1 D1)',async()=>{
   const f=await fixture();await selectStore(f);await call(f,'create');

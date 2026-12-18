@@ -30,7 +30,7 @@ export async function identityCommand(argv: readonly string[], context: Installa
     render: value => t('cli.identity.resolved', { previous: value.previousInstallationId, current: value.installationId,
       choice: value.choice === 'keep' ? t('cli.identity.keep', {}, locale) : t('cli.identity.new', {}, locale) }, locale)
       + (value.basis ? `\n${basisText(value.basis, locale)}` : '')
-      + (value.attachmentRecordsUnreconciled ? `\n${t('cli.identity.attachmentsUnreconciled', {}, locale)}` : '') });
+      + (value.attachmentRecordsUnreconciled ? `\n${t('cli.identity.attachmentsUnreconciled', {}, locale)}` : '') + `\n${t('cli.identity.catalog', {}, locale)}` });
 }
 
 function basisText(basis: RebindAdmission['basis'], locale: Locale) {

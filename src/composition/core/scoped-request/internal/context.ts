@@ -3,7 +3,7 @@ import { timedAsync } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
-import { attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
+import { attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
 import { AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
   sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
@@ -61,7 +61,7 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
   const sourceRepaired = writeAdmitted;
   const installationStore = installationContext.kind === 'legacy'
     ? new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation) : null;
-  const projectStore = new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs);
+  const projectStore = new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs, undefined, installationStore ? { installationLayout: layout, provenance: 'incidental' } : undefined);
   const accessIdentities = async (mode: ScopeAccess) => {
     const observed = installationStore ? await accessIdentity(installationStore, mode, firstUse === 'require' ? 'INSTALLATION_IDENTITY_UNAVAILABLE' : undefined) : installationContext.identity;
     let installation = observed;
@@ -85,8 +85,31 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
     runControlBinding: () => `${controlLocation(config)}:${bindingDigest([installationId, projectId, principal.id, principal.issuer, principal.subject, principal.assurance, ledgerFile])}`,
     // Complete write admission on this context's layout, company, policy and principal.
     async admitWrite() { await accessIdentities('write'); },
+    /** KC-R4 configured catalog write: both identities available and valid, and a plain project eligible (checked here without mutation). Returns the
+     * one-time enrollment to run once the operation policy permitted the request, or null. An attached project relies on its registration and attachment. */
+    async catalogGuard(): Promise<(() => Promise<void>) | null> {
+      if (!installationId) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+      const refused = () => ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { catalog: 'unproven' } });
+      if (!projectId) throw refused();
+      if (!installationStore) return null;
+      const eligibility = await catalogProjectEligibility(layout, config.projectRoot, projectId);
+      if (eligibility === 'refused') throw refused();
+      return eligibility === 'pinned' ? null : async () => { if (!await pinCatalogProject(layout, config.projectRoot, projectId, config.configFile.writeLockTimeoutMs)) throw refused(); };
+    },
+    /** KC-R4: the admitted pair and ledger file still hold (read from disk again; never bound to a process, session or cached comparison). */
+    async revalidate() {
+      const installation = installationStore ? await accessIdentity(installationStore, 'read')
+        : (await readBootstrapIdentity(() => configuredInstallationProjectContext(config, options, scopeId, { issuer: identity.issuer, subject: identity.subject }))).identity;
+      const project = await accessIdentity(projectStore, 'read'), file = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']).then(ledgerFileIdentity, () => null);
+      if ((installation.status === 'available' ? installation.value.installationId : null) !== installationId || JSON.stringify(file) !== JSON.stringify(ledgerFile))
+        throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+      if ((project.status === 'available' ? project.value.projectId : null) !== projectId) throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { catalog: 'unproven' } });
+    },
     path: () => inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']), async location() { return approvalLocation(config, principal, await this.path()); } });
 }
+/** KC-R4: the first typed refusal of a configured catalog write names the project recovery path (`PROJECT_IDENTITY_UNAVAILABLE` with `catalog`). */
+export const catalogWriteFailure = (error: unknown) => isCodedError(error, 'PROJECT_IDENTITY_UNAVAILABLE') && !(error as { params?: Record<string, unknown> }).params?.['catalog']
+  ? ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { catalog: 'unproven' } }) : error;
 /** Key creation and ledger access are independent: producers may require an existing key; observers open read-only without creating one. */
 export async function withScopeAudit<T>(context: { path(): Promise<string>; readonly layout: ProductLayout; readonly config: Pick<ResolvedConfig, 'storage' | 'approvals'> },
   work: (audit: AuditApplication) => T | Promise<T>, createKey = true, access: ScopeAccess = 'write'): Promise<T> {
@@ -116,7 +139,9 @@ async function readBootstrapIdentity<T>(read: () => Promise<T>, identityChoice?:
 }
 export async function loadConfiguredProjectIdentity(projectRoot: string, options: ConfigLoadOptions = {}, access: ScopeAccess = 'read') { // 'write': first-use publication
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
-  return accessIdentity(new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs), access);
+  // KC-R4: the service start's first publication is incidental (flagged; refused under a positive catalog guard). An attached project is unchanged.
+  return accessIdentity(new FileProjectIdentityStore(config.projectRoot, config.configFile.writeLockTimeoutMs, undefined,
+    config.installation.sharedRegistrationId ? undefined : { installationLayout: config.productLayout, provenance: 'incidental' }), access);
 }
 /** A background maintenance pass reads the project identity before its first write and creates none: a project folder gone from this path refuses typed. */
 export async function requireConfiguredProjectIdentity(projectRoot: string, options: ConfigLoadOptions = {}) {

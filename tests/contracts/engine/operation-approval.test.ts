@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LocalOsSessionAuthority, openSqliteApprovalStore } from '#adapters/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { effectRecordSchema, type EffectCommand, type EffectRecord, type OperationDescriptor } from '#domain/index.js';
+import { effectRecordSchema, encodeCommandProjection, type EffectCommand, type EffectRecord, type OperationDescriptor } from '#domain/index.js';
 import { ApprovalApplication, EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, awaitOperationApproval, operationApprovalActionDigest, operationInputDescriber, type EffectApprovalContext } from '#engine/index.js';
 import { MAX_WALL_SKEW_MS, createHmacIntegrity } from '#platform/index.js';
 
@@ -79,6 +79,36 @@ it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc i
       .rejects.toMatchObject({ code: 'APPROVAL_MISSING' });
     // Without the pinned reference the same command is a fresh check: the allow is outside its window now.
     await expect(f.broker.admit(descriptor, 'require-approval', command(), f.principal, context())).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
+    // KC-R4 D2: a configured command binds the installation, project and exact wire key. The decided D1 allow above never admits it: each pair or
+    // key opens its own request, the same tuple finds the same one, and a decided D2 allow is pinned under the independently computed digest.
+    const [A, B, P] = ['5074d8a1-7643-4c0e-9fd5-dee25b7a9d64', 'd3e07dc3-3d30-4b9d-9145-a63fc6d133f5', 'bd17afe0-ed78-4b7c-8dd9-80f3b751b8e7'];
+    const keyed = (installationId: string, projectId: string, wireKey: string) => context(null, { key: { installationId, projectId, wireKey, stored: null } });
+    const ask = async (extra: EffectApprovalContext) => { const out = await f.broker.admit(descriptor, 'require-approval', command(), f.principal, extra); return out && 'pending' in out ? out.pending.approvalId : out; };
+    const tuples = [keyed(A, P, digest('wire')), keyed(B, P, digest('wire')), keyed(A, A, digest('wire')), keyed(A, P, digest('other-wire'))];
+    const pending = [];
+    for (const tuple of tuples) pending.push(await ask(tuple));
+    expect({ distinct: new Set([...pending, first.pending.approvalId]).size, again: await ask(tuples[0]!) }).toEqual({ distinct: 5, again: pending[0] });
+    await f.decide(pending[0] as string, 'allow');
+    const requester = { id: f.principal.id, issuer: f.principal.issuer, subject: f.principal.subject };
+    const d2 = digest(encodeCommandProjection('operation-approval:2', { scopeId: 'scope', subject: { kind: 'operation', operation: descriptor.operation, target: { kind: 'records', id: 'PO-1' },
+      commandId: 'cmd-1', inputDigest: digest('input'), targetBinding: digest('binding'), expectedVersion: '"v1"', compensates: null }, requester, installationId: A, projectId: P, wireKey: digest('wire') }));
+    expect(await f.broker.admit(descriptor, 'require-approval', command(), f.principal, tuples[0]!)).toEqual({ approval: { approvalId: pending[0], actionDigest: d2 } });
+    // KC-R5 (Astra items 2 and 4): an unused D1 allow decided before the upgrade and still inside its window never admits the keyed command; it
+    // opens its own request (the same allow still admits the unkeyed form, so it is live). A consumed D1 pin past its window keeps the stored
+    // v1 record resumable without any new request; a stored v2 key pinned under D1 is a conflict.
+    f.time.wallMs = 600_000;
+    const legacy = await f.broker.admit(descriptor, 'require-approval', command('cmd-legacy'), f.principal, context());
+    if (!legacy || !('pending' in legacy)) throw new Error('expected pending');
+    await f.decide(legacy.pending.approvalId, 'allow');
+    const legacyKeyed = { key: { installationId: A, projectId: P, wireKey: digest('legacy-wire'), stored: null } } as const;
+    const reasked = await f.broker.admit(descriptor, 'require-approval', command('cmd-legacy'), f.principal, context(null, legacyKeyed));
+    expect(reasked && 'pending' in reasked && reasked.pending.approvalId !== legacy.pending.approvalId).toBe(true);
+    expect(await f.broker.admit(descriptor, 'require-approval', command('cmd-legacy'), f.principal, context())).toMatchObject({ approval: { approvalId: legacy.pending.approvalId } });
+    const created = vi.spyOn(f.journal.store, 'create');
+    const v1Pinned = (stored: 'v1' | 'v2') => context(f.record(admitted.approval, 'unknown'), { key: { installationId: A, projectId: P, wireKey: digest('w'), stored } });
+    expect(await f.broker.admit(descriptor, 'require-approval', command(), f.principal, v1Pinned('v1'))).toEqual(admitted);
+    await expect(f.broker.admit(descriptor, 'require-approval', command(), f.principal, v1Pinned('v2'))).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });
+    expect(created).not.toHaveBeenCalled();
   } finally { f.close(); }
 });
 

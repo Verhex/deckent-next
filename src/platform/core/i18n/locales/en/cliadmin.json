@@ -98,6 +98,7 @@
   "cli.backup.done.create": "Backup created: {set} ({files} files, {made}).",
   "cli.backup.done.verify": "Backup verified: {set} is authentic ({files} files, made {made}).",
   "cli.backup.done.restore": "Backup restored from {set} (made {made}).",
+  "cli.backup.done.catalog": "Restored data can be inspected now. Configured external operations resume only when this set held the original project identity with its ledger; otherwise they stay stopped. Keeping the installation ID is for replacing the original installation only: a parallel installation needs a new ID, and outstanding writes must be reconciled on the original before either writes again.",
   "cli.backup.restore.incomplete": "The backup restore is unfinished. Rerun the same `deckent backup restore` command with the same backup set and target. If it is still blocked, ask an installation administrator for help.",
   "cli.backup.done.preserved": "Replaced files kept next to them: {paths}",
   "error.BACKUP_SET_REQUIRED": "{action} needs the recovery set: add --set <path>. Sets in the default folder: {sets}. List them with: deckent backup",

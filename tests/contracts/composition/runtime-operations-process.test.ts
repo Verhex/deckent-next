@@ -4,13 +4,14 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { conditionalRecordServer } from '../support/conditional-record-server.js';
 import { terminalProgram } from '../support/approval-terminal.js';
 import { mcpPrincipalRef } from '#domain/index.js';
@@ -63,8 +64,8 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
   }), { mode: 0o600 });
   const env = { ...process.env, HOME: join(root, 'home') };
   registerProviderConfig(); // as every composed entry does before loading configuration
-  const opened = await openConfiguredAttemptStore(project, { env });
-  await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: 'ops-process', restrictions: [], grants: [
+  const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation
+  const gatedPolicy = JSON.stringify({ schemaVersion: 1, revision: 'ops-process', restrictions: [], grants: [
     { id: 'operations', effect: 'allow', actions: ['execute', 'inspect'], scopes: ['s'], principals, resource: { kind: 'operation', ids: 'all' } },
     { id: 'approvals', effect: 'allow', actions: 'all', scopes: ['s'], principals, resource: { kind: 'approval', ids: 'all' } },
     { id: 'gate', effect: 'require-approval', actions: ['execute'], scopes: ['s'], principals, resource: { kind: 'operation', ids: ['post-order'] } },
@@ -73,7 +74,8 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
     { id: 'mcp-approvals', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals: mcpPrincipals,
       resource: { kind: 'approval', ids: 'all' } },
     { id: 'mcp-gate', effect: 'require-approval', actions: ['execute'], scopes: ['s'], principals: mcpPrincipals,
-      resource: { kind: 'operation', ids: ['post-order'] } }] }), { mode: 0o600 });
+      resource: { kind: 'operation', ids: ['post-order'] } }] });
+  await writeFile(productResourcePath(opened.layout, 'policy'), gatedPolicy, { mode: 0o600 });
   const ledger = opened.path; opened.store.close(); clearConfigCache(); records.records.set('PO-1', 1);
 
   const service = spawn(process.execPath, [cli, 'runtime', 'serve', '--json'], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] }) as Child;
@@ -165,5 +167,21 @@ it.skipIf(process.platform !== 'linux')('compiled MCP execute_operation: pending
       expect(db.prepare('SELECT command_id,state,sequence FROM effect_intents').all()).toEqual([{ command_id: 'mcp-gated', state: 'settled', sequence: 1 }]);
       expect(db.prepare('SELECT approval_id FROM approvals').all()).toEqual([{ approval_id: pending.approval!.approvalId }]);
     } finally { db.close(); }
+    // KC-R5 (Astra item 2): the independent MCP peer process under D2. An allow decided while the installation read A, still unused, admits
+    // nothing once the installation identity reads B: the peer gets its own new pending request and nothing is sent; back under A it settles once.
+    // These rows need the approval gate: earlier rows of this body may leave another policy behind, so the gated policy is restored first.
+    await writeFile(productResourcePath(opened.layout, 'policy'), gatedPolicy, { mode: 0o600 });
+    const copied = { ...command, commandId: 'mcp-copied', idempotencyKey: 'mcp-copied', expectedVersion: '"v2"' };
+    const first = await call('execute_operation', copied); expect(first).toMatchObject({ status: 'approval-pending' });
+    const copiedPath = join(root, 'copied-decision.json');
+    await writeFile(copiedPath, JSON.stringify({ ...decision, approvalId: first.approval!.approvalId, commandId: 'cli-allow-copied' }));
+    expect((await bounded(terminalProgram([process.execPath, cli, 'approval', 'decide', '--input', copiedPath, '--json'], env, project, 'tty', '', true), 'CLI_DECIDE_TIMEOUT')).status).toBe(0);
+    const identityFile = join(productResourcePath(opened.layout, 'installationIdentity'), 'identity.json'), original = await readFile(identityFile, 'utf8');
+    await writeFile(identityFile, original.replace(JSON.parse(original).installationId, randomUUID()));
+    const underB = await call('execute_operation', copied);
+    expect({ status: underB.status, other: underB.approval?.approvalId !== first.approval!.approvalId, posts: records.requests.posts }).toEqual({ status: 'approval-pending', other: true, posts: 1 });
+    await writeFile(identityFile, original);
+    expect(await call('execute_operation', copied)).toMatchObject({ status: 'settled', commandId: 'mcp-copied', sequence: 2 });
+    expect(records.requests.posts).toBe(2);
   } finally { await client.close().catch(() => undefined); await transport.close().catch(() => undefined); }
 });

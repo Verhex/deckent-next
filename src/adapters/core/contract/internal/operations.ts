@@ -53,7 +53,13 @@ export function registerOperationsConfig(): void {
   registerConfigSection('operations', operationsSectionSchema, {
     optional: true,
     validateValue: value => {
-      if (value !== undefined && !operationsConfigSchema.safeParse(value).success) throw new ConfigValidationError([{ path: 'operations', reason: 'OPERATIONS_INVALID' }]);
+      if (value === undefined) return;
+      const result = operationsConfigSchema.safeParse(value);
+      if (!result.success) {
+        const first = result.error.issues[0]?.message;
+        const reason = first === 'OPERATION_COMPENSATION_TARGET_KIND_MISMATCH' ? first : 'OPERATIONS_INVALID';
+        throw new ConfigValidationError([{ path: 'operations', reason }]);
+      }
     },
     secretReferences: 'forbid',
     metadata: { descriptionKey: 'config.field.operations', tier: 'core', since: CONFIG_CONTRACT_SINCE, binding: { state: 'bound', consumers: ['src/adapters/core/contract'] }, apply: 'restart' },

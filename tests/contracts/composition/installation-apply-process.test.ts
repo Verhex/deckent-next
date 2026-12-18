@@ -1,6 +1,6 @@
 import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { DatabaseSync } from 'node:sqlite';
-import { chmod, lstat, readFile, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { applyInstallation, inspectInstallation } from '../../../src/index.js';
@@ -42,6 +42,15 @@ it.skipIf(unsupported).each([0o700])('publishes a relocated installation in proj
     '--accept-custom', '--json'])).stdout);
   expect(replayed).toMatchObject({ status: 'replayed', transactionId: installed.transactionId, proposalDigest: evidence.proposalDigest,
     trust: { mode: 'operator-custom', publisherVerification: 'unverified' } });
+  // KC-R8 (Astra R7): this path never commits over an existing ledger, so each of its committed replays created the first ledger and only
+  // reads the installation identity: an occupied ledger is refused before a first journal.
+  const occupied = await fixture();
+  await mkdir(join(occupied.data, 'state'), { recursive: true, mode: 0o700 }); await writeFile(join(occupied.data, 'state/ledger.db'), '', { mode: 0o600 });
+  const occupiedEvidence = await inspectInstallation(occupied.project, occupied.profile, control);
+  expect.soft({ occupied: await applyInstallation(occupied.project, occupied.profile, { ...control, proposalDigest: occupiedEvidence.proposalDigest, acceptCustom: true })
+    .then(result => result.status, (error: { code?: string }) => error.code),
+  journal: await lstat(join(occupied.project, '.deckent/installation/journal.json')).then(() => 'present', () => 'absent') })
+    .toEqual({ occupied: 'INSTALLATION_PUBLICATION_CONFLICT', journal: 'absent' });
 // Inspect + apply + a compiled-CLI replay measured 27.5-28.1 s on this host and 30.4 s under a running local model server.
 }, 90_000);
 

@@ -1237,6 +1237,60 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   record must settle first, but it cannot name that earlier command: you must know its command id. *Impact:* a person cannot close
   an unresolved record yet. Closing
   it with a human declaration (with attached evidence, not counted as acceptance) is planned.
+- **HTTP 202 leaves the operation open until the service confirms application.** A job ETag does not prove a
+  record change. A service that returns 202 must expose `GET {base}/idempotency/{key}` for the received
+  `Idempotency-Key`. Enable `idempotencyLookup` on the target. Keep pending keys visible and return 404 only
+  for definite absence, because 404 permits a resend with the same key. Without lookup, even an applied write
+  cannot be confirmed. A later rejection has no terminal lookup result in this protocol. Without an `applied`
+  record for that key, the outcome stays `unknown` and blocks other writes to the record. Explain this limit
+  to each new ERP integration team before rollout.
+- **No staged rollout to a customer target that returns HTTP 202 before M4 (owner, 2026-12-17).** A 202 means
+  accepted, not yet applied: the outcome of such a write stays unknown until reconciliation, and each installation sends
+  its own keys. Until the M4 external evidence work lands, keep 202-returning customer services in test environments
+  only.
+- **Each installation and project has its own external effect keys (beta.2.3).** A new configured operation sends a key
+  derived from the installation ID, the project ID, the scope, the target, the operation and the caller key. Two
+  installations or two projects that reuse a scope name and caller key on the same record service no longer settle each
+  other's writes. An effect recorded before beta.2.3 keeps its stored key for lookup, settlement and any ordinary resend;
+  upgrading sends nothing. A deliberate cross-installation deduplication rule must live in the business service.
+  *Upgrade costs:* an approval that was decided but not yet used before the upgrade needs a fresh decision, because the
+  approval now also binds the installation, the project and the exact key. A configured write needs both identities: a
+  fresh `deckent init` in an empty folder creates and pins them, and an upgraded setup that already holds both is
+  enrolled on its first permitted write. A project identity that was published outside a verified fresh
+  installation (for example by a service start), restored from a set that did not hold it, or replaced, stops configured
+  writes with `PROJECT_IDENTITY_UNAVAILABLE`; inspection and other work continue. Recover with a verified complete set
+  that holds the original project and ledger, restored into an empty folder with the earlier writer retired. Never use
+  `deckent init identity --new` to rebuild a project. A fresh `deckent init` reports success only after it has
+  recorded and verified its project: if that record cannot be written or checked, it stops with
+  `PROJECT_IDENTITY_UNAVAILABLE` and the same command resumes the same installation. Running `deckent init` again
+  never re-creates a project that was lost after installation. A fresh `deckent init` with a new ledger adopts a
+  project identity already in the folder (for example a cloned project folder); each installation still sends its own
+  keys. A project identity published outside a verified installation stops it the same way; start that installation in
+  a new folder. An SDK call that waits for an approval reopens the
+  installation after the decision; if the installation, the project, the ledger location or file, or the operation's
+  target changed while it waited, it stops before anything is recorded or sent, usually with
+  `OPERATION_CONTEXT_CHANGED`; a moved data root can stop it earlier with the installation identity's own relocation
+  refusal. Submit it again under the current settings. Running `deckent init` again after a completed installation
+  only reads the installation identity: if it is missing, init stops with `INSTALLATION_IDENTITY_UNAVAILABLE` and
+  creates none. To recover, stop every writer, copy the project and data folders aside, restore a complete set into an
+  empty folder with `deckent backup restore`, keep its identity there with `deckent init identity --keep` at a terminal
+  and reconcile every operation made after the backup; or start a fresh installation in a new folder, which does not
+  take over open work. Quiesce older writers before the upgrade: an older binary creates
+  old keys for new work and lacks the new checks.
+- **Running init again after a restore.** In an installation restored into an empty folder whose identity was kept
+  with `deckent init identity --keep`, `deckent init policy --apply` is refused with `INSTALLATION_FILE_UNSAFE`, and plain
+  `deckent init` or `deckent init --yes` says that permission authority is pending. Work in that folder continues without
+  running init. *Workaround:* do not run init again after a restore.
+- **A first installation interrupted between its two identities does not register itself as a shared installation.**
+  Running the same `deckent init policy --apply` again completes it, including the secret-store default, but because
+  the installation identity already exists deckent cannot tell that this run created it, so a second folder shows the
+  one-step registration command instead of the sign-in card. *Workaround:* run the registration command it shows.
+- **Upgrade check for published operations.** If an existing compensation definition declares a different
+  target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
+  Select a compensation definition with the same target kind before upgrading.
+- **Compensation requires the original service.** The catalog requires the same target kind. If its endpoint changes
+  or the original record lacks a binding, `EFFECT_TARGET_CHANGED` blocks a new or unfinished compensation. Check
+  the original service before resubmitting. Matching record ids and versions alone cannot identify the service.
 - **The approval card for an operation lists the input fields as sent, not the target's resulting record.** Each top-level
   field is one line (named by the catalog's optional `inputLabels`, credentials redacted, long inputs counted); the input digest
   stays on the first line. *Impact:* you see what is sent, not a computed before/after of the ERP record.
@@ -1369,6 +1423,12 @@ in the policy file, as in every other audit record; do not put private text in r
 
 ## Recovery and upgrades
 
+- **A restore that cannot prove the project recovers data only (beta.2.3).** A set taken before the project identity
+  existed restores into an empty target, but configured external writes stay stopped there, also after restarts and new
+  backups. A set never replaces a target that holds another project, even with the same installation ID and a confirmed
+  target (`BACKUP_TARGET_IDENTITY_MISMATCH`); choose a separate empty target. Keeping the installation ID is for replacing
+  the original only: a parallel copy needs `deckent init identity --new`, and inherited open work must be reconciled on
+  the original first. Two byte-identical copies remain indistinguishable (decision 78): never run both.
 - **Before switching from beta.2.1 to beta.2, withdraw reusable package allowances while on beta.2.1.**
   From each affected project with the approved work target and profile selected, run these commands with
   the affected scope and task kind. Complete the withdrawal card and repeat for each allowance.

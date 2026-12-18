@@ -127,6 +127,40 @@ it('claims nothing for an unobservable target or an oversized input; a session l
   expect(applied).toBe(0);
   expect(await app().execute(command('op-1'))).toMatchObject({ status: 'settled' });
   expect(applied).toBe(1);
+
+  // KC-R4 literal vectors (independent hashlib, KC-R4-DESIGN §4): the configured resolver keys a first claim by installation + project, never by input.
+  const A = '5074d8a1-7643-4c0e-9fd5-dee25b7a9d64', B = 'd3e07dc3-3d30-4b9d-9145-a63fc6d133f5', P = 'bd17afe0-ed78-4b7c-8dd9-80f3b751b8e7', Q = 'd0bec780-e055-401a-946f-b34ff3d5c155';
+  const invoice: OperationDescriptor = { ...descriptor, operation: { id: 'invoice.post', version: 1 }, targetKind: 'erp' };
+  const acme = { ...sessions, verifySession: async () => { const base = await sessions.verifySession(); return { principal: { ...base.principal, scopeIds: ['acme'] }, session: { ...base.session, scopeIds: ['acme'] } }; } };
+  const grant = new OperationPolicyAuthorization({ load: async () => ({ schemaVersion: 1, revision: 'p', restrictions: [],
+    grants: [{ id: 'acme', effect: 'allow', principals: 'all', scopes: ['acme'], actions: 'all', resource: { kind: 'operation', ids: ['invoice.post'] } }] }) });
+  const sent: string[] = []; let reached = 0;
+  const erp = { kind: 'erp', identity: () => 'erp-endpoint', observe: async () => { reached++; return { version: null }; },
+    apply: async (request: { idempotencyKey: string }) => { sent.push(request.idempotencyKey); return { version: '2' }; }, lookup: async () => { reached++; return { status: 'absent' as const }; } };
+  const keyed = async (pair: { installationId: string; projectId: string } | null | undefined, amount = 10) => {
+    const isolated = await ledger();
+    const result = await new EffectApplication({ resolve: async () => invoice }, { resolve: () => erp, requiresInstallationKey: true } as never, isolated.store, { admit: async () => {} },
+      acme as never, grant, clock, { producer: { kind: 'principal' }, ...(pair === undefined ? {} : { installation: { pair } }) } as never)
+      .execute({ schemaVersion: 1, commandId: 'invoice-1', scopeId: 'acme', operation: invoice.operation, target: { kind: 'erp', id: 'INV-1' }, idempotencyKey: 'invoice.post-1',
+        input: { amount }, expectedVersion: null }).catch((error: { code?: string }) => error.code);
+    return { result: typeof result === 'string' ? result : result.status, stored: (await isolated.store.loadEffect('acme', 'invoice-1'))?.intent.wireKey ?? null };
+  };
+  const vectors = [await keyed({ installationId: A, projectId: P }), await keyed({ installationId: B, projectId: P }), await keyed({ installationId: A, projectId: Q }),
+    await keyed({ installationId: A, projectId: P }, 99)];
+  expect({ vectors, sent }).toEqual({ vectors: [
+    { result: 'settled', stored: 'bc9f7b5eb8ae24789d4c3e72467bf75e552c90004d7f2958982cad68974cd184' },
+    { result: 'settled', stored: 'f15edb76f8ce972fb579930b77fa8d518258422d50e01f7060718f1e1dd5a341' },
+    { result: 'settled', stored: 'c1aa2e5b4756ad341b7b6f724ec164a71ac952ce9f24793d62dd4126622d7094' },
+    { result: 'settled', stored: 'bc9f7b5eb8ae24789d4c3e72467bf75e552c90004d7f2958982cad68974cd184' }],
+    sent: ['bc9f7b5eb8ae24789d4c3e72467bf75e552c90004d7f2958982cad68974cd184', 'f15edb76f8ce972fb579930b77fa8d518258422d50e01f7060718f1e1dd5a341',
+      'c1aa2e5b4756ad341b7b6f724ec164a71ac952ce9f24793d62dd4126622d7094', 'bc9f7b5eb8ae24789d4c3e72467bf75e552c90004d7f2958982cad68974cd184'] });
+  // The frozen v1 vector stays byte-stable; a missing pair or an invalid UUID reaches no observation, claim, lookup or write.
+  expect(digest(['effect-key:1', 'acme', 'erp', 'INV-1', 'invoice.post@1', 'invoice.post-1'].join('\0'))).toBe('df45f315163da0e60f9f4bc45f147c173758a04ffb6a7ee5ddcf45ea85aec012');
+  const before = { reached, sent: sent.length };
+  expect([await keyed(undefined), await keyed(null), await keyed({ installationId: 'not-a-uuid', projectId: P }), await keyed({ installationId: A, projectId: 'x' })]).toEqual([
+    { result: 'INSTALLATION_IDENTITY_UNAVAILABLE', stored: null }, { result: 'INSTALLATION_IDENTITY_UNAVAILABLE', stored: null },
+    { result: 'INSTALLATION_IDENTITY_UNAVAILABLE', stored: null }, { result: 'PROJECT_IDENTITY_UNAVAILABLE', stored: null }]);
+  expect({ reached, sent: sent.length }).toEqual(before);
 });
 
 it('retains lifecycle custody for an unsettled business effect even when its scope has no current installation grant', async () => {

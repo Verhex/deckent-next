@@ -244,7 +244,7 @@ describe.skipIf(process.platform !== 'linux')('a marked terminal on first use (b
       // The project identity disappears after the proof: the write context recreates none, and the request is the witness refusal.
       race = () => rm(dirname(identity), { recursive: true });
       await expect(ci.setPermissionMode({ ...narrowing, expectedRevision: 'p1+b-other' })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
-      expect(race).toBeNull(); expect(await files()).toEqual(before.filter(name => !identity.endsWith(name) && !dirname(identity).endsWith(name))); expect(f.audit()).toEqual([]);
+      expect(race).toBeNull(); expect(await files()).toEqual(before.filter(name => !dirname(identity).endsWith(dirname(name)) && !dirname(identity).endsWith(name))); expect(f.audit()).toEqual([]);
     } finally { hook.mockRestore(); }
   }, 90_000);
 });

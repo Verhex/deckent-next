@@ -3,7 +3,7 @@ import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { configuredApproval, executeConfiguredOperation, compensateConfiguredOperation, inspectConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../../contracts/support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../../contracts/support/configured-open.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { approvalRecordSchema, type EffectCommand, type EffectRecord } from '#domain/index.js';
@@ -48,7 +48,7 @@ export async function testErpFixture(settings: { surface?: 'sdk' | 'runtime'; pl
       targets: [{ adapter: 'http-conditional', options: { kind: config.targetKind, baseUrl: server.baseUrl, timeoutMs: config.http.timeoutMs,
         responseMaxBytes: config.http.responseMaxBytes, idempotencyLookup: true } }] } }));
     registerProviderConfig();
-    const opened = await openConfiguredAttemptStore(project, options);
+    const opened = await openConfiguredAttemptStore(project, options); await publishConfiguredIdentities(project, options); // KC-R4: an initialized installation
     await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'process-pool', capacity: { executionSlots: 1, inFlightSlots: 1 } }); opened.store.close();
     // A v2 policy requires a trusted bindings document even when its grants name principals directly.
     await writeFile(productResourcePath(opened.layout, 'bindings'), JSON.stringify({ schemaVersion: 2, revision: config.policy.revision,

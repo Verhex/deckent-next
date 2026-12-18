@@ -69,7 +69,8 @@ catch (error) { console.log(JSON.stringify({ code: error.code ?? error.message }
     const result = await run(driver, [method, JSON.stringify(input)], cwd);
     try { return JSON.parse(result.stdout); } catch { throw new Error(`SDK_BRIDGE_FAILED:${JSON.stringify(result)}`); }
   };
-  // Fixture provisioning only: seed an installed ledger with the same open the tests use (no Docker/worker needed).
+  // Fixture provisioning only: seed an installed ledger with the same open the tests use (no Docker/worker needed), and the identities a
+  // verified `deckent init` publishes (KC-R4: install provenance and a pinned catalog guard; a configured write creates no identity).
   // The overlay, distribution entries and every tested request use public exports exclusively; this is not a customer installer test.
   const seed = join(distribution, 'seed.mjs');
   writeFileSync(seed, `import './overlay.mjs';
@@ -77,10 +78,15 @@ import { composeCore } from ${JSON.stringify(pathToFileURL(join(root, 'dist/comp
 import { loadConfig, prepareProductFile } from ${JSON.stringify(pathToFileURL(join(root, 'dist/platform/index.js')).href)};
 import { openSqliteAttemptStore } from ${JSON.stringify(pathToFileURL(join(root, 'dist/adapters/core/attempt-store/index.js')).href)};
 import { validateExecutionSupervisorProfile } from ${JSON.stringify(pathToFileURL(join(root, 'dist/adapters/core/native-cli-worker/index.js')).href)};
+import { FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject } from ${JSON.stringify(pathToFileURL(join(root, 'dist/adapters/core/installation-files/index.js')).href)};
 composeCore();
 const config = await loadConfig(process.cwd(), { heal: false });
 const path = await prepareProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
-(await openSqliteAttemptStore(path, config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, 'allow', { validate: validateExecutionSupervisorProfile })).close();`);
+(await openSqliteAttemptStore(path, config.storage.sqlite, { now: Date.now, timeoutMs: config.runRuntime.parking.timeoutMs }, 'allow', { validate: validateExecutionSupervisorProfile })).close();
+const timeout = config.configFile.writeLockTimeoutMs;
+await new FileInstallationIdentityStore(config.productLayout, timeout, undefined, config.installation).loadOrCreate();
+const project = await new FileProjectIdentityStore(config.projectRoot, timeout, undefined, { installationLayout: config.productLayout, provenance: 'install' }).loadOrCreate();
+await pinCatalogProject(config.productLayout, config.projectRoot, project.projectId, timeout);`);
   const provision = async cwd => { const result = await run(seed, [], cwd); if (result.status !== 0) throw new Error(`FIXTURE_SEED_FAILED:${JSON.stringify(result)}`); };
   const children = [], detached = new Set(); let stderr = '';
   function child(entry, args, cwd = project) {

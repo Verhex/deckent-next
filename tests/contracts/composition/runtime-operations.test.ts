@@ -1,13 +1,13 @@
 import { createTerminalRuntimeClient } from '../support/terminal-runtime-client.js';
 import { once } from 'node:events';
 import { Socket } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { executeConfiguredOperation } from '../../../src/index.js';
-import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { openConfiguredAttemptStore, publishConfiguredIdentities } from '../support/configured-open.js';
 import { encodeServiceFrame } from '../../../src/adapters/core/local-runtime-socket/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
@@ -35,7 +35,7 @@ async function fixture(options: { readonly responseMaxBytes?: number } = {}) {
     operations: { catalog: [descriptor('post-order', { compensation: ref('cancel-order') }), descriptor('cancel-order')],
       targets: [{ adapter: 'http-conditional', options: { kind: 'records', baseUrl: server.baseUrl, timeoutMs: 2000, responseMaxBytes: 65536, idempotencyLookup: true } }] } }));
   registerProviderConfig(); // as every composed entry does before loading configuration
-  const opened = await openConfiguredAttemptStore(project, { env }); opened.store.close();
+  const opened = await openConfiguredAttemptStore(project, { env }); await publishConfiguredIdentities(project, { env }); // KC-R4: an initialized installation opened.store.close();
   // `s` only: `foreign` is declared and pinned by the one test that needs it, and only after that test's own service is already
   // running (decision 6, H34 S3 Q1, owner 2026-09-27 evening — a foreign-pinned scope the trusted policy already declares at start
   // refuses the start itself; declaring it here for every test would refuse every fixture() call before the service ever starts).
@@ -102,6 +102,24 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] e
     const compensated = await f.client.compensateOperation({ ...f.command('cancel', { expectedVersion: '"v2"' }), operation: ref('cancel-order'), compensates: 'gated' });
     expect(compensated).toMatchObject({ status: 'settled', compensates: 'gated', operation: ref('cancel-order'), sequence: 2 });
     await expect(f.client.executeOperation({ ...f.command('bad', { expectedVersion: '"v3"' }), compensates: 'gated' })).rejects.toMatchObject({ code: 'EFFECT_INVALID' });
+    // KC-R5 (Astra item 1): after the positive binding the whole project identity folder is lost. New and open configured operations refuse typed
+    // through the runtime peer and in this process; nothing is sent and nothing re-creates the project, also across a service restart. With the
+    // folder back, the open operation settles from its own key without a second write.
+    await f.policy('allow'); f.server.records.set('PO-2', 1);
+    f.server.faults.dropAfterWrite = 1; f.server.faults.lookupDown = 1;
+    await expect(f.client.executeOperation(f.command('open', { expectedVersion: '"v3"' }))).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+    const projectDir = join(f.project, '.deckent/project-identity'); await rename(projectDir, `${projectDir}.lost`);
+    const before = { ...f.server.requests }, fresh = f.command('fresh', { target: { kind: 'records', id: 'PO-2' }, expectedVersion: '"v1"' });
+    const code = (promise: Promise<unknown>) => promise.then(() => 'accepted', (error: { code?: string }) => error.code);
+    const refusals = [await code(f.client.executeOperation(fresh)), await code(f.client.executeOperation(f.command('open', { expectedVersion: '"v3"' }))),
+      await code(executeConfiguredOperation(f.project, fresh as never, { env: f.env })), await code(executeConfiguredOperation(f.project, f.command('open', { expectedVersion: '"v3"' }) as never, { env: f.env }))];
+    await stopTestRuntimeService(f.service);
+    const restarted = await startTestRuntimeService(f.project, f.env).then(async service => { await stopTestRuntimeService(service); return 'started'; }, (error: { code?: string }) => error.code ?? String(error));
+    expect({ refusals, requests: f.server.requests, project: await stat(projectDir).then(() => 'present', () => 'absent'), restarted })
+      .toEqual({ refusals: Array(4).fill('PROJECT_IDENTITY_UNAVAILABLE'), requests: before, project: 'absent', restarted: 'PROJECT_IDENTITY_UNAVAILABLE' });
+    await rename(`${projectDir}.lost`, projectDir);
+    expect(await executeConfiguredOperation(f.project, f.command('open', { expectedVersion: '"v3"' }) as never, { env: f.env })).toMatchObject({ status: 'settled', commandId: 'open' });
+    expect(f.server.requests.posts).toBe(before.posts);
   } finally { await stopTestRuntimeService(f.service); }
 });
 
