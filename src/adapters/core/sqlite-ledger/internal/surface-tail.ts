@@ -17,7 +17,7 @@ type IdRow = { n: number; id: string };
 type RunRow = { run_id: string; revision: number };
 type StateRow = { id: string; state: string };
 
-function tip(db: DatabaseSync, table: 'approval_outbox' | 'worker_event_logs' | 'target_queue_events', scopeId: string): number {
+function tip(db: DatabaseSync, table: 'approval_outbox' | 'worker_event_logs' | 'dispatches' | 'target_queue_events', scopeId: string): number {
   const row = db.prepare(`SELECT coalesce(max(rowid),0) AS n FROM ${table} WHERE scope_id=?`).get(scopeId) as { n: number } | undefined;
   return Number(row?.n ?? 0);
 }
@@ -28,6 +28,8 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
   const db = openSqliteLedgerReadOnly(path, options), has = (kind: LedgerSubscriptionKind) => (kinds as readonly LedgerSubscriptionKind[]).includes(kind);
   let approvalRow = has('approval') ? tip(db, 'approval_outbox', scopeId) : 0;
   let workerRow = has('worker') ? tip(db, 'worker_event_logs', scopeId) : 0;
+  // D8 F8: a new dispatch row is a worker's slot grant (a list's "waiting for an execution slot" ends there); it advances no run revision.
+  let dispatchRow = has('worker') ? tip(db, 'dispatches', scopeId) : 0;
   let deliveryRow = has('delivery') ? tip(db, 'target_queue_events', scopeId) : 0;
   const revisions = new Map<string, number>(), states = new Map<string, string>();
   // Preserve primary-key publication order even when the planner prefers a newest-first list index.
@@ -42,6 +44,9 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
       }
       if (has('worker')) for (const row of db.prepare('SELECT rowid AS n, attempt_id AS id FROM worker_event_logs WHERE scope_id=? AND rowid>? ORDER BY rowid').all(scopeId, workerRow) as IdRow[]) {
         workerRow = Number(row.n); push('worker', row.id);
+      }
+      if (has('worker')) for (const row of db.prepare('SELECT rowid AS n, attempt_id AS id FROM dispatches WHERE scope_id=? AND rowid>? ORDER BY rowid').all(scopeId, dispatchRow) as IdRow[]) {
+        dispatchRow = Number(row.n); push('worker', row.id);
       }
       if (has('delivery')) for (const row of db.prepare('SELECT rowid AS n, command_id AS id FROM target_queue_events WHERE scope_id=? AND rowid>? ORDER BY rowid').all(scopeId, deliveryRow) as IdRow[]) {
         deliveryRow = Number(row.n); push('delivery', row.id);

@@ -89,6 +89,10 @@ it('binds the production follow to the ledger publications and skips another sco
     db.prepare('UPDATE runs SET list_v1=NULL,revision=? WHERE scope_id=? AND run_id=?').run(4, 's', 'run-1');
     const jumped = await live.iterator.next();
     expect(jumped.value).toMatchObject({ kind: 'run', sequence: 4, id: 'run-1' });
+    // D8 F8: a dispatch (the worker's slot grant) is a worker change although the run revision stays.
+    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('other', 'foreign-dispatch', '{}');
+    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('s', 'attempt-2', '{}');
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'worker', scopeId: 's', sequence: 2, id: 'attempt-2' });
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
 });
 
@@ -315,7 +319,7 @@ it.skipIf(process.platform !== 'linux' || !process.env['S18B_LATENCY_OUTPUT'])('
 
 // A SELECT spy observes the actual native connection, including the opening baseline. Filtering after read cannot pass.
 const publications = (calls: readonly (readonly unknown[])[]) => calls.map(args => String(args[0])).filter(sql => /SELECT/i.test(sql)
-  && /\b(approval_outbox|worker_event_logs|runs|approvals|attempts|target_queue|target_queue_events|effect_intents)\b/.test(sql));
+  && /\b(approval_outbox|worker_event_logs|dispatches|runs|approvals|attempts|target_queue|target_queue_events|effect_intents)\b/.test(sql));
 /** A v33 subscriber whose consumer reads only when the test releases it (a paused consumer holds the producer at `drained`). */
 function subscriber(journal: SurfaceJournal, grant: { current: Awaited<ReturnType<SurfaceSubscriberPorts['authorize']>> }) {
   const events: SurfaceSubscriptionEvent[] = [], controller = new AbortController(); let credit = 0, wake: (() => void) | undefined;
