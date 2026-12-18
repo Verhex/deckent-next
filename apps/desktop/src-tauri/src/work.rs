@@ -39,8 +39,18 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
         };
         // D8 F6 (C7): a cancelled task says whether it stopped before launch or exited under the cancel.
         let cancelled=task["cancellation"]["reason"].as_str().filter(|r| matches!(*r,"prevented-before-launch"|"exited-under-cancellation"));
+        // D8 F7 (A2 D1-D4, D13): the patch delivery outlook and the worker's own file list, a claim. No result brief: unknown (D12).
+        let brief=&task["resultBrief"];
+        let delivery=match (brief["deliveryOutlook"].as_str(),brief["setAside"]==true) {
+            (Some("awaiting-delivery"),true)=>Some("set-aside"),
+            (Some(v @ ("none"|"patch-not-prepared"|"awaiting-delivery")),_)=>Some(v),
+            _=>None
+        };
+        let claimed=(brief["report"]["status"]=="reported").then(||brief["report"]["report"]["changedFiles"].as_array()).flatten()
+            .map(|files| files.iter().filter_map(Value::as_str).take(100).map(|file| file.chars().take(256).collect::<String>()).collect::<Vec<_>>());
         Some(json!({"id":identity(&task["id"])?,"title":task["taskBrief"]["title"].as_str(),
-            "kind":identity(&task["kind"])?,"phase":phase,"unknown":task["unresolvedEffects"].as_bool()?,"cancelled":cancelled}))
+            "kind":identity(&task["kind"])?,"phase":phase,"unknown":task["unresolvedEffects"].as_bool()?,"cancelled":cancelled,
+            "delivery":delivery,"claimedFiles":claimed}))
     }).collect::<Option<Vec<_>>>()?;
     Some(
         json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
@@ -279,6 +289,14 @@ fn check_run_projection() {
     assert_eq!(view["tasks"][0]["cancelled"], "exited-under-cancellation");
     assert!(view["tasks"][1]["cancelled"].is_null());
     assert!(cancelled(&answer, "s", "r", "other").is_none() && cancelled(&answer, "s", "x", "c").is_none());
+    // D8 F7: the delivery outlook is a closed set; a set-aside wait reads as set aside; only a reported claim lists files.
+    done["tasks"][0]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","report":{"status":"reported","report":{"changedFiles":["notes.txt",7]}}});
+    done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","setAside":true,"report":{"status":"unavailable","reason":"missing"}});
+    let view = project(&done, "s", "r").unwrap();
+    assert_eq!((view["tasks"][0]["delivery"].clone(), view["tasks"][0]["claimedFiles"].clone()), (json!("awaiting-delivery"), json!(["notes.txt"])));
+    assert_eq!((view["tasks"][1]["delivery"].clone(), view["tasks"][1]["claimedFiles"].clone()), (json!("set-aside"), Value::Null));
+    done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"private"});
+    assert!(project(&done, "s", "r").unwrap()["tasks"][1]["delivery"].is_null());
     assert!(!view.to_string().contains("private"));
     assert!(project(&run, "other", "r").is_none());
     run["state"]["reason"] = json!("environment-not-ready");

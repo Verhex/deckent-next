@@ -234,6 +234,11 @@ export function deliveryApplies(run,row){
   return run.cancelling && row.current && !row.ended && !row.prevented && row.launch!=='prevented-before-launch';
 }
 
+// D8 F7 (A2 D1-D4, D12): a task's patch delivery state; an accepted task without one is unknown. Delivery is decided in the terminal.
+const DELIVERY={none:'none','patch-not-prepared':'patchMissing','awaiting-delivery':'decideInTerminal','set-aside':'setAside'};
+export const deliveryKey=task=>DELIVERY[task.delivery]?'desktop.delivery.'+DELIVERY[task.delivery]
+  :task.phase==='accepted'?'desktop.delivery.patchUnknown':null;
+
 // D8 F6 (C7): what ran and what did not after a cancel, from the Run's own task phases.
 // Shown once no task is still pending, active, evaluating or awaiting a decision: before that the counts are not the result.
 const TASK_OPEN=new Set(['pending','active','evaluating','awaiting-decision']);

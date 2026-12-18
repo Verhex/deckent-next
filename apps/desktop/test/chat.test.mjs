@@ -63,6 +63,10 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
     {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true}]}),{done:1,prevented:1,exited:1,unknown:3});
   assert.equal(cancelCounts({tasks:[{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'active'}]}),null);
+  // D8 F7: delivery keys per outlook; an accepted task without one is unknown (D12), an unfinished one shows nothing.
+  const {deliveryKey}=await import('../src/activity.js');
+  assert.deepEqual([{delivery:'awaiting-delivery'},{delivery:'set-aside'},{phase:'accepted',delivery:null},{phase:'active',delivery:null}].map(deliveryKey),
+    ['desktop.delivery.decideInTerminal','desktop.delivery.setAside','desktop.delivery.patchUnknown',null]);
   assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
   assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);
@@ -154,7 +158,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
     for(const [family,values] of Object.entries({
       turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
-      delivery:'claimed queued terminal prevented exhausted unknown count last until next',
+      delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview',
       outcome:'terminal prevented unresolved unavailable denied',
       signal:'fresh stale future unknown',slot:'held released unknown',
       operation:'claimed settled unknown refused idempotency-record fence refusedRead pending allowed access missing corrupt',
