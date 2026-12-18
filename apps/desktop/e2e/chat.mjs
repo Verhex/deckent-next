@@ -194,7 +194,7 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           const cardText=await (await session.$('.approval')).getText();
           assert.match(cardText,/Append a line to notes.txt/);
           assert.match(cardText,/notes.txt ends with the requested line/);
-          assert.match(cardText,/Worker · .+/);
+          assert.doesNotMatch(cardText,/Worker · Unknown/);
           assert.match(cardText,/Pending cards loaded at lookup · 1/);
         } else {
           // The chat event may precede the independently authorized listApprovals page.

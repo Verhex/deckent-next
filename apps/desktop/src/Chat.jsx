@@ -100,7 +100,8 @@ function Approval({row,t,locale,pending}){
       <span aria-hidden="true" className="number">{i+1}</span>
       <div><strong>{task.title}</strong>
         <p>{t('desktop.plan.criteria',{criteria:task.acceptance||task.criteria.join(', ')||t('desktop.run.unknown')})}</p>
-        <small>{t('desktop.plan.worker',{worker:task.worker??t('desktop.run.unknown')})}</small></div>
+        {/* D8 F9: only an S8 agent seal names the worker here; a core assignment is in the card's own summary, never "Unknown". */}
+        {task.worker && <small>{t('desktop.plan.worker',{worker:task.worker})}</small>}</div>
     </li>)}</ol>}
     <details><summary>{t('desktop.plan.details')}</summary>
       {view?.tasks && <p>{row.summary}</p>}{view?.preview && <pre>{view.preview}</pre>}
